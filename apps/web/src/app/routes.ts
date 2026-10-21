@@ -4,6 +4,11 @@ import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
 import type { PageRegionDescriptorV1 } from "../shared/page-shells/index.js";
 import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
+import {
+  ASSESSMENT_ROUTE_TITLES,
+  parseAssessmentRecordsSelection,
+  parseAssessmentStartSelection,
+} from "../pages/assessmentShared.js";
 
 export type WebNavigationIdV1 =
   "overview" | "projects" | "identification" | "assessment" | "warnings" | "knowledge" | "reviews";
@@ -121,7 +126,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
   route({
     routeId: "assessment.root",
     path: "/assessment",
-    title: "风险评估",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment"],
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
@@ -323,6 +328,76 @@ const LEGACY_RUN_RECORD_PATHS_V1: readonly string[] = Object.freeze([
   "/review/runs",
 ]);
 
+/** 工程选择器：旧地址解析时原样保留，不因换承载而丢失上下文。 */
+const PROJECT_SELECTOR_KEYS_V1: readonly string[] = Object.freeze([
+  "project",
+  "revision",
+  "assessmentSources",
+]);
+
+const copyProjectSelector = (from: URLSearchParams, to: URLSearchParams): void => {
+  for (const key of PROJECT_SELECTOR_KEYS_V1) {
+    const value = from.get(key);
+    if (value !== null) to.set(key, value);
+  }
+};
+
+/**
+ * 旧启动地址的规范承载：到 `/assessment?mode=start`。
+ *
+ * 合法入口模式与成套精确选择原样保留；旧候选链接留下的非完整标识提示也保留，
+ * 但不据此猜种类与版本。不成对的非法选择不带到目标上。
+ */
+const assessmentLegacyStartTarget = (search: string): string => {
+  const params = new URLSearchParams(search);
+  const selection = parseAssessmentStartSelection(params);
+  const next = new URLSearchParams();
+  copyProjectSelector(params, next);
+  next.set("mode", "start");
+  if (selection.entryMode.kind === "selected") next.set("entryMode", selection.entryMode.value);
+  if (selection.riskInput.kind === "selected") {
+    next.set("riskKind", selection.riskInput.value.kind);
+    next.set("riskId", selection.riskInput.value.reference.entityId);
+    next.set("riskVersion", selection.riskInput.value.reference.versionId);
+  } else if (selection.riskInputHint !== null) {
+    next.set("riskInput", selection.riskInputHint);
+  }
+  for (const [prefix, ref] of [
+    ["scope", selection.spatialScope],
+    ["applicability", selection.applicability],
+    ["previous", selection.previousRecord],
+  ] as const) {
+    if (ref.kind !== "selected") continue;
+    next.set(prefix, ref.value.reference.entityId);
+    next.set(`${prefix}Version`, ref.value.reference.versionId);
+  }
+  return `/assessment?${next.toString()}`;
+};
+
+/**
+ * 旧重评地址的规范承载：到 `/assessment/records`。
+ *
+ * 缺省入口筛选为重评；原显式合法筛选与精确风险输入按同一张选择表重建，
+ * 历史分区同样按该表表达，不默认首项。
+ */
+const assessmentLegacyReassessmentTarget = (search: string): string => {
+  const params = new URLSearchParams(search);
+  const selection = parseAssessmentRecordsSelection(params);
+  const next = new URLSearchParams();
+  copyProjectSelector(params, next);
+  next.set(
+    "entryMode",
+    selection.entryMode.kind === "selected" ? selection.entryMode.value : "reassess",
+  );
+  next.set("tab", selection.tab.kind === "selected" ? selection.tab.value : "history");
+  if (selection.riskInput.kind === "selected") {
+    next.set("riskKind", selection.riskInput.value.kind);
+    next.set("riskId", selection.riskInput.value.reference.entityId);
+    next.set("riskVersion", selection.riskInput.value.reference.versionId);
+  }
+  return `/assessment/records?${next.toString()}`;
+};
+
 const matchCandidate = (
   candidate: WebRouteCandidateV1,
   actual: readonly string[],
@@ -365,6 +440,17 @@ export const applyWebPathAliasV1 = (
     const params = new URLSearchParams(search);
     params.set("tab", "runs");
     return `/overview?${params.toString()}`;
+  }
+  // 评估域旧地址只匹配这两个完整路径：未知后缀不触发，也不落到另一个合法对象。
+  if (pathname === "/assessment/start") {
+    return registeredTargetMatches("/assessment", registry)
+      ? assessmentLegacyStartTarget(search)
+      : undefined;
+  }
+  if (pathname === "/assessment/reassessments") {
+    return registeredTargetMatches("/assessment/records", registry)
+      ? assessmentLegacyReassessmentTarget(search)
+      : undefined;
   }
   for (const [from, to] of Object.entries(WEB_LEGACY_PATH_ALIASES_V1)) {
     const candidate =

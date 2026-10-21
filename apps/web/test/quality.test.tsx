@@ -1,5 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+
+import type { ReactNode } from "react";
 
 import type {
   ProjectRevisionRefV1,
@@ -16,6 +19,10 @@ import {
   qualityPageView,
   type QualityPageStateV1,
 } from "../src/quality/QualityPage.js";
+
+/** 质量页接入本域二级入口：页签需要路由上下文，静态渲染时给出真实 Router。 */
+const renderPage = (node: ReactNode): string =>
+  renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
 
 const NOW = "2026-09-23T00:00:00.000Z";
 const PROJECT_ID = "project-1";
@@ -140,7 +147,7 @@ describe("C36 质量评估页面", () => {
     expect(body).not.toHaveProperty("projectId");
     expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBeNull();
 
-    const html = renderToStaticMarkup(qualityPageView(state as QualityPageStateV1, REVISION_REF));
+    const html = renderPage(qualityPageView(state as QualityPageStateV1, REVISION_REF));
     expect(html).toContain('data-quality-page="1"');
     expect(html).toContain('data-page-state="ready"');
     expect(html).toContain(`data-quality-summary="${REPORT_ID}"`);
@@ -169,12 +176,10 @@ describe("C36 质量评估页面", () => {
       async () => new Response(JSON.stringify(successBody([])), { status: 200 }),
     );
     expect(empty).toEqual({ kind: "empty" });
-    expect(
-      renderToStaticMarkup(qualityPageView(empty as QualityPageStateV1, REVISION_REF)),
-    ).toContain('data-page-state="empty"');
-    expect(renderToStaticMarkup(qualityPageView({ kind: "empty" }, null))).toContain(
-      "尚未选择项目修订",
+    expect(renderPage(qualityPageView(empty as QualityPageStateV1, REVISION_REF))).toContain(
+      'data-page-state="empty"',
     );
+    expect(renderPage(qualityPageView({ kind: "empty" }, null))).toContain("尚未选择项目修订");
 
     const calls: CallV1[] = [];
     const fetcher: C09Fetch = async (input, init) => {
@@ -184,9 +189,7 @@ describe("C36 质量评估页面", () => {
     const forbidden = await load(fetcher);
     expect(forbidden).toEqual({ kind: "forbidden", requiredCapability: "projection.query" });
     expect(calls).toHaveLength(1);
-    const html = renderToStaticMarkup(
-      qualityPageView(forbidden as QualityPageStateV1, REVISION_REF),
-    );
+    const html = renderPage(qualityPageView(forbidden as QualityPageStateV1, REVISION_REF));
     expect(html).toContain('data-page-state="forbidden"');
     expect(html).toContain("projection.query");
   });
@@ -201,19 +204,19 @@ describe("C36 质量评估页面", () => {
       fetcher,
       operations: [QUALITY_EVALUATION_QUERY_OPERATION_V1],
     });
-    const missingProject = renderToStaticMarkup(
+    const missingProject = renderPage(
       <QualityPage client={client} projectId={null} projectRevisionRef={REVISION_REF} />,
     );
     expect(missingProject).toContain('data-quality-page="1"');
     expect(missingProject).toContain('data-page-state="empty"');
     expect(missingProject).not.toContain("data-quality-summary");
-    const missingRevision = renderToStaticMarkup(
+    const missingRevision = renderPage(
       <QualityPage client={client} projectId={PROJECT_ID} projectRevisionRef={null} />,
     );
     expect(missingRevision).toContain('data-page-state="empty"');
     expect(calls).toHaveLength(0);
 
-    const loading = renderToStaticMarkup(
+    const loading = renderPage(
       <QualityPage client={client} projectId={PROJECT_ID} projectRevisionRef={REVISION_REF} />,
     );
     expect(loading).toContain('data-page-state="loading"');

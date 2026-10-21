@@ -6,6 +6,7 @@
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { actionAvailability, type ReadActionView } from "../api/operations";
 
 /**
@@ -27,6 +28,32 @@ export function VersionRefText({
       {label === undefined ? null : <span className="ar-ref-kind">{label}</span>}
       <span className="mono">
         {reference.entityId} · {reference.versionId}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * 契约引用呈现：带版本引用显示 entityId · versionId，领域事件引用显示 eventId · eventVersion。
+ * 复合引用的附加字段不被丢掉，也不强行折算成版本引用。
+ */
+export function ContractRefText({
+  label,
+  reference,
+}: {
+  label?: string;
+  reference: ContractReferenceV1;
+}) {
+  if ("reference" in reference) {
+    return (
+      <VersionRefText {...(label === undefined ? {} : { label })} reference={reference.reference} />
+    );
+  }
+  return (
+    <span className="ar-ref">
+      {label === undefined ? null : <span className="ar-ref-kind">{label}</span>}
+      <span className="mono">
+        {reference.eventId} · v{reference.eventVersion}
       </span>
     </span>
   );

@@ -207,17 +207,29 @@ export interface AssessmentEntriesReadPortV1 {
  * `authorization` 必须是调用方以 `workflowGraphInvocationIdV1({operation:"run-read",
  * targetId: workflowRunRef})` 换取的下游授权。
  */
+
+/**
+ * 运行读取的内部目标选择：完整运行引用与裸运行标识互斥。
+ *
+ * 裸标识分支由运行拥有方从该运行已登记的稳定关联定位完整启动引用，不回显空版本、
+ * 不扫描目录、不把状态版本当作稳定运行身份。既有完整引用调用方保持原形。
+ */
+export type AssessmentRunReadTargetV1 =
+  | { readonly workflowRunRef: WorkflowRunRefV1; readonly workflowRunId?: never }
+  | { readonly workflowRunId: string; readonly workflowRunRef?: never };
+
 export interface AssessmentRunReadPortV1 {
-  readAssessmentRun(input: {
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
-    readonly workflowRunRef: WorkflowRunRefV1;
-    readonly assessmentRunRef?: WorkflowRunRefV1;
-    readonly resultCursor?: string;
-    readonly reviewTaskCursor?: string;
-  }): Promise<
+  readAssessmentRun(
+    input: {
+      readonly projectId: string;
+      readonly actorId: string;
+      readonly requestedAt: string;
+      readonly authorization: AuthorizationContextV1;
+      readonly assessmentRunRef?: WorkflowRunRefV1;
+      readonly resultCursor?: string;
+      readonly reviewTaskCursor?: string;
+    } & AssessmentRunReadTargetV1,
+  ): Promise<
     | { readonly kind: "succeeded"; readonly projection: AssessmentRunProjectionV1 }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   >;

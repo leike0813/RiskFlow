@@ -1892,6 +1892,8 @@ describe("C30 workflow registration adapter", () => {
       readonly parentRunRef?: WorkflowRunRefV1;
       readonly omitGraphVersion?: boolean;
       readonly stateScopeDigest?: string;
+      /** 登记本运行的 `run-stage` 链边：裸标识解析据此取回稳定启动引用。 */
+      readonly registerStageLink?: boolean;
     }) => {
       const runVersionId = sha(`run-read-version:${input.suffix}`);
       const runRef = {
@@ -1973,6 +1975,67 @@ describe("C30 workflow registration adapter", () => {
           artifactRef,
         },
       });
+      if (input.registerStageLink === true) {
+        const linkId = sha(`run-read-stage-link:${input.suffix}`);
+        await fixture.transactionUnit.execute(
+          {
+            projectId: PROJECT_ID,
+            commandKind: "workflow.register-link",
+            commandId: `c30-stage-link-run-read-${input.suffix}`,
+            idempotencyKey: `c30-stage-link-run-read-${input.suffix}`,
+            payload: { linkId },
+            actorRef: ACTOR_ID,
+            authorizationContextRef: RUN_AUTHORIZATION.authorizationContextRef,
+            issuedAt: TIMESTAMP,
+            runId: input.runId,
+          },
+          async (context) => {
+            await fixture.adapter.registrationStore.registerLink(
+              {
+                link: {
+                  schemaVersion: "1",
+                  projectId: PROJECT_ID,
+                  linkId,
+                  runId: input.runId,
+                  fromRef: runRef,
+                  toRef: {
+                    kind: "stage-result",
+                    reference: {
+                      entityId: `stage-result:${input.runId}:A0`,
+                      versionId: sha(`run-read-stage:${input.runId}:A0`),
+                    },
+                  },
+                  relation: "run-stage",
+                  sourceStage: "assessment" as const,
+                  authorizationContextRef: RUN_AUTHORIZATION.authorizationContextRef,
+                  authorizationScopeDigest: SCOPE_DIGEST,
+                  actorRef: ACTOR_ID,
+                  recordedAt: TIMESTAMP,
+                  auditEntryId: `c30-stage-link-run-read-${input.suffix}:audit`,
+                },
+              },
+              context,
+            );
+            return {
+              resultRef: RUN_REF,
+              audit: {
+                auditEntryId: `c30-stage-link-run-read-${input.suffix}:audit`,
+                projectId: PROJECT_ID,
+                action: "workflow.register-link",
+                targetRef: RUN_REF,
+                actorRef: ACTOR_ID,
+                authorizationContextRef: RUN_AUTHORIZATION.authorizationContextRef,
+                occurredAt: TIMESTAMP,
+                recordedAt: TIMESTAMP,
+                version: RUN_REF.reference,
+                commandId: `c30-stage-link-run-read-${input.suffix}`,
+                idempotencyKey: `c30-stage-link-run-read-${input.suffix}`,
+              },
+              events: [],
+            };
+          },
+        );
+      }
       if (input.parentRunRef !== undefined) {
         const linkId = sha(`run-read-link:${input.suffix}`);
         await fixture.transactionUnit.execute(
@@ -2040,6 +2103,52 @@ describe("C30 workflow registration adapter", () => {
         workflowRunRef,
         ...(assessmentRunRef === undefined ? {} : { assessmentRunRef }),
       });
+
+    it("裸运行标识从已登记的稳定链边解析出完整启动引用", async () => {
+      fixture.access.setAuthorization(RUN_AUTHORIZATION);
+      const runId = "risk-flow-run:run-read-bare-id";
+      const runRef = await registerRun({
+        suffix: "bare-id",
+        runId,
+        stages: childStages(runId),
+        registerStageLink: true,
+      });
+
+      // 裸标识：返回已登记的稳定启动引用，当前状态版本另行呈现，两者不混用。
+      const bare = await fixture.adapter.runRead.readAssessmentRun({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        authorization: RUN_AUTHORIZATION,
+        workflowRunId: runId,
+      });
+      expect(bare).toMatchObject({ kind: "succeeded" });
+      if (bare.kind !== "succeeded") return;
+      expect(bare.projection.runRef).toEqual(runRef);
+      expect(bare.projection.stateVersion).toEqual({
+        entityId: runId,
+        versionId: sha("run-read-version:bare-id"),
+      });
+
+      // 没有登记稳定链边的运行：裸标识安全失败，不返回假引用或空版本。
+      const unregisteredId = "risk-flow-run:run-read-bare-id-unregistered";
+      await registerRun({
+        suffix: "bare-id-unregistered",
+        runId: unregisteredId,
+        stages: childStages(unregisteredId),
+      });
+      const unregistered = await fixture.adapter.runRead.readAssessmentRun({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        authorization: RUN_AUTHORIZATION,
+        workflowRunId: unregisteredId,
+      });
+      expect(unregistered.kind).toBe("failed");
+      if (unregistered.kind === "failed") {
+        expect(unregistered.error.code).toBe("BUSINESS_BLOCKED");
+      }
+    });
 
     it("评估子运行直接呈现其阶段，父运行只在唯一子运行时自动选中", async () => {
       fixture.access.setAuthorization(RUN_AUTHORIZATION);

@@ -19,6 +19,8 @@ import {
 } from "../api/http.js";
 import type { WebRouteContributionV1 } from "../app/routes.js";
 import type { PageLoadStateV1 } from "../app/state.js";
+import { SectionTabs } from "../components/SectionTabs.js";
+import { ASSESSMENT_ROUTE_TITLES, assessmentTabs } from "../pages/assessmentShared.js";
 import { ListPageShell } from "../shared/page-shells/index.js";
 import {
   QUALITY_EVALUATION_QUERY_OPERATION_V1,
@@ -138,8 +140,9 @@ export const qualityPageView = (
   projectRevisionRef: ProjectRevisionRefV1 | null,
 ): ReactNode => (
   <div data-quality-page="1" data-page-state={state.kind}>
+    <SectionTabs items={assessmentTabs} />
     <ListPageShell
-      title="质量评估"
+      title={ASSESSMENT_ROUTE_TITLES["/assessment/quality"]}
       state={state}
       emptyMessage={emptyMessageFor(projectRevisionRef)}
       table={(summaries: QualitySummaryListViewV1) => <QualitySummaryList summaries={summaries} />}
@@ -268,7 +271,7 @@ export const createQualityAssessmentRouteContribution = (input: {
   Object.freeze({
     routeId: "assessment.quality",
     path: "/assessment/quality",
-    title: "质量评估",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment/quality"],
     section: "assessment",
     regions: [{ key: "main", kind: "list" as const }],
     contextRequirement: "project",

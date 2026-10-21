@@ -1,0 +1,281 @@
+/**
+ * 评估域共享界面件（design D-01～D-04）。
+ *
+ * 本域的单一标题源、三个二级入口与 URL 精确选择语义都只在这里定义：route seeds、
+ * 页面与运行页共用同一份名称，URL 只表达选择而不缓存领域正文。
+ * 不建全站页面配置、路由转换框架或泛型状态层。
+ */
+import type { KindRef } from "../api/operations";
+
+/** 评估域三个二级入口；矩阵与运行保留精确深链，不占二级入口。 */
+export const assessmentTabs = [
+  { to: "/assessment", label: "待评估风险" },
+  { to: "/assessment/records", label: "评估记录" },
+  { to: "/assessment/quality", label: "质量" },
+];
+
+/**
+ * 评估域规范地址的业务标题：route seeds 与页面共用同一份名称，
+ * 主标题不与导航标题漂移。
+ */
+export const ASSESSMENT_ROUTE_TITLES = {
+  "/assessment": "待评估风险",
+  "/assessment/records": "评估记录",
+  "/assessment/records/:recordId": "评估记录详情",
+  "/assessment/runs/:runId": "评估运行",
+  "/assessment/matrix": "风险矩阵",
+  "/assessment/quality": "质量评估",
+} as const satisfies Record<string, string>;
+
+/** 评估域主标题：列表页与详情页同源，不另造技术名称。 */
+export const ASSESSMENT_TITLE = ASSESSMENT_ROUTE_TITLES["/assessment"];
+
+/** 风险输入的两种契约种类：标准化风险记录与已登记外部风险事件。 */
+export const ASSESSMENT_RISK_INPUT_KINDS_V1 = [
+  "standardized-risk-record",
+  "external-risk-event",
+] as const;
+
+/** 精确选择的读取结果：缺省、可用或不可用。 */
+export type AssessmentSelectionV1<T> =
+  | { readonly kind: "absent" }
+  | { readonly kind: "selected"; readonly value: T }
+  | { readonly kind: "unavailable" };
+
+const absent = { kind: "absent" } as const;
+const unavailable = { kind: "unavailable" } as const;
+
+/**
+ * 单值参数：缺省、重复、空值一律不采用。
+ * 参数存在但不可用时返回不可用，页面据此提示不可定位而不是任选其一。
+ */
+const singleParam = (
+  params: URLSearchParams,
+  key: string,
+): { readonly present: boolean; readonly ok: boolean; readonly value: string } => {
+  const values = params.getAll(key);
+  if (values.length === 0) return { present: false, ok: true, value: "" };
+  if (values.length > 1) return { present: true, ok: false, value: "" };
+  const value = (values[0] ?? "").trim();
+  return { present: true, ok: value.length > 0, value };
+};
+
+/** 自由文本参数：存在且非空才可用。 */
+const textParam = (params: URLSearchParams, key: string): AssessmentSelectionV1<string> => {
+  const raw = singleParam(params, key);
+  if (!raw.present) return absent;
+  return raw.ok ? { kind: "selected", value: raw.value } : unavailable;
+};
+
+/** 枚举参数：取值必须属于给定集合，否则不可用。 */
+const enumParam = <T extends string>(
+  params: URLSearchParams,
+  key: string,
+  allowed: readonly T[],
+): AssessmentSelectionV1<T> => {
+  const raw = singleParam(params, key);
+  if (!raw.present) return absent;
+  if (!raw.ok) return unavailable;
+  return (allowed as readonly string[]).includes(raw.value)
+    ? { kind: "selected", value: raw.value as T }
+    : unavailable;
+};
+
+/**
+ * 成套参数：键要么全部缺省、要么全部可用。
+ * 缺一部分、重复或空值都不补齐另一部分——不成套即不可用。
+ */
+const versionedParams = (
+  params: URLSearchParams,
+  idKey: string,
+  versionKey: string,
+): AssessmentSelectionV1<{ readonly entityId: string; readonly versionId: string }> => {
+  const id = singleParam(params, idKey);
+  const version = singleParam(params, versionKey);
+  if (!id.present && !version.present) return absent;
+  if (!id.ok || !version.ok) return unavailable;
+  // 缺一半不成套：标识与版本必须同时出现。
+  if (!id.present || !version.present) return unavailable;
+  return { kind: "selected", value: { entityId: id.value, versionId: version.value } };
+};
+
+/** 引用成套键：种类由键本身确定，标识与版本必须成套出现。 */
+const refParams = (
+  params: URLSearchParams,
+  idKey: string,
+  versionKey: string,
+  kind: string,
+): AssessmentSelectionV1<KindRef> => {
+  const versioned = versionedParams(params, idKey, versionKey);
+  if (versioned.kind !== "selected") return versioned;
+  return {
+    kind: "selected",
+    value: {
+      kind,
+      reference: { entityId: versioned.value.entityId, versionId: versioned.value.versionId },
+    },
+  };
+};
+
+/** 风险输入三键：两种风险输入种类按同一形状成套表达。 */
+const riskInputParams = (params: URLSearchParams): AssessmentSelectionV1<KindRef> => {
+  const versioned = versionedParams(params, "riskId", "riskVersion");
+  const kindRaw = singleParam(params, "riskKind");
+  if (versioned.kind === "absent" && !kindRaw.present) return absent;
+  if (versioned.kind !== "selected" || !kindRaw.ok) return unavailable;
+  if (!(ASSESSMENT_RISK_INPUT_KINDS_V1 as readonly string[]).includes(kindRaw.value)) {
+    return unavailable;
+  }
+  return {
+    kind: "selected",
+    value: {
+      kind: kindRaw.value,
+      reference: { entityId: versioned.value.entityId, versionId: versioned.value.versionId },
+    },
+  };
+};
+
+/** `/assessment` 的本域选择：就地表单、入口模式与四组精确引用。 */
+export type AssessmentStartSelectionV1 = {
+  /** `mode=start` 展开就地表单；缺省只列候选。 */
+  readonly formOpen: boolean;
+  readonly entryMode: AssessmentSelectionV1<"assess" | "reassess">;
+  readonly riskInput: AssessmentSelectionV1<KindRef>;
+  readonly spatialScope: AssessmentSelectionV1<KindRef>;
+  readonly applicability: AssessmentSelectionV1<KindRef>;
+  readonly previousRecord: AssessmentSelectionV1<KindRef>;
+  /** 旧候选链接留下的非完整提示：只保留标识，不猜 kind 与版本。 */
+  readonly riskInputHint: string | null;
+};
+
+/**
+ * 就地启动选择解析：参数不成套、重复或互相矛盾时整体不可用。
+ * 旧 `riskInput=<entityId>` 提示只与完整三键并存且冲突时拒绝，不据此猜 kind 或版本。
+ */
+export const parseAssessmentStartSelection = (
+  params: URLSearchParams,
+): AssessmentStartSelectionV1 => {
+  const mode = enumParam(params, "mode", ["start"]);
+  const entryMode = enumParam(params, "entryMode", ["assess", "reassess"]);
+  const riskInput = riskInputParams(params);
+  const spatialScope = refParams(params, "scope", "scopeVersion", "spatial-scope");
+  const applicability = refParams(
+    params,
+    "applicability",
+    "applicabilityVersion",
+    "applicability-metadata-snapshot",
+  );
+  const previousRecord = refParams(params, "previous", "previousVersion", "risk-assessment-record");
+  const hint = singleParam(params, "riskInput");
+  const hintValue = hint.present && hint.ok ? hint.value : null;
+  // 旧提示与完整三键并存时必须指向同一主体，否则拒绝而不是任选其一。
+  const hintConflicts =
+    hintValue !== null &&
+    riskInput.kind === "selected" &&
+    hintValue !== riskInput.value.reference.entityId;
+  return {
+    formOpen: mode.kind === "selected",
+    entryMode,
+    riskInput: hintConflicts ? unavailable : riskInput,
+    spatialScope,
+    applicability,
+    previousRecord,
+    riskInputHint: hintValue,
+  };
+};
+
+/** `/assessment/records` 的本域选择：入口筛选、精确风险输入与记录／历史分区。 */
+export type AssessmentRecordsSelectionV1 = {
+  readonly entryMode: AssessmentSelectionV1<"assess" | "reassess" | "historical-backfill">;
+  readonly riskInput: AssessmentSelectionV1<KindRef>;
+  readonly tab: AssessmentSelectionV1<"records" | "history">;
+};
+
+export const parseAssessmentRecordsSelection = (
+  params: URLSearchParams,
+): AssessmentRecordsSelectionV1 => ({
+  entryMode: enumParam(params, "entryMode", ["assess", "reassess", "historical-backfill"]),
+  riskInput: riskInputParams(params),
+  tab: enumParam(params, "tab", ["records", "history"]),
+});
+
+/** `/assessment/records/:recordId` 的本域选择：记录版本与详情／矩阵分区。 */
+export type AssessmentRecordSelectionV1 = {
+  readonly version: AssessmentSelectionV1<string>;
+  readonly tab: AssessmentSelectionV1<"details" | "matrix">;
+};
+
+export const parseAssessmentRecordSelection = (
+  params: URLSearchParams,
+): AssessmentRecordSelectionV1 => ({
+  version: textParam(params, "version"),
+  tab: enumParam(params, "tab", ["details", "matrix"]),
+});
+
+/** `/assessment/runs/:runId` 的本域选择：稳定运行身份与子运行选择。 */
+export type AssessmentRunSelectionV1 = {
+  readonly version: AssessmentSelectionV1<string>;
+  readonly assessmentRun: AssessmentSelectionV1<KindRef>;
+};
+
+export const parseAssessmentRunSelection = (params: URLSearchParams): AssessmentRunSelectionV1 => ({
+  version: textParam(params, "version"),
+  assessmentRun: refParams(params, "assessmentRun", "assessmentRunVersion", "workflow-run"),
+});
+
+/** `/assessment/matrix` 的本域选择：记录、矩阵发布与风险输入三种主体。 */
+export type AssessmentMatrixSelectionV1 = {
+  readonly record: AssessmentSelectionV1<KindRef>;
+  readonly matrix: AssessmentSelectionV1<KindRef>;
+  readonly riskInput: AssessmentSelectionV1<KindRef>;
+  /** 记录与风险输入是互斥主体：同时给出即不可定位，不回落目录。 */
+  readonly conflicting: boolean;
+};
+
+export const parseAssessmentMatrixSelection = (
+  params: URLSearchParams,
+): AssessmentMatrixSelectionV1 => {
+  const record = refParams(params, "record", "recordVersion", "risk-assessment-record");
+  const matrix = refParams(params, "matrix", "matrixVersion", "knowledge-release");
+  const riskInput = riskInputParams(params);
+  // 记录与风险输入是两种互斥主体；同时给出即不可定位，不扫描目录证明两者同属一个对象。
+  const conflicting = record.kind === "selected" && riskInput.kind === "selected";
+  return {
+    record: conflicting ? unavailable : record,
+    matrix,
+    riskInput: conflicting ? unavailable : riskInput,
+    conflicting,
+  };
+};
+
+/** 写回选择时的键值：缺省键删除，给出的键原样写入。 */
+export type AssessmentSelectionUpdateV1 = Readonly<Record<string, string | undefined>>;
+
+/** 把本域选择并入查询串：只改给出的键，工程选择器等其余参数原样保留。 */
+export const withAssessmentSelection = (
+  params: URLSearchParams,
+  update: AssessmentSelectionUpdateV1,
+): URLSearchParams => {
+  const next = new URLSearchParams(params);
+  for (const [key, value] of Object.entries(update)) {
+    if (value === undefined) next.delete(key);
+    else next.set(key, value);
+  }
+  return next;
+};
+
+/** 引用成套键写回：标识与版本成套写出，成套删除。 */
+export const assessmentRefUpdate = (
+  prefix: string,
+  ref: KindRef | null,
+): AssessmentSelectionUpdateV1 => ({
+  [prefix]: ref?.reference.entityId,
+  [`${prefix}Version`]: ref?.reference.versionId,
+});
+
+/** 风险输入三键写回：kind/id/version 成套写出，成套删除。 */
+export const assessmentRiskInputUpdate = (ref: KindRef | null): AssessmentSelectionUpdateV1 => ({
+  riskKind: ref?.kind,
+  riskId: ref?.reference.entityId,
+  riskVersion: ref?.reference.versionId,
+});

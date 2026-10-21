@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
@@ -13,14 +13,13 @@ import {
   type PendingRiskItemView,
 } from "../api/operations";
 import { NextPageButton, tableRow } from "./assessmentResponseShared";
+import {
+  ASSESSMENT_ROUTE_TITLES,
+  assessmentTabs,
+  parseAssessmentStartSelection,
+} from "./assessmentShared";
+import AssessmentStartSection from "./AssessmentStartSection";
 import "./assessment-response.css";
-
-const ASSESSMENT_TABS = [
-  { to: "/assessment", label: "待评估" },
-  { to: "/assessment/records", label: "评估记录" },
-  { to: "/assessment/reassessments", label: "重评历史" },
-  { to: "/assessment/matrix", label: "风险矩阵" },
-];
 
 /**
  * P-RA-01 待评估风险（design D-02、D-04）。
@@ -31,10 +30,14 @@ const ASSESSMENT_TABS = [
 export default function PendingAssessmentPage() {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
+  const [searchParams] = useSearchParams();
   const [riskInputKind, setRiskInputKind] = useState<"risk-record" | "external-risk-event">(
     "risk-record",
   );
   const [cursor, setCursor] = useState<string | undefined>(undefined);
+  // 就地表单与候选同页：URL 上的 mode=start 展开表单，参数不自动提交。
+  const startSelection = useMemo(() => parseAssessmentStartSelection(searchParams), [searchParams]);
+  const formOpen = startSelection.formOpen;
 
   const { state, retry } = usePageQuery<PendingCatalogView>(
     (projectId, signal) =>
@@ -52,13 +55,20 @@ export default function PendingAssessmentPage() {
       title: "风险输入",
       width: 280,
       render: (row) => {
-        const ref = tableRow<PendingRiskItemView>(row).riskInput.reference;
+        const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
         return (
           <div className="ar-cell">
-            <Link className="mono" to={projectPath(`assessment/records`)}>
-              {ref.entityId}
+            <Link
+              className="mono"
+              to={projectPath(
+                `assessment/records?riskKind=${encodeURIComponent(riskInput.kind)}` +
+                  `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
+                  `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
+              )}
+            >
+              {riskInput.reference.entityId}
             </Link>
-            <span className="ar-note">{tableRow<PendingRiskItemView>(row).riskInput.kind}</span>
+            <span className="ar-note">{riskInput.kind}</span>
           </div>
         );
       },
@@ -123,11 +133,15 @@ export default function PendingAssessmentPage() {
       title: "操作",
       width: 110,
       render: (row) => {
-        const ref = tableRow<PendingRiskItemView>(row).riskInput.reference;
+        const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
         return (
           <Link
             className="ar-chip"
-            to={projectPath(`assessment/start?riskInput=${encodeURIComponent(ref.entityId)}`)}
+            to={projectPath(
+              `assessment?mode=start&riskKind=${encodeURIComponent(riskInput.kind)}` +
+                `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
+                `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
+            )}
           >
             启动评估
           </Link>
@@ -144,11 +158,11 @@ export default function PendingAssessmentPage() {
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">待评估风险</h1>
+            <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment"]}</h1>
             <p className="page-subtitle">已入库风险输入的评估候选队列</p>
           </div>
         </header>
-        <SectionTabs items={ASSESSMENT_TABS} />
+        <SectionTabs items={assessmentTabs} />
 
         <PageStateView
           state={state}
@@ -188,6 +202,12 @@ export default function PendingAssessmentPage() {
             </Card>
           )}
         </PageStateView>
+
+        {formOpen && (
+          <div style={{ marginTop: 16 }}>
+            <AssessmentStartSection />
+          </div>
+        )}
 
         {state.kind === "ready" && (
           <Card title="候选口径" style={{ marginTop: 16 }}>

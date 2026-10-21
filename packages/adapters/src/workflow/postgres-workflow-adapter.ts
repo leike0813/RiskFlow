@@ -76,6 +76,7 @@ import {
   type AssessmentEntriesReadPortV1,
   type AssessmentRunProjectionV1,
   type AssessmentRunReadPortV1,
+  type AssessmentRunReadTargetV1,
   type AssessmentRunStageV1,
   type WorkflowGraphArtifactBodyV1,
   type WorkflowGraphBodyPortV1,
@@ -482,7 +483,11 @@ const PROOF_STAGE_CODE_V1 = "workflow.binding-proof";
 /** 证明失败：只给稳定类型化错误，不含正文、latest 或目标存在性。 */
 const bindingProofError = (input: {
   readonly code:
-    "AUTHORIZATION_DENIED" | "TERMINAL_FAILURE" | "UNSUPPORTED_CONTRACT" | "BUSINESS_BLOCKED";
+    | "AUTHORIZATION_DENIED"
+    | "TERMINAL_FAILURE"
+    | "TRANSIENT_FAILURE"
+    | "UNSUPPORTED_CONTRACT"
+    | "BUSINESS_BLOCKED";
   readonly causalRunId: string;
   readonly occurredAt: string;
   readonly requiredCapability: ModuleCapabilityV1;
@@ -523,6 +528,26 @@ const bindingProofError = (input: {
         code: input.code,
         category: "technical",
         retryable: false,
+        diagnosticRef: {
+          kind: "diagnostic-artifact",
+          reference: {
+            entityId: `workflow-binding-proof:${input.detailCode}`,
+            versionId: sha256CanonicalJson({
+              detailCode: input.detailCode,
+              runId: input.causalRunId,
+            }),
+          },
+        },
+      });
+    case "TRANSIENT_FAILURE":
+      // 抛出式异常只留下安全诊断引用，不回显异常内容或原始堆栈。
+      return ModuleErrorV1Schema.parse({
+        ...common,
+        code: input.code,
+        category: "technical",
+        retryable: true,
+        attempt: 1,
+        retryPolicyRef: { entityId: "workflow-retry-policy", versionId: "1" },
         diagnosticRef: {
           kind: "diagnostic-artifact",
           reference: {
@@ -1814,25 +1839,30 @@ class WorkflowGraphPersistence {
    * 多个子运行且未选中时 `stages` 为空并给出选择，不合成一条阶段轨迹；读不到即失败，
    * 不用 checkpoint 或推断补齐。
    */
-  async readAssessmentRun(input: {
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
-    readonly workflowRunRef: WorkflowRunRefV1;
-    readonly assessmentRunRef?: WorkflowRunRefV1;
-    readonly resultCursor?: string;
-    readonly reviewTaskCursor?: string;
-  }): Promise<
+  async readAssessmentRun(
+    input: {
+      readonly projectId: string;
+      readonly actorId: string;
+      readonly requestedAt: string;
+      readonly authorization: AuthorizationContextV1;
+      readonly assessmentRunRef?: WorkflowRunRefV1;
+      readonly resultCursor?: string;
+      readonly reviewTaskCursor?: string;
+    } & AssessmentRunReadTargetV1,
+  ): Promise<
     | { readonly kind: "succeeded"; readonly projection: AssessmentRunProjectionV1 }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   > {
     const occurredAt = this.#now().toISOString();
+    const runId =
+      input.workflowRunRef === undefined
+        ? input.workflowRunId
+        : input.workflowRunRef.reference.entityId;
     const failed = (detailCode: string) => ({
       kind: "failed" as const,
       error: bindingProofError({
         code: "BUSINESS_BLOCKED",
-        causalRunId: input.workflowRunRef.reference.entityId,
+        causalRunId: runId,
         occurredAt,
         requiredCapability: "projection.query",
         detailCode,
@@ -1843,7 +1873,7 @@ class WorkflowGraphPersistence {
       kind: "failed" as const,
       error: bindingProofError({
         code: "AUTHORIZATION_DENIED",
-        causalRunId: input.workflowRunRef.reference.entityId,
+        causalRunId: runId,
         occurredAt,
         requiredCapability: "projection.query",
         detailCode: "assessment-run-denied",
@@ -1857,12 +1887,11 @@ class WorkflowGraphPersistence {
       invocationId: workflowGraphReadInvocationIdV1({
         operation: "run-read",
         projectId: input.projectId,
-        targetId: input.workflowRunRef.reference.entityId,
+        targetId: runId,
       }),
       requestedAt: input.requestedAt,
     });
     if (verified === undefined) return denied();
-    const runId = input.workflowRunRef.reference.entityId;
     try {
       const latest = await this.#latestRunStateWith({
         projectId: input.projectId,
@@ -1881,10 +1910,21 @@ class WorkflowGraphPersistence {
       }
       // 图版本是已登记的启动事实：历史工件缺席时失败闭合，不用入口身份反推或编造。
       if (state.graphVersion === undefined) return failed("assessment-run-graph-version-missing");
+      // 裸标识分支：从该运行已登记的正式链边取回完整启动引用，不回显空版本。
+      const workflowRunRef =
+        input.workflowRunRef === undefined
+          ? await this.#stableRunRefFor({
+              projectId: input.projectId,
+              runId,
+              parentRunRef: state.parentRunRef,
+            })
+          : ({ kind: "ok", ref: input.workflowRunRef } as const);
+      if (workflowRunRef.kind === "failed") return failed(workflowRunRef.detailCode);
+      const stableRunRef = workflowRunRef.ref;
       const target = await this.#selectedAssessmentRun({
         projectId: input.projectId,
         parentRunId: runId,
-        parentRunRef: input.workflowRunRef,
+        parentRunRef: stableRunRef,
         parentState: state,
         requested: input.assessmentRunRef,
         verified,
@@ -1909,7 +1949,7 @@ class WorkflowGraphPersistence {
       return {
         kind: "succeeded",
         projection: AssessmentRunProjectionV1Schema.parse({
-          runRef: input.workflowRunRef,
+          runRef: stableRunRef,
           entryMode: state.entryMode,
           status: state.status,
           stage: state.stage,
@@ -1937,9 +1977,93 @@ class WorkflowGraphPersistence {
             : { nextReviewTaskCursor: references.nextReviewTaskCursor }),
         }),
       };
-    } catch {
-      return failed("assessment-run-inconsistent");
+    } catch (error) {
+      // 抛出式 SQL/I/O 异常不再被当成业务缺项：已类型化的模块错误原样保留，
+      // 其余按可重试的安全技术故障收口，不回显异常内容。
+      const typed = ModuleErrorV1Schema.safeParse(error);
+      if (typed.success) return { kind: "failed", error: typed.data };
+      return {
+        kind: "failed",
+        error: bindingProofError({
+          code: "TRANSIENT_FAILURE",
+          causalRunId: runId,
+          occurredAt,
+          requiredCapability: "projection.query",
+          detailCode: "assessment-run-read-unavailable",
+          stageCode: RUN_READ_STAGE_CODE_V1,
+        }),
+      };
     }
+  }
+
+  /**
+   * 裸运行标识的稳定身份解析：只从该运行已登记的正式链边取完整启动引用。
+   *
+   * 来源有两条：本 run_id 的 `run-stage.from_ref`；原状态含 parentRunRef 时，
+   * 该精确父 run_id 登记、from_ref 等于该 parentRunRef 且 to_ref 指向本运行的
+   * `parent-child` 链边。每来源在 SQL 中先限定 relation、kind 与 entityId，
+   * 再对完整引用去重且最多两项；合并去重后恰好一项才使用。
+   * 没有正式链接或存在多义关联即失败，不造引用、不用状态版本或标识前缀顶替。
+   */
+  async #stableRunRefFor(input: {
+    readonly projectId: string;
+    readonly runId: string;
+    readonly parentRunRef: WorkflowRunRefV1 | undefined;
+  }): Promise<
+    | { readonly kind: "ok"; readonly ref: WorkflowRunRefV1 }
+    | { readonly kind: "failed"; readonly detailCode: string }
+  > {
+    const candidates = new Map<string, WorkflowRunRefV1>();
+    const stageRows = await this.#db
+      .selectFrom(LINKS_TABLE)
+      .select(["from_ref"])
+      .distinct()
+      .where("project_id", "=", input.projectId)
+      .where("relation", "=", "run-stage")
+      .where("run_id", "=", input.runId)
+      .where(sql<SqlBool>`from_ref->>'kind' = 'workflow-run'`)
+      .limit(3)
+      .execute();
+    if (stageRows.length > 2)
+      return { kind: "failed", detailCode: "assessment-run-reference-ambiguous" };
+    for (const row of stageRows) {
+      const parsed = WorkflowRunRefV1Schema.safeParse(row.from_ref);
+      if (!parsed.success) continue;
+      candidates.set(
+        `${parsed.data.reference.entityId}@${parsed.data.reference.versionId}`,
+        parsed.data,
+      );
+    }
+    if (input.parentRunRef !== undefined) {
+      const childRows = await this.#db
+        .selectFrom(LINKS_TABLE)
+        .select(["to_ref"])
+        .distinct()
+        .where("project_id", "=", input.projectId)
+        .where("relation", "=", "parent-child")
+        .where("run_id", "=", input.parentRunRef.reference.entityId)
+        .where(sql<SqlBool>`from_ref = ${JSON.stringify(input.parentRunRef)}::jsonb`)
+        .where(sql<SqlBool>`to_ref->>'kind' = 'workflow-run'`)
+        .where(sql<SqlBool>`to_ref->'reference'->>'entityId' = ${input.runId}`)
+        .limit(3)
+        .execute();
+      if (childRows.length > 2) {
+        return { kind: "failed", detailCode: "assessment-run-reference-ambiguous" };
+      }
+      for (const row of childRows) {
+        const parsed = WorkflowRunRefV1Schema.safeParse(row.to_ref);
+        if (!parsed.success) continue;
+        candidates.set(
+          `${parsed.data.reference.entityId}@${parsed.data.reference.versionId}`,
+          parsed.data,
+        );
+      }
+    }
+    if (candidates.size !== 1) {
+      return { kind: "failed", detailCode: "assessment-run-reference-not-registered" };
+    }
+    const [only] = [...candidates.values()];
+    return { kind: "ok", ref: only! };
   }
 
   /**

@@ -4372,13 +4372,24 @@ export class PostgresRiskAssessmentEngine
         },
       });
     }
-    const run = await this.#readRunProjection(command, verified, {
-      kind: "workflow-run",
-      reference: {
-        entityId: command.payload.entityId,
-        versionId: command.payload.versionId ?? "",
-      },
-    });
+    // 缺版本时只给运行标识：由运行拥有方从已登记的稳定关联取回完整启动引用，
+    // 不向内部传空版本再回显。
+    const run = await this.#readRunProjection(
+      command,
+      verified,
+      command.payload.versionId === undefined
+        ? { kind: "id", workflowRunId: command.payload.entityId }
+        : {
+            kind: "ref",
+            workflowRunRef: {
+              kind: "workflow-run",
+              reference: {
+                entityId: command.payload.entityId,
+                versionId: command.payload.versionId,
+              },
+            },
+          },
+    );
     if (run !== undefined) {
       return RiskAssessmentReadResultV1Schema.parse({
         kind: "succeeded",
@@ -4413,7 +4424,7 @@ export class PostgresRiskAssessmentEngine
     const projection = await this.#readRunProjection(
       command,
       verified,
-      command.payload.workflowRunRef,
+      { kind: "ref", workflowRunRef: command.payload.workflowRunRef },
       {
         ...(command.payload.assessmentRunRef === undefined
           ? {}
@@ -4469,13 +4480,17 @@ export class PostgresRiskAssessmentEngine
   async #readRunProjection(
     command: RiskAssessmentReadQueryV1,
     verified: AuthorizationContextV1,
-    workflowRunRef: WorkflowRunRefV1,
+    target:
+      | { readonly kind: "ref"; readonly workflowRunRef: WorkflowRunRefV1 }
+      | { readonly kind: "id"; readonly workflowRunId: string },
     selection?: {
       readonly assessmentRunRef?: WorkflowRunRefV1;
       readonly resultCursor?: string;
       readonly reviewTaskCursor?: string;
     },
   ) {
+    const targetId =
+      target.kind === "ref" ? target.workflowRunRef.reference.entityId : target.workflowRunId;
     const projection = await this.#runRead.readAssessmentRun({
       projectId: command.projectId,
       actorId: command.actorId,
@@ -4485,12 +4500,14 @@ export class PostgresRiskAssessmentEngine
         workflowGraphInvocationIdV1({
           operation: "run-read",
           projectId: command.projectId,
-          targetId: workflowRunRef.reference.entityId,
+          targetId,
         }),
         verified,
         "projection.query",
       ),
-      workflowRunRef,
+      ...(target.kind === "ref"
+        ? { workflowRunRef: target.workflowRunRef }
+        : { workflowRunId: target.workflowRunId }),
       ...(selection?.assessmentRunRef === undefined
         ? {}
         : { assessmentRunRef: selection.assessmentRunRef }),
@@ -4499,8 +4516,14 @@ export class PostgresRiskAssessmentEngine
         ? {}
         : { reviewTaskCursor: selection.reviewTaskCursor }),
     });
-    if (projection.kind !== "succeeded")
-      throw new RiskAssessmentReadFailure(this.#readDenied(command));
+    if (projection.kind !== "succeeded") {
+      // 实际授权拒绝仍与无权同形；其余原安全错误保留原类别、可重试性与关联引用，
+      // 不一律伪装成无权，也不回显原始诊断。
+      if (projection.error.code === "AUTHORIZATION_DENIED") {
+        throw new RiskAssessmentReadFailure(this.#readDenied(command));
+      }
+      throw new RiskAssessmentReadFailure(projection.error);
+    }
     return projection.projection;
   }
 

@@ -334,6 +334,23 @@ export default function RiskDetailPage() {
                       <dt>审计引用</dt>
                       <dd className="mono">{detail.auditTrailRef.reference.entityId}</dd>
                     </div>
+                    <div className="rdp-field">
+                      <dt>就地评估</dt>
+                      <dd>
+                        <Link
+                          to={projectPath(
+                            "/assessment?mode=start" +
+                              "&riskKind=standardized-risk-record" +
+                              "&riskId=" +
+                              encodeURIComponent(detail.riskRecordRef.reference.entityId) +
+                              "&riskVersion=" +
+                              encodeURIComponent(detail.riskRecordRef.reference.versionId),
+                          )}
+                        >
+                          在评估工作区就地评估该风险
+                        </Link>
+                      </dd>
+                    </div>
                     {detail.supersededBy !== undefined && (
                       <div className="rdp-field">
                         <dt>取代关系</dt>

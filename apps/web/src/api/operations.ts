@@ -23,6 +23,8 @@ import {
   type RiskRecordReadSuccessV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
+import { RiskAssessmentRecordSchema, type RiskAssessmentRecord } from "@riskflow/contracts/records";
+import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
 
 // ------------------------------------------------------------------ 解码工具
 
@@ -2264,13 +2266,13 @@ const asRecordCatalogItem = (value: unknown): AssessmentRecordCatalogItemView =>
 
 export interface ReassessmentHistoryItemView extends AssessmentRecordCatalogItemView {
   readonly reason?: string;
-  readonly changedInputRefs: readonly KindRef[];
+  readonly changedInputRefs: readonly ContractReferenceV1[];
 }
 
 const asReassessmentHistoryItem = (value: unknown): ReassessmentHistoryItemView => ({
   ...asRecordCatalogItem(value),
   ...(asRecord(value).reason === undefined ? {} : { reason: asString(asRecord(value).reason) }),
-  changedInputRefs: asArray(asRecord(value).changedInputRefs).map(asKindRef),
+  changedInputRefs: asArray(asRecord(value).changedInputRefs).map(asContractReference),
 });
 
 export interface AssessmentIndicatorExplanationView {
@@ -2633,14 +2635,17 @@ export const readReassessmentHistory = async (
 export interface AssessmentRecordView {
   readonly kind: "record-read";
   readonly actorId: string;
-  readonly record: unknown;
+  /** 评估记录正文按领域唯一 Schema 解码，页面不另写字段镜像。 */
+  readonly record: RiskAssessmentRecord;
   readonly assessmentRecordRef: KindRef;
   readonly preparationSnapshotRef: KindRef;
   readonly inputSnapshotRef: KindRef;
   readonly entryMode: string;
   readonly previousAssessmentRecordRef?: KindRef;
   readonly reassessmentReason?: string;
-  readonly changedInputRefs: readonly KindRef[];
+  readonly changedInputRefs: readonly ContractReferenceV1[];
+  /** 冻结适用性三维度：取该记录保存的适用性元数据快照。 */
+  readonly applicability: ApplicabilityMetadataView;
   readonly configurationRefs: AssessmentConfigurationRefsView;
   readonly indicators: readonly AssessmentIndicatorExplanationView[];
   readonly axes: {
@@ -2667,10 +2672,12 @@ export const readAssessmentRecord = async (
   );
   if (result.kind !== "record-read") throw drift();
   const axes = asRecord(result.axes);
+  const record = RiskAssessmentRecordSchema.safeParse(result.record);
+  if (!record.success) throw drift();
   return {
     kind: "record-read",
     actorId: asString(result.actorId),
-    record: result.record,
+    record: record.data,
     assessmentRecordRef: asKindRef(result.assessmentRecordRef),
     preparationSnapshotRef: asKindRef(result.preparationSnapshotRef),
     inputSnapshotRef: asKindRef(result.inputSnapshotRef),
@@ -2681,7 +2688,8 @@ export const readAssessmentRecord = async (
     ...(result.reassessmentReason === undefined
       ? {}
       : { reassessmentReason: asString(result.reassessmentReason) }),
-    changedInputRefs: asArray(result.changedInputRefs).map(asKindRef),
+    changedInputRefs: asArray(result.changedInputRefs).map(asContractReference),
+    applicability: asApplicabilityMetadata(result.applicability),
     configurationRefs: asConfigurationRefs(result.configurationRefs),
     indicators: asArray(result.indicators).map(asIndicatorExplanation),
     axes: { possibility: asAxis(axes.possibility), consequence: asAxis(axes.consequence) },
@@ -3724,17 +3732,6 @@ export const readWarningResponseResolve = async (
  */
 export type StartAssessmentEntryMode = "assess" | "reassess";
 
-/** 重评原因沿 vocabulary 的唯一常量，不在页面另写一份枚举。 */
-export const WORKFLOW_REASSESSMENT_REASONS_V1 = [
-  "monitoring-snapshot",
-  "applicability-metadata",
-  "applicable-rule-set",
-  "weight-strategy",
-  "risk-matrix",
-] as const;
-
-export type WorkflowReassessmentReasonV1 = (typeof WORKFLOW_REASSESSMENT_REASONS_V1)[number];
-
 export interface StartAssessmentInput {
   readonly commandId: string;
   readonly graphVersion: VersionRef;
@@ -3746,7 +3743,8 @@ export interface StartAssessmentInput {
   readonly monitoringSnapshotRefs?: readonly KindRef[];
   readonly previousAssessmentRecordRef?: KindRef;
   readonly reason?: WorkflowReassessmentReasonV1;
-  readonly changedInputRefs?: readonly KindRef[];
+  /** 变化引用是任意契约引用的 1～64 项集合：保留完整引用，不缩成种类枚举。 */
+  readonly changedInputRefs?: readonly ContractReferenceV1[];
 }
 
 /** P-RA-02 启动初评或重评；返回登记的运行引用，页面据此跳运行深链。 */

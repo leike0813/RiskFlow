@@ -7,6 +7,7 @@ import {
 } from "./routes.js";
 import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
+import { ASSESSMENT_ROUTE_TITLES } from "../pages/assessmentShared.js";
 
 /**
  * C37 D-17：完整业务界面的生产路由注册表。
@@ -231,7 +232,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
   {
     routeId: "assessment.root",
     path: "/assessment",
-    title: "待评估",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment"],
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
@@ -239,19 +240,9 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     load: () => import("../pages/PendingAssessmentPage.js"),
   },
   {
-    routeId: "business.assessment.start",
-    path: "/assessment/start",
-    title: "发起评估",
-    section: "assessment",
-    regions: [{ key: "main", kind: "run" }],
-    contextRequirement: "project",
-    requiredViewCapability: null,
-    load: () => import("../pages/StartAssessmentPage.js"),
-  },
-  {
     routeId: "business.assessment.runsparam",
     path: "/assessment/runs/:runId",
-    title: "评估运行",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment/runs/:runId"],
     section: "assessment",
     regions: [{ key: "main", kind: "run" }],
     contextRequirement: "project",
@@ -261,7 +252,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
   {
     routeId: "business.assessment.records",
     path: "/assessment/records",
-    title: "评估记录",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment/records"],
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
@@ -271,7 +262,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
   {
     routeId: "business.assessment.recordsparam",
     path: "/assessment/records/:recordId",
-    title: "评估记录详情",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment/records/:recordId"],
     section: "assessment",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
@@ -281,22 +272,12 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
   {
     routeId: "business.assessment.matrix",
     path: "/assessment/matrix",
-    title: "风险矩阵",
+    title: ASSESSMENT_ROUTE_TITLES["/assessment/matrix"],
     section: "assessment",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
     requiredViewCapability: null,
     load: () => import("../pages/AssessmentMatrixPage.js"),
-  },
-  {
-    routeId: "business.assessment.reassessments",
-    path: "/assessment/reassessments",
-    title: "重评估",
-    section: "assessment",
-    regions: [{ key: "main", kind: "list" }],
-    contextRequirement: "project",
-    requiredViewCapability: null,
-    load: () => import("../pages/ReassessmentsPage.js"),
   },
 
   // 预警与处置

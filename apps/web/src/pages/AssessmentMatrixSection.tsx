@@ -1,0 +1,344 @@
+import { Link } from "react-router-dom";
+import { PageStateView } from "../components/PageStateView";
+import { usePageQuery, useProjectPath } from "../api/engineering";
+import {
+  readAssessmentRecordCatalog,
+  readCurrentReleaseSet,
+  readKnowledgeRelease,
+  type AssessmentRecordCatalogItemView,
+  type GovernanceReleaseView,
+  type KindRef,
+  type VersionRef,
+} from "../api/operations";
+import { RiskMatrixVersionChart, type RiskMatrixDefinition } from "../charts/RiskMatrixChart";
+import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
+import "./assessment-response.css";
+
+/**
+ * 矩阵定义直接由版本化风险矩阵发布正文投影：刻度取真实分带标识（落点按同一标识匹配），
+ * 等级顺序取登记的 ordinal。页面不假设 5×5，也不假设等级是四档。可接受区需要另行取得
+ * 风险可接受阈值正文才可绘制，本区不据等级顺序推测阈值，因此不渲染该边界。
+ */
+const definitionOf = (
+  release: GovernanceReleaseView,
+): {
+  readonly definition: RiskMatrixDefinition;
+  readonly matrixId: string;
+} | null => {
+  if (release.body.definitionType !== "risk-matrix") return null;
+  const matrix = release.body.matrix;
+  const levels = [...matrix.riskLevels].sort((a, b) => a.ordinal - b.ordinal);
+  const cellLevels = matrix.possibilityBands.map((possibilityBand) =>
+    matrix.consequenceBands.map((consequenceBand) => {
+      const cell = matrix.cells.find(
+        (candidate) =>
+          candidate.possibilityBandId === possibilityBand.bandId &&
+          candidate.consequenceBandId === consequenceBand.bandId,
+      );
+      return cell?.riskLevelId ?? "";
+    }),
+  );
+  return {
+    matrixId: matrix.matrixId,
+    definition: {
+      probability: {
+        label: "发生可能性 P",
+        ticks: matrix.possibilityBands.map((band) => band.bandId),
+      },
+      consequence: {
+        label: "后果严重度 C",
+        ticks: matrix.consequenceBands.map((band) => band.bandId),
+      },
+      levels: levels.map((level) => ({
+        key: level.levelId,
+        label: level.levelId + "（序 " + level.ordinal + "）",
+        // 配色只由发布登记的顺序决定；不在界面重算分带或等级。
+        ordinal: level.ordinal,
+      })),
+      cellLevels,
+    },
+  };
+};
+
+const releaseKeyOf = (ref: VersionRef): string => ref.entityId + "@" + ref.versionId;
+
+/** 冻结矩阵发布按引用去重后各自精确读取；并发上限 4，目录页内引用最多 50 条。 */
+const MATRIX_READ_CONCURRENCY = 4;
+
+const mapBounded = async <T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> => {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await run(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+};
+
+/** 矩阵落点：来自记录保存的决策工件，界面不重算。 */
+export interface AssessmentMatrixPlotV1 {
+  readonly possibilityBandId: string;
+  readonly consequenceBandId: string;
+}
+
+/** 精确选择：记录、矩阵发布、风险输入或无选择（当前页目录）。 */
+export type AssessmentMatrixTargetV1 =
+  | {
+      readonly kind: "record";
+      readonly releaseRef: VersionRef;
+      readonly plots: readonly AssessmentMatrixPlotV1[];
+    }
+  | {
+      readonly kind: "release";
+      readonly releaseRef: VersionRef;
+      readonly riskInput: KindRef | null;
+    }
+  | { readonly kind: "risk-input"; readonly riskInput: KindRef }
+  | { readonly kind: "catalog" };
+
+interface MatrixGroupV1 {
+  readonly key: string;
+  readonly releaseRef: VersionRef;
+  readonly plots: readonly AssessmentMatrixPlotV1[];
+  readonly records: readonly AssessmentRecordCatalogItemView[];
+}
+
+interface MatrixReadResultV1 {
+  readonly groups: readonly (MatrixGroupV1 & { readonly release: GovernanceReleaseView | null })[];
+}
+
+const plotsOf = (items: readonly AssessmentRecordCatalogItemView[]): AssessmentMatrixPlotV1[] =>
+  items.map((item) => ({
+    possibilityBandId: item.matrixPlot.possibilityBandId,
+    consequenceBandId: item.matrixPlot.consequenceBandId,
+  }));
+
+/** 按冻结发布分组：同标识不同 kind／版本不合并。 */
+const groupByRelease = (items: readonly AssessmentRecordCatalogItemView[]): MatrixGroupV1[] => {
+  const byRelease = new Map<string, AssessmentRecordCatalogItemView[]>();
+  for (const item of items) {
+    const key = releaseKeyOf(item.matrixPlot.riskMatrixRef);
+    const bucket = byRelease.get(key);
+    if (bucket === undefined) byRelease.set(key, [item]);
+    else bucket.push(item);
+  }
+  return [...byRelease.entries()].map(([key, grouped]) => ({
+    key,
+    releaseRef: grouped[0]!.matrixPlot.riskMatrixRef,
+    plots: plotsOf(grouped),
+    records: grouped,
+  }));
+};
+
+/**
+ * P-RA-06 共享冻结矩阵区（design D-02、D-06）。
+ *
+ * 同一份内容供评估详情与保留的无导航矩阵路径使用：定义与配色取精确发布正文，
+ * 落点取记录保存的决策工件。各发布组独立失败，有效组不被另组故障抹去；
+ * 读取失败只让本区失败，不让已获准的评估正文消失，也不退回当前矩阵版本。
+ */
+export default function AssessmentMatrixSection({
+  target,
+}: {
+  readonly target: AssessmentMatrixTargetV1;
+}) {
+  const projectPath = useProjectPath();
+
+  const matrix = usePageQuery<MatrixReadResultV1>(
+    async (projectId, signal) => {
+      const groups: MatrixGroupV1[] = [];
+      if (target.kind === "record") {
+        groups.push({
+          key: releaseKeyOf(target.releaseRef),
+          releaseRef: target.releaseRef,
+          plots: target.plots,
+          records: [],
+        });
+      } else if (target.kind === "release") {
+        const page =
+          target.riskInput === null
+            ? null
+            : await readAssessmentRecordCatalog(
+                projectId,
+                { riskInput: target.riskInput, riskMatrixVersion: target.releaseRef },
+                signal,
+              );
+        groups.push({
+          key: releaseKeyOf(target.releaseRef),
+          releaseRef: target.releaseRef,
+          plots: page === null ? [] : plotsOf(page.items),
+          records: page?.items ?? [],
+        });
+      } else {
+        const page = await readAssessmentRecordCatalog(
+          projectId,
+          target.kind === "risk-input" ? { riskInput: target.riskInput } : {},
+          signal,
+        );
+        groups.push(...groupByRelease(page.items));
+        if (groups.length === 0 && target.kind === "catalog") {
+          // 页内没有记录时才读当前获准的矩阵发布，只用于呈现合法空网格。
+          const set = await readCurrentReleaseSet(projectId, signal);
+          const ref = set.find((entry) => entry.definitionType === "risk-matrix")?.releaseRef;
+          if (ref !== undefined) {
+            groups.push({
+              key: releaseKeyOf(ref.reference),
+              releaseRef: ref.reference,
+              plots: [],
+              records: [],
+            });
+          }
+        }
+      }
+      const unique = new Map<string, VersionRef>();
+      for (const group of groups) unique.set(group.key, group.releaseRef);
+      const refs = [...unique.values()].slice(0, 50);
+      const releases = await mapBounded(refs, MATRIX_READ_CONCURRENCY, async (reference) => {
+        try {
+          return await readKnowledgeRelease(
+            projectId,
+            { kind: "knowledge-release", reference },
+            signal,
+          );
+        } catch {
+          // 单个发布读取失败只让该组失败，不影响其它组。
+          return null;
+        }
+      });
+      const releaseByKey = new Map(
+        refs.map((reference, index) => [releaseKeyOf(reference), releases[index] ?? null]),
+      );
+      return {
+        groups: groups.map((group) => ({
+          ...group,
+          release: releaseByKey.get(group.key) ?? null,
+        })),
+      };
+    },
+    [
+      target.kind,
+      target.kind === "record" ? target.releaseRef.entityId : "",
+      target.kind === "record" ? target.releaseRef.versionId : "",
+      target.kind === "release" ? target.releaseRef.entityId : "",
+      target.kind === "release" ? target.releaseRef.versionId : "",
+      target.kind === "release" && target.riskInput !== null
+        ? target.riskInput.reference.entityId
+        : "",
+      target.kind === "risk-input" ? target.riskInput.reference.entityId : "",
+    ],
+  );
+
+  return (
+    <PageStateView
+      state={matrix.state}
+      title="风险矩阵"
+      emptyMessage="该选择暂无已登记的落点"
+      onRetry={matrix.retry}
+    >
+      {({ groups }) =>
+        groups.length === 0 ? (
+          <FieldCard title="风险矩阵">
+            <p className="ar-note">当前工程尚无已生效的风险矩阵发布，无法绘制矩阵。</p>
+          </FieldCard>
+        ) : (
+          groups.map((group, index) => {
+            const built = group.release === null ? null : definitionOf(group.release);
+            return (
+              <div key={group.key} style={index === 0 ? undefined : { marginTop: 16 }}>
+                <FieldCard title={"风险矩阵 · " + (built?.matrixId ?? group.releaseRef.entityId)}>
+                  {group.release === null ? (
+                    <>
+                      <p className="ar-note">
+                        该矩阵发布读取失败，本组不可用；不影响其它组与已获准的评估正文。
+                      </p>
+                      <button type="button" className="ar-chip" onClick={matrix.retry}>
+                        重试
+                      </button>
+                    </>
+                  ) : built === null ? (
+                    <p className="ar-note">该发布不是风险矩阵定义，本组不可用。</p>
+                  ) : (
+                    <>
+                      <RiskMatrixVersionChart
+                        definition={built.definition}
+                        title="P/C 风险矩阵"
+                        emptyMessage="该矩阵版本下本页暂无落点"
+                        plots={group.plots}
+                      />
+                      <dl style={{ marginTop: 12 }}>
+                        <FieldRow label="矩阵发布">
+                          <VersionRefText reference={group.release.releaseRef.reference} />
+                        </FieldRow>
+                        <FieldRow label="矩阵定义">
+                          <VersionRefText reference={group.release.definitionRef.reference} />
+                        </FieldRow>
+                        <FieldRow label="生效时点">
+                          <span className="mono">{group.release.effectiveFrom}</span>
+                        </FieldRow>
+                        <FieldRow label="本页落点数">
+                          <span className="mono">{group.plots.length}</span>
+                        </FieldRow>
+                      </dl>
+                    </>
+                  )}
+                  {group.records.length > 0 && (
+                    <table className="data-table" style={{ marginTop: 12 }}>
+                      <thead>
+                        <tr>
+                          <th>评估记录</th>
+                          <th>矩阵版本</th>
+                          <th>落点</th>
+                          <th>风险等级</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.records.map((record) => (
+                          <tr key={record.assessmentRecordRef.reference.entityId}>
+                            <td>
+                              <Link
+                                className="mono"
+                                to={projectPath(
+                                  "assessment/records/" +
+                                    record.assessmentRecordRef.reference.entityId +
+                                    "?version=" +
+                                    record.assessmentRecordRef.reference.versionId,
+                                )}
+                              >
+                                {record.assessmentRecordRef.reference.entityId}
+                              </Link>
+                            </td>
+                            <td className="mono">
+                              {record.matrixPlot.riskMatrixRef.entityId} ·{" "}
+                              {record.matrixPlot.riskMatrixRef.versionId}
+                            </td>
+                            <td className="mono">
+                              {record.matrixPlot.possibilityBandId} ×{" "}
+                              {record.matrixPlot.consequenceBandId}
+                            </td>
+                            <td className="mono">
+                              {record.matrixPlot.riskLevelId}（序{" "}
+                              {record.matrixPlot.riskLevelOrdinal}）
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </FieldCard>
+              </div>
+            );
+          })
+        )
+      }
+    </PageStateView>
+  );
+}

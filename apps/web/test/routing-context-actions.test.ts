@@ -24,6 +24,11 @@ import {
   type WebActionV1,
 } from "../src/shared/actions.js";
 import { navigationPermission, WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
+import {
+  parseAssessmentMatrixSelection,
+  parseAssessmentRecordsSelection,
+  parseAssessmentStartSelection,
+} from "../src/pages/assessmentShared.js";
 
 const scope: SpatialScopeRefV1 = {
   kind: "spatial-scope",
@@ -361,5 +366,90 @@ describe("C37 旧前缀别名与质量子路径", () => {
     });
     // /assessment 仍是 section 根，质量页不占用它。
     expect(resolveWebRoute("/assessment", registry).kind).toBe("matched");
+  });
+});
+
+describe("评估域 URL 精确选择", () => {
+  it("成套引用才可用，缺一半不补齐", () => {
+    const complete = parseAssessmentStartSelection(
+      new URLSearchParams(
+        "mode=start&entryMode=reassess&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v2&scope=scope-1&scopeVersion=sv1&applicability=app-1&applicabilityVersion=av1&previous=rec-1&previousVersion=rv1",
+      ),
+    );
+    expect(complete.formOpen).toBe(true);
+    expect(complete.entryMode).toEqual({ kind: "selected", value: "reassess" });
+    expect(complete.riskInput).toEqual({
+      kind: "selected",
+      value: {
+        kind: "standardized-risk-record",
+        reference: { entityId: "risk-1", versionId: "v2" },
+      },
+    });
+    expect(complete.spatialScope).toEqual({
+      kind: "selected",
+      value: { kind: "spatial-scope", reference: { entityId: "scope-1", versionId: "sv1" } },
+    });
+    expect(complete.applicability.kind).toBe("selected");
+    expect(complete.previousRecord.kind).toBe("selected");
+
+    // 缺版本、缺标识与重复参数都不任选其一。
+    for (const query of [
+      "riskKind=standardized-risk-record&riskId=risk-1",
+      "riskId=risk-1&riskVersion=v2",
+      "riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v1&riskVersion=v2",
+      "riskKind=unknown-kind&riskId=risk-1&riskVersion=v1",
+    ]) {
+      expect(parseAssessmentStartSelection(new URLSearchParams(query)).riskInput.kind).toBe(
+        "unavailable",
+      );
+    }
+    // 全缺省时是缺省，不是不可用。
+    expect(parseAssessmentStartSelection(new URLSearchParams("")).riskInput.kind).toBe("absent");
+  });
+
+  it("旧候选链接的非完整提示不猜种类与版本，与完整三键冲突时拒绝", () => {
+    const hintOnly = parseAssessmentStartSelection(new URLSearchParams("riskInput=risk-1"));
+    expect(hintOnly.riskInput).toEqual({ kind: "absent" });
+    expect(hintOnly.riskInputHint).toBe("risk-1");
+
+    const agreeing = parseAssessmentStartSelection(
+      new URLSearchParams(
+        "riskInput=risk-1&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v1",
+      ),
+    );
+    expect(agreeing.riskInput.kind).toBe("selected");
+
+    const conflicting = parseAssessmentStartSelection(
+      new URLSearchParams(
+        "riskInput=risk-9&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v1",
+      ),
+    );
+    expect(conflicting.riskInput.kind).toBe("unavailable");
+  });
+
+  it("记录页与矩阵页的主体选择互斥且各自成套", () => {
+    const records = parseAssessmentRecordsSelection(
+      new URLSearchParams("tab=history&entryMode=reassess"),
+    );
+    expect(records.tab).toEqual({ kind: "selected", value: "history" });
+    expect(records.entryMode).toEqual({ kind: "selected", value: "reassess" });
+    expect(parseAssessmentRecordsSelection(new URLSearchParams("tab=other")).tab.kind).toBe(
+      "unavailable",
+    );
+
+    const matrix = parseAssessmentMatrixSelection(
+      new URLSearchParams("record=rec-1&recordVersion=rv1"),
+    );
+    expect(matrix.record.kind).toBe("selected");
+    expect(matrix.riskInput.kind).toBe("absent");
+
+    // 记录与风险输入是两种互斥主体：同时给出即不可定位。
+    const conflicting = parseAssessmentMatrixSelection(
+      new URLSearchParams(
+        "record=rec-1&recordVersion=rv1&riskKind=external-risk-event&riskId=ev-1&riskVersion=ev1",
+      ),
+    );
+    expect(conflicting.record.kind).toBe("unavailable");
+    expect(conflicting.riskInput.kind).toBe("unavailable");
   });
 });

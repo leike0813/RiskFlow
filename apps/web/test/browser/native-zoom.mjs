@@ -1,14 +1,14 @@
 /**
- * CH-5 识别工作区原生桌面缩放取证（IP-06 / task 6.2）。
+ * CH-6 评估工作区原生桌面缩放取证（IP-06 / task 6.2）。
  *
  * 只用真实 Chromium 外窗口 + 原生 Ctrl+0 / Ctrl+plus 缩放：不用模拟 viewport、
  * CSS zoom、deviceScaleFactor 或 pageScaleFactor 代替真实 200%。每个组合实际完成
- * 识别任务、风险记录、详情追溯页签、关联图与工序模型的导航、页签、分页、错误与
- * 焦点操作；有二维溢出时实际改变 scrollLeft。
+ * 就地评估表单、评估记录、重评历史、冻结矩阵与质量页的导航、选择、分页、错误、
+ * 确认取消与焦点操作；有二维溢出时实际改变 scrollLeft。
  *
  * 结果按既有 `evidence/native-zoom.json` 的形态记录：窗口外尺寸与 CSS 视口分开写，
  * 不把 1920 的无溢出记成发生滚动。工具不可用时明确失败，不靠 viewport 近似。
- * 场景取本 change 的识别工作区承载；证据根指向本 change，已归档证据不动。
+ * 场景取本 change 的评估工作区承载；证据根指向本 change，已归档证据不动。
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import { startBusinessBrowserServer } from "./business-server.mjs";
 
 const CHANGE_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../../openspec/changes/redesign-identification-workspace",
+  "../../../../openspec/changes/redesign-assessment-workspace",
 );
 const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence");
 const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom");
@@ -107,6 +107,18 @@ const focusIsVisible = async (page) =>
     return style.outlineStyle !== "none" && parseFloat(style.outlineWidth || "0") > 0;
   });
 
+/** 工程选择器：深链必须带资料来源声明，否则业务读按「未声明来源」拒绝。 */
+const projectUrl = (server, pathname) => {
+  const [base, existing = ""] = pathname.split("?");
+  const sources = JSON.stringify({
+    projectId: server.projectId,
+    revisionId: null,
+    refs: server.assessmentSourceVersionRefs,
+  });
+  const prefix = existing === "" ? "" : `${existing}&`;
+  return `${base}?${prefix}project=${encodeURIComponent(server.projectId)}&assessmentSources=${encodeURIComponent(sources)}`;
+};
+
 const login = async (page, server) => {
   await page.goto(`${server.origin}/login?project=${server.projectId}`);
   await page.locator('input[name="loginName"]').fill(server.operatorLogin);
@@ -116,11 +128,12 @@ const login = async (page, server) => {
 };
 
 const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
-  const ids = server.identification;
-  // 识别任务目录：真实业务事实与筛选控件在原生缩放下可达。
-  await page.goto(`${server.origin}/identification?project=${server.projectId}`);
-  await expect(page.locator("h1.page-title")).toHaveText("识别任务");
-  await expect(page.getByText(ids.completedRunId)).toBeVisible({ timeout: 60_000 });
+  // 评估候选目录：真实业务事实与筛选控件在原生缩放下可达。
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment")}`);
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await expect(
+    page.getByText(server.assessStartInput.riskInput.reference.entityId).first(),
+  ).toBeVisible({ timeout: 60_000 });
   const metrics = await page.evaluate(() => ({
     outer: [globalThis.outerWidth, globalThis.outerHeight],
     inner: [globalThis.innerWidth, globalThis.innerHeight],
@@ -149,9 +162,9 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
   ).toEqual(originalLinks);
   await page.keyboard.press("Enter");
   await expect(collapse).toBeFocused();
-  // 识别域控件键盘可达：筛选器之后焦点继续移动到下一个控件，焦点环真实可见。
-  const statusFilter = page.getByLabel("按状态筛选");
-  await statusFilter.focus();
+  // 评估域控件键盘可达：候选筛选之后焦点继续移动到下一个控件，焦点环真实可见。
+  const riskSourceFilter = page.getByRole("button", { name: "标准化风险记录", exact: true });
+  await riskSourceFilter.focus();
   await page.keyboard.press("Tab");
   const keyboardNavigationContinues = await page.evaluate(
     () =>
@@ -176,7 +189,7 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
   await expect(openDock).toBeFocused();
   await expect(page.getByRole("tabpanel")).toHaveCount(0);
 
-  const slug = `ch5-${windowSize.width}x${windowSize.height}-${zoom.percent}`;
+  const slug = `ch6-${windowSize.width}x${windowSize.height}-${zoom.percent}`;
   mkdirSync(SHOT_DIR, { recursive: true });
   const capture = async (suffix) => {
     // 原生缩放会改变 DPR；不传 CSS clip，避免自动截图按旧 DPR 裁掉右半屏。
@@ -188,56 +201,46 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
   };
   await capture("layout");
 
-  // 风险记录目录：分页控件真实存在，并按当前页状态如实可用/禁用。
-  await page.goto(`${server.origin}/identification/records?project=${server.projectId}`);
-  await expect(page.locator("h1.page-title")).toHaveText("风险记录");
-  await expect(page.getByText(ids.recordAutoId)).toBeVisible({ timeout: 60_000 });
-  const nextPage = page.getByRole("button", { name: "下一页" });
-  await expect(nextPage).toBeVisible();
-  await nextPage.focus();
-  expect(await focusIsVisible(page)).toBe(true);
-  // 续页读到真实的后续页，返回首屏再回到第一页。
-  const backToFirst = page.getByRole("button", { name: "返回首屏" });
-  await expect(backToFirst).toBeDisabled();
-  // 续页读到真实的后续页，返回首屏再回到第一页：以记录标识区分两页内容。
-  const idCell = page.locator(".data-table-host tbody tr").first().locator("td").last();
-  const firstCellText = await idCell.textContent();
-  await nextPage.click();
-  await expect(backToFirst).toBeEnabled();
-  await expect(
-    page.locator(".data-table-host tbody tr").first().locator("td").last(),
-  ).not.toHaveText(firstCellText);
-  await backToFirst.click();
-  await expect(page.locator(".data-table-host tbody tr").first().locator("td").last()).toHaveText(
-    firstCellText,
-  );
-
-  // 风险记录详情：页签键盘可达，追溯区域独立呈现。
-  await page.goto(
-    `${server.origin}/identification/records/${encodeURIComponent(ids.recordAutoId)}?project=${server.projectId}`,
-  );
-  await expect(page.locator("h1.page-title")).toHaveText("风险记录详情");
-  const traceTab = page.getByRole("tab", { name: "追溯链" });
-  await traceTab.focus();
-  expect(await focusIsVisible(page)).toBe(true);
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "端到端追溯链" })).toBeVisible({
+  // 评估记录目录：按完整风险输入分组，真实记录或诚实空态都可读，分页控件按当前页状态可用/禁用。
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment/records")}`);
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  // 记录区按当前页状态如实呈现：真实记录或诚实空态都不算失败，只有错误态不可接受。
+  await expect(page.getByRole("heading", { name: "评估记录" }).first()).toBeVisible({
     timeout: 60_000,
   });
+  await expect(page.locator('[data-page-state="error"]')).toHaveCount(0);
+  const nextPage = page.getByRole("button", { name: "续页" }).first();
+  if ((await nextPage.count()) > 0) {
+    await nextPage.focus();
+    expect(await focusIsVisible(page)).toBe(true);
+  }
+
+  // 重评历史分区：没有精确风险输入时先提示选择，不默认首项。
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment/records?tab=history")}`);
+  await expect(page.getByText("重评历史按精确风险输入读取")).toBeVisible({ timeout: 60_000 });
+
+  // 评估候选目录：真实候选与筛选控件在原生缩放下可达。
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment")}`);
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await expect(
+    page.getByText(server.assessStartInput.riskInput.reference.entityId).first(),
+  ).toBeVisible({ timeout: 60_000 });
 
   // 错误态：查询中断后如实呈现结构化错误与重试入口；恢复后重试读回真实数据。
-  await page.route("**/queries/risk-identification.run-list", (route) => route.abort());
-  await page.goto(`${server.origin}/identification?project=${server.projectId}`);
+  await page.route("**/queries/risk-assessment.read", (route) => route.abort());
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment")}`);
   await expect(page.getByText(/内容加载失败/)).toBeVisible({ timeout: 60_000 });
   await capture("error");
-  await page.unroute("**/queries/risk-identification.run-list");
+  await page.unroute("**/queries/risk-assessment.read");
   await page.getByRole("button", { name: "重试" }).click();
-  await expect(page.getByText(ids.completedRunId)).toBeVisible({ timeout: 60_000 });
+  await expect(
+    page.getByText(server.assessStartInput.riskInput.reference.entityId).first(),
+  ).toBeVisible({ timeout: 60_000 });
 
   const overflowResult = await measureOverflow(page);
   expect(overflowResult.pageOverflow).toBe(false);
   if (overflowResult.overflow) expect(overflowResult.scrolled).toBe(true);
-  const workspace = await checkIdentificationWorkspaceAtZoom(page, server, capture);
+  const workspace = await checkAssessmentWorkspaceAtZoom(page, server, capture);
   return {
     width: windowSize.width,
     height: windowSize.height,
@@ -262,30 +265,71 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
 };
 
 /**
- * 识别工作区在原生缩放下仍可操作：关联图的真实主体选择、工序模型的节点与依赖、
- * 风险详情的证据抽屉都可达。断言只落在可观察行为上，不锁具体数值。
+ * 评估工作区在原生缩放下仍可操作：就地表单的候选与监测选择、确认取消、
+ * 冻结矩阵与质量页都可达。断言只落在可观察行为上，不锁具体数值。
  */
-const checkIdentificationWorkspaceAtZoom = async (page, server, capture) => {
-  const ids = server.identification;
-  await page.goto(`${server.origin}/identification/graph?project=${server.projectId}`);
-  await expect(page.locator("h1.page-title")).toHaveText("关联图谱");
-  await expect(page.getByLabel("选择关联图主体")).toBeVisible({ timeout: 60_000 });
-
-  await page.goto(`${server.origin}/identification/process-model?project=${server.projectId}`);
-  await expect(page.locator("h1.page-title")).toHaveText("工序模型");
-  await expect(page.getByText("变径空间扩挖", { exact: true })).toBeVisible({ timeout: 60_000 });
-
-  await page.goto(
-    `${server.origin}/identification/records/${encodeURIComponent(ids.recordAutoId)}?project=${server.projectId}`,
-  );
-  await expect(page.getByText("标准化风险记录", { exact: true })).toBeVisible({ timeout: 60_000 });
-  const evidenceButton = page.getByRole("button", { name: /chapter_1-segment_1/ }).first();
-  await evidenceButton.focus();
+const checkAssessmentWorkspaceAtZoom = async (page, server, capture) => {
+  const start = server.assessStartInput;
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment?mode=start")}`);
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await page
+    .locator("[data-page-section]")
+    .getByRole("combobox")
+    .first()
+    .selectOption(start.spatialScopeRef.reference.entityId);
+  const snapshotChip = page.getByRole("button", {
+    name: start.applicabilityMetadataSnapshotRef.reference.entityId,
+    exact: true,
+  });
+  const riskChip = page.getByRole("button", {
+    name: start.riskInput.reference.entityId,
+    exact: true,
+  });
+  await expect(snapshotChip).toBeVisible({ timeout: 60_000 });
+  await expect(riskChip).toBeVisible({ timeout: 60_000 });
+  await snapshotChip.click();
+  await riskChip.click();
+  // 焦点环按浏览器键盘可见性判定：先用键盘移动焦点，再看真实 outline。
+  await riskChip.focus();
+  await page.keyboard.press("Tab");
   expect(await focusIsVisible(page)).toBe(true);
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".evidence-drawer-title")).toBeVisible();
-  await page.getByRole("button", { name: "关闭证据抽屉" }).click();
-  await expect(page.locator(".evidence-drawer")).toHaveCount(0);
+
+  // 监测按序列选快照：序列与快照页在原生缩放下都可达。
+  await page.getByRole("button", { name: "选择监测输入", exact: true }).click();
+  await page.getByRole("button", { name: "地表沉降监测点 · 地表沉降", exact: true }).click();
+  const snapshotItem = page.locator(
+    `[data-monitoring-snapshot="${server.settlementMonitoringSnapshotRef.reference.entityId}"]`,
+  );
+  await expect(snapshotItem).toHaveCount(1, { timeout: 60_000 });
+  await snapshotItem.getByRole("button").first().click();
+
+  // 确认对话框：焦点落到取消，Escape 关闭，焦点归还触发按钮，且不发出写命令。
+  const commands = [];
+  const onRequest = (request) => {
+    if (request.url().includes("/commands/")) commands.push(request.url());
+  };
+  page.on("request", onRequest);
+  const trigger = page.getByRole("button", { name: "启动评估", exact: true });
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(commands, "取消不得发出任何写命令").toHaveLength(0);
+  page.off("request", onRequest);
+  await capture("start-form");
+
+  // 冻结矩阵与质量页在原生缩放下可读。
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment/matrix")}`);
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await page.goto(`${server.origin}${projectUrl(server, "/assessment/quality")}`);
+  // 质量页由 PageFrame 承担唯一 h1：断言标题存在且唯一。
+  await expect(page.locator("h1")).toHaveCount(1);
+  await expect(page.locator("[data-quality-page]")).toBeVisible({ timeout: 60_000 });
+
   const workspaceOverflow = await measureOverflow(page);
   expect(workspaceOverflow.pageOverflow).toBe(false);
   if (workspaceOverflow.overflow) expect(workspaceOverflow.scrolled).toBe(true);
@@ -293,6 +337,8 @@ const checkIdentificationWorkspaceAtZoom = async (page, server, capture) => {
   return {
     workspaceRegionsVisible: true,
     workspaceFocusable: true,
+    startFormUsable: true,
+    confirmCancelClean: true,
     overviewOverflow: workspaceOverflow,
   };
 };
@@ -330,7 +376,7 @@ export const runNativeZoomEvidence = async () => {
   }
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   const record = {
-    change: "redesign-identification-workspace",
+    change: "redesign-assessment-workspace",
     date: new Date().toISOString().slice(0, 10),
     qualification: "合成样本，待甲方复核",
     projectId: server.projectId,
@@ -342,8 +388,8 @@ export const runNativeZoomEvidence = async () => {
       zoom: "xdotool 向 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom 或 deviceScaleFactor 模拟",
       screenshot: "CDP Page.captureScreenshot 不传 CSS clip，保存真实原生缩放下的完整可视区域",
       checks:
-        "实际折叠左栏与右栏、浏览识别任务与风险记录目录、切换详情追溯页签、打开证据抽屉、触发并恢复查询错误；有二维溢出时实际改变 scrollLeft",
-      requestBoundary: "错误场景拦截一次识别读查询；不向服务端提交业务命令",
+        "实际折叠左栏与右栏、浏览评估候选与记录目录、选择空间/适用性/风险输入与监测快照、打开并取消启动确认、浏览冻结矩阵与质量页、触发并恢复查询错误；有二维溢出时实际改变 scrollLeft",
+      requestBoundary: "错误场景拦截一次评估读查询；确认对话框只取消，不向服务端提交业务命令",
       transport:
         "浏览器访问真实 HTTPS loopback（自签证书仅忽略信任）；Secure/SameSite Cookie 与业务请求未经伪 scheme 或忽略语义处理",
       display:

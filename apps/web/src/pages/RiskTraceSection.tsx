@@ -91,6 +91,7 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
         const refNode = (
           kind: string,
           ref: KindRef | undefined,
+          detailPath?: string,
         ): Pick<ChainNode, "absent" | "content"> =>
           ref === undefined
             ? { absent: "投影暂无该环节事实" }
@@ -99,10 +100,27 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
                   <>
                     <div className="et-head">
                       <span className="et-kind">{kind}</span>
-                      <span className="et-id mono">{ref.reference.entityId}</span>
-                      <VersionTag>{ref.reference.versionId}</VersionTag>
+                      {detailPath === undefined ? (
+                        <>
+                          <span className="et-id mono">{ref.reference.entityId}</span>
+                          <VersionTag>{ref.reference.versionId}</VersionTag>
+                        </>
+                      ) : (
+                        <>
+                          <Link className="et-id mono et-jump" to={detailPath}>
+                            {ref.reference.entityId}
+                          </Link>
+                          <VersionTag>{ref.reference.versionId}</VersionTag>
+                        </>
+                      )}
                     </div>
-                    <div className="et-name">该对象详情页属评估/处置域，当前仅呈现标识</div>
+                    {detailPath === undefined ? (
+                      <div className="et-name">该对象详情页属处置域，当前仅呈现标识</div>
+                    ) : (
+                      <Link className="et-name et-jump" to={detailPath}>
+                        查看该评估记录详情
+                      </Link>
+                    )}
                   </>
                 ),
               };
@@ -215,7 +233,21 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
               </>
             ),
           },
-          { order: 5, kind: "风险评估记录", ...refNode("风险评估记录", assessmentRef) },
+          {
+            order: 5,
+            kind: "风险评估记录",
+            ...refNode(
+              "风险评估记录",
+              assessmentRef,
+              assessmentRef === undefined
+                ? undefined
+                : projectPath(
+                    `/assessment/records/${encodeURIComponent(
+                      assessmentRef.reference.entityId,
+                    )}?version=${encodeURIComponent(assessmentRef.reference.versionId)}`,
+                  ),
+            ),
+          },
           { order: 6, kind: "预警信息", ...refNode("预警信息", warningRef) },
           { order: 7, kind: "处置建议", ...refNode("处置建议", recommendationRef) },
           {

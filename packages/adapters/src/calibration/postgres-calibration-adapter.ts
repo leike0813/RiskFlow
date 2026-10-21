@@ -2484,6 +2484,20 @@ export class PostgresCalibrationAdapter
           reference: DeviationRecordSchema.parse(record.record_payload).version.reference,
         },
         deviationRecordVersionId: record.version_id,
+        // 私有偏差事实引用：只在本域内传递给 C28，用来证明子记录的所属链；
+        // 不作为新增公共引用 kind 暴露。
+        ...(suggestion.deviation_fact_id === null
+          ? {}
+          : {
+              deviationFactRef: {
+                entityId: suggestion.deviation_fact_id,
+                versionId: suggestion.deviation_fact_version_id ?? "1",
+              },
+            }),
+        // 候选已保存的理由与证据：公开结果，不是模型思维链。
+        rationale: candidate.rationale,
+        evidenceReferences: candidate.evidenceReferences,
+        agentPolicy: await this.#readFrozenAgentPolicy(input, suggestion),
         ...(decisionRef === undefined ? {} : { reviewDecisionRef: decisionRef }),
         ...(draft === undefined
           ? {}
@@ -2506,6 +2520,51 @@ export class PostgresCalibrationAdapter
         spatialScopeEntityId: suggestion.spatial_scope_entity_id,
       },
     };
+  }
+
+  /**
+   * 冻结策略来源（design D-07）：沿建议已登记的冻结输入工件读取四项策略引用。
+   * 工件不可读只让本区域失败，不抹候选正文；不要求 agent-task.read，
+   * 也不返回 Agent 任务存在性或原始响应。
+   */
+  async #readFrozenAgentPolicy(
+    input: CalibrationReadViewInputV1,
+    suggestion: SuggestionRow,
+  ): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly modelDeploymentRef: VersionReference;
+        readonly promptTemplateRef: VersionReference;
+        readonly toolPolicyRef: VersionReference;
+        readonly budgetPolicyRef: VersionReference;
+      }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  > {
+    try {
+      const snapshot = CalibrationInputSnapshotV1Schema.parse(
+        await this.#readArtifact(
+          input.invocationId,
+          input.authorization,
+          {
+            kind: "content-artifact",
+            reference: {
+              entityId: suggestion.frozen_input_artifact_id,
+              versionId: suggestion.frozen_input_artifact_version_id,
+            },
+          },
+          CALIBRATION_INPUT_PURPOSE_CODE_V1,
+        ),
+      );
+      return {
+        kind: "succeeded",
+        modelDeploymentRef: snapshot.modelDeploymentRef,
+        promptTemplateRef: snapshot.promptTemplateRef,
+        toolPolicyRef: snapshot.toolPolicyRef,
+        budgetPolicyRef: snapshot.budgetPolicyRef,
+      };
+    } catch {
+      return { kind: "failed", error: { code: "CALIBRATION_INPUT_SNAPSHOT_UNREADABLE" } };
+    }
   }
 
   /**

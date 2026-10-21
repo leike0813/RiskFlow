@@ -135,7 +135,7 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
   reviewAudit: ["requestReview", "decideReview", "trace"],
   agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand"],
   agentTaskRead: ["read"],
-  warningLifecycle: ["open", "acknowledge", "read", "readDashboard"],
+  warningLifecycle: ["open", "acknowledge", "closeTask", "read", "readDashboard"],
   recommendation: ["measureCandidates", "createCandidate", "validateAndRecord"],
   responseLifecycle: ["calculateDeviation"],
   calibration: ["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"],
@@ -216,6 +216,7 @@ const warningResponseFor = ({
   },
   record: (command) => {
     if (command?.kind === "acknowledge") return warningLifecycle.acknowledge(command);
+    if (command?.kind === "close-task") return warningLifecycle.closeTask(command);
     if (command?.kind === "calculate-deviation")
       return responseLifecycle.calculateDeviation(command);
     if (command?.kind === "create-calibration-suggestion")

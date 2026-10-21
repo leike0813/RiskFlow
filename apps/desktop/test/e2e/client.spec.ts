@@ -584,7 +584,7 @@ const writeFixtureV1 = () => {
   );
   manifest.releaseId = acceptance.releaseId;
   manifest.codeCommit = codeCommit;
-  manifest.finalMigrationVersion = "000059";
+  manifest.finalMigrationVersion = "000060";
   const releaseManifestPath = writeJson("release.json", manifest);
   const acceptanceConfigPath = writeJson("acceptance.json", acceptance);
   return {

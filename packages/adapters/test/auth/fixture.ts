@@ -41,6 +41,7 @@ import * as deploymentOperationsMigration from "../../src/postgres/migrations/pl
 import * as workflowRunEventsMigration from "../../src/postgres/migrations/workflow/deliver-offline-private-deployment-and-operations/000057_workflow_run_events.js";
 import * as assessmentEntrySnapshotMigration from "../../src/postgres/migrations/workflow/deliver-offline-private-deployment-and-operations/000058_assessment_entry_snapshot_reference.js";
 import * as derivedKnowledgeReleaseMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
+import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
 
 export interface AuthPostgresFixture extends PostgresTestFixture {
   runMigrations(): Promise<void>;
@@ -49,6 +50,13 @@ export interface AuthPostgresFixture extends PostgresTestFixture {
 export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> => {
   const base = await startPostgresFixture();
   const migrationModules = new Map<string, unknown>([
+    [
+      resolve(
+        base.productionMigrationRoot,
+        "warning-response/redesign-warning-response-workspace/000060_warning_task_closure.ts",
+      ),
+      warningTaskClosureMigration,
+    ],
     [
       resolve(
         base.productionMigrationRoot,

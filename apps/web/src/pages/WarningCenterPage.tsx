@@ -6,6 +6,7 @@ import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
+import { buildResponseWorkspacePath, responseTabs } from "./responseShared";
 import { RiskBadge } from "../components/RiskBadge";
 import { StatusTag } from "../components/StatusTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -107,7 +108,13 @@ export default function WarningCenterPage() {
         return (
           <Link
             className="mono"
-            to={projectPath(`warnings/tasks/${reference.entityId}?version=${reference.versionId}`)}
+            to={projectPath(
+              buildResponseWorkspacePath({
+                taskId: reference.entityId,
+                version: reference.versionId,
+                tab: "warning",
+              }).replace(/^\//, ""),
+            )}
           >
             {reference.entityId}
           </Link>
@@ -134,12 +141,7 @@ export default function WarningCenterPage() {
           </div>
         </header>
 
-        <SectionTabs
-          items={[
-            { to: "/warnings", label: "预警中心" },
-            { to: "/warnings/tasks", label: "处置任务" },
-          ]}
-        />
+        <SectionTabs items={responseTabs.map((tab) => ({ to: tab.to, label: tab.label }))} />
 
         <div className="wc-kpis">
           <PageStateView state={overview.state} title="概览" emptyMessage="暂无概览统计">

@@ -231,6 +231,28 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
       forecast: ForecastAvailabilityV1Schema,
     }),
   ),
+  // 任务关闭事实（design D-03）：只携带前驱／新任务引用与原因码，不复制业务正文。
+  eventSchema(
+    "warning.task-closed.v1",
+    z.strictObject({
+      previousTaskRef: WarningResponseTaskRefV1Schema,
+      warningResponseTaskRef: WarningResponseTaskRefV1Schema,
+      reasonCode: IdentifierSchema,
+    }),
+  ).superRefine((event, context) => {
+    const taskRef = event.payload.warningResponseTaskRef;
+    if (
+      event.aggregateRef.kind !== "warning-response-task" ||
+      event.aggregateRef.reference.entityId !== taskRef.reference.entityId ||
+      event.aggregateRef.reference.versionId !== taskRef.reference.versionId
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["aggregateRef"],
+        message: "aggregateRef must match the closed warning response task",
+      });
+    }
+  }),
   eventSchema(
     "warning.calibration-suggestion-created.v1",
     z.strictObject({

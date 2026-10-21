@@ -18,6 +18,7 @@ import {
   SpatialScopeRefV1Schema,
   WarningRecordRefV1Schema,
   WarningResponseTaskRefV1Schema,
+  WarningTaskClosureV1Schema,
   type ContractReferenceV1,
   type ModuleCapabilityV1,
   type ModuleErrorV1,
@@ -337,6 +338,8 @@ export const WarningResponseTaskVersionV1Schema = z.strictObject({
   occurredAt: IsoDateTimeSchema,
   recordedAt: IsoDateTimeSchema,
   actorId: IdentifierSchema,
+  /** 关闭事实只在真实成立时给出；旧版本缺关闭理由时明确缺席，不补造原因或审计。 */
+  closure: WarningTaskClosureV1Schema.optional(),
 });
 export type WarningResponseTaskVersionV1 = z.infer<typeof WarningResponseTaskVersionV1Schema>;
 

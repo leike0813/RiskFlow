@@ -284,6 +284,17 @@ const warningResponsePort = (onRecord: (command: unknown) => void): WarningRespo
   },
   record: async (command) => {
     onRecord(command);
+    if (command.kind === "close-task") {
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "task-closure",
+          status: "closed",
+          previousTaskRef: command.payload.warningResponseTaskRef,
+          warningResponseTaskRef: command.payload.warningResponseTaskRef,
+        },
+      };
+    }
     return {
       kind: "succeeded",
       result: {
@@ -1312,6 +1323,113 @@ describe("C09 HTTP shell", () => {
     const document = openapi.json() as { paths: Record<string, unknown> };
     expect(Object.keys(document.paths)).toContain(
       "/api/v1/projects/{projectId}/commands/warning-response.acknowledge",
+    );
+    await app.close();
+  });
+
+  it("routes the task closure command through the single catalog and rejects forged inputs", async () => {
+    const authorizedBranches: string[] = [];
+    const recorded: unknown[] = [];
+    const app = buildApi({
+      access: accessStub((branch) => authorizedBranches.push(branch)),
+      ports: {
+        warningResponse: warningResponsePort((command) => {
+          recorded.push(command);
+          return {
+            kind: "succeeded",
+            result: {
+              kind: "task-closure",
+              status: "closed",
+              previousTaskRef: (command as { payload: { warningResponseTaskRef: unknown } }).payload
+                .warningResponseTaskRef,
+              warningResponseTaskRef: (command as { payload: { warningResponseTaskRef: unknown } })
+                .payload.warningResponseTaskRef,
+            },
+          };
+        }),
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+    });
+
+    const body = {
+      schemaVersion: "1",
+      commandId: "command-close",
+      idempotencyKey: "idempotency-close",
+      issuedAt: NOW,
+      requestedSpatialScopeRefs: [scope],
+      requestedSourceVersionRefs: [],
+      payload: {
+        warningResponseTaskRef: {
+          kind: "warning-response-task",
+          reference: { entityId: "task-1", versionId: "2" },
+        },
+        reasonCode: "close-after-review",
+      },
+    };
+    const url = "/api/v1/projects/project/commands/warning-response.close-task";
+    const response = await app.inject({
+      method: "POST",
+      url,
+      headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+      payload: body,
+    });
+
+    expect(response.statusCode).toBe(200);
+    // 关闭沿既有记录能力签发，不新增 capability 位。
+    expect(authorizedBranches).toEqual(["warning-response.close-task"]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      kind: "close-task",
+      commandId: "command-close",
+      idempotencyKey: "idempotency-close",
+      payload: body.payload,
+    });
+    expect(response.json()).toEqual({
+      kind: "succeeded",
+      result: {
+        kind: "task-closure",
+        status: "closed",
+        previousTaskRef: body.payload.warningResponseTaskRef,
+        warningResponseTaskRef: body.payload.warningResponseTaskRef,
+      },
+    });
+
+    // 客户端不得自述 actor、授权、closed 状态或任何风险解除结论。
+    for (const invalid of [
+      { ...body, actorId: "attacker" },
+      { ...body, authorization: {} },
+      { ...body, payload: { ...body.payload, status: "closed" } },
+      { ...body, payload: { ...body.payload, riskResolved: true } },
+      { ...body, payload: { ...body.payload, reasonCode: "" } },
+      { ...body, payload: { warningResponseTaskRef: body.payload.warningResponseTaskRef } },
+    ]) {
+      const rejected = await app.inject({
+        method: "POST",
+        url,
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: invalid,
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().code).toBe("CONTRACT_INVALID");
+    }
+    expect(recorded).toHaveLength(1);
+
+    const catalogEntries = HTTP_ROUTE_CATALOG_V1.filter(
+      (entry) => entry.branch === "warning-response.close-task",
+    );
+    expect(catalogEntries).toHaveLength(1);
+    expect(catalogEntries[0]).toMatchObject({
+      method: "POST",
+      path: "/api/v1/projects/:projectId/commands/warning-response.close-task",
+      domainKind: "close-task",
+      portKey: "warningResponse",
+      requiredCapability: "warning-response.record",
+    });
+    const openapi = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
+    const document = openapi.json() as { paths: Record<string, unknown> };
+    expect(Object.keys(document.paths)).toContain(
+      "/api/v1/projects/{projectId}/commands/warning-response.close-task",
     );
     await app.close();
   });

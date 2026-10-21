@@ -3112,8 +3112,14 @@ describe.sequential("local identity and project authorization", () => {
       requestedSpatialScopeRefs: [rootScopeRef!],
       requestedSourceVersionRefs: [],
     };
+    // 当前动作按当前策略判权：授权上下文引用的是当前已登记策略版本，不回退到旧快照。
     await expect(access!.authorizeBusinessAction(currentRequest)).resolves.toMatchObject({
-      context: { authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" } },
+      context: {
+        authorizationPolicyRef: {
+          entityId: "access-policy",
+          versionId: ACCESS_POLICY_REF_V1.versionId,
+        },
+      },
     });
     const v2Context = await access!.authorize({
       invocation: { kind: "human-session", sessionToken: viewerLogin.sessionToken },
@@ -3133,7 +3139,12 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: v2Context.contextRef,
     };
     await expect(access!.authorizeBusinessAction(v2Request)).resolves.toMatchObject({
-      context: { authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" } },
+      context: {
+        authorizationPolicyRef: {
+          entityId: "access-policy",
+          versionId: ACCESS_POLICY_REF_V1.versionId,
+        },
+      },
     });
     const adminLogin = await access!.login({
       kind: "login",

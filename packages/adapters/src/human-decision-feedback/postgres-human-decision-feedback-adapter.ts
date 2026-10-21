@@ -6,12 +6,14 @@
  * 状态与规范 DTO，不复制 C27/C28/C30/C25 的正文。
  */
 import type { Kysely, Selectable, Transaction } from "kysely";
+import { sql, type RawBuilder } from "kysely";
 
 import {
   MODULE_BRANCH_CAPABILITY_V1,
   HumanDecisionProofQueryV1Schema,
   type AuthorizationContextV1,
   type ResponseRecommendationRefV1,
+  type RouteDecisionRefV1,
   type HumanDecisionProofPortV1,
   type HumanDecisionProofQueryV1,
   type HumanDecisionProofResultV1,
@@ -58,7 +60,10 @@ import type {
 
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type {
+  C26RouteDecisionDetailResultV1,
   C26RouteDecisionResultV1,
+  RelationPageInputV1,
+  RelationPageResultV1,
   WarningResponseRouteDecisionReaderV1,
 } from "../warning/postgres-warning-lifecycle-adapter.js";
 import { mapPostgresError } from "../postgres/pool.js";
@@ -318,6 +323,16 @@ export type RouteDecisionReadInputV1 = {
   readonly routeDecisionForRecommendationRef: ResponseRecommendationRefV1;
 };
 
+/** C41 决定精确读输入：定位键是决定自身的精确引用。 */
+export type RouteDecisionDetailReadInputV1 = {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestedAt: string;
+  readonly invocationId: string;
+  readonly authorization: AuthorizationContextV1;
+  readonly routeDecisionRef: RouteDecisionRefV1;
+};
+
 export class PostgresHumanDecisionFeedbackAdapter
   implements
     HumanDecisionFeedbackPortV1,
@@ -535,6 +550,172 @@ export class PostgresHumanDecisionFeedbackAdapter
 
   #nowIso(): string {
     return this.#now().toISOString();
+  }
+
+  /**
+   * 按决定自身的精确引用读取（design D-05、D-06）：与 `readRouteDecision` 使用同一 C41
+   * 终局身份，只换定位键。授权不可判定一律按拒绝收口，缺失是诚实的「不存在」。
+   */
+  async readRouteDecisionByRef(
+    input: RouteDecisionDetailReadInputV1,
+  ): Promise<C26RouteDecisionDetailResultV1> {
+    const branch: ModuleBranchV1 = "warning-response.read";
+    if (
+      input.projectId !== input.authorization.projectId ||
+      input.actorId !== input.authorization.actorId ||
+      !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    const decision = await this.#readDecisionRowById(
+      input.projectId,
+      input.routeDecisionRef.reference,
+    );
+    if (decision === undefined) return { kind: "absent" };
+    const verified = await this.#access
+      .verify({
+        authorizationContextRef: input.authorization.authorizationContextRef,
+        invocationId: input.invocationId,
+        projectId: input.projectId,
+        branch,
+        requestedSpatialScopeRefs: [decision.spatialScopeRef],
+        requestedSourceVersionRefs: [],
+        requestedAt: input.requestedAt,
+      })
+      .catch((error: unknown) => {
+        if (error instanceof AccessServiceError) return undefined;
+        throw error;
+      });
+    if (verified === undefined || verified.redacted) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    if (
+      !verified.context.spatialScopeRefs.some((scope) =>
+        sameVersionRef(scope.reference, decision.spatialScopeRef.reference),
+      )
+    ) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    return {
+      kind: "succeeded",
+      decision: {
+        decisionRef: decision.routeDecisionRef ?? {
+          kind: "route-decision",
+          reference: {
+            entityId: decision.decisionRef.reference.entityId,
+            versionId: decision.decisionRef.reference.versionId,
+          },
+        },
+        state: decision.state === "adopted" ? "adopted" : "declined",
+        actorId: decision.decidedBy,
+        decidedAt: decision.decidedAt,
+        reasonCode: decision.reasonCode,
+        ...(decision.forecastRunRef === undefined
+          ? {}
+          : { forecastRunRef: decision.forecastRunRef }),
+        recommendationRef: decision.responseRecommendationRef,
+      },
+    };
+  }
+
+  /**
+   * 建议下的决定引用分页（design D-06）：由终局事实拥有方分页，覆盖采纳与拒绝。
+   * 锚点集合为空表示这些建议尚无决定，返回空页而不是编造引用。
+   */
+  async readRouteDecisionRefsForRecommendations(
+    input: RelationPageInputV1,
+  ): Promise<RelationPageResultV1> {
+    const branch: ModuleBranchV1 = "warning-response.read";
+    if (
+      input.projectId !== input.authorization.projectId ||
+      input.actorId !== input.authorization.actorId ||
+      !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    const verified = await this.#access
+      .verify({
+        authorizationContextRef: input.authorization.authorizationContextRef,
+        invocationId: input.invocationId,
+        projectId: input.projectId,
+        branch,
+        requestedSpatialScopeRefs: input.authorization.spatialScopeRefs,
+        requestedSourceVersionRefs: [],
+        requestedAt: input.requestedAt,
+      })
+      .catch((error: unknown) => {
+        if (error instanceof AccessServiceError) return undefined;
+        throw error;
+      });
+    if (verified === undefined || verified.redacted) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    const scopeIds = verified.context.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    if (scopeIds.length === 0) {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    if (input.anchorRefs.length === 0) {
+      return {
+        kind: "succeeded",
+        refs: [],
+        hasMore: false,
+        lastRef: undefined,
+        lastRecordedAt: undefined,
+      };
+    }
+    const anchors = input.anchorRefs.map((anchor) => anchor.reference);
+    const rows = await sql<{
+      entity_id: string;
+      version_id: string;
+      recorded_at: Date;
+    }>`
+      SELECT d.route_decision_id AS entity_id, d.route_decision_version_id AS version_id, d.recorded_at
+        FROM business.human_response_decisions d
+       WHERE d.project_id = ${input.projectId}
+         AND d.spatial_scope_entity_id = ANY(${scopeIds})
+         AND d.route_decision_id IS NOT NULL
+         AND (${
+           anchors.reduce(
+             (acc, anchor) =>
+               acc === undefined
+                 ? sql`d.recommendation_id = ${anchor.entityId}
+                     AND d.recommendation_version_id = ${anchor.versionId}`
+                 : sql`${acc} OR (d.recommendation_id = ${anchor.entityId}
+                     AND d.recommendation_version_id = ${anchor.versionId})`,
+             undefined as RawBuilder<unknown> | undefined,
+           ) ?? sql`FALSE`
+         })
+         ${
+           input.after === undefined
+             ? sql``
+             : sql`AND (
+                    d.recorded_at < ${input.after.recordedAt}
+                 OR (d.recorded_at = ${input.after.recordedAt} AND d.route_decision_id > ${input.after.entityId})
+                 OR (d.recorded_at = ${input.after.recordedAt} AND d.route_decision_id = ${input.after.entityId}
+                     AND d.route_decision_version_id > ${input.after.versionId})
+               )`
+         }
+       ORDER BY d.recorded_at DESC, d.route_decision_id ASC, d.route_decision_version_id ASC
+       LIMIT ${input.pageSize + 1}
+    `.execute(this.#db);
+    const page = rows.rows.slice(0, input.pageSize);
+    const last = page.at(-1);
+    return {
+      kind: "succeeded",
+      hasMore: rows.rows.length > input.pageSize,
+      lastRef:
+        last === undefined
+          ? undefined
+          : {
+              kind: "route-decision",
+              reference: { entityId: last.entity_id, versionId: last.version_id },
+            },
+      lastRecordedAt: last?.recorded_at.toISOString(),
+      refs: page.map((row) => ({
+        kind: "route-decision",
+        reference: { entityId: row.entity_id, versionId: row.version_id },
+      })),
+    };
   }
 
   #atomicCommand(

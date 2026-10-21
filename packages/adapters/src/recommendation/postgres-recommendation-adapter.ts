@@ -2996,6 +2996,8 @@ export class PostgresRecommendationAdapter
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
     const task = input.warningResponseTaskRef.reference;
+    // 任务版本按数值边界比较：原建议保存的任务版本不重写，但归集或关闭后的目标版本
+    // 仍须看到此前版本已成立的建议及其下游关系，版本 10 也不得排在版本 2 之前。
     const rows = await sql<{
       entity_id: string;
       version_id: string;
@@ -3006,7 +3008,7 @@ export class PostgresRecommendationAdapter
        WHERE r.project_id = ${input.projectId}
          AND r.spatial_scope_entity_id = ANY(${scopeIds})
          AND r.warning_response_task_id = ${task.entityId}
-         AND r.warning_response_task_version_id = ${task.versionId}
+         AND r.warning_response_task_version_id::numeric <= ${Number(task.versionId)}::numeric
          ${
            input.after === undefined
              ? sql``

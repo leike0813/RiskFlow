@@ -289,7 +289,7 @@ describe("生产 checkpointer 基础连接", () => {
         config: deploymentConfig,
         secrets: {},
         policies: { downstreamAuthorization: {} },
-        finalMigrationVersion: "000059",
+        finalMigrationVersion: "000060",
       }),
     ).rejects.toThrow("DEPLOYMENT_DATABASE_SECRET_MISSING");
   });
@@ -298,7 +298,7 @@ describe("生产 checkpointer 基础连接", () => {
       config: deploymentConfig,
       secrets: {},
       role,
-      finalMigrationVersion: "000059",
+      finalMigrationVersion: "000060",
     };
     await expect(createDeploymentFoundationV1(input)).rejects.toThrow(
       "DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED",
@@ -2442,7 +2442,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000059",
+        finalMigrationVersion: "000060",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2482,7 +2482,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000059",
+        finalMigrationVersion: "000060",
       });
       expect(
         host.registry
@@ -2846,7 +2846,7 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000059",
+        finalMigrationVersion: "000060",
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([
@@ -2974,7 +2974,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000059");
+    expect(input.finalMigrationVersion).toBe("000060");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

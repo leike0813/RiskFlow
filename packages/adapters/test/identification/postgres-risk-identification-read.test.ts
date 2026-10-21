@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { AccessServiceError } from "@riskflow/core/access";
+import { AccessServiceError, ACCESS_POLICY_REF_V1 } from "@riskflow/core/access";
 import {
   ArtifactPutCommandV1Schema,
   makeArtifactError,
@@ -1618,7 +1618,10 @@ const DENIED_SHAPE = {
   retryable: false,
   stageCode: "risk-identification.read",
   requiredCapability: "risk-identification.read",
-  authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
+  authorizationPolicyRef: {
+    entityId: "access-policy",
+    versionId: ACCESS_POLICY_REF_V1.versionId,
+  },
 } as const;
 
 /** 技术故障形态：工件/数据库读取失败不得被伪装成无权或不存在。 */

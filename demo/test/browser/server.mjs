@@ -4938,6 +4938,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
               : recommendation.validateAndRecord(command),
           record: (command) => {
             if (command.kind === "acknowledge") return warningLifecycle.acknowledge(command);
+            if (command.kind === "close-task") return warningLifecycle.closeTask(command);
             if (command.kind === "calculate-deviation") {
               return responseLifecycle.calculateDeviation(command);
             }

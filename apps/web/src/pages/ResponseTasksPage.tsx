@@ -13,12 +13,17 @@ import {
   type WarningTaskCatalogView,
 } from "../api/operations";
 import { NextPageButton, tableRow } from "./assessmentResponseShared";
+import {
+  RESPONSE_RELATION_KINDS,
+  buildResponseWorkspacePath,
+  responseTabs,
+} from "./responseShared";
 import "./assessment-response.css";
 
-const WARNING_TABS = [
-  { to: "/warnings", label: "预警中心" },
-  { to: "/warnings/tasks", label: "处置任务" },
-];
+const WARNING_TABS = responseTabs.map((tab) => ({
+  to: tab.to,
+  label: tab.label,
+}));
 
 /**
  * P-WR-03 处置任务目录（design D-02、D-05）。
@@ -53,7 +58,11 @@ export default function ResponseTasksPage() {
           <Link
             className="mono"
             to={projectPath(
-              `warnings/tasks/${ref.reference.entityId}?version=${ref.reference.versionId}`,
+              buildResponseWorkspacePath({
+                taskId: ref.reference.entityId,
+                version: ref.reference.versionId,
+                tab: RESPONSE_RELATION_KINDS[0],
+              }).replace(/^\//, ""),
             )}
           >
             {ref.reference.entityId}

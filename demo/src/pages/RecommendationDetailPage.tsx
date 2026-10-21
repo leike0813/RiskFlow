@@ -104,7 +104,13 @@ export default function RecommendationDetailPage() {
 
   const actions = recommendation.state.kind === 'ready' ? recommendation.state.value.actions : []
   const decideAvailability = actionAvailability(actions, 'warning-response.adopt-recommendation')
-  const decided = recommendation.state.kind === 'ready' ? recommendation.state.value.decision : undefined
+  // 决定是附加来源：读取失败与「尚未决定」必须分开，失败不放行动作。
+  const decisionSource =
+    recommendation.state.kind === 'ready' ? recommendation.state.value.decision : undefined
+  const decided = decisionSource?.kind === 'succeeded' ? decisionSource.decision : undefined
+  const decisionBlocked = decided !== undefined || decisionSource?.kind === 'failed'
+  const decisionFailure =
+    decisionSource?.kind === 'failed' ? decisionSource.errorCode : undefined
   const monitorSnapshotRef: KindRef | null =
     preActionSnapshot === '' || preActionSnapshotVersion === ''
       ? null
@@ -204,7 +210,11 @@ export default function RecommendationDetailPage() {
                 </FieldCard>
 
                 <FieldCard title="人工决定">
-                  {decided === undefined ? (
+                  {decisionFailure !== undefined ? (
+                    <p className="ar-note">
+                      人工决定来源读取失败（{decisionFailure}），不代表尚未形成人工决定。
+                    </p>
+                  ) : decided === undefined ? (
                     <p className="ar-note">尚未形成人工决定。</p>
                   ) : (
                     <dl>
@@ -267,9 +277,9 @@ export default function RecommendationDetailPage() {
                   <ConfirmButton
                     label="采纳建议"
                     resetKey={inputIdentity}
-                    availability={decideAvailability === 'hidden' || decideAvailability === null ? 'hidden' : decided === undefined && decideAvailability === 'allowed' && monitorSnapshotRef !== null ? 'allowed' : 'business-unavailable'}
+                    availability={decideAvailability === 'hidden' || decideAvailability === null ? 'hidden' : !decisionBlocked && decideAvailability === 'allowed' && monitorSnapshotRef !== null ? 'allowed' : 'business-unavailable'}
                     unavailableReason={
-                      decided !== undefined ? '该建议已有终局决定' : decideAvailability !== 'allowed' ? '当前角色无采纳权限' : '请填写执行前监测快照标识和版本'
+                      decided !== undefined ? '该建议已有终局决定' : decisionFailure !== undefined ? '人工决定来源读取失败，暂不可提交' : decideAvailability !== 'allowed' ? '当前角色无采纳权限' : '请填写执行前监测快照标识和版本'
                     }
                     summary={[
                       `工程：${selector.projectId ?? '—'}`,
@@ -283,8 +293,8 @@ export default function RecommendationDetailPage() {
                     label="拒绝建议"
                     resetKey={inputIdentity}
                     tone="danger"
-                    availability={decideAvailability === 'hidden' || decideAvailability === null ? 'hidden' : decided === undefined && decideAvailability === 'allowed' ? 'allowed' : 'business-unavailable'}
-                    unavailableReason={decided !== undefined ? '该建议已有终局决定' : '当前角色无决定权限'}
+                    availability={decideAvailability === 'hidden' || decideAvailability === null ? 'hidden' : !decisionBlocked && decideAvailability === 'allowed' ? 'allowed' : 'business-unavailable'}
+                    unavailableReason={decided !== undefined ? '该建议已有终局决定' : decisionFailure !== undefined ? '人工决定来源读取失败，暂不可提交' : '当前角色无决定权限'}
                     summary={[
                       `工程：${selector.projectId ?? '—'}`,
                       `建议：${value.responseRecommendationRef.reference.entityId}`,

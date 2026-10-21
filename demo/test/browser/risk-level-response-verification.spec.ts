@@ -78,14 +78,24 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(warning).toBeTruthy();
   const task = await call("warning-response.read", { operation: "task-read", warningResponseTaskRef: warning.taskRef });
   expect(task.body.kind, JSON.stringify(task.body)).toBe("succeeded");
+  // 关系按类单独有界读取：任务正文不再内联七类关系。
+  const relations = async (relationKind) => {
+    const read = await call("warning-response.read", {
+      operation: "task-relations",
+      warningResponseTaskRef: warning.taskRef,
+      relationKind,
+    });
+    expect(read.body.kind, JSON.stringify(read.body)).toBe("succeeded");
+    return read.body.result.relations.refs;
+  };
   const triggers = [];
-  for (const warningRecordRef of task.body.result.relations.warningRefs) {
+  for (const warningRecordRef of await relations("warning")) {
     const read = await call("warning-response.read", { operation: "warning-read", warningRecordRef });
     expect(read.body.kind).toBe("succeeded");
     triggers.push(read.body.result.warningRecord.triggerType);
   }
   expect(triggers).toEqual(["风险等级超过风险可接受阈值"]);
-  const recommendationRef = task.body.result.relations.recommendationRefs[0];
+  const recommendationRef = (await relations("recommendation"))[0];
   expect(recommendationRef).toBeTruthy();
   const recommendation = await call("warning-response.read", { operation: "recommendation-read", responseRecommendationRef: recommendationRef });
   expect(recommendation.body.result.validationResults).toHaveLength(3);
@@ -97,9 +107,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(adopted.status, JSON.stringify(adopted.body)).toBe(200);
   expect(adopted.body.result.kind).toBe("adoption");
   expect(adopted.body.result.forecastRunRef).toBeTruthy();
-  const after = await call("warning-response.read", { operation: "task-read", warningResponseTaskRef: warning.taskRef });
-  expect(after.body.result.relations.forecastRefs.length).toBeGreaterThan(0);
-  expect(after.body.result.relations.executionRefs).toEqual([]);
+  expect((await relations("forecast")).length).toBeGreaterThan(0);
+  expect(await relations("execution")).toEqual([]);
 
   // ---- 经真实 UI 登记执行：建议引用取页面按任务读回的权威关系，证据取真实资料段 ----
   await openWithLogin(page, withProject("/response/executions/register", {
@@ -142,9 +151,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   await expect(page.locator("h1.page-title")).toHaveText("处置反馈");
 
   // UI 登记的执行与反馈落在同一条处置任务上：关系读回真实成立，不靠页面文案判断。
-  const closed = await call("warning-response.read", { operation: "task-read", warningResponseTaskRef: warning.taskRef });
-  expect(closed.body.result.relations.executionRefs.map((ref) => ref.reference.entityId)).toContain(executionRef.reference.entityId);
-  expect(closed.body.result.relations.feedbackRefs.map((ref) => ref.reference.entityId)).toContain(feedbackRef.reference.entityId);
+  expect((await relations("execution")).map((ref) => ref.reference.entityId)).toContain(executionRef.reference.entityId);
+  expect((await relations("feedback")).map((ref) => ref.reference.entityId)).toContain(feedbackRef.reference.entityId);
 
   // ---- 回读精确偏差：越限由同一偏差事实驱动出校准建议 ----
   const feedbackRead = await call("warning-response.read", { operation: "feedback-read", feedbackRef });
@@ -155,8 +163,11 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(deviation.thresholdExceeded, JSON.stringify(deviation)).toBe(true);
   expect(Number.isFinite(Number(deviation.deviationValue))).toBe(true);
   expect(deviation.direction).toBeTruthy();
-  expect(feedbackResult.deviationRecordRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
-  const calibrationSuggestionRef = feedbackResult.calibrationRefs[0];
+  // 公共偏差记录与校准引用是独立治理来源：只在读到成功时按精确引用断言。
+  const governance = feedbackResult.governance;
+  expect(governance.kind, JSON.stringify(feedbackRead.body)).toBe("succeeded");
+  expect(governance.deviationRecordRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
+  const calibrationSuggestionRef = governance.calibrationRefs[0];
   expect(calibrationSuggestionRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
 
   // ---- 校准页读到同一偏差、逐项校验通过，且未发布为知识 ----
@@ -167,7 +178,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const calibrationRead = await call("warning-response.read", { operation: "calibration-read", calibrationSuggestionRef });
   expect(calibrationRead.status, JSON.stringify(calibrationRead.body)).toBe(200);
   const calibrationView = calibrationRead.body.result;
-  expect(calibrationView.deviationRecordRef.reference.entityId).toBe(feedbackResult.deviationRecordRef.reference.entityId);
+  expect(calibrationView.deviationRecordRef.reference.entityId).toBe(governance.deviationRecordRef.reference.entityId);
   expect(calibrationView.operations.some((entry) => entry.operation?.kind === "replace-risk-acceptance-threshold" && entry.valid)).toBe(true);
   expect(calibrationView.knowledgeRevisionRef, "未批准前不得存在已发布知识修订").toBeUndefined();
 

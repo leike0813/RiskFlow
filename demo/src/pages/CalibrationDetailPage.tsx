@@ -138,6 +138,34 @@ export default function CalibrationDetailPage() {
                   <FieldRow label="状态">
                     <StatusTag tone={stateTone(value.status)}>{value.status}</StatusTag>
                   </FieldRow>
+                  <FieldRow label="候选理由">
+                    <span>{value.rationale === '' ? '—' : value.rationale}</span>
+                  </FieldRow>
+                  <FieldRow label="证据引用">
+                    <span className="mono">{value.evidenceReferences.length}</span>
+                  </FieldRow>
+                  <FieldRow label="策略来源">
+                    {value.agentPolicy.kind === 'failed' ? (
+                      <span className="ar-note">
+                        策略来源读取失败（{value.agentPolicy.errorCode}），不代表策略缺失。
+                      </span>
+                    ) : (
+                      <ul className="ar-ref-list">
+                        <li>
+                          <VersionRefText label="模型部署" reference={value.agentPolicy.modelDeploymentRef} />
+                        </li>
+                        <li>
+                          <VersionRefText label="提示模板" reference={value.agentPolicy.promptTemplateRef} />
+                        </li>
+                        <li>
+                          <VersionRefText label="工具策略" reference={value.agentPolicy.toolPolicyRef} />
+                        </li>
+                        <li>
+                          <VersionRefText label="预算策略" reference={value.agentPolicy.budgetPolicyRef} />
+                        </li>
+                      </ul>
+                    )}
+                  </FieldRow>
                   <FieldRow label="偏差记录">
                     <VersionRefText
                       reference={value.deviationRecordRef.reference}

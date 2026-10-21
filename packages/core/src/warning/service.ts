@@ -79,13 +79,21 @@ export type WarningAcknowledgementCommandV1 = Extract<
   { kind: "acknowledge" }
 >;
 
+/** 关闭命令只使用公共契约的 `close-task` 分支。 */
+export type WarningTaskClosureCommandV1 = Extract<
+  WarningResponseRecordCommandV1,
+  { kind: "close-task" }
+>;
+
 /**
  * C26 用例接口：实现方是 `packages/adapters` 的 PostgreSQL adapter，
- * 只暴露 C26 拥有的 `open` 与 `acknowledge` 分支，不宣称完整 `WarningResponsePortV1`。
+ * 只暴露 C26 拥有的 `open`、`acknowledge` 与 `closeTask` 分支，
+ * 不宣称完整 `WarningResponsePortV1`。
  */
 export interface WarningLifecycleServiceV1 {
   open(command: OpenWarningCommandV1): Promise<OpenWarningResultV1>;
   acknowledge(command: WarningAcknowledgementCommandV1): Promise<WarningResponseRecordResultV1>;
+  closeTask(command: WarningTaskClosureCommandV1): Promise<WarningResponseRecordResultV1>;
 }
 
 export interface PlanWarningOpeningInputV1 {

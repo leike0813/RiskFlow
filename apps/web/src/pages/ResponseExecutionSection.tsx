@@ -1,37 +1,43 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
+import { Link, useNavigate } from "react-router-dom";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
 import {
   actionAvailability,
   asContractReference,
+  locateWarningResponseRecord,
   prepareExecutionRecord,
   prepareResponseFeedback,
   readExecutionRecord,
-  readWarningTask,
+  readWarningResponseResolve,
+  readWarningTaskRelations,
   sendExecutionRecord,
   sendResponseFeedback,
   type EvidenceReferenceInput,
   type ExecutionView,
   type KindRef,
-  type WarningTaskView,
+  type WarningLocateRecordView,
+  type WarningResponseResolveView,
+  type WarningTaskRelationsPageView,
 } from "../api/operations";
 import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
+import { buildResponseWorkspacePath } from "./responseShared";
 import "./assessment-response.css";
 
 /**
- * P-RS-02 执行登记与反馈（design D-02、D-07）。
+ * P-RS-02 执行登记与反馈（design D-02、D-07、D-08）。
  *
- * 每种被引用实体都分「标识 + 版本」两个输入，页面不拿标识冒充版本、也不猜最新版本。
- * 采纳来源取所选任务下已成立的正式建议；独立行动按已发布措施登记，两类都不生成建议或预测。
- * 执行登记成功后就地把真实精确执行引用写回地址，反馈区因此读到权威版本而不是 ID 代填。
- * 反馈成立后进入反馈详情；偏差由领域侧按冻结策略计算，页面不提交 P/C 或偏差数值。
+ * 每种被引用实体都分「标识 + 版本」两个输入，正文不拿标识冒充版本、也不猜最新版本。
+ * 采纳来源取任务下已成立的正式建议；独立行动按已发布措施登记，两类都不生成建议或预测。
+ * 执行登记成功后就地进入新执行记录的规范地址，反馈区因此读到权威版本而不是 ID 代填。
+ * 反馈成立后进入反馈正文；偏差由领域侧按冻结策略计算，正文不提交 P/C 或偏差数值。
+ *
+ * 无已登记执行时只呈现登记表单：任务由登记上下文给出，不读执行正文。
  */
 
 interface ExecutionFormState {
@@ -89,24 +95,42 @@ const useStableCommandId = () => {
   };
 };
 
-export default function ExecutionRegisterPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
+/** 执行／反馈登记所需的真实来源：目标任务与已登记执行。 */
+export interface ResponseExecutionSectionContextV1 {
+  /** 登记的目标任务：采纳来源的选择、允许的登记范围都据此判定。 */
+  readonly taskRef?: KindRef;
+  /** 已登记执行的引用（反馈登记的目标）。 */
+  readonly executionRef?: KindRef;
+}
+
+export interface ResponseExecutionSectionProps {
+  /** 已登记执行；缺省表示只登记、不展示既有执行正文。 */
+  readonly recordRef?: KindRef;
+  readonly context?: ResponseExecutionSectionContextV1;
+  /** 规范地址导航回调：缺省时用 useProjectPath 自拼。 */
+  readonly onNavigate?: (path: string) => void;
+}
+
+export default function ResponseExecutionSection({
+  recordRef,
+  context,
+  onNavigate,
+}: ResponseExecutionSectionProps) {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
+  const navigate = useNavigate();
   const stableCommandId = useStableCommandId();
-  const taskId = searchParams.get("task") ?? "";
-  const taskVersion = searchParams.get("taskVersion") ?? "";
-  const executionId = searchParams.get("execution") ?? "";
-  const executionVersion = searchParams.get("version") ?? "";
+  const contextTaskRef = context?.taskRef;
+  const executionRef: KindRef | null =
+    recordRef === undefined ? null : (context?.executionRef ?? recordRef);
   const contextKey = JSON.stringify([
     selector.projectId,
     selector.revisionId,
     selector.assessmentSources,
-    taskId,
-    taskVersion,
-    executionId,
-    executionVersion,
+    contextTaskRef?.reference.entityId ?? "",
+    contextTaskRef?.reference.versionId ?? "",
+    executionRef?.reference.entityId ?? "",
+    executionRef?.reference.versionId ?? "",
   ]);
   const currentContext = useRef(contextKey);
   currentContext.current = contextKey;
@@ -114,7 +138,6 @@ export default function ExecutionRegisterPage() {
   const [execForm, setExecForm] = useState<ExecutionFormState>(emptyExecutionForm);
   const [feedbackForm, setFeedbackForm] = useState<FeedbackFormState>(emptyFeedbackForm);
   const [feedbackCursor, setFeedbackCursor] = useState<string | undefined>(undefined);
-  const [tick, setTick] = useState(0);
 
   // 工程上下文切换时清空仍在编辑的录入状态：新工程不得继承旧工程的表单与失败残留。
   useEffect(() => {
@@ -122,47 +145,6 @@ export default function ExecutionRegisterPage() {
     setFeedbackForm(emptyFeedbackForm());
     setFeedbackCursor(undefined);
   }, [contextKey]);
-
-  const task = usePageQuery<WarningTaskView>(
-    (projectId, signal) =>
-      taskId === ""
-        ? Promise.reject(new Error("no-task"))
-        : readWarningTask(
-            projectId,
-            {
-              kind: "warning-response-task",
-              reference: { entityId: taskId, versionId: taskVersion },
-            },
-            {},
-            signal,
-          ),
-    [taskId, taskVersion],
-  );
-
-  const taskRecommendationRef: KindRef | null =
-    task.state.kind === "ready" ? (task.state.value.relations.recommendationRefs[0] ?? null) : null;
-
-  // 任务读回后把权威建议引用填入两个输入：来源仍是精确引用，不拿标识冒充版本。
-  useEffect(() => {
-    if (taskRecommendationRef === null) return;
-    setExecForm((form) =>
-      form.recommendationId !== "" || form.recommendationVersion !== ""
-        ? form
-        : {
-            ...form,
-            recommendationId: taskRecommendationRef.reference.entityId,
-            recommendationVersion: taskRecommendationRef.reference.versionId,
-          },
-    );
-  }, [taskRecommendationRef?.reference.entityId, taskRecommendationRef?.reference.versionId]);
-
-  const executionRef: KindRef | null =
-    executionId === "" || executionVersion === ""
-      ? null
-      : {
-          kind: "execution-record",
-          reference: { entityId: executionId, versionId: executionVersion },
-        };
 
   const execution = usePageQuery<ExecutionView>(
     (projectId, signal) =>
@@ -174,13 +156,74 @@ export default function ExecutionRegisterPage() {
             feedbackCursor === undefined ? {} : { feedbackCursor },
             signal,
           ),
-    [executionId, executionVersion, feedbackCursor, tick],
+    [
+      executionRef?.reference.entityId ?? "",
+      executionRef?.reference.versionId ?? "",
+      feedbackCursor,
+    ],
   );
 
-  const actorId = task.state.kind === "ready" ? task.state.value.actorId : "";
+  const located = usePageQuery<WarningLocateRecordView>(
+    (projectId, signal) =>
+      executionRef === null
+        ? Promise.reject(new Error("no-execution"))
+        : locateWarningResponseRecord(projectId, executionRef, undefined, signal),
+    [executionRef?.reference.entityId ?? "", executionRef?.reference.versionId ?? ""],
+  );
+  const locatedState = located.state;
+  const taskRef: KindRef | null =
+    contextTaskRef ??
+    (locatedState.kind === "ready" && locatedState.value.location.kind === "task"
+      ? (locatedState.value.location.taskRef ?? null)
+      : null);
+
+  // 任务精确读不再内联执行分支授权：resolve 按任务类别给出 record-execution 的当前授权。
+  const resolve = usePageQuery<WarningResponseResolveView>(
+    (projectId, signal) =>
+      taskRef === null
+        ? Promise.reject(new Error("no-task"))
+        : readWarningResponseResolve(
+            projectId,
+            {
+              entityId: taskRef.reference.entityId,
+              targetKind: "task",
+              versionId: taskRef.reference.versionId,
+            },
+            signal,
+          ),
+    [taskRef?.reference.entityId ?? "", taskRef?.reference.versionId ?? ""],
+  );
+
+  const recommendations = usePageQuery<WarningTaskRelationsPageView>(
+    (projectId, signal) =>
+      taskRef === null
+        ? Promise.reject(new Error("no-task"))
+        : readWarningTaskRelations(projectId, taskRef, "recommendation", {}, signal),
+    [taskRef?.reference.entityId ?? "", taskRef?.reference.versionId ?? ""],
+  );
+  const adoptedRecommendationRef: KindRef | null =
+    recommendations.state.kind === "ready"
+      ? (recommendations.state.value.relations.refs[0] ?? null)
+      : null;
+
+  // 采纳来源是任务下第一条已成立建议：只填两个输入，不拿标识冒充版本。
+  useEffect(() => {
+    if (adoptedRecommendationRef === null) return;
+    setExecForm((form) =>
+      form.recommendationId !== "" || form.recommendationVersion !== ""
+        ? form
+        : {
+            ...form,
+            recommendationId: adoptedRecommendationRef.reference.entityId,
+            recommendationVersion: adoptedRecommendationRef.reference.versionId,
+          },
+    );
+  }, [adoptedRecommendationRef?.reference.entityId, adoptedRecommendationRef?.reference.versionId]);
+
+  const actorId = resolve.state.kind === "ready" ? resolve.state.value.actorId : "";
   const executionAvailability =
-    task.state.kind === "ready"
-      ? actionAvailability(task.state.value.actions, "warning-response.record-execution")
+    resolve.state.kind === "ready"
+      ? actionAvailability(resolve.state.value.actions, "warning-response.record-execution")
       : null;
   const feedbackAvailability =
     execution.state.kind === "ready"
@@ -340,53 +383,99 @@ export default function ExecutionRegisterPage() {
     };
   };
 
-  return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
-      <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">执行登记</h1>
-            <p className="page-subtitle">登记处置执行事实与正式反馈</p>
-          </div>
-        </header>
+  const go = (path: string): void => {
+    const target = projectPath(path);
+    if (onNavigate === undefined) navigate(target);
+    else onNavigate(target);
+  };
 
+  /** 有任务归属的反馈走规范地址；独立执行没有任务，只能沿用其精确旧地址。 */
+  const feedbackPath = (reference: {
+    readonly entityId: string;
+    readonly versionId: string;
+  }): string =>
+    taskRef === null
+      ? `response/feedback/${reference.entityId}?version=${reference.versionId}`
+      : buildResponseWorkspacePath({
+          taskId: taskRef.reference.entityId,
+          version: taskRef.reference.versionId,
+          tab: "feedback",
+          record: {
+            recordKind: "feedback",
+            recordId: reference.entityId,
+            recordVersion: reference.versionId,
+          },
+        });
+
+  /** 登记区的加载态：定位与授权未就绪时照实呈现并可重试，不静默隐藏该能力。 */
+  const registrationState:
+    PageState<KindRef> | { readonly kind: "empty"; readonly message: string } | null =
+    taskRef !== null
+      ? resolve.state.kind === "ready"
+        ? { kind: "ready", value: taskRef }
+        : resolve.state.kind === "loading"
+          ? { kind: "loading", previous: null }
+          : resolve.state
+      : executionRef === null
+        ? null
+        : locatedState.kind !== "ready"
+          ? locatedState.kind === "loading"
+            ? { kind: "loading", previous: null }
+            : locatedState
+          : { kind: "empty", message: "该执行记录未归属处置任务，不能登记新的执行" };
+
+  return (
+    <>
+      {registrationState === null ? null : (
         <Card title="登记执行">
           <p className="ar-note">
             采纳来源取所选任务下已成立的正式建议；独立行动按已发布措施登记。每个引用都分别填写
             标识与版本，页面不拿标识冒充版本，也不用建议替代执行记录。
           </p>
           <PageStateView
-            state={task.state}
+            state={registrationState}
             title="任务与建议"
-            emptyMessage="请从处置任务详情页进入，或在地址中给出任务标识与版本"
-            onRetry={task.retry}
+            emptyMessage="该执行记录未归属处置任务，不能登记新的执行"
+            onRetry={() => {
+              located.retry();
+              resolve.retry();
+            }}
           >
-            {(value) => (
+            {(task) => (
               <>
                 <dl>
                   <FieldRow label="处置任务">
-                    <VersionRefText reference={value.taskRef.reference} />
+                    <VersionRefText reference={task.reference} />
                   </FieldRow>
                   <FieldRow label="当前任务主体">
-                    <span className="mono">{value.actorId}</span>
+                    <span className="mono">{actorId}</span>
                   </FieldRow>
-                  <FieldRow label="正式建议">
-                    {taskRecommendationRef === null ? (
-                      <span className="ar-note">该任务下暂无已成立的正式建议</span>
-                    ) : (
-                      <Link
-                        className="mono"
-                        to={projectPath(
-                          `response/recommendations/${taskRecommendationRef.reference.entityId}?version=${taskRecommendationRef.reference.versionId}`,
-                        )}
-                      >
-                        {taskRecommendationRef.reference.entityId}
-                      </Link>
-                    )}
-                  </FieldRow>
+                  {adoptedRecommendationRef === null &&
+                  recommendations.state.kind !== "ready" ? null : (
+                    <FieldRow label="正式建议">
+                      {adoptedRecommendationRef === null ? (
+                        <span className="ar-note">该任务下暂无已成立的正式建议</span>
+                      ) : (
+                        <Link
+                          className="mono"
+                          to={projectPath(
+                            buildResponseWorkspacePath({
+                              taskId: task.reference.entityId,
+                              version: task.reference.versionId,
+                              tab: "recommendation",
+                              record: {
+                                recordKind: "response-recommendation",
+                                recordId: adoptedRecommendationRef.reference.entityId,
+                                recordVersion: adoptedRecommendationRef.reference.versionId,
+                              },
+                            }),
+                          )}
+                        >
+                          {adoptedRecommendationRef.reference.entityId}
+                        </Link>
+                      )}
+                    </FieldRow>
+                  )}
                 </dl>
 
                 <div className="ar-two-col">
@@ -587,12 +676,19 @@ export default function ExecutionRegisterPage() {
                         if (currentContext.current !== contextKey) return;
                         if (result.kind !== "reference" || !("reference" in result.resultRef))
                           return;
-                        // 真实精确执行引用写回地址：反馈区据此读取权威版本，而不是复用录入标识。
-                        const next = new URLSearchParams(searchParams);
-                        next.set("execution", result.resultRef.reference.entityId);
-                        next.set("version", result.resultRef.reference.versionId);
-                        setSearchParams(next);
-                        setTick((value) => value + 1);
+                        // 真实精确执行引用写回规范地址：反馈区据此读取权威版本，而不是复用录入标识。
+                        go(
+                          buildResponseWorkspacePath({
+                            taskId: task.reference.entityId,
+                            version: task.reference.versionId,
+                            tab: "execution",
+                            record: {
+                              recordKind: "execution-record",
+                              recordId: result.resultRef.reference.entityId,
+                              recordVersion: result.resultRef.reference.versionId,
+                            },
+                          }),
+                        );
                       }}
                     />
                   </FieldCard>
@@ -601,14 +697,12 @@ export default function ExecutionRegisterPage() {
             )}
           </PageStateView>
         </Card>
+      )}
 
-        <Card title="执行记录与反馈" style={{ marginTop: 16 }}>
+      {executionRef === null ? null : (
+        <Card title="执行记录与反馈" style={registrationState === null ? {} : { marginTop: 16 }}>
           <PageStateView
-            state={
-              executionRef === null
-                ? { kind: "empty", message: "请选择一条已登记的执行记录" }
-                : execution.state
-            }
+            state={execution.state}
             title="执行记录"
             emptyMessage="该执行记录暂无登记事实"
             onRetry={execution.retry}
@@ -756,12 +850,7 @@ export default function ExecutionRegisterPage() {
                       <ul className="ar-ref-list">
                         {value.feedbackRefs.map((ref) => (
                           <li key={ref.reference.entityId}>
-                            <Link
-                              className="mono"
-                              to={projectPath(
-                                `response/feedback/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-                              )}
-                            >
+                            <Link className="mono" to={projectPath(feedbackPath(ref.reference))}>
                               {ref.reference.entityId}
                             </Link>
                           </li>
@@ -808,11 +897,7 @@ export default function ExecutionRegisterPage() {
                         if (currentContext.current !== contextKey) return;
                         if (result.kind !== "reference" || !("reference" in result.resultRef))
                           return;
-                        navigate(
-                          projectPath(
-                            `response/feedback/${result.resultRef.reference.entityId}?version=${result.resultRef.reference.versionId}`,
-                          ),
-                        );
+                        go(feedbackPath(result.resultRef.reference));
                       }}
                     />
                   </FieldCard>
@@ -821,7 +906,7 @@ export default function ExecutionRegisterPage() {
             )}
           </PageStateView>
         </Card>
-      </div>
-    </AppShell>
+      )}
+    </>
   );
 }

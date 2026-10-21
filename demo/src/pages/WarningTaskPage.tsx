@@ -9,78 +9,64 @@ import {
   actionAvailability,
   readWarningResponseResolve,
   readWarningTask,
+  readWarningTaskRelations,
   type KindRef,
+  type WarningResponseRelationKindView,
   type WarningResponseResolveView,
+  type WarningTaskRelationsPageView,
   type WarningTaskView,
 } from '../api/operations'
 import { FieldRow, VersionRefText } from './assessmentResponseShared'
 import './assessment-response.css'
 
-type RelationKey =
-  | 'warningRefs'
-  | 'recommendationRefs'
-  | 'decisionRefs'
-  | 'executionRefs'
-  | 'forecastRefs'
-  | 'feedbackRefs'
-  | 'calibrationRefs'
-
 /**
- * 七组关系各自的深链目标。公共契约只有一个 relatedCursor，一次续页只推进一组，
- * 其余组回到第一页——页面不合并这些集合，也不解析游标内容。
+ * 七组关系各自的深链目标。关系按类单读：一次续页只推进当前一组，
+ * 页面不合并这些集合，也不解析游标内容。
  */
 const RELATION_TABS: readonly {
-  readonly key: RelationKey
+  readonly key: WarningResponseRelationKindView
   readonly label: string
   readonly link: (ref: KindRef) => string
-  readonly cursorKey: keyof WarningTaskView['relations']
 }[] = [
   {
-    key: 'warningRefs',
+    key: 'warning',
     label: '预警',
     link: (ref) => `warnings/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-    cursorKey: 'warningNextCursor',
   },
   {
-    key: 'recommendationRefs',
+    key: 'recommendation',
     label: '正式建议',
     link: (ref) =>
       `response/recommendations/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-    cursorKey: 'recommendationNextCursor',
   },
   {
-    key: 'decisionRefs',
+    key: 'decision',
     label: '人工决定',
     link: (ref) => `warnings/tasks/${ref.reference.entityId}`,
-    cursorKey: 'decisionNextCursor',
   },
   {
-    key: 'executionRefs',
+    key: 'execution',
     label: '执行',
     link: (ref) =>
       `response/executions/register?execution=${ref.reference.entityId}&version=${ref.reference.versionId}`,
-    cursorKey: 'executionNextCursor',
   },
   {
-    key: 'forecastRefs',
+    key: 'forecast',
     label: '预测',
     link: (ref) =>
       `response/predictions/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-    cursorKey: 'forecastNextCursor',
   },
   {
-    key: 'feedbackRefs',
+    key: 'feedback',
     label: '反馈',
     link: (ref) =>
       `response/feedback/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-    cursorKey: 'feedbackNextCursor',
   },
   {
-    key: 'calibrationRefs',
+    key: 'calibration',
     label: '校准',
     link: (ref) =>
       `response/calibrations/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-    cursorKey: 'calibrationNextCursor',
   },
 ]
 
@@ -96,7 +82,7 @@ export default function WarningTaskPage() {
   const { selector } = useEngineering()
   const projectPath = useProjectPath()
   const version = searchParams.get('version')
-  const [relation, setRelation] = useState<RelationKey>('warningRefs')
+  const [relation, setRelation] = useState<WarningResponseRelationKindView>('warning')
   const [relatedCursor, setRelatedCursor] = useState<string | undefined>(undefined)
 
   const taskRef: KindRef | null =
@@ -108,8 +94,22 @@ export default function WarningTaskPage() {
     (projectId, signal) =>
       taskRef === null
         ? Promise.reject(new Error('missing task'))
-        : readWarningTask(projectId, taskRef, relatedCursor === undefined ? {} : { relatedCursor }, signal),
-    [taskId, version, relatedCursor],
+        : readWarningTask(projectId, taskRef, signal),
+    [taskId, version],
+  )
+
+  const relations = usePageQuery<WarningTaskRelationsPageView>(
+    (projectId, signal) =>
+      taskRef === null
+        ? Promise.reject(new Error('missing task'))
+        : readWarningTaskRelations(
+            projectId,
+            taskRef,
+            relation,
+            relatedCursor === undefined ? {} : { cursor: relatedCursor },
+            signal,
+          ),
+    [taskId, version, relation, relatedCursor],
   )
 
   const resolve = usePageQuery<WarningResponseResolveView>(
@@ -147,8 +147,6 @@ export default function WarningTaskPage() {
         <PageStateView state={task.state} title="任务详情" emptyMessage="该任务暂无登记事实" onRetry={task.retry}>
           {(value) => {
             const active = RELATION_TABS.find((tab) => tab.key === relation) ?? RELATION_TABS[0]
-            const refs = value.relations[active.key]
-            const cursor = value.relations[active.cursorKey] as string | undefined
             return (
               <>
                 <Card title="任务登记">
@@ -191,34 +189,45 @@ export default function WarningTaskPage() {
                           setRelatedCursor(undefined)
                         }}
                       >
-                        {tab.label}（{value.relations[tab.key].length}）
+                        {tab.label}
                       </button>
                     ))}
                   </div>
-                  {refs.length === 0 ? (
-                    <p className="ar-note">该分组当前没有已登记引用。</p>
-                  ) : (
-                    <ul className="ar-ref-list">
-                      {refs.map((ref) => (
-                        <li key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}>
-                          <Link className="mono" to={projectPath(active.link(ref))}>
-                            {ref.reference.entityId}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {cursor === undefined ? null : (
-                    <div className="ar-next-page">
-                      <button
-                        type="button"
-                        className="ar-chip"
-                        onClick={() => setRelatedCursor(cursor)}
-                      >
-                        续页（{active.label}）
-                      </button>
-                    </div>
-                  )}
+                  <PageStateView
+                    state={relations.state}
+                    title="处置关系"
+                    emptyMessage="该分组当前没有已登记引用。"
+                    onRetry={relations.retry}
+                  >
+                    {(page) => (
+                      <>
+                        {page.relations.refs.length === 0 ? (
+                          <p className="ar-note">该分组当前没有已登记引用。</p>
+                        ) : (
+                          <ul className="ar-ref-list">
+                            {page.relations.refs.map((ref) => (
+                              <li key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}>
+                                <Link className="mono" to={projectPath(active.link(ref))}>
+                                  {ref.reference.entityId}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {page.nextCursor === undefined ? null : (
+                          <div className="ar-next-page">
+                            <button
+                              type="button"
+                              className="ar-chip"
+                              onClick={() => setRelatedCursor(page.nextCursor)}
+                            >
+                              续页（{active.label}）
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </PageStateView>
                   <p className="ar-note">
                     各分组按所属接缝分别分页；一次续页只推进当前分组，其余分组回到第一页。
                   </p>

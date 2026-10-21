@@ -96,7 +96,9 @@ export default function FeedbackDetailPage() {
           emptyMessage="该反馈暂无登记事实"
           onRetry={feedback.retry}
         >
-          {(value) => (
+          {(value) => {
+            const governance = value.governance
+            return (
             <>
               <Card title="反馈登记">
                 <dl>
@@ -144,16 +146,20 @@ export default function FeedbackDetailPage() {
 
               <div className="ar-two-col" style={{ marginTop: 16 }}>
                 <FieldCard title="公共偏差记录">
-                  {value.deviationRecordRef === undefined ? (
+                  {governance.kind === 'failed' ? (
+                    <p className="ar-note">
+                      治理来源读取失败（{governance.errorCode}），不代表尚未形成公共偏差记录。
+                    </p>
+                  ) : governance.deviationRecordRef === undefined ? (
                     <p className="ar-note">尚未形成公共偏差记录。</p>
                   ) : (
                     <dl>
                       <FieldRow label="偏差记录引用">
-                        <VersionRefText reference={value.deviationRecordRef.reference} />
+                        <VersionRefText reference={governance.deviationRecordRef.reference} />
                       </FieldRow>
-                      {value.deviationRecord !== undefined && (
+                      {governance.deviationRecord !== undefined && (
                         <FieldRow label="记录正文">
-                          <pre className="ar-record-body">{JSON.stringify(value.deviationRecord, null, 2)}</pre>
+                          <pre className="ar-record-body">{JSON.stringify(governance.deviationRecord, null, 2)}</pre>
                         </FieldRow>
                       )}
                     </dl>
@@ -180,38 +186,47 @@ export default function FeedbackDetailPage() {
               </div>
 
               <Card title="校准建议" style={{ marginTop: 16 }}>
-                {value.calibrationRefs.length === 0 ? (
-                  <p className="ar-note">该反馈下暂无已登记的校准建议。</p>
+                {governance.kind === 'failed' ? (
+                  <p className="ar-note">
+                    治理来源读取失败（{governance.errorCode}），校准建议暂不可得。
+                  </p>
                 ) : (
-                  <ul className="ar-ref-list">
-                    {value.calibrationRefs.map((ref) => (
-                      <li key={ref.reference.entityId}>
-                        <Link
-                          className="mono"
-                          to={projectPath(
-                            `response/calibrations/${ref.reference.entityId}?version=${ref.reference.versionId}`,
-                          )}
+                  <>
+                    {governance.calibrationRefs.length === 0 ? (
+                      <p className="ar-note">该反馈下暂无已登记的校准建议。</p>
+                    ) : (
+                      <ul className="ar-ref-list">
+                        {governance.calibrationRefs.map((ref) => (
+                          <li key={ref.reference.entityId}>
+                            <Link
+                              className="mono"
+                              to={projectPath(
+                                `response/calibrations/${ref.reference.entityId}?version=${ref.reference.versionId}`,
+                              )}
+                            >
+                              {ref.reference.entityId}
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {governance.nextCursor !== undefined && (
+                      <div className="ar-next-page">
+                        <button
+                          type="button"
+                          className="ar-chip"
+                          onClick={() => setCalibrationCursor(governance.nextCursor)}
                         >
-                          {ref.reference.entityId}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {value.nextCursor !== undefined && (
-                  <div className="ar-next-page">
-                    <button
-                      type="button"
-                      className="ar-chip"
-                      onClick={() => setCalibrationCursor(value.nextCursor)}
-                    >
-                      续页（校准）
-                    </button>
-                  </div>
+                          续页（校准）
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </Card>
             </>
-          )}
+            )
+          }}
         </PageStateView>
       </div>
     </AppShell>

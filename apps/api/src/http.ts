@@ -1024,6 +1024,7 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeWarningRecord,
     [
       ["warning-response.acknowledge", "acknowledge"],
+      ["warning-response.close-task", "close-task"],
       ["warning-response.calculate-deviation", "calculate-deviation"],
       ["warning-response.create-calibration-suggestion", "create-calibration-suggestion"],
     ],

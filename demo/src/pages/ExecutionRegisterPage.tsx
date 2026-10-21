@@ -9,10 +9,12 @@ import {
   actionAvailability,
   readExecutionRecord,
   readWarningTask,
+  readWarningTaskRelations,
   submitExecutionRecord,
   submitResponseFeedback,
   type ExecutionView,
   type KindRef,
+  type WarningTaskRelationsPageView,
   type WarningTaskView,
 } from '../api/operations'
 import { FieldCard, FieldRow, VersionRefText } from './assessmentResponseShared'
@@ -109,24 +111,28 @@ export default function ExecutionRegisterPage() {
     setFeedbackCursor(undefined)
   }, [contextKey])
 
+  const taskRef: KindRef = {
+    kind: 'warning-response-task',
+    reference: { entityId: taskId, versionId: taskVersion },
+  }
+
   const task = usePageQuery<WarningTaskView>(
+    (projectId, signal) =>
+      taskId === '' ? Promise.reject(new Error('no-task')) : readWarningTask(projectId, taskRef, signal),
+    [taskId, taskVersion],
+  )
+
+  // 任务正文不再携带关系：采纳来源的建议引用单独按类读取第一页。
+  const taskRelations = usePageQuery<WarningTaskRelationsPageView>(
     (projectId, signal) =>
       taskId === ''
         ? Promise.reject(new Error('no-task'))
-        : readWarningTask(
-            projectId,
-            {
-              kind: 'warning-response-task',
-              reference: { entityId: taskId, versionId: taskVersion },
-            },
-            {},
-            signal,
-          ),
+        : readWarningTaskRelations(projectId, taskRef, 'recommendation', {}, signal),
     [taskId, taskVersion],
   )
 
   const taskRecommendationRef: KindRef | null =
-    task.state.kind === 'ready' ? (task.state.value.relations.recommendationRefs[0] ?? null) : null
+    taskRelations.state.kind === 'ready' ? (taskRelations.state.value.relations.refs[0] ?? null) : null
 
   // 任务读回后把权威建议引用填入两个输入：来源仍是精确引用，不拿标识冒充版本。
   useEffect(() => {

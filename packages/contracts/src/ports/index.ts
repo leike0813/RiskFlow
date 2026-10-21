@@ -265,6 +265,20 @@ export type ReviewDecisionRefV1 = z.infer<typeof ReviewDecisionRefV1Schema>;
 export const AuditTrailRefV1Schema = versionedRef("audit-trail");
 export type AuditTrailRefV1 = z.infer<typeof AuditTrailRefV1Schema>;
 
+/**
+ * 处置任务关闭事实（design D-04）：关闭是人工终止该实体的后续预警归集，
+ * 不是风险解除。共享投影由 contracts 唯一持有，core 正式任务版本与 Web 读取同一份字段。
+ */
+export const WarningTaskClosureV1Schema = z.strictObject({
+  previousTaskRef: WarningResponseTaskRefV1Schema,
+  reasonCode: IdentifierSchema,
+  actorId: IdentifierSchema,
+  occurredAt: IsoDateTimeSchema,
+  recordedAt: IsoDateTimeSchema,
+  auditTrailRef: AuditTrailRefV1Schema,
+});
+export type WarningTaskClosureV1 = z.infer<typeof WarningTaskClosureV1Schema>;
+
 export const ValidationSnapshotRefV1Schema = versionedRef("validation-snapshot");
 export type ValidationSnapshotRefV1 = z.infer<typeof ValidationSnapshotRefV1Schema>;
 
@@ -619,6 +633,7 @@ export const MODULE_BRANCH_CAPABILITY_V1 = {
   "warning-response.validate-and-record": "warning-response.recommend",
   "warning-response.acknowledge": "warning-response.record",
   "warning-response.adopt-recommendation": "warning-response.record",
+  "warning-response.close-task": "warning-response.record",
   "warning-response.record-execution": "warning-response.record",
   "warning-response.record-feedback": "warning-response.record",
   "warning-response.calculate-deviation": "warning-response.record",
@@ -1767,6 +1782,16 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
     }),
     branchCapability("warning-response.acknowledge"),
   ),
+  // 关闭是人工终止本任务后续预警归集（design D-02/D-03）：只提交目标任务精确引用与
+  // 非空原因码；actor、权限、closed 状态与任何解除结论都由服务端确定，不接受客户端自述。
+  commandSchema(
+    "close-task",
+    z.strictObject({
+      warningResponseTaskRef: WarningResponseTaskRefV1Schema,
+      reasonCode: IdentifierSchema,
+    }),
+    branchCapability("warning-response.close-task"),
+  ),
   commandSchema(
     "adopt-recommendation",
     z.strictObject({
@@ -2797,6 +2822,14 @@ export const WarningResponseRecordSuccessV1Schema = z.discriminatedUnion("kind",
     kind: z.literal("acknowledgement"),
     status: z.literal("acknowledged"),
     warningRecordRef: WarningRecordRefV1Schema,
+    warningResponseTaskRef: WarningResponseTaskRefV1Schema,
+  }),
+  // 关闭结果（design D-03）：previousTaskRef 是提交目标，warningResponseTaskRef 是
+  // 同一实体的下一不可变 closed 版本——不是另一任务，也不从当前指针重构。
+  z.strictObject({
+    kind: z.literal("task-closure"),
+    status: z.literal("closed"),
+    previousTaskRef: WarningResponseTaskRefV1Schema,
     warningResponseTaskRef: WarningResponseTaskRefV1Schema,
   }),
   z.strictObject({
@@ -5070,7 +5103,10 @@ export const WARNING_RESPONSE_READ_OPERATIONS_V1 = [
   "overview",
   "warning-read",
   "task-read",
+  "task-relations",
+  "locate-record",
   "recommendation-read",
+  "decision-read",
   "forecast-read",
   "execution-read",
   "feedback-read",
@@ -5132,24 +5168,91 @@ export const WarningTaskCatalogItemV1Schema = z.strictObject({
 });
 export type WarningTaskCatalogItemV1 = z.infer<typeof WarningTaskCatalogItemV1Schema>;
 
-/** 处置任务关系集合：由各所属接缝分别提供，不跨域反查。 */
-export const WarningTaskRelationsV1Schema = z.strictObject({
-  warningRefs: z.array(WarningRecordRefV1Schema).max(50),
-  recommendationRefs: z.array(ResponseRecommendationRefV1Schema).max(50),
-  decisionRefs: z.array(RouteDecisionRefV1Schema).max(50),
-  executionRefs: z.array(ExecutionRecordRefV1Schema).max(50),
-  forecastRefs: z.array(EffectForecastRefV1Schema).max(50),
-  feedbackRefs: z.array(FeedbackRefV1Schema).max(50),
-  calibrationRefs: z.array(CalibrationSuggestionRefV1Schema).max(50),
-  warningNextCursor: c34ReadCursor.optional(),
-  recommendationNextCursor: c34ReadCursor.optional(),
-  decisionNextCursor: c34ReadCursor.optional(),
-  executionNextCursor: c34ReadCursor.optional(),
-  forecastNextCursor: c34ReadCursor.optional(),
-  feedbackNextCursor: c34ReadCursor.optional(),
-  calibrationNextCursor: c34ReadCursor.optional(),
-});
-export type WarningTaskRelationsV1 = z.infer<typeof WarningTaskRelationsV1Schema>;
+/**
+ * 处置任务七类关系（design D-06）：每一类单独有界续页，任务正文不再与关系绑定。
+ * 关系整包不再公开：同版切换后没有消费者，也不保留旧形状开关。
+ */
+export const WARNING_RESPONSE_RELATION_KINDS_V1 = [
+  "warning",
+  "recommendation",
+  "decision",
+  "forecast",
+  "execution",
+  "feedback",
+  "calibration",
+] as const;
+export const WarningResponseRelationKindV1Schema = z.enum(WARNING_RESPONSE_RELATION_KINDS_V1);
+export type WarningResponseRelationKindV1 = z.infer<typeof WarningResponseRelationKindV1Schema>;
+
+/** 单类关系页的精确引用：kind 与 relationKind 严格对应，不跨类混入。 */
+export const WarningResponseRelationRefsV1Schema = z.discriminatedUnion("relationKind", [
+  z.strictObject({
+    relationKind: z.literal("warning"),
+    refs: z.array(WarningRecordRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("recommendation"),
+    refs: z.array(ResponseRecommendationRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("decision"),
+    refs: z.array(RouteDecisionRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("forecast"),
+    refs: z.array(EffectForecastRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("execution"),
+    refs: z.array(ExecutionRecordRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("feedback"),
+    refs: z.array(FeedbackRefV1Schema).max(50),
+  }),
+  z.strictObject({
+    relationKind: z.literal("calibration"),
+    refs: z.array(CalibrationSuggestionRefV1Schema).max(50),
+  }),
+]);
+export type WarningResponseRelationRefsV1 = z.infer<typeof WarningResponseRelationRefsV1Schema>;
+
+/** 子记录精确定位的合法目标种类（design D-05）：闭合七种，全部使用既有精确引用 Schema。 */
+export const WARNING_RESPONSE_LOCATABLE_RECORD_KINDS_V1 = [
+  "warning-record",
+  "response-recommendation",
+  "route-decision",
+  "effect-forecast",
+  "execution-record",
+  "feedback",
+  "calibration-suggestion",
+] as const;
+
+export const WarningResponseLocatableRecordRefV1Schema = z.discriminatedUnion("kind", [
+  WarningRecordRefV1Schema,
+  ResponseRecommendationRefV1Schema,
+  RouteDecisionRefV1Schema,
+  EffectForecastRefV1Schema,
+  ExecutionRecordRefV1Schema,
+  FeedbackRefV1Schema,
+  CalibrationSuggestionRefV1Schema,
+]);
+export type WarningResponseLocatableRecordRefV1 = z.infer<
+  typeof WarningResponseLocatableRecordRefV1Schema
+>;
+
+/**
+ * 定位结果（design D-05）：任务归属由所属事实链证明；独立形态只由正式来源正面证明，
+ * 查不到父任务、服务失败或无权都不能产出独立成功。
+ */
+export const WarningResponseRecordLocationV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("task"), taskRef: WarningResponseTaskRefV1Schema }),
+  z.strictObject({
+    kind: z.literal("independent"),
+    executionRecordRef: ExecutionRecordRefV1Schema,
+  }),
+]);
+export type WarningResponseRecordLocationV1 = z.infer<typeof WarningResponseRecordLocationV1Schema>;
 
 export const RecommendationValidationResultV1Schema = z.strictObject({
   checkId: IdentifierSchema,
@@ -5310,11 +5413,31 @@ const warningResponseReadOperationPayloadV1 = z.discriminatedUnion("operation", 
   z.strictObject({
     operation: z.literal("task-read"),
     warningResponseTaskRef: WarningResponseTaskRefV1Schema,
-    relatedCursor: c34ReadCursor.optional(),
+  }),
+  // 单类关系页（design D-06）：一次请求只消费当前一类关系的一页；
+  // 游标绑定工程、精确任务版本与该关系，不累计全库。
+  z.strictObject({
+    operation: z.literal("task-relations"),
+    warningResponseTaskRef: WarningResponseTaskRefV1Schema,
+    relationKind: WarningResponseRelationKindV1Schema,
+    cursor: c34ReadCursor.optional(),
+  }),
+  // 子记录精确定位（design D-05）：只接受已声明种类的完整精确引用，
+  // 可选目标任务必须与原链相容；不接收任意 kind、路径或 ID 猜测。
+  z.strictObject({
+    operation: z.literal("locate-record"),
+    recordRef: WarningResponseLocatableRecordRefV1Schema,
+    warningResponseTaskRef: WarningResponseTaskRefV1Schema.optional(),
   }),
   z.strictObject({
     operation: z.literal("recommendation-read"),
     responseRecommendationRef: ResponseRecommendationRefV1Schema,
+  }),
+  // 人工决定精确读（design D-06）：决定正文归 C41 终局事实拥有方，
+  // 不从有限建议页中查找，也不把决定标识当任务标识。
+  z.strictObject({
+    operation: z.literal("decision-read"),
+    routeDecisionRef: RouteDecisionRefV1Schema,
   }),
   z.strictObject({
     operation: z.literal("forecast-read"),
@@ -5357,7 +5480,11 @@ export const WarningResponseReadQueryV1Schema = querySchema(
 );
 export type WarningResponseReadQueryV1 = z.infer<typeof WarningResponseReadQueryV1Schema>;
 
-export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
+/**
+ * 读成功结果按用途分三组声明（design D-06）：目录与概览、任务与定位、正文精确读。
+ * 分组只为控制类型规模，不改变公共形状；顶层仍是同一个 `kind` 判别联合。
+ */
+const WarningResponseReadCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("warning-catalog"),
     actorId: IdentifierSchema,
@@ -5395,6 +5522,9 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     nextCursor: c34ReadCursor.optional(),
     actions: readActionsV1,
   }),
+]);
+
+const WarningResponseReadTaskSuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("task-read"),
     actorId: IdentifierSchema,
@@ -5403,9 +5533,28 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     riskInput: RiskInputVersionRefV1Schema,
     spatialScopeRef: SpatialScopeRefV1Schema,
     occurredAt: IsoDateTimeSchema,
-    relations: WarningTaskRelationsV1Schema,
+    /** 关闭事实只在真实成立时给出；旧版本缺关闭理由时明确缺席，不补造。 */
+    closure: WarningTaskClosureV1Schema.optional(),
     actions: readActionsV1,
   }),
+  z.strictObject({
+    kind: z.literal("task-relations"),
+    actorId: IdentifierSchema,
+    taskRef: WarningResponseTaskRefV1Schema,
+    relations: WarningResponseRelationRefsV1Schema,
+    nextCursor: c34ReadCursor.optional(),
+    actions: readActionsV1,
+  }),
+  z.strictObject({
+    kind: z.literal("locate-record"),
+    actorId: IdentifierSchema,
+    recordRef: WarningResponseLocatableRecordRefV1Schema,
+    location: WarningResponseRecordLocationV1Schema,
+    actions: readActionsV1,
+  }),
+]);
+
+const WarningResponseReadBodySuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("recommendation-read"),
     actorId: IdentifierSchema,
@@ -5418,16 +5567,41 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     generationPolicyRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
     measureReleaseRefs: z.array(ContractReferenceV1Schema).max(50),
-    decision: z
-      .strictObject({
-        decisionRef: RouteDecisionRefV1Schema,
-        state: z.enum(["adopted", "declined"]),
-        actorId: IdentifierSchema,
-        decidedAt: IsoDateTimeSchema,
-        reasonCode: IdentifierSchema,
-        forecastRunRef: WorkflowRunRefV1Schema.optional(),
-      })
-      .optional(),
+    // 附加来源（design D-06）：C41 终局决定独立成败。只有 C41 正面返回「尚未决定」
+    // 才省略 decision；C41 故障保持原类别，不转成「未决定」，也不把故障拒权当成未决定。
+    decision: z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("succeeded"),
+        decision: z
+          .strictObject({
+            decisionRef: RouteDecisionRefV1Schema,
+            state: z.enum(["adopted", "declined"]),
+            actorId: IdentifierSchema,
+            decidedAt: IsoDateTimeSchema,
+            reasonCode: IdentifierSchema,
+            forecastRunRef: WorkflowRunRefV1Schema.optional(),
+          })
+          .optional(),
+      }),
+      z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+    ]),
+    actions: readActionsV1,
+  }),
+  // 决定正文精确读（design D-06）：原决定与它所属的建议、任务分别给出，
+  // 页面据此直接读取决定，不从建议页中查找。
+  z.strictObject({
+    kind: z.literal("decision-read"),
+    actorId: IdentifierSchema,
+    routeDecisionRef: RouteDecisionRefV1Schema,
+    decision: z.strictObject({
+      state: z.enum(["adopted", "declined"]),
+      decidedByActorId: IdentifierSchema,
+      decidedAt: IsoDateTimeSchema,
+      reasonCode: IdentifierSchema,
+      forecastRunRef: WorkflowRunRefV1Schema.optional(),
+    }),
+    recommendationRef: ResponseRecommendationRefV1Schema,
+    taskRef: WarningResponseTaskRefV1Schema,
     actions: readActionsV1,
   }),
   z.strictObject({
@@ -5493,12 +5667,22 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     actualAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     occurredAt: IsoDateTimeSchema,
     forecastAvailability: forecastAvailabilityV1Schema,
-    /** 公共偏差记录正文与私有计算偏差解释只在真实成立时提供。 */
-    deviationRecord: DeviationRecordSchema.optional(),
+    /** C28 私有偏差解释保持在顶层：它是保存事实的投影，不经治理子结果。 */
     deviation: DeviationViewV1Schema.optional(),
-    deviationRecordRef: DeviationRecordRefV1Schema.optional(),
-    calibrationRefs: z.array(CalibrationSuggestionRefV1Schema).max(50),
-    nextCursor: c34ReadCursor.optional(),
+    /**
+     * 治理附加来源（design D-06）：C28 正文与私有偏差事实保持原样，公共偏差／校准字段
+     * 移入独立子结果并各自安全判权。故障不被折成空集合，无权不披露引用。
+     */
+    governance: z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("succeeded"),
+        deviationRecord: DeviationRecordSchema.optional(),
+        deviationRecordRef: DeviationRecordRefV1Schema.optional(),
+        calibrationRefs: z.array(CalibrationSuggestionRefV1Schema).max(50),
+        nextCursor: c34ReadCursor.optional(),
+      }),
+      z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+    ]),
     actions: readActionsV1,
   }),
   z.strictObject({
@@ -5517,6 +5701,23 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
     candidateArtifactRef: ContentArtifactRefV1Schema.optional(),
     knowledgeRevisionRef: KnowledgeRevisionRefV1Schema.optional(),
+    /** 候选已保存的理由与证据（design D-07）：公开结果，不是模型思维链。 */
+    rationale: c34ReadText,
+    evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+    /**
+     * 冻结策略来源（design D-07）：只投影四项策略引用；工件不可读时只影响本区域，
+     * 不抹候选正文，也不要求 agent-task.read。
+     */
+    agentPolicy: z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("succeeded"),
+        modelDeploymentRef: VersionReferenceSchema,
+        promptTemplateRef: VersionReferenceSchema,
+        toolPolicyRef: VersionReferenceSchema,
+        budgetPolicyRef: VersionReferenceSchema,
+      }),
+      z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+    ]),
     actions: readActionsV1,
   }),
   z.strictObject({
@@ -5548,7 +5749,32 @@ export const WarningResponseReadSuccessV1Schema = z.discriminatedUnion("kind", [
     actions: readActionsV1,
   }),
 ]);
-export type WarningResponseReadSuccessV1 = z.infer<typeof WarningResponseReadSuccessV1Schema>;
+
+export type WarningResponseReadCatalogSuccessV1 = z.infer<
+  typeof WarningResponseReadCatalogSuccessV1Schema
+>;
+export type WarningResponseReadTaskSuccessV1 = z.infer<
+  typeof WarningResponseReadTaskSuccessV1Schema
+>;
+export type WarningResponseReadBodySuccessV1 = z.infer<
+  typeof WarningResponseReadBodySuccessV1Schema
+>;
+
+export type WarningResponseReadSuccessV1 =
+  | WarningResponseReadCatalogSuccessV1
+  | WarningResponseReadTaskSuccessV1
+  | WarningResponseReadBodySuccessV1;
+
+/**
+ * 顶层结果联合显式标注类型：整体规模已超过 TypeScript 声明序列化的上限，
+ * 推断类型无法写进 .d.ts。三组来源类型各自具名，形状与联合成员一一对应。
+ */
+export const WarningResponseReadSuccessV1Schema: z.ZodType<WarningResponseReadSuccessV1> =
+  z.discriminatedUnion("kind", [
+    ...WarningResponseReadCatalogSuccessV1Schema.options,
+    ...WarningResponseReadTaskSuccessV1Schema.options,
+    ...WarningResponseReadBodySuccessV1Schema.options,
+  ]);
 
 export const WarningResponseReadResultV1Schema = moduleResultSchema(
   WarningResponseReadSuccessV1Schema,

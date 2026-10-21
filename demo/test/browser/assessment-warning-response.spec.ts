@@ -824,8 +824,10 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   expect(read.body.result.executionRef).toEqual(executionRef);
   expect(read.body.result.forecastAvailability.kind).toBe("unavailable");
   expect(read.body.result.deviation).toBeUndefined();
-  expect(read.body.result.deviationRecord).toBeUndefined();
-  expect(read.body.result.calibrationRefs).toEqual([]);
+  // 公共偏差与校准是独立治理来源：只在成功时给出空集合，读取失败不得冒充为空。
+  expect(read.body.result.governance.kind).toBe("succeeded");
+  expect(read.body.result.governance.deviationRecord).toBeUndefined();
+  expect(read.body.result.governance.calibrationRefs).toEqual([]);
 });
 
 test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建议，批准只生成未发布草案", async ({ page }) => {
@@ -886,11 +888,32 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     "queries",
   );
   expect(taskRead.status, `任务应可读，实际 ${JSON.stringify(taskRead.body)}`).toBe(200);
-  const relations = taskRead.body?.result?.relations;
-  const recommendationRefs = relations?.recommendationRefs ?? [];
+  // 关系按类有界续页：建议关系单独读取，不再随任务正文内联返回。
+  const recommendationRelation = await postBranch(
+    page,
+    "warning-response.read",
+    {
+      schemaVersion: "1",
+      queryId: `spec-cal-recommendation-${real.taskRef.reference.entityId}`,
+      requestedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      payload: {
+        operation: "task-relations",
+        warningResponseTaskRef: real.taskRef,
+        relationKind: "recommendation",
+      },
+    },
+    "queries",
+  );
+  expect(
+    recommendationRelation.status,
+    `建议关系应可读，实际 ${JSON.stringify(recommendationRelation.body)}`,
+  ).toBe(200);
+  const recommendationRefs = recommendationRelation.body?.result?.relations?.refs ?? [];
   expect(
     recommendationRefs.length,
-    `真实初评应产出正式建议，实际 ${JSON.stringify(relations)}`,
+    `真实初评应产出正式建议，实际 ${JSON.stringify(recommendationRelation.body)}`,
   ).toBeGreaterThan(0);
   const recommendationRef = recommendationRefs[0];
 
@@ -926,11 +949,15 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
       requestedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
-      payload: { operation: "task-read", warningResponseTaskRef: real.taskRef },
+      payload: {
+        operation: "task-relations",
+        warningResponseTaskRef: real.taskRef,
+        relationKind: "forecast",
+      },
     },
     "queries",
   );
-  const forecastRefs = forecastRead.body?.result?.relations?.forecastRefs ?? [];
+  const forecastRefs = forecastRead.body?.result?.relations?.refs ?? [];
   expect(
     forecastRefs.length,
     `采纳应真实产出效果预测，实际 ${JSON.stringify(forecastRead.body)}`,
@@ -1001,10 +1028,14 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   ).toBe(200);
   const feedbackView = feedbackRead.body?.result;
   expect(
-    feedbackView?.deviationRecord,
+    feedbackView?.governance?.kind,
+    `治理来源应可读，实际 ${JSON.stringify(feedbackRead.body)}`,
+  ).toBe("succeeded");
+  expect(
+    feedbackView?.governance?.deviationRecord,
     `真实偏差应成立，实际 ${JSON.stringify(feedbackRead.body)}`,
   ).toBeTruthy();
-  const calibrationRefs = feedbackView?.calibrationRefs ?? [];
+  const calibrationRefs = feedbackView?.governance?.calibrationRefs ?? [];
   expect(
     calibrationRefs.length,
     `偏差应驱动出校准建议，实际 ${JSON.stringify(feedbackRead.body)}`,

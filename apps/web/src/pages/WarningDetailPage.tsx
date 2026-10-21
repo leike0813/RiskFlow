@@ -22,6 +22,7 @@ import {
   type WarningResponseResolveView,
 } from "../api/operations";
 import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
+import { buildResponseWorkspacePath } from "./responseShared";
 import "./assessment-response.css";
 
 /**
@@ -202,7 +203,11 @@ export default function WarningDetailPage() {
                     <Link
                       className="mono"
                       to={projectPath(
-                        `warnings/tasks/${value.taskRef.reference.entityId}?version=${value.taskRef.reference.versionId}`,
+                        buildResponseWorkspacePath({
+                          taskId: value.taskRef.reference.entityId,
+                          version: value.taskRef.reference.versionId,
+                          tab: "warning",
+                        }).replace(/^\//, ""),
                       )}
                     >
                       {value.taskRef.reference.entityId}

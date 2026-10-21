@@ -10,14 +10,17 @@ import { PresetRoleV1Schema, type PresetRoleV1 } from "@riskflow/contracts/vocab
 // CH-2（design D-06）升 v2 只追加入口资格与原件读取分支；旧 v1 行与授权快照不重写，
 // 历史来源解析只用于恢复已登记主体/范围，当前动作一律按当前策略判权。
 // CH-3（design D-03）升 v3 只追加仪表盘入口分支；旧 v1／v2 行与授权快照同样不重写。
-export const ACCESS_POLICY_VERSION = "access-policy/v3" as const;
+// CH-7（design D-02）升 v4 只追加 `warning-response.close-task` 分支：它复用既有
+// `warning-response.record` 能力，因此只有持有全部分支的项目风险经理得到关闭权；
+// 复核人、查看者与现场处置人员沿原白名单不获得该分支。
+export const ACCESS_POLICY_VERSION = "access-policy/v4" as const;
 export const ACCESS_POLICY_REF_V1 = Object.freeze({
   entityId: "access-policy",
-  versionId: "v3",
+  versionId: "v4",
 });
 
 /** 已登记的历史策略身份：只用于解析旧授权快照的主体与范围，不是放行凭据。 */
-export const ACCESS_POLICY_HISTORY_VERSIONS = Object.freeze(["v1", "v2", "v3"] as const);
+export const ACCESS_POLICY_HISTORY_VERSIONS = Object.freeze(["v1", "v2", "v3", "v4"] as const);
 export type AccessPolicyHistoryVersion = (typeof ACCESS_POLICY_HISTORY_VERSIONS)[number];
 export const isRegisteredAccessPolicyVersion = (
   versionId: string,

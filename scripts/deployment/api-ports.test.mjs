@@ -78,7 +78,7 @@ const providers = (overrides = {}) => {
     reviewAudit: stub(["requestReview", "decideReview", "trace"]),
     agentTask: stub(["startTask", "resumeTask", "cancelTask", "confirmCommand"]),
     agentTaskRead: stub(["read"]),
-    warningLifecycle: stub(["open", "acknowledge", "read", "readDashboard"]),
+    warningLifecycle: stub(["open", "acknowledge", "closeTask", "read", "readDashboard"]),
     recommendation: stub(["measureCandidates", "createCandidate", "validateAndRecord"]),
     responseLifecycle: stub(["calculateDeviation"]),
     calibration: stub(["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"]),
@@ -172,6 +172,7 @@ describe("生产 API 全端口装配契约", () => {
         warningLifecycle: {
           open: (command) => (calls.push(["warning.open", command.kind]), "opened"),
           acknowledge: (command) => (calls.push(["warning.acknowledge", command.kind]), "acked"),
+          closeTask: (command) => (calls.push(["warning.closeTask", command.kind]), "closed"),
           read: () => undefined,
           readDashboard: () => undefined,
         },
@@ -207,6 +208,7 @@ describe("生产 API 全端口装配契约", () => {
     expect(ports.warningResponse.recommend({ kind: "create-candidate" })).toBe("candidate");
     expect(ports.warningResponse.recommend({ kind: "validate-and-record" })).toBe("recorded");
     expect(ports.warningResponse.record({ kind: "acknowledge" })).toBe("acked");
+    expect(ports.warningResponse.record({ kind: "close-task" })).toBe("closed");
     expect(ports.warningResponse.record({ kind: "calculate-deviation" })).toBe("deviation");
     expect(ports.warningResponse.record({ kind: "create-calibration-suggestion" })).toBe(
       "suggestion",
@@ -216,6 +218,7 @@ describe("生产 API 全端口装配契约", () => {
       "recommendation.createCandidate",
       "recommendation.validateAndRecord",
       "warning.acknowledge",
+      "warning.closeTask",
       "responseLifecycle.calculateDeviation",
       "calibration.createSuggestion",
     ]);
@@ -313,7 +316,7 @@ describe("生产 API 全端口装配契约", () => {
         riskIdentificationRead: tracking("riskRecords"),
         riskAssessmentRead: tracking("assessments"),
         warningLifecycle: {
-          ...stub(["open", "acknowledge", "read"]),
+          ...stub(["open", "acknowledge", "closeTask", "read"]),
           readDashboard: async () => {
             calls.push("warnings");
             return { kind: "failed", error: denied };

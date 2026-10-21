@@ -2705,8 +2705,8 @@ export const readAssessmentResolve = async (
 // ============================================================================
 // C34 预警处置读面（design D-05）
 //
-// 七组关系各自独立分页：公共契约只有一个 relatedCursor，游标内含它属于哪一组关系。
-// 页面原样回传某一组的游标即可续该组，其余组回到首页；不解析游标内容、不合并成单一列表。
+// 七组关系各自独立分页：任务正文不携带关系，关系按类单读，一次请求只消费一类的一页。
+// 游标属于当前请求的那一类关系，页面原样回传即可续该组；不解析游标内容、不合并成单一列表。
 // ============================================================================
 
 const C34_WARNING_READ_BRANCH = 'warning-response.read' as const
@@ -2969,54 +2969,26 @@ export const readWarningRecord = async (
   }
 }
 
+/** 处置任务的七类关系：每类单独有界续页，任务正文不与关系绑定。 */
+export type WarningResponseRelationKindView =
+  | 'warning'
+  | 'recommendation'
+  | 'decision'
+  | 'forecast'
+  | 'execution'
+  | 'feedback'
+  | 'calibration'
+
 export interface WarningTaskRelationsView {
-  readonly warningRefs: readonly KindRef[]
-  readonly recommendationRefs: readonly KindRef[]
-  readonly decisionRefs: readonly KindRef[]
-  readonly executionRefs: readonly KindRef[]
-  readonly forecastRefs: readonly KindRef[]
-  readonly feedbackRefs: readonly KindRef[]
-  readonly calibrationRefs: readonly KindRef[]
-  readonly warningNextCursor?: string
-  readonly recommendationNextCursor?: string
-  readonly decisionNextCursor?: string
-  readonly executionNextCursor?: string
-  readonly forecastNextCursor?: string
-  readonly feedbackNextCursor?: string
-  readonly calibrationNextCursor?: string
+  readonly relationKind: WarningResponseRelationKindView
+  readonly refs: readonly KindRef[]
 }
 
 const asTaskRelations = (value: unknown): WarningTaskRelationsView => {
   const record = asRecord(value)
   return {
-    warningRefs: asArray(record.warningRefs).map(asKindRef),
-    recommendationRefs: asArray(record.recommendationRefs).map(asKindRef),
-    decisionRefs: asArray(record.decisionRefs).map(asKindRef),
-    executionRefs: asArray(record.executionRefs).map(asKindRef),
-    forecastRefs: asArray(record.forecastRefs).map(asKindRef),
-    feedbackRefs: asArray(record.feedbackRefs).map(asKindRef),
-    calibrationRefs: asArray(record.calibrationRefs).map(asKindRef),
-    ...(record.warningNextCursor === undefined
-      ? {}
-      : { warningNextCursor: asString(record.warningNextCursor) }),
-    ...(record.recommendationNextCursor === undefined
-      ? {}
-      : { recommendationNextCursor: asString(record.recommendationNextCursor) }),
-    ...(record.decisionNextCursor === undefined
-      ? {}
-      : { decisionNextCursor: asString(record.decisionNextCursor) }),
-    ...(record.executionNextCursor === undefined
-      ? {}
-      : { executionNextCursor: asString(record.executionNextCursor) }),
-    ...(record.forecastNextCursor === undefined
-      ? {}
-      : { forecastNextCursor: asString(record.forecastNextCursor) }),
-    ...(record.feedbackNextCursor === undefined
-      ? {}
-      : { feedbackNextCursor: asString(record.feedbackNextCursor) }),
-    ...(record.calibrationNextCursor === undefined
-      ? {}
-      : { calibrationNextCursor: asString(record.calibrationNextCursor) }),
+    relationKind: asString(record.relationKind) as WarningResponseRelationKindView,
+    refs: asArray(record.refs).map(asKindRef),
   }
 }
 
@@ -3028,26 +3000,20 @@ export interface WarningTaskView {
   readonly riskInput: KindRef
   readonly spatialScopeRef: KindRef
   readonly occurredAt: string
-  readonly relations: WarningTaskRelationsView
   readonly actions: readonly ReadActionView[]
 }
 
-/** P-WR-04 任务精确读：关系集合由各所属接缝分别提供，页面按组续页。 */
+/** 任务精确读：只返回正式元数据、关闭事实与动作可用性；关系另读。 */
 export const readWarningTask = async (
   projectId: string,
   warningResponseTaskRef: KindRef,
-  input: { readonly relatedCursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<WarningTaskView> => {
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: C34_WARNING_READ_BRANCH,
-      payload: {
-        operation: 'task-read',
-        warningResponseTaskRef,
-        ...(input.relatedCursor === undefined ? {} : { relatedCursor: input.relatedCursor }),
-      },
+      payload: { operation: 'task-read', warningResponseTaskRef },
       ...(signal === undefined ? {} : { signal }),
     }),
   )
@@ -3060,7 +3026,47 @@ export const readWarningTask = async (
     riskInput: asKindRef(result.riskInput),
     spatialScopeRef: asKindRef(result.spatialScopeRef),
     occurredAt: asString(result.occurredAt),
+    actions: asActions(result.actions),
+  }
+}
+
+export interface WarningTaskRelationsPageView {
+  readonly kind: 'task-relations'
+  readonly actorId: string
+  readonly taskRef: KindRef
+  readonly relations: WarningTaskRelationsView
+  readonly nextCursor?: string
+  readonly actions: readonly ReadActionView[]
+}
+
+/** 单类关系页：一次请求只消费当前一类关系的一页。 */
+export const readWarningTaskRelations = async (
+  projectId: string,
+  warningResponseTaskRef: KindRef,
+  relationKind: WarningResponseRelationKindView,
+  input: { readonly cursor?: string } = {},
+  signal?: AbortSignal,
+): Promise<WarningTaskRelationsPageView> => {
+  const result = asRecord(
+    await submitQuery({
+      projectId,
+      branch: C34_WARNING_READ_BRANCH,
+      payload: {
+        operation: 'task-relations',
+        warningResponseTaskRef,
+        relationKind,
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      },
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  )
+  if (result.kind !== 'task-relations') throw drift()
+  return {
+    kind: 'task-relations',
+    actorId: asString(result.actorId),
+    taskRef: asKindRef(result.taskRef),
     relations: asTaskRelations(result.relations),
+    ...(result.nextCursor === undefined ? {} : { nextCursor: asString(result.nextCursor) }),
     actions: asActions(result.actions),
   }
 }
@@ -3135,14 +3141,8 @@ export interface RecommendationView {
   readonly generationPolicyRef: VersionRef
   readonly validationPolicyRef: VersionRef
   readonly measureReleaseRefs: readonly KindRef[]
-  readonly decision?: {
-    readonly decisionRef: KindRef
-    readonly state: 'adopted' | 'declined'
-    readonly actorId: string
-    readonly decidedAt: string
-    readonly reasonCode: string
-    readonly forecastRunRef?: KindRef
-  }
+  /** 终局决定附加来源：C41 故障独立呈现，不转成「未决定」。 */
+  readonly decision: RecommendationDecisionSourceView | RecommendationDecisionFailureView
   readonly actions: readonly ReadActionView[]
 }
 
@@ -3176,21 +3176,54 @@ export const readResponseRecommendation = async (
     generationPolicyRef: asConfigRef(result.generationPolicyRef),
     validationPolicyRef: asConfigRef(result.validationPolicyRef),
     measureReleaseRefs: asArray(result.measureReleaseRefs).map(asKindRef),
-    ...(result.decision === undefined
-      ? {}
-      : {
-          decision: {
-            decisionRef: asKindRef(asRecord(result.decision).decisionRef),
-            state: asDecisionState(asRecord(result.decision).state),
-            actorId: asString(asRecord(result.decision).actorId),
-            decidedAt: asString(asRecord(result.decision).decidedAt),
-            reasonCode: asString(asRecord(result.decision).reasonCode),
-            ...(asRecord(result.decision).forecastRunRef === undefined
-              ? {}
-              : { forecastRunRef: asKindRef(asRecord(result.decision).forecastRunRef) }),
-          },
-        }),
+    decision: asRecommendationDecision(result.decision),
     actions: asActions(result.actions),
+  }
+}
+
+/**
+ * 建议的终局决定附加来源：只有 C41 正面返回「尚未决定」才省略决定；
+ * C41 故障保持安全失败状态，不转成「未决定」。
+ */
+export interface RecommendationDecisionSourceView {
+  readonly kind: 'succeeded'
+  readonly decision?: {
+    readonly decisionRef: KindRef
+    readonly state: 'adopted' | 'declined'
+    readonly actorId: string
+    readonly decidedAt: string
+    readonly reasonCode: string
+    readonly forecastRunRef?: KindRef
+  }
+}
+
+export interface RecommendationDecisionFailureView {
+  readonly kind: 'failed'
+  readonly errorCode: string
+}
+
+const asRecommendationDecision = (
+  value: unknown,
+): RecommendationDecisionSourceView | RecommendationDecisionFailureView => {
+  const record = asRecord(value)
+  if (asString(record.kind) === 'failed') {
+    return { kind: 'failed', errorCode: asString(asRecord(record.error).code) }
+  }
+  const decision = record.decision
+  if (decision === undefined) return { kind: 'succeeded' }
+  const detail = asRecord(decision)
+  return {
+    kind: 'succeeded',
+    decision: {
+      decisionRef: asKindRef(detail.decisionRef),
+      state: asDecisionState(detail.state),
+      actorId: asString(detail.actorId),
+      decidedAt: asString(detail.decidedAt),
+      reasonCode: asString(detail.reasonCode),
+      ...(detail.forecastRunRef === undefined
+        ? {}
+        : { forecastRunRef: asKindRef(detail.forecastRunRef) }),
+    },
   }
 }
 
@@ -3339,11 +3372,17 @@ export interface FeedbackView {
   readonly actualAssessmentRecordRef: KindRef
   readonly occurredAt: string
   readonly forecastAvailability: ForecastAvailabilityView
-  readonly deviationRecord?: unknown
   readonly deviation?: unknown
-  readonly deviationRecordRef?: KindRef
-  readonly calibrationRefs: readonly KindRef[]
-  readonly nextCursor?: string
+  /** 治理附加来源：C29 侧的公共偏差与校准独立成败，不折为空集合。 */
+  readonly governance:
+    | {
+        readonly kind: 'succeeded'
+        readonly deviationRecord?: unknown
+        readonly deviationRecordRef?: KindRef
+        readonly calibrationRefs: readonly KindRef[]
+        readonly nextCursor?: string
+      }
+    | { readonly kind: 'failed'; readonly errorCode: string }
   readonly actions: readonly ReadActionView[]
 }
 
@@ -3379,14 +3418,26 @@ export const readFeedbackRecord = async (
     actualAssessmentRecordRef: asKindRef(result.actualAssessmentRecordRef),
     occurredAt: asString(result.occurredAt),
     forecastAvailability: asForecastAvailability(result.forecastAvailability),
-    ...(result.deviationRecord === undefined ? {} : { deviationRecord: result.deviationRecord }),
     ...(result.deviation === undefined ? {} : { deviation: result.deviation }),
-    ...(result.deviationRecordRef === undefined
-      ? {}
-      : { deviationRecordRef: asKindRef(result.deviationRecordRef) }),
-    calibrationRefs: asArray(result.calibrationRefs).map(asKindRef),
-    ...asCursor(result.nextCursor),
+    governance: asFeedbackGovernance(result.governance),
     actions: asActions(result.actions),
+  }
+}
+
+/** 反馈的治理附加来源：成功给公共偏差与校准，失败保留安全错误类别。 */
+const asFeedbackGovernance = (value: unknown): FeedbackView['governance'] => {
+  const record = asRecord(value)
+  if (asString(record.kind) === 'failed') {
+    return { kind: 'failed', errorCode: asString(asRecord(record.error).code) }
+  }
+  return {
+    kind: 'succeeded',
+    ...(record.deviationRecord === undefined ? {} : { deviationRecord: record.deviationRecord }),
+    ...(record.deviationRecordRef === undefined
+      ? {}
+      : { deviationRecordRef: asKindRef(record.deviationRecordRef) }),
+    calibrationRefs: asArray(record.calibrationRefs).map(asKindRef),
+    ...asCursor(record.nextCursor),
   }
 }
 
@@ -3410,6 +3461,19 @@ export interface CalibrationView {
   readonly reviewDecisionRef?: KindRef
   readonly candidateArtifactRef?: KindRef
   readonly knowledgeRevisionRef?: KindRef
+  /** 候选已保存的理由与证据：公开结果，不是模型思维链。 */
+  readonly rationale: string
+  readonly evidenceReferences: readonly EvidenceReferenceView[]
+  /** 冻结策略来源：四项策略引用，或安全的读取失败。 */
+  readonly agentPolicy:
+    | {
+        readonly kind: 'succeeded'
+        readonly modelDeploymentRef: VersionRef
+        readonly promptTemplateRef: VersionRef
+        readonly toolPolicyRef: VersionRef
+        readonly budgetPolicyRef: VersionRef
+      }
+    | { readonly kind: 'failed'; readonly errorCode: string }
   readonly actions: readonly ReadActionView[]
 }
 
@@ -3458,7 +3522,25 @@ export const readCalibrationSuggestion = async (
     ...(result.knowledgeRevisionRef === undefined
       ? {}
       : { knowledgeRevisionRef: asKindRef(result.knowledgeRevisionRef) }),
+    rationale: asString(result.rationale),
+    evidenceReferences: asEvidenceList(result.evidenceReferences),
+    agentPolicy: asCalibrationAgentPolicy(result.agentPolicy),
     actions: asActions(result.actions),
+  }
+}
+
+/** 校准的冻结策略来源：成功给四项策略引用，失败保留安全错误类别。 */
+const asCalibrationAgentPolicy = (value: unknown): CalibrationView['agentPolicy'] => {
+  const record = asRecord(value)
+  if (asString(record.kind) === 'failed') {
+    return { kind: 'failed', errorCode: asString(asRecord(record.error).code) }
+  }
+  return {
+    kind: 'succeeded',
+    modelDeploymentRef: asConfigRef(record.modelDeploymentRef),
+    promptTemplateRef: asConfigRef(record.promptTemplateRef),
+    toolPolicyRef: asConfigRef(record.toolPolicyRef),
+    budgetPolicyRef: asConfigRef(record.budgetPolicyRef),
   }
 }
 

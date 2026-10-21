@@ -271,16 +271,36 @@ describe("access domain", () => {
     }
   });
 
-  it("CH-2 策略升版保留历史身份解析而不改写旧快照", () => {
-    // CH-3 升 v3：只追加仪表盘入口分支，旧 v1／v2 行与授权快照同样不重写。
-    expect(ACCESS_POLICY_REF_V1).toEqual({ entityId: "access-policy", versionId: "v3" });
-    // 旧 v1 身份仍被识别为已登记历史，用于恢复主体/范围，不是放行凭据。
-    expect([...ACCESS_POLICY_HISTORY_VERSIONS]).toEqual(["v1", "v2", "v3"]);
+  it("策略升版保留历史身份解析而不改写旧快照", () => {
+    // 当前策略版本必定是已登记历史身份之一；升版只追加，不撤销旧身份的登记。
+    expect(ACCESS_POLICY_HISTORY_VERSIONS).toContain(ACCESS_POLICY_REF_V1.versionId);
+    expect(isRegisteredAccessPolicyVersion(ACCESS_POLICY_REF_V1.versionId)).toBe(true);
+    // 旧身份仍被识别为已登记历史，用于恢复主体/范围，不是放行凭据。
     expect(isRegisteredAccessPolicyVersion("v1")).toBe(true);
     expect(isRegisteredAccessPolicyVersion("v2")).toBe(true);
     expect(isRegisteredAccessPolicyVersion("v3")).toBe(true);
-    expect(isRegisteredAccessPolicyVersion("v4")).toBe(false);
     expect(isRegisteredAccessPolicyVersion("latest")).toBe(false);
+    expect(isRegisteredAccessPolicyVersion("v0")).toBe(false);
+  });
+
+  it("CH-7 关闭分支复用记录能力且只授予项目风险经理", () => {
+    // 关闭复用既有记录能力：不新增 capability 位。
+    expect(branchCapability("warning-response.close-task")).toBe("warning-response.record");
+    // 只有持有全部分支的项目风险经理得到关闭权。
+    expect(isBranchAllowed(["project-risk-manager"], "warning-response.close-task")).toBe(true);
+    // 复核人与查看者没有任何处置记录分支；现场处置人员的执行／反馈映射同一记录能力，
+    // 但不能据此放行关闭。
+    for (const role of ["reviewer", "business-viewer"] as const) {
+      expect(isBranchAllowed([role], "warning-response.close-task")).toBe(false);
+      expect(capabilitiesForBranches(PRESET_ROLE_BRANCHES_V1[role])).not.toContain(
+        "warning-response.record",
+      );
+    }
+    expect(isBranchAllowed(["field-responder"], "warning-response.close-task")).toBe(false);
+    expect(capabilitiesForBranches(PRESET_ROLE_BRANCHES_V1["field-responder"])).toContain(
+      "warning-response.record",
+    );
+    expect(PRESET_ROLE_BRANCHES_V1["system-administrator"]).toEqual([]);
   });
 
   it("CH-3 仪表盘入口分支复用投影读能力且按 D-03 精确授予", () => {

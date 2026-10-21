@@ -80,6 +80,7 @@ import * as deploymentOperationsMigration from "../../src/postgres/migrations/pl
 import * as workflowRunEventsMigration from "../../src/postgres/migrations/workflow/deliver-offline-private-deployment-and-operations/000057_workflow_run_events.js";
 import * as assessmentEntrySnapshotMigration from "../../src/postgres/migrations/workflow/deliver-offline-private-deployment-and-operations/000058_assessment_entry_snapshot_reference.js";
 import * as derivedKnowledgeReleaseMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
+import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -584,6 +585,15 @@ const testMigrationManifest = [
       "000059_knowledge-modeling_reduce-defensive-design-overhead_derived_knowledge_release_origin",
     sequence: 59,
     module: derivedKnowledgeReleaseMigration,
+  },
+  {
+    root: "production",
+    relativePath:
+      "warning-response/redesign-warning-response-workspace/000060_warning_task_closure.ts",
+    migrationName:
+      "000060_warning-response_redesign-warning-response-workspace_warning_task_closure",
+    sequence: 60,
+    module: warningTaskClosureMigration,
   },
   {
     root: "fixture",

@@ -85,6 +85,13 @@ export interface WarningLifecyclePostgresFixtureV1 {
     readonly warningRecordRef: WarningRecordRefV1;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
   }): Promise<WarningResponseRecordCommandV1>;
+  /** 关闭命令：与生产同一条正式分支，用于验证重放、陈旧与并发语义。 */
+  closeTaskCommand(input: {
+    readonly commandId: string;
+    readonly idempotencyKey?: string;
+    readonly warningResponseTaskRef: WarningResponseTaskRefV1;
+    readonly reasonCode?: string;
+  }): Promise<WarningResponseRecordCommandV1>;
   /** 未获准工程的身份声明命令：服务端必须在读取目标前失败闭合。 */
   foreignOpenCommand(input: {
     readonly commandId: string;
@@ -196,8 +203,11 @@ export interface WarningLifecyclePostgresFixtureV1 {
   >;
   countReceipts(commandKind: string): Promise<number>;
   countAuditEntries(action: string): Promise<number>;
-  /** 直接按 DB 边界关闭任务：C26 不提供关闭命令，后续处置流程拥有该状态。 */
-  closeTask(taskId: string): Promise<void>;
+  /** 经正式关闭命令关闭任务：追加 closed 版本、指针、审计与事件。 */
+  closeTask(
+    taskId: string,
+    input?: { readonly commandId?: string; readonly reasonCode?: string },
+  ): Promise<void>;
   /** 预置审计主键冲突：open 事务内的审计写入真实失败，用于整体回滚证据。 */
   preinsertAuditConflict(commandId: string): Promise<void>;
   clearAuditConflict(commandId: string): Promise<void>;
@@ -522,6 +532,29 @@ export const startWarningLifecycleFixture = async (
       },
     }) as WarningResponseRecordCommandV1;
 
+  const closeTaskCommand = async (input: {
+    readonly commandId: string;
+    readonly idempotencyKey?: string;
+    readonly warningResponseTaskRef: WarningResponseTaskRefV1;
+    readonly reasonCode?: string;
+  }): Promise<WarningResponseRecordCommandV1> =>
+    WarningResponseRecordCommandV1Schema.parse({
+      kind: "close-task",
+      commandId: input.commandId,
+      idempotencyKey: input.idempotencyKey ?? input.commandId,
+      projectId,
+      actorId: c25.managerId,
+      issuedAt: C26_FIXTURE_TIME,
+      authorization: await authorizationFor({
+        branch: "warning-response.close-task",
+        invocationId: input.commandId,
+      }),
+      payload: {
+        warningResponseTaskRef: input.warningResponseTaskRef,
+        reasonCode: input.reasonCode ?? "c26-fixture-close",
+      },
+    }) as WarningResponseRecordCommandV1;
+
   const countRows = async (table: string): Promise<number> => {
     const result = await adminPool.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count FROM ${table} WHERE project_id = $1`,
@@ -544,6 +577,7 @@ export const startWarningLifecycleFixture = async (
     assess,
     openCommand,
     acknowledgeCommand,
+    closeTaskCommand,
     async deliverInApp(input) {
       // 用开预警时真实登记的那条事件，不手工拼造事件外壳。
       const event = await readRecordedEvent(input.producerCommandId);
@@ -868,11 +902,25 @@ export const startWarningLifecycleFixture = async (
       );
       return Number(result.rows[0]?.count ?? "0");
     },
-    async closeTask(taskId) {
-      await adminPool.query(
-        "UPDATE business.warning_response_tasks SET status = 'closed', updated_at = NOW() WHERE project_id = $1 AND task_id = $2",
+    async closeTask(taskId, input = {}) {
+      // 关闭只经正式命令：追加 closed 版本、指针、审计与事件，夹具不裸 SQL 改状态。
+      const row = await adminPool.query<{ current_version_id: string }>(
+        "SELECT current_version_id FROM business.warning_response_tasks WHERE project_id = $1 AND task_id = $2",
         [projectId, taskId],
       );
+      const versionId = row.rows[0]?.current_version_id;
+      if (versionId === undefined) throw new Error("C26 fixture close found no task");
+      const command = await closeTaskCommand({
+        commandId: input.commandId ?? `c26-close-${taskId}`,
+        warningResponseTaskRef: {
+          kind: "warning-response-task",
+          reference: { entityId: taskId, versionId },
+        },
+      });
+      const result = await adapter.closeTask(command);
+      if (result.kind !== "succeeded") {
+        throw new Error(`C26 fixture close failed: ${result.error.code}`);
+      }
     },
     async preinsertAuditConflict(commandId) {
       await adminPool.query(

@@ -2989,6 +2989,76 @@ export class PostgresResponseLifecycleAdapter
     }
   }
 
+  /**
+   * 私有偏差事实的来源窄读（design D-05）：C26 沿校准建议已保存的偏差事实引用
+   * 反查它所属的执行或反馈，用来证明子记录的任务归属。
+   * 只给来源引用，不暴露偏差事实的公共身份，也不新增公共引用 kind。
+   */
+  async readDeviationFactSource(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly deviationFactRef: VersionReference;
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly view: {
+          readonly executionRef?: VersionReference;
+          readonly feedbackRef?: VersionReference;
+        };
+      }
+    | { readonly kind: "absent" }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  > {
+    const verified = await this.#verifyRead(
+      {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        invocationId: input.invocationId,
+        authorization: input.authorization,
+      },
+      "warning-response.read",
+    );
+    if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    const row = await this.#db
+      .selectFrom("business.response_deviation_facts")
+      .select(["execution_id", "execution_version_id", "feedback_id", "feedback_version_id"])
+      .where("project_id", "=", input.projectId)
+      .where("deviation_id", "=", input.deviationFactRef.entityId)
+      .where("version_id", "=", input.deviationFactRef.versionId)
+      .where(
+        "spatial_scope_entity_id",
+        "in",
+        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      )
+      .executeTakeFirst();
+    if (row === undefined) return { kind: "absent" };
+    return {
+      kind: "succeeded",
+      view: {
+        ...(row.execution_id === null
+          ? {}
+          : {
+              executionRef: {
+                entityId: row.execution_id,
+                versionId: row.execution_version_id ?? "1",
+              },
+            }),
+        ...(row.feedback_id === null
+          ? {}
+          : {
+              feedbackRef: {
+                entityId: row.feedback_id,
+                versionId: row.feedback_version_id ?? "1",
+              },
+            }),
+      },
+    };
+  }
+
   // ------------------------------------------------------------------ loaders
 
   // ------------------------------------------------------------------ C34 所属窄读
@@ -3356,33 +3426,6 @@ export class PostgresResponseLifecycleAdapter
    * 先落工程、空间与锚点筛选再 `LIMIT pageSize+1`；锚点集合为空表示该建议尚无此类
    * 关系，返回空页而不是跨域反查或编造占位引用。
    */
-  async readDecisionRefsForRecommendations(
-    input: RelationPageInputV1,
-  ): Promise<RelationPageResultV1> {
-    const scopeIds = await this.#relationScopeIds(input);
-    if (typeof scopeIds === "string") return { kind: "failed", error: { code: scopeIds } };
-    if (scopeIds === undefined) return emptyRelationPage();
-    return this.#relationPage(
-      "route-decision",
-      input,
-      scopeIds,
-      sql`
-      SELECT d.decision_id AS entity_id, d.version_id, d.recorded_at
-        FROM business.response_adoption_decisions d
-       WHERE d.project_id = ${input.projectId}
-         AND d.spatial_scope_entity_id = ANY(${scopeIds})
-         AND (${joinAnchorSql(
-           input.anchorRefs,
-           (anchor) => sql`d.recommendation_id = ${anchor.reference.entityId}
-                 AND d.recommendation_version_id = ${anchor.reference.versionId}`,
-         )})
-         ${relationAfterSql(input.after, sql`d.recorded_at`, sql`d.decision_id`)}
-       ORDER BY d.recorded_at DESC, d.decision_id ASC, d.version_id ASC
-       LIMIT ${input.pageSize + 1}
-    `,
-    );
-  }
-
   async readForecastRefsForRecommendations(
     input: RelationPageInputV1,
   ): Promise<RelationPageResultV1> {

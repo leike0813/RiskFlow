@@ -14,6 +14,7 @@ import { WARNING_TRIGGER_TYPE_VALUES } from "@riskflow/contracts/vocabulary";
 
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import * as warningMigration from "../../src/postgres/migrations/warning-response/deliver-warning-tasks-and-in-app-notification/000044_warning_tasks_and_in_app_notification.js";
+import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
 import {
   C26_FIXTURE_TIME,
   startWarningLifecycleFixture,
@@ -373,6 +374,152 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     const tasks = await state.taskRows();
     expect(tasks.filter((task) => task.status === "open")).toHaveLength(1);
     expect(tasks.find((task) => task.taskId === taskRef.reference.entityId)?.status).toBe("closed");
+  }, 300_000);
+
+  it("人工关闭追加 closed 版本、指针、审计与事件，重放返回原关闭结果", async () => {
+    const state = fixture!;
+    const assessment = await state.assess({ suffix: "close-1" });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-1",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened.kind).toBe("succeeded");
+    if (opened.kind !== "succeeded") return;
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const command = await state.closeTaskCommand({
+      commandId: "c26-close-1",
+      warningResponseTaskRef: taskRef,
+      reasonCode: "c26-close-reason",
+    });
+    const closed = await state.adapter.closeTask(command);
+    expect(closed.kind).toBe("succeeded");
+    if (closed.kind !== "succeeded") return;
+    expect(closed.result.kind).toBe("task-closure");
+    if (closed.result.kind !== "task-closure") return;
+    expect(closed.result.status).toBe("closed");
+    // 新引用是同一实体的下一不可变 closed 版本，不是另一任务。
+    expect(closed.result.previousTaskRef.reference.entityId).toBe(taskRef.reference.entityId);
+    expect(closed.result.warningResponseTaskRef.reference.entityId).toBe(
+      taskRef.reference.entityId,
+    );
+    expect(Number(closed.result.warningResponseTaskRef.reference.versionId)).toBe(
+      Number(taskRef.reference.versionId) + 1,
+    );
+
+    const versions = await state.taskVersionRows(taskRef.reference.entityId);
+    const closedVersion = versions.at(-1);
+    expect(closedVersion?.status).toBe("closed");
+    const task = (await state.taskRows()).find((row) => row.taskId === taskRef.reference.entityId);
+    expect(task?.status).toBe("closed");
+    expect(task?.currentVersionId).toBe(closed.result.warningResponseTaskRef.reference.versionId);
+    expect(await state.countEvents("warning.task-closed.v1", "c26-close-1")).toBe(1);
+    expect(await state.countAuditEntries("warning-response.close-task")).toBeGreaterThan(0);
+
+    // 重放返回原关闭结果：不从当前指针重构，也不换最新版本。
+    const replay = await state.adapter.closeTask(command);
+    expect(replay.kind).toBe("succeeded");
+    if (replay.kind === "succeeded" && replay.result.kind === "task-closure") {
+      expect(replay.result.warningResponseTaskRef.reference.versionId).toBe(
+        closed.result.warningResponseTaskRef.reference.versionId,
+      );
+    }
+    expect(await state.countEvents("warning.task-closed.v1", "c26-close-1")).toBe(1);
+  }, 300_000);
+
+  it("关闭对陈旧版本与已关闭任务返回 STALE_VERSION 与业务冲突，不追加第二个关闭版本", async () => {
+    const state = fixture!;
+    const first = await state.assess({ suffix: "close-stale-1" });
+    const openedFirst = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-stale-1",
+        assessmentRecordRef: first.assessmentRecordRef,
+      }),
+    );
+    expect(openedFirst.kind).toBe("succeeded");
+    if (openedFirst.kind !== "succeeded") return;
+    const firstTaskRef = openedFirst.result.warningResponseTaskRefs[0]!;
+
+    // 归集推进当前版本后，原版本成为陈旧版本。
+    const second = await state.assess({ suffix: "close-stale-2" });
+    const openedSecond = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-stale-2",
+        assessmentRecordRef: second.assessmentRecordRef,
+      }),
+    );
+    expect(openedSecond.kind).toBe("succeeded");
+    if (openedSecond.kind !== "succeeded") return;
+    const currentTaskRef = openedSecond.result.warningResponseTaskRefs[0]!;
+
+    const stale = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-stale",
+        warningResponseTaskRef: firstTaskRef,
+      }),
+    );
+    expect(stale.kind).toBe("failed");
+    if (stale.kind === "failed") expect(stale.error.code).toBe("STALE_VERSION");
+
+    const versionsBefore = (await state.taskVersionRows(currentTaskRef.reference.entityId)).length;
+    const closed = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-current",
+        warningResponseTaskRef: currentTaskRef,
+      }),
+    );
+    expect(closed.kind).toBe("succeeded");
+    const versionsAfter = await state.taskVersionRows(currentTaskRef.reference.entityId);
+    expect(versionsAfter).toHaveLength(versionsBefore + 1);
+    expect(versionsAfter.at(-1)?.status).toBe("closed");
+
+    // 已关闭任务上再次关闭：业务冲突，不追加第二个 closed 版本。
+    const again = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-again",
+        warningResponseTaskRef: currentTaskRef,
+      }),
+    );
+    expect(again.kind).toBe("failed");
+    if (again.kind === "failed") expect(again.error.code).toBe("STALE_VERSION");
+    expect(await state.taskVersionRows(currentTaskRef.reference.entityId)).toHaveLength(
+      versionsBefore + 1,
+    );
+  }, 300_000);
+
+  it("并发关闭同一任务只成功一次，失败方不追加版本也不写事件", async () => {
+    const state = fixture!;
+    const assessment = await state.assess({ suffix: "close-race" });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-race",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened.kind).toBe("succeeded");
+    if (opened.kind !== "succeeded") return;
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const before = (await state.taskVersionRows(taskRef.reference.entityId)).length;
+    const results = await Promise.all([
+      state.adapter.closeTask(
+        await state.closeTaskCommand({
+          commandId: "c26-close-race-a",
+          warningResponseTaskRef: taskRef,
+        }),
+      ),
+      state.adapter.closeTask(
+        await state.closeTaskCommand({
+          commandId: "c26-close-race-b",
+          warningResponseTaskRef: taskRef,
+        }),
+      ),
+    ]);
+    expect(results.filter((result) => result.kind === "succeeded")).toHaveLength(1);
+    expect(results.filter((result) => result.kind === "failed")).toHaveLength(1);
+    const after = await state.taskVersionRows(taskRef.reference.entityId);
+    expect(after).toHaveLength(before + 1);
+    expect(after.filter((row) => row.status === "closed")).toHaveLength(1);
   }, 300_000);
 
   it("不同命令并发打开同一评估只产生一组规范事实", async () => {
@@ -773,6 +920,8 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       expect(await tableCount()).toBe(0);
       await warningMigration.up(runtime.db);
       expect(await tableCount()).toBe(WARNING_TABLES.length);
+      // 逆序 down 只回到 000044：必须把后续迁移重新接上，任务版本表才回到当前结构。
+      await warningTaskClosureMigration.up(runtime.db);
     } finally {
       await runtime.close();
     }
@@ -1317,14 +1466,34 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       }),
     );
     expectClosed(absentTask, "warning-response-task-not-found");
-    // 目标存在但所属接缝未注入：整体失败闭合，不用空关系冒充「还没有」。
+    // 任务正文只读 C26 自有事实：所属接缝未注入不影响任务元数据与关闭事实。
     const existingTask = (await state.taskRows())[0]!;
+    const existingTaskRead = await state.adapter.read(
+      await readQuery(state, {
+        queryId: "c26-read-deny-unwired-task-existing",
+        payload: {
+          operation: "task-read",
+          warningResponseTaskRef: {
+            kind: "warning-response-task",
+            reference: {
+              entityId: existingTask.taskId,
+              versionId: existingTask.currentVersionId,
+            },
+          },
+        },
+      }),
+    );
+    expect(existingTaskRead.kind, JSON.stringify(existingTaskRead)).toBe("succeeded");
+    if (existingTaskRead.kind === "succeeded") {
+      expect(existingTaskRead.result.kind).toBe("task-read");
+    }
+    // 关系页才经所属接缝：未注入即整体失败闭合，不用空关系冒充「还没有」。
     expectClosed(
       await state.adapter.read(
         await readQuery(state, {
-          queryId: "c26-read-deny-unwired-task-existing",
+          queryId: "c26-read-deny-unwired-relations",
           payload: {
-            operation: "task-read",
+            operation: "task-relations",
             warningResponseTaskRef: {
               kind: "warning-response-task",
               reference: {
@@ -1332,6 +1501,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
                 versionId: existingTask.currentVersionId,
               },
             },
+            relationKind: "recommendation",
           },
         }),
       ),

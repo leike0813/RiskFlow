@@ -329,7 +329,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,
-    load: () => import("../pages/RecommendationDetailPage.js"),
+    load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
     routeId: "business.response.executions.register",
@@ -339,7 +339,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
     requiredViewCapability: null,
-    load: () => import("../pages/ExecutionRegisterPage.js"),
+    load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
     routeId: "business.response.predictionsparam",
@@ -349,7 +349,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,
-    load: () => import("../pages/PredictionDetailPage.js"),
+    load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
     routeId: "business.response.feedbackparam",
@@ -359,7 +359,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,
-    load: () => import("../pages/FeedbackDetailPage.js"),
+    load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
     routeId: "business.response.calibrationsparam",
@@ -369,7 +369,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,
-    load: () => import("../pages/CalibrationDetailPage.js"),
+    load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
 
   // 知识治理

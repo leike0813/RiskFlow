@@ -159,8 +159,18 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     warningResponseTaskRef: warning.taskRef,
   });
   expect(task.body.kind, JSON.stringify(task.body)).toBe("succeeded");
+  // 关系按类单独有界读取：任务正文不再内联七类关系。
+  const relations = async (relationKind) => {
+    const read = await call("warning-response.read", {
+      operation: "task-relations",
+      warningResponseTaskRef: warning.taskRef,
+      relationKind,
+    });
+    expect(read.body.kind, JSON.stringify(read.body)).toBe("succeeded");
+    return read.body.result.relations.refs;
+  };
   const triggers = [];
-  for (const warningRecordRef of task.body.result.relations.warningRefs) {
+  for (const warningRecordRef of await relations("warning")) {
     const read = await call("warning-response.read", {
       operation: "warning-read",
       warningRecordRef,
@@ -169,7 +179,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     triggers.push(read.body.result.warningRecord.triggerType);
   }
   expect(triggers).toEqual(["风险等级超过风险可接受阈值"]);
-  const recommendationRef = task.body.result.relations.recommendationRefs[0];
+  const recommendationRef = (await relations("recommendation"))[0];
   expect(recommendationRef).toBeTruthy();
   const recommendation = await call("warning-response.read", {
     operation: "recommendation-read",
@@ -190,12 +200,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(adopted.status, JSON.stringify(adopted.body)).toBe(200);
   expect(adopted.body.result.kind).toBe("adoption");
   expect(adopted.body.result.forecastRunRef).toBeTruthy();
-  const after = await call("warning-response.read", {
-    operation: "task-read",
-    warningResponseTaskRef: warning.taskRef,
-  });
-  expect(after.body.result.relations.forecastRefs.length).toBeGreaterThan(0);
-  expect(after.body.result.relations.executionRefs).toEqual([]);
+  expect((await relations("forecast")).length).toBeGreaterThan(0);
+  expect(await relations("execution")).toEqual([]);
 
   // ---- 经真实 UI 登记执行：建议引用取页面按任务读回的权威关系，证据取真实资料段 ----
   await openWithLogin(
@@ -205,7 +211,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       taskVersion: warning.taskRef.reference.versionId,
     }),
   );
-  await expect(page.locator("h1.page-title")).toHaveText("执行登记");
+  // 纯登记地址只表达任务与任务版本，不制造子记录：入口按关系标签呈现，不再有旧独立页标题。
+  await expect(page.locator("h1.page-title")).toHaveText("执行");
   await expect(page.getByLabel("建议标识", { exact: true })).toHaveValue(
     recommendationRef.reference.entityId,
   );
@@ -227,8 +234,10 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(execution.status, JSON.stringify(execution.body)).toBe(200);
   const executionRef = execution.body.result.executionRecordRef;
   await closeConfirmationDialog(page);
+  // 登记成功写回规范地址：执行记录按 recordId/recordVersion 精确选定，version 是任务版本。
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("execution");
   await expect
-    .poll(() => new URL(page.url()).searchParams.get("version"))
+    .poll(() => new URL(page.url()).searchParams.get("recordVersion"))
     .toBe(executionRef.reference.versionId);
 
   // ---- 经真实 UI 登记反馈：执行/工件/快照/实际评估记录全部是精确引用 ----
@@ -254,20 +263,21 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const feedback = await feedbackResponse;
   expect(feedback.status, JSON.stringify(feedback.body)).toBe(200);
   const feedbackRef = feedback.body.result.feedbackRef;
-  await expect(page.locator("h1.page-title")).toHaveText("处置反馈");
+  // 反馈有任务归属：登记后落在规范地址的反馈页签，标题与正文都由统一工作区提供。
+  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("feedback");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("recordId"))
+    .toBe(feedbackRef.reference.entityId);
   await expect(
     page.getByText(server.feedbackArtifactRef.reference.entityId, { exact: false }),
   ).toBeVisible();
 
   // UI 登记的执行与反馈落在同一条处置任务上：关系读回真实成立，不靠页面文案判断。
-  const closed = await call("warning-response.read", {
-    operation: "task-read",
-    warningResponseTaskRef: warning.taskRef,
-  });
-  expect(closed.body.result.relations.executionRefs.map((ref) => ref.reference.entityId)).toContain(
+  expect((await relations("execution")).map((ref) => ref.reference.entityId)).toContain(
     executionRef.reference.entityId,
   );
-  expect(closed.body.result.relations.feedbackRefs.map((ref) => ref.reference.entityId)).toContain(
+  expect((await relations("feedback")).map((ref) => ref.reference.entityId)).toContain(
     feedbackRef.reference.entityId,
   );
 
@@ -283,11 +293,14 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(deviation.thresholdExceeded, JSON.stringify(deviation)).toBe(true);
   expect(Number.isFinite(Number(deviation.deviationValue))).toBe(true);
   expect(deviation.direction).toBeTruthy();
-  expect(feedbackResult.deviationRecordRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
-  const calibrationSuggestionRef = feedbackResult.calibrationRefs[0];
+  // 公共偏差记录与校准引用是独立治理来源：只有读到成功时才按精确引用断言。
+  const governance = feedbackResult.governance;
+  expect(governance.kind, JSON.stringify(feedbackRead.body)).toBe("succeeded");
+  expect(governance.deviationRecordRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
+  const calibrationSuggestionRef = governance.calibrationRefs[0];
   expect(calibrationSuggestionRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
 
-  // ---- 校准页读到同一偏差、逐项校验通过，且未发布为知识 ----
+  // ---- 校准旧地址：入口定位到任务后 replace 到规范承载地址，正文由统一工作区提供 ----
   await openWithLogin(
     page,
     withProject(
@@ -297,7 +310,21 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       },
     ),
   );
-  await expect(page.locator("h1.page-title")).toHaveText("校准建议");
+  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
+  await expect
+    .poll(() => new URL(page.url()).pathname)
+    .toBe(`/warnings/tasks/${warning.taskRef.reference.entityId}`);
+  const workspace = new URL(page.url());
+  // 规范地址的工程参数由页面自行收口；这里保留地址以便刷新后重新进入同一选择。
+  const workspaceAddress = `${workspace.pathname}${workspace.search}`;
+  expect(workspace.searchParams.get("tab")).toBe("calibration");
+  expect(workspace.searchParams.get("recordKind")).toBe("calibration-suggestion");
+  expect(workspace.searchParams.get("recordId")).toBe(calibrationSuggestionRef.reference.entityId);
+  expect(workspace.searchParams.get("recordVersion")).toBe(
+    calibrationSuggestionRef.reference.versionId,
+  );
+  // 任务版本由定位结果给出：任务事实每变一次就换版本，不在这里钉成预警时刻的版本。
+  expect(workspace.searchParams.get("version")).toBeTruthy();
   const calibrationRead = await call("warning-response.read", {
     operation: "calibration-read",
     calibrationSuggestionRef,
@@ -305,7 +332,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(calibrationRead.status, JSON.stringify(calibrationRead.body)).toBe(200);
   const calibrationView = calibrationRead.body.result;
   expect(calibrationView.deviationRecordRef.reference.entityId).toBe(
-    feedbackResult.deviationRecordRef.reference.entityId,
+    governance.deviationRecordRef.reference.entityId,
   );
   expect(
     calibrationView.operations.some(
@@ -339,7 +366,9 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   );
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   const reviewDecisionRef = approved.body.result.reviewDecisionRef;
-  await page.reload();
+  // 刷新动作授权：replace 后的地址不带工程参数，按规范地址重新进入同一选择。
+  await openWithLogin(page, withProject(workspaceAddress));
+  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
   await page.getByLabel("复核决定标识").fill(reviewDecisionRef.reference.entityId);
   await page.getByLabel("复核决定版本").fill(reviewDecisionRef.reference.versionId);
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();

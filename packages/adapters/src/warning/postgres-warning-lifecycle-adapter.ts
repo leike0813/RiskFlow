@@ -30,6 +30,7 @@ import {
   type WarningLifecycleServiceV1,
   type WarningOpeningPlanV1,
   type WarningRuntimePolicyProviderV1,
+  type WarningTaskClosureCommandV1,
 } from "@riskflow/core/warning";
 import {
   sha256CanonicalJson,
@@ -88,7 +89,11 @@ import {
   type WarningCatalogItemV1,
   type WarningNotificationDisclosureV1,
   type WarningRecordRefV1,
+  type WarningTaskClosureV1,
+  type WarningResponseLocatableRecordRefV1,
+  type ExecutionRecordRefV1,
   type WarningResponseRecordResultV1,
+  type WarningResponseRelationRefsV1,
   type WarningTaskCatalogItemV1,
   type WarningResponseTaskRefV1,
   type WarningResponseReadOperationV1,
@@ -175,6 +180,10 @@ interface WarningResponseTaskVersionRow {
   status: "open" | "closed";
   aggregation_key: JsonColumn;
   spatial_scope_ref: JsonColumn;
+  /** 关闭前驱版本：只有 closed 版本必填；open 版本与历史行缺席。 */
+  predecessor_version_id: string | null;
+  /** 关闭原因码：只有 closed 版本必填；历史行与旧 closed 行可能缺席。 */
+  closure_reason_code: string | null;
   command_id: string;
   idempotency_key: string;
   actor_ref: string;
@@ -298,6 +307,25 @@ type C26TaskCatalogRow = {
   readonly occurred_at: Date;
 };
 
+/**
+ * 任务精确版本行（design D-04）：读历史版本时按该版本自身的状态、空间与关闭事实呈现，
+ * 当前指针单独读出，只用于判断动作可用性，不与历史正文混用。
+ */
+type C26TaskVersionRow = {
+  readonly task_id: string;
+  readonly version_id: string;
+  readonly current_version_id: string;
+  readonly task_status: "open" | "closed";
+  readonly version_status: "open" | "closed";
+  readonly spatial_scope_ref: JsonColumn;
+  readonly occurred_at: Date;
+  readonly recorded_at: Date;
+  readonly actor_ref: string;
+  readonly audit_entry_id: string;
+  readonly predecessor_version_id: string | null;
+  readonly closure_reason_code: string | null;
+};
+
 type C26WarningReadRow = Selectable<WarningRecordRow>;
 
 type C26TaskLinkRow = {
@@ -382,14 +410,29 @@ type C26RelationAnchorV1 = {
   readonly scopeDigest: string;
 };
 
+/**
+ * 关系游标（design D-06）：绑定工程、精确任务版本与当前关系，并保存中间锚点页的位置。
+ * 跨多页建议／执行／反馈的后继关系因此可以继续——最多 50 个锚点不是完整关系。
+ */
 type C26RelationCursorV1 = C26RelationAnchorV1 & {
   readonly schemaVersion: "1";
   readonly relation: C26RelationKindV1;
-  readonly after: {
-    readonly recordedAt: string;
-    readonly entityId: string;
-    readonly versionId: string;
-  };
+  /**
+   * 当前所属关系页的位置。`null` 表示从该关系的首页开始——
+   * 中间锚点换层后必须从头续，不能拿空位置冒充 keyset。
+   */
+  readonly after: C26RelationPositionV1 | null;
+  /**
+   * 中间锚点链的位置：与该关系的锚点链逐项对应。
+   * `null` 表示该层从首页开始；末级锚点页耗尽时回退到上一级并清空更深的层。
+   */
+  readonly anchors: readonly (C26RelationPositionV1 | null)[];
+};
+
+type C26RelationPositionV1 = {
+  readonly recordedAt: string;
+  readonly entityId: string;
+  readonly versionId: string;
 };
 
 const C26_RELATION_CURSOR_KEYS_V1 = [
@@ -399,7 +442,22 @@ const C26_RELATION_CURSOR_KEYS_V1 = [
   "scopeDigest",
   "relation",
   "after",
+  "anchors",
 ] as const;
+
+/** 各关系的中间锚点链：决定者与预测等挂在建议下，校准挂在私有偏差事实上。 */
+const C26_RELATION_ANCHOR_CHAIN_V1: Readonly<
+  Record<C26RelationKindV1, readonly C26RelationKindV1[]>
+> = {
+  warning: [],
+  recommendation: [],
+  decision: ["recommendation"],
+  forecast: ["recommendation"],
+  execution: ["recommendation"],
+  feedback: ["recommendation"],
+  calibration: ["recommendation", "deviation"],
+  deviation: ["recommendation"],
+};
 
 const C26_RELATION_KINDS_V1: readonly C26RelationKindV1[] = [
   "warning",
@@ -448,6 +506,10 @@ const decodeC26RelationCursor = (
   }
   if (!sameVersionReference(candidate.taskRef, anchor.taskRef)) return null;
   if (C26_RELATION_KINDS_V1.includes(candidate.relation) === false) return null;
+  // 锚点层数必须与该关系的锚点链一致：游标不跨关系混用，也不凭空多带一层。
+  if (candidate.anchors.length !== C26_RELATION_ANCHOR_CHAIN_V1[candidate.relation].length) {
+    return null;
+  }
   return candidate;
 };
 
@@ -488,29 +550,107 @@ const RESOLVE_REF_KINDS_V1 = {
   calibration: "calibration-suggestion",
 } as const;
 
-/** 公共结果按关系组给出各自的续页游标；没有下一页就不给该游标。 */
-const c26RelationCursorField = (
-  anchor: C26RelationAnchorV1,
+/** 公共引用取版本引用：事件引用没有 reference，其余种类都有。 */
+const c26VersionReferenceOf = (ref: ContractReferenceV1): VersionReference => {
+  if (!("reference" in ref)) {
+    throw new TypeError("reference kind has no version reference");
+  }
+  return ref.reference;
+};
+
+/**
+ * 单类关系引用投影：kind 与 relationKind 严格对应，不跨类混入。
+ */
+const c26RelationRefsOf = (
   relation: C26RelationKindV1,
-  page: C26RelationPageV1,
-): Record<string, string> => {
-  void anchor;
-  if (page.hasMore === false || page.lastRef === undefined || page.lastRecordedAt === undefined) {
-    return {};
+  refs: readonly RelationPageRefV1[],
+): WarningResponseRelationRefsV1 => {
+  switch (relation) {
+    case "warning":
+      return {
+        relationKind: "warning",
+        refs: refs.map((ref) =>
+          WarningRecordRefV1Schema.parse({ kind: "warning-record", reference: ref.reference }),
+        ),
+      };
+    case "recommendation":
+      return {
+        relationKind: "recommendation",
+        refs: refs.map((ref) =>
+          ResponseRecommendationRefV1Schema.parse({
+            kind: "response-recommendation",
+            reference: ref.reference,
+          }),
+        ),
+      };
+    case "decision":
+      return {
+        relationKind: "decision",
+        refs: refs.map((ref) =>
+          RouteDecisionRefV1Schema.parse({ kind: "route-decision", reference: ref.reference }),
+        ),
+      };
+    case "forecast":
+      return {
+        relationKind: "forecast",
+        refs: refs.map((ref) =>
+          EffectForecastRefV1Schema.parse({ kind: "effect-forecast", reference: ref.reference }),
+        ),
+      };
+    case "execution":
+      return {
+        relationKind: "execution",
+        refs: refs.map((ref) =>
+          ExecutionRecordRefV1Schema.parse({ kind: "execution-record", reference: ref.reference }),
+        ),
+      };
+    case "feedback":
+      return {
+        relationKind: "feedback",
+        refs: refs.map((ref) =>
+          FeedbackRefV1Schema.parse({ kind: "feedback", reference: ref.reference }),
+        ),
+      };
+    case "calibration":
+      return {
+        relationKind: "calibration",
+        refs: refs.map((ref) =>
+          CalibrationSuggestionRefV1Schema.parse({
+            kind: "calibration-suggestion",
+            reference: ref.reference,
+          }),
+        ),
+      };
+    default:
+      throw new TypeError(`relation kind mismatch: ${relation}`);
+  }
+};
+
+/**
+ * 关闭事实投影（design D-04）：只有 closed 版本带前驱与原因时才成立。
+ * 旧 closed 行缺关闭理由时明确缺席，不补造原因或审计。
+ */
+const c26TaskClosureOf = (row: C26TaskVersionRow): WarningTaskClosureV1 | undefined => {
+  if (
+    row.version_status !== "closed" ||
+    row.predecessor_version_id === null ||
+    row.closure_reason_code === null
+  ) {
+    return undefined;
   }
   return {
-    [`${relation}NextCursor`]: encodeC26RelationCursor({
-      schemaVersion: "1",
-      projectId: anchor.projectId,
-      taskRef: anchor.taskRef,
-      scopeDigest: anchor.scopeDigest,
-      relation,
-      after: {
-        recordedAt: page.lastRecordedAt,
-        entityId: page.lastRef.reference.entityId,
-        versionId: page.lastRef.reference.versionId,
-      },
-    }),
+    previousTaskRef: {
+      kind: "warning-response-task",
+      reference: { entityId: row.task_id, versionId: row.predecessor_version_id },
+    },
+    reasonCode: row.closure_reason_code,
+    actorId: row.actor_ref,
+    occurredAt: row.occurred_at.toISOString(),
+    recordedAt: row.recorded_at.toISOString(),
+    auditTrailRef: {
+      kind: "audit-trail",
+      reference: { entityId: row.audit_entry_id, versionId: "1" },
+    },
   };
 };
 
@@ -830,14 +970,35 @@ export interface WarningResponseLifecycleReaderV1 {
   readForecastView(input: LifecycleReadInputV1<"effect-forecast">): Promise<C28ReadResultV1>;
   readExecutionView(input: LifecycleReadInputV1<"execution-record">): Promise<C28ReadResultV1>;
   readFeedbackView(input: LifecycleReadInputV1<"feedback">): Promise<C28ReadResultV1>;
-  /** 建议下的五类关系引用：关系页只取引用，不取正文。 */
-  readDecisionRefsForRecommendations(input: RelationPageInputV1): Promise<RelationPageResultV1>;
+  /** 建议下的四类关系引用：关系页只取引用，不取正文。决定关系由 C41 终局事实拥有方提供。 */
   readForecastRefsForRecommendations(input: RelationPageInputV1): Promise<RelationPageResultV1>;
   readExecutionRefsForRecommendations(input: RelationPageInputV1): Promise<RelationPageResultV1>;
   readFeedbackRefsForRecommendations(input: RelationPageInputV1): Promise<RelationPageResultV1>;
   readDeviationFactRefsForRecommendations(
     input: RelationPageInputV1,
   ): Promise<RelationPageResultV1>;
+  /**
+   * 私有偏差事实的来源窄读（design D-05）：给出它所属的执行或反馈引用，
+   * 供子记录沿所属链证明任务归属；不暴露偏差事实的公共身份。
+   */
+  readDeviationFactSource(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly deviationFactRef: VersionReference;
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly view: {
+          readonly executionRef?: VersionReference;
+          readonly feedbackRef?: VersionReference;
+        };
+      }
+    | { readonly kind: "absent" }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  >;
   /** 把实体标识解析为精确预测、执行与反馈引用；不属于本模块时返回空集合。 */
   resolveLifecycleRefs(input: ResolveRefsInputV1): Promise<ResolveRefsResultV1>;
 }
@@ -857,6 +1018,21 @@ export type C29CalibrationViewV1 = {
   readonly reviewDecisionRef?: ContractReferenceV1;
   readonly candidateArtifactRef?: ContractReferenceV1;
   readonly knowledgeRevisionRef?: ContractReferenceV1;
+  /** 私有偏差事实引用：只在本域内传给 C28，不作为公共引用 kind 暴露。 */
+  readonly deviationFactRef?: VersionReference;
+  /** 候选已保存的理由与证据。 */
+  readonly rationale: string;
+  readonly evidenceReferences: readonly unknown[];
+  /** 冻结策略来源：四项策略引用，或安全的读取失败。 */
+  readonly agentPolicy:
+    | {
+        readonly kind: "succeeded";
+        readonly modelDeploymentRef: VersionReference;
+        readonly promptTemplateRef: VersionReference;
+        readonly toolPolicyRef: VersionReference;
+        readonly budgetPolicyRef: VersionReference;
+      }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } };
   readonly spatialScopeEntityId: string;
 };
 
@@ -887,6 +1063,7 @@ export type RelationPageInputV1 = {
   readonly requestedAt: string;
   readonly invocationId: string;
   readonly authorization: AuthorizationContextV1;
+  /** 锚点集合：所属方只在自己的表里按精确版本筛选，不跨域反查。 */
   readonly anchorRefs: readonly RelationAnchorV1[];
   /** keyset 续页位置：登记时点倒序、标识升序；缺省表示首页。 */
   readonly after?: {
@@ -1034,7 +1211,42 @@ export interface WarningResponseRouteDecisionReaderV1 {
     readonly authorization: AuthorizationContextV1;
     readonly routeDecisionForRecommendationRef: ResponseRecommendationRefV1;
   }): Promise<C26RouteDecisionResultV1>;
+  /**
+   * 按决定自身的精确引用读取（design D-05、D-06）：定位与正文使用同一 C41 终局身份，
+   * 不把 route-decision 标识当任务标识，也不从建议页中查找。
+   */
+  readRouteDecisionByRef(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly routeDecisionRef: RouteDecisionRefV1;
+  }): Promise<C26RouteDecisionDetailResultV1>;
+  /**
+   * 建议下的决定引用分页（design D-06）：由终局事实拥有方分页，覆盖采纳与拒绝；
+   * 不再只从 C28 的采纳表列决定而漏掉拒绝。
+   */
+  readRouteDecisionRefsForRecommendations(
+    input: RelationPageInputV1,
+  ): Promise<RelationPageResultV1>;
 }
+
+/** C41 决定精确读的返回形状：原决定、它所属的建议与任务分别给出。 */
+export type C26RouteDecisionDetailV1 = {
+  readonly decisionRef: RouteDecisionRefV1;
+  readonly state: "adopted" | "declined";
+  readonly actorId: string;
+  readonly decidedAt: string;
+  readonly reasonCode: string;
+  readonly forecastRunRef?: WorkflowRunRefV1;
+  readonly recommendationRef: ResponseRecommendationRefV1;
+};
+
+export type C26RouteDecisionDetailResultV1 =
+  | { readonly kind: "succeeded"; readonly decision: C26RouteDecisionDetailV1 }
+  | { readonly kind: "absent" }
+  | { readonly kind: "failed"; readonly error: { readonly code: string } };
 
 export interface PostgresWarningLifecycleAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
@@ -1757,6 +1969,248 @@ export class PostgresWarningLifecycleAdapter
     }
   }
 
+  // ------------------------------------------------------------------- close-task
+
+  /**
+   * 关闭处置任务（design D-03）：唯一状态转换为 open→closed。
+   *
+   * 关闭只终止该实体的后续预警归集，不代表风险解除，不取消既有运行，
+   * 也不从确认、采纳、执行、反馈、偏差或校准推断关闭。
+   *
+   * 事务边界：同一任务行加锁 → 核对工程／空间、status=open 与 current_version_id=目标版本
+   * → 追加 closed 版本 → 原子更新当前指针与状态 → 同事务提交审计、回执与关闭事件。
+   * 关闭版本、指针／状态、回执、审计和事件要么全部成立，要么整体回滚。
+   */
+  async closeTask(command: WarningTaskClosureCommandV1): Promise<WarningResponseRecordResultV1> {
+    const parsed = WarningResponseRecordCommandV1Schema.safeParse(command);
+    if (!parsed.success || parsed.data.kind !== "close-task") {
+      return {
+        kind: "failed",
+        error: this.#terminalError(command.commandId ?? "unknown", "warning-response.close-task"),
+      };
+    }
+    const valid = parsed.data;
+    const taskRef = valid.payload.warningResponseTaskRef;
+    let verified: AuthorizationContextV1 | undefined;
+    try {
+      const currentAuthorization = await this.#verifyCommand(valid, "warning-response.close-task");
+      verified = currentAuthorization;
+      const recordedAt = this.#nowIso();
+      const receipt = await this.#executeWithRetry(
+        this.#atomicCommand(valid, "warning-response.close-task", {
+          warningResponseTaskRef: taskRef,
+          reasonCode: valid.payload.reasonCode,
+        }),
+        async (transactionContext): Promise<AtomicCommitV1> => {
+          const transaction = asWarningTransaction(transactionContext);
+          const auditEntryId = `audit-${valid.commandId}:warning-task-close`;
+          const target = await this.#inspectClosureTarget({
+            executor: transaction,
+            projectId: valid.projectId,
+            taskRef,
+            lock: true,
+            authorization: currentAuthorization,
+          });
+          if (target.ok === false) {
+            failWarningLifecycle(
+              target.failure.reasonCode,
+              target.failure.targetRef,
+              target.failure.code,
+            );
+          }
+          const closedVersionId = String(Number(target.currentVersionId) + 1);
+          const closedTaskRef: WarningResponseTaskRefV1 = {
+            kind: "warning-response-task",
+            reference: { entityId: taskRef.reference.entityId, versionId: closedVersionId },
+          };
+          await transaction
+            .insertInto("business.warning_response_task_versions")
+            .values({
+              project_id: valid.projectId,
+              task_id: taskRef.reference.entityId,
+              version_id: closedVersionId,
+              schema_version: "1",
+              status: "closed",
+              aggregation_key: jsonValue(target.aggregationKey),
+              spatial_scope_ref: jsonValue(target.spatialScopeRef),
+              predecessor_version_id: target.currentVersionId,
+              closure_reason_code: valid.payload.reasonCode,
+              command_id: valid.commandId,
+              idempotency_key: valid.idempotencyKey,
+              actor_ref: currentAuthorization.actorId,
+              authorization_context_ref: jsonValue(valid.authorization.authorizationContextRef),
+              audit_entry_id: auditEntryId,
+              occurred_at: valid.issuedAt,
+              recorded_at: recordedAt,
+            } as never)
+            .execute();
+          await transaction
+            .updateTable("business.warning_response_tasks")
+            .set({ current_version_id: closedVersionId, status: "closed", updated_at: recordedAt })
+            .where("task_id", "=", taskRef.reference.entityId)
+            .execute();
+          return {
+            resultRef: closedTaskRef,
+            audit: {
+              auditEntryId,
+              projectId: valid.projectId,
+              action: "warning-response.close-task",
+              targetRef: taskRef,
+              actorRef: currentAuthorization.actorId,
+              authorizationContextRef: valid.authorization.authorizationContextRef,
+              occurredAt: valid.issuedAt,
+              recordedAt,
+              version: { entityId: auditEntryId, versionId: "1" },
+              commandId: valid.commandId,
+              idempotencyKey: valid.idempotencyKey,
+            },
+            events: [
+              DomainEventV1Schema.parse({
+                schemaVersion: "1",
+                eventId: `warning-task-closed-${taskRef.reference.entityId}-${closedVersionId}`,
+                eventVersion: 1,
+                eventType: "warning.task-closed.v1",
+                projectId: valid.projectId,
+                aggregateRef: closedTaskRef,
+                occurredAt: valid.issuedAt,
+                recordedAt,
+                causationId: valid.commandId,
+                correlationId: `warning-task-closed-${valid.commandId}`,
+                producerCommandId: valid.commandId,
+                idempotencyKey: valid.idempotencyKey,
+                authorizationContextRef: valid.authorization.authorizationContextRef,
+                auditTrailRef: {
+                  kind: "audit-trail",
+                  reference: { entityId: auditEntryId, versionId: "1" },
+                },
+                payload: {
+                  previousTaskRef: taskRef,
+                  warningResponseTaskRef: closedTaskRef,
+                  reasonCode: valid.payload.reasonCode,
+                },
+              }),
+            ],
+          };
+        },
+      );
+      // 重放必须取首次回执的 resultRef，不用当前指针重构，也不换成最新版本。
+      const closedTaskRef = receipt.resultRef;
+      if (closedTaskRef.kind !== "warning-response-task") {
+        return {
+          kind: "failed",
+          error: this.#terminalError(valid.commandId, "warning-response.close-task"),
+        };
+      }
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "task-closure",
+          status: "closed",
+          previousTaskRef: taskRef,
+          warningResponseTaskRef: closedTaskRef,
+        },
+      };
+    } catch (error: unknown) {
+      const directError = this.#toModuleError(error, valid.commandId);
+      if (
+        verified === undefined ||
+        directError.code === "AUTHORIZATION_DENIED" ||
+        directError.code === "IDEMPOTENCY_CONFLICT"
+      ) {
+        return { kind: "failed", error: directError };
+      }
+      // C03 事务边界只保留持久化错误码，业务拒绝按提交后可见事实重新定型。
+      const classified = await this.#inspectClosureTarget({
+        executor: this.#db,
+        projectId: valid.projectId,
+        taskRef,
+        lock: false,
+        authorization: verified,
+      });
+      if (classified.ok === false) {
+        return { kind: "failed", error: toWarningModuleError(classified.failure, valid.commandId) };
+      }
+      return { kind: "failed", error: directError };
+    }
+  }
+
+  /**
+   * 关闭目标的联合校验：事务内加锁判定与事务失败后的业务拒绝重新定型共用同一事实集合。
+   * 当前版本不一致是陈旧版本；已关闭是业务冲突——两者与真实技术故障分开。
+   */
+  async #inspectClosureTarget(input: {
+    readonly executor: Kysely<WarningDatabase> | Transaction<WarningDatabase>;
+    readonly projectId: string;
+    readonly taskRef: WarningResponseTaskRefV1;
+    readonly lock: boolean;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<
+    | {
+        readonly ok: true;
+        readonly currentVersionId: string;
+        readonly aggregationKey: unknown;
+        readonly spatialScopeRef: unknown;
+      }
+    | { readonly ok: false; readonly failure: WarningLifecycleFailureV1 }
+  > {
+    const { executor, projectId, taskRef } = input;
+    const reject = (failure: WarningLifecycleFailureV1) => ({ ok: false as const, failure });
+    const taskQuery = executor
+      .selectFrom("business.warning_response_tasks")
+      .select(["task_id", "status", "current_version_id", "spatial_scope_entity_id"])
+      .where("project_id", "=", projectId)
+      .where("task_id", "=", taskRef.reference.entityId);
+    const taskRow = await (input.lock ? taskQuery.forUpdate() : taskQuery).executeTakeFirst();
+    if (taskRow === undefined) {
+      return reject({
+        code: "AUTHORIZATION_DENIED",
+        reasonCode: "warning-lifecycle-authorization-required",
+        targetRef: taskRef,
+      });
+    }
+    if (!this.#hasAuthorizedSpatialScope(input.authorization, taskRow.spatial_scope_entity_id)) {
+      return reject({
+        code: "AUTHORIZATION_DENIED",
+        reasonCode: "warning-lifecycle-authorization-required",
+        targetRef: taskRef,
+      });
+    }
+    if (taskRow.current_version_id !== taskRef.reference.versionId) {
+      return reject({
+        code: "STALE_VERSION",
+        reasonCode: "task-version-stale",
+        targetRef: taskRef,
+      });
+    }
+    if (taskRow.status !== "open") {
+      return reject({
+        code: "BUSINESS_BLOCKED",
+        reasonCode: "warning-task-mismatch",
+        targetRef: taskRef,
+      });
+    }
+    const versionRow = await executor
+      .selectFrom("business.warning_response_task_versions")
+      .select(["version_id", "aggregation_key", "spatial_scope_ref"])
+      .where("project_id", "=", projectId)
+      .where("task_id", "=", taskRef.reference.entityId)
+      .where("version_id", "=", taskRef.reference.versionId)
+      .executeTakeFirst();
+    if (versionRow === undefined) {
+      return reject({
+        code: "STALE_VERSION",
+        reasonCode: "task-version-stale",
+        targetRef: taskRef,
+      });
+    }
+    return {
+      ok: true,
+      currentVersionId: taskRow.current_version_id,
+      aggregationKey: versionRow.aggregation_key,
+      spatialScopeRef: versionRow.spatial_scope_ref,
+    };
+  }
+
   /**
    * 确认目标的联合校验：同一事实集合既驱动事务内加锁判定，
    * 也在事务失败后按当前可见事实把业务拒绝重新定型（并发失败者与被拒绝调用语义一致）。
@@ -2253,6 +2707,12 @@ export class PostgresWarningLifecycleAdapter
         return this.#readOverview(c26ReadCommand<"overview">(command), verified);
       case "task-read":
         return this.#readTask(c26ReadCommand<"task-read">(command), verified);
+      case "task-relations":
+        return this.#readTaskRelations(c26ReadCommand<"task-relations">(command), verified);
+      case "locate-record":
+        return this.#readLocateRecord(c26ReadCommand<"locate-record">(command), verified);
+      case "decision-read":
+        return this.#readDecision(c26ReadCommand<"decision-read">(command), verified);
       case "resolve":
         return this.#readResolve(c26ReadCommand<"resolve">(command), verified);
       case "warning-read":
@@ -2779,12 +3239,10 @@ export class PostgresWarningLifecycleAdapter
    * 触发阈值解释不在这里——页面独立调 C25 精确记录读，C26 不跨域反查。
    */
   /**
-   * `task-read`（design D-05、D-10）：任务自身事实与预警关系取自 C26 自有表，
-   * 建议、决定、预测、执行、反馈与校准六类关系分别经所属接缝取一页。
+   * `task-read`（design D-06）：只返回任务正式元数据、关闭事实与动作可用性。
    *
-   * 七组关系各自独立分页：公共契约只有一个 `relatedCursor`，游标内含它属于哪一组关系，
-   * 因此一次请求只续其中一组，其余六组回到首页。任何一组读失败即整体失败闭合，
-   * 不用「其余组为空」冒充完整关系。
+   * 七类关系不再内联：关系故障不得挡任务正文，页面按需另读单类关系。
+   * 历史版本只呈现它当时的状态；当前动作可用性单独按当前指针判定，不把历史读等同写权。
    */
   async #readTask(
     command: C26ReadCommandV1<"task-read">,
@@ -2798,78 +3256,6 @@ export class PostgresWarningLifecycleAdapter
         this.#readBlocked(command, "warning-response-task-not-found"),
       );
     }
-    const anchor = c26RelationAnchor(command, verified, taskRef);
-    const resume = decodeC26RelationCursor(command.payload.relatedCursor, anchor);
-    if (resume === null) throw new WarningResponseReadFailure(this.#readDenied(command));
-    const page = async (relation: C26RelationKindV1) => ({
-      projectId: command.projectId,
-      actorId: command.actorId,
-      requestedAt: command.requestedAt,
-      invocationId: `${command.queryId}:${relation}`,
-      authorization: await this.#authorizeForComposition(command, `${command.queryId}:${relation}`),
-      ...(resume !== undefined && resume.relation === relation ? { after: resume.after } : {}),
-      pageSize: C26_RELATION_PAGE_SIZE_V1,
-    });
-    const warnings = await this.#taskWarningRefs(command, taskRef, resume);
-    const recommendations = await this.#relation(
-      command,
-      "recommendation",
-      await this.#recommendations.readRecommendationRefsForTask({
-        ...(await page("recommendation")),
-        warningResponseTaskRef: command.payload.warningResponseTaskRef,
-      }),
-    );
-    const anchors = recommendations.refs;
-    const [decisions, forecasts, executions, feedbacks, deviationFacts] = await Promise.all([
-      this.#relation(
-        command,
-        "decision",
-        await this.#lifecycle.readDecisionRefsForRecommendations({
-          ...(await page("decision")),
-          anchorRefs: anchors,
-        }),
-      ),
-      this.#relation(
-        command,
-        "forecast",
-        await this.#lifecycle.readForecastRefsForRecommendations({
-          ...(await page("forecast")),
-          anchorRefs: anchors,
-        }),
-      ),
-      this.#relation(
-        command,
-        "execution",
-        await this.#lifecycle.readExecutionRefsForRecommendations({
-          ...(await page("execution")),
-          anchorRefs: anchors,
-        }),
-      ),
-      this.#relation(
-        command,
-        "feedback",
-        await this.#lifecycle.readFeedbackRefsForRecommendations({
-          ...(await page("feedback")),
-          anchorRefs: anchors,
-        }),
-      ),
-      this.#relation(
-        command,
-        "deviation",
-        await this.#lifecycle.readDeviationFactRefsForRecommendations({
-          ...(await page("deviation")),
-          anchorRefs: anchors,
-        }),
-      ),
-    ]);
-    const calibrations = await this.#relation(
-      command,
-      "calibration",
-      await this.#calibration.readCalibrationRefsForDeviationFacts({
-        ...(await page("calibration")),
-        anchorRefs: deviationFacts.refs,
-      }),
-    );
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -2880,54 +3266,273 @@ export class PostgresWarningLifecycleAdapter
         riskInput: task.riskInput,
         spatialScopeRef: task.spatialScopeRef,
         occurredAt: task.occurred_at,
-        relations: {
-          warningRefs: warnings.refs.map((ref) =>
-            WarningRecordRefV1Schema.parse({
-              kind: "warning-record",
-              reference: ref.reference,
-            }),
-          ),
-          recommendationRefs: recommendations.refs.map((ref) =>
-            ResponseRecommendationRefV1Schema.parse({
-              kind: "response-recommendation",
-              reference: ref.reference,
-            }),
-          ),
-          decisionRefs: decisions.refs.map((ref) =>
-            RouteDecisionRefV1Schema.parse({ kind: "route-decision", reference: ref.reference }),
-          ),
-          executionRefs: executions.refs.map((ref) =>
-            ExecutionRecordRefV1Schema.parse({
-              kind: "execution-record",
-              reference: ref.reference,
-            }),
-          ),
-          forecastRefs: forecasts.refs.map((ref) =>
-            EffectForecastRefV1Schema.parse({ kind: "effect-forecast", reference: ref.reference }),
-          ),
-          feedbackRefs: feedbacks.refs.map((ref) =>
-            FeedbackRefV1Schema.parse({ kind: "feedback", reference: ref.reference }),
-          ),
-          calibrationRefs: calibrations.refs.map((ref) =>
-            CalibrationSuggestionRefV1Schema.parse({
-              kind: "calibration-suggestion",
-              reference: ref.reference,
-            }),
-          ),
-          ...c26RelationCursorField(anchor, "warning", warnings),
-          ...c26RelationCursorField(anchor, "recommendation", recommendations),
-          ...c26RelationCursorField(anchor, "decision", decisions),
-          ...c26RelationCursorField(anchor, "execution", executions),
-          ...c26RelationCursorField(anchor, "forecast", forecasts),
-          ...c26RelationCursorField(anchor, "feedback", feedbacks),
-          ...c26RelationCursorField(anchor, "calibration", calibrations),
-        },
-        actions: await this.#readActions(command, RESOLVE_BRANCHES_V1.task!),
+        ...(task.closure === undefined ? {} : { closure: task.closure }),
+        actions: await this.#taskActions(command, task),
       },
     });
   }
 
-  /** 任务精确读：只认登记的当前版本，历史版本不与当前状态混用。 */
+  /**
+   * 任务动作可用性（design D-02、D-06）：关闭只在当前 open 版本获权时可用；
+   * 历史版本与已关闭版本是业务不可用，不是否权——读权不是写权。
+   */
+  async #taskActions(
+    command: WarningResponseReadQueryV1,
+    task: {
+      readonly status: "open" | "closed";
+      readonly currentVersionId: string;
+      readonly isCurrentVersion: boolean;
+    },
+  ): Promise<ReadActionV1[]> {
+    const actions = await this.#readActions(command, [
+      "warning-response.acknowledge",
+      "warning-response.close-task",
+    ]);
+    const closable = task.isCurrentVersion && task.status === "open";
+    return actions.map((action) =>
+      action.branch === "warning-response.close-task" &&
+      action.availability === "allowed" &&
+      !closable
+        ? { branch: action.branch, availability: "business-unavailable" as const }
+        : action,
+    );
+  }
+
+  /**
+   * `task-relations`（design D-06）：一次请求只消费当前一类关系的一页。
+   *
+   * 每一类关系沿各自所属接缝分页：决定、预测、执行与反馈以建议页为中间锚点，
+   * 校准再以私有偏差事实为中间锚点。锚点层的位置随游标保存，因此跨多页建议的
+   * 后继关系可以继续——最多 50 个锚点不是完整关系。空中间页仍给出继续位置，
+   * 不自动扫描全链，也不累计全库。
+   */
+  async #readTaskRelations(
+    command: C26ReadCommandV1<"task-relations">,
+    verified: AuthorizationContextV1,
+  ): Promise<WarningResponseReadResultV1> {
+    const scopeIds = this.#readableScopeIds(command, verified);
+    const taskRef = command.payload.warningResponseTaskRef.reference;
+    const task = await this.#loadTaskExact(command, scopeIds, taskRef);
+    if (task === undefined) {
+      throw new WarningResponseReadFailure(
+        this.#readBlocked(command, "warning-response-task-not-found"),
+      );
+    }
+    const relation = command.payload.relationKind;
+    const anchor = c26RelationAnchor(command, verified, taskRef);
+    const resume = decodeC26RelationCursor(command.payload.cursor, anchor);
+    if (resume === null) throw new WarningResponseReadFailure(this.#readDenied(command));
+    const chain = C26_RELATION_ANCHOR_CHAIN_V1[relation];
+    // 中间锚点逐层取页：每一层至多一页，位置沿游标延续。
+    const anchorPages: C26RelationPageV1[] = [];
+    let anchorRefs: readonly RelationPageRefV1[] = [];
+    for (const [index, level] of chain.entries()) {
+      const position = resume?.anchors[index] ?? undefined;
+      const levelPage =
+        level === "recommendation"
+          ? await this.#relation(
+              command,
+              "recommendation",
+              await this.#recommendations.readRecommendationRefsForTask({
+                projectId: command.projectId,
+                actorId: command.actorId,
+                requestedAt: command.requestedAt,
+                invocationId: `${command.queryId}:anchor:recommendation`,
+                authorization: await this.#authorizeForComposition(
+                  command,
+                  `${command.queryId}:anchor:recommendation`,
+                ),
+                ...(position === undefined ? {} : { after: position }),
+                pageSize: C26_RELATION_PAGE_SIZE_V1,
+                warningResponseTaskRef: command.payload.warningResponseTaskRef,
+              }),
+            )
+          : await this.#relation(
+              command,
+              "deviation",
+              await this.#lifecycle.readDeviationFactRefsForRecommendations({
+                projectId: command.projectId,
+                actorId: command.actorId,
+                requestedAt: command.requestedAt,
+                invocationId: `${command.queryId}:anchor:deviation`,
+                authorization: await this.#authorizeForComposition(
+                  command,
+                  `${command.queryId}:anchor:deviation`,
+                ),
+                ...(position === undefined ? {} : { after: position }),
+                pageSize: C26_RELATION_PAGE_SIZE_V1,
+                anchorRefs,
+              }),
+            );
+      anchorPages.push(levelPage);
+      anchorRefs = levelPage.refs;
+    }
+    const ownerPosition =
+      resume?.relation === relation && resume.after !== null ? resume.after : undefined;
+    const own = await this.#relationOwnerPage(command, relation, anchorRefs, {
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId: `${command.queryId}:relation:${relation}`,
+      authorization: await this.#authorizeForComposition(
+        command,
+        `${command.queryId}:relation:${relation}`,
+      ),
+      ...(ownerPosition === undefined ? {} : { after: ownerPosition }),
+      pageSize: C26_RELATION_PAGE_SIZE_V1,
+      anchorRefs: [],
+    });
+    const nextCursor = this.#relationNextCursor(anchor, relation, own, anchorPages);
+    return WarningResponseReadResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "task-relations",
+        actorId: command.actorId,
+        taskRef: command.payload.warningResponseTaskRef,
+        relations: c26RelationRefsOf(relation, own.refs),
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+        actions: await this.#readActions(command, []),
+      },
+    });
+  }
+
+  /** 所属关系页：按该关系的拥有方取一页精确引用。 */
+  async #relationOwnerPage(
+    command: WarningResponseReadQueryV1,
+    relation: C26RelationKindV1,
+    anchorRefs: readonly RelationPageRefV1[],
+    input: RelationPageInputV1,
+  ): Promise<C26RelationPageV1> {
+    switch (relation) {
+      case "warning": {
+        const taskRef = this.#taskRefOf(command);
+        return this.#taskWarningRefs(
+          command,
+          taskRef.reference,
+          taskRef.reference.versionId,
+          input.after,
+        );
+      }
+      case "recommendation":
+        return this.#relation(
+          command,
+          "recommendation",
+          await this.#recommendations.readRecommendationRefsForTask({
+            ...input,
+            warningResponseTaskRef: this.#taskRefOf(command),
+          }),
+        );
+      case "decision":
+        return this.#relation(
+          command,
+          "decision",
+          await this.#routeDecisions.readRouteDecisionRefsForRecommendations({
+            ...input,
+            anchorRefs,
+          }),
+        );
+      case "forecast":
+        return this.#relation(
+          command,
+          "forecast",
+          await this.#lifecycle.readForecastRefsForRecommendations({ ...input, anchorRefs }),
+        );
+      case "execution":
+        return this.#relation(
+          command,
+          "execution",
+          await this.#lifecycle.readExecutionRefsForRecommendations({ ...input, anchorRefs }),
+        );
+      case "feedback":
+        return this.#relation(
+          command,
+          "feedback",
+          await this.#lifecycle.readFeedbackRefsForRecommendations({ ...input, anchorRefs }),
+        );
+      case "calibration":
+        return this.#relation(
+          command,
+          "calibration",
+          await this.#calibration.readCalibrationRefsForDeviationFacts({ ...input, anchorRefs }),
+        );
+      default:
+        throw new WarningResponseReadFailure(
+          this.#readBlocked(command, "owning-read-seam-not-injected"),
+        );
+    }
+  }
+
+  /** 任务精确引用：只在本域读命令内取，避免把联合载荷摊平到每一处调用。 */
+  #taskRefOf(command: WarningResponseReadQueryV1): WarningResponseTaskRefV1 {
+    const payload = command.payload as {
+      readonly warningResponseTaskRef?: WarningResponseTaskRefV1;
+    };
+    const taskRef = payload.warningResponseTaskRef;
+    if (taskRef === undefined) {
+      throw new WarningResponseReadFailure(
+        this.#readBlocked(command, "warning-response-task-not-found"),
+      );
+    }
+    return taskRef;
+  }
+
+  /**
+   * 续页游标：所属关系页未完则续本页；本页已尽但中间锚点还有后续时，
+   * 退到仍有剩余的锚点层并清空更深层的位置，不丢失后继关系。
+   */
+  #relationNextCursor(
+    anchor: C26RelationAnchorV1,
+    relation: C26RelationKindV1,
+    own: C26RelationPageV1,
+    anchorPages: readonly C26RelationPageV1[],
+  ): string | undefined {
+    const positions = anchorPages.map((page): C26RelationPositionV1 | null =>
+      page.lastRef !== undefined && page.lastRecordedAt !== undefined
+        ? {
+            recordedAt: page.lastRecordedAt,
+            entityId: page.lastRef.reference.entityId,
+            versionId: page.lastRef.reference.versionId,
+          }
+        : null,
+    );
+    if (own.hasMore && own.lastRef !== undefined && own.lastRecordedAt !== undefined) {
+      return encodeC26RelationCursor({
+        schemaVersion: "1",
+        projectId: anchor.projectId,
+        taskRef: anchor.taskRef,
+        scopeDigest: anchor.scopeDigest,
+        relation,
+        after: {
+          recordedAt: own.lastRecordedAt,
+          entityId: own.lastRef.reference.entityId,
+          versionId: own.lastRef.reference.versionId,
+        },
+        anchors: positions,
+      });
+    }
+    // 本页已尽：退到仍有剩余的锚点层，更深层清空，所属关系从该层重新开始。
+    for (let index = anchorPages.length - 1; index >= 0; index -= 1) {
+      const page = anchorPages[index];
+      const position = positions[index];
+      if (page === undefined || page.hasMore === false || position === undefined) continue;
+      return encodeC26RelationCursor({
+        schemaVersion: "1",
+        projectId: anchor.projectId,
+        taskRef: anchor.taskRef,
+        scopeDigest: anchor.scopeDigest,
+        relation,
+        // 换到上一层锚点：所属关系从该层的首页重新开始。
+        after: null,
+        anchors: positions.map((value, level) => (level <= index ? value : null)),
+      });
+    }
+    return undefined;
+  }
+
+  /**
+   * 任务精确读（design D-04）：按任务实体／精确版本行读取，不再把请求版本限制为当前指针。
+   * 历史版本只呈现它当时的状态、空间与已纳入预警；当前指针单独读出，只用于判断动作可用性。
+   */
   async #loadTaskExact(
     command: WarningResponseReadQueryV1,
     scopeIds: readonly string[],
@@ -2938,21 +3543,31 @@ export class PostgresWarningLifecycleAdapter
         readonly riskInput: RiskInputVersionRefV1;
         readonly spatialScopeRef: SpatialScopeRefV1;
         readonly occurred_at: string;
+        readonly closure: WarningTaskClosureV1 | undefined;
+        readonly currentVersionId: string;
+        readonly isCurrentVersion: boolean;
       }
     | undefined
   > {
-    let rows: readonly C26TaskCatalogRow[];
+    let rows: readonly C26TaskVersionRow[];
     try {
       rows = (
-        await sql<C26TaskCatalogRow>`
+        await sql<C26TaskVersionRow>`
         SELECT t.task_id,
+               v.version_id,
                t.current_version_id,
-               t.status,
+               t.status AS task_status,
+               v.status AS version_status,
                v.spatial_scope_ref,
-               v.occurred_at
+               v.occurred_at,
+               v.recorded_at,
+               v.actor_ref,
+               v.audit_entry_id,
+               v.predecessor_version_id,
+               v.closure_reason_code
           FROM business.warning_response_tasks t
           JOIN business.warning_response_task_versions v
-            ON v.project_id = t.project_id AND v.task_id = t.task_id AND v.version_id = t.current_version_id
+            ON v.project_id = t.project_id AND v.task_id = t.task_id AND v.version_id = ${taskRef.versionId}::text
          WHERE t.project_id = ${command.projectId}
            AND t.spatial_scope_entity_id = ANY(${scopeIds})
            AND t.task_id = ${taskRef.entityId}
@@ -2963,7 +3578,7 @@ export class PostgresWarningLifecycleAdapter
       throw mapPostgresError(error, "warning-response.read.task-read");
     }
     const row = rows[0];
-    if (row === undefined || row.current_version_id !== taskRef.versionId) return undefined;
+    if (row === undefined) return undefined;
     const exact = (await this.#taskDetailOf(command, [row])).get(row.task_id);
     if (exact === undefined) {
       throw new WarningResponseReadFailure(
@@ -2971,20 +3586,55 @@ export class PostgresWarningLifecycleAdapter
       );
     }
     return {
-      status: row.status,
+      status: row.version_status,
       riskInput: exact.riskInput,
       spatialScopeRef: exact.spatialScopeRef,
       occurred_at: row.occurred_at.toISOString(),
+      closure: c26TaskClosureOf(row),
+      currentVersionId: row.current_version_id,
+      isCurrentVersion: row.current_version_id === row.version_id,
     };
   }
 
-  /** 任务下的预警引用：来自 C26 自有关系表，按登记时点倒序、标识升序。 */
+  /**
+   * 预警是否属于该任务的该版本：按归集关系行精确判定，不受关系页边界影响。
+   */
+  async #taskWarningMember(
+    command: WarningResponseReadQueryV1,
+    taskRef: VersionReference,
+    warningRef: VersionReference,
+  ): Promise<boolean> {
+    let rows: readonly { readonly included: boolean }[];
+    try {
+      rows = (
+        await sql<{ readonly included: boolean }>`
+        SELECT TRUE AS included
+          FROM business.warning_response_task_warnings w
+         WHERE w.project_id = ${command.projectId}
+           AND w.task_id = ${taskRef.entityId}
+           AND w.warning_record_id = ${warningRef.entityId}
+           AND w.warning_record_version_id = ${warningRef.versionId}
+           AND w.first_included_version_id::numeric <= ${Number(taskRef.versionId)}::numeric
+         LIMIT 1
+      `.execute(this.#db)
+      ).rows;
+    } catch (error) {
+      throw mapPostgresError(error, "warning-response.read.task-warnings");
+    }
+    return rows.length > 0;
+  }
+
+  /**
+   * 任务下的预警引用：来自 C26 自有关系表，按登记时点倒序、标识升序。
+   * 成员按 `first_included_version_id` 的数值版本边界取：该版本当时已纳入的预警，
+   * 不混入后续归集才纳入的预警。
+   */
   async #taskWarningRefs(
     command: WarningResponseReadQueryV1,
     taskRef: VersionReference,
-    resume: C26RelationCursorV1 | undefined,
+    versionId: string,
+    after: C26RelationPositionV1 | undefined,
   ): Promise<C26RelationPageV1> {
-    const after = resume !== undefined && resume.relation === "warning" ? resume.after : undefined;
     let rows: readonly C26RelationRowV1[];
     try {
       rows = (
@@ -2995,6 +3645,7 @@ export class PostgresWarningLifecycleAdapter
           FROM business.warning_response_task_warnings w
          WHERE w.project_id = ${command.projectId}
            AND w.task_id = ${taskRef.entityId}
+           AND w.first_included_version_id::numeric <= ${Number(versionId)}::numeric
            ${
              after === undefined
                ? sql``
@@ -3056,6 +3707,301 @@ export class PostgresWarningLifecycleAdapter
       lastRef: page.lastRef,
       lastRecordedAt: page.lastRecordedAt,
     };
+  }
+
+  /**
+   * `decision-read`（design D-06）：决定正文由 C41 终局事实拥有方提供，
+   * C26 只组合它所属的建议与任务。定位与正文使用同一 C41 终局身份。
+   */
+  async #readDecision(
+    command: C26ReadCommandV1<"decision-read">,
+    verified: AuthorizationContextV1,
+  ): Promise<WarningResponseReadResultV1> {
+    const scopeIds = this.#readableScopeIds(command, verified);
+    const decision = await this.#routeDecisions.readRouteDecisionByRef({
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId: `${command.queryId}:decision-read`,
+      authorization: await this.#authorizeForComposition(
+        command,
+        `${command.queryId}:decision-read`,
+      ),
+      routeDecisionRef: command.payload.routeDecisionRef,
+    });
+    if (decision.kind === "failed") {
+      throw new WarningResponseReadFailure(this.#readDenied(command));
+    }
+    if (decision.kind === "absent") {
+      throw new WarningResponseReadFailure(this.#readBlocked(command, "route-decision-not-found"));
+    }
+    // 决定所属的建议按其冻结任务引用回到任务：任务与子记录分别授权、各自版本。
+    const recommendation = await this.#recommendations.readRecommendationView({
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId: `${command.queryId}:decision-recommendation`,
+      authorization: await this.#authorizeForComposition(
+        command,
+        `${command.queryId}:decision-recommendation`,
+      ),
+      responseRecommendationRef: decision.decision.recommendationRef,
+    });
+    if (recommendation.kind === "failed") {
+      throw new WarningResponseReadFailure(this.#readDenied(command));
+    }
+    if (!scopeIds.includes(recommendation.view.spatialScopeEntityId)) {
+      throw new WarningResponseReadFailure(this.#readBlocked(command, "route-decision-not-found"));
+    }
+    return WarningResponseReadResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "decision-read",
+        actorId: command.actorId,
+        routeDecisionRef: command.payload.routeDecisionRef,
+        decision: {
+          state: decision.decision.state,
+          decidedByActorId: decision.decision.actorId,
+          decidedAt: decision.decision.decidedAt,
+          reasonCode: decision.decision.reasonCode,
+          ...(decision.decision.forecastRunRef === undefined
+            ? {}
+            : { forecastRunRef: decision.decision.forecastRunRef }),
+        },
+        recommendationRef: decision.decision.recommendationRef,
+        taskRef: recommendation.view.taskRef,
+        actions: await this.#readActions(command, ["warning-response.adopt-recommendation"]),
+      },
+    });
+  }
+
+  /**
+   * `locate-record`（design D-05）：按已声明种类的精确引用定位子记录及其任务归属。
+   *
+   * 任务归属沿固定所属链证明：预警→C26 自有关系；建议→C27 冻结任务引用；
+   * 决定→C41 所属建议→C27；预测→建议；执行→采纳建议或独立来源；
+   * 反馈→执行；校准→私有偏差事实→反馈／执行。
+   * 独立形态只由正式来源正面证明，查不到父任务、服务失败或无权都不产生独立成功。
+   */
+  async #readLocateRecord(
+    command: C26ReadCommandV1<"locate-record">,
+    verified: AuthorizationContextV1,
+  ): Promise<WarningResponseReadResultV1> {
+    const recordRef = command.payload.recordRef;
+    const target = command.payload.warningResponseTaskRef;
+    const located = await this.#locateTaskOf(command, verified, recordRef);
+    if (located.kind === "failed") {
+      throw new WarningResponseReadFailure(this.#readDenied(command));
+    }
+    if (located.kind === "absent") {
+      throw new WarningResponseReadFailure(
+        this.#readBlocked(command, "warning-response-record-not-found"),
+      );
+    }
+    if (located.kind === "independent") {
+      // 独立形态：只由正式来源正面证明（独立行动来源）。
+      if (
+        target !== undefined ||
+        located.executionRecordRef.reference.entityId !== recordRef.reference.entityId
+      ) {
+        throw new WarningResponseReadFailure(
+          this.#readBlocked(command, "warning-response-record-not-found"),
+        );
+      }
+      return WarningResponseReadResultV1Schema.parse({
+        kind: "succeeded",
+        result: {
+          kind: "locate-record",
+          actorId: command.actorId,
+          recordRef,
+          location: {
+            kind: "independent",
+            executionRecordRef: located.executionRecordRef,
+          },
+          actions: await this.#readActions(command, []),
+        },
+      });
+    }
+    // 显式目标任务必须与原链相容：不从客户端、ID 格式或目录首页猜测。
+    // 所属链给出的是子记录冻结时的任务版本；同一实体的后续任务版本仍承载该处置事实，
+    // 因此按版本数值边界比较，而不是要求两个版本完全相同。
+    if (
+      target !== undefined &&
+      (located.taskRef.reference.entityId !== target.reference.entityId ||
+        Number(located.taskRef.reference.versionId) > Number(target.reference.versionId))
+    ) {
+      throw new WarningResponseReadFailure(
+        this.#readBlocked(command, "warning-response-record-not-found"),
+      );
+    }
+    return WarningResponseReadResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "locate-record",
+        actorId: command.actorId,
+        recordRef,
+        location: { kind: "task", taskRef: located.taskRef },
+        actions: await this.#readActions(command, []),
+      },
+    });
+  }
+
+  /**
+   * 子记录的任务归属解析：每一类沿其所属链证明，不跨域私表、不扫描目录首页。
+   */
+  async #locateTaskOf(
+    command: C26ReadCommandV1<"locate-record">,
+    verified: AuthorizationContextV1,
+    recordRef: WarningResponseLocatableRecordRefV1,
+  ): Promise<
+    | { readonly kind: "task"; readonly taskRef: WarningResponseTaskRefV1 }
+    | { readonly kind: "independent"; readonly executionRecordRef: ExecutionRecordRefV1 }
+    | { readonly kind: "absent" }
+    | { readonly kind: "failed" }
+  > {
+    const scopeIds = this.#readableScopeIds(command, verified);
+    const authorize = async (invocation: string) =>
+      this.#authorizeForComposition(command, `${command.queryId}:${invocation}`);
+    if (recordRef.kind === "warning-record") {
+      const links = await this.#taskLinksOf(command, [recordRef.reference.entityId]);
+      const taskRef = links.get(recordRef.reference.entityId);
+      if (taskRef === undefined) return { kind: "absent" };
+      // 预警的所属任务按归集关系核验：版本成员关系成立才给出任务。
+      // 成员判定按精确行查，不从有界关系页里找——页外的预警同样属于该任务。
+      if (!(await this.#taskWarningMember(command, taskRef.reference, recordRef.reference))) {
+        return { kind: "absent" };
+      }
+      return { kind: "task", taskRef };
+    }
+    if (recordRef.kind === "response-recommendation") {
+      const view = await this.#recommendations.readRecommendationView({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:locate-recommendation`,
+        authorization: await authorize("locate-recommendation"),
+        responseRecommendationRef: recordRef,
+      });
+      if (view.kind === "failed") return { kind: "failed" };
+      if (!scopeIds.includes(view.view.spatialScopeEntityId)) return { kind: "absent" };
+      return { kind: "task", taskRef: view.view.taskRef };
+    }
+    if (recordRef.kind === "route-decision") {
+      const decision = await this.#routeDecisions.readRouteDecisionByRef({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:locate-decision`,
+        authorization: await authorize("locate-decision"),
+        routeDecisionRef: recordRef,
+      });
+      if (decision.kind === "failed") return { kind: "failed" };
+      if (decision.kind === "absent") return { kind: "absent" };
+      return this.#locateTaskOf(command, verified, decision.decision.recommendationRef);
+    }
+    if (recordRef.kind === "effect-forecast") {
+      const view = await this.#lifecycle.readForecastView({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:locate-forecast`,
+        authorization: await authorize("locate-forecast"),
+        targetRef: { kind: "effect-forecast", reference: recordRef.reference },
+      });
+      if (view.kind === "failed") return { kind: "failed" };
+      const exact = view.view as C28ForecastViewV1;
+      if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
+      return this.#locateTaskOf(
+        command,
+        verified,
+        ResponseRecommendationRefV1Schema.parse({
+          kind: "response-recommendation",
+          reference: c26VersionReferenceOf(exact.recommendationRef),
+        }),
+      );
+    }
+    if (recordRef.kind === "execution-record") {
+      const view = await this.#lifecycle.readExecutionView({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:locate-execution`,
+        authorization: await authorize("locate-execution"),
+        targetRef: { kind: "execution-record", reference: recordRef.reference },
+      });
+      if (view.kind === "failed") return { kind: "failed" };
+      const exact = view.view as C28ExecutionViewV1;
+      if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
+      const source = exact.source as {
+        readonly sourceKind: string;
+        readonly recommendationRef?: ResponseRecommendationRefV1;
+      };
+      if (source.sourceKind === "independent-action") {
+        // 独立形态由正式来源正面证明：来源登记为 independent-action 才成立。
+        return {
+          kind: "independent",
+          executionRecordRef: ExecutionRecordRefV1Schema.parse({
+            kind: "execution-record",
+            reference: recordRef.reference,
+          }),
+        };
+      }
+      if (source.recommendationRef === undefined) return { kind: "absent" };
+      return this.#locateTaskOf(command, verified, source.recommendationRef);
+    }
+    if (recordRef.kind === "feedback") {
+      const view = await this.#lifecycle.readFeedbackView({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:locate-feedback`,
+        authorization: await authorize("locate-feedback"),
+        targetRef: { kind: "feedback", reference: recordRef.reference },
+      });
+      if (view.kind === "failed") return { kind: "failed" };
+      const exact = view.view as C28FeedbackViewV1;
+      if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
+      return this.#locateTaskOf(
+        command,
+        verified,
+        ExecutionRecordRefV1Schema.parse({
+          kind: "execution-record",
+          reference: c26VersionReferenceOf(exact.executionRef),
+        }),
+      );
+    }
+    // 校准：C29 精确建议行 → 已保存的私有偏差事实 → C28 精确偏差事实来源 → 反馈／执行。
+    const calibration = await this.#calibration.readCalibrationView({
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId: `${command.queryId}:locate-calibration`,
+      authorization: await authorize("locate-calibration"),
+      calibrationSuggestionRef: recordRef,
+    });
+    if (calibration.kind === "failed") return { kind: "failed" };
+    if (!scopeIds.includes(calibration.view.spatialScopeEntityId)) return { kind: "absent" };
+    const deviationFactRef = calibration.view.deviationFactRef;
+    if (deviationFactRef === undefined) return { kind: "absent" };
+    const source = await this.#lifecycle.readDeviationFactSource({
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId: `${command.queryId}:locate-calibration-source`,
+      authorization: await authorize("locate-calibration-source"),
+      deviationFactRef,
+    });
+    if (source.kind === "failed") return { kind: "failed" };
+    if (source.kind === "absent") return { kind: "absent" };
+    if (source.view.executionRef === undefined) return { kind: "absent" };
+    return this.#locateTaskOf(
+      command,
+      verified,
+      ExecutionRecordRefV1Schema.parse({
+        kind: "execution-record",
+        reference: source.view.executionRef,
+      }),
+    );
   }
 
   /**
@@ -3263,9 +4209,26 @@ export class PostgresWarningLifecycleAdapter
       ),
       routeDecisionForRecommendationRef: view.view.responseRecommendationRef,
     });
-    if (decision.kind === "failed") {
-      throw new WarningResponseReadFailure(this.#readDenied(command));
-    }
+    // 附加来源独立成败（design D-06）：C41 故障保持原类别，不转成「尚未决定」，
+    // 也不因故障抹去已取得的建议正文。
+    const decisionResult =
+      decision.kind === "failed"
+        ? { kind: "failed" as const, error: this.#readSourceError(command, decision.error.code) }
+        : decision.kind === "absent"
+          ? { kind: "succeeded" as const, decision: undefined }
+          : {
+              kind: "succeeded" as const,
+              decision: {
+                decisionRef: decision.decision.decisionRef,
+                state: decision.decision.state,
+                actorId: decision.decision.actorId,
+                decidedAt: decision.decision.decidedAt,
+                reasonCode: decision.decision.reasonCode,
+                ...(decision.decision.forecastRunRef === undefined
+                  ? {}
+                  : { forecastRunRef: decision.decision.forecastRunRef }),
+              },
+            };
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -3278,10 +4241,20 @@ export class PostgresWarningLifecycleAdapter
         generationPolicyRef: view.view.generationPolicyRef,
         validationPolicyRef: view.view.validationPolicyRef,
         measureReleaseRefs: [...view.view.measureReleaseRefs],
-        ...(decision.kind === "succeeded" ? { decision: decision.decision } : {}),
+        decision: decisionResult,
         actions: await this.#readActions(command, ["warning-response.adopt-recommendation"]),
       },
     });
+  }
+
+  /**
+   * 附加来源失败的安全定型（design D-06）：无权按无权收口，其余保持真实技术类别，
+   * 不把故障折成空结果，也不改写业务事实。
+   */
+  #readSourceError(command: WarningResponseReadQueryV1, code: string): ModuleErrorV1 {
+    return code === "AUTHORIZATION_DENIED"
+      ? this.#readDenied(command)
+      : this.#readBlocked(command, `owning-read-seam-${code}`);
   }
 
   /**
@@ -3424,7 +4397,54 @@ export class PostgresWarningLifecycleAdapter
     if (!scopeIds.includes(exact.spatialScopeEntityId)) {
       throw new WarningResponseReadFailure(this.#readBlocked(command, "feedback-record-not-found"));
     }
-    // 私有偏差事实不成立就没有可锚定的公共侧事实：两条分支都不编造缺席内容。
+    // 治理附加来源独立成败（design D-06）：C28 正文与私有偏差解释已取得，
+    // C29 侧的公共偏差与校准失败只影响治理子结果，不抹正文，也不转为空集合。
+    const governance = await this.#readFeedbackGovernance(command, verified, exact);
+    return WarningResponseReadResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "feedback-read",
+        actorId: command.actorId,
+        feedbackRef: FeedbackRefV1Schema.parse(exact.feedbackRef),
+        executionRef: ExecutionRecordRefV1Schema.parse(exact.executionRef),
+        postActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.parse(
+          exact.postActionMonitoringSnapshotRef,
+        ),
+        feedbackArtifactRef: ContentArtifactRefV1Schema.parse(exact.feedbackArtifactRef),
+        actualAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.parse(
+          exact.actualAssessmentRecordRef,
+        ),
+        occurredAt: exact.occurredAt,
+        forecastAvailability: exact.forecastAvailability,
+        ...(exact.deviation === undefined
+          ? {}
+          : { deviation: DeviationViewV1Schema.parse(exact.deviation) }),
+        governance,
+        // 反馈是处置闭环的终点事实：本身没有后续可写动作，页面不据此推断校准治理权限。
+        actions: await this.#readActions(command, []),
+      },
+    });
+  }
+
+  /**
+   * 反馈的治理附加来源（design D-06）：公共偏差记录与校准引用同属 C29，
+   * 以 C28 交出的私有偏差事实为唯一锚点。私有偏差事实不成立就没有可锚定的公共侧事实，
+   * 两条分支都不编造缺席内容；无权与真实技术失败各自保持类别。
+   */
+  async #readFeedbackGovernance(
+    command: C26ReadCommandV1<"feedback-read">,
+    verified: AuthorizationContextV1,
+    exact: C28FeedbackViewV1,
+  ): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly deviationRecord?: unknown;
+        readonly deviationRecordRef?: ContractReferenceV1;
+        readonly calibrationRefs: readonly ContractReferenceV1[];
+        readonly nextCursor?: string;
+      }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+  > {
     const deviationRecord =
       exact.deviationFactRef === undefined
         ? { kind: "absent" as const }
@@ -3440,11 +4460,10 @@ export class PostgresWarningLifecycleAdapter
             deviationFactRef: exact.deviationFactRef,
           });
     if (deviationRecord.kind === "failed") {
-      throw new WarningResponseReadFailure(
-        deviationRecord.error.code === "AUTHORIZATION_DENIED"
-          ? this.#readDenied(command)
-          : this.#readBlocked(command, `feedback-read-${deviationRecord.error.code}`),
-      );
+      return {
+        kind: "failed",
+        error: this.#readSourceError(command, deviationRecord.error.code),
+      };
     }
     const cursorAnchor = c26CursorAnchor(command, verified);
     const after = decodeC26Cursor(command.payload.calibrationCursor, cursorAnchor);
@@ -3475,54 +4494,34 @@ export class PostgresWarningLifecycleAdapter
         pageSize: C26_RELATION_PAGE_SIZE_V1,
       }),
     );
-    return WarningResponseReadResultV1Schema.parse({
+    return {
       kind: "succeeded",
-      result: {
-        kind: "feedback-read",
-        actorId: command.actorId,
-        feedbackRef: FeedbackRefV1Schema.parse(exact.feedbackRef),
-        executionRef: ExecutionRecordRefV1Schema.parse(exact.executionRef),
-        postActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.parse(
-          exact.postActionMonitoringSnapshotRef,
-        ),
-        feedbackArtifactRef: ContentArtifactRefV1Schema.parse(exact.feedbackArtifactRef),
-        actualAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.parse(
-          exact.actualAssessmentRecordRef,
-        ),
-        occurredAt: exact.occurredAt,
-        forecastAvailability: exact.forecastAvailability,
-        ...(exact.deviation === undefined
-          ? {}
-          : { deviation: DeviationViewV1Schema.parse(exact.deviation) }),
-        ...(deviationRecord.kind === "absent"
-          ? {}
-          : {
-              deviationRecord: deviationRecord.record,
-              deviationRecordRef: deviationRecord.deviationRecordRef,
-            }),
-        calibrationRefs: calibrations.refs.map((ref) =>
-          CalibrationSuggestionRefV1Schema.parse({
-            kind: "calibration-suggestion",
-            reference: ref.reference,
+      ...(deviationRecord.kind === "absent"
+        ? {}
+        : {
+            deviationRecord: deviationRecord.record,
+            deviationRecordRef: deviationRecord.deviationRecordRef,
           }),
-        ),
-        ...(calibrations.hasMore &&
-        calibrations.lastRef !== undefined &&
-        calibrations.lastRecordedAt !== undefined
-          ? {
-              nextCursor: encodeC26Cursor(
-                afterCursorAnchor(cursorAnchor, {
-                  occurred_at: calibrations.lastRecordedAt,
-                  entityId: calibrations.lastRef.reference.entityId,
-                  versionId: calibrations.lastRef.reference.versionId,
-                }),
-              ),
-            }
-          : {}),
-        // 反馈是处置闭环的终点事实：本身没有后续可写动作，页面不据此推断校准治理权限。
-        actions: await this.#readActions(command, []),
-      },
-    });
+      calibrationRefs: calibrations.refs.map((ref) =>
+        CalibrationSuggestionRefV1Schema.parse({
+          kind: "calibration-suggestion",
+          reference: ref.reference,
+        }),
+      ),
+      ...(calibrations.hasMore &&
+      calibrations.lastRef !== undefined &&
+      calibrations.lastRecordedAt !== undefined
+        ? {
+            nextCursor: encodeC26Cursor(
+              afterCursorAnchor(cursorAnchor, {
+                occurred_at: calibrations.lastRecordedAt,
+                entityId: calibrations.lastRef.reference.entityId,
+                versionId: calibrations.lastRef.reference.versionId,
+              }),
+            ),
+          }
+        : {}),
+    };
   }
 
   /**
@@ -3579,6 +4578,21 @@ export class PostgresWarningLifecycleAdapter
         ...(exact.knowledgeRevisionRef === undefined
           ? {}
           : { knowledgeRevisionRef: exact.knowledgeRevisionRef }),
+        rationale: exact.rationale,
+        evidenceReferences: exact.evidenceReferences,
+        agentPolicy:
+          exact.agentPolicy.kind === "succeeded"
+            ? {
+                kind: "succeeded",
+                modelDeploymentRef: exact.agentPolicy.modelDeploymentRef,
+                promptTemplateRef: exact.agentPolicy.promptTemplateRef,
+                toolPolicyRef: exact.agentPolicy.toolPolicyRef,
+                budgetPolicyRef: exact.agentPolicy.budgetPolicyRef,
+              }
+            : {
+                kind: "failed",
+                error: this.#readSourceError(command, exact.agentPolicy.error.code),
+              },
         actions: await this.#readActions(command, [
           "warning-response.calibration-review-outcome",
           "warning-response.calibration-governance-draft",
@@ -3747,10 +4761,13 @@ export class PostgresWarningLifecycleAdapter
   /**
    * 任务当前版本的空间范围、时点与风险输入精确版本：任务聚合键只绑定风险输入标识，
    * 精确版本取最新纳入的预警，绝不从聚合键或历史版本反推。
+   *
+   * 预警成员按 `first_included_version_id` 的数值版本边界读取：版本 10 不得排在版本 2 之前，
+   * 也不因只按 task_id 或当前指针取数而混入后续归集才纳入的预警。
    */
   async #taskDetailOf(
     command: WarningResponseReadQueryV1,
-    rows: readonly C26TaskCatalogRow[],
+    rows: readonly (C26TaskCatalogRow | C26TaskVersionRow)[],
   ): Promise<
     Map<
       string,
@@ -3767,6 +4784,11 @@ export class PostgresWarningLifecycleAdapter
         (row) => [row.task_id, SpatialScopeRefV1Schema.safeParse(row.spatial_scope_ref)] as const,
       ),
     );
+    // 每个任务按其自身版本边界取成员：目录读当前版本，精确读按请求版本。
+    const boundaryRows = rows.map((row) => {
+      const versionId = "version_id" in row ? row.version_id : row.current_version_id;
+      return sql`(${row.task_id}::text, ${Number(versionId)}::numeric)`;
+    });
     let linked: readonly C26TaskLinkDetailRow[];
     try {
       linked = (
@@ -3780,8 +4802,10 @@ export class PostgresWarningLifecycleAdapter
             ON r.project_id = l.project_id
            AND r.warning_record_id = l.warning_record_id
            AND r.version_id = l.warning_record_version_id
+          JOIN (VALUES ${sql.join(boundaryRows, sql`, `)}) AS b(task_id, version_num)
+            ON b.task_id = l.task_id
          WHERE l.project_id = ${command.projectId}
-           AND l.task_id = ANY(${rows.map((row) => row.task_id)})
+           AND l.first_included_version_id::numeric <= b.version_num
          ORDER BY l.recorded_at ASC, r.warning_record_id ASC, r.version_id ASC
       `.execute(this.#db)
       ).rows;

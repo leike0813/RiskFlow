@@ -45,6 +45,12 @@
   gap: 8px;
 }
 
+.ar-table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .ar-field-row {
   display: grid;
   grid-template-columns: 148px 1fr;

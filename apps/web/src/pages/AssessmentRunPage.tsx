@@ -6,7 +6,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import {
@@ -51,6 +51,8 @@ export default function AssessmentRunPage() {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const selection = useMemo(() => parseAssessmentRunSelection(searchParams), [searchParams]);
+  const invalidSelection =
+    selection.version.kind === "unavailable" || selection.assessmentRun.kind === "unavailable";
   const version = selection.version.kind === "selected" ? selection.version.value : null;
   const assessmentRunRef =
     selection.assessmentRun.kind === "selected" ? selection.assessmentRun.value : null;
@@ -75,7 +77,7 @@ export default function AssessmentRunPage() {
   // 不发空版本请求。
   const run = usePageQuery<AssessmentRunView | null>(
     (projectId, signal) =>
-      runId === undefined || version === null
+      invalidSelection || runId === undefined || version === null
         ? Promise.resolve(null)
         : readAssessmentRun(
             projectId,
@@ -90,6 +92,7 @@ export default function AssessmentRunPage() {
             signal,
           ),
     [
+      invalidSelection,
       runId,
       version,
       assessmentRunRef?.reference.entityId,
@@ -116,20 +119,26 @@ export default function AssessmentRunPage() {
   // 首次只含实体 ID 的书签：经显式 resolve 取得可见版本后替换 URL，带 version 后不再解析。
   const resolve = usePageQuery<AssessmentResolveView | null>(
     (projectId, signal) =>
-      runId === undefined || version !== null
+      invalidSelection || runId === undefined || version !== null
         ? Promise.resolve(null)
         : readAssessmentResolve(projectId, { entityId: runId, targetKind: "run" }, signal),
-    [runId, version],
+    [invalidSelection, runId, version],
   );
 
   useEffect(() => {
-    if (version !== null || resolve.state.kind !== "ready" || resolve.state.value === null) return;
+    if (
+      invalidSelection ||
+      version !== null ||
+      resolve.state.kind !== "ready" ||
+      resolve.state.value === null
+    )
+      return;
     const ref = resolve.state.value.workflowRunRef;
     if (ref === undefined) return;
     const next = new URLSearchParams(searchParams);
     next.set("version", ref.reference.versionId);
     setSearchParams(next, { replace: true });
-  }, [resolve.state, version, searchParams, setSearchParams]);
+  }, [invalidSelection, resolve.state, version, searchParams, setSearchParams]);
 
   const resumeAvailability =
     run.state.kind === "ready" && run.state.value !== null
@@ -141,6 +150,18 @@ export default function AssessmentRunPage() {
       : null;
   const scope = useProjectConfirmationScope();
   const resumeCommand = useRef({ key: "", commandId: "" });
+  const resolveState = resolve.state;
+  const runState: PageState<AssessmentRunView | null> = invalidSelection
+    ? { kind: "unavailable", reasons: [{ code: "ASSESSMENT_SELECTION_INVALID" }] }
+    : version !== null
+      ? run.state
+      : resolveState.kind === "ready"
+        ? resolveState.value?.workflowRunRef === undefined
+          ? { kind: "unavailable", reasons: [{ code: "run-version-unresolved" }] }
+          : { kind: "loading", previous: null }
+        : resolveState.kind === "loading"
+          ? { kind: "loading", previous: null }
+          : resolveState;
 
   return (
     <AppShell
@@ -157,10 +178,10 @@ export default function AssessmentRunPage() {
         <SectionTabs items={assessmentTabs} />
 
         <PageStateView
-          state={run.state}
+          state={runState}
           title="运行详情"
           emptyMessage="该运行暂无登记事实"
-          onRetry={run.retry}
+          onRetry={version === null ? resolve.retry : run.retry}
         >
           {(value) =>
             value === null ? (

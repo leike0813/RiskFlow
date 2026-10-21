@@ -76,6 +76,7 @@ const measureOverflow = async (page) =>
   page.evaluate(() => {
     const scroller =
       globalThis.document.querySelector(".data-table-host") ??
+      globalThis.document.querySelector(".ar-table-scroll") ??
       globalThis.document.querySelector(".app-main");
     const overflow = scroller.scrollWidth > scroller.clientWidth;
     const before = scroller.scrollLeft;
@@ -92,6 +93,7 @@ const measureOverflow = async (page) =>
       overflow,
       scrolled: after !== before,
       localVerticalScroll: vertical && scrolledVertical,
+      mainHorizontalOverflow: main.scrollWidth > main.clientWidth,
       pageOverflow:
         globalThis.document.documentElement.scrollWidth >
         globalThis.document.documentElement.clientWidth,
@@ -259,6 +261,10 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
     screenshots: [
       `native-zoom/${slug}-layout.png`,
       `native-zoom/${slug}-error.png`,
+      `native-zoom/${slug}-start-form.png`,
+      `native-zoom/${slug}-record-matrix.png`,
+      `native-zoom/${slug}-history.png`,
+      `native-zoom/${slug}-matrix.png`,
       `native-zoom/${slug}-overview.png`,
     ],
   };
@@ -322,9 +328,45 @@ const checkAssessmentWorkspaceAtZoom = async (page, server, capture) => {
   page.off("request", onRequest);
   await capture("start-form");
 
-  // 冻结矩阵与质量页在原生缩放下可读。
+  const recordRef = server.assessmentRecordRef;
+  await page.goto(
+    `${server.origin}${projectUrl(
+      server,
+      `/assessment/records/${encodeURIComponent(recordRef.reference.entityId)}?version=${encodeURIComponent(recordRef.reference.versionId)}`,
+    )}`,
+  );
+  const matrix = page.getByRole("img", { name: "P/C 风险矩阵" });
+  await expect(matrix).toBeVisible({ timeout: 60_000 });
+  expect(await page.locator("tbody tr").count()).toBeGreaterThan(0);
+  const recordOverflow = await measureOverflow(page);
+  expect(recordOverflow.mainHorizontalOverflow).toBe(false);
+  if (recordOverflow.overflow) expect(recordOverflow.scrolled).toBe(true);
+  await matrix.scrollIntoViewIfNeeded();
+  await capture("record-matrix");
+  const risk = server.assessStartInput.riskInput;
+  await page.goto(
+    `${server.origin}${projectUrl(
+      server,
+      `/assessment/records?tab=history&riskKind=${encodeURIComponent(risk.kind)}&riskId=${encodeURIComponent(risk.reference.entityId)}&riskVersion=${encodeURIComponent(risk.reference.versionId)}`,
+    )}`,
+  );
+  await expect(
+    page.getByRole("link", { name: recordRef.reference.entityId, exact: true }).first(),
+  ).toBeVisible({ timeout: 60_000 });
+  await page
+    .getByRole("link", { name: recordRef.reference.entityId, exact: true })
+    .first()
+    .scrollIntoViewIfNeeded();
+  const historyOverflow = await measureOverflow(page);
+  expect(historyOverflow.mainHorizontalOverflow).toBe(false);
+  if (historyOverflow.overflow) expect(historyOverflow.scrolled).toBe(true);
+  await capture("history");
   await page.goto(`${server.origin}${projectUrl(server, "/assessment/matrix")}`);
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" }).first()).toBeVisible({
+    timeout: 60_000,
+  });
+  await page.getByRole("img", { name: "P/C 风险矩阵" }).first().scrollIntoViewIfNeeded();
+  await capture("matrix");
   await page.goto(`${server.origin}${projectUrl(server, "/assessment/quality")}`);
   // 质量页由 PageFrame 承担唯一 h1：断言标题存在且唯一。
   await expect(page.locator("h1")).toHaveCount(1);
@@ -339,6 +381,8 @@ const checkAssessmentWorkspaceAtZoom = async (page, server, capture) => {
     workspaceFocusable: true,
     startFormUsable: true,
     confirmCancelClean: true,
+    recordOverflow,
+    historyOverflow,
     overviewOverflow: workspaceOverflow,
   };
 };
@@ -358,12 +402,57 @@ export const runNativeZoomEvidence = async () => {
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await login(page, server);
+    const assessmentRecordRef = await page.evaluate(
+      async (input) => {
+        const base = `/api/v1/projects/${encodeURIComponent(input.projectId)}`;
+        const commandId = "native-zoom-assessment";
+        const started = await globalThis.fetch(`${base}/commands/workflow.start-run`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            schemaVersion: "1",
+            commandId,
+            idempotencyKey: commandId,
+            issuedAt: new Date().toISOString(),
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload: { ...input.assessStartInput, entryMode: "assess" },
+          }),
+        });
+        if (!started.ok) throw new Error(`Native zoom assessment failed: ${started.status}`);
+        const response = await globalThis.fetch(`${base}/queries/risk-assessment.read`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            schemaVersion: "1",
+            queryId: "native-zoom-record",
+            requestedAt: new Date().toISOString(),
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: input.sourceRefs.map((reference) => ({
+              kind: "source-version",
+              reference,
+            })),
+            payload: { operation: "record-catalog", riskInput: input.assessStartInput.riskInput },
+          }),
+        });
+        const result = await response.json();
+        if (result.kind !== "succeeded" || result.result.items.length === 0)
+          throw new Error("Native zoom assessment has no established record");
+        return result.result.items[0].assessmentRecordRef;
+      },
+      {
+        projectId: server.projectId,
+        assessStartInput: server.assessStartInput,
+        sourceRefs: server.assessmentSourceVersionRefs,
+      },
+    );
+    const evidenceServer = { ...server, assessmentRecordRef };
     for (const windowSize of WINDOWS) {
       for (const zoom of ZOOMS) {
         await setOuterWindow(cdp, windowSize.width, windowSize.height);
         const xWindowId = chromiumWindowId();
         await applyNativeZoom(xWindowId, zoom.steps);
-        results.push(await runCombination({ page, cdp, server, windowSize, zoom }));
+        results.push(await runCombination({ page, cdp, server: evidenceServer, windowSize, zoom }));
       }
     }
     await context.close();
@@ -388,8 +477,9 @@ export const runNativeZoomEvidence = async () => {
       zoom: "xdotool 向 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom 或 deviceScaleFactor 模拟",
       screenshot: "CDP Page.captureScreenshot 不传 CSS clip，保存真实原生缩放下的完整可视区域",
       checks:
-        "实际折叠左栏与右栏、浏览评估候选与记录目录、选择空间/适用性/风险输入与监测快照、打开并取消启动确认、浏览冻结矩阵与质量页、触发并恢复查询错误；有二维溢出时实际改变 scrollLeft",
-      requestBoundary: "错误场景拦截一次评估读查询；确认对话框只取消，不向服务端提交业务命令",
+        "实际折叠左栏与右栏、浏览评估候选与记录目录、选择空间/适用性/风险输入与监测快照、打开并取消启动确认、浏览真实评估详情/所属历史/冻结矩阵与质量页、触发并恢复查询错误；有二维溢出时实际改变 scrollLeft",
+      requestBoundary:
+        "取证前经真实命令形成评估记录；交互确认只取消且零提交；错误场景只拦截一次评估读查询",
       transport:
         "浏览器访问真实 HTTPS loopback（自签证书仅忽略信任）；Secure/SameSite Cookie 与业务请求未经伪 scheme 或忽略语义处理",
       display:

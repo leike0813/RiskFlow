@@ -2022,10 +2022,9 @@ class WorkflowGraphPersistence {
       .where("relation", "=", "run-stage")
       .where("run_id", "=", input.runId)
       .where(sql<SqlBool>`from_ref->>'kind' = 'workflow-run'`)
-      .limit(3)
+      .where(sql<SqlBool>`from_ref->'reference'->>'entityId' = ${input.runId}`)
+      .limit(2)
       .execute();
-    if (stageRows.length > 2)
-      return { kind: "failed", detailCode: "assessment-run-reference-ambiguous" };
     for (const row of stageRows) {
       const parsed = WorkflowRunRefV1Schema.safeParse(row.from_ref);
       if (!parsed.success) continue;
@@ -2045,11 +2044,8 @@ class WorkflowGraphPersistence {
         .where(sql<SqlBool>`from_ref = ${JSON.stringify(input.parentRunRef)}::jsonb`)
         .where(sql<SqlBool>`to_ref->>'kind' = 'workflow-run'`)
         .where(sql<SqlBool>`to_ref->'reference'->>'entityId' = ${input.runId}`)
-        .limit(3)
+        .limit(2)
         .execute();
-      if (childRows.length > 2) {
-        return { kind: "failed", detailCode: "assessment-run-reference-ambiguous" };
-      }
       for (const row of childRows) {
         const parsed = WorkflowRunRefV1Schema.safeParse(row.to_ref);
         if (!parsed.success) continue;

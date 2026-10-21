@@ -340,6 +340,85 @@ describe("C37 旧前缀别名与质量子路径", () => {
     expect(resolveWebRoute("/review-audit/runs/extra").kind).toBe("not-found");
   });
 
+  it("评估旧地址只换承载，非法选择原样交给目标页", () => {
+    const alias = (path: string, search: string): URL => {
+      const target = applyWebPathAliasV1(path, search, BUSINESS_ROUTE_REGISTRY_V1);
+      expect(target).toBeDefined();
+      return new URL(target!, "https://example.invalid");
+    };
+
+    // 启动旧地址：工程上下文原样保全，非法入口/风险输入不被删改。
+    const start = alias(
+      "/assessment/start",
+      "?project=project-1&revision=project-1%40v7&assessmentSources=%7B%7D&entryMode=unknown&riskKind=unknown-kind&riskId=risk-1&riskVersion=v1",
+    );
+    expect(start.pathname).toBe("/assessment");
+    expect(start.searchParams.get("mode")).toBe("start");
+    expect(start.searchParams.get("project")).toBe("project-1");
+    expect(start.searchParams.get("revision")).toBe("project-1@v7");
+    expect(start.searchParams.get("assessmentSources")).toBe("{}");
+    const startSelection = parseAssessmentStartSelection(start.searchParams);
+    expect(startSelection.entryMode.kind).toBe("unavailable");
+    expect(startSelection.riskInput.kind).toBe("unavailable");
+
+    // 合法成套选择在换承载后仍保全精确版本。
+    const legalStart = alias(
+      "/assessment/start",
+      "?entryMode=reassess&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v2&scope=scope-1&scopeVersion=sv1",
+    );
+    const legalStartSelection = parseAssessmentStartSelection(legalStart.searchParams);
+    expect(legalStartSelection.riskInput).toEqual({
+      kind: "selected",
+      value: {
+        kind: "standardized-risk-record",
+        reference: { entityId: "risk-1", versionId: "v2" },
+      },
+    });
+    expect(legalStartSelection.spatialScope.kind).toBe("selected");
+
+    // 重评旧地址：只补真正缺省的筛选。
+    const emptyReassessment = alias("/assessment/reassessments", "");
+    expect(emptyReassessment.pathname).toBe("/assessment/records");
+    const defaults = parseAssessmentRecordsSelection(emptyReassessment.searchParams);
+    expect(defaults.entryMode).toEqual({ kind: "selected", value: "reassess" });
+    expect(defaults.tab).toEqual({ kind: "selected", value: "history" });
+
+    // 重复或非法筛选原样保留，消费后仍是不可用，不修成合法默认。
+    const invalidReassessment = alias(
+      "/assessment/reassessments",
+      "?entryMode=other&entryMode=assess&tab=unknown&riskKind=external-risk-event&riskId=ev-1&riskVersion=ev-2&project=project-1",
+    );
+    const invalidSelection = parseAssessmentRecordsSelection(invalidReassessment.searchParams);
+    expect(invalidReassessment.searchParams.getAll("entryMode")).toHaveLength(2);
+    expect(invalidSelection.entryMode.kind).toBe("unavailable");
+    expect(invalidSelection.tab.kind).toBe("unavailable");
+    expect(invalidReassessment.searchParams.get("project")).toBe("project-1");
+
+    // 合法旧书签保全精确风险输入版本，并仍以 redirect 由 App replace。
+    const validReassessment = alias(
+      "/assessment/reassessments",
+      "?entryMode=historical-backfill&tab=records&riskKind=external-risk-event&riskId=ev-1&riskVersion=ev-2",
+    );
+    expect(parseAssessmentRecordsSelection(validReassessment.searchParams).riskInput).toEqual({
+      kind: "selected",
+      value: {
+        kind: "external-risk-event",
+        reference: { entityId: "ev-1", versionId: "ev-2" },
+      },
+    });
+    expect(
+      resolveWebRoute("/assessment/reassessments?riskId=ev-1", BUSINESS_ROUTE_REGISTRY_V1).kind,
+    ).toBe("redirect");
+
+    // 未知后缀不换承载。
+    expect(
+      applyWebPathAliasV1("/assessment/start/extra", "", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBeUndefined();
+    expect(
+      applyWebPathAliasV1("/assessment/reassessments/extra", "", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBeUndefined();
+  });
+
   it("质量入口在 /assessment/quality，评估根路由仍可达", () => {
     const registry = createWebRouteRegistry([
       {

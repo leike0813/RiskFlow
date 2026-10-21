@@ -176,7 +176,7 @@ export const parseAssessmentStartSelection = (
   return {
     formOpen: mode.kind === "selected",
     entryMode,
-    riskInput: hintConflicts ? unavailable : riskInput,
+    riskInput: (hint.present && !hint.ok) || hintConflicts ? unavailable : riskInput,
     spatialScope,
     applicability,
     previousRecord,

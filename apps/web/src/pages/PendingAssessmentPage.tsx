@@ -28,25 +28,42 @@ import "./assessment-response.css";
  * 页面不按列表长度猜状态，也不推断风险是否"已评估"。
  */
 export default function PendingAssessmentPage() {
-  const { selector } = useEngineering();
+  const { selector, context } = useEngineering();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const [riskInputKind, setRiskInputKind] = useState<"risk-record" | "external-risk-event">(
     "risk-record",
   );
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
   // 就地表单与候选同页：URL 上的 mode=start 展开表单，参数不自动提交。
   const startSelection = useMemo(() => parseAssessmentStartSelection(searchParams), [searchParams]);
   const formOpen = startSelection.formOpen;
+  const spatialScope =
+    startSelection.spatialScope.kind === "selected"
+      ? startSelection.spatialScope.value
+      : startSelection.spatialScope.kind === "absent"
+        ? context.spatialScopeRef
+        : null;
+  const queryKey = JSON.stringify([riskInputKind, spatialScope]);
+  const [pageCursor, setPageCursor] = useState<{ key: string; cursor: string | undefined }>();
+  const cursor = pageCursor?.key === queryKey ? pageCursor.cursor : undefined;
+  const setCursor = (next: string | undefined) => setPageCursor({ key: queryKey, cursor: next });
 
-  const { state, retry } = usePageQuery<PendingCatalogView>(
+  const { state, retry } = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
-      readPendingRiskCatalog(
-        projectId,
-        { riskInputKind, ...(cursor === undefined ? {} : { cursor }) },
-        signal,
-      ),
-    [riskInputKind, cursor],
+      riskInputKind === "external-risk-event" && spatialScope === null
+        ? Promise.resolve(null)
+        : readPendingRiskCatalog(
+            projectId,
+            {
+              riskInputKind,
+              ...(riskInputKind === "external-risk-event" && spatialScope !== null
+                ? { spatialScopeRef: spatialScope }
+                : {}),
+              ...(cursor === undefined ? {} : { cursor }),
+            },
+            signal,
+          ),
+    [riskInputKind, cursor, spatialScope?.reference.entityId, spatialScope?.reference.versionId],
   );
 
   const columns: DataTableColumn[] = [
@@ -197,8 +214,17 @@ export default function PendingAssessmentPage() {
                 </div>
               }
             >
-              <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
-              <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
+              {page === null ? (
+                <p className="ar-note">
+                  请先在启动表单中选择空间范围。
+                  {!formOpen && <Link to={projectPath("assessment?mode=start")}>选择空间</Link>}
+                </p>
+              ) : (
+                <>
+                  <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+                  <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
+                </>
+              )}
             </Card>
           )}
         </PageStateView>
@@ -209,13 +235,9 @@ export default function PendingAssessmentPage() {
           </div>
         )}
 
-        {state.kind === "ready" && (
+        {state.kind === "ready" && state.value !== null && (
           <Card title="候选口径" style={{ marginTop: 16 }}>
-            <p className="ar-note">
-              本次读取主体 <span className="mono">{state.value.actorId}</span>
-              可用动作 {state.value.actions.length}{" "}
-              项。是否已评估由领域侧按精确记录判定，页面不做推断。
-            </p>
+            <p className="ar-note">当前页仅列出当前来源与空间范围内的风险输入。</p>
           </Card>
         )}
       </div>

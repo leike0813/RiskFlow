@@ -4,11 +4,7 @@ import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
 import type { PageRegionDescriptorV1 } from "../shared/page-shells/index.js";
 import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
-import {
-  ASSESSMENT_ROUTE_TITLES,
-  parseAssessmentRecordsSelection,
-  parseAssessmentStartSelection,
-} from "../pages/assessmentShared.js";
+import { ASSESSMENT_ROUTE_TITLES } from "../pages/assessmentShared.js";
 
 export type WebNavigationIdV1 =
   "overview" | "projects" | "identification" | "assessment" | "warnings" | "knowledge" | "reviews";
@@ -328,74 +324,29 @@ const LEGACY_RUN_RECORD_PATHS_V1: readonly string[] = Object.freeze([
   "/review/runs",
 ]);
 
-/** 工程选择器：旧地址解析时原样保留，不因换承载而丢失上下文。 */
-const PROJECT_SELECTOR_KEYS_V1: readonly string[] = Object.freeze([
-  "project",
-  "revision",
-  "assessmentSources",
-]);
-
-const copyProjectSelector = (from: URLSearchParams, to: URLSearchParams): void => {
-  for (const key of PROJECT_SELECTOR_KEYS_V1) {
-    const value = from.get(key);
-    if (value !== null) to.set(key, value);
-  }
-};
-
 /**
- * 旧启动地址的规范承载：到 `/assessment?mode=start`。
+ * 旧启动地址的规范承载：到 `/assessment?mode=start`，只改 path/mode。
  *
- * 合法入口模式与成套精确选择原样保留；旧候选链接留下的非完整标识提示也保留，
- * 但不据此猜种类与版本。不成对的非法选择不带到目标上。
+ * 原查询串整份保留（工程、修订、评估来源与选择）；空值、重复或不成套的非法选择
+ * 不在这里删除或改写，交给目标页按同一选择表拒绝，避免旧地址绕过目标 guard。
  */
 const assessmentLegacyStartTarget = (search: string): string => {
   const params = new URLSearchParams(search);
-  const selection = parseAssessmentStartSelection(params);
-  const next = new URLSearchParams();
-  copyProjectSelector(params, next);
-  next.set("mode", "start");
-  if (selection.entryMode.kind === "selected") next.set("entryMode", selection.entryMode.value);
-  if (selection.riskInput.kind === "selected") {
-    next.set("riskKind", selection.riskInput.value.kind);
-    next.set("riskId", selection.riskInput.value.reference.entityId);
-    next.set("riskVersion", selection.riskInput.value.reference.versionId);
-  } else if (selection.riskInputHint !== null) {
-    next.set("riskInput", selection.riskInputHint);
-  }
-  for (const [prefix, ref] of [
-    ["scope", selection.spatialScope],
-    ["applicability", selection.applicability],
-    ["previous", selection.previousRecord],
-  ] as const) {
-    if (ref.kind !== "selected") continue;
-    next.set(prefix, ref.value.reference.entityId);
-    next.set(`${prefix}Version`, ref.value.reference.versionId);
-  }
-  return `/assessment?${next.toString()}`;
+  params.set("mode", "start");
+  return `/assessment?${params.toString()}`;
 };
 
 /**
  * 旧重评地址的规范承载：到 `/assessment/records`。
  *
- * 缺省入口筛选为重评；原显式合法筛选与精确风险输入按同一张选择表重建，
- * 历史分区同样按该表表达，不默认首项。
+ * 只补真正缺省的入口筛选与历史分区；显式选择原样保留（含非法/重复），
+ * 由目标页拒绝，不修成合法默认。
  */
 const assessmentLegacyReassessmentTarget = (search: string): string => {
   const params = new URLSearchParams(search);
-  const selection = parseAssessmentRecordsSelection(params);
-  const next = new URLSearchParams();
-  copyProjectSelector(params, next);
-  next.set(
-    "entryMode",
-    selection.entryMode.kind === "selected" ? selection.entryMode.value : "reassess",
-  );
-  next.set("tab", selection.tab.kind === "selected" ? selection.tab.value : "history");
-  if (selection.riskInput.kind === "selected") {
-    next.set("riskKind", selection.riskInput.value.kind);
-    next.set("riskId", selection.riskInput.value.reference.entityId);
-    next.set("riskVersion", selection.riskInput.value.reference.versionId);
-  }
-  return `/assessment/records?${next.toString()}`;
+  if (!params.has("entryMode")) params.set("entryMode", "reassess");
+  if (!params.has("tab")) params.set("tab", "history");
+  return `/assessment/records?${params.toString()}`;
 };
 
 const matchCandidate = (

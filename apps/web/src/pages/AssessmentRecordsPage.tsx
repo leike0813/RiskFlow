@@ -44,7 +44,13 @@ export default function AssessmentRecordsPage() {
   const entryMode = selection.entryMode.kind === "selected" ? selection.entryMode.value : undefined;
   const riskInput: KindRef | null =
     selection.riskInput.kind === "selected" ? selection.riskInput.value : null;
+  // 未知 tab 是纯导航参数，回到默认区；非法 entryMode/riskInput 是业务身份，安全失败。
   const tab = selection.tab.kind === "selected" ? selection.tab.value : "records";
+  const selectionReasons = [
+    ...(selection.entryMode.kind === "unavailable" ? [{ code: "entry-mode" }] : []),
+    ...(selection.riskInput.kind === "unavailable" ? [{ code: "risk-input" }] : []),
+  ];
+  const selectionUnavailable = selectionReasons.length > 0;
 
   const updateSelection = (update: Parameters<typeof withAssessmentSelection>[1]): void => {
     setSearchParams((current) => withAssessmentSelection(current, update), { replace: true });
@@ -54,6 +60,8 @@ export default function AssessmentRecordsPage() {
     selector.projectId,
     selector.revisionId,
     selector.assessmentSources,
+    selection.entryMode.kind,
+    selection.riskInput.kind,
     entryMode,
     riskInput?.kind,
     riskInput?.reference.entityId,
@@ -69,30 +77,33 @@ export default function AssessmentRecordsPage() {
       ? historyCursor.cursor
       : undefined;
 
-  const records = usePageQuery<RecordCatalogView>(
+  const records = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
-      readAssessmentRecordCatalog(
-        projectId,
-        {
-          ...(entryMode === undefined ? {} : { entryMode }),
-          ...(riskInput === null ? {} : { riskInput }),
-          ...(recordsCursor === undefined ? {} : { cursor: recordsCursor }),
-        },
-        signal,
-      ),
+      selectionUnavailable
+        ? Promise.resolve(null)
+        : readAssessmentRecordCatalog(
+            projectId,
+            {
+              ...(entryMode === undefined ? {} : { entryMode }),
+              ...(riskInput === null ? {} : { riskInput }),
+              ...(recordsCursor === undefined ? {} : { cursor: recordsCursor }),
+            },
+            signal,
+          ),
     [
       entryMode,
       riskInput?.kind,
       riskInput?.reference.entityId,
       riskInput?.reference.versionId,
       recordsCursor,
+      selectionUnavailable,
     ],
   );
 
-  // 历史按精确风险输入另读：没有选中风险输入时不发起查询，也不默认首项。
+  // 历史按精确风险输入另读：没有选中风险输入或筛选不可用时不发起查询，也不默认首项。
   const history = usePageQuery<ReassessmentHistoryView | null>(
     (projectId, signal) =>
-      riskInput === null
+      selectionUnavailable || riskInput === null
         ? Promise.resolve(null)
         : readReassessmentHistory(
             projectId,
@@ -107,6 +118,7 @@ export default function AssessmentRecordsPage() {
       riskInput?.reference.entityId,
       riskInput?.reference.versionId,
       historyCursorValue,
+      selectionUnavailable,
     ],
   );
 
@@ -290,7 +302,14 @@ export default function AssessmentRecordsPage() {
           </p>
         )}
 
-        {tab === "records" ? (
+        {selectionUnavailable ? (
+          <PageStateView
+            state={{ kind: "unavailable", reasons: selectionReasons }}
+            title={tab === "history" ? "重评历史" : "评估记录"}
+          >
+            {() => null}
+          </PageStateView>
+        ) : tab === "records" ? (
           <Card
             title="评估记录"
             extra={
@@ -318,29 +337,31 @@ export default function AssessmentRecordsPage() {
               emptyMessage="当前筛选下暂无已入库评估记录"
               onRetry={records.retry}
             >
-              {(page) => (
-                <>
-                  {groups(page.items).map((group) => (
-                    <div key={group.key}>
-                      <p className="ar-note">
-                        风险输入分组：<span className="mono">{group.key}</span>（本页{" "}
-                        {group.items.length} 条）
-                      </p>
-                      <DataTable
-                        columns={recordColumns}
-                        rows={group.items.map((item) => ({ ...item }))}
-                      />
-                    </div>
-                  ))}
-                  <NextPageButton
-                    nextCursor={page.nextCursor}
-                    onContinue={(cursor) => setRecordCursor({ key: contextKey, cursor })}
-                  />
-                  <p className="ar-note">
-                    分组只覆盖当前页：页内分组不是该风险输入的完整历史，完整历史在重评历史分区按精确风险输入读取。
-                  </p>
-                </>
-              )}
+              {(page) =>
+                page === null ? null : (
+                  <>
+                    {groups(page.items).map((group) => (
+                      <div key={group.key}>
+                        <p className="ar-note">
+                          风险输入分组：<span className="mono">{group.key}</span>（本页{" "}
+                          {group.items.length} 条）
+                        </p>
+                        <DataTable
+                          columns={recordColumns}
+                          rows={group.items.map((item) => ({ ...item }))}
+                        />
+                      </div>
+                    ))}
+                    <NextPageButton
+                      nextCursor={page.nextCursor}
+                      onContinue={(cursor) => setRecordCursor({ key: contextKey, cursor })}
+                    />
+                    <p className="ar-note">
+                      分组只覆盖当前页：页内分组不是该风险输入的完整历史，完整历史在重评历史分区按精确风险输入读取。
+                    </p>
+                  </>
+                )
+              }
             </PageStateView>
           </Card>
         ) : (
@@ -361,60 +382,73 @@ export default function AssessmentRecordsPage() {
                     <p className="ar-note">该风险输入暂无已登记的重评记录。</p>
                   ) : (
                     <>
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>重评记录</th>
-                            <th>前驱记录</th>
-                            <th>原因</th>
-                            <th>变化引用</th>
-                            <th>P / C</th>
-                            <th>登记时间</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {page.items.map((item) => (
-                            <tr key={item.assessmentRecordRef.reference.entityId}>
-                              <td>
-                                <Link
-                                  className="mono"
-                                  to={projectPath(
-                                    `assessment/records/${item.assessmentRecordRef.reference.entityId}?version=${item.assessmentRecordRef.reference.versionId}`,
-                                  )}
-                                >
-                                  {item.assessmentRecordRef.reference.entityId}
-                                </Link>
-                              </td>
-                              <td className="mono">
-                                {item.previousAssessmentRecordRef === undefined
-                                  ? "—"
-                                  : item.previousAssessmentRecordRef.reference.entityId}
-                              </td>
-                              <td className="mono">{item.reason ?? "—"}</td>
-                              <td>
-                                {item.changedInputRefs.length === 0 ? (
-                                  <span className="ar-note">无变化引用</span>
-                                ) : (
-                                  <ul className="ar-ref-list">
-                                    {item.changedInputRefs.map((ref) => (
-                                      <li
-                                        key={`${ref.kind}-${"reference" in ref ? ref.reference.entityId : ref.eventId}`}
-                                      >
-                                        <ContractRefText label={ref.kind} reference={ref} />
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </td>
-                              <td className="mono">
-                                {item.likelihoodScore.toFixed(2)} /{" "}
-                                {item.consequenceScore.toFixed(2)}
-                              </td>
-                              <td className="mono">{item.occurredAt}</td>
+                      <div
+                        className="ar-table-scroll"
+                        role="region"
+                        aria-label="重评历史表"
+                        tabIndex={0}
+                      >
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>重评记录</th>
+                              <th>前驱记录</th>
+                              <th>原因</th>
+                              <th>变化引用</th>
+                              <th>P / C</th>
+                              <th>登记时间</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {page.items.map((item) => (
+                              <tr key={item.assessmentRecordRef.reference.entityId}>
+                                <td>
+                                  <Link
+                                    className="mono"
+                                    to={projectPath(
+                                      `assessment/records/${item.assessmentRecordRef.reference.entityId}?version=${item.assessmentRecordRef.reference.versionId}`,
+                                    )}
+                                  >
+                                    {item.assessmentRecordRef.reference.entityId}
+                                  </Link>
+                                </td>
+                                <td className="mono">
+                                  {item.previousAssessmentRecordRef === undefined ? (
+                                    "—"
+                                  ) : (
+                                    <Link
+                                      to={projectPath(
+                                        `assessment/records/${encodeURIComponent(item.previousAssessmentRecordRef.reference.entityId)}?version=${encodeURIComponent(item.previousAssessmentRecordRef.reference.versionId)}`,
+                                      )}
+                                    >
+                                      {item.previousAssessmentRecordRef.reference.entityId}
+                                    </Link>
+                                  )}
+                                </td>
+                                <td className="mono">{item.reason ?? "—"}</td>
+                                <td>
+                                  {item.changedInputRefs.length === 0 ? (
+                                    <span className="ar-note">无变化引用</span>
+                                  ) : (
+                                    <ul className="ar-ref-list">
+                                      {item.changedInputRefs.map((ref) => (
+                                        <li key={JSON.stringify(ref)}>
+                                          <ContractRefText label={ref.kind} reference={ref} />
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </td>
+                                <td className="mono">
+                                  {item.likelihoodScore.toFixed(2)} /{" "}
+                                  {item.consequenceScore.toFixed(2)}
+                                </td>
+                                <td className="mono">{item.occurredAt}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                       <NextPageButton
                         nextCursor={page.nextCursor}
                         onContinue={(cursor) => setHistoryCursor({ key: historyKey, cursor })}

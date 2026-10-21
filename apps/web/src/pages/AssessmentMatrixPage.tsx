@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import AppShell from "../components/AppShell";
-import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -30,35 +29,48 @@ export default function AssessmentMatrixPage() {
   const record = selection.record.kind === "selected" ? selection.record.value : null;
   const matrix = selection.matrix.kind === "selected" ? selection.matrix.value : null;
   const riskInput = selection.riskInput.kind === "selected" ? selection.riskInput.value : null;
+  // 任何一项精确选择不成套（unavailable）或记录与风险输入互斥时整体拒绝：
+  // 不发 record-read、不跳详情、不把非法项当缺省回落目录。
+  const selectionReasons = [
+    ...(selection.conflicting ? [{ code: "record-risk-input-conflict" }] : []),
+    ...(selection.record.kind === "unavailable" ? [{ code: "record" }] : []),
+    ...(selection.matrix.kind === "unavailable" ? [{ code: "matrix" }] : []),
+    ...(selection.riskInput.kind === "unavailable" ? [{ code: "risk-input" }] : []),
+  ];
+  const selectionUnavailable = selectionReasons.length > 0;
 
   // 精确记录先按原 record-read 核对矩阵发布：与附加矩阵选择矛盾时拒绝定位。
   const recordRead = usePageQuery<AssessmentRecordView | null>(
     (projectId, signal) =>
-      record === null ? Promise.resolve(null) : readAssessmentRecord(projectId, record, signal),
-    [record?.reference.entityId, record?.reference.versionId],
+      selectionUnavailable || record === null
+        ? Promise.resolve(null)
+        : readAssessmentRecord(projectId, record, signal),
+    [record?.reference.entityId, record?.reference.versionId, selectionUnavailable],
   );
 
+  // 记录与附加矩阵发布矛盾同样整体拒绝：核对后才跳转，不丢弃冲突项。
+  const recordValue = recordRead.state.kind === "ready" ? recordRead.state.value : null;
+  const recordMatrixMismatch =
+    recordValue !== null &&
+    matrix !== null &&
+    (recordValue.matrixPlot.riskMatrixRef.entityId !== matrix.reference.entityId ||
+      recordValue.matrixPlot.riskMatrixRef.versionId !== matrix.reference.versionId);
+  const rejectionReasons = recordMatrixMismatch
+    ? [...selectionReasons, { code: "record-matrix" }]
+    : selectionReasons;
+  const rejected = rejectionReasons.length > 0;
+
   useEffect(() => {
-    if (record === null || recordRead.state.kind !== "ready") return;
+    if (rejected || record === null || recordRead.state.kind !== "ready") return;
     const value = recordRead.state.value;
     if (value === null) return;
-    if (matrix !== null) {
-      const plot = value.matrixPlot.riskMatrixRef;
-      if (
-        plot.entityId !== matrix.reference.entityId ||
-        plot.versionId !== matrix.reference.versionId
-      ) {
-        // 矛盾：明确不可定位，不丢弃冲突后重定向。
-        return;
-      }
-    }
     navigate(
       projectPath(
         `assessment/records/${record.reference.entityId}?version=${record.reference.versionId}&tab=matrix`,
       ),
       { replace: true },
     );
-  }, [record, matrix, recordRead.state, navigate, projectPath]);
+  }, [rejected, record, recordRead.state, navigate, projectPath]);
 
   const target = useMemo(() => {
     if (matrix !== null) {
@@ -89,10 +101,13 @@ export default function AssessmentMatrixPage() {
         </header>
         <SectionTabs items={assessmentTabs} />
 
-        {selection.conflicting ? (
-          <Card title="风险矩阵">
-            <p className="ar-note">记录与风险输入是两种互斥主体，不能同时给出；该地址不可定位。</p>
-          </Card>
+        {rejected ? (
+          <PageStateView
+            state={{ kind: "unavailable", reasons: rejectionReasons }}
+            title="风险矩阵"
+          >
+            {() => null}
+          </PageStateView>
         ) : record !== null ? (
           <PageStateView
             state={recordRead.state}

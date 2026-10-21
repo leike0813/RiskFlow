@@ -218,7 +218,10 @@ test("处置深链页按精确 version 打开，缺失或不精确时诚实失�
   await login(page, server.operatorLogin, withProject("/assessment/runs/demo-missing-run"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
   // 不存在的目标必须诚实失败闭合，而不是渲染一张空壳运行详情。
-  await expect(page.getByText(/内容加载失败|无权|暂无/).first()).toBeVisible();
+  await expect(page.locator("[data-page-state]").last()).toHaveAttribute(
+    "data-page-state",
+    /^(error|forbidden|unavailable)$/,
+  );
 });
 
 test("评估记录深链页按精确 version 打开", async ({ page }) => {
@@ -318,6 +321,37 @@ test("旧启动与重评地址永久解析到唯一规范承载", async ({ page 
   await expect(page.getByText("页面不可用").first()).toBeVisible();
 });
 
+test("非法评估身份不回退到默认目录或裸身份解析", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/assessment"));
+  const runId = encodeURIComponent(server.paginatedRunRef.reference.entityId);
+  const cases = [
+    ["/assessment/records/missing", "version="],
+    ["/assessment/records/missing", "version=one&version=two"],
+    [`/assessment/runs/${runId}`, "version="],
+    [`/assessment/runs/${runId}`, "assessmentRun=child"],
+    ["/assessment/records", "entryMode=unknown"],
+    ["/assessment/records", "riskKind=standardized-risk-record&riskId=r&riskVersion="],
+    ["/assessment/matrix", "record=r"],
+    ["/assessment/matrix", "matrix=m&matrixVersion="],
+    ["/assessment/matrix", "record=r&recordVersion=v&matrix=m"],
+    ["/assessment/reassessments", "entryMode=one&entryMode=two"],
+    ["/assessment/start", "riskKind=standardized-risk-record&riskId=r&riskVersion="],
+  ];
+  const operations: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/queries/risk-assessment.read"))
+      operations.push(request.postDataJSON().payload.operation);
+  });
+  for (const [path, query] of cases) {
+    operations.length = 0;
+    await page.goto(`${server.origin}${withProject(path)}&${query}`);
+    await expect(page.locator('[data-page-state="unavailable"]').first()).toBeVisible();
+    expect(operations.filter((operation) => operation !== "pending-catalog")).toEqual([]);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(0);
+  }
+});
+
 /**
  * 读回页面当前四态。撤权前后必须落在不同态，否则「撤权后仍然读得到」会被空态掩盖。
  */
@@ -358,35 +392,6 @@ for (const failedSource of ["assessments", "warnings", "documents"]) {
     }
   });
 }
-
-test("撤权后同一账号的评估与处置读取失败闭合，且不泄露既有事实", async ({ page }) => {
-  const target = withProject("/warnings");
-  await login(page, server.viewerLogin, target);
-  await expect(page.locator("h1.page-title")).toHaveText("预警中心");
-
-  // 撤权前：这个账号确实读得到该分支（无论有无数据，都不是权限态）。
-  await expectResolvedState(page);
-  const before = await readPageStates(page);
-  expect(before, "撤权前不应处于权限态").not.toContain("forbidden");
-
-  // 真实 C06 撤销同一成员：撤的是「已经能读」的授权，不是换一个从未授权的账号。
-  const withdrawnVersion = await server.setViewerMembershipStatus("removed");
-  try {
-    // 只导航一次：每次轮询都重新导航会让 SPA 永远停在渲染之前，等不到任何状态。
-    await page.goto(`${server.origin}${target}`);
-    // 撤权后必须失败闭合，而不是退回「暂无数据」冒充读到了空目录。
-    await expect(
-      page.locator('[data-page-state="forbidden"], [data-page-state="error"]').first(),
-    ).toBeVisible({ timeout: 20_000 });
-    // 撤权后不得再渲染撤权前读到的任何内容：两张数据卡都只剩权限骨架，没有列表。
-    await expect(page.locator('[data-page-state="forbidden"]')).toHaveCount(2);
-    await expect(page.locator("table.data-table")).toHaveCount(0);
-  } finally {
-    // 恢复必须走同一条真实命令：修订号由 C06 递增，这里不猜。
-    await server.setViewerMembershipStatus("active");
-    expect(withdrawnVersion).toMatch(/^\d+$/);
-  }
-});
 
 test("C31 运行摘要按页追溯：同一投影引用下由用户续页，且不整库翻页", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/"));
@@ -1577,6 +1582,20 @@ test("启动向导按精确引用门控：缺输入不提交、取消与 Escape 
   await pasteReferences(page, [server.settlementMonitoringSnapshotRef]);
   await expect(page.getByText(/变化引用不可用/)).toHaveCount(0);
   await expect(trigger).toBeDisabled();
+  await page.getByRole("button", { name: "移除", exact: true }).click();
+  await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(0);
+  const changed = Array.from({ length: 65 }, (_, index) => ({
+    kind: "monitoring-snapshot",
+    reference: { entityId: `selection-boundary-${index}`, versionId: "1" },
+  }));
+  await pasteReferences(page, changed);
+  await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(64);
+  await expect(page.getByText(/变化引用不可用/)).toBeVisible();
+  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(63);
+  await pasteReferences(page, [changed[64]]);
+  await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(64);
+  await expect(page.getByText(/变化引用不可用/)).toHaveCount(0);
   await page.getByRole("button", { name: "初评", exact: true }).click();
 
   await selectMonitoringSnapshot(page, {
@@ -1766,6 +1785,7 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
   await pasteReferences(page, [
     server.settlementMonitoringSnapshotRef,
     server.reassessmentSettlementMonitoringSnapshotRef,
+    server.dataCleaningTaskRef,
   ]);
   await selectMonitoringSnapshot(page, {
     series: MONITORING_SERIES_LABEL_V1.reassessmentSettlement,
@@ -1788,10 +1808,32 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
   await expect(reassessDialog.locator("section[aria-label='目标对象']")).toContainText(
     server.assessStartInput.riskInput.reference.entityId,
   );
+  const submitted = page.waitForRequest((request) =>
+    request.url().endsWith("/commands/workflow.start-run"),
+  );
   await reassessDialog.getByRole("button", { name: "确认提交" }).click();
+  const payload = (await submitted).postDataJSON().payload;
+  expect(payload.changedInputRefs).toContainEqual(server.dataCleaningTaskRef);
   await page.waitForURL(/assessment\/runs\/[^?]+\?.*version=/, { timeout: 60_000 });
-  await expect(page.locator("h1.page-title")).toHaveText("评估运行");
   await expect(page.locator("dt", { hasText: "入口模式" }).locator("..")).toContainText("reassess");
+  const previous = payload.previousAssessmentRecordRef;
+  await page.goto(
+    `${server.origin}${withProject("/assessment/records", {
+      tab: "history",
+      riskKind: riskInput.kind,
+      riskId: riskInput.reference.entityId,
+      riskVersion: riskInput.reference.versionId,
+    })}`,
+  );
+  const previousLink = page
+    .getByRole("link", { name: previous.reference.entityId, exact: true })
+    .first();
+  await expect(previousLink).toHaveAttribute(
+    "href",
+    new RegExp(`version=${encodeURIComponent(previous.reference.versionId)}`),
+  );
+  await previousLink.click();
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toBeVisible();
 });
 
 test("同一定义发布新矩阵后历史落点按两个冻结版本分组", async ({ page }) => {
@@ -1851,6 +1893,14 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
   expect(historical.axes).toEqual(before.axes);
   expect(historical.cells).toEqual(before.cells);
   expect(historical.plots).toEqual(before.plots);
+  const current = await readMatrixGroup(groupFor(refs.newReleaseRef));
+  expect(current.cells).toHaveLength(refs.matrixDefinition.cells.length);
+  expect(current.axes).toEqual(
+    expect.arrayContaining([
+      ...refs.matrixDefinition.possibilityAxis.bands.map((band) => band.bandId),
+      ...refs.matrixDefinition.consequenceAxis.bands.map((band) => band.bandId),
+    ]),
+  );
   const ids = await page.locator("tbody tr td:first-child a").allTextContents();
   expect(ids.join(" ")).toContain(real.assessmentRecordRef.reference.entityId);
   expect(new Set(ids).size).toBeGreaterThanOrEqual(2);
@@ -1859,6 +1909,37 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
     groups: await page.getByRole("img", { name: "P/C 风险矩阵" }).count(),
     domNodes: await page.locator("*").count(),
   });
+  await page.goto(
+    `${server.origin}${withProject("/assessment/matrix", {
+      record: real.assessmentRecordRef.reference.entityId,
+      recordVersion: real.assessmentRecordRef.reference.versionId,
+      matrix: refs.newReleaseRef.reference.entityId,
+      matrixVersion: refs.newReleaseRef.reference.versionId,
+    })}`,
+  );
+  await expect(page.locator('[data-page-state="unavailable"]')).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/assessment/matrix");
+
+  await page.goto(
+    `${server.origin}${withProject("/assessment/matrix", {
+      matrix: refs.newReleaseRef.reference.entityId,
+      matrixVersion: refs.newReleaseRef.reference.versionId,
+    })}`,
+  );
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toBeVisible();
+  expect(await page.locator("svg[role='img'] circle").count()).toBe(0);
+
+  await page.route("**/queries/knowledge-modeling.governance-read", (route) => {
+    const ref = route.request().postDataJSON().payload.knowledgeReleaseRef;
+    return ref?.reference.entityId === refs.newReleaseRef.reference.entityId
+      ? route.abort("failed")
+      : route.continue();
+  });
+  await page.goto(`${server.origin}${withProject("/assessment/matrix")}`);
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(1);
+  await expect(groupFor(refs.oldReleaseRef).getByRole("img")).toBeVisible();
+  await expect(page.getByRole("button", { name: "重试", exact: true })).toBeVisible();
+  await page.unroute("**/queries/knowledge-modeling.governance-read");
   const dashboardResponse = page.waitForResponse((response) =>
     response.url().endsWith("/queries/projection.dashboard-read"),
   );
@@ -2125,6 +2206,210 @@ test("切工程清除旧修订并丢弃旧总览迟到响应", async ({ page }) 
   await expect(page.getByRole("heading", { name: "工序风险记录分布" })).toHaveCount(0);
 });
 
+test("外部事件先选精确空间，再以历史监测快照启动真实评估", async ({ page }) => {
+  test.setTimeout(180_000);
+  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
+  const externalQueries: unknown[] = [];
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/queries/risk-assessment.read")) return;
+    const payload = request.postDataJSON().payload;
+    if (payload.operation === "pending-catalog" && payload.riskInputKind === "external-risk-event")
+      externalQueries.push(payload);
+  });
+  await page.getByRole("button", { name: "外部风险事件", exact: true }).first().click();
+  await expect(page.getByText("请先在启动表单中选择空间范围。")).toBeVisible();
+  expect(externalQueries).toEqual([]);
+  await page
+    .getByLabel("空间范围", { exact: true })
+    .selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
+  await page
+    .getByRole("button", {
+      name: server.assessStartInput.applicabilityMetadataSnapshotRef.reference.entityId,
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "外部风险事件", exact: true }).last().click();
+  await page
+    .getByRole("button", {
+      name: server.externalRiskEventRef.reference.entityId,
+      exact: true,
+    })
+    .click();
+  expect(externalQueries.length).toBeGreaterThan(0);
+  for (const query of externalQueries)
+    expect(query).toMatchObject({ spatialScopeRef: server.assessStartInput.spatialScopeRef });
+  for (const [index, reference] of server.assessStartInput.monitoringSnapshotRefs.entries()) {
+    await selectMonitoringSnapshot(page, {
+      series:
+        index === 0
+          ? MONITORING_SERIES_LABEL_V1.settlement
+          : MONITORING_SERIES_LABEL_V1.slurryPressure,
+      snapshotEntityId: reference.reference.entityId,
+    });
+  }
+  const submitted = page.waitForRequest((request) =>
+    request.url().endsWith("/commands/workflow.start-run"),
+  );
+  await page.getByRole("button", { name: "启动评估", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
+  const envelope = (await submitted).postDataJSON();
+  expect(envelope.payload.riskInput).toEqual(server.externalRiskEventRef);
+  expect(envelope.payload.monitoringSnapshotRefs).toEqual(
+    server.assessStartInput.monitoringSnapshotRefs,
+  );
+  await page.waitForURL(/assessment\/runs\/[^?]+\?.*version=/, { timeout: 60_000 });
+  const records = await postBranch(
+    page,
+    "risk-assessment.read",
+    {
+      schemaVersion: "1",
+      queryId: "external-assessment-proof",
+      requestedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
+        kind: "source-version",
+        reference,
+      })),
+      payload: { operation: "record-catalog", riskInput: server.externalRiskEventRef },
+    },
+    "queries",
+  );
+  expect(records.body.result.items[0]).toMatchObject({ riskInput: server.externalRiskEventRef });
+});
+
+test("矩阵与记录目录按真实游标续页，切换精确输入不会沿用上一页", async ({ page }) => {
+  test.setTimeout(600_000);
+  await login(page, server.operatorLogin, withProject("/assessment"));
+  const riskInputs = [];
+  for (let index = 0; index < 51; index += 1) {
+    const commandId = `matrix-pagination-${index}`;
+    const riskInput = await server.registerExternalRiskEvent(`matrix-page-${index}`);
+    riskInputs.push(riskInput);
+    const started = await postBranch(
+      page,
+      "workflow.start-run",
+      {
+        schemaVersion: "1",
+        commandId,
+        idempotencyKey: commandId,
+        issuedAt: new Date().toISOString(),
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        payload: { ...server.assessStartInput, riskInput, entryMode: "assess" },
+      },
+      "commands",
+    );
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    await server.registerApplicabilitySnapshot(`assessment-page-applicability-${index}`);
+  }
+  const nextRead = (operation) =>
+    page
+      .waitForResponse(
+        (response) =>
+          response.url().endsWith("/queries/risk-assessment.read") &&
+          response.request().postDataJSON().payload.operation === operation &&
+          (operation !== "pending-catalog" ||
+            response.request().postDataJSON().payload.riskInputKind === "external-risk-event"),
+      )
+      .then((response) => response.json())
+      .then((body) => body.result);
+  await page.goto(`${server.origin}${withProject("/assessment?mode=start")}`);
+  const firstEntryRead = nextRead("entry-context");
+  await page
+    .getByLabel("空间范围", { exact: true })
+    .selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
+  const firstEntry = await firstEntryRead;
+  expect(firstEntry.applicabilityItems).toHaveLength(50);
+  const nextEntryRead = nextRead("entry-context");
+  await page.getByRole("button", { name: "续页（适用性）", exact: true }).click();
+  const nextEntry = await nextEntryRead;
+  expect(nextEntry.applicabilityItems.length).toBeGreaterThan(0);
+  const initialSnapshots = new Set(
+    firstEntry.applicabilityItems.map((item) => item.snapshotRef.reference.entityId),
+  );
+  for (const item of nextEntry.applicabilityItems) {
+    expect(initialSnapshots.has(item.snapshotRef.reference.entityId)).toBe(false);
+    await expect(
+      page.getByRole("button", { name: item.snapshotRef.reference.entityId, exact: true }),
+    ).toBeVisible();
+  }
+  const firstPendingRead = nextRead("pending-catalog");
+  await page.getByRole("button", { name: "外部风险事件", exact: true }).first().click();
+  const firstPending = await firstPendingRead;
+  expect(firstPending.items).toHaveLength(50);
+  const nextPendingRead = nextRead("pending-catalog");
+  await page.getByRole("button", { name: "续页", exact: true }).click();
+  const nextPending = await nextPendingRead;
+  expect(nextPending.items.length).toBeGreaterThan(0);
+  const initialRisks = new Set(firstPending.items.map((item) => item.riskInput.reference.entityId));
+  for (const item of nextPending.items) {
+    expect(initialRisks.has(item.riskInput.reference.entityId)).toBe(false);
+    await expect(
+      page.getByRole("link", { name: item.riskInput.reference.entityId, exact: true }),
+    ).toBeVisible();
+  }
+  let pageOutsideRecord;
+  for (const path of ["/assessment/matrix", "/assessment/records"]) {
+    const firstRead = nextRead("record-catalog");
+    await page.goto(`${server.origin}${withProject(path)}`);
+    const first = await firstRead;
+    expect(first.items).toHaveLength(50);
+    expect(first.nextCursor).toBeDefined();
+    const secondRead = nextRead("record-catalog");
+    await page.getByRole("button", { name: "续页", exact: true }).click();
+    const second = await secondRead;
+    const firstIds = new Set(
+      first.items.map((item) => item.assessmentRecordRef.reference.entityId),
+    );
+    expect(second.items.length).toBeGreaterThan(0);
+    pageOutsideRecord = second.items[0].assessmentRecordRef;
+    for (const item of second.items) {
+      expect(firstIds.has(item.assessmentRecordRef.reference.entityId)).toBe(false);
+      await expect(
+        page
+          .getByRole("link", {
+            name: item.assessmentRecordRef.reference.entityId,
+            exact: true,
+          })
+          .first(),
+      ).toBeVisible();
+    }
+  }
+  const riskInput = riskInputs[0];
+  const target = new URL(`${server.origin}${withProject("/assessment/matrix")}`);
+  target.searchParams.set("riskKind", riskInput.kind);
+  target.searchParams.set("riskId", riskInput.reference.entityId);
+  target.searchParams.set("riskVersion", riskInput.reference.versionId);
+  await page.goto(target.href);
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" }).first()).toBeVisible();
+  const changed = nextRead("record-catalog");
+  target.searchParams.set("riskVersion", "unregistered-version");
+  await page.evaluate((url) => {
+    history.pushState(null, "", url);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, target.href);
+  await changed;
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(0);
+  let rejectedResolve = false;
+  await page.route("**/queries/risk-assessment.read", (route) => {
+    if (!rejectedResolve && route.request().postDataJSON().payload.operation === "resolve") {
+      rejectedResolve = true;
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+  await page.goto(
+    `${server.origin}${withProject(
+      `/assessment/records/${encodeURIComponent(pageOutsideRecord.reference.entityId)}`,
+    )}`,
+  );
+  await expect(page.locator('[data-page-state="error"]')).toBeVisible();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("version")).toBe(
+    pageOutsideRecord.reference.versionId,
+  );
+});
 test("两个旧运行地址保全历史修订，独立续页及精确详情不依赖当前上下文", async ({ page }) => {
   const current = await server.advanceProjectRevision();
   expect(current.reference.versionId).not.toBe(server.projectRevisionRef.reference.versionId);
@@ -2191,5 +2476,33 @@ test("两个旧运行地址保全历史修订，独立续页及精确详情不�
     ).toBe(true);
   } finally {
     server.setDashboardSourceFailure(null);
+  }
+});
+test("撤权后同一账号的评估与处置读取失败闭合，且不泄露既有事实", async ({ page }) => {
+  const target = withProject("/warnings");
+  await login(page, server.viewerLogin, target);
+  await expect(page.locator("h1.page-title")).toHaveText("预警中心");
+
+  // 撤权前：这个账号确实读得到该分支（无论有无数据，都不是权限态）。
+  await expectResolvedState(page);
+  const before = await readPageStates(page);
+  expect(before, "撤权前不应处于权限态").not.toContain("forbidden");
+
+  // 真实 C06 撤销同一成员：撤的是「已经能读」的授权，不是换一个从未授权的账号。
+  const withdrawnVersion = await server.setViewerMembershipStatus("removed");
+  try {
+    // 只导航一次：每次轮询都重新导航会让 SPA 永远停在渲染之前，等不到任何状态。
+    await page.goto(`${server.origin}${target}`);
+    // 撤权后必须失败闭合，而不是退回「暂无数据」冒充读到了空目录。
+    await expect(
+      page.locator('[data-page-state="forbidden"], [data-page-state="error"]').first(),
+    ).toBeVisible({ timeout: 20_000 });
+    // 撤权后不得再渲染撤权前读到的任何内容：两张数据卡都只剩权限骨架，没有列表。
+    await expect(page.locator('[data-page-state="forbidden"]')).toHaveCount(2);
+    await expect(page.locator("table.data-table")).toHaveCount(0);
+  } finally {
+    // 恢复必须走同一条真实命令：修订号由 C06 递增，这里不猜。
+    await server.setViewerMembershipStatus("active");
+    expect(withdrawnVersion).toMatch(/^\d+$/);
   }
 });

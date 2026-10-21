@@ -6,7 +6,7 @@ import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import {
   readAssessmentRecord,
   readAssessmentResolve,
@@ -38,26 +38,29 @@ export default function AssessmentRecordPage() {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const selection = useMemo(() => parseAssessmentRecordSelection(searchParams), [searchParams]);
-  const version = selection.version.kind === "selected" ? selection.version.value : null;
+  const versionSelection = selection.version.kind;
+  const version = versionSelection === "selected" ? selection.version.value : null;
   const tab = selection.tab.kind === "selected" ? selection.tab.value : "details";
 
-  // 裸记录只经所属窄解析取得自身可见版本；解析成功后才写回 URL 并读取正文。
+  // 裸记录（真正缺省 version）只经所属窄解析取得自身可见版本；解析成功后才写回 URL 并读取正文。
+  // 空值/重复 version 不是缺省：不解析、不读取，也不把 URL 修成某个版本。
   const resolve = usePageQuery<AssessmentResolveView | null>(
     (projectId, signal) =>
-      recordId === undefined || version !== null
+      recordId === undefined || versionSelection !== "absent"
         ? Promise.resolve(null)
         : readAssessmentResolve(projectId, { entityId: recordId, targetKind: "record" }, signal),
-    [recordId, version],
+    [recordId, versionSelection],
   );
 
   useEffect(() => {
-    if (version !== null || resolve.state.kind !== "ready" || resolve.state.value === null) return;
+    if (versionSelection !== "absent" || resolve.state.kind !== "ready") return;
+    if (resolve.state.value === null) return;
     const ref = resolve.state.value.assessmentRecordRef;
     if (ref === undefined) return;
     const next = new URLSearchParams(searchParams);
     next.set("version", ref.reference.versionId);
     setSearchParams(next, { replace: true });
-  }, [resolve.state, version, searchParams, setSearchParams]);
+  }, [resolve.state, versionSelection, searchParams, setSearchParams]);
 
   const record = usePageQuery<AssessmentRecordView | null>(
     (projectId, signal) =>
@@ -73,6 +76,30 @@ export default function AssessmentRecordPage() {
           ),
     [recordId, version],
   );
+
+  // 裸记录的解析失败（无权/不存在/传输错误）交给同一七态呈现并保留 retry；
+  // 解析成功但拿不到记录引用时是安全不可用，而不是永远停在「正在解析」。
+  const resolveState = resolve.state;
+  const resolveRef =
+    resolveState.kind === "ready" ? resolveState.value?.assessmentRecordRef : undefined;
+  const recordView: PageState<AssessmentRecordView | null> =
+    versionSelection === "unavailable"
+      ? { kind: "unavailable", reasons: [{ code: "record-version" }] }
+      : version !== null
+        ? record.state
+        : resolveState.kind === "ready"
+          ? resolveRef === undefined
+            ? { kind: "unavailable", reasons: [{ code: "record-version-unresolved" }] }
+            : { kind: "loading", previous: null }
+          : resolveState.kind === "loading"
+            ? { kind: "loading", previous: null }
+            : resolveState;
+  const recordRetry =
+    versionSelection === "unavailable"
+      ? undefined
+      : version !== null
+        ? record.retry
+        : resolve.retry;
 
   // `tab=matrix` 定位同页矩阵区，不另读另一条记录。
   useEffect(() => {
@@ -98,17 +125,15 @@ export default function AssessmentRecordPage() {
         <SectionTabs items={assessmentTabs} />
 
         <PageStateView
-          state={record.state}
+          state={recordView}
           title="评估记录详情"
           emptyMessage="该记录暂无登记事实"
-          onRetry={record.retry}
+          {...(recordRetry === undefined ? {} : { onRetry: recordRetry })}
         >
           {(value) =>
             value === null ? (
               <Card title="评估记录详情">
-                <p className="ar-note">
-                  {version === null ? "正在解析该记录的可见版本。" : "该记录暂无可读正文。"}
-                </p>
+                <p className="ar-note">该记录暂无可读正文。</p>
               </Card>
             ) : (
               <>
@@ -274,118 +299,137 @@ export default function AssessmentRecordPage() {
                 </div>
 
                 <Card title="指标取值与贡献" style={{ marginTop: 16 }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>指标</th>
-                        <th>实际值</th>
-                        <th>标准化</th>
-                        <th>规则</th>
-                        <th>等级</th>
-                        <th>基础分</th>
-                        <th>可能性加权分</th>
-                        <th>后果加权分</th>
-                        <th>取值来源与证据</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {value.indicators.map((indicator) => {
-                        const possibility = value.axes.possibility.contributions.find(
-                          (item) => item.indicatorId === indicator.indicatorId,
-                        );
-                        const consequence = value.axes.consequence.contributions.find(
-                          (item) => item.indicatorId === indicator.indicatorId,
-                        );
-                        return (
-                          <tr key={indicator.indicatorId}>
-                            <td className="mono">{indicator.indicatorId}</td>
-                            <td className="mono">{JSON.stringify(indicator.actualValue)}</td>
-                            <td className="mono">
-                              {indicator.canonicalValue}
-                              {indicator.canonicalUnit === undefined
-                                ? ""
-                                : ` ${indicator.canonicalUnit}`}
-                            </td>
-                            <td className="mono">
-                              {indicator.ruleId} · {indicator.ruleVersion.entityId}/
-                              {indicator.ruleVersion.versionId}
-                            </td>
-                            <td className="mono">{indicator.grade}</td>
-                            <td className="mono">{indicator.baseScore}</td>
-                            <td className="mono">
-                              {possibility === undefined ? "—" : possibility.weightedScore}
-                              {possibility?.basisPoints === undefined
-                                ? ""
-                                : `（${possibility.basisPoints} bp）`}
-                            </td>
-                            <td className="mono">
-                              {consequence === undefined ? "—" : consequence.weightedScore}
-                              {consequence?.basisPoints === undefined
-                                ? ""
-                                : `（${consequence.basisPoints} bp）`}
-                            </td>
-                            <td>
-                              {indicator.sourceReferences.length === 0 &&
-                              indicator.evidenceReferences.length === 0 ? (
-                                <span className="ar-note">无来源登记</span>
-                              ) : (
-                                <ul className="ar-ref-list">
-                                  {indicator.sourceReferences.map((ref) => (
-                                    <li key={`${ref.kind}-${ref.reference.entityId}`}>
-                                      <VersionRefText label={ref.kind} reference={ref.reference} />
-                                    </li>
-                                  ))}
-                                  {indicator.evidenceReferences.map((ref) => (
-                                    <li key={ref.sourceSegmentId}>
-                                      <EvidenceLink
-                                        segmentId={ref.sourceSegmentId}
-                                        sourceVersionRef={ref.sourceVersionRef}
-                                        referencedBy={value.assessmentRecordRef.reference.entityId}
-                                      />
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <div
+                    className="ar-table-scroll"
+                    role="region"
+                    aria-label="指标取值与贡献表"
+                    tabIndex={0}
+                  >
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>指标</th>
+                          <th>实际值</th>
+                          <th>标准化</th>
+                          <th>规则</th>
+                          <th>等级</th>
+                          <th>基础分</th>
+                          <th>可能性加权分</th>
+                          <th>后果加权分</th>
+                          <th>取值来源与证据</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {value.indicators.map((indicator) => {
+                          const possibility = value.axes.possibility.contributions.find(
+                            (item) => item.indicatorId === indicator.indicatorId,
+                          );
+                          const consequence = value.axes.consequence.contributions.find(
+                            (item) => item.indicatorId === indicator.indicatorId,
+                          );
+                          return (
+                            <tr key={indicator.indicatorId}>
+                              <td className="mono">{indicator.indicatorId}</td>
+                              <td className="mono">{JSON.stringify(indicator.actualValue)}</td>
+                              <td className="mono">
+                                {indicator.canonicalValue}
+                                {indicator.canonicalUnit === undefined
+                                  ? ""
+                                  : ` ${indicator.canonicalUnit}`}
+                              </td>
+                              <td className="mono">
+                                {indicator.ruleId} · {indicator.ruleVersion.entityId}/
+                                {indicator.ruleVersion.versionId}
+                              </td>
+                              <td className="mono">{indicator.grade}</td>
+                              <td className="mono">{indicator.baseScore}</td>
+                              <td className="mono">
+                                {possibility === undefined ? "—" : possibility.weightedScore}
+                                {possibility?.basisPoints === undefined
+                                  ? ""
+                                  : `（${possibility.basisPoints} bp）`}
+                              </td>
+                              <td className="mono">
+                                {consequence === undefined ? "—" : consequence.weightedScore}
+                                {consequence?.basisPoints === undefined
+                                  ? ""
+                                  : `（${consequence.basisPoints} bp）`}
+                              </td>
+                              <td>
+                                {indicator.sourceReferences.length === 0 &&
+                                indicator.evidenceReferences.length === 0 ? (
+                                  <span className="ar-note">无来源登记</span>
+                                ) : (
+                                  <ul className="ar-ref-list">
+                                    {indicator.sourceReferences.map((ref) => (
+                                      <li key={`${ref.kind}-${ref.reference.entityId}`}>
+                                        <VersionRefText
+                                          label={ref.kind}
+                                          reference={ref.reference}
+                                        />
+                                      </li>
+                                    ))}
+                                    {indicator.evidenceReferences.map((ref) => (
+                                      <li key={ref.sourceSegmentId}>
+                                        <EvidenceLink
+                                          segmentId={ref.sourceSegmentId}
+                                          sourceVersionRef={ref.sourceVersionRef}
+                                          referencedBy={
+                                            value.assessmentRecordRef.reference.entityId
+                                          }
+                                        />
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </Card>
 
                 <Card title="触发事实" style={{ marginTop: 16 }}>
                   {value.triggerFacts.length === 0 ? (
                     <p className="ar-note">该记录未登记触发事实。</p>
                   ) : (
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>触发类型</th>
-                          <th>指标项</th>
-                          <th>阈值</th>
-                          <th>联合规则</th>
-                          <th>证据条目</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {value.triggerFacts.map((fact, index) => (
-                          <tr key={`${fact.triggerType}-${fact.indicatorItem}-${index}`}>
-                            <td>
-                              <StatusTag tone="review">{fact.triggerType}</StatusTag>
-                            </td>
-                            <td className="mono">{fact.indicatorItem}</td>
-                            <td className="mono">
-                              {fact.thresholdId === undefined
-                                ? "—"
-                                : `${fact.thresholdId}=${fact.thresholdValue ?? ""}`}
-                            </td>
-                            <td className="mono">{fact.jointRuleId ?? "—"}</td>
-                            <td className="mono">{fact.evidenceReferences.length}</td>
+                    <div
+                      className="ar-table-scroll"
+                      role="region"
+                      aria-label="触发事实表"
+                      tabIndex={0}
+                    >
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>触发类型</th>
+                            <th>指标项</th>
+                            <th>阈值</th>
+                            <th>联合规则</th>
+                            <th>证据条目</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {value.triggerFacts.map((fact, index) => (
+                            <tr key={`${fact.triggerType}-${fact.indicatorItem}-${index}`}>
+                              <td>
+                                <StatusTag tone="review">{fact.triggerType}</StatusTag>
+                              </td>
+                              <td className="mono">{fact.indicatorItem}</td>
+                              <td className="mono">
+                                {fact.thresholdId === undefined
+                                  ? "—"
+                                  : `${fact.thresholdId}=${fact.thresholdValue ?? ""}`}
+                              </td>
+                              <td className="mono">{fact.jointRuleId ?? "—"}</td>
+                              <td className="mono">{fact.evidenceReferences.length}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                   <p className="ar-note">
                     阈值解释取该记录冻结的触发事实，不引用当前监测预警阈值配置。

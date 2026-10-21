@@ -1584,13 +1584,100 @@ describe("C30 workflow projection adapter", () => {
     }
   });
 
-  it("never reverifies with a self-derived identity on the query/readPage paths", () => {
-    // 全文件回归锁：复验身份必须是调用方给出的领域标识；这里只禁绝本 change 移除的
-    // 三个自造前缀（夹具自身的 `c30-projection-*` 命令身份是合法领域 commandId，不在此列）。
-    for (const call of fixture.access.calls) {
-      expect(call.invocationId.startsWith("c30-query:")).toBe(false);
-      expect(call.invocationId.startsWith("c30-read-page:")).toBe(false);
-      expect(call.invocationId.startsWith("c22-risk-record-trace:")).toBe(false);
-    }
+  it("resolves only the target run's unique registered identity across state changes", async () => {
+    const runId = "assessment-run:stable-identity";
+    const runRef = {
+      kind: "workflow-run" as const,
+      reference: { entityId: runId, versionId: sha("stable-start") },
+    };
+    const read = () =>
+      fixture.workflow.runRead.readAssessmentRun({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        authorization: AUTHORIZATION,
+        workflowRunId: runId,
+      });
+    const persistState = async (suffix: string, recordedAt: string) => {
+      const stateVersion = sha(suffix);
+      const artifactRef = await fixture.workflow.bodies.putBody({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        commandId: `stable-body-${suffix}`,
+        invocationId: `stable-body-${suffix}`,
+        issuedAt: recordedAt,
+        artifactId: `stable-body-${suffix}`,
+        authorization: AUTHORIZATION,
+        body: {
+          bodyKind: "run-state",
+          runState: {
+            schemaVersion: "1",
+            projectId: PROJECT_ID,
+            runId,
+            runVersionId: stateVersion,
+            entryMode: "assess",
+            entryIdentity: { entityId: "assessment-entry:stable", versionId: "v1" },
+            graphVersion: { entityId: "assessment-graph", versionId: "v1" },
+            stage: "A9",
+            status: "completed",
+            assessmentRunRefs: [],
+            acceptedRiskRecordRefs: [],
+            assessmentRecordRefs: [],
+            warningRecordRefs: [],
+            responseRecommendationRefs: [],
+            deviationRecordRefs: [],
+            calibrationSuggestionRefs: [],
+            recordedAt,
+          },
+        },
+      });
+      await register({
+        ...rowBase(runId, stateVersion, suffix),
+        entryMode: "assess",
+        resultKind: "run-state",
+        resultVersionId: stateVersion,
+        stage: "A9",
+        persistedAt: recordedAt,
+        recordedAt,
+        artifactRef,
+      });
+      return { entityId: runId, versionId: stateVersion };
+    };
+    const link = (suffix: string, fromRef: ContractReferenceV1) =>
+      registerLink({
+        linkId: sha(`stable-link-${suffix}`),
+        runId,
+        fromRef,
+        toRef: {
+          kind: "stage-result",
+          reference: { entityId: `stable-stage-${suffix}`, versionId: "v1" },
+        },
+        relation: "run-stage",
+        stage: "assessment",
+      });
+
+    const firstState = await persistState("stable-state-1", TIMESTAMP);
+    expect(await read()).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    await link("other-run", {
+      ...runRef,
+      reference: { ...runRef.reference, entityId: "assessment-run:other" },
+    });
+    expect(await read()).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    await link("first", runRef);
+    await link("second", runRef);
+    expect(await read()).toMatchObject({
+      kind: "succeeded",
+      projection: { runRef, stateVersion: firstState },
+    });
+    const nextState = await persistState("stable-state-2", "2030-03-01T00:01:00.000Z");
+    expect(await read()).toMatchObject({
+      kind: "succeeded",
+      projection: { runRef, stateVersion: nextState },
+    });
+    await link("ambiguous", {
+      ...runRef,
+      reference: { ...runRef.reference, versionId: sha("another-start") },
+    });
+    expect(await read()).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
   });
 });

@@ -811,24 +811,25 @@ export const startBusinessBrowserServer = async ({
       throw new Error("demo fixture spatial revision failed");
     }
     const businessSpatialScopeRef = spatialRevision.result.revision.spatialScopeRef;
-    const applicabilitySnapshot = await registry.createApplicabilitySnapshot({
-      commandId: "demo-browser-applicability-snapshot",
-      idempotencyKey: "demo-browser-applicability-snapshot",
-      projectId: PROJECT_ID,
-      actorId: baseAuth.actorId,
-      issuedAt: NOW,
-      authorization: await writeAuth("demo-browser-applicability-snapshot"),
-      projectRevisionRef,
-      spatialScopeRef: businessSpatialScopeRef,
-      formedAt: NOW,
-    });
-    if (
-      applicabilitySnapshot.kind !== "succeeded" ||
-      applicabilitySnapshot.result.kind !== "applicability-snapshot"
-    ) {
-      throw new Error("demo fixture applicability snapshot failed");
-    }
-    const applicabilitySnapshotRef = applicabilitySnapshot.result.snapshot.snapshotRef;
+    const registerApplicabilitySnapshot = async (commandId) => {
+      const snapshot = await registry.createApplicabilitySnapshot({
+        commandId,
+        idempotencyKey: commandId,
+        projectId: PROJECT_ID,
+        actorId: baseAuth.actorId,
+        issuedAt: NOW,
+        authorization: await writeAuth(commandId),
+        projectRevisionRef,
+        spatialScopeRef: businessSpatialScopeRef,
+        formedAt: NOW,
+      });
+      if (snapshot.kind !== "succeeded" || snapshot.result.kind !== "applicability-snapshot")
+        throw new Error("demo fixture applicability snapshot failed");
+      return snapshot.result.snapshot.snapshotRef;
+    };
+    const applicabilitySnapshotRef = await registerApplicabilitySnapshot(
+      "demo-browser-applicability-snapshot",
+    );
 
     // ---- 资料交付 A（工程内共享）与 B（仅系统管理员可见） ----
     const registerSource = async (suffix, name, issuedAt = NOW) => {
@@ -965,6 +966,63 @@ export const startBusinessBrowserServer = async ({
     };
     await reviseSourceAccess(sourceA.sourceVersionRef, "a", "project-shared", []);
     await reviseSourceAccess(sourceB.sourceVersionRef, "b", "restricted", [administratorAccountId]);
+
+    // 合成外部事件经原登记入口建立，供两类风险输入的真实启动验收。
+    const registerExternalRiskEvent = async (suffix) => {
+      const externalCommandId = `assessment-external-risk-event-${suffix}`;
+      const externalAuthorization = (
+        await access.authorize({
+          invocation: { kind: "human-session", sessionToken: operatorSession.sessionToken },
+          invocationId: externalCommandId,
+          projectId: PROJECT_ID,
+          branch: "engineering-data.register-external-risk-event",
+          requestedSpatialScopeRefs: [businessSpatialScopeRef],
+          requestedSourceVersionRefs: [sourceA.sourceVersionRef],
+        })
+      ).context;
+      const externalSourceRef = versionRef("synthetic-external-platform");
+      const externalEvidence = evidenceFor(sourceA.sourceVersionRef, sourceA.segmentIds[0]);
+      const externalEventArtifactRef = await putJson(
+        `${externalCommandId}-body`,
+        "engineering-data.register-external-risk-event",
+        {
+          schemaVersion: "1",
+          projectId: PROJECT_ID,
+          externalSourceRef,
+          externalEventKey: externalCommandId,
+          fields: [
+            {
+              documentType: "施工方案",
+              fieldPath: ["riskEvent"],
+              value: "合成地表沉降风险，待甲方复核",
+              evidenceReferences: [externalEvidence],
+            },
+          ],
+        },
+        externalAuthorization,
+        "engineering-data.write",
+      );
+      const externalRegistration = await registry.apply({
+        commandId: externalCommandId,
+        idempotencyKey: externalCommandId,
+        projectId: PROJECT_ID,
+        actorId: externalAuthorization.actorId,
+        issuedAt: NOW,
+        authorization: externalAuthorization,
+        kind: "register-external-risk-event",
+        payload: {
+          externalSourceRef,
+          externalEventKey: externalCommandId,
+          eventArtifactRef: externalEventArtifactRef,
+          evidenceReferences: [externalEvidence],
+          occurredAt: NOW,
+        },
+      });
+      if (externalRegistration.kind !== "succeeded")
+        throw new Error(`External event fixture failed: ${JSON.stringify(externalRegistration)}`);
+      return externalRegistration.result.externalRiskEventRef;
+    };
+    const externalRiskEventRef = await registerExternalRiskEvent("initial");
 
     // ---- C12 结构化文档转换 + C15 清洗冻结（IP-12：C19 编制的上游来源）----
     //
@@ -3757,6 +3815,30 @@ export const startBusinessBrowserServer = async ({
       const suffix = `:historical-matrix-${Date.now()}`;
       const documents = structuredClone(configurationDocuments);
       documents["risk-matrix"].content.matrixVersion = "2026.10";
+      const matrix = documents["risk-matrix"].content;
+      matrix.possibilityAxis.bands = [10, 20, 30, 40, 50].map((id, index) => ({
+        bandId: `p-${id}`,
+        lower: String(index),
+        upper: String(index + 1),
+      }));
+      matrix.consequenceAxis.bands = [7, 13, 21, 34, 55].map((id, index) => ({
+        bandId: `c-${id}`,
+        lower: String(index),
+        upper: String(index + 1),
+      }));
+      matrix.cells = matrix.possibilityAxis.bands.flatMap((p, pIndex) =>
+        matrix.consequenceAxis.bands.map((c, cIndex) => ({
+          possibilityBandId: p.bandId,
+          consequenceBandId: c.bandId,
+          riskLevelId:
+            matrix.riskLevels[Math.min(pIndex + cIndex, matrix.riskLevels.length - 1)].levelId,
+        })),
+      );
+      matrix.cells.sort(
+        (left, right) =>
+          left.possibilityBandId.localeCompare(right.possibilityBandId) ||
+          left.consequenceBandId.localeCompare(right.consequenceBandId),
+      );
       const matrixRef = {
         entityId: documents["risk-matrix"].content.matrixId,
         versionId: "2026.10",
@@ -3769,7 +3851,11 @@ export const startBusinessBrowserServer = async ({
         if (type !== "risk-matrix") documents[type].content.riskMatrixRef = matrixRef;
         await publishConfigurationDefinition(type, documents, suffix);
       }
-      return { oldReleaseRef, newReleaseRef: publishedConfigurationReleaseRefs.get("risk-matrix") };
+      return {
+        oldReleaseRef,
+        newReleaseRef: publishedConfigurationReleaseRefs.get("risk-matrix"),
+        matrixDefinition: matrix,
+      };
     };
     const configurationTypes = Object.keys(configurationDocuments).sort();
     for (const definitionType of configurationTypes) {
@@ -5305,6 +5391,14 @@ export const startBusinessBrowserServer = async ({
      */
     let viewerMembershipVersion = "1";
     const setViewerMembershipStatus = async (status, roles = ["business-viewer"]) => {
+      const administration = await access.login({
+        kind: "login",
+        loginAttemptId: `membership-admin-${globalThis.crypto.randomUUID()}`,
+        loginName: "admin001",
+        password: ADMIN_PASSWORD_CHANGED,
+      });
+      if (administration.systemAdministrationContextRef === undefined)
+        throw new Error("membership fixture requires current administrator authorization");
       const result = await access.administerProject({
         kind: "revise-membership",
         projectId: PROJECT_ID,
@@ -5314,7 +5408,7 @@ export const startBusinessBrowserServer = async ({
           entityId: VIEWER_MEMBERSHIP_ID,
           versionId: viewerMembershipVersion,
         },
-        authorizationContextRef: administratorContextRef,
+        authorizationContextRef: administration.systemAdministrationContextRef,
         membershipId: VIEWER_MEMBERSHIP_ID,
         accountId: viewer.resultRef.entityId,
         roles,
@@ -5551,6 +5645,9 @@ export const startBusinessBrowserServer = async ({
        */
       sourceA,
       assessmentSourceVersionRefs: downstreamSourceVersionRefs.map((ref) => ref.reference),
+      externalRiskEventRef,
+      registerExternalRiskEvent,
+      registerApplicabilitySnapshot,
       /** C28 读取的人工反馈文档工件引用（`warning-response.feedback-artifact` 用途码）。 */
       feedbackArtifactRef,
       measureLibraryReleaseRef: publishedConfigurationReleaseRefs.get("measure-library").reference,

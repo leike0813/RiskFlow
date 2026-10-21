@@ -4,7 +4,11 @@ import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type RawBuilder, type SqlBool } from "kysely";
 
 import { ACCESS_POLICY_REF_V1, AccessServiceError } from "@riskflow/core/access";
-import { ArtifactReadRequestV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
+import {
+  ArtifactReadRequestV1Schema,
+  ArtifactStoreError,
+  type ArtifactStoreV1,
+} from "@riskflow/core/artifacts";
 import {
   AcceptanceRouteSetV1Schema,
   RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1,
@@ -22,7 +26,9 @@ import type { JsonValue } from "@riskflow/core/persistence";
 import {
   MODULE_BRANCH_CAPABILITY_V1,
   IdentificationCandidateSetRefV1Schema,
+  IdentificationInputSnapshotRefV1Schema,
   IdentificationWorkItemRefV1Schema,
+  KnowledgeReleaseRefV1Schema,
   ModuleErrorV1Schema,
   ReviewDecisionRefV1Schema,
   RISK_DASHBOARD_GROUP_LIMIT_V1,
@@ -55,6 +61,7 @@ import {
   type RiskIdentificationRunStageEntryV1,
   type RiskIdentificationWorkItemCoverageV1,
   type RiskRecordCatalogItemV1,
+  type RiskRecordReadSuccessV1,
   type RouteDecisionRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
@@ -160,6 +167,7 @@ interface StandardizedRiskRecordDbRow {
   version_id: string;
   risk_record_ref: JsonValue;
   payload: JsonValue;
+  input_snapshot_ref: JsonValue;
   identification_run_ref: JsonValue;
   route_decision_ref: JsonValue | null;
   review_decision_ref: JsonValue | null;
@@ -377,6 +385,7 @@ class ReadDeniedError extends Error {
 /** 只把真正的权限拒绝归入同形拒绝；其余故障按原技术映射传播。 */
 const isDeniedError = (error: unknown): boolean =>
   error instanceof ReadDeniedError ||
+  (error instanceof ArtifactStoreError && error.code === "ARTIFACT_ACCESS_DENIED") ||
   (error instanceof AccessServiceError &&
     error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
     error.details.code !== "ACCESS_TERMINAL_FAILURE");
@@ -590,12 +599,14 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     if (isDeniedError(error)) {
       return this.#denied(causalRunId, branch);
     }
-    const mapped =
-      error instanceof AccessServiceError
-        ? { code: error.details.code, retryable: error.details.retryable }
-        : mapPostgresError(error, `${STAGE_CODE_V1}.read`);
+    const retryable =
+      error instanceof ArtifactStoreError
+        ? error.retryable
+        : error instanceof AccessServiceError
+          ? error.details.retryable
+          : mapPostgresError(error, `${STAGE_CODE_V1}.read`).retryable;
     return readError({
-      code: mapped.retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
+      code: retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
       causalRunId,
       occurredAt: this.#now().toISOString(),
     });
@@ -1346,6 +1357,58 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     });
   }
 
+  /**
+   * D-10 冻结机理上下文：只按本记录既有 `input_snapshot_ref` 定向取同一运行的 `work-plan`
+   * 登记（同输入发布不可变，至多一条），再经 C04 读取冻结输入快照的机理发布引用。
+   * 不读最新运行状态、当前发布或知识目录。上下文读取可能涉及比记录主体更宽的来源，
+   * 因此其失败只收口为 `unavailable`：缺失用原同形拒绝，技术故障保留 transient／terminal，
+   * 既不抹掉已授权的记录正文，也不把故障伪装成 ready 或退到当前发布。
+   */
+  async #riskMechanismContext(
+    query: Extract<RiskIdentificationReadQueryV1, { kind: "record-read" }>,
+    verified: AuthorizationContextV1,
+    record: StandardizedRiskRecordDbRow,
+    runId: string,
+  ): Promise<RiskRecordReadSuccessV1["riskMechanismContext"]> {
+    const branch = READ_BRANCH_V1["record-read"];
+    const unavailable = (
+      error: ModuleErrorV1,
+    ): RiskRecordReadSuccessV1["riskMechanismContext"] => ({ kind: "unavailable", error });
+    try {
+      const snapshotRef = IdentificationInputSnapshotRefV1Schema.safeParse(
+        record.input_snapshot_ref,
+      );
+      if (!snapshotRef.success) return unavailable(this.#denied(query.queryId, branch));
+      const planRow = await this.#db
+        .selectFrom(GRAPH_TABLE)
+        .selectAll()
+        .where("project_id", "=", query.projectId)
+        .where("result_kind", "=", "work-plan")
+        .where("run_id", "=", runId)
+        .where(sql<SqlBool>`input_snapshot_ref = ${JSON.stringify(snapshotRef.data)}::jsonb`)
+        .limit(1)
+        .executeTakeFirst();
+      if (planRow === undefined) return unavailable(this.#denied(query.queryId, branch));
+      const plan = await this.#workPlanOf(
+        this.#graphRow(planRow),
+        query,
+        this.#resourceAuthorization(query, verified),
+      );
+      const releaseRef = KnowledgeReleaseRefV1Schema.safeParse({
+        kind: "knowledge-release",
+        reference: plan.inputSnapshot.riskMechanismReleaseRef.reference,
+      });
+      if (!releaseRef.success) return unavailable(this.#denied(query.queryId, branch));
+      return { kind: "ready", releaseRef: releaseRef.data };
+    } catch (error) {
+      return unavailable(
+        isDeniedError(error)
+          ? this.#denied(query.queryId, branch)
+          : this.#technicalError(error, query.queryId, branch),
+      );
+    }
+  }
+
   async #recordRead(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "record-read" }>,
     verified: AuthorizationContextV1,
@@ -1401,11 +1464,20 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const acceptanceDecisionRef = this.#acceptanceDecisionRef(row);
     if (acceptanceDecisionRef === undefined) return denied();
 
+    // 正文与全部字段已按原记录授权；机理上下文独立读取，失败只影响该字段。
+    const riskMechanismContext = await this.#riskMechanismContext(
+      query,
+      verified,
+      row,
+      identificationRunRef.data.reference.entityId,
+    );
+
     return succeeded({
       kind: "record-read",
       riskRecordRef: riskRecordRef.data,
       record: envelope.data.record,
       riskMechanismEntryIds: [...riskMechanismEntryIds],
+      riskMechanismContext,
       sourceSegmentIds: [...sourceSegmentIds],
       compositeConfidence: envelope.data.compositeConfidence,
       acceptanceDecisionRef,

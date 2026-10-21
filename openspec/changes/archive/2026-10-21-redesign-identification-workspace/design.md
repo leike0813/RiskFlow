@@ -32,7 +32,7 @@ CH-5 发布原子包含：所属读面 → C09/正式组合 → Web 新详情/�
 | 原 branch/kind | strict payload | 成功结果 |
 |---|---|---|
 | `risk-identification.run-read` / `run-read` | `{runRef: WorkflowRunRefV1}` 或 `{runId: Identifier}`，strict union，恰一个 | 原 `RiskIdentificationRunReadSuccessV1` 加 `startedBy: Identifier`、`startedAt: IsoDateTime`，从原列表条目 Schema pick 派生；其余字段不变，不新增无登记来源的 triggerReason |
-| `risk-identification.record-read` / `record-read` | `{riskRecordRef: StandardizedRiskRecordRefV1}` 或 `{riskRecordId: Identifier}`，strict union，恰一个 | 原 `RiskRecordReadSuccessV1` 不变 |
+| `risk-identification.record-read` / `record-read` | `{riskRecordRef: StandardizedRiskRecordRefV1}` 或 `{riskRecordId: Identifier}`，strict union，恰一个 | 原 `RiskRecordReadSuccessV1` 加 D-10 的 `riskMechanismContext`，正文契约不变 |
 
 分别导出 `RiskIdentificationRunReadPayloadV1Schema`、`RiskIdentificationRecordReadPayloadV1Schema`，供原 `RiskIdentificationReadQueryV1Schema` 引用。HTTP 已通过 `payloadSchemaFor/queryTransportSchemaFor` 自动取得公共 payload，OpenAPI 自动派生，故不改 `apps/api/src/http.ts`，只扩现有行为用例。空对象、双选择、未知字段或引用缺版本均失败。`querySchema` 已接受 `ZodType`，union 不要求改共享信封。列表/筛选 Schema、`RiskIdentificationReadPortV1.read`、branch-capability 映射和角色策略不变；Web 的读 helper 消费该公开 union，迁移实际调用方，不保留旧辅助签名/shim。
 
@@ -99,6 +99,17 @@ Web 的 `api/operations.ts` 继续集中查询、错误与 DTO 解码；精确�
 精确文件白名单、调用方和 Requirement/Scenario → IP-ID → 命令见 implementation-plan，同一共享 contracts/HTTP/route seeds 由单一 owner 串行整合。继承证据脱敏、当前授权、原复核与确认；不为样式/完整文案/内部调用数/路由数量建测试，扩展已有可观察边界用例。
 
 实施后沿现有生产 dist + HTTPS Cookie + PostgreSQL/迁移 browser harness 核验六路由、页外目标、两个旧 trace、来源权限、真实图/链、独立失败与复核不回归；三种窗口×两种原生缩放实际操作，不能用 CSS zoom、deviceScaleFactor 或缩小 viewport 替代。合成材料显式标注待甲方复核，关键环境未跑不得 PASS。权限/精确来源与投影主体绑定进入本轮最多一次限定审计；Finalizer 在同轮范围内修复回归后填 verification，不回派首轮实现。
+
+### D-10 精确机理穿透与独立上下文状态
+
+本次用户批准扩展当前 change 的公共读契约及治理页面文件范围，使用 IP-07 落实已有精确机理穿透要求，不新增 branch、能力、依赖或持久化。
+
+- `RiskRecordReadSuccessV1Schema.riskMechanismContext` 为必填 strict 判别联合：`{kind:"ready",releaseRef:KnowledgeReleaseRefV1}` 或 `{kind:"unavailable",error:ModuleErrorV1}`。条目身份仍唯一来自 `riskMechanismEntryIds`，不另存正文或维护第二套条目集合。
+- 所属 reader 从该记录既有 `input_snapshot_ref`，按工程、识别运行实体及该精确输入引用定向查询 `work-plan` 登记，最多一条；经现有 `#workPlanOf` 和 C04 读取冻结 `inputSnapshot.riskMechanismReleaseRef`，映射为知识发布引用。不得读取当前发布、最新运行状态或扫描知识目录反推版本。
+- 正文先按原记录全部来源/空间检查。工作计划可能包含本记录以外的来源，故其读取继续执行原登记范围的当前授权；上下文拒权、缺失或技术失败只进入 `unavailable`，不抹掉合法风险正文，不暴露原始诊断。缺失用原同形拒绝；技术失败保留 transient/terminal。没有知识权限仍可读取识别正文，机理正文由知识所属读面另行检查。
+- 风险正文和追溯机理区域按 `releaseRef + entryId` 构造 `/knowledge/mechanisms?release=:id&releaseVersion=:version&entry=:entryId`。上下文不可用时呈现真实状态及可重试入口，不用无参数机理库链接冒充精确穿透。
+- `MechanismLibraryPage` 对显式 `release/releaseVersion` 成套严格校验，直接使用既有 `readKnowledgeRelease`；正文类型须为 `risk-mechanism`。`entry` 只筛该版本内的同名条目，不存在同形拒绝，不默认首条，不依赖目录或当前集合。无显式选择保留原目录浏览。参数空值、重复及缺项拒绝；上下文变化沿原 query guard 清理。
+- IP-07 文件：既有 contracts/ports、识别 reader、operations、RiskDetailPage、RiskTraceSection、MechanismLibraryPage，以及现有 contracts/adapter/API/browser 测试与夹具。原记录/数据库 Schema 不变，历史记录缺少可读冻结计划时明确呈现上下文不可用。
 
 ## Risks / Trade-offs
 

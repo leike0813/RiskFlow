@@ -31,17 +31,12 @@ const KIND_CATEGORY: Record<string, string> = {
   "source-version": "资料证据",
 };
 
-/** 已知对象种类的深链目标；未识别种类只呈现标识，不编造链接。 */
-const NODE_DEEP_LINKS: Record<string, (entityId: string) => string> = {
-  "standardized-risk-record": (entityId) =>
-    `/identification/records/${encodeURIComponent(entityId)}`,
-};
-
 type GraphResult =
   | { readonly kind: "no-subject" }
   | { readonly kind: "graph"; readonly subject: KindRef; readonly links: TraceLinkItemView[] };
 
-const refNodeId = (ref: KindRef) => `${ref.kind}:${ref.reference.entityId}`;
+const refNodeId = (ref: KindRef) =>
+  JSON.stringify([ref.kind, ref.reference.entityId, ref.reference.versionId]);
 
 /**
  * 关联图区：以 ?subject=<记录标识>（可选 version）为主体读取可证明链边。
@@ -89,7 +84,10 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
             </Card>
           );
         }
-        const nodeById = new Map<string, { id: string; name: string; category: string }>();
+        const nodeById = new Map<
+          string,
+          { id: string; name: string; category: string; ref: KindRef }
+        >();
         const edges: { source: string; target: string; label?: string }[] = [];
         for (const link of result.links) {
           for (const ref of [link.fromRef, link.toRef]) {
@@ -99,6 +97,7 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
                 id,
                 name: ref.reference.entityId,
                 category: KIND_CATEGORY[ref.kind] ?? "其他",
+                ref,
               });
             }
           }
@@ -122,17 +121,18 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
             <GraphView nodes={nodes} edges={edges} height={480} />
             <ul className="graph-node-links">
               {nodes.map((node) => {
-                const [kind, ...rest] = node.id.split(":");
-                const entityId = rest.join(":");
-                // 未登记的节点类型没有深链：呈现为纯文本条目，不构造错误链接。
-                const deepLink = kind === undefined ? undefined : NODE_DEEP_LINKS[kind];
+                const { entityId, versionId } = node.ref.reference;
+                const deepLink =
+                  node.ref.kind === "standardized-risk-record"
+                    ? `/identification/records/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`
+                    : undefined;
                 return (
                   <li key={node.id}>
                     <span className="graph-node-kind">{node.category}</span>
                     {deepLink === undefined ? (
                       <span className="mono">{entityId}</span>
                     ) : (
-                      <Link className="mono" to={projectPath(deepLink(entityId))}>
+                      <Link className="mono" to={projectPath(deepLink)}>
                         {entityId}
                       </Link>
                     )}

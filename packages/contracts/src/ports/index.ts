@@ -4416,6 +4416,10 @@ export const RiskRecordReadSuccessV1Schema = z.strictObject({
   riskRecordRef: StandardizedRiskRecordRefV1Schema,
   record: StandardizedRiskRecordSchema,
   riskMechanismEntryIds: z.array(IdentifierSchema).min(1).max(64),
+  riskMechanismContext: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("ready"), releaseRef: KnowledgeReleaseRefV1Schema }),
+    z.strictObject({ kind: z.literal("unavailable"), error: ModuleErrorV1Schema }),
+  ]),
   sourceSegmentIds: z.array(IdentifierSchema).min(1).max(256),
   compositeConfidence: CompositeConfidenceSchema,
   /** 验收决定引用：自动路线为系统路由决定，人工路线为已成立的复核决定。 */

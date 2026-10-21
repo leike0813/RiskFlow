@@ -109,4 +109,14 @@
 
 ## 8. 验收 Agent 授权与限定审计
 
-Finalizer 以最终实现HEAD、三份delta、D-01～D-09和IP-01～IP-06为输入，在第7节范围内核验—修复—回归后填写verification。一次限定审计覆盖：裸身份/精确版本、当前全来源/空间权限、无权与不存在同形、原查询主体与新详情一致、跨工程/撤权及技术错误区分；不新增事务或全量重复审计。审计发现的已批准范围普通缺陷在该活动Task闭合，结论并入同一verification。关键路径或原生缩放缺证据、必要审计待执行时不得PASS；规划CLI就绪不等于功能/现场/甲方验收。
+Finalizer 以最终实现HEAD、四份delta、D-01～D-10和IP-01～IP-07为输入，在第7节及第9节批准范围内核验—修复—回归后填写verification。一次限定审计覆盖：裸身份/精确版本、当前全来源/空间权限、无权与不存在同形、原查询主体与新详情一致、跨工程/撤权及技术错误区分；不新增事务或全量重复审计。审计发现的已批准范围普通缺陷在该活动Task闭合，结论并入同一verification。关键路径或原生缩放缺证据、必要审计待执行时不得PASS；规划CLI就绪不等于功能/现场/甲方验收。
+
+## 9. 用户批准的 IP-07 精确机理穿透
+
+新增实施基线为本轮输入 HEAD `6ffde5d0551f5db64e78f5a1f3ae4abdeeecf2eb`，叠加本轮已核验修复，不覆盖原施工基线。用户已明确选择“扩展当前 change 并修复”。D-10 是公共契约、当前权限和独立失败语义的事实源。
+
+| IP-ID | Requirement / Scenario | 文件与现有符号 | 实现与证据 |
+|---|---|---|---|
+| IP-07 | ID-D-S05；沿链穿透到详情；ID-S07；机理精确发布入口/历史与错误选择 | `packages/contracts/src/ports/index.ts` 的 `RiskRecordReadSuccessV1Schema`；识别 reader 的 `#recordRead/#workPlanOf/#technicalError` | 增加必填 `riskMechanismContext` strict union；按风险行已有 `input_snapshot_ref`、工程及运行定向读取冻结工作计划，不读当前集合；权限/故障只影响上下文；既有 contracts/adapter/HTTP 用例验证新结果、范围与错误 |
+| IP-07 | 同上 | `apps/web/src/api/operations.ts` 的 `RiskRecordDetailView/readRiskRecord`；`RiskDetailPage`、`RiskTraceSection`；新增所有权 `MechanismLibraryPage` | 解码同一公共联合；风险及追溯链接携精确 release/releaseVersion/entry；机理页面显式选择只经原 `readKnowledgeRelease`，不存在/缺项/错类型不默认当前或首条 |
+| IP-07 | 同上及 ID-S01/ID-S06 | 既有 `c33-identification-review-read.test.ts`、`postgres-risk-identification-read.test.ts`、`http-shell.test.ts`、`identification-review.spec.ts`、`read-only.spec.ts` 和 `business-server.mjs` | 用合成已冻结机理与不同当前发布证明点击及硬刷新保持原条目，目录/当前集合失败不影响精确读；冻结上下文故障不抹正文；错误选择拒绝；复用原构建、静态检查、Chromium及缩放命令，不增依赖、永久测试文件或迁移 |

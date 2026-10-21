@@ -30,8 +30,8 @@ export default function ProcessModelPage() {
   const releases = searchParams.getAll("release");
   const releaseVersions = searchParams.getAll("releaseVersion");
   const nodeId = searchParams.get("node");
-  const releaseKey = releases.join(",");
-  const versionKey = releaseVersions.join(",");
+  const releaseKey = JSON.stringify(releases);
+  const versionKey = JSON.stringify(releaseVersions);
 
   const { state, retry } = usePageQuery<ProcessModelFacts>(
     async (projectId, signal) => {
@@ -204,7 +204,7 @@ function ProcessModelBody({
                 <Link
                   className="pm-node-jump"
                   to={projectPath(
-                    `/identification/process-model?node=${encodeURIComponent(node.nodeId)}`,
+                    `/identification/process-model?release=${encodeURIComponent(release.releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(release.releaseRef.reference.versionId)}&node=${encodeURIComponent(node.nodeId)}`,
                   )}
                 >
                   定位该节点

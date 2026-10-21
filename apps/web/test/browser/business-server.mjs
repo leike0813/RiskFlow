@@ -291,6 +291,8 @@ export const startBusinessBrowserServer = async ({
   dashboardAcceptance = false,
   // 只在需要 >50 行分页证据的页面用例里播种，默认启动不承担 51×2 条登记成本。
   paginationAcceptance = false,
+  mechanismHistoryAcceptance = false,
+  tracePaginationAcceptance = false,
 } = {}) => {
   if (!existsSync(WEB_DIST)) throw new Error(`apps/web production build is missing: ${WEB_DIST}`);
   if (!existsSync(MIGRATION_ROOT)) {
@@ -1689,11 +1691,17 @@ export const startBusinessBrowserServer = async ({
       })
       .execute();
 
-    const seedGovernanceRelease = async (definitionType, definitionId, body) => {
+    const seedGovernanceRelease = async (
+      definitionType,
+      definitionId,
+      body,
+      releasedAt = NOW,
+      releaseNumber = 1,
+    ) => {
       // 工件用途码必须与该类定义所属领域登记的值一致：C04 读取按 `purposeCode` 与写入
       // 清单完全相等判定，治理读才读得出播种正文。识别族统一用知识包用途码。
       const artifactRef = await putJson(
-        `demo-browser-governance-${definitionId}`,
+        `demo-browser-governance-${definitionId}-${releaseNumber}`,
         // 工件用途码必须与该类定义所属领域登记的值一致：C04 读取按 `purposeCode` 与写入
         // 清单完全相等判定，治理读才读得出播种正文。识别族统一用知识包用途码。
         "identification-knowledge-package",
@@ -1701,27 +1709,29 @@ export const startBusinessBrowserServer = async ({
         governanceAuth,
         "knowledge-modeling.read",
       );
-      await appRuntime.db
-        .insertInto("business.knowledge_definitions")
-        .values({
-          definition_id: definitionId,
-          version_id: "1",
-          project_id: PROJECT_ID,
-          definition_type: definitionType,
-          created_by: governanceAuth.actorId,
-          authorization_context_ref: JSON.stringify(governanceAuth.authorizationContextRef),
-          command_id: seedCommandId,
-          audit_entry_id: `${seedCommandId}:audit`,
-          created_at: NOW,
-          occurred_at: NOW,
-          recorded_at: NOW,
-          persisted_at: NOW,
-        })
-        .execute();
+      if (releaseNumber === 1) {
+        await appRuntime.db
+          .insertInto("business.knowledge_definitions")
+          .values({
+            definition_id: definitionId,
+            version_id: "1",
+            project_id: PROJECT_ID,
+            definition_type: definitionType,
+            created_by: governanceAuth.actorId,
+            authorization_context_ref: JSON.stringify(governanceAuth.authorizationContextRef),
+            command_id: seedCommandId,
+            audit_entry_id: `${seedCommandId}:audit`,
+            created_at: NOW,
+            occurred_at: NOW,
+            recorded_at: NOW,
+            persisted_at: NOW,
+          })
+          .execute();
+      }
       await appRuntime.db
         .insertInto("business.knowledge_revisions")
         .values({
-          revision_id: `${definitionId}-rev-1`,
+          revision_id: `${definitionId}-rev-${releaseNumber}`,
           version_id: "1",
           definition_id: definitionId,
           definition_version_id: "1",
@@ -1733,7 +1743,7 @@ export const startBusinessBrowserServer = async ({
           evidence_references: JSON.stringify([sampleEvidence]),
           base_release_ref: null,
           base_revision_ref: null,
-          artifact_identity_digest: sha(definitionId),
+          artifact_identity_digest: sha(`${definitionId}-${releaseNumber}`),
           command_id: seedCommandId,
           actor_ref: governanceAuth.actorId,
           authorization_context_ref: JSON.stringify(governanceAuth.authorizationContextRef),
@@ -1746,42 +1756,46 @@ export const startBusinessBrowserServer = async ({
       await appRuntime.db
         .insertInto("business.knowledge_releases")
         .values({
-          release_id: `${definitionId}-rel-1`,
+          release_id: `${definitionId}-rel-${releaseNumber}`,
           version_id: "1",
           definition_id: definitionId,
           definition_version_id: "1",
           project_id: PROJECT_ID,
           definition_type: definitionType,
-          revision_id: `${definitionId}-rev-1`,
+          revision_id: `${definitionId}-rev-${releaseNumber}`,
           revision_version_id: "1",
-          revision_ref: JSON.stringify(kindRef("knowledge-revision", `${definitionId}-rev-1`)),
+          revision_ref: JSON.stringify(
+            kindRef("knowledge-revision", `${definitionId}-rev-${releaseNumber}`),
+          ),
           // 发布行会被 C16 的 release 事实读取重新解析：`review_task_ref` 必须满足
           // `ReviewTaskRefV1` 的判别联合，不能只放一个裸引用——否则同一 definitionType
           // 再次提交时读取既有发布事实就会按类型不符失败闭合。
           review_task_ref: JSON.stringify({
             kind: "review-task",
-            reference: { entityId: `${definitionId}-rt`, versionId: "1" },
+            reference: { entityId: `${definitionId}-rt-${releaseNumber}`, versionId: "1" },
             reviewType: "knowledge-revision",
-            targetRef: kindRef("knowledge-revision", `${definitionId}-rev-1`),
+            targetRef: kindRef("knowledge-revision", `${definitionId}-rev-${releaseNumber}`),
             waitingRunRef: {
               kind: "workflow-run",
               reference: { entityId: `${definitionId}-run`, versionId: "1" },
             },
           }),
-          review_decision_ref: JSON.stringify(kindRef("review-decision", `${definitionId}-rd`)),
-          effective_from: NOW,
+          review_decision_ref: JSON.stringify(
+            kindRef("review-decision", `${definitionId}-rd-${releaseNumber}`),
+          ),
+          effective_from: releasedAt,
           restored_from_release_ref: null,
           reason_code: null,
           command_id: seedCommandId,
           actor_ref: governanceAuth.actorId,
           authorization_context_ref: JSON.stringify(governanceAuth.authorizationContextRef),
           audit_entry_id: `${seedCommandId}:audit`,
-          occurred_at: NOW,
-          recorded_at: NOW,
-          persisted_at: NOW,
+          occurred_at: releasedAt,
+          recorded_at: releasedAt,
+          persisted_at: releasedAt,
         })
         .execute();
-      return kindRef("knowledge-release", `${definitionId}-rel-1`);
+      return kindRef("knowledge-release", `${definitionId}-rel-${releaseNumber}`);
     };
 
     const processNode = (nodeId, processKind, inputs, outputs) => ({
@@ -1835,44 +1849,56 @@ export const startBusinessBrowserServer = async ({
         ],
       },
     );
+    const mechanismBody = {
+      schemaVersion: "1",
+      projectId: PROJECT_ID,
+      definitionType: "risk-mechanism",
+      validationPolicyRef: versionRef("demo-validation-policy"),
+      preparationSnapshotRef: kindRef("identification-preparation-snapshot", "demo-preparation"),
+      generatedAt: NOW,
+      processModelReleaseRef: {
+        kind: "process-model-release",
+        reference: processModelReleaseRef.reference,
+      },
+      mechanisms: [
+        {
+          mechanismId: "MEC-VDS-017",
+          mechanismType: "过挖与地表沉降",
+          nodeIds: ["PN-EXPAND-02"],
+          stateParameters: ["土仓/泥水压力"],
+          monitoringIndicators: ["地表沉降"],
+          applicability: {
+            constructionMethod: ["变径盾构法"],
+            stratumCondition: ["富水软弱地层"],
+            engineeringStage: ["变径空间扩挖"],
+          },
+          preconditions: ["土仓压力不足"],
+          triggeringFactors: ["超挖"],
+          evolutionPath: ["变形发展"],
+          consequences: ["地表沉降超限"],
+          evidence: [sampleEvidence, evidenceFor(sourceB.sourceVersionRef, sourceB.segmentIds[0])],
+        },
+      ],
+    };
     const mechanismReleaseRef = await seedGovernanceRelease(
       "risk-mechanism",
       "demo-c32-risk-mechanism",
-      {
-        schemaVersion: "1",
-        projectId: PROJECT_ID,
-        definitionType: "risk-mechanism",
-        validationPolicyRef: versionRef("demo-validation-policy"),
-        preparationSnapshotRef: kindRef("identification-preparation-snapshot", "demo-preparation"),
-        generatedAt: NOW,
-        processModelReleaseRef: {
-          kind: "process-model-release",
-          reference: processModelReleaseRef.reference,
-        },
-        mechanisms: [
+      mechanismBody,
+    );
+    const currentMechanismReleaseRef = mechanismHistoryAcceptance
+      ? await seedGovernanceRelease(
+          "risk-mechanism",
+          "demo-c32-risk-mechanism",
           {
-            mechanismId: "MEC-VDS-017",
-            mechanismType: "过挖与地表沉降",
-            nodeIds: ["PN-EXPAND-02"],
-            stateParameters: ["土仓/泥水压力"],
-            monitoringIndicators: ["地表沉降"],
-            applicability: {
-              constructionMethod: ["变径盾构法"],
-              stratumCondition: ["富水软弱地层"],
-              engineeringStage: ["变径空间扩挖"],
-            },
-            preconditions: ["土仓压力不足"],
-            triggeringFactors: ["超挖"],
-            evolutionPath: ["变形发展"],
-            consequences: ["地表沉降超限"],
-            evidence: [
-              sampleEvidence,
-              evidenceFor(sourceB.sourceVersionRef, sourceB.segmentIds[0]),
+            ...mechanismBody,
+            mechanisms: [
+              { ...mechanismBody.mechanisms[0], triggeringFactors: ["当前发布触发因素"] },
             ],
           },
-        ],
-      },
-    );
+          "2030-06-03T00:00:00.000Z",
+          2,
+        )
+      : mechanismReleaseRef;
     // structured-scoring-rule 与 applicable-rule-set 不再由 SQL 播种：C19 现在按真实
     // 编制任务、C16 提交与发布链产出这两类定义，C11 冻结准备快照后由 C19 组装适用规则集。
     // 播种行既过不了发布行解析的判别联合，也会与真实发布集在同一 definitionType 上撞出
@@ -3066,6 +3092,17 @@ export const startBusinessBrowserServer = async ({
       "risk-assessment",
       "assessment",
     );
+    if (tracePaginationAcceptance) {
+      for (let index = 2; index <= 60; index += 1) {
+        await registerProjectionLink(
+          `risk-assessment-${index}`,
+          recordAutoRef,
+          chainRef("risk-assessment-record", `risk-assessment-record:${completedRunId}:${index}`),
+          "risk-assessment",
+          "assessment",
+        );
+      }
+    }
     await registerProjectionLink(
       "assessment-warning",
       assessmentRef,
@@ -5358,6 +5395,36 @@ export const startBusinessBrowserServer = async ({
       projectId: PROJECT_ID,
       projectRevisionRef,
       dashboardRiskRefs,
+      async createIdentificationMonitor() {
+        const runId = runIdFor("live-monitor");
+        const item = kindRef("identification-work-item", `work-item:${runId}`);
+        const append = async (status) => {
+          const suffix = `live-monitor-${status}`;
+          const versionId = runVersionFor(suffix);
+          const artifactRef = await putGraphBody(
+            `body-${suffix}`,
+            runStateBody(runId, versionId, status === "running" ? "I3" : "I9", status, item, {
+              pendingWorkItemRefs: status === "running" ? [item] : [],
+            }),
+          );
+          await registerGraphRows(
+            [
+              graphRowFor({
+                kind: "run-state",
+                suffix,
+                runId,
+                runVersionId: versionId,
+                artifactRef,
+                validAt: NOW,
+                resultId: `result-${suffix}`,
+              }),
+            ],
+            `register-${suffix}`,
+          );
+          return kindRef("workflow-run", runId, versionId);
+        };
+        return { runRef: await append("running"), complete: () => append("completed") };
+      },
       async seedDashboardRisk(suffix) {
         dashboardClock.value += 1_000;
         const recordRef = kindRef("standardized-risk-record", `risk-record:${suffix}`, "v2");
@@ -5567,6 +5634,8 @@ export const startBusinessBrowserServer = async ({
           entityId: processModelReleaseRef.reference.entityId,
           versionId: processModelReleaseRef.reference.versionId,
         },
+        mechanismRelease: mechanismReleaseRef.reference,
+        currentMechanismRelease: currentMechanismReleaseRef.reference,
       },
       /**
        * C35 验收句柄：全部是本装配真实写入的事实，供浏览器按精确引用核对渲染与下载。

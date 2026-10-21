@@ -23,11 +23,13 @@ UI 重做 CH-1～CH-4 已归档，下一包 CH-5 需要把识别任务、风险�
 - `web/identification-and-review-ui`：识别工作区页面组织、真实分页与精确引用、详情内追溯、去重复图谱、工序只读业务视图及本包真实验收；保留原复核所有权。
 - `domain/module-interfaces-events-workflows`：在原运行/风险详情分支支持无版本实体身份选择与所选运行头部，复用既有精确引用和错误 Schema，不新增 resolver 分支，保持有界、只读和当前权限。
 - `platform/http-command-query-sse-shell`：为上述解析闭合 strict HTTP 输入/结果和正式装配，不开放通用实体解析、任意分支或客户端授权。
+- `web/engineering-and-knowledge-ui`：只补机理库精确发布与条目入口，复用原知识读面，不扩展治理写能力。
 
 ## Impact
 
 - 固定 base commit：`603a192a4ac0aabeeefe5f03a62032a0f5c53819`；起始工作区 clean。本轮只起草 `orchestrated-delivery` 的 apply 前置工件，不写生产代码、verification、提交或归档。
 - 直接依赖：已归档 `establish-web-design-system`、`prepare-web-shell-route-and-access-seams`；保留 CH-3 总览及 CH-4 工程入口。CH-6～CH-9 无本包施工前置责任。
 - 施工影响 `apps/web` 识别页面/API/路由及全部 trace 调用方、识别公共读契约/adapter、现有契约/HTTP测试与真实浏览器夹具。C09 路由/OpenAPI 已自动继承公共Schema，部署已接同一port，生产API/部署组合保持不改。精确白名单、符号、Requirement/Scenario 与 IP-ID 见 implementation-plan。
+- 经用户批准，增加 IP-07：风险读取返回冻结机理上下文的独立结果，风险/追溯链接贯通机理库精确发布与条目。新增影响文件 `apps/web/src/pages/MechanismLibraryPage.tsx`；不改变业务记录、权限、持久化或新增路由分支。
 - RI-S1～RI-S6：保留工序、来源、机理、置信度、验收与证据身份；RA-S5～RA-S7：只穿透已成立链尾，不复制评估/预警/处置正文或改变领域决定。
 - 不新增依赖、能力位、角色、迁移、业务记录 Schema、业务状态机或本地事实缓存；复用已安装组件及原端口。不实现 CH-6～CH-9、移动端、模型/现场部署或 C38 未覆盖硬件交付。

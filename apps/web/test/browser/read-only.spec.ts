@@ -262,9 +262,39 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
   // 依赖边仍来自该发布版本的登记事实。
   await expect(page.getByText("PN-EXPAND-01 → PN-EXPAND-02")).toBeVisible();
 
+  // 节点定位仍固定本发布；当前集合不可用也不能影响精确版本。
+  await page.route("**/queries/knowledge-modeling.governance-read", async (route) => {
+    if (route.request().postDataJSON().payload.operation === "current-release-set") {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  await page.getByRole("link", { name: "定位该节点", exact: true }).first().click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("release") === release.entityId &&
+      url.searchParams.get("releaseVersion") === release.versionId &&
+      url.searchParams.get("node") === "PN-EXPAND-01",
+  );
+  await expect(page.locator(".pm-node")).toHaveCount(5);
+  await page.unroute("**/queries/knowledge-modeling.governance-read");
+
   // 不存在的节点如实说明无法定位，不自动改选首节点。
   await page.goto(`${server.origin}${base}&node=PN-NOT-EXIST`);
   await expect(page.getByText(/没有节点/)).toBeVisible();
+});
+
+test("工序模型从缺省选择切到空发布参数时拒绝旧成功态", async ({ page }) => {
+  const base = `/identification/process-model?project=${server.projectId}`;
+  await login(page, server.operatorLogin, base);
+  await expect(page.locator(".pm-node")).toHaveCount(5);
+  await page.evaluate((path) => {
+    history.pushState({}, "", path);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `${base}&release=`);
+  await expect(page.locator(".pm-node")).toHaveCount(0);
+  await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
 });
 
 test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) => {

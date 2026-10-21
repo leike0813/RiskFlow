@@ -292,6 +292,10 @@ describe("C33 识别只读成功结果判别联合", () => {
       riskRecordRef,
       record: recordBody,
       riskMechanismEntryIds: ["MEC-1"],
+      riskMechanismContext: {
+        kind: "ready",
+        releaseRef: versionRef("knowledge-release", "mechanisms-frozen"),
+      },
       sourceSegmentIds: ["DOC1-S1-SEG1"],
       compositeConfidence,
       acceptanceDecisionRef: versionRef("route-decision", "route-1"),
@@ -299,6 +303,12 @@ describe("C33 识别只读成功结果判别联合", () => {
       auditTrailRef: versionRef("audit-trail", "audit-1"),
     };
     expect(RiskIdentificationReadSuccessV1Schema.safeParse(detail).success).toBe(true);
+    expect(
+      RiskIdentificationReadSuccessV1Schema.safeParse({
+        ...detail,
+        riskMechanismContext: { kind: "ready" },
+      }).success,
+    ).toBe(false);
     expect(
       RiskIdentificationReadSuccessV1Schema.safeParse({
         ...detail,

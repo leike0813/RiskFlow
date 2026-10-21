@@ -27,3 +27,9 @@
 - [x] 6.1 [IP-06] 按施工图证据矩阵完成 contracts/adapter/API/Web/deployment 最小回归及生产 Chromium/HTTPS Cookie/真实 PostgreSQL 场景，覆盖页外目标、版本、来源撤权、技术故障、慢读/上下文切换、证据脱敏和原复核；执行 `pnpm build && pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/identification-review.spec.ts apps/web/test/browser/read-only.spec.ts apps/web/test/browser/agent-audit-operations.spec.ts`，保留实际证据，不把关键 skip 计通过。
 - [x] 6.2 [IP-06] 将既有 native-zoom 场景与证据根改为本包，运行 `node apps/web/test/browser/native-zoom.mjs`；实际核验三窗口×100%/200%原生缩放、键盘、页签、分页、错误和局部滚动，质量/验收材料标明合成样本待甲方复核。
 - [x] 6.3 [IP-06] 更新 UI 地图的实际 CH-5 交付/剩余边界，运行 `pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm deps:check`、`openspec validate redesign-identification-workspace --strict --no-interactive`；行为及证据均完成才勾选任务。实现检查点后由 Finalizer 按第8节核验修复回归，最多一次限定权限审计并生成 verification；不在 Planning/Implementation 提前写结论，不启用 CH-9 六导航。
+
+## 7. 精确机理穿透（用户批准扩展）
+
+- [x] 7.1 [IP-07] 按 D-10 补齐冻结机理上下文公共结果与定向读取，当前权限、缺失和工件故障只影响上下文；扩现有契约、adapter 与 HTTP 行为用例。
+- [x] 7.2 [IP-07] 风险正文和追溯链接携精确发布/条目，机理页面直接读取该发布且不默认当前或首条；历史发布、错误选择、正文独立及刷新通过真实浏览器验证。
+- [x] 7.3 [IP-07] 完成扩展后构建、静态检查、受影响回归及最终 verification；真实证据闭合后再勾选任务，不提前归档。

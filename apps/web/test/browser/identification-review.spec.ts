@@ -13,7 +13,7 @@ import { startBusinessBrowserServer } from "./business-server.mjs";
 let server;
 
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer();
+  server = await startBusinessBrowserServer({ mechanismHistoryAcceptance: true });
 }, 600_000);
 
 test.afterAll(async () => {
@@ -32,8 +32,8 @@ test.afterAll(async () => {
  */
 const loginGate = (page) => page.locator('input[name="loginName"]');
 
-const login = async (page, loginName, targetPath) => {
-  const target = `${server.origin}${targetPath}`;
+const login = async (page, loginName, targetPath, fixture = server) => {
+  const target = `${fixture.origin}${targetPath}`;
   await page.goto(target);
   // 启动先自省：只有 401 才落到登录表单。会话仍有效时表单不会出现，等它落定即可，
   // 同一个浏览器上下文里连续打开多个深页时不再重复登录。
@@ -51,7 +51,7 @@ const login = async (page, loginName, targetPath) => {
     // 看着像登录失败，其实是提交没发出去。重填重发一次，仍不落下就如实判失败。
     for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
       await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(server.accountPassword);
+      await page.getByLabel("密码").fill(fixture.accountPassword);
       await page.getByRole("button", { name: "登录", exact: true }).click();
       if (attempt === 0)
         await Promise.race([
@@ -334,6 +334,104 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   ).toHaveCount(0);
 });
 
+test("风险与追溯的机理链接固定原发布条目，不受当前发布或目录故障影响", async ({ page }) => {
+  const base = withProject(`/identification/records/${encodeURIComponent(ids().recordAutoId)}`);
+  const frozen = ids().mechanismRelease;
+  const current = ids().currentMechanismRelease;
+  expect(frozen).not.toEqual(current);
+  await login(page, server.operatorLogin, base);
+  const selection = await page.evaluate(async (projectId) => {
+    const response = await fetch(
+      `/api/v1/projects/${projectId}/queries/knowledge-modeling.governance-read`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          schemaVersion: "1",
+          queryId: "mechanism-current-selection",
+          requestedAt: new Date().toISOString(),
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+          payload: { operation: "current-release-set" },
+        }),
+      },
+    );
+    return (await response.json()).result.releases;
+  }, server.projectId);
+  expect(
+    selection.find((item) => item.definitionType === "risk-mechanism").releaseRef.reference,
+  ).toEqual(current);
+  await page.route("**/queries/knowledge-modeling.governance-read", async (route) => {
+    const operation = route.request().postDataJSON().payload.operation;
+    if (operation === "list-definitions" || operation === "current-release-set") {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  for (const tab of ["details", "trace"]) {
+    await gotoSpa(page, `${base}&version=1&tab=${tab}`);
+    const link = page.getByRole("link", { name: "MEC-VDS-017", exact: true });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("release") === frozen.entityId &&
+        url.searchParams.get("releaseVersion") === frozen.versionId &&
+        url.searchParams.get("entry") === "MEC-VDS-017",
+    );
+    await expect(page.locator(".kme-detail-grid")).toContainText("超挖");
+    await expect(page.getByText("当前发布触发因素")).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(".kme-detail-grid")).toContainText("超挖");
+  }
+  const selected = new URL(page.url());
+  selected.searchParams.set("entry", "MEC-NOT-REGISTERED");
+  await gotoSpa(page, `${selected.pathname}${selected.search}`);
+  await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
+  await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
+  for (const query of [
+    "release=",
+    `release=${encodeURIComponent(frozen.entityId)}`,
+    "releaseVersion=1",
+    `release=${encodeURIComponent(frozen.entityId)}&releaseVersion=1&releaseVersion=1`,
+    `release=${encodeURIComponent(ids().processModelRelease.entityId)}&releaseVersion=1`,
+    "entry=MEC-VDS-017",
+  ]) {
+    await gotoSpa(page, `/knowledge/mechanisms?project=${server.projectId}&${query}`);
+    await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
+    await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
+  }
+});
+
+test("风险版本切换清除旧正文，迟到响应不能覆盖当前版本", async ({ page }) => {
+  const base = withProject(`/identification/records/${encodeURIComponent(ids().recordAutoId)}`);
+  await login(page, server.operatorLogin, `${base}&version=1`);
+  const record = page.locator(".rdp-grid");
+  await expect(record).toContainText("过挖导致地表沉降超限");
+  const requested = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route("**/queries/risk-identification.record-read", async (route) => {
+    const version = route.request().postDataJSON().payload.riskRecordRef?.reference.versionId;
+    if (version === "missing-version") {
+      requested.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await gotoSpa(page, `${base}&version=missing-version`);
+    await requested.promise;
+    await expect(record).toHaveCount(0);
+    await gotoSpa(page, `${base}&version=1`);
+    await expect(record).toContainText("过挖导致地表沉降超限");
+  } finally {
+    release.resolve();
+  }
+  await expect(page).toHaveURL((url) => url.searchParams.get("version") === "1");
+  await expect(record).toContainText("过挖导致地表沉降超限");
+});
+
 test("关联图无主体时呈现引导与真实主体选择；带主体时呈现可证明关联边", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await login(page, server.operatorLogin, withProject("/identification/graph"));
@@ -406,7 +504,9 @@ test("关联图无主体时呈现引导与真实主体选择；带主体时呈�
   await expect(page.getByText("按工序分组的风险记录")).toHaveCount(0);
   await nodeLinks.getByRole("link", { name: ids().recordAutoId, exact: true }).click();
   await expect(page).toHaveURL(
-    (url) => decodeURIComponent(url.pathname) === `/identification/records/${ids().recordAutoId}`,
+    (url) =>
+      decodeURIComponent(url.pathname) === `/identification/records/${ids().recordAutoId}` &&
+      url.searchParams.get("version") === "1",
   );
 });
 
@@ -630,6 +730,21 @@ test("旧证据追溯地址：无主体到风险列表；带主体解析到精�
   await expect(page.getByText("投影暂无该环节事实")).toHaveCount(3);
 });
 
+test("旧追溯入口的非法身份和错版保持同形拒绝", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/identification/records"));
+  const subject = encodeURIComponent(ids().recordAutoId);
+  for (const selection of [
+    `subject=${subject}&version=`,
+    `subject=${subject}&version=missing-version`,
+    `subject=${subject}&subject=${subject}`,
+    "subject=",
+  ]) {
+    await gotoSpa(page, `${withProject("/review-audit/trace")}&${selection}`);
+    await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
+    await expect(page.locator(".et-chain")).toHaveCount(0);
+  }
+});
+
 test("运行记录页：识别运行组与评估处置链运行组均呈现真实运行", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/review/runs"));
   await expect(page.getByText("识别运行", { exact: true }).first()).toBeVisible();
@@ -667,4 +782,89 @@ test("四态骨架：loading 与 error（重试恢复）在真实接缝下可观
   await page.unroute("**/queries/risk-identification.run-list");
   await page.getByRole("button", { name: "重试" }).click();
   await expect(page.getByText(ids().completedRunId)).toBeVisible();
+});
+
+test("慢于刷新间隔的识别监控单在途推进，精确历史仍固定", async ({ page }) => {
+  const monitor = await server.createIdentificationMonitor();
+  const initial = monitor.runRef.reference;
+  const path = withProject(`/identification/runs/${encodeURIComponent(initial.entityId)}`);
+  await login(page, server.operatorLogin, path);
+  await expect(page.getByText(initial.versionId, { exact: true })).toBeVisible();
+  const started = Promise.withResolvers();
+  let inFlight = 0;
+  let maximum = 0;
+  await page.route("**/queries/risk-identification.run-read", async (route) => {
+    if (route.request().postDataJSON().payload.runId === initial.entityId) {
+      inFlight += 1;
+      maximum = Math.max(maximum, inFlight);
+      started.resolve();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 7_000));
+        await route.continue();
+      } finally {
+        inFlight -= 1;
+      }
+    } else {
+      await route.continue();
+    }
+  });
+  await started.promise;
+  const completed = await monitor.complete();
+  await expect(page.getByText(completed.reference.versionId, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(maximum).toBe(1);
+  await expect(page.getByText("已完成", { exact: true }).first()).toBeVisible();
+  await gotoSpa(page, `${path}&version=${encodeURIComponent(initial.versionId)}`);
+  await expect(page.getByText(initial.versionId, { exact: true })).toBeVisible();
+  await expect(page.getByText("运行中", { exact: true }).first()).toBeVisible();
+});
+
+test("同主体超过50条真实链边完整分页，后页失败不展示残缺图链", async ({ page }) => {
+  const fixture = await startBusinessBrowserServer({ tracePaginationAcceptance: true });
+  try {
+    const recordId = fixture.identification.recordAutoId;
+    const recordPath = `/identification/records/${encodeURIComponent(recordId)}?project=${fixture.projectId}&version=1`;
+    await login(page, fixture.operatorLogin, recordPath, fixture);
+    for (const surface of ["trace", "graph"]) {
+      let failContinuation = true;
+      const pages = [];
+      await page.route("**/queries/projection.result-read", async (route) => {
+        const payload = route.request().postDataJSON().payload;
+        pages.push(payload);
+        if (failContinuation && payload.cursor !== undefined) await route.abort();
+        else await route.continue();
+      });
+      const path =
+        surface === "trace"
+          ? `${recordPath}&tab=trace`
+          : `/identification/graph?project=${fixture.projectId}&subject=${encodeURIComponent(recordId)}&version=1`;
+      await gotoSpa(page, path);
+      await expect(page.locator('[data-page-state="error"]')).toBeVisible();
+      await expect(page.locator(surface === "trace" ? ".et-chain" : ".page canvas")).toHaveCount(0);
+      expect(pages[0].limit).toBe(50);
+      expect(pages.some((payload) => payload.cursor !== undefined)).toBe(true);
+      failContinuation = false;
+      pages.length = 0;
+      await page.getByRole("button", { name: "重试", exact: true }).click();
+      if (surface === "trace") {
+        await expect(page.locator(".et-chain")).toBeVisible();
+        await expect(page.locator(".et-node", { hasText: "风险评估记录" })).toContainText(
+          `risk-assessment-record:${fixture.identification.completedRunId}:`,
+        );
+      } else {
+        await expect(page.locator(".page canvas")).toBeVisible();
+        await expect(page.locator(".graph-node-links")).toContainText(
+          `risk-assessment-record:${fixture.identification.completedRunId}:60`,
+        );
+      }
+      expect(pages.length).toBeGreaterThan(1);
+      expect(pages.every((payload) => payload.limit === 50)).toBe(true);
+      expect(new Set(pages.map((payload) => JSON.stringify(payload.queryResultRef))).size).toBe(1);
+      expect(pages[1].cursor).toBeDefined();
+      await page.unroute("**/queries/projection.result-read");
+    }
+  } finally {
+    await fixture.close();
+  }
 });

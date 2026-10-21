@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccessServiceError } from "@riskflow/core/access";
 import {
   ArtifactPutCommandV1Schema,
+  makeArtifactError,
   type ArtifactRefV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
@@ -2099,6 +2100,10 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     });
     expect(detail.riskMechanismEntryIds).toEqual(["mechanism-catalog-3"]);
     expect(detail.sourceSegmentIds).toEqual(["segment-catalog-3"]);
+    expect(detail.riskMechanismContext).toMatchObject({
+      kind: "unavailable",
+      error: DENIED_SHAPE,
+    });
     expect(detail.compositeConfidence).toEqual({ value: 0.6, basis: ["model-confidence"] });
     expect(detail.acceptanceDecisionRef).toEqual(
       refOf("review-decision", "review-decision:catalog-3"),
@@ -2112,9 +2117,60 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       reference: { entityId: "c33-fixture-record-catalog-3:audit", versionId: "v1" },
     });
 
-    // 重复读取同一精确版本逐字同形。
+    // 精确记录事实不变；上下文错误的调用诊断身份可以随本次查询变化。
     const replay = await f.reader.read(readQuery(f, "record-read", { riskRecordRef: recordRef }));
-    expect(replay).toEqual(result);
+    expect(replay).toMatchObject({
+      kind: "succeeded",
+      result: {
+        ...detail,
+        riskMechanismContext: { kind: "unavailable", error: DENIED_SHAPE },
+      },
+    });
+  });
+
+  it("记录机理上下文只读冻结输入，工件拒权或技术故障不抹正文", async () => {
+    const f = requireFixture();
+    const seeded = await seedCompletedRun(f, { suffix: "frozen-mechanism", validAt: TIMESTAMP });
+    const query = readQuery(f, "record-read", { riskRecordRef: seeded.recordRef });
+    expect(await f.reader.read(query)).toMatchObject({
+      kind: "succeeded",
+      result: {
+        riskRecordRef: seeded.recordRef,
+        riskMechanismContext: {
+          kind: "ready",
+          releaseRef: refOf("knowledge-release", "risk-mechanism-c33"),
+        },
+      },
+    });
+    for (const [code, retryable, expectedCode] of [
+      ["ARTIFACT_ACCESS_DENIED", false, "AUTHORIZATION_DENIED"],
+      ["ARTIFACT_IO_FAILURE", true, "TRANSIENT_FAILURE"],
+    ] as const) {
+      const reader = new PostgresRiskIdentificationReadAdapter({
+        db: f.runtime.db,
+        authorization: f.access.port,
+        artifactStore: {
+          ...f.artifactStore,
+          open: async (request) => {
+            if (request.purposeCode === "identification-graph-work-plan")
+              throw makeArtifactError(code, "artifact.read", [], retryable);
+            return f.artifactStore.open(request);
+          },
+        },
+        now: () => new Date(TIMESTAMP),
+      });
+      expect(await reader.read(query)).toMatchObject({
+        kind: "succeeded",
+        result: {
+          riskRecordRef: seeded.recordRef,
+          record: { riskEvent: "risk-event-frozen-mechanism" },
+          riskMechanismContext: {
+            kind: "unavailable",
+            error: { code: expectedCode, retryable },
+          },
+        },
+      });
+    }
   });
 
   it("run-read 裸身份按定向定位取最新状态，启动者取同一条最早登记", async () => {
@@ -2574,6 +2630,44 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       // 正文读取故障是技术故障，不得伪装成无权或不存在（design D-03）。
       error: TECHNICAL_SHAPE,
     });
+  });
+
+  it.each([
+    ["ARTIFACT_IO_FAILURE", true, "TRANSIENT_FAILURE"],
+    ["ARTIFACT_REGISTRY_FAILURE", true, "TRANSIENT_FAILURE"],
+    ["ARTIFACT_IO_FAILURE", false, "TERMINAL_FAILURE"],
+    ["ARTIFACT_ACCESS_DENIED", false, "AUTHORIZATION_DENIED"],
+  ] as const)("C04 %s 保留可重试性 %s 和所属错误 %s", async (code, retryable, expectedCode) => {
+    const f = requireFixture();
+    const runRef = await seedBareRun(f, {
+      suffix: `artifact-error-${code}-${retryable}`,
+      validAt: TIMESTAMP,
+      stage: "I3",
+      status: "running",
+    });
+    const reader = new PostgresRiskIdentificationReadAdapter({
+      db: f.runtime.db,
+      authorization: f.access.port,
+      artifactStore: {
+        ...f.artifactStore,
+        open: async () => {
+          throw makeArtifactError(code, "artifact.read", [], retryable);
+        },
+      },
+      now: () => new Date(TIMESTAMP),
+    });
+    for (const payload of [{ runRef }, { runId: runRef.reference.entityId }]) {
+      expect(await reader.read(readQuery(f, "run-read", payload))).toMatchObject({
+        kind: "failed",
+        error: { code: expectedCode, retryable },
+      });
+    }
+    const list = await reader.read(readQuery(f, "run-list", { pageSize: 1 }));
+    expect(list).toMatchObject(
+      expectedCode === "AUTHORIZATION_DENIED"
+        ? { kind: "succeeded", result: { items: [] } }
+        : { kind: "failed", error: { code: expectedCode, retryable } },
+    );
   });
 
   it("D178 缺登记资源和缺记录来源元数据同形拒绝", async () => {

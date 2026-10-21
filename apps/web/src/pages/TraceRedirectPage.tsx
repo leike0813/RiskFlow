@@ -1,6 +1,7 @@
 import { clientError } from "../api/client";
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { RiskIdentificationRecordReadPayloadV1Schema } from "@riskflow/contracts/ports";
 import AppShell from "../components/AppShell";
 import { PageStateView } from "../components/PageStateView";
 import { usePageQuery, useProjectPath } from "../api/engineering";
@@ -32,22 +33,21 @@ export default function TraceRedirectPage() {
       if (subjects.length > 1 || subject.trim().length === 0 || versions.length > 1) {
         throw clientError("NOT_FOUND");
       }
-      const detail =
+      const payload = RiskIdentificationRecordReadPayloadV1Schema.safeParse(
         version === undefined
-          ? await readRiskRecord(projectId, { riskRecordId: subject }, signal)
-          : await readRiskRecord(
-              projectId,
-              {
-                riskRecordRef: {
-                  kind: "standardized-risk-record",
-                  reference: { entityId: subject, versionId: version },
-                },
+          ? { riskRecordId: subject }
+          : {
+              riskRecordRef: {
+                kind: "standardized-risk-record",
+                reference: { entityId: subject, versionId: version },
               },
-              signal,
-            );
+            },
+      );
+      if (!payload.success) throw clientError("NOT_FOUND");
+      const detail = await readRiskRecord(projectId, payload.data, signal);
       return { kind: "record", versionId: detail.riskRecordRef.reference.versionId };
     },
-    [subjects.join(","), versions.join(",")],
+    [JSON.stringify(subjects), JSON.stringify(versions)],
   );
 
   useEffect(() => {

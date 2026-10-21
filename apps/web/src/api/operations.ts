@@ -17,8 +17,10 @@ import {
 import {
   ContractReferenceV1Schema,
   RiskDashboardReadSuccessV1Schema,
+  RiskRecordReadSuccessV1Schema,
   type ContractReferenceV1,
   type RiskDashboardReadSuccessV1,
+  type RiskRecordReadSuccessV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 
@@ -1714,6 +1716,8 @@ export interface RiskRecordDetailView {
   readonly riskRecordRef: KindRef;
   readonly record: RiskRecordBodyView;
   readonly riskMechanismEntryIds: string[];
+  /** 冻结机理上下文直接采用公共判别联合：ready 携精确发布引用，unavailable 只携安全错误。 */
+  readonly riskMechanismContext: RiskRecordReadSuccessV1["riskMechanismContext"];
   readonly sourceSegmentIds: string[];
   readonly compositeConfidence: CompositeConfidenceView;
   /** 验收决定引用：自动路线为 route-decision，人工路线为 review-decision。 */
@@ -1729,6 +1733,15 @@ export interface RiskRecordDetailView {
  */
 export type RiskRecordIdentity =
   { readonly riskRecordRef: KindRef } | { readonly riskRecordId: string };
+
+/** 冻结机理上下文按公共结果 schema 解码，不复制 ModuleError/发布引用 DTO。 */
+const asRiskMechanismContext = (
+  value: unknown,
+): RiskRecordReadSuccessV1["riskMechanismContext"] => {
+  const parsed = RiskRecordReadSuccessV1Schema.shape.riskMechanismContext.safeParse(value);
+  if (!parsed.success) throw drift();
+  return parsed.data;
+};
 
 export const readRiskRecord = async (
   projectId: string,
@@ -1768,6 +1781,7 @@ export const readRiskRecord = async (
       modelConfidence: asNumber(record.modelConfidence),
     },
     riskMechanismEntryIds: asStringArray(result.riskMechanismEntryIds),
+    riskMechanismContext: asRiskMechanismContext(result.riskMechanismContext),
     sourceSegmentIds: asStringArray(result.sourceSegmentIds),
     compositeConfidence: asCompositeConfidence(result.compositeConfidence),
     acceptanceDecisionRef: asKindRef(result.acceptanceDecisionRef),

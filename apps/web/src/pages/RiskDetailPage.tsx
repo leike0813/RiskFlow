@@ -1,7 +1,10 @@
 import { clientError } from "../api/client";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { StandardizedRiskRecordRefV1Schema } from "@riskflow/contracts/ports";
+import {
+  StandardizedRiskRecordRefV1Schema,
+  type KnowledgeReleaseRefV1,
+} from "@riskflow/contracts/ports";
 import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { EvidenceLink } from "../components/EvidenceLink";
@@ -9,7 +12,7 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { VersionTag } from "../components/VersionTag";
-import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   locateSegmentSources,
   readRiskRecord,
@@ -30,6 +33,10 @@ interface RiskDetailPageData {
   readonly evidenceSources: ReadonlyMap<string, VersionRef>;
 }
 
+/** 机理条目深链固定到记录冻结的发布与条目，不以无参数机理库地址冒充精确穿透。 */
+const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string): string =>
+  `/knowledge/mechanisms?release=${encodeURIComponent(releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(releaseRef.reference.versionId)}&entry=${encodeURIComponent(entryId)}`;
+
 export default function RiskDetailPage() {
   const { recordId } = useParams<{ recordId: string }>();
   const projectPath = useProjectPath();
@@ -40,8 +47,6 @@ export default function RiskDetailPage() {
   const versionKey = JSON.stringify(versions);
   // 导航型未知页签回落到正文，不改动已读到的精确对象。
   const tab = searchParams.get("tab") === "trace" ? "trace" : "details";
-  // 写回精确版本期间同版本正文已在手：保留上次结果，避免同版本重读造成内容闪烁。
-  const [lastGood, setLastGood] = useState<RiskDetailPageData | undefined>(undefined);
 
   const { state, retry } = usePageQuery<RiskDetailPageData>(
     async (projectId, signal) => {
@@ -72,10 +77,6 @@ export default function RiskDetailPage() {
     [recordId, versionKey],
   );
 
-  useEffect(() => {
-    if (state.kind === "ready") setLastGood(state.value);
-  }, [state]);
-
   // 无版本旧地址解析成功后写回唯一登记版本：后续刷新与深链都指向同一精确版本。
   useEffect(() => {
     if (state.kind !== "ready" || versions.length === 1) return;
@@ -84,8 +85,6 @@ export default function RiskDetailPage() {
     navigate(`${location.pathname}?${params.toString()}`, { replace: true });
   }, [state, versions.length, navigate, location.pathname, searchParams]);
 
-  const shownState: PageState<RiskDetailPageData> =
-    state.kind === "loading" && lastGood !== undefined ? { kind: "ready", value: lastGood } : state;
   const resolvedVersion =
     state.kind === "ready" ? state.value.detail.riskRecordRef.reference.versionId : versions[0];
   const recordPath = `/identification/records/${encodeURIComponent(recordId ?? "")}`;
@@ -109,20 +108,20 @@ export default function RiskDetailPage() {
               <span className="mono">{recordId ?? ""}</span>
             </p>
           </div>
-          {shownState.kind === "ready" && (
+          {state.kind === "ready" && (
             <div className="rdp-header-tags">
               <StatusTag
                 tone={
-                  shownState.value.detail.acceptanceDecisionRef.kind === "review-decision"
+                  state.value.detail.acceptanceDecisionRef.kind === "review-decision"
                     ? "review"
                     : "success"
                 }
               >
-                {shownState.value.detail.acceptanceDecisionRef.kind === "review-decision"
+                {state.value.detail.acceptanceDecisionRef.kind === "review-decision"
                   ? ACCEPTANCE_KIND_LABEL.review
                   : ACCEPTANCE_KIND_LABEL.automatic}
               </StatusTag>
-              {shownState.value.detail.supersededBy !== undefined && (
+              {state.value.detail.supersededBy !== undefined && (
                 <StatusTag tone="failed">已被取代</StatusTag>
               )}
             </div>
@@ -150,15 +149,16 @@ export default function RiskDetailPage() {
         </nav>
 
         <PageStateView
-          state={shownState}
+          state={state}
           title={IDENTIFICATION_ROUTE_TITLES["/identification/records/:recordId"]}
           emptyMessage="未找到该风险记录"
           forbiddenHint="当前角色不具备查看风险记录的权限，或该记录不存在"
           onRetry={retry}
         >
-          {({ detail, evidenceSources }) =>
-            tab === "trace" ? (
-              <RiskTraceSection detail={detail} evidenceSources={evidenceSources} />
+          {({ detail, evidenceSources }) => {
+            const mechanismContext = detail.riskMechanismContext;
+            return tab === "trace" ? (
+              <RiskTraceSection detail={detail} evidenceSources={evidenceSources} onRetry={retry} />
             ) : (
               <div className="rdp-grid">
                 <Card
@@ -242,11 +242,35 @@ export default function RiskDetailPage() {
                     <div className="rdp-field">
                       <dt>机理条目引用</dt>
                       <dd>
-                        {detail.riskMechanismEntryIds.map((entryId) => (
-                          <span key={entryId} className="mono rdp-ref-chip">
-                            {entryId}
-                          </span>
-                        ))}
+                        {mechanismContext.kind === "ready" ? (
+                          detail.riskMechanismEntryIds.map((entryId) => (
+                            <Link
+                              key={entryId}
+                              className="mono rdp-ref-chip"
+                              to={projectPath(
+                                mechanismEntryPath(mechanismContext.releaseRef, entryId),
+                              )}
+                            >
+                              {entryId}
+                            </Link>
+                          ))
+                        ) : (
+                          <>
+                            {detail.riskMechanismEntryIds.map((entryId) => (
+                              <span key={entryId} className="mono rdp-ref-chip">
+                                {entryId}
+                              </span>
+                            ))}
+                            <span className="rdp-dim">
+                              {`机理版本暂不可用（${mechanismContext.error.code}）`}
+                            </span>
+                            {mechanismContext.error.retryable && (
+                              <button type="button" className="psv-retry" onClick={retry}>
+                                重试
+                              </button>
+                            )}
+                          </>
+                        )}
                       </dd>
                     </div>
                     <div className="rdp-field">
@@ -337,8 +361,8 @@ export default function RiskDetailPage() {
                   </div>
                 </Card>
               </div>
-            )
-          }
+            );
+          }}
         </PageStateView>
       </div>
     </AppShell>

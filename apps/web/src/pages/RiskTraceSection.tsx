@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
@@ -19,7 +20,13 @@ export interface RiskTraceSectionProps {
   readonly detail: RiskRecordDetailView;
   /** 资料段标识 → 来源版本引用：可证明时证据入口走真实 evidence-access 查询。 */
   readonly evidenceSources: ReadonlyMap<string, VersionRef>;
+  /** 机理上下文不可用时重试同一条记录读取，不改读机理目录。 */
+  readonly onRetry?: () => void;
 }
+
+/** 机理条目深链固定到记录冻结的发布与条目，不以无参数机理库地址冒充精确穿透。 */
+const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string): string =>
+  `/knowledge/mechanisms?release=${encodeURIComponent(releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(releaseRef.reference.versionId)}&entry=${encodeURIComponent(entryId)}`;
 
 /** 下游链对象：按链关系取另一端的指定种类引用；投影未返回时保持缺席。 */
 const downstreamRef = (
@@ -48,7 +55,7 @@ interface ChainNode {
  * 链边由该记录精确引用登记的 `trace-chain` 投影读取，按游标读尽完整有界结果；
  * 追溯与正文各有独立状态与重试：追溯失败或无权不清空已成立的正文。
  */
-export function RiskTraceSection({ detail, evidenceSources }: RiskTraceSectionProps) {
+export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTraceSectionProps) {
   const projectPath = useProjectPath();
   const recordRef = detail.riskRecordRef;
   const { state, retry } = usePageQuery<readonly TraceLinkItemView[]>(
@@ -66,6 +73,7 @@ export function RiskTraceSection({ detail, evidenceSources }: RiskTraceSectionPr
     >
       {(links) => {
         const recordEntityId = recordRef.reference.entityId;
+        const mechanismContext = detail.riskMechanismContext;
         const assessmentRef = downstreamRef(links, "risk-assessment", "risk-assessment-record");
         const warningRef = downstreamRef(links, "assessment-warning", "warning-record");
         const recommendationRef = downstreamRef(
@@ -160,15 +168,36 @@ export function RiskTraceSection({ detail, evidenceSources }: RiskTraceSectionPr
               <>
                 <div className="et-head">
                   <span className="et-kind">风险机理条目</span>
-                  {detail.riskMechanismEntryIds.map((entryId) => (
-                    <span key={entryId} className="et-id mono">
-                      {entryId}
-                    </span>
-                  ))}
+                  {mechanismContext.kind === "ready" ? (
+                    detail.riskMechanismEntryIds.map((entryId) => (
+                      <Link
+                        key={entryId}
+                        className="et-id mono et-jump"
+                        to={projectPath(mechanismEntryPath(mechanismContext.releaseRef, entryId))}
+                      >
+                        {entryId}
+                      </Link>
+                    ))
+                  ) : (
+                    <>
+                      {detail.riskMechanismEntryIds.map((entryId) => (
+                        <span key={entryId} className="et-id mono">
+                          {entryId}
+                        </span>
+                      ))}
+                      <span className="et-id mono">
+                        {`机理版本暂不可用（${mechanismContext.error.code}）`}
+                      </span>
+                    </>
+                  )}
                 </div>
-                <Link className="et-name et-jump" to={projectPath("/knowledge/mechanisms")}>
-                  查看机理库
-                </Link>
+                {mechanismContext.kind === "unavailable" &&
+                  mechanismContext.error.retryable &&
+                  onRetry !== undefined && (
+                    <button type="button" className="psv-retry" onClick={onRetry}>
+                      重试
+                    </button>
+                  )}
               </>
             ),
           },

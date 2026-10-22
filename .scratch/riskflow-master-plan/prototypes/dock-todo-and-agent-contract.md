@@ -2,6 +2,8 @@
 
 本表是「停靠区待办的承载与「助手工作」数据契约」票（`.scratch/ui-redesign-spec/issues/10-dock-todo-and-agent-contract.md`）的产出资产，属 UI 重做规格的一部分。承接票 05（原型形态）与票 06（后端变更 B-2 / B-6）。
 
+CH-9施工规划见 [deliver-search-dock-and-navigation/design.md](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-02／D-05／D-06：来源分别有界续页，只报本页成功可见数，不冒充工程总数；建议经有限正式候选和真实决定读取收口。现有预警仅有level标识而无冻结配置顺序时保留原事实及不可比较说明，不能按字符串猜严重度。规划尚未实施，真实接线与组合证据由IP-01～IP-07完成。
+
 ## 待办来源与生产取数
 
 四类来源在服务端按当前工程聚合，两个语义分组不改变原领域权限与命令：

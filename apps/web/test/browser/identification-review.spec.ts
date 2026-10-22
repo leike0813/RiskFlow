@@ -388,7 +388,7 @@ test("风险与追溯的机理链接固定原发布条目，不受当前发布�
   const selected = new URL(page.url());
   selected.searchParams.set("entry", "MEC-NOT-REGISTERED");
   await gotoSpa(page, `${selected.pathname}${selected.search}`);
-  await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
+  await expect(page.locator('[data-page-state="forbidden"]').first()).toBeVisible();
   await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
   for (const query of [
     "release=",
@@ -399,7 +399,7 @@ test("风险与追溯的机理链接固定原发布条目，不受当前发布�
     "entry=MEC-VDS-017",
   ]) {
     await gotoSpa(page, `/knowledge/mechanisms?project=${server.projectId}&${query}`);
-    await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
+    await expect(page.locator('[data-page-state="forbidden"]').first()).toBeVisible();
     await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
   }
 });

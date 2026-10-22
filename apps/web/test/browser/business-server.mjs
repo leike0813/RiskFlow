@@ -52,6 +52,11 @@ import {
   governedReleaseResolutionInvocationId,
   createPostgresKnowledgeGovernanceReadAdapter,
 } from "../../../../packages/adapters/dist/knowledge-governance/index.js";
+import {
+  IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+  PostgresIdentificationKnowledgeAdapter,
+  PostgresIdentificationKnowledgeReleasePolicy,
+} from "../../../../packages/adapters/dist/identification-knowledge/index.js";
 import { createPostgresAssessmentConfigurationAdapter } from "../../../../packages/adapters/dist/assessment-config/index.js";
 import { createPostgresScoringRulesAdapter } from "../../../../packages/adapters/dist/scoring-rules/index.js";
 import { createAssessmentGraphComposition } from "../../../../apps/worker/dist/assessment/index.js";
@@ -122,6 +127,7 @@ import {
   makeAgentError,
 } from "../../../../packages/core/dist/agent-runtime/runtime.js";
 import { createScoringRuleAuthoringTaskDefinition } from "../../../../packages/core/dist/scoring-rules/index.js";
+import { IdentificationKnowledgeValidationPolicyV1Schema } from "../../../../packages/core/dist/identification-knowledge/schema.js";
 import {
   KnowledgeGovernanceCommandV1Schema,
   StartAgentTaskCommandV1Schema,
@@ -241,6 +247,60 @@ const evidenceFor = (sourceVersionRef, sourceSegmentId) => ({
   locator: { sourceSegmentId },
   sourceVersion: sourceVersionRef.reference,
 });
+
+/**
+ * C17 校验策略（合成配置、待甲方复核）。
+ *
+ * 浏览器 host 的规范库/案例库经正式 C17 提交链落库，C17 必须拿到组合根注入的完整策略
+ * 才能校验条目；允许值取本演示工程实际使用的方法与层级，不另造业务规则。
+ */
+const DEMO_IDENTIFICATION_VALIDATION_POLICY = IdentificationKnowledgeValidationPolicyV1Schema.parse(
+  {
+    schemaVersion: "1",
+    policyRef: versionRef("demo-identification-validation-policy"),
+    criticalProcessKinds: ["扩径准备", "缩径转换"],
+    coverage: [
+      { processKind: "扩径准备", minimumMechanisms: 1, minimumEvidence: 1 },
+      { processKind: "缩径转换", minimumMechanisms: 1, minimumEvidence: 1 },
+    ],
+    allowedStandardLevels: ["national", "industry"],
+    allowedCaseConstructionMethods: ["variable-diameter-shield"],
+    maxEntriesPerPackage: 64,
+    tools: {
+      segmentSliceToolRef: versionRef("demo-segment-slice-tool"),
+      baselineKnowledgeToolRef: versionRef("demo-baseline-knowledge-tool"),
+    },
+    agent: {
+      definitionRef: versionRef("demo-knowledge-authoring-definition"),
+      modelDeploymentRef: versionRef("demo-model-deployment"),
+      promptTemplateRef: versionRef("demo-prompt-template"),
+      toolPolicyRef: versionRef("demo-tool-policy"),
+      budgetPolicyRef: versionRef("demo-budget-policy"),
+      incrementSchemaRef: versionRef("demo-increment-schema"),
+      validationPolicyRef: versionRef("demo-identification-validation-policy"),
+      budgetPolicy: {
+        schemaVersion: "1",
+        policyRef: versionRef("demo-budget-policy"),
+        modelDeploymentRef: versionRef("demo-model-deployment"),
+        promptTemplateRef: versionRef("demo-prompt-template"),
+        toolPolicyRef: versionRef("demo-tool-policy"),
+        maxModelInvocations: 4,
+        maxToolInvocations: 4,
+        maxContextTokens: 4096,
+        maxOutputTokens: 1024,
+        maxInputBytes: 65_536,
+        maxOutputBytes: 65_536,
+        maxCandidates: 2,
+        maxObjects: 64,
+        maxSupplementarySearches: 0,
+        maxCorrections: 1,
+        maxTransientRetries: 0,
+        maxConcurrentActions: 1,
+        maxWallClockMs: 60_000,
+      },
+    },
+  },
+);
 
 /**
  * 评估执行（写）路径的部署注入接缝在本装配中不提供。
@@ -1389,6 +1449,9 @@ export const startBusinessBrowserServer = async ({
         `demo fixture C15 冻结收口失败：${JSON.stringify(cleaningFreezeSettled.error ?? null)}`,
       );
     }
+    // C17 规范/案例包正文必须引用真实冻结准备；快照身份直接取自这次冻结结果。
+    const identificationPreparationSnapshotRef =
+      cleaningFreezeSettled.result.identificationPreparationSnapshotRef;
 
     // ---- 监测序列 + 批次 + 冻结快照（C14 公开接缝） ----
     // 监测读沿用 operatorAuth 的同一来源集合，无需独立授权助手。
@@ -3412,6 +3475,22 @@ export const startBusinessBrowserServer = async ({
         return target.appendRelease(context, input);
       },
     });
+    /**
+     * D-06：识别族发布绑定由 C17 策略在 C16 发布事务内写入。策略构造早于 C16，故按需
+     * 读取；解析组合成员与复读候选正文仍复用 C16 公共解析，不复制发布事务。
+     */
+    const governanceHolder = {};
+    const identificationReleasePolicy = new PostgresIdentificationKnowledgeReleasePolicy({
+      db: appRuntime.db,
+      artifactStore,
+      governance: () => {
+        if (governanceHolder.current === undefined) {
+          throw new Error("C16 治理适配器尚未构造");
+        }
+        return governanceHolder.current;
+      },
+      authorize: (request) => authorizeDownstream(request),
+    });
     const knowledgeGovernance = new PostgresKnowledgeGovernanceAdapter({
       db: appRuntime.db,
       transactionUnit,
@@ -3424,7 +3503,9 @@ export const startBusinessBrowserServer = async ({
       },
       assessmentConfigurationPolicy: forwardTo(() => governanceTargets.assessmentConfiguration),
       scoringRulesPolicy: forwardTo(() => governanceTargets.scoringRules),
+      identificationKnowledgePolicy: identificationReleasePolicy,
     });
+    governanceHolder.current = knowledgeGovernance;
     // C16 的发布解析按「定义类型集合 + requiredAt + asOfRecordedAt」派生固定 invocationId
     // 并用它向 C06 复验，而不是沿用调用方命令身份。C18 与 C19 都会把各自的授权原样传下去，
     // invocationId 必然对不上。统一在这里按 C16 同一派生规则签发解析身份——与 C16 自身
@@ -3862,6 +3943,112 @@ export const startBusinessBrowserServer = async ({
       if (definitionType === "forecast-policy") continue;
       await publishConfigurationDefinition(definitionType, configurationDocuments);
     }
+
+    // ---- C17 规范标准库/类比案例库：正式提交 → 审核 → 发布（合成样本、待甲方复核）----
+    //
+    // 这两类不走 SQL 治理行：正文由 C17 按真实 Schema 校验、C16 提交、C07 复核、C16
+    // 发布，附真实清洗保留段的证据。治理读因此能按登记 manifest 的 C17 候选用途读到正文。
+    const identificationKnowledge = new PostgresIdentificationKnowledgeAdapter({
+      db: appRuntime.db,
+      transactionUnit,
+      access,
+      artifactStore,
+      artifactReferenceGuard: artifactStore.referenceGuard,
+      governance: knowledgeGovernance,
+      assessmentBasisResolver: { resolve: (command) => scoringRules.resolve(command) },
+      narrowRead: { preparationRead: cleaning.store, engineeringData: registry },
+      policy: DEMO_IDENTIFICATION_VALIDATION_POLICY,
+      agentTaskFailureEvidenceReader: cleaning.agentTaskAdapter,
+      authorize: (request) => authorizeDownstream(request),
+      // 与其它播种行同一演示时刻：验证与绑定时间不依赖真实时钟。
+      now: () => new Date(NOW),
+    });
+    const knowledgeEvidence = evidenceFor(
+      retainedSourceSegments[0].sourceVersionRef,
+      retainedSourceSegments[0].sourceSegmentId,
+    );
+    const applicability = {
+      constructionMethod: ["variable-diameter-shield"],
+      stratumCondition: ["soft-soil"],
+      engineeringStage: ["expansion-preparation"],
+    };
+    const packageHeader = {
+      schemaVersion: "1",
+      projectId: PROJECT_ID,
+      validationPolicyRef: DEMO_IDENTIFICATION_VALIDATION_POLICY.policyRef,
+      preparationSnapshotRef: identificationPreparationSnapshotRef,
+      generatedAt: NOW,
+    };
+    const submitIdentificationPackage = async (definitionType, body) => {
+      const commandId = `demo-c17-${definitionType}-submit`;
+      const authorization = await operatorAuth(commandId, "knowledge-modeling.submit-revision");
+      // 候选工件用途码必须是 C17 正式候选用途：C04 读取按用途码逐字相等判定。
+      const candidateArtifactRef = await putJson(
+        `demo-c17-${definitionType}-candidate`,
+        IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+        body,
+        authorization,
+        "knowledge-modeling.govern",
+      );
+      const submitted = await identificationKnowledge.govern(
+        KnowledgeGovernanceCommandV1Schema.parse({
+          kind: "submit-revision",
+          commandId,
+          idempotencyKey: commandId,
+          projectId: PROJECT_ID,
+          actorId: authorization.actorId,
+          issuedAt: NOW,
+          authorization,
+          payload: {
+            definitionType,
+            candidateArtifactRef,
+            evidenceReferences: [knowledgeEvidence],
+          },
+        }),
+      );
+      if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
+        throw new Error(
+          `C17 提交失败 ${definitionType}: ${JSON.stringify(submitted).slice(0, 700)}`,
+        );
+      }
+      return submitted.result.knowledgeRevisionRef;
+    };
+    await publishApprovedRelease(
+      await submitIdentificationPackage("standard-library", {
+        ...packageHeader,
+        definitionType: "standard-library",
+        entries: [
+          {
+            entryId: "STD-SYN-001",
+            level: "national",
+            standardIdentity: "合成样本·GB-50446（待甲方复核）",
+            standardVersion: "2025",
+            clauseRefs: ["3.2.1"],
+            applicability,
+            evidence: [knowledgeEvidence],
+          },
+        ],
+      }),
+    );
+    await publishApprovedRelease(
+      await submitIdentificationPackage("case-library", {
+        ...packageHeader,
+        definitionType: "case-library",
+        entries: [
+          {
+            entryId: "CASE-SYN-001",
+            constructionMethod: "variable-diameter-shield",
+            engineeringConditions: ["合成样本·待甲方复核", "富水软弱地层"],
+            process: ["小盾构到达扩径工位", "刀盘扩径"],
+            events: ["土仓压力下降", "地表沉降超限"],
+            outcomes: ["扩径段沉降收敛"],
+            treatments: ["提高土仓压力", "同步注浆"],
+            applicability,
+            evidence: [knowledgeEvidence],
+          },
+        ],
+      }),
+    );
 
     // 预测模型工件先于 `forecast-policy` 登记，`forecast-policy` 紧随其后发布；两者都必须在
     // C19 之前完成，因为 C19 编制规则时要按已发布释放解析成员。

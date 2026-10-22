@@ -77,6 +77,8 @@
 
 UI选择和查询key包含工程选择器、类型、筛选、完整精确引用及游标。切换后同步清空旧内容与游标、取消请求；`usePageQuery`处理新上下文，过时结果不能导航或覆盖。每次用户续一页，不自动循环全库；独立区域分别使用七态。
 
+目录的 `lifecycleStatus` 使用原四种生命周期值写入 URL，刷新保留筛选；切换筛选清空当前精确选择与游标。多配置页面由 `definitionType` 标识该筛选/精确选择所属区域，其它配置继续各自目录读取，不把同一发布引用发给七个区域。目录和正文分别读取、分别呈现错误；正文头展示所选修订/发布的完整引用、治理状态及已登记的生效/停用时间。
+
 ### D-06 当前授权、正式宿主及错误
 
 会话确定actor，入口检查当前工程/knowledge-modeling.read；读面按登记修订/发布解析真实工件和来源范围，沿原 C04 purpose 及当前来源授权披露正文。C17正式写入用 `IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1`，当前治理reader却固定 `identification-knowledge-package`；不能仅用fixture旧用途通过读面来证明真实C17可读。在原reader options增加必需内部 `readManifest(projectId, artifactRef)` 回调，类型复用C04 ArtifactManifest/ArtifactRef；当前知识入口通过后，仅对该精确登记工件取得manifest，验证工程/精确引用和所属类型用途，再用manifest原purpose一次open。C17四类允许原已登记 `identification-knowledge-package` 与正式 `identification-knowledge-candidate-package`，C18七配置沿assessment-configuration、C19沿各自原常量；允许集合由原拥有方常量和已存在历史用途决定，不接受客户端用途，不失败后逐码试读。不重写旧清单、不新增工件通用读取或二次哈希证明；来源范围仍由C04实际访问检查。正式组合复用原授权接缝，不创建逐层queryId签发、影子授权表或全授权摘要相等门禁。错工程/错版/撤权不泄露存在性，额外获得无关来源不使历史正文失效。
@@ -96,6 +98,8 @@ B-7不触发：审计只做当前工程流水，复用 sourceType（business-aud
 报告section/activeNav同上，补齐Web缺失的生成和真实续页。原 `sourceKind/sourceId/sourceVersion` 必须成套、无重复且为query-result，合法时直接预览；未给来源时可从原报告历史的真实sourceRef选择，空历史给总览任务记录入口。`OverviewRunsSection` 在已有 `readRiskOverviewRunPage` 返回的queryResultRef旁提供报告链接，传入同工程/修订和完整source三参数；不新增结果目录、不扫描全库、不要求用户拼ID。策略仍从readReportPolicies选，原范围/版本/预览/产物/历史都保留；预览与历史分别传递原游标，下一页复用原精确查询与策略，不能只写“有后续页”。
 
 在 `agentAuditOperations.ts` 增加本域 `prepareReportExport/sendReportExport`，不修改通用client：prepare冻结 `{projectId,envelope: QueryEnvelope}`，envelope含schemaVersion="1"、新UUID queryId、requestedAt、空requestedSpatialScopeRefs/requestedSourceVersionRefs及payload=`{sourceRef,exportPolicyRef}`。来源资源仍由服务端按登记source解析；send用原postRaw POST `/api/v1/projects/:projectId/queries/projection.export`，经unwrapQueryResult取得并校验exportArtifactRef。该效应接口在既有HTTP上使用query信封，不能误发commandId/issuedAt或在重试时再调用submitQuery生成新queryId。prepare/send模式复用现有管理准备函数惯例，只有两个本域helper，不增加通用请求框架。
+
+2026-10-22 用户批准补齐原预览接口的有界续页：`ProjectionReportReadPayloadV1Schema` 的 `preview` 增加可选 `cursor`，复用原 C31 投影游标（`IdentifierSchema`，不套用历史目录的 512 字符上限）。原报告 reader 按当前来源授权，将游标交给原 `authorizedResultRead.readPage`，每次仍固定最多 25 项；游标由原 reader 校验精确来源及范围绑定，不新增端口、权限、存储或游标协议。Web 保留当前来源、策略与返回游标，用户每次续一页；切换上下文清空旧预览。此修正解决原设计要求续页、原 preview 入参却未提供游标的冲突。
 
 生成用唯一ConfirmButton/确认控制器，显示工程、精确输入/策略和报告生成副作用，冻结身份；取消零生成，重试原载荷，工程/输入/策略/路由/认证变化失效；成功显示原工件并通过原downloadReportArtifact下载。下载仍完整有界且当前复验，不改格式/章节允许值；清理迟到预览/下载和对象URL，失败不清除其它合法区域。合成来源及待甲方复核标记保留。AssociatedObjects、EvidenceLink/Drawer及原精确URL构造按原公共接缝复用；附加失败有局部错误，不抹正文或编造链接。
 

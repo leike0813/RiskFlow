@@ -7,8 +7,10 @@ import type {
 import {
   ArtifactManifestV1Schema,
   makeArtifactError,
+  type ArtifactStoreError,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
+import { AccessServiceError } from "@riskflow/core/access";
 
 import {
   createPostgresKnowledgeGovernanceReadAdapter,
@@ -1280,46 +1282,49 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
     expect(deactivated.result.deactivatedAt).toBe(now);
   });
 
-  it("manifest 缺失同形拒绝，用途越界按内容不匹配收口", async () => {
-    const withoutManifest = createPostgresKnowledgeGovernanceReadAdapter({
-      db: fixture.runtime.db,
-      access: fixture.access,
-      artifactStore: stubArtifactStore,
-      readManifest: async () => undefined,
-    });
-    const denied = await withoutManifest.read(
-      queryFor("q-no-manifest", {
+  it("manifest 缺失与读取失败同形拒绝，用途越界按内容不匹配收口", async () => {
+    const matrixRelease = (queryId: string) =>
+      queryFor(queryId, {
         operation: "read-definition-release",
         knowledgeReleaseRef: {
           kind: "knowledge-release",
           reference: { entityId: "rel-matrix-1", versionId: "1" },
         },
-      }),
-    );
+      });
+    const adapterWithManifest = (manifest: typeof readManifest) =>
+      createPostgresKnowledgeGovernanceReadAdapter({
+        db: fixture.runtime.db,
+        access: fixture.access,
+        artifactStore: stubArtifactStore,
+        readManifest: manifest,
+      });
+    const withoutManifest = adapterWithManifest(async () => undefined);
+    const denied = await withoutManifest.read(matrixRelease("q-no-manifest"));
     expect(denied.kind).toBe("failed");
     if (denied.kind === "failed") {
       expect(denied.error.code).toBe("AUTHORIZATION_DENIED");
     }
 
-    const wrongPurpose = createPostgresKnowledgeGovernanceReadAdapter({
-      db: fixture.runtime.db,
-      access: fixture.access,
-      artifactStore: stubArtifactStore,
-      readManifest: async (projectIdValue, artifactRefValue) => {
-        const manifest = await readManifest(projectIdValue, artifactRefValue);
-        if (manifest === undefined) return undefined;
-        return { ...manifest, purposeCode: "unregistered-purpose" };
-      },
+    // manifest 读取抛出的越权/缺失与登记缺失同形：不泄露「没有登记」与「无权读取」的差异。
+    for (const code of ["ARTIFACT_ACCESS_DENIED", "ARTIFACT_REFERENCE_NOT_FOUND"] as const) {
+      const manifestDenied = await adapterWithManifest(async () => {
+        throw makeArtifactError(code, "read.manifest");
+      }).read(matrixRelease(`q-manifest-${code}`));
+      expect(manifestDenied.kind).toBe("failed");
+      if (manifestDenied.kind !== "failed" || denied.kind !== "failed") continue;
+      expect(manifestDenied.error).toMatchObject({
+        code: "AUTHORIZATION_DENIED",
+        retryable: false,
+      });
+      expect(Object.keys(manifestDenied.error).sort()).toEqual(Object.keys(denied.error).sort());
+    }
+
+    const wrongPurpose = adapterWithManifest(async (projectIdValue, artifactRefValue) => {
+      const manifest = await readManifest(projectIdValue, artifactRefValue);
+      if (manifest === undefined) return undefined;
+      return { ...manifest, purposeCode: "unregistered-purpose" };
     });
-    const unsupported = await wrongPurpose.read(
-      queryFor("q-wrong-purpose", {
-        operation: "read-definition-release",
-        knowledgeReleaseRef: {
-          kind: "knowledge-release",
-          reference: { entityId: "rel-matrix-1", versionId: "1" },
-        },
-      }),
-    );
+    const unsupported = await wrongPurpose.read(matrixRelease("q-wrong-purpose"));
     expect(unsupported.kind).toBe("failed");
     if (unsupported.kind === "failed") {
       expect(unsupported.error.code).toBe("UNSUPPORTED_CONTRACT");
@@ -1476,7 +1481,66 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
     }
   });
 
-  it("正文内容问题不可重试收口，基础设施故障保留可重试分类", async () => {
+  it("正文授权拒绝与技术故障不回退历史授权快照", async () => {
+    const accessDenied = new AccessServiceError({
+      code: "AUTHORIZATION_DENIED",
+      retryable: false,
+      stage: "governance-body-access",
+      occurredAt: now,
+      diagnosticRef: {
+        kind: "diagnostic-artifact",
+        reference: { entityId: "access-denied", versionId: "1" },
+      },
+      contextRefs: [],
+      requiredCapability: "knowledge-modeling.read",
+      authorizationPolicyRef: authorization().authorizationPolicyRef,
+    });
+    for (const [error, code, retryable] of [
+      [accessDenied, "AUTHORIZATION_DENIED", false],
+      [new Error("authorization database unavailable"), "TRANSIENT_FAILURE", true],
+    ] as const) {
+      const reader = createPostgresKnowledgeGovernanceReadAdapter({
+        db: fixture.runtime.db,
+        access: fixture.access,
+        artifactStore: bodyStore(JSON.stringify(matrixDocument)),
+        readManifest,
+        authorizeDownstream: async () => {
+          throw error;
+        },
+      });
+      const result = await reader.read(
+        queryFor(`q-body-authorization-${code}`, {
+          operation: "read-definition-release",
+          knowledgeReleaseRef: {
+            kind: "knowledge-release",
+            reference: { entityId: "rel-matrix-1", versionId: "1" },
+          },
+        }),
+      );
+      expect(result).toMatchObject({ kind: "failed", error: { code, retryable } });
+      const verificationReader = createPostgresKnowledgeGovernanceReadAdapter({
+        db: fixture.runtime.db,
+        access: {
+          ...fixture.access,
+          verify: async () => {
+            throw error;
+          },
+        },
+        artifactStore: bodyStore(JSON.stringify(matrixDocument)),
+        readManifest,
+      });
+      expect(
+        await verificationReader.read(
+          queryFor(`q-verification-${code}`, {
+            operation: "list-definitions",
+            definitionType: "risk-matrix",
+          }),
+        ),
+      ).toMatchObject({ kind: "failed", error: { code, retryable } });
+    }
+  });
+
+  it("正文内容问题不可重试收口，已知基础设施错误按自身可重试性分类", async () => {
     const adapterWith = (store: ArtifactStoreV1, manifest?: typeof readManifest) =>
       createPostgresKnowledgeGovernanceReadAdapter({
         db: fixture.runtime.db,
@@ -1521,48 +1585,126 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
       }
     }
 
-    // 存储 I/O、未知错误、缺失的完成回执与 manifest 读取异常都是可重试技术故障，
-    // 不改写成 AUTHORIZATION_DENIED。
-    const incompleteCompletion = Promise.reject(
-      makeArtifactError("ARTIFACT_IO_FAILURE", "read.complete"),
+    // 已知错误严格按自身 retryable 保留分类：可重试仍是可重试技术故障，不可重试的是
+    // 终止失败，不再提示重试。诊断引用沿用 C04 错误自身，不另造诊断工件。
+    const openRetryable = makeArtifactError("ARTIFACT_IO_FAILURE", "read.open", [], true);
+    const openTerminal = makeArtifactError("ARTIFACT_IO_FAILURE", "read.open");
+    const completionRetryable = makeArtifactError(
+      "ARTIFACT_MAINTENANCE_BUSY",
+      "read.complete",
+      [],
+      true,
     );
-    // 这条回执由读面 await 收口；先标记已观察，避免运行器把它另报成未处理拒绝。
-    void incompleteCompletion.catch(() => undefined);
-    const technical = [
-      await adapterWith(
-        readStore(async () => {
-          throw makeArtifactError("ARTIFACT_IO_FAILURE", "read.open");
+    const completionTerminal = makeArtifactError("ARTIFACT_IO_FAILURE", "read.complete");
+    const manifestRetryable = makeArtifactError("ARTIFACT_IO_FAILURE", "read.manifest", [], true);
+    const manifestTerminal = makeArtifactError("ARTIFACT_REGISTRY_FAILURE", "read.manifest");
+    // 完成回执由读面 await 收口；先标记已观察，避免运行器把它另报成未处理拒绝。
+    const rejecting = (error: Error): Promise<void> => {
+      const completion = Promise.reject(error);
+      void completion.catch(() => undefined);
+      return completion;
+    };
+    const matrixBody = JSON.stringify(matrixDocument);
+    const infrastructureCases: readonly {
+      readonly queryId: string;
+      readonly store: ArtifactStoreV1;
+      readonly manifest?: typeof readManifest;
+      readonly expected: {
+        readonly code: "TRANSIENT_FAILURE" | "TERMINAL_FAILURE";
+        readonly retryable: boolean;
+        readonly error?: ArtifactStoreError;
+      };
+    }[] = [
+      // open：读取没有建立。
+      {
+        queryId: "q-open-retryable",
+        store: readStore(async () => {
+          throw openRetryable;
         }),
-      ).read(matrixQuery("q-store-io-failure")),
-      await adapterWith(
-        readStore(async () => {
+        expected: { code: "TRANSIENT_FAILURE", retryable: true, error: openRetryable },
+      },
+      {
+        queryId: "q-open-terminal",
+        store: readStore(async () => {
+          throw openTerminal;
+        }),
+        expected: { code: "TERMINAL_FAILURE", retryable: false, error: openTerminal },
+      },
+      // 未知异常没有可判定的可重试性：沿用既有可重试语义。
+      {
+        queryId: "q-open-unknown",
+        store: readStore(async () => {
           throw new Error("unexpected store failure");
         }),
-      ).read(matrixQuery("q-store-unknown-failure")),
-      await adapterWith(bodyStore(JSON.stringify(matrixDocument), incompleteCompletion)).read(
-        matrixQuery("q-missing-completion"),
-      ),
-      await adapterWith(bodyStore(JSON.stringify(matrixDocument)), async () => {
-        throw new Error("manifest io failure");
-      }).read(matrixQuery("q-manifest-io-failure")),
-      await createPostgresKnowledgeGovernanceReadAdapter({
-        // 数据库不可用时技术故障仍是可重试失败，不是权限拒绝。
-        db: {} as never,
-        access: fixture.access,
-        artifactStore: bodyStore(JSON.stringify(matrixDocument)),
-        readManifest,
-      }).read(
-        queryFor("q-database-failure", {
-          operation: "list-definitions",
-          definitionType: "risk-matrix",
-        }),
-      ),
+        expected: { code: "TRANSIENT_FAILURE", retryable: true },
+      },
+      // manifest：精确登记解析失败，未进入正文读取。
+      {
+        queryId: "q-manifest-retryable",
+        store: bodyStore(matrixBody),
+        manifest: async () => {
+          throw manifestRetryable;
+        },
+        expected: { code: "TRANSIENT_FAILURE", retryable: true, error: manifestRetryable },
+      },
+      {
+        queryId: "q-manifest-terminal",
+        store: bodyStore(matrixBody),
+        manifest: async () => {
+          throw manifestTerminal;
+        },
+        expected: { code: "TERMINAL_FAILURE", retryable: false, error: manifestTerminal },
+      },
+      {
+        queryId: "q-manifest-unknown",
+        store: bodyStore(matrixBody),
+        manifest: async () => {
+          throw new Error("manifest io failure");
+        },
+        expected: { code: "TRANSIENT_FAILURE", retryable: true },
+      },
+      // 完成回执：正文读到了，但这次读取没有完成，不能当作成功。
+      {
+        queryId: "q-completion-retryable",
+        store: bodyStore(matrixBody, rejecting(completionRetryable)),
+        expected: { code: "TRANSIENT_FAILURE", retryable: true, error: completionRetryable },
+      },
+      {
+        queryId: "q-completion-terminal",
+        store: bodyStore(matrixBody, rejecting(completionTerminal)),
+        expected: { code: "TERMINAL_FAILURE", retryable: false, error: completionTerminal },
+      },
     ];
-    for (const result of technical) {
+    for (const testCase of infrastructureCases) {
+      const result = await adapterWith(testCase.store, testCase.manifest).read(
+        matrixQuery(testCase.queryId),
+      );
       expect(result.kind).toBe("failed");
-      if (result.kind === "failed") {
-        expect(result.error).toMatchObject({ code: "TRANSIENT_FAILURE", retryable: true });
-      }
+      if (result.kind !== "failed") continue;
+      expect(result.error).toMatchObject({
+        code: testCase.expected.code,
+        retryable: testCase.expected.retryable,
+        ...(testCase.expected.error === undefined
+          ? {}
+          : { diagnosticRef: testCase.expected.error.diagnosticRef }),
+      });
+    }
+
+    // 数据库不可用时技术故障仍是可重试失败，不是权限拒绝。
+    const databaseFailure = await createPostgresKnowledgeGovernanceReadAdapter({
+      db: {} as never,
+      access: fixture.access,
+      artifactStore: bodyStore(matrixBody),
+      readManifest,
+    }).read(
+      queryFor("q-database-failure", {
+        operation: "list-definitions",
+        definitionType: "risk-matrix",
+      }),
+    );
+    expect(databaseFailure.kind).toBe("failed");
+    if (databaseFailure.kind === "failed") {
+      expect(databaseFailure.error).toMatchObject({ code: "TRANSIENT_FAILURE", retryable: true });
     }
   });
 });

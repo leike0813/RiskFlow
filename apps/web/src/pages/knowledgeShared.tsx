@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { StatusTag, type StatusTone } from "../components/StatusTag";
@@ -12,8 +12,6 @@ import type {
   GovernanceLifecycleStatus,
   GovernanceListItemView,
   GovernanceListPageView,
-  GovernanceReleaseView,
-  GovernanceRevisionView,
   KindRef,
 } from "../api/operations";
 import {
@@ -137,33 +135,14 @@ export function LifecycleFilters({
   );
 }
 
-/** 治理条目精确读取：优先当前发布，否则最新修订；两者皆无返回 null（定义无版本）。 */
-export const readGovernanceDetail = async (
-  projectId: string,
-  item: GovernanceListItemView,
-  signal: AbortSignal,
-): Promise<GovernanceReleaseView | GovernanceRevisionView | null> => {
-  if (item.currentReleaseRef !== undefined) {
-    return readKnowledgeRelease(projectId, item.currentReleaseRef, signal);
-  }
-  if (item.currentRevisionRef !== undefined) {
-    return readKnowledgeRevision(projectId, item.currentRevisionRef, signal);
-  }
-  return null;
-};
-
-export const lifecycleStatusOf = (
-  detail: GovernanceReleaseView | GovernanceRevisionView,
-): GovernanceLifecycleStatus =>
-  "releaseRef" in detail
-    ? detail.deactivatedAt !== undefined
-      ? "deactivated"
-      : "published"
-    : (detail.revisionStatus as GovernanceLifecycleStatus);
-
 /** 治理状态标签（知识页共用）。 */
-export function LifecycleTag({ status }: { status: GovernanceLifecycleStatus }) {
-  return <StatusTag tone={LIFECYCLE_TONE[status]}>{LIFECYCLE_LABEL[status]}</StatusTag>;
+export function LifecycleTag({ status }: { status: string }) {
+  const lifecycle = status as GovernanceLifecycleStatus;
+  return (
+    <StatusTag tone={LIFECYCLE_TONE[lifecycle] ?? "neutral"}>
+      {LIFECYCLE_LABEL[lifecycle] ?? status}
+    </StatusTag>
+  );
 }
 
 /** 精确选择：发布与修订两套互斥成套参数，另带可选的正文类型与条目定位。 */
@@ -244,36 +223,6 @@ export const exactSelectionKey = (selection: GovernanceExactSelectionV1): string
       : `revision:${selection.revisionRef.reference.entityId}@${selection.revisionRef.reference.versionId}`;
 
 /**
- * 治理目录查询：真实服务端有界页、状态筛选与游标续页。
- *
- * 筛选、工程或类型变化即清空旧游标，续页不串筛选；客户端不遍历目录补全正文。
- */
-export function useGovernanceCatalog(
-  definitionType: string,
-  status: GovernanceLifecycleStatus | undefined,
-) {
-  const { selector } = useEngineering();
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    setCursor(undefined);
-  }, [selector.projectId, definitionType, status]);
-  const query = usePageQuery<GovernanceListPageView>(
-    (projectId, signal) =>
-      listKnowledgeDefinitions(
-        projectId,
-        {
-          definitionType,
-          ...(status === undefined ? {} : { lifecycleStatus: status }),
-          ...(cursor === undefined ? {} : { cursor }),
-        },
-        signal,
-      ),
-    [selector.projectId, definitionType, status, cursor],
-  );
-  return { ...query, cursor, setCursor };
-}
-
-/**
  * 目录点击写入服务端返回的完整精确引用：发布与修订两套互斥，不手输 ID，
  * 也不以缺版本推断最新。
  */
@@ -287,6 +236,8 @@ export const governanceSelectionPath = (
   next.delete("releaseVersion");
   next.delete("knowledgeRevision");
   next.delete("knowledgeRevisionVersion");
+  next.delete("entry");
+  next.set("definitionType", item.definitionType);
   if (item.currentReleaseRef !== undefined) {
     next.set("release", item.currentReleaseRef.reference.entityId);
     next.set("releaseVersion", item.currentReleaseRef.reference.versionId);
@@ -348,6 +299,55 @@ export const readEntryParam = (searchParams: URLSearchParams): string | undefine
   return entry;
 };
 
+export const assertGovernanceEntry = (
+  body: GovernanceBodyView,
+  entry: string | undefined,
+): void => {
+  if (entry === undefined) return;
+  let found = false;
+  switch (body.definitionType) {
+    case "process-model":
+      found = body.nodes.some((item) => item.nodeId === entry);
+      break;
+    case "risk-mechanism":
+      found = body.mechanisms.some((item) => item.mechanismId === entry);
+      break;
+    case "structured-scoring-rule":
+      found = body.members.some((item) => item.rule.ruleId === entry);
+      break;
+    case "applicable-rule-set":
+      found =
+        body.includedMembers.some((item) => item.ruleId === entry) ||
+        body.decisions.some((item) => item.ruleId === entry);
+      break;
+    case "measure-library":
+      found = body.measures.some((item) => item.measureId === entry);
+      break;
+    case "standard-library":
+    case "case-library":
+      found = body.entries.some((item) => item.entryId === entry);
+      break;
+    case "indicator-system":
+      found = body.indicators.some((item) => item.indicatorId === entry);
+      break;
+    case "indicator-field-mapping":
+      found = body.mappings.some((item) => item.mappingId === entry);
+      break;
+    case "risk-acceptance-threshold":
+    case "monitoring-warning-threshold":
+      found = body.thresholds.some((item) => item.thresholdId === entry);
+      break;
+    case "joint-trigger-policy":
+      found = body.rules.some((item) => item.ruleId === entry);
+      break;
+    case "weight-set":
+    case "scoring-strategy":
+    case "risk-matrix":
+      break;
+  }
+  if (!found) throw clientError("NOT_FOUND");
+};
+
 /**
  * 三键成套引用（种类 + 标识 + 版本）。
  *
@@ -386,61 +386,53 @@ export interface GovernanceCatalogSectionPropsV1 {
  * 精确选择优先于目录：带成套参数时直接读目标版本，不依赖目录首页；目录筛选、工程切换
  * 与精确选择变化都会清空旧内容与游标，迟到响应不覆盖新上下文。
  */
-export function GovernanceCatalogSection({
+export function GovernanceCatalogSection(props: GovernanceCatalogSectionPropsV1) {
+  const { selector } = useEngineering();
+  const [searchParams] = useSearchParams();
+  return (
+    <GovernanceCatalogContent
+      key={JSON.stringify([selector, props.definitionType, searchParams.toString()])}
+      {...props}
+    />
+  );
+}
+
+function GovernanceCatalogContent({
   definitionType,
   title,
   emptyMessage,
-  allowedDefinitionTypes,
+  allowedDefinitionTypes = [definitionType],
   renderBody,
   basePath,
 }: GovernanceCatalogSectionPropsV1) {
-  const { selector } = useEngineering();
   const [searchParams, setSearchParams] = useSearchParams();
-  // 目录点击只改查询串：规范地址与工程上下文由路由与选择器保持。
-  const navigate = (path: string) => {
-    const query = path.includes("?") ? path.slice(path.indexOf("?") + 1) : "";
-    setSearchParams(new URLSearchParams(query));
-  };
-  const currentPath = basePath ?? `/knowledge/${definitionType}`;
-  // 选择校验放在查询回调内：非法选择按失败态收口，不在渲染期抛错。
-  const selectionKey = JSON.stringify([
-    searchParams.getAll("release"),
-    searchParams.getAll("releaseVersion"),
-    searchParams.getAll("knowledgeRevision"),
-    searchParams.getAll("knowledgeRevisionVersion"),
-    searchParams.getAll("definitionType"),
-    searchParams.getAll("entry"),
-  ]);
-  const [status, setStatus] = useState<GovernanceLifecycleStatus | undefined>(undefined);
+  const selectedType = searchParams.get("definitionType") ?? allowedDefinitionTypes[0];
+  const lifecycleValues = searchParams.getAll("lifecycleStatus");
+  const status =
+    selectedType === definitionType
+      ? (lifecycleValues[0] as GovernanceLifecycleStatus | undefined)
+      : undefined;
   const [cursor, setCursor] = useState<string | undefined>(undefined);
-
-  // 工程、筛选或精确选择变化即清空旧页：旧游标不串到新的筛选。
-  useEffect(() => {
-    setCursor(undefined);
-  }, [selector.projectId, status, selectionKey]);
-
-  const { state, retry } = usePageQuery<GovernanceCatalogSectionFacts>(
+  const currentPath = basePath ?? `/knowledge/${definitionType}`;
+  const selectionKey = searchParams.toString();
+  const selectionForSection = () => {
+    if (
+      lifecycleValues.length > 1 ||
+      (lifecycleValues.length === 1 && !Object.hasOwn(LIFECYCLE_LABEL, lifecycleValues[0]!))
+    ) {
+      throw clientError("NOT_FOUND");
+    }
+    const selection = readExactSelection(searchParams, allowedDefinitionTypes);
+    const entry = readEntryParam(searchParams);
+    return {
+      selection: selectedType === definitionType ? selection : { kind: "none" as const },
+      entry: selectedType === definitionType ? entry : undefined,
+    };
+  };
+  const catalog = usePageQuery<GovernanceListPageView | null>(
     async (projectId, signal) => {
-      const selection = readExactSelection(searchParams, allowedDefinitionTypes);
-      if (selection.kind === "release") {
-        const release = await readKnowledgeRelease(projectId, selection.releaseRef, signal);
-        if (release.body.definitionType !== definitionType) throw clientError("NOT_FOUND");
-        return {
-          exact: { body: release.body, ref: release.releaseRef },
-          current: null,
-          page: null,
-        };
-      }
-      if (selection.kind === "revision") {
-        const revision = await readKnowledgeRevision(projectId, selection.revisionRef, signal);
-        if (revision.body.definitionType !== definitionType) throw clientError("NOT_FOUND");
-        return {
-          exact: { body: revision.body, ref: revision.revisionRef },
-          current: null,
-          page: null,
-        };
-      }
-      const page: GovernanceListPageView = await listKnowledgeDefinitions(
+      if (selectionForSection().selection.kind !== "none") return null;
+      return listKnowledgeDefinitions(
         projectId,
         {
           definitionType,
@@ -449,30 +441,60 @@ export function GovernanceCatalogSection({
         },
         signal,
       );
-      // 目录分支同时给出当前版本正文：目录条目与正文各按自己的精确引用读取。
-      const first = page.items[0];
-      if (first === undefined) return { exact: null, current: null, page };
-      if (first.currentReleaseRef !== undefined) {
-        const release = await readKnowledgeRelease(projectId, first.currentReleaseRef, signal);
-        return { exact: null, current: { body: release.body, ref: release.releaseRef }, page };
-      }
-      if (first.currentRevisionRef !== undefined) {
-        const revision = await readKnowledgeRevision(projectId, first.currentRevisionRef, signal);
-        return { exact: null, current: { body: revision.body, ref: revision.revisionRef }, page };
-      }
-      return { exact: null, current: null, page };
     },
-    [selector.projectId, definitionType, status, cursor, selectionKey],
+    [definitionType, status, cursor, selectionKey],
+  );
+  const first = catalog.state.kind === "ready" ? catalog.state.value?.items[0] : undefined;
+  const currentSelection: GovernanceExactSelectionV1 =
+    first?.currentReleaseRef !== undefined
+      ? { kind: "release", releaseRef: first.currentReleaseRef }
+      : first?.currentRevisionRef !== undefined
+        ? { kind: "revision", revisionRef: first.currentRevisionRef }
+        : { kind: "none" };
+  const detail = usePageQuery<GovernanceExactBodyV1 | null>(
+    async (projectId, signal) => {
+      const { selection, entry } = selectionForSection();
+      const result = await readExactGovernanceBody(
+        projectId,
+        selection.kind === "none" ? currentSelection : selection,
+        definitionType,
+        signal,
+      );
+      if (result !== null) assertGovernanceEntry(result.body, entry);
+      return result;
+    },
+    [definitionType, selectionKey, status, cursor, exactSelectionKey(currentSelection)],
   );
 
   return (
-    <PageStateView state={state} title={title} emptyMessage={emptyMessage} onRetry={retry}>
-      {({ exact, current, page }) => (
-        <>
-          <LifecycleFilters value={status} onChange={setStatus} className="kme-filter-row" />
-          {exact !== null ? (
-            <Card title={title}>{renderBody(exact.body, exact.ref)}</Card>
-          ) : page === null ? null : (
+    <>
+      <LifecycleFilters
+        value={status}
+        onChange={(nextStatus) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("definitionType", definitionType);
+          if (nextStatus === undefined) next.delete("lifecycleStatus");
+          else next.set("lifecycleStatus", nextStatus);
+          for (const key of [
+            "release",
+            "releaseVersion",
+            "knowledgeRevision",
+            "knowledgeRevisionVersion",
+            "entry",
+          ])
+            next.delete(key);
+          setSearchParams(next);
+        }}
+        className="kme-filter-row"
+      />
+      <PageStateView
+        state={catalog.state}
+        title={title}
+        emptyMessage={emptyMessage}
+        onRetry={catalog.retry}
+      >
+        {(page) =>
+          page === null ? null : (
             <Card title={title}>
               {page.items.length === 0 ? (
                 <div className="kme-empty">{emptyMessage}</div>
@@ -484,22 +506,26 @@ export function GovernanceCatalogSection({
                     { key: "version", title: "当前版本" },
                     { key: "updatedAt", title: "更新时间" },
                   ]}
-                  rows={page.items.map((item) => ({
-                    key: item.definitionRef.reference.entityId,
-                    definition: item.definitionRef.reference.entityId,
-                    status: <LifecycleTag status={item.lifecycleStatus} />,
-                    version: item.currentReleaseRef?.reference.entityId ?? "—",
-                    updatedAt: item.updatedAt,
-                  }))}
+                  rows={page.items.map((item) => {
+                    const ref = item.currentReleaseRef ?? item.currentRevisionRef;
+                    return {
+                      key: item.definitionRef.reference.entityId,
+                      definition: item.definitionRef.reference.entityId,
+                      status: <LifecycleTag status={item.lifecycleStatus} />,
+                      version:
+                        ref === undefined
+                          ? "—"
+                          : `${ref.reference.entityId}@${ref.reference.versionId}`,
+                      updatedAt: item.updatedAt,
+                    };
+                  })}
                   onRowClick={(row) => {
-                    // 目录点击写入服务端返回的完整精确引用：不手输 ID，也不以缺版本推断最新。
                     const item = page.items.find(
-                      (entry) =>
-                        entry.definitionRef.reference.entityId ===
-                        (row.definition as string | undefined),
+                      (candidate) => candidate.definitionRef.reference.entityId === row.definition,
                     );
                     if (item === undefined) return;
-                    navigate(governanceSelectionPath(currentPath, item, searchParams));
+                    const path = governanceSelectionPath(currentPath, item, searchParams);
+                    setSearchParams(new URLSearchParams(path.slice(path.indexOf("?") + 1)));
                   }}
                 />
               )}
@@ -516,19 +542,36 @@ export function GovernanceCatalogSection({
                 )}
               </div>
             </Card>
-          )}
-          {exact === null && current !== null && (
-            <Card title={`${title}·当前版本`}>{renderBody(current.body, current.ref)}</Card>
-          )}
-        </>
-      )}
-    </PageStateView>
+          )
+        }
+      </PageStateView>
+      <PageStateView
+        state={detail.state}
+        title={`${title}正文`}
+        emptyMessage={emptyMessage}
+        onRetry={detail.retry}
+      >
+        {(value) =>
+          value === null ? null : (
+            <Card title={`${title}·所选版本`}>
+              <p className="mono">
+                {value.ref.kind === "knowledge-release" ? "发布" : "修订"} ·{" "}
+                {value.ref.reference.entityId}@{value.ref.reference.versionId}
+              </p>
+              {value.ref.kind === "knowledge-release" ? (
+                <LifecycleTag
+                  status={value.deactivatedAt === undefined ? "published" : "deactivated"}
+                />
+              ) : (
+                <LifecycleTag status={value.revisionStatus ?? "—"} />
+              )}
+              {value.effectiveFrom !== undefined && <p>生效时间：{value.effectiveFrom}</p>}
+              {value.deactivatedAt !== undefined && <p>停用时间：{value.deactivatedAt}</p>}
+              {renderBody(value.body, value.ref)}
+            </Card>
+          )
+        }
+      </PageStateView>
+    </>
   );
-}
-
-interface GovernanceCatalogSectionFacts {
-  readonly exact: { readonly body: GovernanceBodyView; readonly ref: KindRef } | null;
-  /** 目录分支的当前版本正文：与精确选择各读各的引用。 */
-  readonly current: { readonly body: GovernanceBodyView; readonly ref: KindRef } | null;
-  readonly page: GovernanceListPageView | null;
 }

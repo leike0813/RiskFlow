@@ -11,6 +11,7 @@ import {
   ReviewDecisionCommandV1Schema,
   type AuthorizationContextV1,
   type KnowledgeDefinitionTypeV1,
+  type KnowledgeGovernanceReadResultV1,
   type KnowledgeGovernanceResultV1,
   type KnowledgeModelingPortV1,
   type KnowledgeReleaseRefV1,
@@ -20,6 +21,7 @@ import {
   type ModuleErrorV1,
   type ReviewDecisionRefV1,
   type ReviewTaskRefV1,
+  type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type {
   AgentTaskFailureEvidenceReadRequestV1,
@@ -467,6 +469,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       readonly replay?: boolean;
       /** 身份隔离场景需要同一包正文：保持调用方内容不变，使 C04 摘要与首次提交一致。 */
       readonly samePackage?: boolean;
+      /** 收窄候选工件访问快照的来源：默认取目标 world 的全部来源版本。 */
+      readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
     },
   ): Promise<KnowledgeGovernanceResultV1> => {
     const projectId = options?.projectId ?? fixture.world.projectId;
@@ -495,6 +499,9 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       unique,
       IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
       projectId,
+      options?.sourceVersionRefs === undefined
+        ? undefined
+        : { sourceVersionRefs: options.sourceVersionRefs },
     );
     const command = KnowledgeGovernanceCommandV1Schema.parse({
       kind: "submit-revision",
@@ -626,6 +633,64 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       `${definitionType} submit`,
     );
     return (await publishRevision(adapter, revisionRef)).releaseRef;
+  };
+
+  /**
+   * D-06 真实治理读：同一受权主体另签 `knowledge-modeling.governance-read` 上下文，
+   * 正文由 reader 自己按登记 manifest 取用途、按当前来源授权读取。
+   */
+  const readGovernedRelease = async (
+    label: string,
+    knowledgeReleaseRef: KnowledgeReleaseRefV1,
+    projectId: string = fixture.world.projectId,
+  ) => {
+    const queryId = nextId(`c32-${label}`);
+    const authorization = await fixture.authorizationFor(
+      queryId,
+      "knowledge-modeling.governance-read",
+      projectId,
+    );
+    const query = {
+      kind: "governance-read" as const,
+      queryId,
+      projectId,
+      actorId: authorization.actorId,
+      requestedAt: tick(),
+      authorization,
+      payload: { operation: "read-definition-release" as const, knowledgeReleaseRef },
+    };
+    const result = await fixture.governanceRead.read(query);
+    return { authorization, result, query };
+  };
+
+  const releaseBodyOf = (result: KnowledgeGovernanceReadResultV1) => {
+    if (result.kind !== "succeeded" || result.result.kind !== "read-definition-release") {
+      throw new Error(`governance read did not return a release: ${JSON.stringify(result)}`);
+    }
+    return result.result;
+  };
+
+  /** 工件登记 manifest 的来源要求：`source_access_grant_refs` 是 C04 读取的必需授权集合。 */
+  const manifestSourceGrants = async (projectId: string, revisionRef: KnowledgeRevisionRefV1) => {
+    const row = await fixture.cleaning.postgres.adminPool.query<{
+      purpose_code: string;
+      source_access_grant_refs: readonly unknown[];
+    }>(
+      `SELECT manifest.purpose_code, manifest.source_access_grant_refs
+         FROM business.knowledge_revisions AS revision
+         JOIN business.artifact_manifests AS manifest
+           ON manifest.artifact_id = revision.candidate_artifact_entity_id
+          AND manifest.version_id = revision.candidate_artifact_version_id
+        WHERE revision.project_id = $1
+          AND revision.revision_id = $2
+          AND revision.version_id = $3`,
+      [projectId, revisionRef.reference.entityId, revisionRef.reference.versionId],
+    );
+    const manifest = row.rows[0];
+    if (manifest === undefined) {
+      throw new Error("the submitted revision has no registered manifest");
+    }
+    return manifest;
   };
 
   it("accepts a complete process-model package, records validation and binds the revision", async () => {
@@ -2799,4 +2864,169 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       error: { code: "BUSINESS_BLOCKED", blockerKind: "assessment-configuration-policy-required" },
     });
   }, 240_000);
+
+  /**
+   * D-06/IP-06：正式 C17 发布登记的是候选包用途，治理读只能经真实 C04 manifest 选到该用途。
+   * 既有 PG 治理读测试用 stub Map 与手工治理行，证明不了正式发布可读。
+   */
+  it("reads formal C17 standard-library and case-library releases through the governance reader", async () => {
+    const adapter = adapterFor();
+    const standardRelease = await submitAndPublish(
+      adapter,
+      "standard-library",
+      standardLibraryPackage(fixture.builderInput()),
+    );
+    const caseRelease = await submitAndPublish(
+      adapter,
+      "case-library",
+      caseLibraryPackage(fixture.builderInput()),
+    );
+
+    const standard = releaseBodyOf((await readGovernedRelease("standard", standardRelease)).result);
+    expect(standard.releaseRef).toEqual(standardRelease);
+    expect(standard.definitionType).toBe("standard-library");
+    expect(standard.body).toMatchObject({
+      definitionType: "standard-library",
+      entries: [
+        {
+          entryId: "standard-1",
+          level: "national",
+          standardIdentity: "GB-50446",
+          standardVersion: "2025",
+          clauseRefs: ["clause-3.2"],
+          applicability: { constructionMethod: ["variable-diameter-shield"] },
+        },
+      ],
+    });
+    // 证据来自提交时登记的修订，不回落到当前发布或目录。
+    expect(standard.evidenceReferences).toEqual(fixture.world.evidence.slice(0, 1));
+
+    const caseRead = releaseBodyOf((await readGovernedRelease("case", caseRelease)).result);
+    expect(caseRead.releaseRef).toEqual(caseRelease);
+    expect(caseRead.definitionType).toBe("case-library");
+    expect(caseRead.body).toMatchObject({
+      definitionType: "case-library",
+      entries: [
+        {
+          entryId: "case-1",
+          constructionMethod: "variable-diameter-shield",
+          engineeringConditions: ["condition-1"],
+          process: ["process-1"],
+          outcomes: ["outcome-1"],
+        },
+      ],
+    });
+    expect(caseRead.evidenceReferences).toEqual(fixture.world.evidence.slice(0, 1));
+
+    // 候选工件登记的用途码就是 C17 正式用途；正文读取没有自造用途码。
+    const manifest = await manifestSourceGrants(fixture.world.projectId, standard.revisionRef);
+    expect(manifest.purpose_code).toBe(IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1);
+  }, 240_000);
+
+  /**
+   * D-06：来源授权是 C06 当前事实。撤掉工件 manifest 必需的来源授权后，同一个原本合法的
+   * 读取身份必须被拒；读取身份另带一个与工件无关的来源授权不使历史正文失效。
+   */
+  it("revokes a required source grant and still tolerates unrelated grants", async () => {
+    const world = await fixture.createPreparationWorld("c17-governance-grants", ["csv", "xlsx"]);
+    const adapter = adapterFor();
+    const [required, unrelated] = world.sourceVersionRefs;
+    if (required === undefined || unrelated === undefined) {
+      throw new Error("the source-grant world must register two sources");
+    }
+    // 包正文与其证据都只属于必需来源：另一个来源与本次发布无关。
+    const requiredEvidence = world.evidence.filter(
+      (entry) => entry.sourceVersion.entityId === required.reference.entityId,
+    );
+    if (requiredEvidence.length === 0) {
+      throw new Error("the required source has no retained evidence segment");
+    }
+    const revisionRef = revisionOf(
+      await submitPackage(
+        adapter,
+        "standard-library",
+        standardLibraryPackage({
+          ...fixture.builderInput(),
+          projectId: world.projectId,
+          preparationSnapshotRef: world.snapshotRef,
+          evidence: requiredEvidence,
+        }),
+        {
+          projectId: world.projectId,
+          evidence: requiredEvidence,
+          // 工件只依赖一个来源：manifest 的必需授权集合因此只是一个来源。
+          sourceVersionRefs: [required],
+        },
+      ),
+      "source-grant standard-library submit",
+    );
+    const { releaseRef } = await publishRevision(adapter, revisionRef, world.projectId);
+    const manifest = await manifestSourceGrants(world.projectId, revisionRef);
+    expect(manifest.source_access_grant_refs).toHaveLength(1);
+
+    const before = await readGovernedRelease("grants-before", releaseRef, world.projectId);
+    expect(releaseBodyOf(before.result).body).toMatchObject({ definitionType: "standard-library" });
+    // 读取身份同时持有无关来源的授权：C04 判定「包含」而非「相等」，历史正文仍可读。
+    expect(before.authorization.sourceAccessGrantRefs).toHaveLength(2);
+
+    const adminPool = fixture.cleaning.postgres.adminPool;
+    // 受限来源的登记人始终保留访问，故撤权由另一个工程成员登记，读者本人才被排除。
+    const members = await adminPool.query<{ account_id: string }>(
+      `SELECT membership.account_id
+         FROM business.project_memberships AS membership
+         JOIN business.project_membership_revisions AS revision
+           ON revision.revision_id = membership.current_revision_id
+        WHERE membership.project_id = $1
+          AND revision.status = 'active'
+          AND membership.account_id <> $2
+        ORDER BY membership.account_id
+        LIMIT 1`,
+      [world.projectId, world.readAuthorization.actorId],
+    );
+    const registeredByAccountId = members.rows[0]?.account_id;
+    if (registeredByAccountId === undefined) {
+      throw new Error("the source-grant world must have a second active member");
+    }
+    const policy = await adminPool.query<{ source_access_grant_id: string; revision_no: number }>(
+      `SELECT policy.source_access_grant_id, revision.revision_no
+         FROM business.source_access_policies AS policy
+         JOIN business.source_access_policy_revisions AS revision
+           ON revision.revision_id = policy.current_revision_id
+        WHERE policy.project_id = $1
+          AND policy.source_entity_id = $2
+          AND policy.source_version_id = $3`,
+      [world.projectId, required.reference.entityId, required.reference.versionId],
+    );
+    const currentPolicy = policy.rows[0];
+    if (currentPolicy === undefined) throw new Error("the required source has no access policy");
+    const revokeAuthorization = await fixture.authorizationFor(
+      "c17-revoke-source-access",
+      "engineering-data.register-source-delivery",
+      world.projectId,
+    );
+    const revoked = await fixture.access.administerProject({
+      kind: "revise-source-access",
+      projectId: world.projectId,
+      commandId: "c17-revoke-source-access",
+      idempotencyKey: "c17-revoke-source-access",
+      expectedVersion: {
+        entityId: currentPolicy.source_access_grant_id,
+        versionId: String(currentPolicy.revision_no),
+      },
+      authorizationContextRef: revokeAuthorization.authorizationContextRef,
+      sourceVersionRef: required,
+      visibility: "restricted",
+      allowedAccountIds: [registeredByAccountId],
+      registeredByAccountId,
+      spatialScopeRefs: world.spatialScopeRefs,
+    });
+    expect(revoked.kind).toBe("source-access");
+
+    // 保留先前合法的完整上下文与查询身份；撤权后重放不能借历史快照读回正文。
+    const denied = await fixture.governanceRead.read(before.query);
+    expect(denied).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED", retryable: false },
+    });
+  }, 300_000);
 });

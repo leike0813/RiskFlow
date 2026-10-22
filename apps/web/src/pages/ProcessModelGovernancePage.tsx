@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { SectionTabs } from "../components/SectionTabs";
 import { useEngineering, useProjectPath } from "../api/engineering";
@@ -17,6 +18,18 @@ import "./ProcessModelPage.css";
 export default function ProcessModelGovernancePage() {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
+  const [searchParams] = useSearchParams();
+  const entries = searchParams.getAll("entry");
+  // 节点定位只认单一 entry；缺省或重复一律不定位，不猜测首个节点。
+  const nodeId =
+    entries.length === 1 && (entries[0] ?? "").length > 0 ? (entries[0] as string) : null;
+  // 只有 URL 带成套版本参数才算所选历史版本；目录当前版本不冒充。
+  const explicit = [
+    "release",
+    "releaseVersion",
+    "knowledgeRevision",
+    "knowledgeRevisionVersion",
+  ].some((key) => searchParams.has(key));
 
   return (
     <AppShell
@@ -39,18 +52,27 @@ export default function ProcessModelGovernancePage() {
           emptyMessage="当前工程尚无已发布工序模型"
           renderBody={(body: GovernanceBodyView, ref: KindRef) => {
             if (body.definitionType !== "process-model") return null;
+            // 两套互斥参数按完整引用种类构造：修订不能被写成发布参数，刷新仍读同一版本。
+            const versionParams = new URLSearchParams();
+            if (ref.kind === "knowledge-revision") {
+              versionParams.set("knowledgeRevision", ref.reference.entityId);
+              versionParams.set("knowledgeRevisionVersion", ref.reference.versionId);
+            } else {
+              versionParams.set("release", ref.reference.entityId);
+              versionParams.set("releaseVersion", ref.reference.versionId);
+            }
             return (
               <ProcessModelContent
                 nodes={body.nodes}
                 dependencyEdges={body.dependencyEdges}
-                releaseRef={ref.reference}
-                explicit
-                nodeId={null}
-                linkPath={(nodeId) =>
-                  projectPath(
-                    `/knowledge/process-model?release=${encodeURIComponent(ref.reference.entityId)}&releaseVersion=${encodeURIComponent(ref.reference.versionId)}&entry=${encodeURIComponent(nodeId)}`,
-                  )
-                }
+                subjectRef={ref}
+                explicit={explicit}
+                nodeId={nodeId}
+                linkPath={(target) => {
+                  const next = new URLSearchParams(versionParams);
+                  next.set("entry", target);
+                  return projectPath(`/knowledge/process-model?${next.toString()}`);
+                }}
               />
             );
           }}

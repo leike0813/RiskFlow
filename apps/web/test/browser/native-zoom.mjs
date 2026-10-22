@@ -23,7 +23,7 @@ const CHANGE_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../openspec/changes/redesign-governance-workspace",
 );
-const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence");
+const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence/recheck-2026-10-22");
 const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom");
 
 /** 三种桌面外窗口；每种都实际跑 100% 与原生 200%。 */
@@ -219,7 +219,12 @@ const runCombination = async ({ page, cdp, server, windowSize, zoom }) => {
   // 报告确认：生成确认可打开并取消，取消零写命令，焦点回到触发按钮。
   const commands = [];
   const onRequest = (request) => {
-    if (request.url().includes("/commands/")) commands.push(request.url());
+    if (
+      request.url().includes("/commands/") ||
+      request.url().endsWith("/queries/projection.export")
+    ) {
+      commands.push(request.url());
+    }
   };
   page.on("request", onRequest);
   await page.goto(governanceReportUrl(server));

@@ -273,13 +273,21 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   // 量化区间引用保留领域身份：不换成名称，也不换当前版本。
   await expect(page.getByText(/无已登记关联的量化区间正文/).first()).toBeVisible();
 
-  // 规范标准库与类比案例库：工程内没有已登记来源时如实给空态，不编造条目。
+  // 两库通过真实 C17 提交、复核和发布；读取合成正文及来源，不以空态代替正文验收。
   await page.goto(`${server.origin}/knowledge/standards?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "规范标准库", level: 1 })).toBeVisible();
-  await expect(page.getByText(/当前工程尚无已发布规范标准库/).first()).toBeVisible();
+  await expect(page.getByText("STD-SYN-001", { exact: true })).toBeVisible();
+  await expect(page.getByText("3.2.1", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: new RegExp(server.c34SourceVersionRef.reference.entityId) }),
+  ).toBeVisible();
   await page.goto(`${server.origin}/knowledge/cases?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "类比工程案例库", level: 1 })).toBeVisible();
-  await expect(page.getByText(/当前工程尚无已发布类比案例库/).first()).toBeVisible();
+  await expect(page.getByText("CASE-SYN-001", { exact: true })).toBeVisible();
+  await expect(page.getByText(/土仓压力下降/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: new RegExp(server.c34SourceVersionRef.reference.entityId) }),
+  ).toBeVisible();
 
   // 工序模型治理：与识别业务只读视图共享同一份已解析模型内容。
   await page.goto(`${server.origin}/knowledge/process-model?project=${server.projectId}`);

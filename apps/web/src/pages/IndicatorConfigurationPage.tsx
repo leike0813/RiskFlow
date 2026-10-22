@@ -3,7 +3,7 @@ import { Card } from "../components/Card";
 import { SectionTabs } from "../components/SectionTabs";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering } from "../api/engineering";
-import type { GovernanceBodyView } from "../api/operations";
+import type { AxisScoringStrategyView, GovernanceBodyView } from "../api/operations";
 import {
   GovernanceCatalogSection,
   INDICATOR_CONFIGURATION_LABELS_V1,
@@ -43,6 +43,7 @@ export default function IndicatorConfigurationPage() {
               definitionType={definitionType}
               title={INDICATOR_CONFIGURATION_LABELS_V1[definitionType]}
               emptyMessage={`当前工程尚无已发布${INDICATOR_CONFIGURATION_LABELS_V1[definitionType]}`}
+              allowedDefinitionTypes={INDICATOR_CONFIGURATION_TYPES_V1}
               renderBody={(body: GovernanceBodyView) => <ConfigurationBody body={body} />}
             />
           </div>
@@ -84,16 +85,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                   </div>
                   <div className="gov-field">
                     <div className="gov-field-label">适用条件</div>
-                    <div>
-                      {indicator.applicabilityConditions.length === 0
-                        ? "无登记"
-                        : indicator.applicabilityConditions
-                            .map(
-                              (condition) =>
-                                `${condition.dimension}：${condition.values.join("、")}`,
-                            )
-                            .join("；")}
-                    </div>
+                    <div>{conditionText(indicator.applicabilityConditions)}</div>
                   </div>
                 </div>
               </li>
@@ -116,6 +108,17 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                   <div className="gov-field">
                     <div className="gov-field-label">来源</div>
                     <div className="mono">{mapping.origin.kind}</div>
+                    {mapping.origin.kind === "source-field" ? (
+                      <div className="mono">
+                        {mapping.origin.documentType ?? "—"} ·{" "}
+                        {mapping.origin.fieldPath?.join(" / ") ?? "—"}
+                      </div>
+                    ) : (
+                      <div>
+                        {mapping.origin.monitoringIndicator ?? "—"} ·{" "}
+                        {mapping.origin.parameterCode ?? "—"} · {mapping.origin.metric ?? "—"}
+                      </div>
+                    )}
                   </div>
                   <div className="gov-field">
                     <div className="gov-field-label">单位</div>
@@ -185,20 +188,8 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
         <div className="gov-section-body">
           <ConfigurationHeader body={body} />
           <div className="gov-field-grid">
-            <div className="gov-field">
-              <div className="gov-field-label">可能性轴</div>
-              <div className="mono">{body.strategy.possibility.kind}</div>
-              {body.strategy.possibility.weightSetRef !== undefined && (
-                <div className="mono">
-                  {body.strategy.possibility.weightSetRef.entityId}@
-                  {body.strategy.possibility.weightSetRef.versionId}
-                </div>
-              )}
-            </div>
-            <div className="gov-field">
-              <div className="gov-field-label">后果轴</div>
-              <div className="mono">{body.strategy.consequence.kind}</div>
-            </div>
+            <StrategyAxis title="可能性轴" axis={body.strategy.possibility} />
+            <StrategyAxis title="后果轴" axis={body.strategy.consequence} />
           </div>
         </div>
       );
@@ -218,6 +209,12 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                 <div className="gov-entry-head">
                   <span className="gov-entry-title">{threshold.thresholdId}</span>
                   <span>最高可接受等级 {threshold.maximumAcceptedLevelId}</span>
+                </div>
+                <div className="gov-field-grid">
+                  <div className="gov-field">
+                    <div className="gov-field-label">适用条件</div>
+                    <div>{conditionText(threshold.applicabilityConditions)}</div>
+                  </div>
                 </div>
               </li>
             ))}
@@ -271,9 +268,15 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                   <span className="mono">{rule.operator}</span>
                   {rule.count !== undefined && <span>命中 {rule.count}</span>}
                 </div>
-                <div className="gov-field">
-                  <div className="gov-field-label">监测阈值</div>
-                  <div className="mono">{rule.monitoringThresholdIds.join("、")}</div>
+                <div className="gov-field-grid">
+                  <div className="gov-field">
+                    <div className="gov-field-label">监测阈值</div>
+                    <div className="mono">{rule.monitoringThresholdIds.join("、")}</div>
+                  </div>
+                  <div className="gov-field">
+                    <div className="gov-field-label">适用条件</div>
+                    <div>{conditionText(rule.applicabilityConditions)}</div>
+                  </div>
                 </div>
               </li>
             ))}
@@ -283,6 +286,43 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
     default:
       return null;
   }
+}
+
+/** 评分策略单轴：加权平均必须带权重集引用与取整口径，最大值为单一维度。 */
+function StrategyAxis({
+  title,
+  axis,
+}: {
+  readonly title: string;
+  readonly axis: AxisScoringStrategyView;
+}) {
+  return (
+    <div className="gov-field">
+      <div className="gov-field-label">{title}</div>
+      <div className="mono">{axis.kind}</div>
+      {axis.weightSetRef !== undefined && (
+        <div className="mono">
+          {axis.weightSetRef.entityId}@{axis.weightSetRef.versionId}
+        </div>
+      )}
+      {axis.rounding !== undefined && (
+        <div>
+          取整：{axis.rounding.mode} · {axis.rounding.decimalScale} 位小数
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 适用条件按原维度/取值逐条呈现，未登记不补默认值。 */
+function conditionText(
+  conditions: readonly { readonly dimension: string; readonly values: readonly string[] }[],
+): string {
+  return conditions.length === 0
+    ? "无登记"
+    : conditions
+        .map((condition) => `${condition.dimension}：${condition.values.join("、")}`)
+        .join("；");
 }
 
 /** 配置头：原包所属工程修订与配置兼容集合身份。 */

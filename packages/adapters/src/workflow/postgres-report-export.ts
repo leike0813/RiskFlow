@@ -822,14 +822,14 @@ class ReportExportService {
     if (scope === undefined) {
       return { kind: "failed", error: this.#blocked("report-preview", "export-scope-unavailable") };
     }
-    // 预览只取有界首页：引用超过页大小时由调用方续页，不扫描完整工程。
+    // 每次只取有界一页，精确来源与范围绑定沿原投影游标校验。
     const page = await this.#readOnePage({
       projectId: envelope.projectId,
       invocationId: `${envelope.queryId}:preview`,
       requestedAt: envelope.requestedAt,
       sourceRef,
       limit: REPORT_EXPORT_PAGE_SIZE_DEFAULT_V1,
-      cursor: undefined,
+      cursor: query.payload.cursor,
       verified,
       registration,
     });

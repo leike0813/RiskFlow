@@ -1,41 +1,45 @@
 import AppShell from "../components/AppShell";
 import { AssociatedObjects } from "../components/AssociatedObjects";
-import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
-import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { VersionTag } from "../components/VersionTag";
 import { useSearchParams } from "react-router-dom";
-import { useEngineering, usePageQuery } from "../api/engineering";
-import { clientError } from "../api/client";
-import {
-  listKnowledgeDefinitions,
-  readCurrentReleaseSet,
-  readKnowledgeRelease,
-  type GovernanceReleaseView,
-  type ScoringRuleMemberView,
+import { useEngineering } from "../api/engineering";
+import type {
+  GovernanceBodyView,
+  GradeIntervalView,
+  ScoringThresholdView,
 } from "../api/operations";
 import {
-  LifecycleTag,
+  GovernanceCatalogSection,
   RULE_DEFINITION_TYPES_V1,
   knowledgeTabs,
-  lifecycleStatusOf,
-  readExactGovernanceBody,
-  readExactSelection,
-  type GovernanceExactBodyV1,
 } from "./knowledgeShared";
 import "./RuleSetsPage.css";
 
-interface RuleSetFacts {
-  readonly ruleSetRelease: GovernanceReleaseView | null;
-  readonly scoringRules: ScoringRuleMemberView[];
-  readonly scoringRulesRelease: GovernanceReleaseView | null;
-  /** 精确选择的规则正文：与当前发布集合各自独立。 */
-  readonly exact: GovernanceExactBodyV1 | null;
-}
+const ruleTypeLabel = (type: string): string =>
+  type === "applicable-rule-set" ? "适用规则集" : "结构化评分规则";
 
-const ruleColumns: DataTableColumn[] = [
+const thresholdText = (thresholds: readonly ScoringThresholdView[]): string =>
+  thresholds
+    .map(
+      (threshold) =>
+        `${threshold.thresholdId} ${threshold.operator} ${String(threshold.value)}${
+          threshold.upperValue === undefined ? "" : `～${threshold.upperValue}`
+        }（得分 ${threshold.score}）`,
+    )
+    .join("；");
+
+const intervalText = (intervals: readonly GradeIntervalView[]): string =>
+  intervals
+    .map(
+      (interval) =>
+        `${interval.grade} [${interval.lowerBound ?? "—"}, ${interval.upperBound ?? "—"}]`,
+    )
+    .join("；");
+
+const scoringRuleColumns: DataTableColumn[] = [
   {
     key: "ruleId",
     title: "规则标识",
@@ -68,49 +72,33 @@ const ruleColumns: DataTableColumn[] = [
   {
     key: "ruleVersion",
     title: "规则版本",
-    width: 120,
-    render: (row) => (
-      <VersionTag>
-        {(row.ruleVersion as { entityId: string; versionId: string }).versionId}
-      </VersionTag>
-    ),
+    width: 220,
+    render: (row) => {
+      const version = row.ruleVersion as { entityId: string; versionId: string };
+      return (
+        <VersionTag>
+          {version.entityId}@{version.versionId}
+        </VersionTag>
+      );
+    },
   },
   {
     key: "ruleDetail",
     title: "阈值·区间·例外",
     render: (row) => {
       const detail = row.ruleDetail as {
-        readonly scoringThresholds: readonly {
-          readonly thresholdId: string;
-          readonly operator: string;
-          readonly value: string | number | boolean;
-        }[];
-        readonly gradeIntervals: readonly {
-          readonly grade: string;
-          readonly lowerBound?: number;
-          readonly upperBound?: number;
-        }[];
+        readonly scoringThresholds: readonly ScoringThresholdView[];
+        readonly gradeIntervals: readonly GradeIntervalView[];
         readonly exceptionClauses: readonly string[];
       };
-      return (
-        <span className="krs-rule-detail">
-          {detail.scoringThresholds
-            .map(
-              (threshold) =>
-                `${threshold.thresholdId} ${threshold.operator} ${String(threshold.value)}`,
-            )
-            .join("；")}
-          {detail.gradeIntervals
-            .map(
-              (interval) =>
-                `${interval.grade} [${interval.lowerBound ?? "—"}, ${interval.upperBound ?? "—"}]`,
-            )
-            .join("；")}
-          {detail.exceptionClauses.length > 0
-            ? `例外：${detail.exceptionClauses.join("、")}`
-            : "无例外"}
-        </span>
-      );
+      const parts = [
+        thresholdText(detail.scoringThresholds),
+        intervalText(detail.gradeIntervals),
+        detail.exceptionClauses.length > 0
+          ? `例外：${detail.exceptionClauses.join("、")}`
+          : "无例外",
+      ].filter((part) => part.length > 0);
+      return <span className="krs-thresholds">{parts.join("；")}</span>;
     },
   },
   {
@@ -142,59 +130,7 @@ export default function RuleSetsPage() {
   const { selector } = useEngineering();
   const [searchParams, setSearchParams] = useSearchParams();
   // 规则页的正文类型只有两类；精确选择与类型成套，不同时拼两套正文身份。
-  const selectedType = searchParams.getAll("definitionType")[0] ?? "structured-scoring-rule";
-  const selectionKey = JSON.stringify([
-    selectedType,
-    searchParams.getAll("release"),
-    searchParams.getAll("releaseVersion"),
-    searchParams.getAll("knowledgeRevision"),
-    searchParams.getAll("knowledgeRevisionVersion"),
-  ]);
-  const { state, retry } = usePageQuery<RuleSetFacts>(
-    async (projectId, signal) => {
-      // 选择校验放在查询回调内：非法选择按失败态收口，不在渲染期抛错。
-      const selection = readExactSelection(searchParams, RULE_DEFINITION_TYPES_V1);
-      if (selection.kind !== "none") {
-        const exact = await readExactGovernanceBody(projectId, selection, selectedType, signal);
-        if (exact === null) throw clientError("NOT_FOUND");
-        return {
-          ruleSetRelease: null,
-          scoringRules:
-            exact.body.definitionType === "structured-scoring-rule" ? exact.body.members : [],
-          scoringRulesRelease: null,
-          exact,
-        };
-      }
-      const releaseSet = await readCurrentReleaseSet(projectId, signal);
-      const ruleSetMember = releaseSet.find(
-        (member) => member.definitionType === "applicable-rule-set",
-      );
-      const ruleSetRelease =
-        ruleSetMember === undefined
-          ? null
-          : await readKnowledgeRelease(projectId, ruleSetMember.releaseRef, signal);
-
-      const scoringDefinitions = await listKnowledgeDefinitions(
-        projectId,
-        { definitionType: "structured-scoring-rule", lifecycleStatus: "published" },
-        signal,
-      );
-      const scoringDefinition = scoringDefinitions.items.find(
-        (item) => item.currentReleaseRef !== undefined,
-      );
-      const scoringRulesRelease =
-        scoringDefinition?.currentReleaseRef === undefined
-          ? null
-          : await readKnowledgeRelease(projectId, scoringDefinition.currentReleaseRef, signal);
-      const scoringRules =
-        scoringRulesRelease !== null &&
-        scoringRulesRelease.body.definitionType === "structured-scoring-rule"
-          ? scoringRulesRelease.body.members
-          : [];
-      return { ruleSetRelease, scoringRules, scoringRulesRelease, exact: null };
-    },
-    [selectionKey],
-  );
+  const selectedType = searchParams.get("definitionType") ?? "structured-scoring-rule";
 
   return (
     <AppShell
@@ -218,183 +154,142 @@ export default function RuleSetsPage() {
               type="button"
               className={`kme-filter${selectedType === type ? " kme-filter--active" : ""}`}
               onClick={() => {
+                if (type === selectedType) return;
                 const next = new URLSearchParams(searchParams);
                 next.set("definitionType", type);
+                // 换正文类型即换选择上下文：旧成套引用与条目不再匹配，清空而非回落。
+                for (const key of [
+                  "release",
+                  "releaseVersion",
+                  "knowledgeRevision",
+                  "knowledgeRevisionVersion",
+                  "entry",
+                ]) {
+                  next.delete(key);
+                }
                 setSearchParams(next);
               }}
             >
-              {type === "structured-scoring-rule" ? "结构化评分规则" : "适用规则集"}
+              {ruleTypeLabel(type)}
             </button>
           ))}
         </div>
 
-        <PageStateView
-          state={state}
-          title="评分规则"
-          emptyMessage="当前工程尚无已发布适用规则集"
-          forbiddenHint="当前角色不具备知识库读取权限"
-          onRetry={retry}
-        >
-          {(facts) => (
+        <GovernanceCatalogSection
+          definitionType={selectedType}
+          title={ruleTypeLabel(selectedType)}
+          emptyMessage={`当前筛选下没有${ruleTypeLabel(selectedType)}定义`}
+          allowedDefinitionTypes={RULE_DEFINITION_TYPES_V1}
+          basePath="/knowledge/rules"
+          renderBody={(body: GovernanceBodyView, ref) => (
             <>
-              {facts.exact !== null && (
-                <Card
-                  title="所选规则版本"
-                  extra={<VersionTag>{facts.exact.ref.reference.versionId}</VersionTag>}
-                  style={{ marginBottom: 16 }}
-                >
-                  {facts.exact.body.definitionType === "structured-scoring-rule" ? (
-                    <DataTable
-                      columns={ruleColumns}
-                      rows={facts.exact.body.members.map((member) => ({
-                        ruleId: member.rule.ruleId,
-                        indicatorItem: member.rule.indicatorItem,
-                        applicability: member.rule.applicability,
-                        reviewStatus: member.rule.reviewStatus,
-                        ruleVersion: member.rule.ruleVersion,
-                        ruleDetail: {
-                          scoringThresholds: member.rule.scoringThresholds,
-                          gradeIntervals: member.rule.gradeIntervals,
-                          exceptionClauses: member.rule.exceptionClauses,
-                        },
-                        evidenceReferences: member.evidenceReferences,
-                      }))}
-                    />
-                  ) : (
-                    <div className="krs-ruleset-grid">
-                      {facts.exact.body.definitionType === "applicable-rule-set" &&
-                        facts.exact.body.includedMembers.map((member) => (
-                          <div key={member.ruleId} className="krs-member">
-                            <span className="mono">{member.ruleId}</span>
-                            <VersionTag>
-                              {member.ruleVersion.entityId}@{member.ruleVersion.versionId}
-                            </VersionTag>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-                </Card>
-              )}
-              {facts.ruleSetRelease === null ||
-              facts.ruleSetRelease.body.definitionType !== "applicable-rule-set" ? (
-                <Card title="适用规则集">
-                  <div className="krs-empty">当前工程无已发布适用规则集（治理空态）</div>
-                </Card>
-              ) : (
-                <Card
-                  title={`适用规则集 ${facts.ruleSetRelease.definitionRef.reference.entityId}`}
-                  extra={
-                    <>
-                      <LifecycleTag status={lifecycleStatusOf(facts.ruleSetRelease)} />
-                      <VersionTag>{facts.ruleSetRelease.releaseRef.reference.versionId}</VersionTag>
-                    </>
-                  }
-                  style={{ marginBottom: 16 }}
-                >
-                  <div className="krs-ruleset-grid">
-                    <div className="krs-field">
-                      <div className="krs-field-label">生效时间</div>
-                      <div className="krs-field-value mono">
-                        {facts.ruleSetRelease.effectiveFrom}
-                      </div>
-                    </div>
-                    <div className="krs-field">
-                      <div className="krs-field-label">适用性元数据快照</div>
-                      <div className="krs-tags">
-                        <span className="krs-tag">
-                          工法：{facts.ruleSetRelease.body.applicability.constructionMethod}
-                        </span>
-                        <span className="krs-tag">
-                          地层：{facts.ruleSetRelease.body.applicability.stratumCondition}
-                        </span>
-                        <span className="krs-tag">
-                          阶段：{facts.ruleSetRelease.body.applicability.engineeringStage}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="krs-field">
-                      <div className="krs-field-label">成员规则版本清单（发布时冻结）</div>
-                      <div className="krs-member-list">
-                        {facts.ruleSetRelease.body.includedMembers.map((member) => (
-                          <span
-                            key={`${member.ruleId}@${member.ruleVersion.entityId}@${member.ruleVersion.versionId}`}
-                            className="krs-member"
-                          >
-                            <span className="mono">{member.ruleId}</span>
-                            <VersionTag>
-                              {member.ruleVersion.entityId}@{member.ruleVersion.versionId}
-                            </VersionTag>
-                          </span>
-                        ))}
-                        {facts.ruleSetRelease.body.includedMembers.length === 0 && (
-                          <span className="krs-conflict-note">无入选成员</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="krs-field">
-                      <div className="krs-field-label">适用性筛除决定</div>
-                      <div className="krs-member-list">
-                        {facts.ruleSetRelease.body.decisions
-                          .filter((decision) => decision.decision !== "included")
-                          .map((decision) => (
-                            <span
-                              key={`${decision.ruleId}@${decision.ruleVersion.entityId}@${decision.ruleVersion.versionId}`}
-                              className="krs-member"
-                            >
-                              <span className="mono">{decision.ruleId}</span>
-                              <span className="krs-conflict-note">
-                                {decision.decision} · {decision.reasonCode}
-                              </span>
-                            </span>
-                          ))}
-                        {facts.ruleSetRelease.body.decisions.filter(
-                          (decision) => decision.decision !== "included",
-                        ).length === 0 && <span className="krs-conflict-note">无筛除决定</span>}
-                      </div>
-                    </div>
-                  </div>
-                </Card>
-              )}
-
-              <Card
-                title="结构化评分规则"
-                extra={
-                  facts.scoringRulesRelease !== null ? (
-                    <VersionTag>
-                      {facts.scoringRulesRelease.releaseRef.reference.versionId}
-                    </VersionTag>
-                  ) : undefined
-                }
-              >
-                {facts.scoringRules.length === 0 ? (
-                  <div className="krs-empty">当前工程无已发布结构化评分规则</div>
-                ) : (
-                  <DataTable
-                    columns={ruleColumns}
-                    rows={facts.scoringRules.map((member) => ({
-                      ruleId: member.rule.ruleId,
-                      indicatorItem: member.rule.indicatorItem,
-                      applicability: member.rule.applicability,
-                      reviewStatus: member.rule.reviewStatus,
-                      ruleVersion: member.rule.ruleVersion,
-                      ruleDetail: {
-                        scoringThresholds: member.rule.scoringThresholds,
-                        gradeIntervals: member.rule.gradeIntervals,
-                        exceptionClauses: member.rule.exceptionClauses,
-                      },
-                      evidenceReferences: member.evidenceReferences,
-                    }))}
-                  />
-                )}
-              </Card>
-
-              {facts.ruleSetRelease !== null && (
-                <AssociatedObjects subjectRef={facts.ruleSetRelease.releaseRef} />
-              )}
+              <RuleBody body={body} />
+              <AssociatedObjects subjectRef={ref} />
             </>
           )}
-        </PageStateView>
+        />
       </div>
     </AppShell>
+  );
+}
+
+/** 当前发布与历史精确版本共用同一正文呈现：字段、成员、筛选决定与快照都不省略。 */
+function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
+  switch (body.definitionType) {
+    case "structured-scoring-rule":
+      return (
+        <DataTable
+          columns={scoringRuleColumns}
+          rows={body.members.map((member) => ({
+            ruleId: member.rule.ruleId,
+            indicatorItem: member.rule.indicatorItem,
+            applicability: member.rule.applicability,
+            reviewStatus: member.rule.reviewStatus,
+            ruleVersion: member.rule.ruleVersion,
+            ruleDetail: {
+              scoringThresholds: member.rule.scoringThresholds,
+              gradeIntervals: member.rule.gradeIntervals,
+              exceptionClauses: member.rule.exceptionClauses,
+            },
+            evidenceReferences: member.evidenceReferences,
+          }))}
+        />
+      );
+    case "applicable-rule-set":
+      return <RuleSetBody body={body} />;
+    default:
+      return null;
+  }
+}
+
+function RuleSetBody({
+  body,
+}: {
+  readonly body: Extract<GovernanceBodyView, { readonly definitionType: "applicable-rule-set" }>;
+}) {
+  return (
+    <div className="krs-ruleset-grid">
+      <div className="krs-field">
+        <div className="krs-field-label">业务时刻（requiredAt）</div>
+        <div className="krs-field-value mono">{body.requiredAt}</div>
+      </div>
+      <div className="krs-field">
+        <div className="krs-field-label">适用性元数据快照引用</div>
+        <div className="krs-field-value mono">
+          {body.applicabilitySnapshotRef.reference.entityId}@
+          {body.applicabilitySnapshotRef.reference.versionId}
+        </div>
+      </div>
+      <div className="krs-field">
+        <div className="krs-field-label">适用性元数据快照</div>
+        <div className="krs-tags">
+          <span className="krs-tag">工法：{body.applicability.constructionMethod}</span>
+          <span className="krs-tag">地层：{body.applicability.stratumCondition}</span>
+          <span className="krs-tag">阶段：{body.applicability.engineeringStage}</span>
+        </div>
+      </div>
+      <div className="krs-field">
+        <div className="krs-field-label">成员规则版本清单（发布时冻结）</div>
+        <div className="krs-member-list">
+          {body.includedMembers.map((member) => (
+            <span
+              key={`${member.ruleId}@${member.ruleVersion.entityId}@${member.ruleVersion.versionId}`}
+              className="krs-member"
+            >
+              <span className="mono">{member.ruleId}</span>
+              <VersionTag>
+                {member.ruleVersion.entityId}@{member.ruleVersion.versionId}
+              </VersionTag>
+            </span>
+          ))}
+          {body.includedMembers.length === 0 && (
+            <span className="krs-conflict-note">无入选成员</span>
+          )}
+        </div>
+      </div>
+      <div className="krs-field">
+        <div className="krs-field-label">逐条筛选决定（发布时冻结）</div>
+        <div className="krs-member-list">
+          {body.decisions.map((decision) => (
+            <span
+              key={`${decision.ruleId}@${decision.ruleVersion.entityId}@${decision.ruleVersion.versionId}`}
+              className="krs-member"
+            >
+              <span className="mono">{decision.ruleId}</span>
+              <VersionTag>
+                {decision.ruleVersion.entityId}@{decision.ruleVersion.versionId}
+              </VersionTag>
+              <span className="krs-conflict-note">
+                {decision.decision === "included" ? "入选" : "排除"} · {decision.reasonCode}
+                {decision.matchedDimensions.length > 0
+                  ? ` · 命中 ${decision.matchedDimensions.join("、")}`
+                  : ""}
+              </span>
+            </span>
+          ))}
+          {body.decisions.length === 0 && <span className="krs-conflict-note">无筛选决定</span>}
+        </div>
+      </div>
+    </div>
   );
 }

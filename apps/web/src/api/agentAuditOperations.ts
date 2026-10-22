@@ -854,6 +854,11 @@ export interface ReportPreviewView {
   readonly sourceRef: KindRef;
   readonly queryType: string;
   readonly itemCount: number;
+  readonly scope: {
+    readonly projectRevisionRef: KindRef;
+    readonly spatialScopeRefs: readonly KindRef[];
+    readonly asOfRecordedAt: string;
+  };
   readonly nextCursor?: string;
 }
 
@@ -862,6 +867,7 @@ export const readReportPreview = async (
   input: {
     readonly queryResultRef: KindRef;
     readonly exportPolicyRef: VersionRef;
+    readonly cursor?: string;
   },
   signal?: AbortSignal,
 ): Promise<ReportPreviewView> => {
@@ -873,15 +879,22 @@ export const readReportPreview = async (
         kind: "preview",
         queryResultRef: input.queryResultRef,
         exportPolicyRef: input.exportPolicyRef,
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       },
       ...(signal === undefined ? {} : { signal }),
     }),
   );
   if (result.kind !== "preview") throw drift();
+  const scope = asRecord(result.scope);
   return {
     sourceRef: asKindRef(result.sourceRef),
     queryType: asString(result.queryType),
     itemCount: asArray(result.items).length,
+    scope: {
+      projectRevisionRef: asKindRef(scope.projectRevisionRef),
+      spatialScopeRefs: asArray(scope.spatialScopeRefs).map(asKindRef),
+      asOfRecordedAt: asString(scope.asOfRecordedAt),
+    },
     ...(result.nextCursor === undefined ? {} : { nextCursor: asString(result.nextCursor) }),
   };
 };

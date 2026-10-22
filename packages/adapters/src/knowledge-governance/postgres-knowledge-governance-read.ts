@@ -4,6 +4,7 @@ import { sql, type Kysely } from "kysely";
 
 import {
   KnowledgeGovernanceReadQueryV1Schema,
+  DiagnosticArtifactRefV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceLifecycleFilterV1,
@@ -13,6 +14,7 @@ import {
   type KnowledgeGovernanceReadQueryV1,
   type KnowledgeGovernanceReadResultV1,
   type AuthorizationContextV1,
+  type DiagnosticArtifactRefV1,
   type KnowledgeRevisionLifecycleStatusV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
@@ -21,6 +23,7 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   ACCESS_POLICY_REF_V1,
+  AccessServiceError,
   type AuthorizationDecisionV1,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
@@ -190,8 +193,12 @@ const asIso = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 
 const governanceError = (
-  code: "AUTHORIZATION_DENIED" | "UNSUPPORTED_CONTRACT" | "TRANSIENT_FAILURE",
+  code: "AUTHORIZATION_DENIED" | "UNSUPPORTED_CONTRACT" | "TRANSIENT_FAILURE" | "TERMINAL_FAILURE",
   causalRunId: string,
+  diagnosticRef: DiagnosticArtifactRefV1 = {
+    kind: "diagnostic-artifact",
+    reference: { entityId: "knowledge-governance-read-failure", versionId: "1" },
+  },
 ): ModuleErrorV1 => {
   if (code === "AUTHORIZATION_DENIED") {
     return {
@@ -216,16 +223,25 @@ const governanceError = (
       causalRunId,
     } as ModuleErrorV1;
   }
+  if (code === "TERMINAL_FAILURE") {
+    // 终止失败不再提示重试；诊断引用沿用造成失败的 C04 错误，不另造诊断工件。
+    return {
+      code,
+      category: "technical",
+      retryable: false,
+      diagnosticRef,
+      stageCode: "knowledge-modeling.governance-read",
+      occurredAt: new Date().toISOString(),
+      causalRunId,
+    } as ModuleErrorV1;
+  }
   return {
     code,
     category: "technical",
     retryable: true,
     attempt: 1,
     retryPolicyRef: { entityId: "knowledge-governance-retry-policy", versionId: "1" },
-    diagnosticRef: {
-      kind: "diagnostic-artifact",
-      reference: { entityId: "knowledge-governance-read-failure", versionId: "1" },
-    },
+    diagnosticRef,
     stageCode: "knowledge-modeling.governance-read",
     occurredAt: new Date().toISOString(),
     causalRunId,
@@ -243,24 +259,37 @@ const denied = (queryId: string): KnowledgeGovernanceReadResultV1 =>
 const unsupported = (queryId: string): KnowledgeGovernanceReadResultV1 =>
   failed(governanceError("UNSUPPORTED_CONTRACT", queryId));
 
-const transient = (queryId: string): KnowledgeGovernanceReadResultV1 =>
-  failed(governanceError("TRANSIENT_FAILURE", queryId));
+const transient = (
+  queryId: string,
+  diagnosticRef?: DiagnosticArtifactRefV1,
+): KnowledgeGovernanceReadResultV1 =>
+  failed(governanceError("TRANSIENT_FAILURE", queryId, diagnosticRef));
+
+const terminal = (
+  queryId: string,
+  diagnosticRef: DiagnosticArtifactRefV1,
+): KnowledgeGovernanceReadResultV1 =>
+  failed(governanceError("TERMINAL_FAILURE", queryId, diagnosticRef));
 
 /** 治理正文读取的读取上界：与原 C32 读取上界一致，超限明确失败，不截断。 */
 const GOVERNANCE_BODY_MAX_BYTES_V1 = 4 * 1024 * 1024;
 
-/** 正文读取的收口形态：拒绝、内容不匹配、基础设施故障与成功互不混淆。 */
-type GovernanceArtifactTextOutcomeV1 =
-  | { readonly kind: "succeeded"; readonly text: string }
+/**
+ * 正文读取失败的收口形态：拒绝、内容不匹配、可重试与终止互不混淆。
+ * `diagnosticRef` 取自造成失败的 C04 错误，不另造诊断工件。
+ */
+type GovernanceBodyFailureV1 =
   | { readonly kind: "denied" }
   | { readonly kind: "unsupported" }
-  | { readonly kind: "transient" };
+  | { readonly kind: "transient"; readonly diagnosticRef?: DiagnosticArtifactRefV1 }
+  | { readonly kind: "terminal"; readonly diagnosticRef: DiagnosticArtifactRefV1 };
+
+type GovernanceArtifactTextOutcomeV1 =
+  { readonly kind: "succeeded"; readonly text: string } | GovernanceBodyFailureV1;
 
 type GovernanceBodyOutcomeV1 =
   | { readonly kind: "succeeded"; readonly body: KnowledgeGovernanceReadBodyV1 }
-  | { readonly kind: "denied" }
-  | { readonly kind: "unsupported" }
-  | { readonly kind: "transient" };
+  | GovernanceBodyFailureV1;
 
 /** 正文映射的统一出口：正文按公共联合定型，分支不再各自推断。 */
 const succeeded = (body: KnowledgeGovernanceReadBodyV1): GovernanceBodyOutcomeV1 => ({
@@ -268,11 +297,46 @@ const succeeded = (body: KnowledgeGovernanceReadBodyV1): GovernanceBodyOutcomeV1
   body,
 });
 
+/** 正文失败的统一出口：失败形态只由分类器决定，调用方逐字传播，不各自降级。 */
+const failedBody = (
+  queryId: string,
+  failure: GovernanceBodyFailureV1,
+): KnowledgeGovernanceReadResultV1 => {
+  switch (failure.kind) {
+    case "denied":
+      return denied(queryId);
+    case "unsupported":
+      return unsupported(queryId);
+    case "transient":
+      return transient(queryId, failure.diagnosticRef);
+    case "terminal":
+      return terminal(queryId, failure.diagnosticRef);
+  }
+};
+
 /**
  * C04 读取失败的分类：权限与目标缺失同形拒绝；不可重试的内容问题按内容不匹配收口；
- * 连接、I/O 与其它未知技术故障保留可重试语义——绝不改写成权限拒绝（design D-06）。
+ * 其余已知错误按自身 `retryable` 保留可重试/终止，未知技术故障沿用可重试语义——
+ * 绝不改写成权限拒绝，也不把终止失败提示成可重试（design D-06）。
  */
-const classifyArtifactReadError = (error: unknown): GovernanceArtifactTextOutcomeV1 => {
+const classifyArtifactReadError = (error: unknown): GovernanceBodyFailureV1 => {
+  if (error instanceof AccessServiceError) {
+    const details = error.details;
+    if (
+      details.code === "AUTHORIZATION_DENIED" ||
+      details.code === "AUTHENTICATION_REJECTED" ||
+      details.code === "PASSWORD_CHANGE_REQUIRED" ||
+      details.code === "SESSION_EXPIRED" ||
+      details.code === "SESSION_REVOKED"
+    ) {
+      return { kind: "denied" };
+    }
+    const diagnostic = DiagnosticArtifactRefV1Schema.safeParse(details.diagnosticRef);
+    if (!diagnostic.success) return { kind: "unsupported" };
+    return details.retryable
+      ? { kind: "transient", diagnosticRef: diagnostic.data }
+      : { kind: "terminal", diagnosticRef: diagnostic.data };
+  }
   if (error instanceof ArtifactStoreError) {
     if (error.code === "ARTIFACT_ACCESS_DENIED" || error.code === "ARTIFACT_REFERENCE_NOT_FOUND") {
       return { kind: "denied" };
@@ -286,7 +350,9 @@ const classifyArtifactReadError = (error: unknown): GovernanceArtifactTextOutcom
     ) {
       return { kind: "unsupported" };
     }
-    return { kind: "transient" };
+    return error.retryable
+      ? { kind: "transient", diagnosticRef: error.diagnosticRef }
+      : { kind: "terminal", diagnosticRef: error.diagnosticRef };
   }
   return { kind: "transient" };
 };
@@ -504,8 +570,8 @@ export interface PostgresKnowledgeGovernanceReadAdapterOptionsV1 {
    *
    * 页面为「列出定义/读一页目录」申请的上下文不带任何来源授权，而定义正文来自 C19 编制、
    * 其访问快照带来源授权——沿用列表上下文会让每一页正文都在 C04 关闭失败。正文因此按
-   * 自身用途另签：同一主体与工程、同一个读分支、独立请求身份；签不出来就沿用调用方
-   * 上下文由 C04 裁决，绝不在这里放宽访问快照检查。
+   * 自身用途另签：同一主体与工程、同一个读分支、独立请求身份；签发失败直接收口，
+   * 不复用历史上下文绕过当前来源授权。
    */
   readonly authorizeDownstream?: KnowledgeGovernanceDownstreamAuthorizerV1;
 }
@@ -574,12 +640,11 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       return failed(governanceError("UNSUPPORTED_CONTRACT", "knowledge-governance-read"));
     }
     const valid = parsed.data;
-    // 只有授权复核失败才是同形拒绝；操作内的数据库连接、I/O 与未知技术故障保留可重试
-    // 语义，不能被改写成 AUTHORIZATION_DENIED（design D-06）。
+    // 权限拒绝同形收口；授权服务与正文基础设施故障保留真实可重试性（design D-06）。
     try {
-      await this.#verify(valid);
-    } catch {
-      return denied(valid.queryId);
+      if ((await this.#verify(valid)) === undefined) return denied(valid.queryId);
+    } catch (error) {
+      return failedBody(valid.queryId, classifyArtifactReadError(error));
     }
     try {
       switch (valid.payload.operation) {
@@ -597,7 +662,9 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     }
   }
 
-  async #verify(query: KnowledgeGovernanceReadQueryV1): Promise<AuthorizationDecisionV1> {
+  async #verify(
+    query: KnowledgeGovernanceReadQueryV1,
+  ): Promise<AuthorizationDecisionV1 | undefined> {
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
@@ -605,7 +672,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.governance-read"],
       )
     ) {
-      throw new Error("governance read authorization denied");
+      return undefined;
     }
     const decision = await this.#access.verify({
       authorizationContextRef: query.authorization.authorizationContextRef,
@@ -616,8 +683,8 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       requestedSourceVersionRefs: [],
       requestedAt: query.authorization.decidedAt,
     });
-    if (decision.context.actorId !== query.actorId) {
-      throw new Error("governance read authorization denied");
+    if (decision.redacted || decision.context.actorId !== query.actorId) {
+      return undefined;
     }
     return decision;
   }
@@ -752,9 +819,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       revision.definition_type,
       revision.candidate_artifact_ref,
     );
-    if (body.kind === "denied") return denied(query.queryId);
-    if (body.kind === "unsupported") return unsupported(query.queryId);
-    if (body.kind === "transient") return transient(query.queryId);
+    if (body.kind !== "succeeded") return failedBody(query.queryId, body);
     return {
       kind: "succeeded",
       result: {
@@ -803,9 +868,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       revision.definition_type,
       revision.candidate_artifact_ref,
     );
-    if (body.kind === "denied") return denied(query.queryId);
-    if (body.kind === "unsupported") return unsupported(query.queryId);
-    if (body.kind === "transient") return transient(query.queryId);
+    if (body.kind !== "succeeded") return failedBody(query.queryId, body);
     return {
       kind: "succeeded",
       result: {
@@ -869,7 +932,8 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
    * 定义正文：按拥有方正式 Schema 解析后映射为只读 DTO。
    *
    * 失败分类不吞成同一形态（design D-06）：权限或目标缺失映射同形拒绝；JSON/Schema 与
-   * 工程/类型不匹配及超限按不可重试的内容问题收口；存储与 I/O 故障保留可重试语义。
+   * 工程/类型不匹配及超限按不可重试的内容问题收口；已知的存储错误按自身可重试性保留
+   * 可重试/终止，不把终止失败提示成重试。
    */
   async #readBody(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
@@ -1131,10 +1195,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     }
   }
 
-  /**
-   * 定义正文的读取身份：按 `knowledge-modeling.governance-read` 单独签发，签不出就沿用
-   * 调用方上下文。签发失败绝不降级成「当作有权限」——返回的上下文仍要过 C04 全部检查。
-   */
+  /** 正文消费当前授权；授权失败不得回退到调用方的历史快照。 */
   async #bodyReadAuthorization(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
     artifactRefValue: unknown,
@@ -1152,7 +1213,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       projectId: query.projectId,
       actorId: query.actorId,
       requestedAt: query.requestedAt,
-    }).catch(() => query.authorization);
+    });
   }
 
   /**
@@ -1160,7 +1221,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
    *
    * 用途码不在这里自造：C04 判定读取时 `purposeCode` 必须与 manifest 逐字相等，正式 C17
    * 候选包与旧已登记包的用途不同，自造用途会让正式发布在读面关闭失败。manifest 缺失或
-   * 越权同形拒绝；用途越界按内容不匹配收口；存储与 I/O 故障保留可重试语义。
+   * 越权同形拒绝；用途越界按内容不匹配收口；已知错误按自身可重试性保留可重试/终止。
    */
   async #readArtifactText(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
@@ -1172,8 +1233,10 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     let manifest: ArtifactManifestV1 | undefined;
     try {
       manifest = await this.#readManifest(query.projectId, parsedRef.data);
-    } catch {
-      return { kind: "transient" };
+    } catch (error) {
+      // manifest 读取与正文读取同一分类：登记缺失/越权同形拒绝，已知错误按自身
+      // 可重试性保留，技术异常不冒充缺失。
+      return classifyArtifactReadError(error);
     }
     if (manifest === undefined) return { kind: "denied" };
     if (manifest.access.projectId !== query.projectId) return { kind: "denied" };

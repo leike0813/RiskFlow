@@ -613,7 +613,12 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     if (cursor !== undefined && cursor.binding !== binding) throw closed("cursor-binding");
 
     const fromView = await this.#viewActivities(query, cursor, pageSize, asOfRecordedAt);
-    const fromAuditEntries = await this.#auditEntryActivities(query, pageSize, asOfRecordedAt);
+    const fromAuditEntries = await this.#auditEntryActivities(
+      query,
+      cursor,
+      pageSize,
+      asOfRecordedAt,
+    );
     const merged = [...fromView, ...fromAuditEntries]
       .sort((left, right) => compareActivityOrder(left, right))
       .slice(0, pageSize + 1);
@@ -708,6 +713,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
    */
   async #auditEntryActivities(
     query: Extract<ReviewAuditReadQueryV1, { readonly kind: "activities" }>,
+    cursor: ActivityCursorBinding | undefined,
     pageSize: number,
     asOfRecordedAt: string,
   ): Promise<ReviewActivityEntryV1[]> {
@@ -728,6 +734,12 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
         (target_ref ->> 'kind' = ${subject.kind}
           AND target_ref -> 'reference' ->> 'entityId' = ${reference.entityId}
           AND target_ref -> 'reference' ->> 'versionId' = ${reference.versionId})
+      `);
+    }
+    if (cursor !== undefined) {
+      builder = builder.where(sql<boolean>`
+        (recorded_at, 'business-audit'::text, audit_entry_id)
+          < (${new Date(cursor.keyA)}, ${cursor.keyB}::text, ${cursor.keyC}::text)
       `);
     }
     const rows = await builder

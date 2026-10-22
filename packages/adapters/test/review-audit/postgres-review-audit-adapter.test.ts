@@ -2430,6 +2430,50 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     expect(security.items).toEqual([]);
   }, 180_000);
 
+  it("业务审计同记录时点续页使用活动标识边界并在末页结束", async () => {
+    const authorization = authorizationFor("project-ui-business-pages");
+    const ids = ["generic-audit-a", "generic-audit-b"];
+    for (const id of ids) {
+      await requireFixture()
+        .runtime.db.insertInto("audit.entries")
+        .values({
+          audit_entry_id: id,
+          project_id: authorization.projectId,
+          action: "projection.export.generated",
+          target_ref: { kind: "query-result", reference: { entityId: id, versionId: "1" } },
+          actor_ref: authorization.actorId,
+          authorization_context_ref: authorization.authorizationContextRef,
+          version_ref: { entityId: id, versionId: "1" },
+          occurred_at: REVIEW_TEST_TIMESTAMP,
+          recorded_at: REVIEW_TEST_TIMESTAMP,
+          command_id: id,
+          idempotency_key: id,
+        })
+        .execute();
+    }
+    const reader = readAdapterFor(authorization);
+    const payload = {
+      sourceType: "business-audit",
+      pageSize: 1,
+      asOfRecordedAt: REVIEW_TEST_TIMESTAMP,
+    };
+    const first = await succeededPage(
+      reader,
+      activityQuery(authorization.projectId, authorization, payload),
+    );
+    expect(first.items.map((item) => item.activityId)).toEqual(["generic-audit-b"]);
+    if (first.nextCursor === undefined) throw new Error("missing business audit continuation");
+    const second = await succeededPage(
+      reader,
+      activityQuery(authorization.projectId, authorization, {
+        ...payload,
+        cursor: first.nextCursor,
+      }),
+    );
+    expect(second.items.map((item) => item.activityId)).toEqual(["generic-audit-a"]);
+    expect(second.nextCursor).toBeUndefined();
+  });
+
   it("活动按来源与主题筛选，续页沿固定记录时点且新增活动不污染历史分页", async () => {
     const authorization = authorizationFor("project-ui-paging");
     const writer = writerFor(authorization);

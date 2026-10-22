@@ -152,6 +152,7 @@ const policiesPayload = z.strictObject({});
 const previewPayload = z.strictObject({
   queryResultRef: QueryResultRefV1Schema,
   exportPolicyRef: VersionReferenceSchema,
+  cursor: IdentifierSchema.optional(),
 });
 const artifactPayload = z.strictObject({ exportArtifactRef: ExportArtifactRefV1Schema });
 const historyPayload = z.strictObject({

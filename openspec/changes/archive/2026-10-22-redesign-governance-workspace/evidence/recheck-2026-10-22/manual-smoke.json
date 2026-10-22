@@ -1,0 +1,46 @@
+{
+  "change": "redesign-governance-workspace",
+  "qualification": "合成样本，待甲方复核",
+  "transport": "real HTTPS + PostgreSQL/C04/C06 + production Web build",
+  "checks": {
+    "standardPublished": {
+      "entry": "STD-SYN-001",
+      "clause": "3.2.1",
+      "bodyAbsentHandled": true,
+      "screenshot": "standard-library.png"
+    },
+    "casePublished": {
+      "entry": "CASE-SYN-001",
+      "processAndOutcomeAndResponse": true,
+      "screenshot": "case-library.png"
+    },
+    "partialConfigurationFailure": {
+      "monitoringReadAborted": 1,
+      "acceptancePreserved": true,
+      "weightPreserved": true,
+      "screenshot": "config-partial-failure.png"
+    },
+    "missingExactEntry": {
+      "safeState": "forbidden",
+      "noFallbackBody": true
+    },
+    "auditContinuation": {
+      "firstCount": 25,
+      "afterCount": 50,
+      "firstPageRetained": true,
+      "duplicates": 0
+    },
+    "reportPreview": {
+      "firstItemCount": 7,
+      "nextPageRead": true,
+      "realCursor": true
+    },
+    "newGeneratedDownload": {
+      "directDownloadControl": true,
+      "actualJsonRead": true,
+      "itemCount": 14,
+      "downloadMatchesArtifact": true
+    }
+  },
+  "date": "2026-10-22T12:13:52.560Z"
+}

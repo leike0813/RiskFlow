@@ -7,17 +7,18 @@ import { VersionTag } from "../components/VersionTag";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { Icon } from "../components/icons";
 import { useProjectPath } from "../api/engineering";
-import type { ProcessModelEdgeView, ProcessModelNodeView } from "../api/operations";
+import type { KindRef, ProcessModelEdgeView, ProcessModelNodeView } from "../api/operations";
 
 /**
  * 工序模型正文：治理承载与识别业务只读视图共用的真实内容。
  *
  * 只抽取内容本身：选择、状态与地址仍由各自承载拥有，两处不共享入口语义。
+ * 版本头按完整引用种类区分发布与修订，不把修订称作发布。
  */
 export function ProcessModelContent({
   nodes,
   dependencyEdges,
-  releaseRef,
+  subjectRef,
   deactivatedAt,
   explicit,
   nodeId,
@@ -25,13 +26,16 @@ export function ProcessModelContent({
 }: {
   readonly nodes: readonly ProcessModelNodeView[];
   readonly dependencyEdges: readonly ProcessModelEdgeView[];
-  readonly releaseRef: { readonly entityId: string; readonly versionId: string };
+  readonly subjectRef: KindRef;
   readonly deactivatedAt?: string;
   readonly explicit: boolean;
   readonly nodeId: string | null;
   readonly linkPath: (nodeId: string) => string;
 }) {
   const projectPath = useProjectPath();
+  const versionLabel = subjectRef.kind === "knowledge-revision" ? "修订" : "发布";
+  const { entityId, versionId } = subjectRef.reference;
+  const versionText = `工序模型${versionLabel} ${entityId}@${versionId}`;
   const coveredKinds = new Set(nodes.map((node) => node.processKind));
   const missingKinds = PROCESS_NODE_VALUES.filter((kind) => !coveredKinds.has(kind));
   const equipment = [...new Set(nodes.flatMap((node) => node.equipmentRefs))];
@@ -49,17 +53,15 @@ export function ProcessModelContent({
   return (
     <>
       <div className="pm-header-tags">
-        <VersionTag>
-          工序模型发布 {releaseRef.entityId}@{releaseRef.versionId}
-        </VersionTag>
-        {explicit && <StatusTag tone="neutral">所选历史发布</StatusTag>}
+        <VersionTag>{versionText}</VersionTag>
+        {explicit && <StatusTag tone="neutral">所选历史{versionLabel}</StatusTag>}
         {deactivatedAt !== undefined && <StatusTag tone="failed">已停用</StatusTag>}
       </div>
 
       {nodeMissing && (
         <Card title="节点定位">
           <div className="pm-empty">
-            所选发布版本中没有节点 <span className="mono">{nodeId}</span>，无法定位。
+            所选{versionLabel}版本中没有节点 <span className="mono">{nodeId}</span>，无法定位。
           </div>
         </Card>
       )}
@@ -153,7 +155,7 @@ export function ProcessModelContent({
 
         <Card title="依赖关系">
           {edgeGroups.size === 0 ? (
-            <div className="pm-empty">已发布模型未登记依赖边</div>
+            <div className="pm-empty">该模型未登记依赖边</div>
           ) : (
             <ul className="pm-deps">
               {[...edgeGroups.entries()].map(([relationType, edges]) => (

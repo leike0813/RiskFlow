@@ -8,8 +8,10 @@ import {
   type ContentArtifactRefV1,
   type EvidenceReference,
   type IdentificationPreparationSnapshotRefV1,
+  type KnowledgeGovernanceReadPortV1,
   type KnowledgeReleaseRefV1,
   type SourceSegmentSetRefV1,
+  type SourceVersionRefV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 import type { IdentificationPreparationSnapshotV1 } from "@riskflow/contracts/workflows";
@@ -40,7 +42,10 @@ import {
   type IdentificationKnowledgeAuthorizationRequestV1,
   type PostgresIdentificationKnowledgeAdapterOptionsV1,
 } from "../../src/identification-knowledge/index.js";
-import { PostgresKnowledgeGovernanceAdapter } from "../../src/knowledge-governance/index.js";
+import {
+  PostgresKnowledgeGovernanceAdapter,
+  createPostgresKnowledgeGovernanceReadAdapter,
+} from "../../src/knowledge-governance/index.js";
 import type { KnowledgeGovernanceReviewAuthorizationProviderV1 } from "../../src/knowledge-governance/index.js";
 import type { PostgresScoringRulesAdapter } from "../../src/scoring-rules/index.js";
 import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
@@ -286,6 +291,11 @@ export interface IdentificationKnowledgeFixtureV1 {
   readonly world: IdentificationPreparationWorldV1;
   readonly policy: IdentificationKnowledgeValidationPolicyV1;
   readonly governance: PostgresKnowledgeGovernanceAdapter;
+  /**
+   * D-06：正式治理只读面。正文用途取自 C04 登记 manifest（不按类型猜码），
+   * 读取身份按同一个受权主体另签，来源授权取当前 C06 准予的集合。
+   */
+  readonly governanceRead: KnowledgeGovernanceReadPortV1;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
   readonly preparationReader: IdentificationPreparationKnowledgeReaderV1;
@@ -308,11 +318,19 @@ export interface IdentificationKnowledgeFixtureV1 {
     /** IP-11：C19 delegate 收到的精确命令；identification 分支必须保持为空。 */
     readonly assessmentBasisCommands: readonly AssessmentBasisResolveCommandV1[];
   };
-  /** 把审核包正文写入 C04（甲方已审核配置包导入路径）。 */
+  /**
+   * 把审核包正文写入 C04（甲方已审核配置包导入路径）。
+   *
+   * 默认按目标 world 的全部来源版本取得访问快照；`sourceVersionRefs` 可收窄为本次工件
+   * 真正依赖的来源，使「必需来源撤权 / 无关来源新增」两个场景走真实 C06 判定。
+   */
   putArtifact(
     value: unknown,
     purposeCode: string,
     projectId?: string,
+    options?: {
+      readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
+    },
   ): Promise<ContentArtifactRefV1>;
   readonly authorizationFor: (
     invocationId: string,
@@ -562,11 +580,35 @@ export const startIdentificationKnowledgeFixture =
       reviewAuthorizationProvider,
     });
     holder.governance = governance;
+    const governanceRead = createPostgresKnowledgeGovernanceReadAdapter({
+      db: cleaning.runtime.db,
+      access: cleaning.access,
+      artifactStore: cleaning.artifactStore,
+      // 用途只取自精确登记 manifest；没有 manifest 就没有合法用途。
+      readManifest: (projectId, artifactRef) =>
+        cleaning.artifactRegistry.readManifest(projectId, artifactRef),
+      // 正文另签同一个受权主体：来源授权取当前 C06 准予集合，撤权后自然收窄。
+      authorizeDownstream: async (request) => {
+        const known = readingCache.get(request.projectId);
+        return await authorizeBranch(
+          cleaning,
+          credential,
+          request.projectId,
+          request.invocationId,
+          request.branch,
+          {
+            spatialScopeRefs: request.requestedSpatialScopeRefs ?? known?.spatialScopeRefs ?? [],
+            sourceVersionRefs: request.requestedSourceVersionRefs ?? known?.sourceVersionRefs ?? [],
+          },
+        );
+      },
+    });
     return {
       cleaning,
       world,
       policy,
       governance,
+      governanceRead,
       transactionUnit: cleaning.transactionUnit,
       access: cleaning.access,
       preparationReader,
@@ -694,7 +736,7 @@ export const startIdentificationKnowledgeFixture =
         holder.reader = agentTaskAdapter;
         return { adapter, agentTaskAdapter, assessmentBasisCommands };
       },
-      putArtifact: async (value, purposeCode, projectId) => {
+      putArtifact: async (value, purposeCode, projectId, options) => {
         artifactSequence += 1;
         const targetProject = projectId ?? world.projectId;
         const targetContext = readingCache.get(targetProject) ?? world;
@@ -707,7 +749,7 @@ export const startIdentificationKnowledgeFixture =
           PREPARATION_READ_BRANCH,
           {
             spatialScopeRefs: targetContext.spatialScopeRefs,
-            sourceVersionRefs: targetContext.sourceVersionRefs,
+            sourceVersionRefs: options?.sourceVersionRefs ?? targetContext.sourceVersionRefs,
           },
         );
         const result = await cleaning.artifactStore.put(

@@ -646,6 +646,71 @@ describe("C35 报告导出适配器", () => {
     expect(history.result.items[0]?.exportPolicyRef).toEqual(POLICY_REF);
   });
 
+  it("报告预览沿原精确来源消费长游标，续页不重复首页且拒绝串来源", async () => {
+    for (const suffix of ["preview-a", "preview-b"]) {
+      await seedOverviewRun({
+        runId: `risk-flow-run:${PROJECT_ID}:${suffix}`,
+        runVersionId: sha(suffix),
+        suffix,
+      });
+    }
+    const sourceRef = await registerOverviewQuery(`query-preview-${"source".repeat(40)}`);
+    const { projection, report } = compose({ policies: [basePolicy()] });
+    const first = await report.reportRead.read(
+      readQuery("preview", "preview-page-1", {
+        queryResultRef: sourceRef,
+        exportPolicyRef: POLICY_REF,
+      }),
+    );
+    if (
+      first.kind !== "succeeded" ||
+      first.result.kind !== "preview" ||
+      first.result.nextCursor === undefined
+    ) {
+      throw new Error("expected preview continuation");
+    }
+    expect(first.result.nextCursor.length).toBeGreaterThan(512);
+    const items = [...first.result.items];
+    let cursor: string | undefined = first.result.nextCursor;
+    const seen = new Set<string>();
+    while (cursor !== undefined) {
+      expect(seen.has(cursor)).toBe(false);
+      seen.add(cursor);
+      expect(seen.size).toBeLessThanOrEqual(20);
+      const next = await report.reportRead.read(
+        readQuery("preview", `preview-page-${seen.size + 1}`, {
+          queryResultRef: sourceRef,
+          exportPolicyRef: POLICY_REF,
+          cursor,
+        }),
+      );
+      expect(next.kind, next.kind === "failed" ? next.error.stageCode : "").toBe("succeeded");
+      if (next.kind !== "succeeded" || next.result.kind !== "preview")
+        throw new Error("preview failed");
+      expect(next.result.scope).toEqual(first.result.scope);
+      items.push(...next.result.items);
+      cursor = next.result.nextCursor;
+    }
+    const exportArtifactRef = expectSucceededArtifactRef(
+      await projection.queryProjection.export(exportRequest("export-preview-pages", sourceRef)),
+    );
+    const artifact = await report.reportRead.read(
+      readQuery("artifact", "preview-artifact", { exportArtifactRef }),
+    );
+    if (artifact.kind !== "succeeded" || artifact.result.kind !== "artifact")
+      throw new Error("artifact failed");
+    expect(items).toEqual(artifact.result.body.items);
+    const other = await registerOverviewQuery("query-preview-other");
+    const crossed = await report.reportRead.read(
+      readQuery("preview", "preview-crossed", {
+        queryResultRef: other,
+        exportPolicyRef: POLICY_REF,
+        cursor: first.result.nextCursor,
+      }),
+    );
+    expect(crossed.kind).toBe("failed");
+  });
+
   it("同源同策略重放返回同一引用，且不产生第二份逻辑报告或重复审计", async () => {
     await seedOverviewRun({
       runId: `risk-flow-run:${PROJECT_ID}:replay`,

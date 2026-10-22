@@ -8,6 +8,7 @@ import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { useEngineering, usePageQuery, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
+import { IsoDateTimeSchema } from "@riskflow/contracts/common";
 import {
   readReviewActivities,
   type KindRef,
@@ -52,6 +53,9 @@ interface ActivityFeed {
 const useActivityFeed = (
   sourceType: string,
   subjectRef: KindRef | undefined | "invalid",
+  asOfRecordedAt: string | undefined | "invalid",
+  resultCode: string | undefined,
+  invalidFilter: boolean,
 ): {
   readonly state: PageState<ActivityFeed> | { readonly kind: "idle" };
   readonly retry: () => void;
@@ -59,12 +63,17 @@ const useActivityFeed = (
   usePageQuery<ActivityFeed>(
     async (projectId, signal) => {
       // 显式主题不合法：不发起任何读取，也不把范围悄悄放大成整个工程。
-      if (subjectRef === "invalid") throw clientError("NOT_FOUND");
+      if (invalidFilter || subjectRef === "invalid" || asOfRecordedAt === "invalid")
+        throw clientError("NOT_FOUND");
+      if (sourceType !== "全部" && SOURCE_TYPE_LABEL[sourceType] === undefined)
+        throw clientError("NOT_FOUND");
       const page = await readReviewActivities(
         projectId,
         {
           ...(sourceType === "全部" ? {} : { sourceType }),
           ...(subjectRef === undefined ? {} : { subjectRef }),
+          ...(asOfRecordedAt === undefined ? {} : { asOfRecordedAt }),
+          ...(resultCode === undefined ? {} : { resultCode }),
         },
         signal,
       );
@@ -75,6 +84,9 @@ const useActivityFeed = (
     },
     [
       sourceType,
+      asOfRecordedAt,
+      resultCode,
+      invalidFilter,
       subjectRef === undefined || subjectRef === "invalid"
         ? subjectRef
         : `${subjectRef.kind}@${subjectRef.reference.entityId}@${subjectRef.reference.versionId}`,
@@ -91,33 +103,60 @@ const activityRows = (feed: ActivityFeed) =>
 export default function AuditLogPage() {
   const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
+  return <AuditLogContent key={JSON.stringify([selector, searchParams.toString()])} />;
+}
+
+function AuditLogContent() {
+  const { selector } = useEngineering();
+  const [searchParams, setSearchParams] = useSearchParams();
   // 精确主题三键成套才定位：缺项、重复或空值由页面拒绝，不回落整个工程的活动。
   const subjectRef = readReferenceTriple(searchParams, [
     "subjectKind",
     "subjectId",
     "subjectVersion",
   ]);
-  const [sourceType, setSourceType] = useState<string>("全部");
+  const sourceType = searchParams.get("sourceType") ?? "全部";
+  const sourceTypes = searchParams.getAll("sourceType");
+  const resultCodes = searchParams.getAll("resultCode");
+  const resultCode = resultCodes[0];
+  const invalidFilter = sourceTypes.length > 1 || resultCodes.length > 1 || resultCode === "";
+  const times = searchParams.getAll("asOfRecordedAt");
+  const asOfRecordedAt =
+    times.length === 0
+      ? undefined
+      : times.length === 1 && IsoDateTimeSchema.safeParse(times[0]).success
+        ? times[0]
+        : "invalid";
   const [appended, setAppended] = useState<ActivityFeed | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailure, setMoreFailure] = useState<string | null>(null);
   /** 续页请求序号：工程切换后的迟到响应不再落到新上下文（design D-08）。 */
   const loadSequence = useRef(0);
+  const loadController = useRef<AbortController | null>(null);
 
-  // 工程或来源筛选切换：旧工程的已追加页、续页错误与在途续页一律作废。
-  useEffect(() => {
-    loadSequence.current += 1;
-    setAppended(null);
-    setMoreFailure(null);
-  }, [selector.projectId, sourceType]);
+  useEffect(
+    () => () => {
+      loadSequence.current += 1;
+      loadController.current?.abort();
+    },
+    [],
+  );
 
-  const { state, retry } = useActivityFeed(sourceType, subjectRef);
+  const { state, retry } = useActivityFeed(
+    sourceType,
+    subjectRef,
+    asOfRecordedAt,
+    resultCode,
+    invalidFilter,
+  );
   const firstCursor = state.kind === "ready" ? state.value.nextCursor : undefined;
-  const cursor = appended?.nextCursor ?? firstCursor;
+  const cursor = appended === null ? firstCursor : appended.nextCursor;
 
   /** 刷新只重取首屏：已追加的续页随首屏一起作废，避免新旧页混排。 */
   const refresh = () => {
     loadSequence.current += 1;
+    loadController.current?.abort();
+    setLoadingMore(false);
     setAppended(null);
     setMoreFailure(null);
     retry();
@@ -130,16 +169,24 @@ export default function AuditLogPage() {
     const asOf = state.kind === "ready" ? state.value.pages[0]?.asOfRecordedAt : undefined;
     const sequence = loadSequence.current + 1;
     loadSequence.current = sequence;
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
     setLoadingMore(true);
     setMoreFailure(null);
     try {
-      const page = await readReviewActivities(projectId, {
-        ...(sourceType === "全部" ? {} : { sourceType }),
-        ...(subjectRef === undefined || subjectRef === "invalid" ? {} : { subjectRef }),
-        // 续页沿用首屏固定读时点：本次翻页的历史不因后续新增活动而改变。
-        ...(asOf === undefined ? {} : { asOfRecordedAt: asOf }),
-        cursor,
-      });
+      const page = await readReviewActivities(
+        projectId,
+        {
+          ...(sourceType === "全部" ? {} : { sourceType }),
+          ...(subjectRef === undefined || subjectRef === "invalid" ? {} : { subjectRef }),
+          // 续页沿用首屏固定读时点：本次翻页的历史不因后续新增活动而改变。
+          ...(asOf === undefined ? {} : { asOfRecordedAt: asOf }),
+          ...(resultCode === undefined ? {} : { resultCode }),
+          cursor,
+        },
+        controller.signal,
+      );
       // 迟到的续页不追加到已切换的工程或筛选上。
       if (loadSequence.current !== sequence) return;
       setAppended((prev) => ({
@@ -150,7 +197,7 @@ export default function AuditLogPage() {
       if (loadSequence.current !== sequence) return;
       setMoreFailure(error instanceof Error ? error.message : "TERMINAL_FAILURE");
     } finally {
-      setLoadingMore(false);
+      if (loadSequence.current === sequence) setLoadingMore(false);
     }
   };
 
@@ -241,12 +288,13 @@ export default function AuditLogPage() {
       width: 240,
       render: (row) => {
         const subject = row.subjectRef as
-          { kind: string; reference: { entityId: string } } | undefined;
+          { kind: string; reference: { entityId: string; versionId: string } } | undefined;
         if (subject === undefined) return <span className="rv-muted">—</span>;
         return (
           <span className="rv-cell-stack">
             <span className="mono">{subject.kind}</span>
             <span className="rv-muted mono">{subject.reference.entityId}</span>
+            <span className="rv-muted mono">{subject.reference.versionId}</span>
           </span>
         );
       },
@@ -296,15 +344,38 @@ export default function AuditLogPage() {
                   className={`rv-chip${sourceType === value ? " rv-chip-active" : ""}`}
                   aria-pressed={sourceType === value}
                   onClick={() => {
-                    setSourceType(value);
-                    setAppended(null);
-                    setMoreFailure(null);
+                    const next = new URLSearchParams(searchParams);
+                    if (value === "全部") next.delete("sourceType");
+                    else next.set("sourceType", value);
+                    setSearchParams(next);
                   }}
                 >
                   {value === "全部" ? value : SOURCE_TYPE_LABEL[value]}
                 </button>
               ))}
             </div>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const value = String(new FormData(event.currentTarget).get("asOfRecordedAt") ?? "");
+                const next = new URLSearchParams(searchParams);
+                if (value === "") next.delete("asOfRecordedAt");
+                else next.set("asOfRecordedAt", value);
+                setSearchParams(next);
+              }}
+            >
+              <label>
+                记录时间上界（ISO 8601）
+                <input
+                  name="asOfRecordedAt"
+                  defaultValue={times[0] ?? ""}
+                  placeholder="2026-10-22T00:00:00.000Z"
+                />
+              </label>
+              <button type="submit" className="rv-btn">
+                应用记录时点
+              </button>
+            </form>
             <div className="rv-chip-note">
               {subjectRef === undefined
                 ? "未指定精确主题：呈现当前权限范围内的工程级活动"

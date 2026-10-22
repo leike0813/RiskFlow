@@ -91,7 +91,7 @@ export default function ProcessModelPage() {
                 <ProcessModelContent
                   nodes={release.body.nodes}
                   dependencyEdges={release.body.dependencyEdges}
-                  releaseRef={release.releaseRef.reference}
+                  subjectRef={release.releaseRef}
                   {...(release.deactivatedAt === undefined
                     ? {}
                     : { deactivatedAt: release.deactivatedAt })}

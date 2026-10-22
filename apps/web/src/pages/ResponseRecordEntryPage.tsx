@@ -17,11 +17,10 @@ import ResponseExecutionSection from "./ResponseExecutionSection";
 import ResponseFeedbackSection from "./ResponseFeedbackSection";
 import ResponseCalibrationSection from "./ResponseCalibrationSection";
 import {
-  RESPONSE_RECORD_KINDS,
-  RESPONSE_RELATION_KINDS,
   RESPONSE_RELATION_LABELS,
   RESPONSE_RELATION_RECORD_KINDS,
   buildResponseWorkspacePath,
+  parseLegacyResponseSelection,
   type ResponseRelationKind,
 } from "./responseShared";
 import "./assessment-response.css";
@@ -39,82 +38,124 @@ export default function ResponseRecordEntryPage() {
   const { selector } = useEngineering();
   const navigate = useNavigate();
 
-  const legacy = useMemo(() => resolveLegacyEntry(params, searchParams), [params, searchParams]);
+  const legacy = useMemo(
+    () => parseLegacyResponseSelection(params, searchParams),
+    [params, searchParams],
+  );
+  const taskRef = legacy.kind === "invalid" ? undefined : legacy.taskRef;
+
   const resolve = usePageQuery<WarningResponseResolveView>(
-    (projectId, signal) =>
-      legacy.kind !== "record" || legacy.entityId === ""
-        ? Promise.reject(new Error("missing legacy target"))
-        : readWarningResponseResolve(
-            projectId,
-            {
-              entityId: legacy.entityId,
-              targetKind: legacy.targetKind,
-              ...(legacy.version === "" ? {} : { versionId: legacy.version }),
-            },
-            signal,
-          ),
+    (projectId, signal) => {
+      // 已有子记录版本的旧地址不重新解析自身版本，直接由下方定位核验。
+      if (legacy.kind === "record") {
+        if (legacy.version !== "") return Promise.reject(new Error("explicit record version"));
+        return readWarningResponseResolve(
+          projectId,
+          { entityId: legacy.entityId, targetKind: legacy.targetKind },
+          signal,
+        );
+      }
+      // 纯登记只解析任务自身版本，不制造执行记录。
+      if (taskRef !== undefined) {
+        return readWarningResponseResolve(
+          projectId,
+          {
+            entityId: taskRef.reference.entityId,
+            targetKind: "task",
+            versionId: taskRef.reference.versionId,
+          },
+          signal,
+        );
+      }
+      return Promise.reject(new Error("missing legacy target"));
+    },
     [
       legacy.kind,
       legacy.kind === "record" ? legacy.entityId : "",
       legacy.kind === "record" ? legacy.version : "",
+      taskRef?.reference.entityId,
+      taskRef?.reference.versionId,
     ],
   );
 
-  // 旧地址无版本时：先经所属解析取得自身可见完整版本，再据其形成精确子记录引用；
-  // 已有版本时原样使用，不换成 latest。
-  const resolvedRef: KindRef | null =
-    resolve.state.kind === "ready" ? (resolve.state.value.refs[0] ?? null) : null;
-  const recordRef: KindRef | null =
-    legacy.kind !== "record" ? null : (legacy.recordRef ?? resolvedRef);
+  // 无版本旧地址：只接受所属解析给出的唯一可见版本，多义不任选。
+  const resolvedRef =
+    resolve.state.kind === "ready" && resolve.state.value.refs.length === 1
+      ? resolve.state.value.refs[0]
+      : undefined;
+  const recordRef = legacy.kind === "record" ? (legacy.recordRef ?? resolvedRef) : undefined;
 
-  // 纯登记入口：只带 task/taskVersion 时定位任务执行页签，不制造执行记录。
-  const legacyTaskRef: KindRef | null =
-    legacy.kind === "record" && legacy.relation === "execution" && legacy.taskRef !== undefined
-      ? legacy.taskRef
-      : null;
-
+  // 显式旧 task 与 execution 并存时把显式任务传入定位核验，缺失或多义即失败。
   const located = usePageQuery(
     (projectId, signal) =>
-      recordRef === null
+      recordRef === undefined
         ? Promise.reject(new Error("missing record"))
-        : locateWarningResponseRecord(projectId, recordRef, undefined, signal),
+        : locateWarningResponseRecord(
+            projectId,
+            recordRef,
+            taskRef === undefined ? {} : { warningResponseTaskRef: taskRef },
+            signal,
+          ),
     [
-      recordRef?.kind ?? "",
-      recordRef?.reference.entityId ?? "",
-      recordRef?.reference.versionId ?? "",
+      recordRef?.kind,
+      recordRef?.reference.entityId,
+      recordRef?.reference.versionId,
+      taskRef?.reference.entityId,
+      taskRef?.reference.versionId,
     ],
   );
 
-  // 旧地址无版本：按所属对象解析自身可见版本后回填地址，刷新与前进后退重建同一选择。
+  // 纯登记：唯一任务版本解析成功后 replace 到任务执行页签，不制造记录。
   useEffect(() => {
-    if (legacy.kind !== "record" || legacy.version !== "") return;
-    if (resolvedRef === null) return;
-    const next = new URLSearchParams(searchParams);
-    next.set("version", resolvedRef.reference.versionId);
-    setSearchParams(next, { replace: true });
-  }, [resolvedRef, legacy, searchParams, setSearchParams]);
-
-  // 旧地址有任务链：replace 到规范承载地址，避免后退循环。
-  // 真正导航而不是只改地址：落地页面与地址必须一致。
-  useEffect(() => {
-    if (recordRef === null || located.state.kind !== "ready") return;
+    if (legacy.kind === "registration" && taskRef !== undefined && resolvedRef !== undefined) {
+      navigate(
+        buildResponseWorkspacePath({
+          taskId: resolvedRef.reference.entityId,
+          version: resolvedRef.reference.versionId,
+          tab: "execution",
+          base: searchParams,
+        }),
+        { replace: true },
+      );
+      return;
+    }
+    if (legacy.kind !== "record" || recordRef === undefined) return;
+    if (located.state.kind !== "ready") return;
     const location = located.state.value.location;
-    if (location.kind !== "task" || location.taskRef === undefined) return;
-    const canonical = buildResponseWorkspacePath({
-      taskId: location.taskRef.reference.entityId,
-      version: location.taskRef.reference.versionId,
-      tab: legacy.kind === "record" ? legacy.relation : RESPONSE_RELATION_KINDS[0],
-      record: {
-        recordKind:
-          RESPONSE_RECORD_KINDS.find((kind) => kind === recordRef.kind) ?? "warning-record",
-        recordId: recordRef.reference.entityId,
-        recordVersion: recordRef.reference.versionId,
-      },
-      // 原地址的工程与动作上下文随规范地址一起保留。
-      base: searchParams,
-    });
-    navigate(canonical, { replace: true });
-  }, [located.state, recordRef, legacy, navigate, searchParams]);
+    if (location.kind === "task" && location.taskRef !== undefined) {
+      navigate(
+        buildResponseWorkspacePath({
+          taskId: location.taskRef.reference.entityId,
+          version: location.taskRef.reference.versionId,
+          tab: legacy.relation,
+          record: {
+            recordKind: RESPONSE_RELATION_RECORD_KINDS[legacy.relation],
+            recordId: recordRef.reference.entityId,
+            recordVersion: recordRef.reference.versionId,
+          },
+          // 原地址的工程与动作上下文随规范地址一起保留。
+          base: searchParams,
+        }),
+        { replace: true },
+      );
+      return;
+    }
+    // 合法独立来源：保留原永久地址，只把解析出的版本回填为精确选择。
+    if (legacy.version === "") {
+      const next = new URLSearchParams(searchParams);
+      next.set("version", recordRef.reference.versionId);
+      setSearchParams(next, { replace: true });
+    }
+  }, [
+    legacy,
+    taskRef,
+    resolvedRef,
+    recordRef,
+    located.state,
+    searchParams,
+    navigate,
+    setSearchParams,
+  ]);
 
   if (legacy.kind === "invalid") {
     return (
@@ -137,8 +178,7 @@ export default function ResponseRecordEntryPage() {
     );
   }
 
-  const relation: ResponseRelationKind =
-    legacy.kind === "record" ? legacy.relation : RESPONSE_RELATION_KINDS[0];
+  const relation: ResponseRelationKind = legacy.kind === "record" ? legacy.relation : "execution";
 
   return (
     <AppShell
@@ -155,41 +195,41 @@ export default function ResponseRecordEntryPage() {
           </div>
         </header>
 
-        <PageStateView
-          state={resolve.state}
-          title="记录定位"
-          emptyMessage="该地址未登记对应记录"
-          onRetry={resolve.retry}
-        >
-          {(value) => (
-            <Card title="解析结果">
-              <dl>
-                <FieldRow label="解析到的引用">
-                  {value.refs.map((ref) => (
-                    <VersionRefText
-                      key={`${ref.kind}-${ref.reference.entityId}`}
-                      reference={ref.reference}
-                    />
-                  ))}
-                </FieldRow>
-                {recordRef === null ? (
-                  <FieldRow label="说明">
-                    <span className="ar-note">该地址只表达任务登记入口，不制造子记录。</span>
+        {(legacy.kind === "record" && legacy.version === "") || taskRef !== undefined ? (
+          <PageStateView
+            state={resolve.state}
+            title="记录定位"
+            emptyMessage="该地址未登记对应记录"
+            onRetry={resolve.retry}
+          >
+            {(value) => (
+              <Card title="解析结果">
+                <dl>
+                  <FieldRow label="解析到的引用">
+                    {value.refs.map((ref) => (
+                      <VersionRefText
+                        key={`${ref.kind}-${ref.reference.entityId}`}
+                        reference={ref.reference}
+                      />
+                    ))}
                   </FieldRow>
-                ) : null}
-              </dl>
-            </Card>
-          )}
-        </PageStateView>
+                  {recordRef === undefined ? (
+                    <FieldRow label="说明">
+                      <span className="ar-note">该地址只表达任务登记入口，不制造子记录。</span>
+                    </FieldRow>
+                  ) : null}
+                </dl>
+              </Card>
+            )}
+          </PageStateView>
+        ) : null}
 
-        {recordRef === null && legacy.kind === "record" && legacy.relation === "execution" ? (
+        {legacy.kind === "registration" && taskRef === undefined ? (
           <Card title="执行登记" style={{ marginTop: 16 }}>
-            <ResponseExecutionSection
-              context={legacyTaskRef === null ? {} : { taskRef: legacyTaskRef }}
-            />
+            <p className="ar-note">请从处置任务选择登记，或打开已登记执行的精确地址继续反馈。</p>
           </Card>
         ) : null}
-        {recordRef === null ? null : (
+        {recordRef === undefined ? null : (
           <Card title="记录正文" style={{ marginTop: 16 }}>
             <PageStateView
               state={located.state}
@@ -229,82 +269,4 @@ const ResponseEntryBody = (input: {
     default:
       return <p className="ar-note">该类别暂无独立正文。</p>;
   }
-};
-
-/**
- * 旧地址解析（design D-08）：五类模板各自的参数形状严格对应。
- * 纯执行登记只表达任务与任务版本，不制造执行记录。
- */
-const resolveLegacyEntry = (
-  params: Record<string, string | undefined>,
-  searchParams: URLSearchParams,
-):
-  | {
-      readonly kind: "record";
-      readonly relation: ResponseRelationKind;
-      readonly targetKind: "recommendation" | "forecast" | "execution" | "feedback" | "calibration";
-      readonly entityId: string;
-      readonly version: string;
-      readonly recordRef: KindRef | undefined;
-      /** 纯登记入口带的任务引用：只恢复登记，不制造执行记录。 */
-      readonly taskRef?: KindRef;
-    }
-  | { readonly kind: "invalid" } => {
-  const version = searchParams.get("version") ?? "";
-  const task = searchParams.get("task") ?? "";
-  const taskVersion = searchParams.get("taskVersion") ?? "";
-  const execution = searchParams.get("execution") ?? "";
-  const build = (
-    relation: ResponseRelationKind,
-    targetKind: "recommendation" | "forecast" | "execution" | "feedback" | "calibration",
-    entityId: string,
-    recordVersion: string,
-  ) => ({
-    kind: "record" as const,
-    relation,
-    targetKind,
-    entityId,
-    version: recordVersion,
-    recordRef:
-      entityId === "" || recordVersion === ""
-        ? undefined
-        : ({
-            kind: RESPONSE_RELATION_RECORD_KINDS[relation],
-            reference: { entityId, versionId: recordVersion },
-          } satisfies KindRef),
-  });
-  if (params.recommendationId !== undefined) {
-    return build("recommendation", "recommendation", params.recommendationId, version);
-  }
-  if (params.predictionId !== undefined) {
-    return build("forecast", "forecast", params.predictionId, version);
-  }
-  if (params.feedbackId !== undefined) {
-    return build("feedback", "feedback", params.feedbackId, version);
-  }
-  if (params.suggestionId !== undefined) {
-    return build("calibration", "calibration", params.suggestionId, version);
-  }
-  // 纯登记入口：只带 task/taskVersion 时定位任务执行页签，不制造执行记录。
-  if (task !== "" && taskVersion !== "") {
-    return {
-      kind: "record",
-      relation: "execution",
-      targetKind: "execution",
-      entityId: execution,
-      version: version !== "" ? version : taskVersion,
-      recordRef:
-        execution === "" || version === ""
-          ? undefined
-          : ({
-              kind: "execution-record",
-              reference: { entityId: execution, versionId: version },
-            } satisfies KindRef),
-      taskRef: {
-        kind: "warning-response-task",
-        reference: { entityId: task, versionId: taskVersion },
-      },
-    };
-  }
-  return { kind: "invalid" };
 };

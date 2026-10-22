@@ -211,18 +211,19 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       taskVersion: warning.taskRef.reference.versionId,
     }),
   );
-  // 纯登记地址只表达任务与任务版本，不制造子记录：入口按关系标签呈现，不再有旧独立页标题。
-  await expect(page.locator("h1.page-title")).toHaveText("执行");
-  await expect(page.getByLabel("建议标识", { exact: true })).toHaveValue(
-    recommendationRef.reference.entityId,
-  );
-  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
-  await page.getByLabel("证据来源段标识").fill(server.sourceA.segmentIds[0]);
   await page
-    .getByLabel("证据来源版本标识")
-    .fill(server.sourceA.sourceVersionRef.reference.entityId);
+    .getByRole("combobox", { name: "正式建议", exact: true })
+    .selectOption(JSON.stringify(recommendationRef));
+  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await page.getByLabel("证据来源版本号").fill(server.sourceA.sourceVersionRef.reference.versionId);
+  await page.getByLabel("执行证据完整引用").fill(
+    JSON.stringify([
+      {
+        locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
+        sourceVersion: server.sourceA.sourceVersionRef.reference,
+      },
+    ]),
+  );
   await page.getByRole("button", { name: "登记执行", exact: true }).click();
   const executionResponse = page
     .waitForResponse((response) =>
@@ -241,16 +242,16 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     .toBe(executionRef.reference.versionId);
 
   // ---- 经真实 UI 登记反馈：执行/工件/快照/实际评估记录全部是精确引用 ----
-  await page.getByLabel("反馈工件标识").fill(server.feedbackArtifactRef.reference.entityId);
-  await page.getByLabel("反馈工件版本").fill(server.feedbackArtifactRef.reference.versionId);
+  await page.getByLabel("反馈工件完整引用").fill(JSON.stringify(server.feedbackArtifactRef));
   await page
-    .getByLabel("处置后监测快照标识")
-    .fill(server.settlementMonitoringSnapshotRef.reference.entityId);
+    .getByRole("combobox", { name: "处置后监测序列", exact: true })
+    .selectOption({ label: "地表沉降监测点 · 地表沉降" });
   await page
-    .getByLabel("处置后监测快照版本")
-    .fill(server.settlementMonitoringSnapshotRef.reference.versionId);
-  await page.getByLabel("实际评估记录标识").fill(warning.assessmentRecordRef.reference.entityId);
-  await page.getByLabel("实际评估记录版本").fill(warning.assessmentRecordRef.reference.versionId);
+    .getByRole("combobox", { name: "处置后监测快照", exact: true })
+    .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
+  await page
+    .getByRole("combobox", { name: "实际评估记录", exact: true })
+    .selectOption(JSON.stringify(warning.assessmentRecordRef));
   await expect(page.getByRole("button", { name: "登记反馈", exact: true })).toBeDisabled();
   await page.getByLabel("反馈发生时间").fill(await localDateTimeNow(page));
   await page.getByRole("button", { name: "登记反馈", exact: true }).click();
@@ -369,8 +370,9 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   // 刷新动作授权：replace 后的地址不带工程参数，按规范地址重新进入同一选择。
   await openWithLogin(page, withProject(workspaceAddress));
   await expect(page.locator("h1.page-title")).toHaveText("处置任务");
-  await page.getByLabel("复核决定标识").fill(reviewDecisionRef.reference.entityId);
-  await page.getByLabel("复核决定版本").fill(reviewDecisionRef.reference.versionId);
+  await page
+    .getByRole("combobox", { name: "已有整体决定", exact: true })
+    .selectOption(JSON.stringify(reviewDecisionRef));
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page
     .waitForResponse((response) =>

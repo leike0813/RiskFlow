@@ -1,7 +1,7 @@
 /**
  * C37 D-21：Outbox 事件的闭合 dispatch 表。
  *
- * 12 个已知事件逐项登记：
+ * 13 个已知事件逐项登记：
  * - 有消费者的交给该消费者在其原事务内产生幂等回执后才 acknowledge；
  * - 无后台消费者的做**显式 no-background-consumer 登记**，事件仍留在耐久日志与 SSE，
  *   acknowledge 不删除任何事实；
@@ -33,6 +33,7 @@ export const CLOSED_OUTBOX_EVENT_TYPES_V1 = Object.freeze([
   "warning.feedback-recorded.v1",
   "warning.calibration-suggestion-created.v1",
   "review.review-requested.v1",
+  "warning.task-closed.v1",
 ]);
 
 /** 每个事件对应的消费者名；稳定身份用于重投与幂等。 */
@@ -49,6 +50,7 @@ export const OUTBOX_CONSUMER_NAMES_V1 = Object.freeze({
   "warning.feedback-recorded.v1": NO_BACKGROUND_CONSUMER,
   "warning.calibration-suggestion-created.v1": NO_BACKGROUND_CONSUMER,
   "review.review-requested.v1": NO_BACKGROUND_CONSUMER,
+  "warning.task-closed.v1": NO_BACKGROUND_CONSUMER,
 });
 
 export class UnknownOutboxEventError extends Error {

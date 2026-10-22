@@ -214,13 +214,15 @@ describe("真实 Worker 生命周期接线", () => {
     const test = setup([
       claim("engineering.inputs-ready.v1"),
       claim("assessment.recorded.v1", "read-only"),
+      // 关闭事件进入同一闭合表后，正式 Worker 必须像其它无消费者事件一样确认而不重投。
+      claim("warning.task-closed.v1", "task-closed"),
     ]);
-    expect((await test.worker.runOnce())[1]).toBe(2);
+    expect((await test.worker.runOnce())[1]).toBe(3);
     expect(test.outbox.claimBatch).toHaveBeenCalledWith({
       policy: deploymentConfig.outbox,
       leaseOwner: deploymentConfig.instanceId,
     });
-    expect(test.outbox.acknowledge).toHaveBeenCalledTimes(2);
+    expect(test.outbox.acknowledge).toHaveBeenCalledTimes(3);
     expect(test.outbox.recordFailure).not.toHaveBeenCalled();
     expect(await test.worker.close()).toMatchObject({ settled: true });
     await test.worker.close();

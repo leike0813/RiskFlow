@@ -91,6 +91,10 @@ export interface WarningLifecyclePostgresFixtureV1 {
     readonly idempotencyKey?: string;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
     readonly reasonCode?: string;
+    /** true 时只获准另一空间：用于重放前撤权用例。 */
+    readonly restricted?: boolean;
+    /** 重签收窄范围必须换调用身份，业务命令信封身份保持不变。 */
+    readonly invocationId?: string;
   }): Promise<WarningResponseRecordCommandV1>;
   /** 未获准工程的身份声明命令：服务端必须在读取目标前失败闭合。 */
   foreignOpenCommand(input: {
@@ -102,6 +106,11 @@ export interface WarningLifecyclePostgresFixtureV1 {
     readonly commandId: string;
     readonly assessmentRecordRef: RiskAssessmentRecordRefV1;
   }): Promise<OpenWarningCommandV1>;
+  /** 同工程但仅获准另一空间的关闭命令：目标空间未获准时必须失败闭合。 */
+  spatiallyRestrictedCloseCommand(input: {
+    readonly commandId: string;
+    readonly warningResponseTaskRef: WarningResponseTaskRefV1;
+  }): Promise<WarningResponseRecordCommandV1>;
   /** 只按精确引用解析；`missing` 让提供者表现为未解析到策略（失败闭合用例）。 */
   /** C34 读契约的授权入口：与命令同走真实 C06 签发，身份即 queryId。 */
   readAuthorization(
@@ -113,10 +122,11 @@ export interface WarningLifecyclePostgresFixtureV1 {
     queryId: string,
     spatialScopeRefs: readonly unknown[],
   ): Promise<AuthorizationContextV1>;
-  /** 显式未接线的所属读依赖覆盖：按用例需要注入真实 C27/C41 窄读。 */
+  /** 显式未接线的所属读依赖覆盖：按用例需要注入真实 C27／C28／C41 窄读。 */
   withOwningReaders(readers: {
     readonly recommendations?: WarningResponseRecommendationReaderV1;
     readonly routeDecisions?: WarningResponseRouteDecisionReaderV1;
+    readonly lifecycle?: WarningResponseLifecycleReaderV1;
     readonly calibration?: WarningResponseCalibrationReaderV1;
   }): PostgresWarningLifecycleAdapter;
   /** 未获准空间的精确范围引用：用于验证目标存在与否均不可枚举。 */
@@ -208,9 +218,12 @@ export interface WarningLifecyclePostgresFixtureV1 {
     taskId: string,
     input?: { readonly commandId?: string; readonly reasonCode?: string },
   ): Promise<void>;
-  /** 预置审计主键冲突：open 事务内的审计写入真实失败，用于整体回滚证据。 */
-  preinsertAuditConflict(commandId: string): Promise<void>;
-  clearAuditConflict(commandId: string): Promise<void>;
+  /**
+   * 预置审计主键冲突：事务内的审计写入真实失败，用于整体回滚证据。
+   * `auditEntryId` 缺省指向 open 分支的审计条目；关闭分支传 `audit-<commandId>:warning-task-close`。
+   */
+  preinsertAuditConflict(commandId: string, auditEntryId?: string): Promise<void>;
+  clearAuditConflict(commandId: string, auditEntryId?: string): Promise<void>;
   assessWithMissingAssessment(): Promise<RiskAssessmentRecordRefV1>;
   close(): Promise<void>;
 }
@@ -366,9 +379,11 @@ export const startWarningLifecycleFixture = async (
       spatialScopeRefs: request.requestedSpatialScopeRefs,
     });
   // C27 正式建议与 C41 终局决定分属两个拥有方，本夹具不跨域代写：需要这些事实的用例
-  // 由各拥有方自己的夹具覆盖，这里显式未接线，一旦被误调用立即失败。
-  const unwiredOwningReader = (label: string): never => {
-    throw new Error(`C26 fixture seam 之外的所属读依赖未接线：${label}`);
+  // 由各拥有方自己的夹具覆盖。未接线的所属读按接缝契约返回稳定失败码，
+  // 消费方据此收口成安全失败，而不是抛裸异常。
+  const unwiredOwningView = (label: string) => {
+    void label;
+    return { kind: "failed", error: { code: "OWNING_READ_SEAM_NOT_INJECTED" } } as const;
   };
   /** 未接线的有界关系页按接缝契约返回失败结果：消费方据此收口成稳定失败码。 */
   const unwiredRelationPage = (label: string) => {
@@ -376,15 +391,18 @@ export const startWarningLifecycleFixture = async (
     return { kind: "failed", error: { code: "OWNING_READ_SEAM_NOT_INJECTED" } } as const;
   };
   const unwiredRecommendations: WarningResponseRecommendationReaderV1 = {
-    readRecommendationView: () => unwiredOwningReader("recommendations.readRecommendationView"),
+    readRecommendationView: async () => unwiredOwningView("recommendations.readRecommendationView"),
     readRecommendationRefsForTask: () => unwiredRelationPage("readRecommendationRefsForTask"),
     resolveRecommendationRefs: () => unwiredRelationPage("resolveRecommendationRefs"),
   };
   const unwiredRouteDecisions: WarningResponseRouteDecisionReaderV1 = {
-    readRouteDecision: () => unwiredOwningReader("routeDecisions.readRouteDecision"),
+    readRouteDecision: async () => unwiredOwningView("routeDecisions.readRouteDecision"),
+    readRouteDecisionByRef: async () => unwiredOwningView("routeDecisions.readRouteDecisionByRef"),
+    readRouteDecisionRefsForRecommendations: () =>
+      unwiredRelationPage("readRouteDecisionRefsForRecommendations"),
   };
   const unwiredCalibration: WarningResponseCalibrationReaderV1 = {
-    readCalibrationView: () => unwiredOwningReader("calibration.readCalibrationView"),
+    readCalibrationView: async () => unwiredOwningView("calibration.readCalibrationView"),
     readCalibrationRefsForDeviationFacts: () =>
       unwiredRelationPage("readCalibrationRefsForDeviationFacts"),
     readDeviationRecordForDeviationFact: () =>
@@ -392,11 +410,9 @@ export const startWarningLifecycleFixture = async (
     resolveCalibrationRefs: () => unwiredRelationPage("resolveCalibrationRefs"),
   };
   const unwiredLifecycle: WarningResponseLifecycleReaderV1 = {
-    readForecastView: () => unwiredOwningReader("lifecycle.readForecastView"),
-    readExecutionView: () => unwiredOwningReader("lifecycle.readExecutionView"),
-    readFeedbackView: () => unwiredOwningReader("lifecycle.readFeedbackView"),
-    readDecisionRefsForRecommendations: () =>
-      unwiredRelationPage("readDecisionRefsForRecommendations"),
+    readForecastView: async () => unwiredOwningView("lifecycle.readForecastView"),
+    readExecutionView: async () => unwiredOwningView("lifecycle.readExecutionView"),
+    readFeedbackView: async () => unwiredOwningView("lifecycle.readFeedbackView"),
     readForecastRefsForRecommendations: () =>
       unwiredRelationPage("readForecastRefsForRecommendations"),
     readExecutionRefsForRecommendations: () =>
@@ -405,6 +421,7 @@ export const startWarningLifecycleFixture = async (
       unwiredRelationPage("readFeedbackRefsForRecommendations"),
     readDeviationFactRefsForRecommendations: () =>
       unwiredRelationPage("readDeviationFactRefsForRecommendations"),
+    readDeviationFactSource: async () => unwiredOwningView("lifecycle.readDeviationFactSource"),
     resolveLifecycleRefs: () => unwiredRelationPage("resolveLifecycleRefs"),
   };
   const adapter = createPostgresWarningLifecycleAdapter({
@@ -537,6 +554,8 @@ export const startWarningLifecycleFixture = async (
     readonly idempotencyKey?: string;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
     readonly reasonCode?: string;
+    readonly restricted?: boolean;
+    readonly invocationId?: string;
   }): Promise<WarningResponseRecordCommandV1> =>
     WarningResponseRecordCommandV1Schema.parse({
       kind: "close-task",
@@ -547,7 +566,8 @@ export const startWarningLifecycleFixture = async (
       issuedAt: C26_FIXTURE_TIME,
       authorization: await authorizationFor({
         branch: "warning-response.close-task",
-        invocationId: input.commandId,
+        invocationId: input.invocationId ?? input.commandId,
+        ...(input.restricted === true ? { spatialScopeRefs: [restrictedScopeRef] } : {}),
       }),
       payload: {
         warningResponseTaskRef: input.warningResponseTaskRef,
@@ -676,6 +696,25 @@ export const startWarningLifecycleFixture = async (
           assessmentRecordRef: input.assessmentRecordRef,
         },
       }) as OpenWarningCommandV1;
+    },
+    async spatiallyRestrictedCloseCommand(input) {
+      return WarningResponseRecordCommandV1Schema.parse({
+        kind: "close-task",
+        commandId: input.commandId,
+        idempotencyKey: input.commandId,
+        projectId,
+        actorId: c25.managerId,
+        issuedAt: C26_FIXTURE_TIME,
+        authorization: await authorizationFor({
+          branch: "warning-response.close-task",
+          invocationId: input.commandId,
+          spatialScopeRefs: [restrictedScopeRef],
+        }),
+        payload: {
+          warningResponseTaskRef: input.warningResponseTaskRef,
+          reasonCode: "c26-restricted-close",
+        },
+      }) as WarningResponseRecordCommandV1;
     },
     async spatiallyRestrictedOpenCommand(input) {
       return OpenWarningCommandV1Schema.parse({
@@ -922,17 +961,17 @@ export const startWarningLifecycleFixture = async (
         throw new Error(`C26 fixture close failed: ${result.error.code}`);
       }
     },
-    async preinsertAuditConflict(commandId) {
+    async preinsertAuditConflict(commandId, auditEntryId) {
       await adminPool.query(
         `INSERT INTO audit.entries (audit_entry_id, project_id, action, target_ref, actor_ref, authorization_context_ref, version_ref, occurred_at, recorded_at, command_id, idempotency_key)
          VALUES ($1, $2, 'fixture.conflict', '{"kind":"project-revision","reference":{"entityId":"fixture","versionId":"1"}}', $3, '{"kind":"authorization-context","reference":{"entityId":"fixture","versionId":"1"}}', '{"entityId":"fixture","versionId":"1"}', NOW(), NOW(), $4, $4)
          ON CONFLICT (audit_entry_id) DO NOTHING`,
-        [`audit-${commandId}:warning-open`, projectId, c25.managerId, commandId],
+        [auditEntryId ?? `audit-${commandId}:warning-open`, projectId, c25.managerId, commandId],
       );
     },
-    async clearAuditConflict(commandId) {
+    async clearAuditConflict(commandId, auditEntryId) {
       await adminPool.query("DELETE FROM audit.entries WHERE audit_entry_id = $1", [
-        `audit-${commandId}:warning-open`,
+        auditEntryId ?? `audit-${commandId}:warning-open`,
       ]);
     },
     async assessWithMissingAssessment() {

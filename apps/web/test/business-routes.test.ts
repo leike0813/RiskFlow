@@ -124,3 +124,20 @@ describe("CH-2 精确模板匹配", () => {
     ).not.toThrow();
   });
 });
+
+describe("处置五类永久地址", () => {
+  it("五类永久处置模板精确匹配，未知后缀不吞入解析入口", () => {
+    for (const path of [
+      "/response/recommendations/rec-1",
+      "/response/predictions/forecast-1",
+      "/response/executions/register",
+      "/response/feedback/feedback-1",
+      "/response/calibrations/cal-1",
+    ]) {
+      expect(resolveWebRoute(path, BUSINESS_ROUTE_REGISTRY_V1).kind, path).toBe("matched");
+      expect(resolveWebRoute(`${path}/extra`, BUSINESS_ROUTE_REGISTRY_V1).kind, path).toBe(
+        "not-found",
+      );
+    }
+  });
+});

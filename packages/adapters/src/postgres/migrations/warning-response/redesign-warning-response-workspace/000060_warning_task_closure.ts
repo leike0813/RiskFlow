@@ -18,7 +18,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         AND closure_reason_code IS NULL
       )
       OR (
-        predecessor_version_id ~ '^[1-9][0-9]*$'
+        predecessor_version_id IS NOT NULL
+        AND closure_reason_code IS NOT NULL
+        AND predecessor_version_id ~ '^[1-9][0-9]*$'
         AND closure_reason_code <> ''
         AND status = 'closed'
       )

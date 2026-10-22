@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -19,6 +19,7 @@ import {
 } from "../api/operations";
 import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
+import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import "./assessment-response.css";
 
 /**
@@ -40,16 +41,27 @@ export default function ResponseRecommendationSection({
   onNavigate,
 }: ResponseRecommendationSectionProps) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { selector } = useEngineering();
+  const { selector, context } = useEngineering();
   const projectPath = useProjectPath();
   // 执行前监测快照是动作上下文，沿轴保留在地址上；刷新与旧地址跳转后仍可续。
   const preActionSnapshot = searchParams.get("preActionSnapshot") ?? "";
   const preActionSnapshotVersion = searchParams.get("preActionSnapshotVersion") ?? "";
+  const scopeKey = JSON.stringify([selector, context.revision, recordRef]);
+  const previousScope = useRef(scopeKey);
+  useEffect(() => {
+    if (previousScope.current === scopeKey) return;
+    previousScope.current = scopeKey;
+    const next = new URLSearchParams(searchParams);
+    next.delete("preActionSnapshot");
+    next.delete("preActionSnapshotVersion");
+    setSearchParams(next, { replace: true });
+  }, [scopeKey, searchParams, setSearchParams]);
   const [tick, setTick] = useState(0);
   const inputIdentity = JSON.stringify([
     selector.projectId,
     selector.revisionId,
     selector.assessmentSources,
+    context.revision,
     recordRef.kind,
     recordRef.reference.entityId,
     recordRef.reference.versionId,
@@ -62,7 +74,7 @@ export default function ResponseRecommendationSection({
 
   const recommendation = usePageQuery<RecommendationView>(
     (projectId, signal) => readResponseRecommendation(projectId, recordRef, signal),
-    [recordRef.reference.entityId, recordRef.reference.versionId, tick],
+    [recordRef.reference.entityId, recordRef.reference.versionId, context.revision, tick],
   );
 
   const scope = useProjectConfirmationScope();
@@ -85,11 +97,15 @@ export default function ResponseRecommendationSection({
           },
         };
 
-  const setSnapshotParam = (key: string, value: string): void => {
+  const selectSnapshot = (reference: KindRef | null): void => {
     const next = new URLSearchParams(searchParams);
-    if (value === "") next.delete(key);
-    else next.set(key, value);
-    setSearchParams(next);
+    next.delete("preActionSnapshot");
+    next.delete("preActionSnapshotVersion");
+    if (reference !== null) {
+      next.set("preActionSnapshot", reference.reference.entityId);
+      next.set("preActionSnapshotVersion", reference.reference.versionId);
+    }
+    setSearchParams(next, { replace: true });
   };
 
   const decidePlan = (
@@ -225,7 +241,12 @@ export default function ResponseRecommendationSection({
 
               <FieldCard title="人工决定">
                 {value.decision.kind === "failed" ? (
-                  <p className="ar-note">决定来源当前不可用（{value.decision.errorCode}）。</p>
+                  <p className="ar-note">
+                    决定来源当前不可用（{value.decision.errorCode}）。
+                    <button type="button" className="ar-chip" onClick={recommendation.retry}>
+                      重试决定来源
+                    </button>
+                  </p>
                 ) : value.decision.decision === undefined ? (
                   <p className="ar-note">尚未形成人工决定。</p>
                 ) : (
@@ -262,25 +283,12 @@ export default function ResponseRecommendationSection({
             </div>
 
             <Card title="采纳 / 拒绝" style={{ marginTop: 16 }}>
-              <label className="ar-form-field">
-                执行前监测快照标识
-                <input
-                  type="text"
-                  value={preActionSnapshot}
-                  onChange={(event) => setSnapshotParam("preActionSnapshot", event.target.value)}
-                  placeholder="采纳时必填：采纳路径据此建立真实等待运行"
-                />
-              </label>
-              <label className="ar-form-field">
-                执行前监测快照版本
-                <input
-                  type="text"
-                  value={preActionSnapshotVersion}
-                  onChange={(event) =>
-                    setSnapshotParam("preActionSnapshotVersion", event.target.value)
-                  }
-                />
-              </label>
+              <ResponseMonitoringPicker
+                key={JSON.stringify([selector, context.revision, recordRef])}
+                label="执行前监测"
+                value={monitorSnapshotRef}
+                onChange={selectSnapshot}
+              />
               <div className="wd-header-actions">
                 <ConfirmButton
                   label="采纳建议"

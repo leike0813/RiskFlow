@@ -187,7 +187,11 @@ const options = (overrides = {}) => {
     riskInputFacts: { readRiskInputFacts: () => undefined },
     identificationRead: { read: () => undefined },
     governance: { govern: () => undefined },
-    routeDecisions: { readRouteDecision: () => undefined },
+    routeDecisions: {
+      readRouteDecision: () => undefined,
+      readRouteDecisionByRef: () => undefined,
+      readRouteDecisionRefsForRecommendations: () => undefined,
+    },
     taskAuthorization: { authorize: () => undefined },
     reviewAuthorization: { authorize: () => undefined },
     measureReleaseReader: { readPublishedMeasureReleases: () => undefined },
@@ -477,6 +481,24 @@ describe("评估生产组合的装配契约", () => {
     expect(() =>
       createDeploymentAssessmentV1(options({ review: { requestReview: () => undefined } })),
     ).toThrow("DEPLOYMENT_ASSESSMENT_PORT_INVALID:review.verifyCalibrationSuggestionApproval");
+    // C26 的决定定位与决定关系分页都调用新 reader：只实现正文读取的对象不能通过装配。
+    expect(() =>
+      createDeploymentAssessmentV1(
+        options({ routeDecisions: { readRouteDecision: () => undefined } }),
+      ),
+    ).toThrow("DEPLOYMENT_ASSESSMENT_PORT_INVALID:routeDecisions.readRouteDecisionByRef");
+    expect(() =>
+      createDeploymentAssessmentV1(
+        options({
+          routeDecisions: {
+            readRouteDecision: () => undefined,
+            readRouteDecisionByRef: () => undefined,
+          },
+        }),
+      ),
+    ).toThrow(
+      "DEPLOYMENT_ASSESSMENT_PORT_INVALID:routeDecisions.readRouteDecisionRefsForRecommendations",
+    );
   });
 
   it("工程重复、策略工程不符与无绑定工程都拒绝装配", () => {

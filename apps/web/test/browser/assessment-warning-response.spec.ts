@@ -1030,31 +1030,23 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
     })}`,
   );
   await page.getByLabel("执行来源").selectOption("independent-action");
-  await page.getByLabel("措施发布标识").fill(server.measureLibraryReleaseRef.entityId);
-  await page.getByLabel("措施发布版本").fill(server.measureLibraryReleaseRef.versionId);
-  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
-  await page.getByLabel("证据来源段标识").fill(server.sourceA.segmentIds[0]);
   await page
-    .getByLabel("证据来源版本标识")
-    .fill(server.sourceA.sourceVersionRef.reference.entityId);
-  await page.getByLabel("证据来源版本号").fill(server.sourceA.sourceVersionRef.reference.versionId);
-  await page.getByLabel("措施发布版本").fill("unregistered-version");
-  await page.getByRole("button", { name: "登记执行", exact: true }).click();
-  const invalidExecution = page.waitForResponse((response) =>
-    response.url().endsWith("/commands/warning-response.record-execution"),
+    .getByRole("checkbox", {
+      name: `${server.measureLibraryReleaseRef.entityId}@${server.measureLibraryReleaseRef.versionId}`,
+      exact: true,
+    })
+    .check();
+  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
+  await page.getByLabel("执行证据完整引用").fill("[]");
+  await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
+  await page.getByLabel("执行证据完整引用").fill(
+    JSON.stringify([
+      {
+        locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
+        sourceVersion: server.sourceA.sourceVersionRef.reference,
+      },
+    ]),
   );
-  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
-  const invalidHttp = await invalidExecution;
-  expect(invalidHttp.status()).toBeGreaterThanOrEqual(400);
-  expect((await invalidHttp.json()).code).toBe("BUSINESS_BLOCKED");
-  expect(new URL(page.url()).searchParams.get("execution")).toBeNull();
-  // 终止失败：对话框如实给出安全错误摘要，只保留取消，计划不得被重试。
-  // 服务端错误码由上面的真实应答断言；此处锁确认层对终止失败的处理。
-  const blockedFailure = confirmationDialog(page).locator("[data-confirmation-state='error']");
-  await expect(blockedFailure).toContainText("不可重试");
-  await expect(confirmationDialog(page).getByRole("button", { name: "重试" })).toHaveCount(0);
-  await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
-  await page.getByLabel("措施发布版本").fill(server.measureLibraryReleaseRef.versionId);
   let releaseResponse;
   let recordSubmitted;
   const responseGate = new Promise((resolve) => {
@@ -1096,8 +1088,6 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   const executionRef = execution.result.executionRecordRef;
   await page.goto(
     `${server.origin}${withProject("/response/executions/register", {
-      task: real.taskRef.reference.entityId,
-      taskVersion: real.taskRef.reference.versionId,
       execution: executionRef.reference.entityId,
       version: executionRef.reference.versionId,
     })}`,
@@ -1105,16 +1095,16 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   await expect
     .poll(() => new URL(page.url()).searchParams.get("version"))
     .toBe(executionRef.reference.versionId);
-  await page.getByLabel("反馈工件标识").fill(server.feedbackArtifactRef.reference.entityId);
-  await page.getByLabel("反馈工件版本").fill(server.feedbackArtifactRef.reference.versionId);
+  await page.getByLabel("反馈工件完整引用").fill(JSON.stringify(server.feedbackArtifactRef));
   await page
-    .getByLabel("处置后监测快照标识")
-    .fill(server.settlementMonitoringSnapshotRef.reference.entityId);
+    .getByRole("combobox", { name: "处置后监测序列", exact: true })
+    .selectOption({ label: "地表沉降监测点 · 地表沉降" });
   await page
-    .getByLabel("处置后监测快照版本")
-    .fill(server.settlementMonitoringSnapshotRef.reference.versionId);
-  await page.getByLabel("实际评估记录标识").fill(real.assessmentRecordRef.reference.entityId);
-  await page.getByLabel("实际评估记录版本").fill(real.assessmentRecordRef.reference.versionId);
+    .getByRole("combobox", { name: "处置后监测快照", exact: true })
+    .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
+  await page
+    .getByRole("combobox", { name: "实际评估记录", exact: true })
+    .selectOption(JSON.stringify(real.assessmentRecordRef));
   await page.getByLabel("反馈发生时间").fill(await localDateTimeNow(page));
   await page.getByRole("button", { name: "登记反馈", exact: true }).click();
   const feedbackResponse = page.waitForResponse((response) =>
@@ -1150,6 +1140,46 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   expect(read.body.result.governance.kind).toBe("succeeded");
   expect(read.body.result.governance.deviationRecord).toBeUndefined();
   expect(read.body.result.governance.calibrationRefs).toEqual([]);
+  // 链接定位迟到时，工程切换不能被旧响应导航回去。
+  let releaseLocation;
+  let markLocation;
+  const locationGate = new Promise((resolve) => {
+    releaseLocation = resolve;
+  });
+  const locationStarted = new Promise((resolve) => {
+    markLocation = resolve;
+  });
+  const delayLocation = async (route) => {
+    const payload = route.request().postDataJSON().payload;
+    if (payload.operation !== "locate-record" || payload.recordRef.kind !== "execution-record") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    markLocation();
+    await locationGate;
+    await route.fulfill({ response }).catch(() => undefined);
+  };
+  await page.route("**/queries/warning-response.read", delayLocation);
+  try {
+    await page.getByRole("button", { name: executionRef.reference.entityId, exact: true }).click();
+    await locationStarted;
+    await page.evaluate(() => {
+      const target = new URL(location.href);
+      target.searchParams.set("project", "demo-switched-project");
+      target.searchParams.delete("assessmentSources");
+      history.pushState({}, "", target);
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expectSelectedProject(page, "demo-switched-project");
+    releaseLocation();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("project"))
+      .toBe("demo-switched-project");
+  } finally {
+    releaseLocation();
+    await page.unroute("**/queries/warning-response.read", delayLocation);
+  }
 });
 
 test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建议，批准只生成未发布草案", async ({
@@ -1244,13 +1274,13 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   await page.goto(
     `${server.origin}${withProject(`/response/recommendations/${recommendationRef.reference.entityId}`, { version: recommendationRef.reference.versionId })}`,
   );
-  await page
-    .getByLabel("执行前监测快照标识")
-    .fill(server.settlementMonitoringSnapshotRef.reference.entityId);
   await expect(page.getByRole("button", { name: "采纳建议", exact: true })).toBeDisabled();
   await page
-    .getByLabel("执行前监测快照版本")
-    .fill(server.settlementMonitoringSnapshotRef.reference.versionId);
+    .getByRole("combobox", { name: "执行前监测序列", exact: true })
+    .selectOption({ label: "地表沉降监测点 · 地表沉降" });
+  await page
+    .getByRole("combobox", { name: "执行前监测快照", exact: true })
+    .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
   await page.getByRole("button", { name: "采纳建议", exact: true }).click();
   const adoptionResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.adopt-recommendation"),
@@ -1302,15 +1332,19 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
       taskVersion: real.taskRef.reference.versionId,
     })}`,
   );
-  await page.getByLabel("建议标识", { exact: true }).fill(recommendationRef.reference.entityId);
-  await page.getByLabel("建议版本", { exact: true }).fill(recommendationRef.reference.versionId);
-  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
-  await page.getByLabel("证据来源段标识").fill(server.sourceA.segmentIds[0]);
   await page
-    .getByLabel("证据来源版本标识")
-    .fill(server.sourceA.sourceVersionRef.reference.entityId);
+    .getByRole("combobox", { name: "正式建议", exact: true })
+    .selectOption(JSON.stringify(recommendationRef));
+  await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await page.getByLabel("证据来源版本号").fill(server.sourceA.sourceVersionRef.reference.versionId);
+  await page.getByLabel("执行证据完整引用").fill(
+    JSON.stringify([
+      {
+        locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
+        sourceVersion: server.sourceA.sourceVersionRef.reference,
+      },
+    ]),
+  );
   await page.getByRole("button", { name: "登记执行", exact: true }).click();
   const executionResponse = page.waitForResponse((response) =>
     response.url().endsWith("/commands/warning-response.record-execution"),
@@ -1326,16 +1360,16 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     .toBe(executionRef.reference.versionId);
 
   // ---- 7. 通过页面登记正式反馈：所有输入都是真实精确引用 ----
-  await page.getByLabel("反馈工件标识").fill(server.feedbackArtifactRef.reference.entityId);
-  await page.getByLabel("反馈工件版本").fill(server.feedbackArtifactRef.reference.versionId);
+  await page.getByLabel("反馈工件完整引用").fill(JSON.stringify(server.feedbackArtifactRef));
   await page
-    .getByLabel("处置后监测快照标识")
-    .fill(server.settlementMonitoringSnapshotRef.reference.entityId);
+    .getByRole("combobox", { name: "处置后监测序列", exact: true })
+    .selectOption({ label: "地表沉降监测点 · 地表沉降" });
   await page
-    .getByLabel("处置后监测快照版本")
-    .fill(server.settlementMonitoringSnapshotRef.reference.versionId);
-  await page.getByLabel("实际评估记录标识").fill(real.assessmentRecordRef.reference.entityId);
-  await page.getByLabel("实际评估记录版本").fill(real.assessmentRecordRef.reference.versionId);
+    .getByRole("combobox", { name: "处置后监测快照", exact: true })
+    .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
+  await page
+    .getByRole("combobox", { name: "实际评估记录", exact: true })
+    .selectOption(JSON.stringify(real.assessmentRecordRef));
   await expect(page.getByRole("button", { name: "登记反馈", exact: true })).toBeDisabled();
   await page.getByLabel("反馈发生时间").fill(await localDateTimeNow(page));
   await page.getByRole("button", { name: "登记反馈", exact: true }).click();
@@ -1472,8 +1506,9 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   const reviewDecisionRef = approved.body.result.reviewDecisionRef;
   await page.reload();
-  await page.getByLabel("复核决定标识").fill(reviewDecisionRef.reference.entityId);
-  await page.getByLabel("复核决定版本").fill(reviewDecisionRef.reference.versionId);
+  await page
+    .getByRole("combobox", { name: "已有整体决定", exact: true })
+    .selectOption(JSON.stringify(reviewDecisionRef));
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.calibration-governance-draft"),
@@ -2542,4 +2577,92 @@ test("撤权后同一账号的评估与处置读取失败闭合，且不泄露�
     await server.setViewerMembershipStatus("active");
     expect(withdrawnVersion).toMatch(/^\d+$/);
   }
+});
+
+test("任务关闭经高影响确认形成新版本，取消零写入且历史版本保留", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/warnings"));
+  const warning = await startRealAssessmentAndReadWarnings(page, "workspace-closure");
+  const read = async (payload) => {
+    const response = await postBranch(
+      page,
+      "warning-response.read",
+      {
+        schemaVersion: "1",
+        queryId: `closure-read-${crypto.randomUUID()}`,
+        requestedAt: new Date().toISOString(),
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        payload,
+      },
+      "queries",
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.kind).toBe("succeeded");
+    return response.body.result;
+  };
+  const catalog = await read({ operation: "task-catalog", pageSize: 50 });
+  const current = catalog.items.find(
+    (item) => item.taskRef.reference.entityId === warning.taskRef.reference.entityId,
+  );
+  expect(current).toBeDefined();
+  const taskRef = current.taskRef;
+  const target = withProject(`/warnings/tasks/${encodeURIComponent(taskRef.reference.entityId)}`, {
+    version: taskRef.reference.versionId,
+    tab: "warning",
+    recordKind: "warning-record",
+    recordId: warning.warningRecordRef.reference.entityId,
+    recordVersion: warning.warningRecordRef.reference.versionId,
+  });
+  await page.goto(`${server.origin}${target}`);
+  await expect(
+    page
+      .locator("section.card")
+      .filter({ has: page.getByRole("heading", { name: "选定记录", exact: true }) })
+      .getByText(warning.warningRecordRef.reference.entityId, { exact: false })
+      .first(),
+  ).toBeVisible();
+  let writes = 0;
+  const count = (request) => {
+    if (request.url().endsWith("/commands/warning-response.close-task")) writes += 1;
+  };
+  page.on("request", count);
+  await page.getByLabel("关闭原因码").fill("acceptance-complete");
+  const trigger = page.getByRole("button", { name: "关闭任务", exact: true });
+  await trigger.click();
+  const dialog = confirmationDialog(page);
+  await expect(dialog.getByRole("button", { name: "确认提交", exact: true })).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(writes).toBe(0);
+  await trigger.click();
+  await dialog.getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+  const closedResponse = page
+    .waitForResponse((response) => response.url().endsWith("/commands/warning-response.close-task"))
+    .then(async (response) => ({ status: response.status(), body: await response.json() }));
+  await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
+  const closed = await closedResponse;
+  expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+  expect(closed.body.result.previousTaskRef).toEqual(taskRef);
+  const closedRef = closed.body.result.warningResponseTaskRef;
+  expect(closedRef.reference.entityId).toBe(taskRef.reference.entityId);
+  expect(closedRef.reference.versionId).not.toBe(taskRef.reference.versionId);
+  await closeConfirmationDialog(page);
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("version"))
+    .toBe(closedRef.reference.versionId);
+  const closedRecord = await read({ operation: "task-read", warningResponseTaskRef: closedRef });
+  expect(closedRecord.status).toBe("closed");
+  expect(closedRecord.closure.previousTaskRef).toEqual(taskRef);
+  expect(closedRecord.closure.reasonCode).toBe("acceptance-complete");
+  await page.goto(`${server.origin}${target}`);
+  const historical = await read({ operation: "task-read", warningResponseTaskRef: taskRef });
+  expect(historical.status).toBe("open");
+  expect(
+    historical.actions.find((action) => action.branch === "warning-response.close-task")
+      ?.availability,
+  ).not.toBe("allowed");
+  expect(writes).toBe(1);
+  page.off("request", count);
 });

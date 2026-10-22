@@ -85,9 +85,10 @@ const applyNativeZoom = async (xWindowId, steps) => {
 /** 二维溢出与实际滚动：只有真的能改 scrollLeft 才记为发生滚动。 */
 const measureOverflow = async (page) =>
   page.evaluate(() => {
+    const hosts = [...globalThis.document.querySelectorAll(".data-table-host, .ar-table-scroll")];
     const scroller =
-      globalThis.document.querySelector(".data-table-host") ??
-      globalThis.document.querySelector(".ar-table-scroll") ??
+      hosts.find((host) => host.clientWidth > 0 && host.scrollWidth > host.clientWidth) ??
+      hosts.find((host) => host.clientWidth > 0) ??
       globalThis.document.querySelector(".app-main");
     const overflow = scroller.scrollWidth > scroller.clientWidth;
     const before = scroller.scrollLeft;
@@ -158,8 +159,8 @@ const readRealDisposalTask = (page, server) =>
   page.evaluate(
     async (input) => {
       const base = `/api/v1/projects/${encodeURIComponent(input.projectId)}`;
-      const read = async (queryId, payload) => {
-        const response = await globalThis.fetch(`${base}/queries/warning-response.read`, {
+      const read = async (queryId, payload, branch = "warning-response.read") => {
+        const response = await globalThis.fetch(`${base}/queries/${branch}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -178,41 +179,68 @@ const readRealDisposalTask = (page, server) =>
         return body.kind === "succeeded" ? body.result : null;
       };
 
-      const commandId = "native-zoom-real-assessment";
-      const started = await globalThis.fetch(`${base}/commands/workflow.start-run`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          schemaVersion: "1",
-          commandId,
-          idempotencyKey: commandId,
-          issuedAt: new Date().toISOString(),
-          requestedSpatialScopeRefs: [],
-          requestedSourceVersionRefs: [],
-          payload: { ...input.assessStartInput, entryMode: "assess" },
-        }),
-      });
-      if (!started.ok) throw new Error(`真实初评未被受理：${started.status}`);
-
-      const catalog = await read("native-zoom-warning-catalog", {
-        operation: "warning-catalog",
-        pageSize: 10,
-      });
-      if (catalog === null || catalog.items.length === 0) {
-        throw new Error("真实初评应开立预警");
-      }
-      for (const item of catalog.items) {
-        const record = await read(
-          `native-zoom-warning-read-${item.warningRecordRef.reference.entityId}`,
-          { operation: "warning-read", warningRecordRef: item.warningRecordRef },
+      let previousAssessmentRecordRef;
+      for (let index = 0; index < 15; index += 1) {
+        const commandId = `native-zoom-real-assessment-${index}`;
+        const monitoringSnapshotRefs =
+          index % 2 === 0
+            ? input.assessStartInput.monitoringSnapshotRefs
+            : [
+                input.alternateMonitoringSnapshotRef,
+                input.assessStartInput.monitoringSnapshotRefs[1],
+              ];
+        const started = await globalThis.fetch(`${base}/commands/workflow.start-run`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            schemaVersion: "1",
+            commandId,
+            idempotencyKey: commandId,
+            issuedAt: new Date().toISOString(),
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload: {
+              ...input.assessStartInput,
+              monitoringSnapshotRefs,
+              entryMode: previousAssessmentRecordRef === undefined ? "assess" : "reassess",
+              ...(previousAssessmentRecordRef === undefined
+                ? {}
+                : {
+                    previousAssessmentRecordRef,
+                    reason: "monitoring-snapshot",
+                    changedInputRefs: [monitoringSnapshotRefs[0]],
+                  }),
+            },
+          }),
+        });
+        if (!started.ok) throw new Error(`真实初评未被受理：${started.status}`);
+        const records = await read(
+          `native-zoom-assessment-${index}`,
+          {
+            operation: "record-catalog",
+            riskInput: input.assessStartInput.riskInput,
+            pageSize: 1,
+          },
+          "risk-assessment.read",
         );
-        if (record !== null && record.kind === "warning-read" && record.taskRef !== undefined) {
-          return record.taskRef;
-        }
+        previousAssessmentRecordRef = records?.items[0]?.assessmentRecordRef;
+        if (previousAssessmentRecordRef === undefined)
+          throw new Error("正式重评必须保留前驱评估引用");
       }
-      throw new Error("真实初评开立的预警都读不出正文与处置任务");
+
+      const catalog = await read("native-zoom-task-catalog", {
+        operation: "task-catalog",
+        pageSize: 50,
+      });
+      const task = catalog?.items.find((item) => item.warningCount > 50);
+      if (task === undefined) throw new Error("原生缩放取证必须有超过50条真实预警的任务");
+      return task.taskRef;
     },
-    { projectId: server.projectId, assessStartInput: server.assessStartInput },
+    {
+      projectId: server.projectId,
+      assessStartInput: server.assessStartInput,
+      alternateMonitoringSnapshotRef: server.reassessmentSettlementMonitoringSnapshotRef,
+    },
   );
 
 /**
@@ -221,7 +249,7 @@ const readRealDisposalTask = (page, server) =>
  */
 const checkRelationsAtZoom = async (page, capture) => {
   const facts = page.getByRole("group", { name: "八环事实" }).getByRole("button");
-  await expect(facts).toHaveCount(RELATIONS.length);
+  await expect(facts).toHaveCount(8);
   const relationCard = card(page, "处置事实");
   const selectedCard = card(page, "选定记录");
   await expect(page.getByText("八环是可缺席的事实组织", { exact: false })).toBeVisible();
@@ -232,8 +260,12 @@ const checkRelationsAtZoom = async (page, capture) => {
   const tabs = [];
   let continuationExercised = false;
   let recordBodyExercised = false;
-  for (const [index, relation] of RELATIONS.entries()) {
-    await facts.nth(index).click();
+  let recordOverflow;
+  for (const relation of RELATIONS) {
+    await page
+      .getByRole("group", { name: "八环事实" })
+      .getByRole("button", { name: relation.label, exact: true })
+      .click();
     await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe(relation.kind);
     await expect(relationCard.locator('[data-page-state="loading"]')).toHaveCount(0, {
       timeout: 30_000,
@@ -269,11 +301,22 @@ const checkRelationsAtZoom = async (page, capture) => {
         await expect(selectedCard.locator('[data-page-state="loading"]')).toHaveCount(0);
         await expect(selectedCard.locator('[data-page-state="error"]')).toHaveCount(0);
         recordBodyExercised = true;
+        await expect(selectedCard.locator(".ar-table-scroll").first()).toBeVisible({
+          timeout: 60_000,
+        });
+        await selectedCard.locator(".ar-table-scroll").first().scrollIntoViewIfNeeded();
+        recordOverflow = await measureOverflow(page);
+        expect(recordOverflow.pageOverflow).toBe(false);
+        expect(recordOverflow.mainHorizontalOverflow).toBe(false);
+        if (recordOverflow.overflow) expect(recordOverflow.scrolled).toBe(true);
+        await capture("selected-record");
       }
     }
     if (relation.kind === "recommendation") await capture("relations");
   }
-  return { tabs, continuationExercised, recordBodyExercised };
+  expect(continuationExercised, "续页不得被条件分支跳过").toBe(true);
+  expect(recordBodyExercised, "必须实际读取所选记录正文").toBe(true);
+  return { tabs, continuationExercised, recordBodyExercised, recordOverflow };
 };
 
 const runCombination = async ({ page, cdp, server, taskRef, windowSize, zoom }) => {
@@ -323,7 +366,7 @@ const runCombination = async ({ page, cdp, server, taskRef, windowSize, zoom }) 
   expect(focusRingVisible).toBe(true);
 
   const relations = await checkRelationsAtZoom(page, capture);
-  const overflow = await measureOverflow(page);
+  const overflow = relations.recordOverflow ?? (await measureOverflow(page));
   expect(overflow.pageOverflow).toBe(false);
   if (overflow.overflow) expect(overflow.scrolled).toBe(true);
 
@@ -333,12 +376,13 @@ const runCombination = async ({ page, cdp, server, taskRef, windowSize, zoom }) 
     timeout: 60_000,
   });
   await expect(page.getByLabel("执行来源")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByLabel("建议标识")).toBeVisible();
-  await expect(page.getByLabel("建议版本")).toBeVisible();
+  await page.getByLabel("执行来源").selectOption("independent-action");
+  const measure = page.getByRole("checkbox").filter({ visible: true }).first();
+  await expect(measure).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeVisible();
   await page.getByLabel("执行来源").focus();
   await page.keyboard.press("Tab");
-  await expect(page.getByLabel("建议标识")).toBeFocused();
+  await expect(measure).toBeFocused();
   expect(await focusIsVisible(page)).toBe(true);
   await capture("execution-form");
 
@@ -403,6 +447,7 @@ const runCombination = async ({ page, cdp, server, taskRef, windowSize, zoom }) 
     screenshots: [
       `native-zoom/${slug}-workspace.png`,
       `native-zoom/${slug}-relations.png`,
+      `native-zoom/${slug}-selected-record.png`,
       `native-zoom/${slug}-execution-form.png`,
       `native-zoom/${slug}-close-confirm.png`,
       `native-zoom/${slug}-error.png`,
@@ -435,6 +480,10 @@ export const runNativeZoomEvidence = async () => {
         results.push(await runCombination({ page, cdp, server, taskRef, windowSize, zoom }));
       }
     }
+    expect(
+      results.some((result) => result.scrolled),
+      "至少一个真实缩放组合必须实际滚动二维正文",
+    ).toBe(true);
     await context.close();
   } finally {
     try {
@@ -458,9 +507,9 @@ export const runNativeZoomEvidence = async () => {
       zoom: "xdotool 向 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom 或 deviceScaleFactor 模拟",
       screenshot: "CDP Page.captureScreenshot 不传 CSS clip，保存真实原生缩放下的完整可视区域",
       checks:
-        "真实初评开立任务后打开处置任务工作区；切换七类关系页签、按服务端游标续页、选定真实引用读正文、执行登记表单键盘可达、打开并取消关闭任务的高影响确认（零写命令、焦点回到触发按钮）、触发并恢复一次关系读查询错误；有二维溢出时实际改变 scrollLeft",
+        "真实初评及交替监测快照重评形成超过一页预警；切换七类关系页签、按服务端游标续页、选定真实引用读正文、独立行动登记表单键盘可达、打开并取消关闭任务的高影响确认（零写命令、焦点回到触发按钮）、触发并恢复一次关系读查询错误；有二维溢出时实际改变 scrollLeft",
       requestBoundary:
-        "取证前经真实命令形成初评与预警；关闭确认只取消且零提交；错误场景只拦截一次 warning-response.read 查询",
+        "取证前经真实命令形成一次初评与十四轮重评；关闭确认只取消且零提交；错误场景只拦截一次 warning-response.read 查询",
       transport:
         "浏览器访问真实 HTTPS loopback（自签证书仅忽略信任）；Secure/SameSite Cookie 与业务请求未经伪 scheme 或忽略语义处理",
       display:

@@ -488,6 +488,7 @@ const c26RelationAnchor = (
 const decodeC26RelationCursor = (
   cursor: string | undefined,
   anchor: C26RelationAnchorV1,
+  relation: C26RelationKindV1,
 ): C26RelationCursorV1 | undefined | null => {
   if (cursor === undefined) return undefined;
   const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as unknown;
@@ -506,6 +507,8 @@ const decodeC26RelationCursor = (
   }
   if (!sameVersionReference(candidate.taskRef, anchor.taskRef)) return null;
   if (C26_RELATION_KINDS_V1.includes(candidate.relation) === false) return null;
+  // 游标只属于签发它的关系：锚点层数可能相同，但跨关系复用会静默跳过前者未读的子记录。
+  if (candidate.relation !== relation) return null;
   // 锚点层数必须与该关系的锚点链一致：游标不跨关系混用，也不凭空多带一层。
   if (candidate.anchors.length !== C26_RELATION_ANCHOR_CHAIN_V1[candidate.relation].length) {
     return null;
@@ -625,6 +628,17 @@ const c26RelationRefsOf = (
       throw new TypeError(`relation kind mismatch: ${relation}`);
   }
 };
+
+/**
+ * 定位中的所属读失败：越权与不存在同形（都不泄露目标的存在性），
+ * 其余失败保留原因码，由读面统一收口为稳定失败，绝不返回独立或半份结果。
+ */
+const c26LocateFailure = (error: {
+  readonly code: string;
+}):
+  | { readonly kind: "absent" }
+  | { readonly kind: "failed"; readonly error: { readonly code: string } } =>
+  error.code === "AUTHORIZATION_DENIED" ? { kind: "absent" } : { kind: "failed", error };
 
 /**
  * 关闭事实投影（design D-04）：只有 closed 版本带前驱与原因时才成立。
@@ -1032,7 +1046,7 @@ export type C29CalibrationViewV1 = {
         readonly toolPolicyRef: VersionReference;
         readonly budgetPolicyRef: VersionReference;
       }
-    | { readonly kind: "failed"; readonly error: { readonly code: string } };
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 };
   readonly spatialScopeEntityId: string;
 };
 
@@ -1995,6 +2009,16 @@ export class PostgresWarningLifecycleAdapter
     try {
       const currentAuthorization = await this.#verifyCommand(valid, "warning-response.close-task");
       verified = currentAuthorization;
+      // 入口先复验目标登记与当前空间／来源权限：C03 命中完成回执会直接重放，
+      // 不再进入事务回调，因此重放前也必须成立；这里不要求目标仍为 open／current。
+      const registration = await this.#verifyClosureTargetRegistration({
+        projectId: valid.projectId,
+        taskRef,
+        authorization: currentAuthorization,
+      });
+      if (registration !== undefined) {
+        failWarningLifecycle(registration.reasonCode, registration.targetRef, registration.code);
+      }
       const recordedAt = this.#nowIso();
       const receipt = await this.#executeWithRetry(
         this.#atomicCommand(valid, "warning-response.close-task", {
@@ -2132,6 +2156,35 @@ export class PostgresWarningLifecycleAdapter
       }
       return { kind: "failed", error: directError };
     }
+  }
+
+  /**
+   * 关闭入口的目标复验：目标登记真实存在且当前授权仍覆盖其空间／来源。
+   * 重放路径不进入事务回调，因此这一步必须在可重放事务之前独立成立；
+   * 它不检查 open／current，那两个条件只属于首次写入。
+   */
+  async #verifyClosureTargetRegistration(input: {
+    readonly projectId: string;
+    readonly taskRef: WarningResponseTaskRefV1;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<WarningLifecycleFailureV1 | undefined> {
+    const taskRow = await this.#db
+      .selectFrom("business.warning_response_tasks")
+      .select(["spatial_scope_entity_id"])
+      .where("project_id", "=", input.projectId)
+      .where("task_id", "=", input.taskRef.reference.entityId)
+      .executeTakeFirst();
+    if (
+      taskRow === undefined ||
+      !this.#hasAuthorizedSpatialScope(input.authorization, taskRow.spatial_scope_entity_id)
+    ) {
+      return {
+        code: "AUTHORIZATION_DENIED",
+        reasonCode: "warning-lifecycle-authorization-required",
+        targetRef: input.taskRef,
+      };
+    }
+    return undefined;
   }
 
   /**
@@ -3320,7 +3373,7 @@ export class PostgresWarningLifecycleAdapter
     }
     const relation = command.payload.relationKind;
     const anchor = c26RelationAnchor(command, verified, taskRef);
-    const resume = decodeC26RelationCursor(command.payload.cursor, anchor);
+    const resume = decodeC26RelationCursor(command.payload.cursor, anchor, relation);
     if (resume === null) throw new WarningResponseReadFailure(this.#readDenied(command));
     const chain = C26_RELATION_ANCHOR_CHAIN_V1[relation];
     // 中间锚点逐层取页：每一层至多一页，位置沿游标延续。
@@ -3367,8 +3420,7 @@ export class PostgresWarningLifecycleAdapter
       anchorPages.push(levelPage);
       anchorRefs = levelPage.refs;
     }
-    const ownerPosition =
-      resume?.relation === relation && resume.after !== null ? resume.after : undefined;
+    const ownerPosition = resume?.after ?? undefined;
     const own = await this.#relationOwnerPage(command, relation, anchorRefs, {
       projectId: command.projectId,
       actorId: command.actorId,
@@ -3382,7 +3434,13 @@ export class PostgresWarningLifecycleAdapter
       pageSize: C26_RELATION_PAGE_SIZE_V1,
       anchorRefs: [],
     });
-    const nextCursor = this.#relationNextCursor(anchor, relation, own, anchorPages);
+    const nextCursor = this.#relationNextCursor(
+      anchor,
+      relation,
+      own,
+      anchorPages,
+      resume?.anchors ?? [],
+    );
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -3477,24 +3535,18 @@ export class PostgresWarningLifecycleAdapter
   }
 
   /**
-   * 续页游标：所属关系页未完则续本页；本页已尽但中间锚点还有后续时，
-   * 退到仍有剩余的锚点层并清空更深层的位置，不丢失后继关系。
+   * 续页游标：所属关系页未完则续本页并保留各层锚点的输入起点；
+   * 本页已尽但中间锚点还有后续时，只把该层前移到页末，
+   * 更浅层仍保留输入起点，更深层清空重新开始，不丢失后继关系。
    */
   #relationNextCursor(
     anchor: C26RelationAnchorV1,
     relation: C26RelationKindV1,
     own: C26RelationPageV1,
     anchorPages: readonly C26RelationPageV1[],
+    anchorStarts: readonly (C26RelationPositionV1 | null)[],
   ): string | undefined {
-    const positions = anchorPages.map((page): C26RelationPositionV1 | null =>
-      page.lastRef !== undefined && page.lastRecordedAt !== undefined
-        ? {
-            recordedAt: page.lastRecordedAt,
-            entityId: page.lastRef.reference.entityId,
-            versionId: page.lastRef.reference.versionId,
-          }
-        : null,
-    );
+    const starts = anchorPages.map((_, index) => anchorStarts[index] ?? null);
     if (own.hasMore && own.lastRef !== undefined && own.lastRecordedAt !== undefined) {
       return encodeC26RelationCursor({
         schemaVersion: "1",
@@ -3507,14 +3559,19 @@ export class PostgresWarningLifecycleAdapter
           entityId: own.lastRef.reference.entityId,
           versionId: own.lastRef.reference.versionId,
         },
-        anchors: positions,
+        anchors: starts,
       });
     }
     // 本页已尽：退到仍有剩余的锚点层，更深层清空，所属关系从该层重新开始。
     for (let index = anchorPages.length - 1; index >= 0; index -= 1) {
       const page = anchorPages[index];
-      const position = positions[index];
-      if (page === undefined || page.hasMore === false || position === undefined) continue;
+      if (page === undefined || page.hasMore === false) continue;
+      if (page.lastRef === undefined || page.lastRecordedAt === undefined) continue;
+      const advanced: C26RelationPositionV1 = {
+        recordedAt: page.lastRecordedAt,
+        entityId: page.lastRef.reference.entityId,
+        versionId: page.lastRef.reference.versionId,
+      };
       return encodeC26RelationCursor({
         schemaVersion: "1",
         projectId: anchor.projectId,
@@ -3523,7 +3580,9 @@ export class PostgresWarningLifecycleAdapter
         relation,
         // 换到上一层锚点：所属关系从该层的首页重新开始。
         after: null,
-        anchors: positions.map((value, level) => (level <= index ? value : null)),
+        anchors: starts.map((value, level) =>
+          level < index ? value : level === index ? advanced : null,
+        ),
       });
     }
     return undefined;
@@ -3603,13 +3662,17 @@ export class PostgresWarningLifecycleAdapter
     command: WarningResponseReadQueryV1,
     taskRef: VersionReference,
     warningRef: VersionReference,
-  ): Promise<boolean> {
-    let rows: readonly { readonly included: boolean }[];
+  ): Promise<{ readonly spatialScopeEntityId: string } | undefined> {
+    let rows: readonly { readonly spatial_scope_entity_id: string }[];
     try {
       rows = (
-        await sql<{ readonly included: boolean }>`
-        SELECT TRUE AS included
+        await sql<{ readonly spatial_scope_entity_id: string }>`
+        SELECT r.spatial_scope_entity_id
           FROM business.warning_response_task_warnings w
+          JOIN business.warning_records r
+            ON r.project_id = w.project_id
+           AND r.warning_record_id = w.warning_record_id
+           AND r.version_id = w.warning_record_version_id
          WHERE w.project_id = ${command.projectId}
            AND w.task_id = ${taskRef.entityId}
            AND w.warning_record_id = ${warningRef.entityId}
@@ -3621,7 +3684,8 @@ export class PostgresWarningLifecycleAdapter
     } catch (error) {
       throw mapPostgresError(error, "warning-response.read.task-warnings");
     }
-    return rows.length > 0;
+    const row = rows[0];
+    return row === undefined ? undefined : { spatialScopeEntityId: row.spatial_scope_entity_id };
   }
 
   /**
@@ -3791,7 +3855,11 @@ export class PostgresWarningLifecycleAdapter
     const target = command.payload.warningResponseTaskRef;
     const located = await this.#locateTaskOf(command, verified, recordRef);
     if (located.kind === "failed") {
-      throw new WarningResponseReadFailure(this.#readDenied(command));
+      throw new WarningResponseReadFailure(
+        located.error.code === "OWNING_READ_SEAM_NOT_INJECTED"
+          ? this.#readBlocked(command, "owning-read-seam-not-injected")
+          : this.#readSourceError(command, located.error),
+      );
     }
     if (located.kind === "absent") {
       throw new WarningResponseReadFailure(
@@ -3800,10 +3868,9 @@ export class PostgresWarningLifecycleAdapter
     }
     if (located.kind === "independent") {
       // 独立形态：只由正式来源正面证明（独立行动来源）。
-      if (
-        target !== undefined ||
-        located.executionRecordRef.reference.entityId !== recordRef.reference.entityId
-      ) {
+      // 所属链已证明执行来源为独立行动；反馈等后续记录的身份本就与执行引用不同，
+      // 不能再用跨种类实体 ID 等值否定合法反馈。显式任务目标与独立形态互斥。
+      if (target !== undefined) {
         throw new WarningResponseReadFailure(
           this.#readBlocked(command, "warning-response-record-not-found"),
         );
@@ -3825,11 +3892,19 @@ export class PostgresWarningLifecycleAdapter
     // 显式目标任务必须与原链相容：不从客户端、ID 格式或目录首页猜测。
     // 所属链给出的是子记录冻结时的任务版本；同一实体的后续任务版本仍承载该处置事实，
     // 因此按版本数值边界比较，而不是要求两个版本完全相同。
+    const taskRef = target ?? located.taskRef;
     if (
       target !== undefined &&
       (located.taskRef.reference.entityId !== target.reference.entityId ||
         Number(located.taskRef.reference.versionId) > Number(target.reference.versionId))
     ) {
+      throw new WarningResponseReadFailure(
+        this.#readBlocked(command, "warning-response-record-not-found"),
+      );
+    }
+    // 任务与记录各自按当前权限精确加载：目标版本必须真实存在且空间获准，
+    // 返回的是显式合法目标版本，而不是子记录冻结的旧版本。
+    if (!(await this.#locateTaskVersionExact(command, verified, taskRef.reference))) {
       throw new WarningResponseReadFailure(
         this.#readBlocked(command, "warning-response-record-not-found"),
       );
@@ -3840,10 +3915,42 @@ export class PostgresWarningLifecycleAdapter
         kind: "locate-record",
         actorId: command.actorId,
         recordRef,
-        location: { kind: "task", taskRef: located.taskRef },
+        location: { kind: "task", taskRef },
         actions: await this.#readActions(command, []),
       },
     });
+  }
+
+  /**
+   * 定位目标的精确任务版本：任务实体与版本行都真实存在，且该任务空间仍在当前授权内。
+   * 只做登记与判权，不要求目标为 open／current——历史版本也能被定位正文。
+   */
+  async #locateTaskVersionExact(
+    command: WarningResponseReadQueryV1,
+    verified: AuthorizationContextV1,
+    taskRef: VersionReference,
+  ): Promise<boolean> {
+    const scopeIds = this.#readableScopeIds(command, verified);
+    let rows: readonly { readonly spatial_scope_entity_id: string }[];
+    try {
+      rows = (
+        await sql<{ readonly spatial_scope_entity_id: string }>`
+        SELECT t.spatial_scope_entity_id
+          FROM business.warning_response_tasks t
+          JOIN business.warning_response_task_versions v
+            ON v.project_id = t.project_id
+           AND v.task_id = t.task_id
+           AND v.version_id = ${taskRef.versionId}::text
+         WHERE t.project_id = ${command.projectId}
+           AND t.task_id = ${taskRef.entityId}
+         LIMIT 1
+      `.execute(this.#db)
+      ).rows;
+    } catch (error) {
+      throw mapPostgresError(error, "warning-response.read.locate-record");
+    }
+    const row = rows[0];
+    return row !== undefined && scopeIds.includes(row.spatial_scope_entity_id);
   }
 
   /**
@@ -3857,7 +3964,7 @@ export class PostgresWarningLifecycleAdapter
     | { readonly kind: "task"; readonly taskRef: WarningResponseTaskRefV1 }
     | { readonly kind: "independent"; readonly executionRecordRef: ExecutionRecordRefV1 }
     | { readonly kind: "absent" }
-    | { readonly kind: "failed" }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
   > {
     const scopeIds = this.#readableScopeIds(command, verified);
     const authorize = async (invocation: string) =>
@@ -3868,9 +3975,11 @@ export class PostgresWarningLifecycleAdapter
       if (taskRef === undefined) return { kind: "absent" };
       // 预警的所属任务按归集关系核验：版本成员关系成立才给出任务。
       // 成员判定按精确行查，不从有界关系页里找——页外的预警同样属于该任务。
-      if (!(await this.#taskWarningMember(command, taskRef.reference, recordRef.reference))) {
-        return { kind: "absent" };
-      }
+      const member = await this.#taskWarningMember(command, taskRef.reference, recordRef.reference);
+      if (member === undefined) return { kind: "absent" };
+      // 预警自身与任务必须同属已授权空间：空间未获准时定位安全拒绝，
+      // 不泄露该预警归属的任务。
+      if (!scopeIds.includes(member.spatialScopeEntityId)) return { kind: "absent" };
       return { kind: "task", taskRef };
     }
     if (recordRef.kind === "response-recommendation") {
@@ -3882,7 +3991,7 @@ export class PostgresWarningLifecycleAdapter
         authorization: await authorize("locate-recommendation"),
         responseRecommendationRef: recordRef,
       });
-      if (view.kind === "failed") return { kind: "failed" };
+      if (view.kind === "failed") return c26LocateFailure(view.error);
       if (!scopeIds.includes(view.view.spatialScopeEntityId)) return { kind: "absent" };
       return { kind: "task", taskRef: view.view.taskRef };
     }
@@ -3895,7 +4004,7 @@ export class PostgresWarningLifecycleAdapter
         authorization: await authorize("locate-decision"),
         routeDecisionRef: recordRef,
       });
-      if (decision.kind === "failed") return { kind: "failed" };
+      if (decision.kind === "failed") return c26LocateFailure(decision.error);
       if (decision.kind === "absent") return { kind: "absent" };
       return this.#locateTaskOf(command, verified, decision.decision.recommendationRef);
     }
@@ -3908,7 +4017,7 @@ export class PostgresWarningLifecycleAdapter
         authorization: await authorize("locate-forecast"),
         targetRef: { kind: "effect-forecast", reference: recordRef.reference },
       });
-      if (view.kind === "failed") return { kind: "failed" };
+      if (view.kind === "failed") return c26LocateFailure(view.error);
       const exact = view.view as C28ForecastViewV1;
       if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
       return this.#locateTaskOf(
@@ -3929,7 +4038,7 @@ export class PostgresWarningLifecycleAdapter
         authorization: await authorize("locate-execution"),
         targetRef: { kind: "execution-record", reference: recordRef.reference },
       });
-      if (view.kind === "failed") return { kind: "failed" };
+      if (view.kind === "failed") return c26LocateFailure(view.error);
       const exact = view.view as C28ExecutionViewV1;
       if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
       const source = exact.source as {
@@ -3958,7 +4067,7 @@ export class PostgresWarningLifecycleAdapter
         authorization: await authorize("locate-feedback"),
         targetRef: { kind: "feedback", reference: recordRef.reference },
       });
-      if (view.kind === "failed") return { kind: "failed" };
+      if (view.kind === "failed") return c26LocateFailure(view.error);
       const exact = view.view as C28FeedbackViewV1;
       if (!scopeIds.includes(exact.spatialScopeEntityId)) return { kind: "absent" };
       return this.#locateTaskOf(
@@ -3979,7 +4088,7 @@ export class PostgresWarningLifecycleAdapter
       authorization: await authorize("locate-calibration"),
       calibrationSuggestionRef: recordRef,
     });
-    if (calibration.kind === "failed") return { kind: "failed" };
+    if (calibration.kind === "failed") return c26LocateFailure(calibration.error);
     if (!scopeIds.includes(calibration.view.spatialScopeEntityId)) return { kind: "absent" };
     const deviationFactRef = calibration.view.deviationFactRef;
     if (deviationFactRef === undefined) return { kind: "absent" };
@@ -3991,7 +4100,7 @@ export class PostgresWarningLifecycleAdapter
       authorization: await authorize("locate-calibration-source"),
       deviationFactRef,
     });
-    if (source.kind === "failed") return { kind: "failed" };
+    if (source.kind === "failed") return c26LocateFailure(source.error);
     if (source.kind === "absent") return { kind: "absent" };
     if (source.view.executionRef === undefined) return { kind: "absent" };
     return this.#locateTaskOf(
@@ -4198,37 +4307,12 @@ export class PostgresWarningLifecycleAdapter
     if (!scopeIds.includes(view.view.spatialScopeEntityId)) {
       throw new WarningResponseReadFailure(this.#readBlocked(command, "warning-record-not-found"));
     }
-    const decision = await this.#routeDecisions.readRouteDecision({
-      projectId: command.projectId,
-      actorId: command.actorId,
-      requestedAt: command.requestedAt,
-      invocationId: `${command.queryId}:route-decision`,
-      authorization: await this.#authorizeForComposition(
-        command,
-        `${command.queryId}:route-decision`,
-      ),
-      routeDecisionForRecommendationRef: view.view.responseRecommendationRef,
-    });
     // 附加来源独立成败（design D-06）：C41 故障保持原类别，不转成「尚未决定」，
-    // 也不因故障抹去已取得的建议正文。
-    const decisionResult =
-      decision.kind === "failed"
-        ? { kind: "failed" as const, error: this.#readSourceError(command, decision.error.code) }
-        : decision.kind === "absent"
-          ? { kind: "succeeded" as const, decision: undefined }
-          : {
-              kind: "succeeded" as const,
-              decision: {
-                decisionRef: decision.decision.decisionRef,
-                state: decision.decision.state,
-                actorId: decision.decision.actorId,
-                decidedAt: decision.decision.decidedAt,
-                reasonCode: decision.decision.reasonCode,
-                ...(decision.decision.forecastRunRef === undefined
-                  ? {}
-                  : { forecastRunRef: decision.decision.forecastRunRef }),
-              },
-            };
+    // 也不因故障抹去已取得的建议正文；附加调用抛异常同样只收口该区域。
+    const decisionResult = await this.#readDecisionAttachment(
+      command,
+      view.view.responseRecommendationRef,
+    );
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -4248,13 +4332,78 @@ export class PostgresWarningLifecycleAdapter
   }
 
   /**
-   * 附加来源失败的安全定型（design D-06）：无权按无权收口，其余保持真实技术类别，
-   * 不把故障折成空结果，也不改写业务事实。
+   * 建议的终局决定附加来源（design D-06）：只有 C41 正面返回 absent 才省略决定；
+   * 返回失败保留来源类别，调用抛异常转成该区域的安全失败，建议正文保持成功。
    */
-  #readSourceError(command: WarningResponseReadQueryV1, code: string): ModuleErrorV1 {
-    return code === "AUTHORIZATION_DENIED"
+  async #readDecisionAttachment(
+    command: C26ReadCommandV1<"recommendation-read">,
+    responseRecommendationRef: ResponseRecommendationRefV1,
+  ): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly decision?:
+          | {
+              readonly decisionRef: RouteDecisionRefV1;
+              readonly state: "adopted" | "declined";
+              readonly actorId: string;
+              readonly decidedAt: string;
+              readonly reasonCode: string;
+              readonly forecastRunRef?: WorkflowRunRefV1;
+            }
+          | undefined;
+      }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+  > {
+    try {
+      const decision = await this.#routeDecisions.readRouteDecision({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        invocationId: `${command.queryId}:route-decision`,
+        authorization: await this.#authorizeForComposition(
+          command,
+          `${command.queryId}:route-decision`,
+        ),
+        routeDecisionForRecommendationRef: responseRecommendationRef,
+      });
+      if (decision.kind === "failed") {
+        return { kind: "failed", error: this.#readSourceError(command, decision.error) };
+      }
+      if (decision.kind === "absent") return { kind: "succeeded", decision: undefined };
+      return {
+        kind: "succeeded",
+        decision: {
+          decisionRef: decision.decision.decisionRef,
+          state: decision.decision.state,
+          actorId: decision.decision.actorId,
+          decidedAt: decision.decision.decidedAt,
+          reasonCode: decision.decision.reasonCode,
+          ...(decision.decision.forecastRunRef === undefined
+            ? {}
+            : { forecastRunRef: decision.decision.forecastRunRef }),
+        },
+      };
+    } catch (error: unknown) {
+      return { kind: "failed", error: this.#toModuleError(error, command.queryId) };
+    }
+  }
+
+  /**
+   * 附加来源失败的安全定型（design D-06）：来源已给出类型化安全错误时保留其
+   * code／category／retryable；只有旧式码串按原读面边界收口。无权统一按本读面收口，
+   * 其余不把故障折成空结果，也不改写业务事实。
+   */
+  #readSourceError(
+    command: WarningResponseReadQueryV1,
+    error: ModuleErrorV1 | { readonly code: string },
+  ): ModuleErrorV1 {
+    if (ModuleErrorV1Schema.safeParse(error).success) {
+      const typed = error as ModuleErrorV1;
+      return typed.code === "AUTHORIZATION_DENIED" ? this.#readDenied(command) : typed;
+    }
+    return error.code === "AUTHORIZATION_DENIED"
       ? this.#readDenied(command)
-      : this.#readBlocked(command, `owning-read-seam-${code}`);
+      : this.#readBlocked(command, `owning-read-seam-${error.code}`);
   }
 
   /**
@@ -4445,33 +4594,33 @@ export class PostgresWarningLifecycleAdapter
       }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   > {
-    const deviationRecord =
-      exact.deviationFactRef === undefined
-        ? { kind: "absent" as const }
-        : await this.#calibration.readDeviationRecordForDeviationFact({
-            projectId: command.projectId,
-            actorId: command.actorId,
-            requestedAt: command.requestedAt,
-            invocationId: `${command.queryId}:deviation-record`,
-            authorization: await this.#authorizeForComposition(
-              command,
-              `${command.queryId}:deviation-record`,
-            ),
-            deviationFactRef: exact.deviationFactRef,
-          });
-    if (deviationRecord.kind === "failed") {
-      return {
-        kind: "failed",
-        error: this.#readSourceError(command, deviationRecord.error.code),
-      };
-    }
-    const cursorAnchor = c26CursorAnchor(command, verified);
-    const after = decodeC26Cursor(command.payload.calibrationCursor, cursorAnchor);
-    if (after === null) throw new WarningResponseReadFailure(this.#readDenied(command));
-    const calibrations = await this.#relation(
-      command,
-      "calibration",
-      await this.#calibration.readCalibrationRefsForDeviationFacts({
+    try {
+      const deviationRecord =
+        exact.deviationFactRef === undefined
+          ? { kind: "absent" as const }
+          : await this.#calibration.readDeviationRecordForDeviationFact({
+              projectId: command.projectId,
+              actorId: command.actorId,
+              requestedAt: command.requestedAt,
+              invocationId: `${command.queryId}:deviation-record`,
+              authorization: await this.#authorizeForComposition(
+                command,
+                `${command.queryId}:deviation-record`,
+              ),
+              deviationFactRef: exact.deviationFactRef,
+            });
+      if (deviationRecord.kind === "failed") {
+        return {
+          kind: "failed",
+          error: this.#readSourceError(command, deviationRecord.error),
+        };
+      }
+      const cursorAnchor = c26CursorAnchor(command, verified);
+      const after = decodeC26Cursor(command.payload.calibrationCursor, cursorAnchor);
+      if (after === null) return { kind: "failed", error: this.#readDenied(command) };
+      // 治理关系页直接取所属结果，不经会整页抛错的 `#relation`：
+      // 失败只收口治理区域，C28 已取得的反馈正文保持成功。
+      const calibrations = await this.#calibration.readCalibrationRefsForDeviationFacts({
         projectId: command.projectId,
         actorId: command.actorId,
         requestedAt: command.requestedAt,
@@ -4492,36 +4641,45 @@ export class PostgresWarningLifecycleAdapter
               },
             }),
         pageSize: C26_RELATION_PAGE_SIZE_V1,
-      }),
-    );
-    return {
-      kind: "succeeded",
-      ...(deviationRecord.kind === "absent"
-        ? {}
-        : {
-            deviationRecord: deviationRecord.record,
-            deviationRecordRef: deviationRecord.deviationRecordRef,
+      });
+      if (calibrations.kind === "failed") {
+        return {
+          kind: "failed",
+          error: this.#readSourceError(command, calibrations.error),
+        };
+      }
+      return {
+        kind: "succeeded",
+        ...(deviationRecord.kind === "absent"
+          ? {}
+          : {
+              deviationRecord: deviationRecord.record,
+              deviationRecordRef: deviationRecord.deviationRecordRef,
+            }),
+        calibrationRefs: calibrations.refs.map((ref) =>
+          CalibrationSuggestionRefV1Schema.parse({
+            kind: "calibration-suggestion",
+            reference: ref.reference,
           }),
-      calibrationRefs: calibrations.refs.map((ref) =>
-        CalibrationSuggestionRefV1Schema.parse({
-          kind: "calibration-suggestion",
-          reference: ref.reference,
-        }),
-      ),
-      ...(calibrations.hasMore &&
-      calibrations.lastRef !== undefined &&
-      calibrations.lastRecordedAt !== undefined
-        ? {
-            nextCursor: encodeC26Cursor(
-              afterCursorAnchor(cursorAnchor, {
-                occurred_at: calibrations.lastRecordedAt,
-                entityId: calibrations.lastRef.reference.entityId,
-                versionId: calibrations.lastRef.reference.versionId,
-              }),
-            ),
-          }
-        : {}),
-    };
+        ),
+        ...(calibrations.hasMore &&
+        calibrations.lastRef !== undefined &&
+        calibrations.lastRecordedAt !== undefined
+          ? {
+              nextCursor: encodeC26Cursor(
+                afterCursorAnchor(cursorAnchor, {
+                  occurred_at: calibrations.lastRecordedAt,
+                  entityId: calibrations.lastRef.reference.entityId,
+                  versionId: calibrations.lastRef.reference.versionId,
+                }),
+              ),
+            }
+          : {}),
+      };
+    } catch (error: unknown) {
+      // 附加读取抛异常（数据库／授权故障）同样只让治理区域失败，不抹反馈正文。
+      return { kind: "failed", error: this.#toModuleError(error, command.queryId) };
+    }
   }
 
   /**
@@ -4591,7 +4749,7 @@ export class PostgresWarningLifecycleAdapter
               }
             : {
                 kind: "failed",
-                error: this.#readSourceError(command, exact.agentPolicy.error.code),
+                error: this.#readSourceError(command, exact.agentPolicy.error),
               },
         actions: await this.#readActions(command, [
           "warning-response.calibration-review-outcome",

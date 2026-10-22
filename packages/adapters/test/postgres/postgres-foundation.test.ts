@@ -2226,6 +2226,143 @@ describe("PostgreSQL foundation", () => {
       await migratorRuntime.close();
     }
   }, 120_000);
+
+  it("000060 只为任务版本表追加关闭两列，应用角色不得获得原地改写权", async () => {
+    // 关闭只追加新版本：应用角色对新列只有 SELECT/INSERT，
+    // 整表 UPDATE/DELETE 仍被撤销，关闭原因与前驱不得被原地改写。
+    const columns = await fixture!.adminPool.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'business' AND table_name = 'warning_response_task_versions'
+          AND column_name IN ('predecessor_version_id', 'closure_reason_code')`,
+    );
+    expect(columns.rows.map((row) => row.column_name).sort()).toEqual([
+      "closure_reason_code",
+      "predecessor_version_id",
+    ]);
+
+    const columnPrivileges = await fixture!.adminPool.query<{
+      column_name: string;
+      privilege_type: string;
+    }>(
+      `SELECT column_name, privilege_type FROM information_schema.column_privileges
+        WHERE table_schema = 'business' AND table_name = 'warning_response_task_versions'
+          AND grantee = 'riskflow_app' AND privilege_type IN ('UPDATE', 'DELETE')`,
+    );
+    expect(columnPrivileges.rows).toEqual([]);
+
+    const tablePrivileges = await fixture!.adminPool.query<{ privilege_type: string }>(
+      `SELECT privilege_type FROM information_schema.table_privileges
+        WHERE table_schema = 'business' AND table_name = 'warning_response_task_versions'
+          AND grantee = 'riskflow_app'`,
+    );
+    expect(tablePrivileges.rows.map((row) => row.privilege_type).sort()).toEqual([
+      "INSERT",
+      "SELECT",
+    ]);
+  }, 120_000);
+
+  it("000060 关闭列 CHECK 拒绝单列 NULL 并保留双空历史行", async () => {
+    // 迁移只加约束、不回写数据：真实关闭必须两列齐全，历史双空行（含旧 closed）继续合法。
+    const client = await fixture!.adminPool.connect();
+    const suffix = nextId("task-closure");
+    const projectId = `project-${suffix}`;
+    const taskId = `task-${suffix}`;
+    const commandId = `command-${suffix}`;
+    const idempotencyKey = `idempotency-${suffix}`;
+    const auditEntryId = `audit-${suffix}`;
+    const actorRef = `actor-${suffix}`;
+    const insertVersion = (
+      versionId: string,
+      status: "open" | "closed",
+      predecessor: string | null,
+      reason: string | null,
+    ): Promise<unknown> =>
+      client.query(
+        `INSERT INTO business.warning_response_task_versions
+           (project_id, task_id, version_id, schema_version, status, aggregation_key,
+            spatial_scope_ref, command_id, idempotency_key, actor_ref,
+            authorization_context_ref, audit_entry_id, occurred_at, recorded_at,
+            predecessor_version_id, closure_reason_code)
+         VALUES ($1, $2, $3, '1', $4, '{}'::jsonb, '{}'::jsonb, $5, $6, $7,
+                 '{}'::jsonb, $8, $9, $9, $10, $11)`,
+        [
+          projectId,
+          taskId,
+          versionId,
+          status,
+          commandId,
+          idempotencyKey,
+          actorRef,
+          auditEntryId,
+          timestamp,
+          predecessor,
+          reason,
+        ],
+      );
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO business.command_receipts
+           (project_id, command_kind, idempotency_key, command_id, payload_sha256,
+            actor_ref, authorization_context_ref)
+         VALUES ($1, 'warning-response.record', $2, $3, repeat('a', 64), $4, '{}'::jsonb)`,
+        [projectId, idempotencyKey, commandId, actorRef],
+      );
+      await client.query(
+        `INSERT INTO audit.entries
+           (audit_entry_id, project_id, action, target_ref, actor_ref,
+            authorization_context_ref, version_ref, occurred_at, recorded_at,
+            command_id, idempotency_key)
+         VALUES ($1, $2, 'warning-response.task-version', '{}'::jsonb, $3, '{}'::jsonb,
+                 '{}'::jsonb, $4, $4, $5, $6)`,
+        [auditEntryId, projectId, actorRef, timestamp, commandId, idempotencyKey],
+      );
+      await client.query(
+        `INSERT INTO business.warning_response_tasks
+           (project_id, task_id, schema_version, risk_input_kind, risk_input_entity_id,
+            spatial_scope_entity_id, aggregation_key, status, current_version_id,
+            created_at, updated_at)
+         VALUES ($1, $2, '1', 'standardized-risk-record', $3, $4, '{}'::jsonb, 'open', '1', $5, $5)`,
+        [projectId, taskId, `risk-${suffix}`, `scope-${suffix}`, timestamp],
+      );
+      // open 历史行两列都空：迁移前数据形态仍合法。
+      await insertVersion("1", "open", null, null);
+
+      const probes: readonly (readonly [string, "closed", string | null, string | null])[] = [
+        ["2", "closed", null, "closure-reason"], // 缺前驱
+        ["3", "closed", "1", null], // 缺原因
+      ];
+      for (const [versionId, status, predecessor, reason] of probes) {
+        await client.query(`SAVEPOINT closure_probe`);
+        await expect(insertVersion(versionId, status, predecessor, reason)).rejects.toMatchObject({
+          code: "23514",
+          constraint: "warning_response_task_versions_closure_ck",
+        });
+        await client.query("ROLLBACK TO SAVEPOINT closure_probe");
+      }
+
+      // 两列齐全的真实关闭版本仍可写入；旧 closed 双空行也保持合法。
+      await insertVersion("4", "closed", "1", "closure-reason");
+      await insertVersion("5", "closed", null, null);
+      const rows = await client.query<{
+        version_id: string;
+        closure_reason_code: string | null;
+      }>(
+        `SELECT version_id, closure_reason_code
+           FROM business.warning_response_task_versions
+          WHERE task_id = $1 ORDER BY version_id`,
+        [taskId],
+      );
+      expect(rows.rows).toEqual([
+        { version_id: "1", closure_reason_code: null },
+        { version_id: "4", closure_reason_code: "closure-reason" },
+        { version_id: "5", closure_reason_code: null },
+      ]);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  }, 120_000);
 });
 
 const commitEventWithId = (event: DomainEventV1, eventId: string): DomainEventV1 => ({

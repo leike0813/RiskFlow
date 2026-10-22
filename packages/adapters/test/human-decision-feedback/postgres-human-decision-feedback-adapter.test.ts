@@ -23,6 +23,7 @@ import type {
 } from "@riskflow/contracts/ports";
 
 import {
+  C41_FIXTURE_TIME,
   c41WaitingRunRefFor,
   startHumanDecisionFeedbackFixture,
   type HumanDecisionFeedbackPostgresFixtureV1,
@@ -1157,5 +1158,145 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
     ).toBe("IDEMPOTENCY_CONFLICT");
     expect(await decisionRowOf(prepared.recommendationRef)).toMatchObject({ state: "adopted" });
     expect(await state.countC28Decisions()).toBe(c28DecisionsAfterFirst);
+  });
+
+  pgIt("决定关系分页按 C41 终局身份覆盖采纳与拒绝且逐项可精确读回", async () => {
+    const state = fixture!;
+    const adopted = await adoptRecommendation("c41-reader-adopt");
+    const declined = await prepareRecommendation("c41-reader-decline");
+    const declinedResult = settled(
+      await state.record(
+        await state.adoptCommand({
+          commandId: "c41-reader-decline-decision",
+          decision: "declined",
+          recommendationRef: declined.prepared.recommendationRef,
+          preActionMonitoringSnapshotRef: declined.prepared.preActionMonitoringSnapshotRef,
+          spatialScopeRef: declined.scope,
+        }),
+      ),
+    ).result;
+    if (declinedResult.kind !== "decline") {
+      throw new Error(`expected decline: ${JSON.stringify(declinedResult).slice(0, 400)}`);
+    }
+
+    const adoptedRow = await decisionRowOf(adopted.prepared.recommendationRef);
+    const declinedRow = await decisionRowOf(declined.prepared.recommendationRef);
+    const adoptedRef = {
+      kind: "route-decision" as const,
+      reference: {
+        entityId: adoptedRow?.["decision_id"] as string,
+        versionId: adoptedRow?.["version_id"] as string,
+      },
+    };
+    const declinedRef = {
+      kind: "route-decision" as const,
+      reference: {
+        entityId: declinedRow?.["decision_id"] as string,
+        versionId: declinedRow?.["version_id"] as string,
+      },
+    };
+    // 采纳行保留 C30 绑定列，但分页与精确读给出的都是 C41 decision_id/version_id。
+    expect(adoptedRow).toMatchObject({ state: "adopted" });
+    expect(adoptedRow?.["route_decision_id"]).not.toBeNull();
+    // 拒绝不携带 C30 路由绑定；分页仍必须按 C41 decision_id/version_id 给出它。
+    expect(declinedRow).toMatchObject({
+      route_decision_id: null,
+      route_decision_version_id: null,
+    });
+    expect(declinedResult.routeDecisionRef).toEqual(declinedRef);
+
+    const requestedAt = C41_FIXTURE_TIME;
+    // 授权 Schema 拒绝重复空间；同一空间下的采纳与拒绝只签发一次。
+    const readScopes = [adopted.scope, declined.scope].filter(
+      (scope, index, all) =>
+        all.findIndex(
+          (other) =>
+            other.reference.entityId === scope.reference.entityId &&
+            other.reference.versionId === scope.reference.versionId,
+        ) === index,
+    );
+    const pageAuthorization = await state.authorizeFor({
+      branch: "warning-response.read",
+      invocationId: "c41-reader-page",
+      spatialScopeRefs: readScopes,
+    });
+    const base = {
+      projectId: state.projectId,
+      actorId: state.managerId,
+      requestedAt,
+      invocationId: "c41-reader-page",
+      authorization: pageAuthorization,
+      anchorRefs: [adopted.prepared.recommendationRef, declined.prepared.recommendationRef].map(
+        (ref) => ({ reference: ref.reference }),
+      ),
+      pageSize: 1,
+    };
+    const refs: {
+      readonly kind: string;
+      readonly reference: { entityId: string; versionId: string };
+    }[] = [];
+    let page = settled(await state.adapter.readRouteDecisionRefsForRecommendations(base));
+    refs.push(...page.refs);
+    let pages = 1;
+    while (page.hasMore) {
+      if (page.lastRef === undefined || page.lastRecordedAt === undefined) {
+        throw new Error("分页声明 hasMore 却缺少续页定位");
+      }
+      page = settled(
+        await state.adapter.readRouteDecisionRefsForRecommendations({
+          ...base,
+          after: {
+            recordedAt: page.lastRecordedAt,
+            entityId: page.lastRef.reference.entityId,
+            versionId: page.lastRef.reference.versionId,
+          },
+        }),
+      );
+      refs.push(...page.refs);
+      pages += 1;
+      if (pages > 10) throw new Error("分页未在有限页内收口");
+    }
+    const keyOf = (ref: { readonly reference: { entityId: string; versionId: string } }) =>
+      `${ref.reference.entityId}:${ref.reference.versionId}`;
+    expect(refs.map(keyOf).sort()).toEqual([keyOf(adoptedRef), keyOf(declinedRef)].sort());
+
+    const readbacks = [
+      {
+        ref: adoptedRef,
+        scope: adopted.scope,
+        state: "adopted",
+        recommendationRef: adopted.prepared.recommendationRef,
+      },
+      {
+        ref: declinedRef,
+        scope: declined.scope,
+        state: "declined",
+        recommendationRef: declined.prepared.recommendationRef,
+      },
+    ] as const;
+    for (const [index, item] of readbacks.entries()) {
+      const invocationId = `c41-reader-read-${index}`;
+      const authorization = await state.authorizeFor({
+        branch: "warning-response.read",
+        invocationId,
+        spatialScopeRefs: [item.scope],
+      });
+      const detail = settled(
+        await state.adapter.readRouteDecisionByRef({
+          projectId: state.projectId,
+          actorId: state.managerId,
+          requestedAt,
+          invocationId,
+          authorization,
+          routeDecisionRef: item.ref,
+        }),
+      );
+      expect(detail.decision).toMatchObject({
+        decisionRef: item.ref,
+        state: item.state,
+        actorId: state.managerId,
+        recommendationRef: item.recommendationRef,
+      });
+    }
   });
 });

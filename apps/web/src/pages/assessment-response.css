@@ -22,6 +22,7 @@
 }
 
 .ar-card {
+  min-width: 0;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--card-radius);
@@ -49,6 +50,10 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+}
+
+.ar-table-scroll > .data-table {
+  min-width: 36rem;
 }
 
 .ar-field-row {
@@ -111,7 +116,8 @@
 }
 
 .ar-form-field input,
-.ar-form-field select {
+.ar-form-field select,
+.ar-form-field textarea {
   font-size: 13px;
   padding: 6px 8px;
   border: 1px solid var(--border);

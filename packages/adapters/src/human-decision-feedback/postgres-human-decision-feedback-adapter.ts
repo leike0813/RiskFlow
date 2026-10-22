@@ -599,13 +599,9 @@ export class PostgresHumanDecisionFeedbackAdapter
     return {
       kind: "succeeded",
       decision: {
-        decisionRef: decision.routeDecisionRef ?? {
-          kind: "route-decision",
-          reference: {
-            entityId: decision.decisionRef.reference.entityId,
-            versionId: decision.decisionRef.reference.versionId,
-          },
-        },
+        // 精确读与关系分页都按 C41 终局身份返还；C30 的 route_decision_* 只是原始绑定列，
+        // 拿它当 routeDecisionRef 会让分页列出的采纳引用无法被本方法读回（design D-06）。
+        decisionRef: decision.decisionRef,
         state: decision.state === "adopted" ? "adopted" : "declined",
         actorId: decision.decidedBy,
         decidedAt: decision.decidedAt,
@@ -669,11 +665,11 @@ export class PostgresHumanDecisionFeedbackAdapter
       version_id: string;
       recorded_at: Date;
     }>`
-      SELECT d.route_decision_id AS entity_id, d.route_decision_version_id AS version_id, d.recorded_at
+      SELECT d.decision_id AS entity_id, d.version_id, d.recorded_at
         FROM business.human_response_decisions d
        WHERE d.project_id = ${input.projectId}
          AND d.spatial_scope_entity_id = ANY(${scopeIds})
-         AND d.route_decision_id IS NOT NULL
+         AND d.state IN ('adopted', 'declined')
          AND (${
            anchors.reduce(
              (acc, anchor) =>
@@ -690,12 +686,12 @@ export class PostgresHumanDecisionFeedbackAdapter
              ? sql``
              : sql`AND (
                     d.recorded_at < ${input.after.recordedAt}
-                 OR (d.recorded_at = ${input.after.recordedAt} AND d.route_decision_id > ${input.after.entityId})
-                 OR (d.recorded_at = ${input.after.recordedAt} AND d.route_decision_id = ${input.after.entityId}
-                     AND d.route_decision_version_id > ${input.after.versionId})
+                 OR (d.recorded_at = ${input.after.recordedAt} AND d.decision_id > ${input.after.entityId})
+                 OR (d.recorded_at = ${input.after.recordedAt} AND d.decision_id = ${input.after.entityId}
+                     AND d.version_id > ${input.after.versionId})
                )`
          }
-       ORDER BY d.recorded_at DESC, d.route_decision_id ASC, d.route_decision_version_id ASC
+       ORDER BY d.recorded_at DESC, d.decision_id ASC, d.version_id ASC
        LIMIT ${input.pageSize + 1}
     `.execute(this.#db);
     const page = rows.rows.slice(0, input.pageSize);

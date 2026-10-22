@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AuthorizationContextV1Schema, type ModuleErrorV1 } from "@riskflow/contracts/ports";
 import { AssessmentConfigurationDocumentV1Schema } from "@riskflow/core/assessment-config";
+import { makeArtifactError } from "@riskflow/core/artifacts";
 
 import * as calibrationMigration from "../../src/postgres/migrations/warning-response/deliver-calibration-suggestion-and-governance-loop/000047_calibration_suggestion_governance.js";
 import * as calibrationLineageMigration from "../../src/postgres/migrations/warning-response/deliver-calibration-suggestion-and-governance-loop/000048_calibration_suggestion_lineage.js";
@@ -1374,9 +1375,76 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       scopeRef,
     });
     expect(replay.kind).toBe("succeeded");
-    if (replay.kind === "succeeded") expect(replay.view).toEqual(view);
+    if (replay.kind !== "succeeded") return;
+    // 正文、候选、版本与结果逐字段相同；冻结策略区新增的安全 ModuleError 带按调用生成的
+    // causalRunId/occurredAt，属临时诊断身份，不要求跨请求相同。
+    expect(replay.view).toEqual({ ...view, agentPolicy: replay.view.agentPolicy });
     expect((await suggestionRows()).length).toBe(suggestionsBefore);
   });
+
+  it("冻结策略附加读取失败保留安全类别：拒权仍拒权、瞬态 I/O 可重试，候选正文照常返回", async () => {
+    const seeded = await seedSuggestion({ suffix: "narrow-policy-failure", threshold: "5" });
+    const suggestionRef = seeded.result.calibrationSuggestionRef;
+    const scopeRef = fixture!.rootScopeRef;
+    const store = fixture!.artifactStore;
+    const originalOpen = store.open.bind(store);
+    // 基准：工件可读时四项策略引用取自已登记冻结输入工件，不是由 validationPolicyRef 冒充。
+    const baseline = await calibrationRead({
+      invocationId: "c29-narrow-policy-baseline",
+      suggestionRef,
+      scopeRef,
+    });
+    expect(baseline.kind).toBe("succeeded");
+    if (baseline.kind !== "succeeded") return;
+    expect(baseline.view.agentPolicy).toEqual({
+      kind: "succeeded",
+      modelDeploymentRef: fixture!.validationPolicy.budgetPolicy.modelDeploymentRef,
+      promptTemplateRef: fixture!.validationPolicy.budgetPolicy.promptTemplateRef,
+      toolPolicyRef: fixture!.validationPolicy.toolPolicyRef,
+      budgetPolicyRef: fixture!.validationPolicy.budgetPolicy.policyRef,
+    });
+    // 附加读取失败只让策略区失败：候选正文、逐项校验与精确引用必须与可读时逐字段一致。
+    const expectBodyPreserved = (body: typeof baseline.view) =>
+      expect({ ...body, agentPolicy: undefined }).toEqual({
+        ...baseline.view,
+        agentPolicy: undefined,
+      });
+    try {
+      store.open = async () => {
+        throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "artifact.open", [], false);
+      };
+      const denied = await calibrationRead({
+        invocationId: "c29-narrow-policy-denied",
+        suggestionRef,
+        scopeRef,
+      });
+      expect(denied.kind).toBe("succeeded");
+      if (denied.kind !== "succeeded") return;
+      expectBodyPreserved(denied.view);
+      expect(denied.view.agentPolicy).toMatchObject({
+        kind: "failed",
+        error: { code: "AUTHORIZATION_DENIED", category: "authorization", retryable: false },
+      });
+
+      store.open = async () => {
+        throw makeArtifactError("ARTIFACT_IO_FAILURE", "artifact.open", [], true);
+      };
+      const transient = await calibrationRead({
+        invocationId: "c29-narrow-policy-transient",
+        suggestionRef,
+        scopeRef,
+      });
+      expect(transient.kind).toBe("succeeded");
+      if (transient.kind !== "succeeded") return;
+      expectBodyPreserved(transient.view);
+      expect(transient.view.agentPolicy).toMatchObject({
+        kind: "failed",
+        error: { code: "TRANSIENT_FAILURE", category: "technical", retryable: true },
+      });
+    } finally {
+      store.open = originalOpen;
+    }
+  }, 240_000);
 
   it("批准并创建草案后窄读给出决定与草案引用，草案仍是未发布修订", async () => {
     const seeded = await seedSuggestion({ suffix: "narrow-draft", threshold: "4" });

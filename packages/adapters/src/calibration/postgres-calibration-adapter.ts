@@ -5,6 +5,7 @@ import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/a
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
+  ArtifactStoreError,
   type ArtifactRefV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
@@ -2075,6 +2076,8 @@ export class PostgresCalibrationAdapter
     authorization: AuthorizationContextV1,
     artifactRef: ArtifactRefV1,
     purposeCode: string,
+    // C04 要求声明的能力必须在该授权内：只读分支声明读能力，沿依据读取声明知识读能力。
+    requiredCapability: ModuleCapabilityV1 = "knowledge-modeling.read",
   ): Promise<unknown> {
     // C04 把每次授权读取记为一条原子访问命令：同一请求内按用途区分读取身份，
     // 使重试可安全重放、不同工件角色互不覆盖回执与审计条目。
@@ -2089,7 +2092,7 @@ export class PostgresCalibrationAdapter
         actorId: authorization.actorId,
         requestedAt: authorization.decidedAt,
         purposeCode,
-        requiredCapability: "knowledge-modeling.read",
+        requiredCapability,
         authorization,
       }),
     );
@@ -2538,7 +2541,7 @@ export class PostgresCalibrationAdapter
         readonly toolPolicyRef: VersionReference;
         readonly budgetPolicyRef: VersionReference;
       }
-    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   > {
     try {
       const snapshot = CalibrationInputSnapshotV1Schema.parse(
@@ -2553,6 +2556,8 @@ export class PostgresCalibrationAdapter
             },
           },
           CALIBRATION_INPUT_PURPOSE_CODE_V1,
+          // 该读取发生在只读分支内，声明并复验的也是只读分支能力。
+          MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1],
         ),
       );
       return {
@@ -2562,9 +2567,42 @@ export class PostgresCalibrationAdapter
         toolPolicyRef: snapshot.toolPolicyRef,
         budgetPolicyRef: snapshot.budgetPolicyRef,
       };
-    } catch {
-      return { kind: "failed", error: { code: "CALIBRATION_INPUT_SNAPSHOT_UNREADABLE" } };
+    } catch (error: unknown) {
+      // 工件拒权、瞬态 I/O 与 Schema 漂移各自保留安全类别；只有本区域失败，不抹候选正文。
+      return { kind: "failed", error: this.#frozenPolicyFailure(error, input.invocationId) };
     }
+  }
+
+  /** 冻结策略附加读取的错误定型：沿既有 ArtifactStoreError／ModuleError 映射，不新增错误体系。 */
+  #frozenPolicyFailure(error: unknown, causalRunId: string): ModuleErrorV1 {
+    const requiredCapability = MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1];
+    if (error instanceof ArtifactStoreError) {
+      const targetRef = {
+        kind: "content-artifact",
+        reference: { entityId: causalRunId, versionId: "1" },
+      };
+      if (error.code === "ARTIFACT_ACCESS_DENIED") {
+        return toCalibrationModuleError(
+          {
+            code: "AUTHORIZATION_DENIED",
+            reasonCode: "calibration-authorization-required",
+            targetRef,
+          },
+          causalRunId,
+          requiredCapability,
+        );
+      }
+      return toCalibrationModuleError(
+        {
+          code: error.retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
+          reasonCode: "calibration-contract-drift",
+          targetRef,
+        },
+        causalRunId,
+        requiredCapability,
+      );
+    }
+    return this.#toModuleError(error, causalRunId);
   }
 
   /**

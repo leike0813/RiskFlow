@@ -811,6 +811,9 @@ export const createDeploymentAssessmentV1 = (options) => {
     "routeDecisions",
     "readRouteDecision",
   );
+  // C26 的决定定位、决定关系分页与决定正文都用这三个 reader；缺任一即宿主装配缺陷。
+  requiredMethod(routeDecisions, "routeDecisions", "readRouteDecisionByRef");
+  requiredMethod(routeDecisions, "routeDecisions", "readRouteDecisionRefsForRecommendations");
   const taskAuthorization = requiredMethod(
     options.taskAuthorization,
     "taskAuthorization",

@@ -5,12 +5,26 @@ import {
   OpenWarningCommandV1Schema,
   RiskDashboardWarningsSourceResultV1Schema,
   type AuthorizationContextV1,
+  type ExecutionRecordRefV1,
+  type FeedbackRefV1,
+  type ResponseRecommendationRefV1,
   type RiskAssessmentRecordRefV1,
   type RiskDashboardTimelineEventV1,
   type RiskDashboardWarningsSourceRequestV1,
+  type WarningRecordRefV1,
+  type WarningResponseTaskRefV1,
 } from "@riskflow/contracts/ports";
 import { WarningRecordSchema } from "@riskflow/contracts/records";
 import { WARNING_TRIGGER_TYPE_VALUES } from "@riskflow/contracts/vocabulary";
+
+import type {
+  C28ExecutionViewV1,
+  C28FeedbackViewV1,
+  WarningResponseCalibrationReaderV1,
+  WarningResponseLifecycleReaderV1,
+  WarningResponseRecommendationReaderV1,
+  WarningResponseRouteDecisionReaderV1,
+} from "../../src/warning/index.js";
 
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import * as warningMigration from "../../src/postgres/migrations/warning-response/deliver-warning-tasks-and-in-app-notification/000044_warning_tasks_and_in_app_notification.js";
@@ -427,6 +441,102 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     }
     expect(await state.countEvents("warning.task-closed.v1", "c26-close-1")).toBe(1);
   }, 300_000);
+
+  it("目标空间未获准时关闭失败闭合，且不改变任务状态", async () => {
+    const state = fixture!;
+    const assessment = await state.assess({ suffix: "close-scope" });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-scope",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened.kind).toBe("succeeded");
+    if (opened.kind !== "succeeded") return;
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const before = (await state.taskVersionRows(taskRef.reference.entityId)).length;
+
+    // 关闭命令只获准另一空间：目标空间未获准时按同形拒权收口。
+    const denied = await state.adapter.closeTask(
+      await state.spatiallyRestrictedCloseCommand({
+        commandId: "c26-close-scope",
+        warningResponseTaskRef: taskRef,
+      }),
+    );
+    expect(denied.kind).toBe("failed");
+    if (denied.kind === "failed") expect(denied.error.code).toBe("AUTHORIZATION_DENIED");
+    expect((await state.taskVersionRows(taskRef.reference.entityId)).length).toBe(before);
+    expect(
+      (await state.taskRows()).find((row) => row.taskId === taskRef.reference.entityId)?.status,
+    ).toBe("open");
+    expect(await state.countEvents("warning.task-closed.v1", "c26-close-scope")).toBe(0);
+  }, 240_000);
+
+  it("关闭事务内审计写入失败时整体回滚，不留下 closed 指针、孤立版本或事件", async () => {
+    const state = fixture!;
+    const assessment = await state.assess({ suffix: "close-rollback" });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-close-rollback",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened.kind).toBe("succeeded");
+    if (opened.kind !== "succeeded") return;
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const before = {
+      versions: (await state.taskVersionRows(taskRef.reference.entityId)).length,
+      events: await state.countEvents("warning.task-closed.v1"),
+      receipts: await state.countReceipts("warning-response.close-task"),
+      audits: await state.countAuditEntries("warning-response.close-task"),
+    };
+    const taskBefore = (await state.taskRows()).find(
+      (row) => row.taskId === taskRef.reference.entityId,
+    );
+
+    // 审计主键冲突：关闭事务内的审计写入真实失败。
+    await state.preinsertAuditConflict(
+      "c26-close-rollback",
+      "audit-c26-close-rollback:warning-task-close",
+    );
+    const failed = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-rollback",
+        warningResponseTaskRef: taskRef,
+      }),
+    );
+    expect(failed.kind).toBe("failed");
+
+    // 整体回滚：版本、指针、状态、事件、回执与审计都不留下部分成功。
+    const versionsAfter = await state.taskVersionRows(taskRef.reference.entityId);
+    expect(versionsAfter).toHaveLength(before.versions);
+    expect(versionsAfter.some((row) => row.status === "closed")).toBe(false);
+    const taskAfter = (await state.taskRows()).find(
+      (row) => row.taskId === taskRef.reference.entityId,
+    );
+    expect(taskAfter?.status).toBe("open");
+    expect(taskAfter?.currentVersionId).toBe(taskBefore?.currentVersionId);
+    expect(await state.countEvents("warning.task-closed.v1")).toBe(before.events);
+    expect(await state.countReceipts("warning-response.close-task")).toBe(before.receipts);
+    expect(await state.countAuditEntries("warning-response.close-task")).toBe(before.audits);
+
+    // 解除冲突后按原身份重试：关闭成立，且不产生第二份事实。
+    await state.clearAuditConflict(
+      "c26-close-rollback",
+      "audit-c26-close-rollback:warning-task-close",
+    );
+    const retried = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-rollback",
+        warningResponseTaskRef: taskRef,
+      }),
+    );
+    expect(retried.kind).toBe("succeeded");
+    const versionsRetried = await state.taskVersionRows(taskRef.reference.entityId);
+    expect(versionsRetried).toHaveLength(before.versions + 1);
+    expect(versionsRetried.at(-1)?.status).toBe("closed");
+    expect(await state.countEvents("warning.task-closed.v1")).toBe(before.events + 1);
+  }, 240_000);
 
   it("关闭对陈旧版本与已关闭任务返回 STALE_VERSION 与业务冲突，不追加第二个关闭版本", async () => {
     const state = fixture!;
@@ -2020,4 +2130,674 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       expect(denied).not.toHaveProperty("events");
     }, 240_000);
   });
+
+  // ===================================================== 审计回归：授权、定位与续页边界
+
+  /** 独立开一条本夹具的真实任务：定位与关系读都要求任务精确版本存在。 */
+  const openTask = async (
+    state: WarningLifecyclePostgresFixtureV1,
+    suffix: string,
+  ): Promise<{
+    readonly taskRef: WarningResponseTaskRefV1;
+    readonly warningRefs: readonly WarningRecordRefV1[];
+  }> => {
+    const assessment = await state.assess({ suffix });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: `c26-${suffix}-open`,
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened.kind).toBe("succeeded");
+    if (opened.kind !== "succeeded") throw new Error(`open failed: ${suffix}`);
+    return {
+      taskRef: opened.result.warningResponseTaskRefs[0]!,
+      warningRefs: opened.result.warningRecordRefs,
+    };
+  };
+
+  interface RelationRowV1 {
+    readonly kind: string;
+    readonly entityId: string;
+    readonly versionId: string;
+    readonly recordedAt: string;
+  }
+
+  /** 真实 keyset 语义的关系页：登记时点倒序、标识升序，按 `after` 续页。 */
+  const relationPage = (
+    input: {
+      readonly after?: {
+        readonly recordedAt: string;
+        readonly entityId: string;
+        readonly versionId: string;
+      };
+      readonly pageSize: number;
+    },
+    rows: readonly RelationRowV1[],
+  ) => {
+    const ordered = [...rows].sort((left, right) =>
+      left.recordedAt === right.recordedAt
+        ? left.entityId === right.entityId
+          ? left.versionId.localeCompare(right.versionId)
+          : left.entityId.localeCompare(right.entityId)
+        : right.recordedAt.localeCompare(left.recordedAt),
+    );
+    const after = input.after;
+    const remaining =
+      after === undefined
+        ? ordered
+        : ordered.filter(
+            (row) =>
+              row.recordedAt < after.recordedAt ||
+              (row.recordedAt === after.recordedAt &&
+                (row.entityId > after.entityId ||
+                  (row.entityId === after.entityId && row.versionId > after.versionId))),
+          );
+    const page = remaining.slice(0, input.pageSize);
+    const last = page.at(-1);
+    return {
+      kind: "succeeded" as const,
+      refs: page.map((row) => ({
+        kind: row.kind,
+        reference: { entityId: row.entityId, versionId: row.versionId },
+      })),
+      hasMore: remaining.length > input.pageSize,
+      lastRef:
+        last === undefined
+          ? undefined
+          : {
+              kind: last.kind,
+              reference: { entityId: last.entityId, versionId: last.versionId },
+            },
+      lastRecordedAt: last?.recordedAt,
+    };
+  };
+
+  const unwiredOwning = (): never => {
+    throw new Error("C26 回归用例误用了未接线的所属读");
+  };
+  const unwiredPage = async () => ({
+    kind: "failed" as const,
+    error: { code: "OWNING_READ_SEAM_NOT_INJECTED" },
+  });
+
+  const recommendationReader = (
+    overrides: Partial<WarningResponseRecommendationReaderV1> = {},
+  ): WarningResponseRecommendationReaderV1 => ({
+    readRecommendationView: unwiredOwning,
+    readRecommendationRefsForTask: unwiredPage,
+    resolveRecommendationRefs: async () => ({ kind: "succeeded", refs: [] }),
+    ...overrides,
+  });
+  const routeDecisionReader = (
+    overrides: Partial<WarningResponseRouteDecisionReaderV1> = {},
+  ): WarningResponseRouteDecisionReaderV1 => ({
+    readRouteDecision: unwiredOwning,
+    readRouteDecisionByRef: unwiredOwning,
+    readRouteDecisionRefsForRecommendations: unwiredPage,
+    ...overrides,
+  });
+  const lifecycleReader = (
+    overrides: Partial<WarningResponseLifecycleReaderV1> = {},
+  ): WarningResponseLifecycleReaderV1 => ({
+    readForecastView: unwiredOwning,
+    readExecutionView: unwiredOwning,
+    readFeedbackView: unwiredOwning,
+    readForecastRefsForRecommendations: unwiredPage,
+    readExecutionRefsForRecommendations: unwiredPage,
+    readFeedbackRefsForRecommendations: unwiredPage,
+    readDeviationFactRefsForRecommendations: unwiredPage,
+    readDeviationFactSource: unwiredOwning,
+    resolveLifecycleRefs: async () => ({ kind: "succeeded", refs: [] }),
+    ...overrides,
+  });
+  const calibrationReader = (
+    overrides: Partial<WarningResponseCalibrationReaderV1> = {},
+  ): WarningResponseCalibrationReaderV1 => ({
+    readCalibrationView: unwiredOwning,
+    readCalibrationRefsForDeviationFacts: unwiredPage,
+    readDeviationRecordForDeviationFact: unwiredPage,
+    resolveCalibrationRefs: async () => ({ kind: "succeeded", refs: [] }),
+    ...overrides,
+  });
+
+  const rootScopeEntityId = (state: WarningLifecyclePostgresFixtureV1): string =>
+    state.c25.accessRootScopeRef.reference.entityId;
+
+  it("关闭回执重放前复验目标空间：撤权后同载荷重放被拒，首次关闭事实不变", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "close-replay-scope");
+    const taskRef = opened.taskRef;
+    const first = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-replay-scope",
+        warningResponseTaskRef: taskRef,
+      }),
+    );
+    expect(first.kind).toBe("succeeded");
+    if (first.kind !== "succeeded" || first.result.kind !== "task-closure") return;
+    const versionsBefore = await state.taskVersionRows(taskRef.reference.entityId);
+    const closedVersion = first.result.warningResponseTaskRef.reference.versionId;
+    expect(closedVersion).not.toBe(taskRef.reference.versionId);
+
+    // 同一 commandId／幂等键／payload，仅把新签发上下文收窄到另一空间。
+    // 新签发的范围必须用新的调用身份，C05 才不会把不同范围当成同一次授权重放。
+    const replayed = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-replay-scope",
+        invocationId: "c26-close-replay-scope-restricted",
+        warningResponseTaskRef: taskRef,
+        restricted: true,
+      }),
+    );
+    expect(replayed).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(await state.taskVersionRows(taskRef.reference.entityId)).toEqual(versionsBefore);
+    expect(
+      (await state.taskRows()).find((row) => row.taskId === taskRef.reference.entityId)
+        ?.currentVersionId,
+    ).toBe(closedVersion);
+  }, 240_000);
+
+  it("locate-record 精确加载显式目标版本：不存在与越权同形，合法后版返回目标而非冻结旧版", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "locate-exact");
+    const taskRef = opened.taskRef;
+    const warningRef = opened.warningRefs[0]!;
+    const locate = async (queryId: string, target?: WarningResponseTaskRefV1, restricted = false) =>
+      state.adapter.read(
+        await readQuery(state, {
+          queryId,
+          restricted,
+          payload: {
+            operation: "locate-record",
+            recordRef: warningRef,
+            ...(target === undefined ? {} : { warningResponseTaskRef: target }),
+          },
+        }),
+      );
+
+    expect(await locate("c26-locate-implicit")).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "locate-record", location: { kind: "task", taskRef } },
+    });
+    expect(await locate("c26-locate-explicit", taskRef)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "locate-record", location: { kind: "task", taskRef } },
+    });
+    expectClosed(
+      await locate("c26-locate-absent-version", {
+        kind: "warning-response-task",
+        reference: { entityId: taskRef.reference.entityId, versionId: "9999" },
+      }),
+      "warning-response-record-not-found",
+    );
+    expectClosed(
+      await locate("c26-locate-other-task", {
+        kind: "warning-response-task",
+        reference: { entityId: "c26-task-other", versionId: "1" },
+      }),
+      "warning-response-record-not-found",
+    );
+    // 越权空间与不存在同一收口，不泄露任务归属。
+    expectClosed(
+      await locate("c26-locate-out-of-scope", taskRef, true),
+      "warning-response-record-not-found",
+    );
+
+    await state.closeTask(taskRef.reference.entityId, { commandId: "c26-locate-exact-close" });
+    const closedVersionId = (await state.taskRows()).find(
+      (row) => row.taskId === taskRef.reference.entityId,
+    )!.currentVersionId;
+    const closedTarget = {
+      kind: "warning-response-task" as const,
+      reference: { entityId: taskRef.reference.entityId, versionId: closedVersionId },
+    };
+    expect(await locate("c26-locate-after-close", closedTarget)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "locate-record", location: { kind: "task", taskRef: closedTarget } },
+    });
+    // 冻结旧版仍可精确定位，但返回的是请求的显式版本。
+    expect(await locate("c26-locate-old-version", taskRef)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "locate-record", location: { kind: "task", taskRef } },
+    });
+  }, 240_000);
+
+  it("独立反馈的 locate 信任已证明的执行来源，不要求跨种类实体 ID 相等", async () => {
+    const state = fixture!;
+    const feedbackRef: FeedbackRefV1 = {
+      kind: "feedback",
+      reference: { entityId: "c26-feedback-independent", versionId: "1" },
+    };
+    const executionRef: ExecutionRecordRefV1 = {
+      kind: "execution-record",
+      reference: { entityId: "c26-execution-independent", versionId: "1" },
+    };
+    const feedbackView: C28FeedbackViewV1 = {
+      feedbackRef,
+      executionRef,
+      postActionMonitoringSnapshotRef: {
+        kind: "monitoring-snapshot",
+        reference: { entityId: "c26-monitoring-independent", versionId: "1" },
+      },
+      feedbackArtifactRef: {
+        kind: "content-artifact",
+        reference: { entityId: "c26-feedback-artifact", versionId: "1" },
+      },
+      actualAssessmentRecordRef: {
+        kind: "risk-assessment-record",
+        reference: { entityId: "c26-actual-assessment", versionId: "1" },
+      },
+      occurredAt: C26_FIXTURE_TIME,
+      forecastAvailability: { kind: "unavailable", reasonCode: "no-effect-forecast" },
+      deviation: undefined,
+      spatialScopeEntityId: rootScopeEntityId(state),
+    };
+    const executionView: C28ExecutionViewV1 = {
+      executionRecordRef: executionRef,
+      source: { sourceKind: "independent-action" },
+      executedByActorId: state.managerId,
+      recordedByActorId: state.managerId,
+      occurredAt: C26_FIXTURE_TIME,
+      spatialScopeRef: state.c25.accessRootScopeRef,
+      evidenceReferences: [],
+      feedbackRefs: [],
+      spatialScopeEntityId: rootScopeEntityId(state),
+    };
+    const adapter = state.withOwningReaders({
+      lifecycle: lifecycleReader({
+        readFeedbackView: async () => ({ kind: "succeeded", view: feedbackView }),
+        readExecutionView: async () => ({ kind: "succeeded", view: executionView }),
+      }),
+    });
+    expect(
+      await adapter.read(
+        await readQuery(state, {
+          queryId: "c26-locate-independent-feedback",
+          payload: { operation: "locate-record", recordRef: feedbackRef },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "succeeded",
+      result: {
+        kind: "locate-record",
+        recordRef: feedbackRef,
+        location: { kind: "independent", executionRecordRef: executionRef },
+      },
+    });
+    // 独立形态不附带显式任务目标。
+    expectClosed(
+      await adapter.read(
+        await readQuery(state, {
+          queryId: "c26-locate-independent-with-task",
+          payload: {
+            operation: "locate-record",
+            recordRef: feedbackRef,
+            warningResponseTaskRef: {
+              kind: "warning-response-task",
+              reference: { entityId: "c26-task-any", versionId: "1" },
+            },
+          },
+        }),
+      ),
+      "warning-response-record-not-found",
+    );
+  }, 240_000);
+
+  it("同一锚点下 51 条子关系经游标完整续读，不遗漏第 51 条", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "relations-same-anchor");
+    const taskRef = opened.taskRef;
+    const recommendations: RelationRowV1[] = [
+      {
+        kind: "response-recommendation",
+        entityId: "c26-relation-recommendation",
+        versionId: "1",
+        recordedAt: C26_FIXTURE_TIME,
+      },
+    ];
+    const executions: RelationRowV1[] = Array.from({ length: 51 }, (_, index) => ({
+      kind: "execution-record",
+      entityId: `c26-execution-${String(index).padStart(2, "0")}`,
+      versionId: "1",
+      recordedAt: C26_FIXTURE_TIME,
+    }));
+    const adapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readRecommendationRefsForTask: async (input) => relationPage(input, recommendations),
+      }),
+      lifecycle: lifecycleReader({
+        readExecutionRefsForRecommendations: async (input) => relationPage(input, executions),
+      }),
+    });
+    const page = async (queryId: string, cursor?: string) =>
+      adapter.read(
+        await readQuery(state, {
+          queryId,
+          payload: {
+            operation: "task-relations",
+            warningResponseTaskRef: taskRef,
+            relationKind: "execution",
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+        }),
+      );
+    const first = await page("c26-relations-same-anchor-1");
+    expect(first.kind).toBe("succeeded");
+    if (first.kind !== "succeeded" || first.result.kind !== "task-relations") return;
+    expect(first.result.relations.relationKind).toBe("execution");
+    expect(first.result.relations.refs).toHaveLength(50);
+    // 页内精确引用唯一：同一实体版本不重复出现。
+    expect(
+      new Set(
+        first.result.relations.refs.map(
+          (ref) => `${ref.reference.entityId}@${ref.reference.versionId}`,
+        ),
+      ).size,
+    ).toBe(50);
+    expect(first.result.nextCursor).toBeDefined();
+    const second = await page("c26-relations-same-anchor-2", first.result.nextCursor!);
+    expect(second.kind).toBe("succeeded");
+    if (second.kind !== "succeeded" || second.result.kind !== "task-relations") return;
+    expect(second.result.relations.refs.map((ref) => ref.reference.entityId)).toEqual([
+      "c26-execution-50",
+    ]);
+    // 两页合起来恰好覆盖全部 51 条，不遗漏也不重复。
+    expect(
+      [...first.result.relations.refs, ...second.result.relations.refs].map(
+        (ref) => ref.reference.entityId,
+      ),
+    ).toEqual(executions.map((row) => row.entityId));
+    expect(second.result.nextCursor).toBeUndefined();
+  }, 240_000);
+
+  it("多层锚点续页保留上层当前页起点，推进深层时不丢后续关系", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "relations-cross-anchor");
+    const taskRef = opened.taskRef;
+    const recommendations: RelationRowV1[] = [
+      {
+        kind: "response-recommendation",
+        entityId: "c26-cross-recommendation",
+        versionId: "1",
+        recordedAt: C26_FIXTURE_TIME,
+      },
+    ];
+    const deviations: RelationRowV1[] = Array.from({ length: 51 }, (_, index) => ({
+      kind: "deviation-fact",
+      entityId: `c26-deviation-${String(index).padStart(2, "0")}`,
+      versionId: "1",
+      recordedAt: C26_FIXTURE_TIME,
+    }));
+    const recommendationAfter: (string | null)[] = [];
+    const adapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readRecommendationRefsForTask: async (input) => {
+          recommendationAfter.push(input.after?.entityId ?? null);
+          return relationPage(input, recommendations);
+        },
+      }),
+      lifecycle: lifecycleReader({
+        readDeviationFactRefsForRecommendations: async (input) => relationPage(input, deviations),
+      }),
+      calibration: calibrationReader({
+        readCalibrationRefsForDeviationFacts: async (input) => {
+          const anchor = input.anchorRefs[0];
+          return relationPage(
+            input,
+            anchor === undefined
+              ? []
+              : [
+                  {
+                    kind: "calibration-suggestion",
+                    entityId: `c26-calibration-${anchor.reference.entityId}`,
+                    versionId: "1",
+                    recordedAt: C26_FIXTURE_TIME,
+                  },
+                ],
+          );
+        },
+      }),
+    });
+    const page = async (queryId: string, cursor?: string) =>
+      adapter.read(
+        await readQuery(state, {
+          queryId,
+          payload: {
+            operation: "task-relations",
+            warningResponseTaskRef: taskRef,
+            relationKind: "calibration",
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+        }),
+      );
+    const first = await page("c26-relations-cross-anchor-1");
+    expect(first.kind).toBe("succeeded");
+    if (first.kind !== "succeeded" || first.result.kind !== "task-relations") return;
+    expect(first.result.relations.relationKind).toBe("calibration");
+    expect(first.result.relations.refs.map((ref) => ref.reference.entityId)).toEqual([
+      "c26-calibration-c26-deviation-00",
+    ]);
+    expect(first.result.nextCursor).toBeDefined();
+    const second = await page("c26-relations-cross-anchor-2", first.result.nextCursor!);
+    expect(second.kind).toBe("succeeded");
+    if (second.kind !== "succeeded" || second.result.kind !== "task-relations") return;
+    // 深层的下一页锚点仍被读到，没有因为上移到页末而丢失。
+    expect(second.result.relations.refs.map((ref) => ref.reference.entityId)).toEqual([
+      "c26-calibration-c26-deviation-50",
+    ]);
+    expect(second.result.nextCursor).toBeUndefined();
+    // 上层锚点始终沿用输入起点，不因所属页续读而前移。
+    expect(recommendationAfter).toEqual([null, null]);
+  }, 240_000);
+
+  it("关系游标不能跨关系种类复用", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "relations-cross-kind");
+    const taskRef = opened.taskRef;
+    const recommendations: RelationRowV1[] = [
+      {
+        kind: "response-recommendation",
+        entityId: "c26-cross-kind-recommendation",
+        versionId: "1",
+        recordedAt: C26_FIXTURE_TIME,
+      },
+    ];
+    const decisions: RelationRowV1[] = Array.from({ length: 51 }, (_, index) => ({
+      kind: "route-decision",
+      entityId: `c26-decision-${String(index).padStart(2, "0")}`,
+      versionId: "1",
+      recordedAt: C26_FIXTURE_TIME,
+    }));
+    const adapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readRecommendationRefsForTask: async (input) => relationPage(input, recommendations),
+      }),
+      routeDecisions: routeDecisionReader({
+        readRouteDecisionRefsForRecommendations: async (input) => relationPage(input, decisions),
+      }),
+      lifecycle: lifecycleReader({
+        readExecutionRefsForRecommendations: async (input) =>
+          relationPage(input, [
+            {
+              kind: "execution-record",
+              entityId: "c26-cross-kind-execution",
+              versionId: "1",
+              recordedAt: C26_FIXTURE_TIME,
+            },
+          ]),
+      }),
+    });
+    const decisionPage = await adapter.read(
+      await readQuery(state, {
+        queryId: "c26-relations-cross-kind-decision",
+        payload: {
+          operation: "task-relations",
+          warningResponseTaskRef: taskRef,
+          relationKind: "decision",
+        },
+      }),
+    );
+    expect(decisionPage.kind).toBe("succeeded");
+    if (decisionPage.kind !== "succeeded" || decisionPage.result.kind !== "task-relations") return;
+    expect(decisionPage.result.nextCursor).toBeDefined();
+    const reused = await adapter.read(
+      await readQuery(state, {
+        queryId: "c26-relations-cross-kind-execution",
+        payload: {
+          operation: "task-relations",
+          warningResponseTaskRef: taskRef,
+          relationKind: "execution",
+          cursor: decisionPage.result.nextCursor!,
+        },
+      }),
+    );
+    expect(reused).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+  }, 240_000);
+
+  it("反馈治理附加来源失败或抛异常只收口治理区域，反馈正文保持成功", async () => {
+    const state = fixture!;
+    const feedbackRef: FeedbackRefV1 = {
+      kind: "feedback",
+      reference: { entityId: "c26-feedback-governance", versionId: "1" },
+    };
+    const feedbackView: C28FeedbackViewV1 = {
+      feedbackRef,
+      executionRef: {
+        kind: "execution-record",
+        reference: { entityId: "c26-execution-governance", versionId: "1" },
+      },
+      postActionMonitoringSnapshotRef: {
+        kind: "monitoring-snapshot",
+        reference: { entityId: "c26-monitoring-governance", versionId: "1" },
+      },
+      feedbackArtifactRef: {
+        kind: "content-artifact",
+        reference: { entityId: "c26-feedback-governance-artifact", versionId: "1" },
+      },
+      actualAssessmentRecordRef: {
+        kind: "risk-assessment-record",
+        reference: { entityId: "c26-actual-governance", versionId: "1" },
+      },
+      occurredAt: C26_FIXTURE_TIME,
+      forecastAvailability: { kind: "unavailable", reasonCode: "no-effect-forecast" },
+      deviation: undefined,
+      deviationFactRef: { entityId: "c26-deviation-fact-governance", versionId: "1" },
+      spatialScopeEntityId: rootScopeEntityId(state),
+    };
+    const readGovernance = async (calibration: WarningResponseCalibrationReaderV1) => {
+      const adapter = state.withOwningReaders({
+        lifecycle: lifecycleReader({
+          readFeedbackView: async () => ({ kind: "succeeded", view: feedbackView }),
+        }),
+        calibration,
+      });
+      const result = await adapter.read(
+        await readQuery(state, {
+          queryId: "c26-feedback-governance",
+          payload: { operation: "feedback-read", feedbackRef },
+        }),
+      );
+      expect(result.kind).toBe("succeeded");
+      if (result.kind !== "succeeded" || result.result.kind !== "feedback-read") {
+        throw new Error("feedback body must survive attachment failure");
+      }
+      expect(result.result.feedbackRef).toEqual(feedbackRef);
+      return result.result.governance;
+    };
+
+    // C29 返回失败：只让治理区域失败，正文仍成功。
+    expect(
+      await readGovernance(
+        calibrationReader({
+          readDeviationRecordForDeviationFact: async () => ({
+            kind: "failed",
+            error: { code: "AUTHORIZATION_DENIED" },
+          }),
+        }),
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+
+    // C29 抛异常：同样只收口治理区域，并保持技术类别。
+    expect(
+      await readGovernance(
+        calibrationReader({
+          readDeviationRecordForDeviationFact: async () => ({ kind: "absent" }),
+          readCalibrationRefsForDeviationFacts: async () => {
+            throw new Error("c29 unavailable");
+          },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "TERMINAL_FAILURE", category: "technical", retryable: false },
+    });
+  }, 240_000);
+
+  it("建议正文已取得时 C41 附加来源异常只收口决定区域", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "recommendation-attach");
+    const taskRef = opened.taskRef;
+    const responseRecommendationRef: ResponseRecommendationRefV1 = {
+      kind: "response-recommendation",
+      reference: { entityId: "c26-recommendation-attach", versionId: "1" },
+    };
+    const recommendation = {
+      responseRecommendationId: "c26-recommendation-attach",
+      warningRecordId: "c26-warning-attach",
+      measureItems: [{ measureId: "measure-c26-attach", content: "c26-attach" }],
+      implementationOrder: ["measure-c26-attach"],
+      resourceRequirements: ["resource-c26-attach"],
+      targetIndicators: [{ indicatorItem: "indicator-c26-attach", targetValue: 1 }],
+      triggerConsistencyValidation: { passed: true, issues: [] },
+      standardsComplianceValidation: { passed: true, issues: [] },
+      siteFeasibilityValidation: { passed: true, issues: [] },
+      reviewStatus: "pending" as const,
+      version: {
+        reference: { entityId: "c26-recommendation-attach", versionId: "1" },
+        effectivePeriod: { validFrom: C26_FIXTURE_TIME },
+        systemTime: { recordedAt: C26_FIXTURE_TIME },
+      },
+      audit: {
+        actorId: state.managerId,
+        action: "recommendation.generated",
+        recordedAt: C26_FIXTURE_TIME,
+      },
+    };
+    const adapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readRecommendationView: async () => ({
+          kind: "succeeded",
+          view: {
+            responseRecommendationRef,
+            recommendation,
+            taskRef,
+            validationResults: [],
+            generationPolicyRef: { entityId: "c26-generation-policy", versionId: "1" },
+            validationPolicyRef: { entityId: "c26-validation-policy", versionId: "1" },
+            measureReleaseRefs: [],
+            spatialScopeEntityId: rootScopeEntityId(state),
+          },
+        }),
+      }),
+      routeDecisions: routeDecisionReader({
+        readRouteDecision: async () => {
+          throw new Error("c41 unavailable");
+        },
+      }),
+    });
+    const result = await adapter.read(
+      await readQuery(state, {
+        queryId: "c26-recommendation-attach",
+        payload: { operation: "recommendation-read", responseRecommendationRef },
+      }),
+    );
+    expect(result.kind).toBe("succeeded");
+    if (result.kind !== "succeeded" || result.result.kind !== "recommendation-read") return;
+    expect(result.result.recommendation.responseRecommendationId).toBe("c26-recommendation-attach");
+    expect(result.result.decision).toMatchObject({
+      kind: "failed",
+      error: { code: "TERMINAL_FAILURE", category: "technical", retryable: false },
+    });
+  }, 240_000);
 });

@@ -29,6 +29,13 @@ import {
   parseAssessmentRecordsSelection,
   parseAssessmentStartSelection,
 } from "../src/pages/assessmentShared.js";
+import {
+  buildResponseWorkspacePath,
+  parseLegacyResponseSelection,
+  parseResponseWorkspaceSelection,
+  responseLocatedRecordPath,
+  responseRecordSelection,
+} from "../src/pages/responseShared.js";
 
 const scope: SpatialScopeRefV1 = {
   kind: "spatial-scope",
@@ -530,5 +537,202 @@ describe("评估域 URL 精确选择", () => {
     );
     expect(conflicting.record.kind).toBe("unavailable");
     expect(conflicting.riskInput.kind).toBe("unavailable");
+  });
+});
+
+describe("处置双版本与永久入口选择", () => {
+  it("仅导航允许缺省页签，精确记录拒绝缺任务版本与不成套身份", () => {
+    const valid = parseResponseWorkspaceSelection(
+      new URLSearchParams(
+        "version=task-v10&tab=execution&recordKind=execution-record&recordId=exec-1&recordVersion=exec-v2",
+      ),
+    );
+    expect(responseRecordSelection(valid)).toEqual({
+      kind: "selected",
+      value: {
+        recordKind: "execution-record",
+        recordId: "exec-1",
+        recordVersion: "exec-v2",
+      },
+    });
+    for (const query of [
+      "tab=execution&recordKind=execution-record&recordId=exec-1&recordVersion=exec-v2",
+      "version=task-v10&recordKind=execution-record&recordId=exec-1&recordVersion=exec-v2",
+      "version=task-v10&tab=execution&recordKind=feedback&recordId=exec-1&recordVersion=exec-v2",
+      "version=task-v10&tab=execution&recordKind=execution-record&recordId=exec-1",
+      "version=task-v10&tab=execution&recordKind=execution-record&recordId=&recordVersion=exec-v2",
+      "version=task-v10&tab=execution&recordKind=execution-record&recordId=exec-1&recordVersion=v1&recordVersion=v2",
+      "version=task-v10&version=task-v11&tab=execution&recordKind=execution-record&recordId=exec-1&recordVersion=v2",
+      "version=task-v10&tab=unknown&recordKind=execution-record&recordId=exec-1&recordVersion=exec-v2",
+    ])
+      expect(
+        responseRecordSelection(parseResponseWorkspaceSelection(new URLSearchParams(query))).kind,
+        query,
+      ).toBe("unavailable");
+    expect(
+      responseRecordSelection(parseResponseWorkspaceSelection(new URLSearchParams("tab=unknown")))
+        .kind,
+    ).toBe("absent");
+  });
+
+  it("五模板分别保全自身版本，独立执行与纯登记不互相补身份", () => {
+    const templates = [
+      ["recommendationId", "recommendation", "response-recommendation"],
+      ["predictionId", "forecast", "effect-forecast"],
+      ["feedbackId", "feedback", "feedback"],
+      ["suggestionId", "calibration", "calibration-suggestion"],
+    ] as const;
+    for (const [param, relation, kind] of templates) {
+      expect(
+        parseLegacyResponseSelection(
+          { [param]: "record-1" },
+          new URLSearchParams("version=record-v2"),
+        ),
+      ).toMatchObject({
+        kind: "record",
+        relation,
+        recordRef: { kind, reference: { entityId: "record-1", versionId: "record-v2" } },
+      });
+      expect(
+        parseLegacyResponseSelection({ [param]: "record-1" }, new URLSearchParams()),
+      ).toMatchObject({ kind: "record", version: "" });
+    }
+    expect(
+      parseLegacyResponseSelection({}, new URLSearchParams("execution=exec-1&version=exec-v2")),
+    ).toMatchObject({
+      kind: "record",
+      relation: "execution",
+      recordRef: { reference: { entityId: "exec-1", versionId: "exec-v2" } },
+    });
+    expect(
+      parseLegacyResponseSelection({}, new URLSearchParams("task=task-1&taskVersion=task-v10")),
+    ).toEqual({
+      kind: "registration",
+      taskRef: {
+        kind: "warning-response-task",
+        reference: { entityId: "task-1", versionId: "task-v10" },
+      },
+    });
+    expect(
+      parseLegacyResponseSelection(
+        {},
+        new URLSearchParams("task=task-1&taskVersion=task-v10&execution=exec-1"),
+      ),
+    ).toMatchObject({
+      kind: "record",
+      entityId: "exec-1",
+      version: "",
+      taskRef: { reference: { versionId: "task-v10" } },
+    });
+    for (const query of [
+      "task=task-1",
+      "taskVersion=v1",
+      "task=t&taskVersion=",
+      "execution=",
+      "version=",
+      "version=v1",
+      "execution=e&version=v1&version=v2",
+      "execution=e&execution=f&version=v1",
+      "task=t&task=t2&taskVersion=v1",
+      "execution=e&version=v1&recordId=other",
+    ]) {
+      expect(parseLegacyResponseSelection({}, new URLSearchParams(query)).kind, query).toBe(
+        "invalid",
+      );
+    }
+  });
+
+  it("重建规范选择保全工程与动作上下文，旧身份字段不覆盖双版本", () => {
+    const target = new URL(
+      buildResponseWorkspacePath({
+        taskId: "task/1",
+        version: "task-v10",
+        tab: "execution",
+        record: {
+          recordKind: "execution-record",
+          recordId: "exec-1",
+          recordVersion: "exec-v2",
+        },
+        base: new URLSearchParams(
+          "project=p1&revision=r1&assessmentSources=source-1&preActionSnapshot=monitor-1&preActionSnapshotVersion=mv2&execution=old&version=exec-v2&task=old&taskVersion=old-v1",
+        ),
+      }),
+      "https://example.invalid",
+    );
+    expect(target.pathname).toBe("/warnings/tasks/task%2F1");
+    for (const [key, value] of Object.entries({
+      project: "p1",
+      revision: "r1",
+      assessmentSources: "source-1",
+      preActionSnapshot: "monitor-1",
+      preActionSnapshotVersion: "mv2",
+      version: "task-v10",
+      recordVersion: "exec-v2",
+    }))
+      expect(target.searchParams.get(key)).toBe(value);
+    for (const key of ["task", "taskVersion", "execution"])
+      expect(target.searchParams.has(key)).toBe(false);
+    const registration = new URL(
+      buildResponseWorkspacePath({
+        taskId: "task-1",
+        version: "task-v10",
+        tab: "execution",
+        base: target.searchParams,
+      }),
+      target,
+    );
+    for (const key of ["recordKind", "recordId", "recordVersion"])
+      expect(registration.searchParams.has(key)).toBe(false);
+  });
+
+  it("子引用定位保全动作上下文，独立执行不附带旧任务身份", () => {
+    const ref = {
+      kind: "execution-record",
+      reference: { entityId: "exec/1", versionId: "ev2" },
+    };
+    const base = new URLSearchParams(
+      "project=p1&revision=rev1&preActionSnapshot=monitor-1&preActionSnapshotVersion=mv1&task=old-task&taskVersion=tv1&tab=feedback&recordKind=feedback&recordId=old&recordVersion=fv1",
+    );
+    const task = new URL(
+      responseLocatedRecordPath(
+        ref,
+        {
+          kind: "task",
+          taskRef: {
+            kind: "warning-response-task",
+            reference: { entityId: "task-1", versionId: "tv10" },
+          },
+        },
+        base,
+      ),
+      "https://example.invalid",
+    );
+    expect(task.pathname).toBe("/warnings/tasks/task-1");
+    expect(task.searchParams.get("version")).toBe("tv10");
+    expect(task.searchParams.get("recordVersion")).toBe("ev2");
+    expect(task.searchParams.get("preActionSnapshot")).toBe("monitor-1");
+    const independent = new URL(
+      responseLocatedRecordPath(ref, { kind: "independent", executionRecordRef: ref }, base),
+      task,
+    );
+    expect(independent.pathname).toBe("/response/executions/register");
+    expect(independent.searchParams.get("execution")).toBe("exec/1");
+    expect(independent.searchParams.get("version")).toBe("ev2");
+    expect(independent.searchParams.get("revision")).toBe("rev1");
+    for (const key of ["task", "taskVersion", "tab", "recordKind", "recordId", "recordVersion"])
+      expect(independent.searchParams.has(key)).toBe(false);
+
+    const calibration = new URL(
+      responseLocatedRecordPath(
+        { kind: "calibration-suggestion", reference: { entityId: "cal/1", versionId: "cv2" } },
+        { kind: "independent" },
+        base,
+      ),
+      task,
+    );
+    expect(calibration.pathname).toBe("/response/calibrations/cal%2F1");
+    expect(calibration.searchParams.get("version")).toBe("cv2");
+    expect(calibration.searchParams.get("revision")).toBe("rev1");
+    expect(calibration.searchParams.has("execution")).toBe(false);
   });
 });

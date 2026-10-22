@@ -1840,6 +1840,10 @@ export const createDeploymentGraphsV1 = async (input) => {
       governance: identification.api.knowledgeModeling,
       routeDecisions: {
         readRouteDecision: (...args) => routeDecisions.useMethod("readRouteDecision", ...args),
+        readRouteDecisionByRef: (...args) =>
+          routeDecisions.useMethod("readRouteDecisionByRef", ...args),
+        readRouteDecisionRefsForRecommendations: (...args) =>
+          routeDecisions.useMethod("readRouteDecisionRefsForRecommendations", ...args),
       },
       taskAuthorization: createDeploymentRecommendationTaskAuthorizationV1(authorizeDownstream),
       reviewAuthorization: { authorize: authorizeDownstream },
@@ -1937,6 +1941,10 @@ export const createDeploymentGraphsV1 = async (input) => {
         humanFor(query.projectId).humanDecisionProof.verifyHumanDecisionCommitted(query),
       readRouteDecision: (query) =>
         humanFor(query.projectId).routeDecisions.readRouteDecision(query),
+      readRouteDecisionByRef: (query) =>
+        humanFor(query.projectId).routeDecisions.readRouteDecisionByRef(query),
+      readRouteDecisionRefsForRecommendations: (query) =>
+        humanFor(query.projectId).routeDecisions.readRouteDecisionRefsForRecommendations(query),
     };
     routeDecisions.bind(humanDecisionFeedback);
     const riskFlow = createDeploymentRiskFlowV1({

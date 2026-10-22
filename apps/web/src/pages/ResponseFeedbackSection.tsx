@@ -1,17 +1,12 @@
 import { useState, type ReactElement } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
-import {
-  locateWarningResponseRecord,
-  readFeedbackRecord,
-  type FeedbackView,
-  type KindRef,
-} from "../api/operations";
+import { readFeedbackRecord, type FeedbackView, type KindRef } from "../api/operations";
 import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
-import { RESPONSE_RELATION_RECORD_KINDS, buildResponseWorkspacePath } from "./responseShared";
+import { ResponseRecordLink } from "./responseShared";
 import "./assessment-response.css";
 
 /** 私有计算偏差是只读解释，不是公共偏差记录；两者分别呈现，不互相冒充。 */
@@ -41,71 +36,6 @@ export interface ResponseFeedbackSectionProps {
 }
 
 /**
- * 关联处置记录跳转（design D-08）：只有子引用时按用户动作执行一次有界定位，
- * 有任务链则落规范承载地址，合法独立来源保留原精确地址。
- */
-const ResponseRelatedRecordLink = (input: {
-  readonly recordRef: KindRef;
-  readonly relation: "execution" | "calibration";
-  readonly onNavigate?: ((path: string) => void) | undefined;
-}): ReactElement => {
-  const { selector } = useEngineering();
-  const projectPath = useProjectPath();
-  const navigate = useNavigate();
-  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-
-  const open = async (): Promise<void> => {
-    if (state === "busy" || selector.projectId === null) return;
-    setState("busy");
-    try {
-      const located = await locateWarningResponseRecord(selector.projectId, input.recordRef);
-      const { location } = located;
-      const taskRef = location.kind === "task" ? location.taskRef : undefined;
-      const record = input.recordRef.reference;
-      const entityId = encodeURIComponent(record.entityId);
-      const recordVersion = encodeURIComponent(record.versionId);
-      // 独立来源没有任务承载：沿用原精确地址的共享独立形态。
-      const path =
-        taskRef === undefined
-          ? input.relation === "execution"
-            ? `/response/executions/register?execution=${entityId}&version=${recordVersion}`
-            : `/response/calibrations/${entityId}?version=${recordVersion}`
-          : buildResponseWorkspacePath({
-              taskId: taskRef.reference.entityId,
-              version: taskRef.reference.versionId,
-              tab: input.relation,
-              record: {
-                recordKind: RESPONSE_RELATION_RECORD_KINDS[input.relation],
-                recordId: record.entityId,
-                recordVersion: record.versionId,
-              },
-            });
-      setState("idle");
-      if (input.onNavigate !== undefined) input.onNavigate(path);
-      else navigate(projectPath(path));
-    } catch {
-      setState("failed");
-    }
-  };
-
-  return (
-    <>
-      <button
-        type="button"
-        className="ar-chip mono"
-        disabled={state === "busy"}
-        onClick={() => {
-          void open();
-        }}
-      >
-        {input.recordRef.reference.entityId}
-      </button>
-      {state === "failed" ? <span className="ar-note">无法定位该记录，请稍后重试。</span> : null}
-    </>
-  );
-};
-
-/**
  * 反馈正文（原 P-RS-04 反馈详情，design D-02、D-05）。
  *
  * 公共偏差记录（C29 登记）与私有计算偏差解释分别给出：公共记录带精确引用与版本，
@@ -114,11 +44,12 @@ const ResponseRelatedRecordLink = (input: {
  */
 export default function ResponseFeedbackSection(input: ResponseFeedbackSectionProps): ReactElement {
   const projectPath = useProjectPath();
-  const recordKey = `${input.recordRef.reference.entityId}@${input.recordRef.reference.versionId}`;
+  const { selector, context } = useEngineering();
+  const recordKey = JSON.stringify([selector, context.revision, input.recordRef]);
   const [paging, setPaging] = useState<{ readonly key: string; readonly cursor?: string }>({
     key: recordKey,
   });
-  // 切到另一条反馈时从第一页重新续页，不带入上一条记录的游标。
+  // 工程、修订、来源或反馈变化均从第一页续读，不复用旧上下文游标。
   const calibrationCursor = paging.key === recordKey ? paging.cursor : undefined;
 
   const feedback = usePageQuery<FeedbackView>(
@@ -134,6 +65,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
       input.recordRef.reference.entityId,
       input.recordRef.reference.versionId,
       calibrationCursor,
+      context.revision,
     ],
   );
 
@@ -155,9 +87,8 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                   <VersionRefText reference={value.feedbackRef.reference} />
                 </FieldRow>
                 <FieldRow label="执行记录">
-                  <ResponseRelatedRecordLink
+                  <ResponseRecordLink
                     recordRef={value.executionRef}
-                    relation="execution"
                     onNavigate={input.onNavigate}
                   />
                 </FieldRow>
@@ -195,7 +126,12 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
             <div className="ar-two-col" style={{ marginTop: 16 }}>
               <FieldCard title="公共偏差记录">
                 {governance.kind === "failed" ? (
-                  <p className="ar-note">公共偏差记录当前不可用（{governance.errorCode}）。</p>
+                  <>
+                    <p className="ar-note">公共偏差记录当前不可用（{governance.errorCode}）。</p>
+                    <button type="button" className="ar-chip" onClick={feedback.retry}>
+                      重试
+                    </button>
+                  </>
                 ) : governance.deviationRecordRef === undefined ? (
                   <p className="ar-note">尚未形成公共偏差记录。</p>
                 ) : (
@@ -235,18 +171,19 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
 
             <Card title="校准建议" style={{ marginTop: 16 }}>
               {governance.kind === "failed" ? (
-                <p className="ar-note">校准建议当前不可用（{governance.errorCode}）。</p>
+                <>
+                  <p className="ar-note">校准建议当前不可用（{governance.errorCode}）。</p>
+                  <button type="button" className="ar-chip" onClick={feedback.retry}>
+                    重试
+                  </button>
+                </>
               ) : governance.calibrationRefs.length === 0 ? (
                 <p className="ar-note">该反馈下暂无已登记的校准建议。</p>
               ) : (
                 <ul className="ar-ref-list">
                   {governance.calibrationRefs.map((ref) => (
                     <li key={ref.reference.entityId}>
-                      <ResponseRelatedRecordLink
-                        recordRef={ref}
-                        relation="calibration"
-                        onNavigate={input.onNavigate}
-                      />
+                      <ResponseRecordLink recordRef={ref} onNavigate={input.onNavigate} />
                     </li>
                   ))}
                 </ul>

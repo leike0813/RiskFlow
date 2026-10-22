@@ -5,7 +5,16 @@
  * 严格选择语义都只在这里定义：route seeds、页面与旧地址入口共用同一份名称。
  * URL 只表达选择，不缓存领域正文；不建全站页面配置或路由转换框架。
  */
-import type { KindRef } from "../api/operations";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import "./WarningCenterPage.css";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useEngineering, useProjectPath } from "../api/engineering";
+import { clientError } from "../api/client";
+import {
+  locateWarningResponseRecord,
+  type KindRef,
+  type WarningResponseLocationView,
+} from "../api/operations";
 
 /** 处置域两个二级入口；任务详情保留精确深链，不另占入口。 */
 export const responseTabs = [
@@ -61,6 +70,7 @@ export const RESPONSE_EIGHT_RING_STEPS = [
   "execution",
   "forecast",
   "feedback",
+  "deviation",
   "calibration",
 ] as const;
 
@@ -180,11 +190,12 @@ export const responseRecordSelection = (
   readonly recordId: string;
   readonly recordVersion: string;
 }> => {
-  const { tab, recordKind, recordId, recordVersion } = selection;
+  const { version, tab, recordKind, recordId, recordVersion } = selection;
   const anyPresent =
     recordKind.kind !== "absent" || recordId.kind !== "absent" || recordVersion.kind !== "absent";
   if (!anyPresent) return absent;
   if (
+    version.kind !== "selected" ||
     tab.kind !== "selected" ||
     recordKind.kind !== "selected" ||
     recordId.kind !== "selected" ||
@@ -220,6 +231,7 @@ export const buildResponseWorkspacePath = (input: {
   readonly base?: URLSearchParams;
 }): string => {
   const params = new URLSearchParams(input.base);
+  for (const key of ["task", "taskVersion", "execution"]) params.delete(key);
   params.set("version", input.version);
   params.set("tab", input.tab);
   if (input.record !== undefined) {
@@ -280,3 +292,205 @@ export const RESPONSE_LEGACY_TEMPLATES = [
 export const RESPONSE_LEGACY_VERSION_PARAM = "version";
 export const RESPONSE_LEGACY_TASK_PARAM = "task";
 export const RESPONSE_LEGACY_TASK_VERSION_PARAM = "taskVersion";
+
+/** 定位成功后只替换业务身份；独立来源仍使用对应永久精确地址。 */
+export const responseLocatedRecordPath = (
+  recordRef: KindRef,
+  location: WarningResponseLocationView,
+  base: URLSearchParams,
+): string => {
+  const recordKind = RESPONSE_RECORD_KINDS.find((kind) => kind === recordRef.kind);
+  const tab = recordKind === undefined ? undefined : relationOfRecordKind(recordKind);
+  if (recordKind === undefined || tab === undefined) throw clientError("CONTRACT_INVALID");
+  if (location.kind === "task") {
+    if (location.taskRef === undefined) throw clientError("CONTRACT_INVALID");
+    return buildResponseWorkspacePath({
+      taskId: location.taskRef.reference.entityId,
+      version: location.taskRef.reference.versionId,
+      tab,
+      record: {
+        recordKind,
+        recordId: recordRef.reference.entityId,
+        recordVersion: recordRef.reference.versionId,
+      },
+      base,
+    });
+  }
+  const params = new URLSearchParams(base);
+  for (const key of [
+    "task",
+    "taskVersion",
+    "execution",
+    "tab",
+    "recordKind",
+    "recordId",
+    "recordVersion",
+  ])
+    params.delete(key);
+  params.set("version", recordRef.reference.versionId);
+  const id = encodeURIComponent(recordRef.reference.entityId);
+  let path: string;
+  switch (recordKind) {
+    case "execution-record":
+      path = "/response/executions/register";
+      params.set("execution", recordRef.reference.entityId);
+      break;
+    case "feedback":
+      path = `/response/feedback/${id}`;
+      break;
+    case "calibration-suggestion":
+      path = `/response/calibrations/${id}`;
+      break;
+    default:
+      throw clientError("CONTRACT_INVALID");
+  }
+  return `${path}?${params.toString()}`;
+};
+
+/**
+ * 子引用只在用户动作时定位一次；工程、空间上下文、路由或记录变化及卸载即取消，
+ * 迟到响应不得继续导航。
+ */
+export function ResponseRecordLink({
+  recordRef,
+  onNavigate,
+  children,
+}: {
+  readonly recordRef: KindRef;
+  readonly onNavigate?: ((path: string) => void) | undefined;
+  readonly children?: ReactNode;
+}) {
+  const { selector, context } = useEngineering();
+  const projectPath = useProjectPath();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const contextKey = JSON.stringify([selector, context.revision, location.key, recordRef]);
+  const currentContext = useRef(contextKey);
+  currentContext.current = contextKey;
+  const request = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState<{ key: string; kind: "busy" | "failed" }>();
+  const state = status?.key === contextKey ? status.kind : "idle";
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [contextKey],
+  );
+  const open = async (): Promise<void> => {
+    if (selector.projectId === null || request.current !== null) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setStatus({ key: contextKey, kind: "busy" });
+    try {
+      const located = await locateWarningResponseRecord(
+        selector.projectId,
+        recordRef,
+        {},
+        controller.signal,
+      );
+      if (controller.signal.aborted || currentContext.current !== contextKey) return;
+      const path = responseLocatedRecordPath(recordRef, located.location, searchParams);
+      if (onNavigate === undefined) navigate(projectPath(path));
+      else onNavigate(path);
+      setStatus(undefined);
+    } catch {
+      if (!controller.signal.aborted && currentContext.current === contextKey)
+        setStatus({ key: contextKey, kind: "failed" });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="ar-chip mono"
+        disabled={state === "busy" || selector.projectId === null}
+        onClick={() => {
+          void open();
+        }}
+      >
+        {children ?? recordRef.reference.entityId}
+      </button>
+      {state === "failed" ? <span className="ar-note">无法定位该记录，请稍后重试。</span> : null}
+    </>
+  );
+}
+
+/** 永久旧模板只解析自己的身份字段；任务与记录版本不可互相补齐。 */
+export type LegacyResponseSelection =
+  | { readonly kind: "invalid" }
+  | { readonly kind: "registration"; readonly taskRef?: KindRef }
+  | {
+      readonly kind: "record";
+      readonly relation: ResponseRelationKind;
+      readonly targetKind: "recommendation" | "forecast" | "execution" | "feedback" | "calibration";
+      readonly entityId: string;
+      readonly version: string;
+      readonly recordRef?: KindRef;
+      readonly taskRef?: KindRef;
+    };
+
+export const parseLegacyResponseSelection = (
+  params: Record<string, string | undefined>,
+  search: URLSearchParams,
+): LegacyResponseSelection => {
+  const keys = ["version", "task", "taskVersion", "execution"] as const;
+  if (
+    keys.some((key) => {
+      const value = singleParam(search, key);
+      return value.present && !value.ok;
+    })
+  )
+    return { kind: "invalid" };
+  // 规范身份键不能覆盖旧模板自己的目标。
+  if (["recordKind", "recordId", "recordVersion", "tab"].some((key) => search.has(key)))
+    return { kind: "invalid" };
+  const version = search.get("version")?.trim() ?? "";
+  const task = search.get("task")?.trim() ?? "";
+  const taskVersion = search.get("taskVersion")?.trim() ?? "";
+  const execution = search.get("execution")?.trim() ?? "";
+  if ((task === "") !== (taskVersion === "")) return { kind: "invalid" };
+  const taskRef: KindRef | undefined =
+    task === ""
+      ? undefined
+      : {
+          kind: "warning-response-task",
+          reference: { entityId: task, versionId: taskVersion },
+        };
+  const templates = [
+    [params.recommendationId, "recommendation", "recommendation"],
+    [params.predictionId, "forecast", "forecast"],
+    [params.feedbackId, "feedback", "feedback"],
+    [params.suggestionId, "calibration", "calibration"],
+  ] as const;
+  const named = templates.find(([id]) => id !== undefined);
+  if (named !== undefined && (taskRef !== undefined || execution !== ""))
+    return { kind: "invalid" };
+  if (named === undefined && execution === "") {
+    if (version !== "") return { kind: "invalid" };
+    return { kind: "registration", ...(taskRef === undefined ? {} : { taskRef }) };
+  }
+  const entityId = named?.[0] ?? execution;
+  const relation = named?.[1] ?? "execution";
+  const targetKind = named?.[2] ?? "execution";
+  if (entityId === "") return { kind: "invalid" };
+  return {
+    kind: "record",
+    relation,
+    targetKind,
+    entityId,
+    version,
+    ...(version === ""
+      ? {}
+      : {
+          recordRef: {
+            kind: RESPONSE_RELATION_RECORD_KINDS[relation],
+            reference: { entityId, versionId: version },
+          },
+        }),
+    ...(taskRef === undefined ? {} : { taskRef }),
+  };
+};

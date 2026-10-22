@@ -20,6 +20,7 @@ import {
   type KindRef,
 } from "../api/operations";
 import { FieldCard, FieldRow, VersionRefText, stateTone } from "./assessmentResponseShared";
+import { readReviewTaskDetail } from "../api/agentAuditOperations";
 
 export interface ResponseCalibrationSectionProps {
   /** 子记录的精确引用。 */
@@ -34,25 +35,43 @@ export interface ResponseCalibrationSectionProps {
  * 冻结策略来源读取失败只替换该区域，不隐藏候选正文。
  */
 export default function ResponseCalibrationSection({ recordRef }: ResponseCalibrationSectionProps) {
-  const { selector } = useEngineering();
+  const { selector, context } = useEngineering();
   const [tick, setTick] = useState(0);
-  const [decisionId, setDecisionId] = useState("");
-  const [decisionVersion, setDecisionVersion] = useState("");
+  const [selectedDecision, setSelectedDecision] = useState<KindRef | null>(null);
   const contextKey = JSON.stringify([
     selector.projectId,
     selector.revisionId,
     selector.assessmentSources,
+    context.revision,
     recordRef.reference.entityId,
     recordRef.reference.versionId,
   ]);
   useEffect(() => {
-    setDecisionId("");
-    setDecisionVersion("");
+    setSelectedDecision(null);
   }, [contextKey]);
 
   const calibration = usePageQuery<CalibrationView>(
     (projectId, signal) => readCalibrationSuggestion(projectId, recordRef, signal),
-    [recordRef.kind, recordRef.reference.entityId, recordRef.reference.versionId, tick],
+    [
+      recordRef.kind,
+      recordRef.reference.entityId,
+      recordRef.reference.versionId,
+      context.revision,
+      tick,
+    ],
+  );
+  const reviewTaskRef =
+    calibration.state.kind === "ready" ? calibration.state.value.reviewTaskRef : undefined;
+  const review = usePageQuery(
+    (projectId, signal) =>
+      reviewTaskRef === undefined
+        ? Promise.resolve(null)
+        : readReviewTaskDetail(
+            projectId,
+            { kind: "review-task", reference: reviewTaskRef.reference },
+            signal,
+          ),
+    [reviewTaskRef?.reference.entityId, reviewTaskRef?.reference.versionId, context.revision, tick],
   );
 
   const scope = useProjectConfirmationScope();
@@ -107,13 +126,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
   };
 
   const decideRef = (value: CalibrationView): KindRef | null =>
-    value.reviewDecisionRef ??
-    (decisionId.trim() !== "" && decisionVersion.trim() !== ""
-      ? {
-          kind: "review-decision",
-          reference: { entityId: decisionId.trim(), versionId: decisionVersion.trim() },
-        }
-      : null);
+    value.reviewDecisionRef ?? selectedDecision;
 
   const actions = calibration.state.kind === "ready" ? calibration.state.value.actions : [];
   const outcomeAvailability = actionAvailability(
@@ -124,10 +137,14 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
     actions,
     "warning-response.calibration-governance-draft",
   );
-  const hasDecision =
-    (calibration.state.kind === "ready" &&
-      calibration.state.value.reviewDecisionRef !== undefined) ||
-    (decisionId.trim() !== "" && decisionVersion.trim() !== "");
+  const hasDecisionFor = (outcome: string): boolean => {
+    const decision = review.state.kind === "ready" ? review.state.value?.decision : undefined;
+    return (
+      calibration.state.kind === "ready" &&
+      decideRef(calibration.state.value) !== null &&
+      decision?.decision.kind === outcome
+    );
+  };
 
   return (
     <PageStateView
@@ -190,32 +207,39 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
             {value.operations.length === 0 ? (
               <p className="ar-note">暂无变化摘要。</p>
             ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>操作</th>
-                    <th>校验</th>
-                    <th>原因码</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {value.operations.map((operation, index) => (
-                    <tr key={index}>
-                      <td>
-                        <pre className="ar-record-body">
-                          {JSON.stringify(operation.operation, null, 2)}
-                        </pre>
-                      </td>
-                      <td>
-                        <StatusTag tone={operation.valid ? "success" : "failed"}>
-                          {operation.valid ? "通过" : "未通过"}
-                        </StatusTag>
-                      </td>
-                      <td className="mono">{operation.reasonCode ?? "—"}</td>
+              <div
+                className="ar-table-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="校准操作与校验"
+              >
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>操作</th>
+                      <th>校验</th>
+                      <th>原因码</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {value.operations.map((operation, index) => (
+                      <tr key={index}>
+                        <td>
+                          <pre className="ar-record-body">
+                            {JSON.stringify(operation.operation, null, 2)}
+                          </pre>
+                        </td>
+                        <td>
+                          <StatusTag tone={operation.valid ? "success" : "failed"}>
+                            {operation.valid ? "通过" : "未通过"}
+                          </StatusTag>
+                        </td>
+                        <td className="mono">{operation.reasonCode ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             <p className="ar-note">
               摘要只用于呈现，完整重建入口是候选工件引用；摘要不能作为写命令载荷。
@@ -264,32 +288,45 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 ) : (
                   <span className="ar-note">
                     冻结策略来源读取失败（{value.agentPolicy.errorCode}）。
+                    <button type="button" className="ar-chip" onClick={calibration.retry}>
+                      重试冻结策略
+                    </button>
                   </span>
                 )}
               </FieldRow>
             </dl>
           </Card>
 
-          {value.reviewDecisionRef === undefined &&
-            (outcomeAvailability === "allowed" || draftAvailability === "allowed") && (
-              <Card title="复核决定" style={{ marginTop: 16 }}>
-                <p className="ar-note">请在复核队列完成决定后，填写该决定的精确引用。</p>
-                <label className="ar-form-field">
-                  复核决定标识
-                  <input
-                    value={decisionId}
-                    onChange={(event) => setDecisionId(event.target.value)}
-                  />
-                </label>
-                <label className="ar-form-field">
-                  复核决定版本
-                  <input
-                    value={decisionVersion}
-                    onChange={(event) => setDecisionVersion(event.target.value)}
-                  />
-                </label>
-              </Card>
-            )}
+          {(outcomeAvailability === "allowed" || draftAvailability === "allowed") && (
+            <Card title="复核决定" style={{ marginTop: 16 }}>
+              <PageStateView state={review.state} title="复核决定" onRetry={review.retry}>
+                {(task) =>
+                  task?.decision === undefined ? (
+                    <p className="ar-note">请先在该建议的复核任务中完成整体决定。</p>
+                  ) : (
+                    <label className="ar-form-field">
+                      已有整体决定
+                      <select
+                        value={decideRef(value) === null ? "" : JSON.stringify(decideRef(value))}
+                        onChange={(event) =>
+                          setSelectedDecision(
+                            event.target.value === "" ? null : task.decision!.reviewDecisionRef,
+                          )
+                        }
+                      >
+                        <option value="">请选择已登记决定</option>
+                        <option value={JSON.stringify(task.decision.reviewDecisionRef)}>
+                          {String(task.decision.decision.kind)} ·{" "}
+                          {task.decision.reviewDecisionRef.reference.entityId}@
+                          {task.decision.reviewDecisionRef.reference.versionId}
+                        </option>
+                      </select>
+                    </label>
+                  )
+                }
+              </PageStateView>
+            </Card>
+          )}
           <div className="ar-two-col" style={{ marginTop: 16 }}>
             <FieldCard title="记录拒绝 / 退回">
               <p className="ar-note">
@@ -301,7 +338,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 availability={availabilityFromBusiness(
                   outcomeAvailability === "hidden" || outcomeAvailability === null
                     ? "hidden"
-                    : outcomeAvailability === "allowed" && hasDecision
+                    : outcomeAvailability === "allowed" && hasDecisionFor("reject")
                       ? "allowed"
                       : "business-unavailable",
                   { kind: "business", capability: "warning-response.record" },
@@ -311,7 +348,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                   capability: "warning-response.record",
                 }}
                 scope={scope}
-                intentRevision={JSON.stringify([contextKey, decisionId, decisionVersion])}
+                intentRevision={JSON.stringify([contextKey, selectedDecision])}
                 createPlan={() => {
                   const reviewDecisionRef = decideRef(value);
                   if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");
@@ -334,7 +371,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 availability={availabilityFromBusiness(
                   outcomeAvailability === "hidden" || outcomeAvailability === null
                     ? "hidden"
-                    : outcomeAvailability === "allowed" && hasDecision
+                    : outcomeAvailability === "allowed" && hasDecisionFor("return-for-revision")
                       ? "allowed"
                       : "business-unavailable",
                   { kind: "business", capability: "warning-response.record" },
@@ -344,7 +381,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                   capability: "warning-response.record",
                 }}
                 scope={scope}
-                intentRevision={JSON.stringify([contextKey, decisionId, decisionVersion])}
+                intentRevision={JSON.stringify([contextKey, selectedDecision])}
                 createPlan={() => {
                   const reviewDecisionRef = decideRef(value);
                   if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");
@@ -374,7 +411,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 availability={availabilityFromBusiness(
                   draftAvailability === "hidden" || draftAvailability === null
                     ? "hidden"
-                    : draftAvailability === "allowed" && hasDecision
+                    : draftAvailability === "allowed" && hasDecisionFor("approve-draft-creation")
                       ? "allowed"
                       : "business-unavailable",
                   { kind: "business", capability: "warning-response.record" },
@@ -384,7 +421,7 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                   capability: "warning-response.record",
                 }}
                 scope={scope}
-                intentRevision={JSON.stringify([contextKey, decisionId, decisionVersion])}
+                intentRevision={JSON.stringify([contextKey, selectedDecision])}
                 createPlan={() => {
                   const reviewDecisionRef = decideRef(value);
                   if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");

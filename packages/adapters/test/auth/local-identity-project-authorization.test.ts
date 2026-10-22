@@ -454,6 +454,31 @@ describe.sequential("local identity and project authorization", () => {
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
     }
 
+    // CH-7 关闭分支：现场处置人员的执行／反馈映射同一记录能力，但关闭权只归项目风险经理。
+    // 复用上面已建立的真实角色会话，直接走真实 C06 授权服务。
+    for (const role of ["reviewer", "field-responder", "business-viewer"] as const) {
+      await expect(
+        access!.authorize({
+          invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
+          invocationId: `authorize-${role}-close-task`,
+          projectId: "project-a",
+          branch: "warning-response.close-task",
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    }
+    // 现场处置人员确实持有记录能力：被拒的是关闭这一条分支，不是整体记录能力。
+    const responderRecord = await access!.authorize({
+      invocation: { kind: "human-session", sessionToken: roleSessionTokens["field-responder"]! },
+      invocationId: "authorize-responder-record-execution",
+      projectId: "project-a",
+      branch: "warning-response.record-execution",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    expect(responderRecord.context.grantedCapabilities).toContain("warning-response.record");
+
     const childScope = await access!.administerProject({
       kind: "create-spatial-scope",
       projectId: "project-a",

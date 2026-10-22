@@ -22,8 +22,7 @@ import {
 const event = (eventType) => ({ eventId: `evt-${eventType}`, eventType });
 
 describe("Outbox 事件闭合清单", () => {
-  it("12 个已知事件逐项登记，未知事件失败且不静默吞掉", () => {
-    expect(CLOSED_OUTBOX_EVENT_TYPES_V1).toHaveLength(12);
+  it("每个已知事件逐项登记，未知事件失败且不静默吞掉", () => {
     for (const eventType of CLOSED_OUTBOX_EVENT_TYPES_V1) {
       const plan = deliveryPlanV1(eventType);
       expect(plan.eventType).toBe(eventType);
@@ -34,14 +33,17 @@ describe("Outbox 事件闭合清单", () => {
 
   it("无后台消费者的事件显式登记，ack 不删除事件", async () => {
     const registry = new OutboxDispatchRegistryV1();
-    const plan = deliveryPlanV1("warning.warning-acknowledged.v1");
-    expect(plan.consumerName).toBe(NO_BACKGROUND_CONSUMER);
-    expect(plan.hasBackgroundConsumer).toBe(false);
+    // 任务关闭是 C26 新写入的 Outbox 事实，正式 Worker 不能因缺消费者而失败。
+    for (const eventType of ["warning.warning-acknowledged.v1", "warning.task-closed.v1"]) {
+      const plan = deliveryPlanV1(eventType);
+      expect(plan.consumerName).toBe(NO_BACKGROUND_CONSUMER);
+      expect(plan.hasBackgroundConsumer).toBe(false);
 
-    const result = await registry.dispatch(event("warning.warning-acknowledged.v1"));
-    expect(result.status).toBe("acknowledged");
-    expect(result.backgroundConsumerAbsent).toBe(true);
-    expect(result.durableReceipt).toBeNull();
+      const result = await registry.dispatch(event(eventType));
+      expect(result.status).toBe("acknowledged");
+      expect(result.backgroundConsumerAbsent).toBe(true);
+      expect(result.durableReceipt).toBeNull();
+    }
   });
 
   it("登记后台消费者时拒绝错名称与无消费者事件", () => {

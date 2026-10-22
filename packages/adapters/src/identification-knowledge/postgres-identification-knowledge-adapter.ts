@@ -129,11 +129,11 @@ import {
   type PostgresKnowledgeGovernanceAdapter,
 } from "../knowledge-governance/index.js";
 import type { PostgresScoringRulesAdapter } from "../scoring-rules/index.js";
+import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "./purposes.js";
 
 const SCHEMA_VERSION = "1";
 export const IDENTIFICATION_KNOWLEDGE_VALIDATION_PURPOSE_V1 = "identification-knowledge-validation";
-export const IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 =
-  "identification-knowledge-candidate-package";
+export { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "./purposes.js";
 const VALIDATION_PURPOSE = IDENTIFICATION_KNOWLEDGE_VALIDATION_PURPOSE_V1;
 const CANDIDATE_PURPOSE = IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1;
 export const IDENTIFICATION_KNOWLEDGE_MANIFEST_PURPOSE_V1 =

@@ -356,7 +356,16 @@ function ChainRunsSection({
           {result.kind === "page" && (
             <p className="ar-note">
               投影结果引用：
-              <VersionRefText reference={result.page.queryResultRef.reference} />
+              <VersionRefText reference={result.page.queryResultRef.reference} />{" "}
+              {/* 报告来源由已登记的查询结果引用给出：用户不手拼技术身份。 */}
+              <Link
+                className="ar-note"
+                to={projectPath(
+                  `/report/export?sourceKind=${encodeURIComponent(result.page.queryResultRef.kind)}&sourceId=${encodeURIComponent(result.page.queryResultRef.reference.entityId)}&sourceVersion=${encodeURIComponent(result.page.queryResultRef.reference.versionId)}`,
+                )}
+              >
+                导出报告
+              </Link>
             </p>
           )}
         </Card>

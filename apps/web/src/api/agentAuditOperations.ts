@@ -12,6 +12,7 @@ import {
   C09HttpError,
   clientError,
   getRaw,
+  nextQueryId,
   postRaw,
   submitQuery,
   unwrapQueryResult,
@@ -724,8 +725,18 @@ export interface ReviewActivityView {
   readonly actorRef?: string;
   readonly resultCode?: string;
   readonly reasonCode?: string;
+  /** 精确主体与关联对象：审计的深链依据，不压成展示名称。 */
+  readonly subjectRef?: KindRef;
+  readonly targetRef?: KindRef;
+  readonly reviewTaskRef?: KindRef;
+  readonly reviewDecisionRef?: KindRef;
+  readonly waitingRunRef?: KindRef;
+  /** 已登记命令身份。 */
+  readonly commandId?: string;
+  /** 业务发生、记录与持久化三类时间。 */
   readonly occurredAt: string;
   readonly recordedAt: string;
+  readonly persistedAt: string;
 }
 
 export interface ReviewActivityPageView {
@@ -740,6 +751,8 @@ export const readReviewActivities = async (
     readonly subjectRef?: KindRef;
     readonly sourceType?: string;
     readonly resultCode?: string;
+    /** 固定记录时点：本次翻页的历史不因后续新增活动而改变。 */
+    readonly asOfRecordedAt?: string;
     readonly cursor?: string;
   } = {},
   signal?: AbortSignal,
@@ -754,6 +767,7 @@ export const readReviewActivities = async (
         ...(options.subjectRef === undefined ? {} : { subjectRef: options.subjectRef }),
         ...(options.sourceType === undefined ? {} : { sourceType: options.sourceType }),
         ...(options.resultCode === undefined ? {} : { resultCode: options.resultCode }),
+        ...(options.asOfRecordedAt === undefined ? {} : { asOfRecordedAt: options.asOfRecordedAt }),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
       },
       ...(signal === undefined ? {} : { signal }),
@@ -767,6 +781,14 @@ export const readReviewActivities = async (
       const actionCode = asOptionalString(record.actionCode);
       const resultCode = asOptionalString(record.resultCode);
       const reasonCode = asOptionalString(record.reasonCode);
+      const commandId = asOptionalString(record.commandId);
+      const optionalRef = (value: unknown): KindRef | undefined =>
+        value === undefined ? undefined : asKindRef(value);
+      const subjectRef = optionalRef(record.subjectRef);
+      const targetRef = optionalRef(record.targetRef);
+      const reviewTaskRef = optionalRef(record.reviewTaskRef);
+      const reviewDecisionRef = optionalRef(record.reviewDecisionRef);
+      const waitingRunRef = optionalRef(record.waitingRunRef);
       return {
         activityId: asString(record.activityId),
         sourceType: asString(record.sourceType),
@@ -775,8 +797,15 @@ export const readReviewActivities = async (
         ...(actorRef === undefined ? {} : { actorRef }),
         ...(resultCode === undefined ? {} : { resultCode }),
         ...(reasonCode === undefined ? {} : { reasonCode }),
+        ...(subjectRef === undefined ? {} : { subjectRef }),
+        ...(targetRef === undefined ? {} : { targetRef }),
+        ...(reviewTaskRef === undefined ? {} : { reviewTaskRef }),
+        ...(reviewDecisionRef === undefined ? {} : { reviewDecisionRef }),
+        ...(waitingRunRef === undefined ? {} : { waitingRunRef }),
+        ...(commandId === undefined ? {} : { commandId }),
         occurredAt: asString(record.occurredAt),
         recordedAt: asString(record.recordedAt),
+        persistedAt: asString(record.persistedAt),
       };
     }),
     asOfRecordedAt: asString(result.asOfRecordedAt),
@@ -892,6 +921,73 @@ export const downloadReportArtifact = async (
     json,
     revoke: () => URL.revokeObjectURL(url),
   };
+};
+
+export const PROJECTION_EXPORT_BRANCH = "projection.export";
+
+/** 报告生成的查询信封：冻结 queryId 与 requestedAt，重试复用同一份载荷。 */
+export interface ReportExportEnvelopeV1 {
+  readonly schemaVersion: "1";
+  readonly queryId: string;
+  readonly requestedAt: string;
+  readonly requestedSpatialScopeRefs: readonly unknown[];
+  readonly requestedSourceVersionRefs: readonly unknown[];
+  readonly payload: {
+    readonly sourceRef: KindRef;
+    readonly exportPolicyRef: VersionRef;
+  };
+}
+
+export type PreparedReportExportV1 = Readonly<{
+  readonly projectId: string;
+  readonly envelope: ReportExportEnvelopeV1;
+}>;
+
+/**
+ * 报告生成准备：冻结完整查询信封。
+ *
+ * 报告生成走既有 HTTP 的查询信封接口，不是命令：因此不误发 commandId/issuedAt，
+ * 也不在重试时重新调用 submitQuery 生成新 queryId。来源资源仍由服务端按登记来源解析。
+ */
+export const prepareReportExport = (input: {
+  readonly projectId: string;
+  readonly sourceRef: KindRef;
+  readonly exportPolicyRef: VersionRef;
+}): PreparedReportExportV1 =>
+  Object.freeze({
+    projectId: input.projectId,
+    envelope: Object.freeze({
+      schemaVersion: "1" as const,
+      queryId: nextQueryId(input.projectId, PROJECTION_EXPORT_BRANCH),
+      requestedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: Object.freeze([]),
+      requestedSourceVersionRefs: Object.freeze([]),
+      payload: Object.freeze({
+        sourceRef: input.sourceRef,
+        exportPolicyRef: input.exportPolicyRef,
+      }),
+    }),
+  });
+
+export interface ReportExportResultView {
+  readonly exportArtifactRef: KindRef;
+}
+
+/** 发送已冻结的报告生成请求，返回服务端登记的导出工件引用。 */
+export const sendReportExport = async (
+  prepared: PreparedReportExportV1,
+  signal?: AbortSignal,
+): Promise<ReportExportResultView> => {
+  const result = asRecord(
+    unwrapQueryResult(
+      await postRaw({
+        path: `/api/v1/projects/${encodeURIComponent(prepared.projectId)}/queries/${PROJECTION_EXPORT_BRANCH}`,
+        body: prepared.envelope as unknown as Record<string, unknown>,
+        ...(signal === undefined ? {} : { signal }),
+      }),
+    ),
+  );
+  return { exportArtifactRef: asKindRef(result.exportArtifactRef) };
 };
 
 export interface ReportHistoryItemView {

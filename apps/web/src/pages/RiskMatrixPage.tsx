@@ -13,12 +13,24 @@ import {
   type GovernanceReleaseView,
   type RiskMatrixView,
 } from "../api/operations";
-import { LifecycleTag, knowledgeTabs, lifecycleStatusOf } from "./knowledgeShared";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import {
+  LifecycleTag,
+  knowledgeTabs,
+  lifecycleStatusOf,
+  readExactGovernanceBody,
+  readExactSelection,
+  exactSelectionKey,
+  type GovernanceExactBodyV1,
+} from "./knowledgeShared";
 import "./RiskMatrixPage.css";
 
 interface MatrixFacts {
   readonly definitions: GovernanceListItemView[];
   readonly release: GovernanceReleaseView | null;
+  /** 精确选择的矩阵正文：与目录分支各自独立。 */
+  readonly exact: GovernanceExactBodyV1 | null;
 }
 
 const definitionColumns: DataTableColumn[] = [
@@ -56,19 +68,32 @@ const definitionColumns: DataTableColumn[] = [
 
 export default function RiskMatrixPage() {
   const { selector } = useEngineering();
-  const { state, retry } = usePageQuery<MatrixFacts>(async (projectId, signal) => {
-    const definitions = await listKnowledgeDefinitions(
-      projectId,
-      { definitionType: "risk-matrix" },
-      signal,
-    );
-    const published = definitions.items.find((item) => item.currentReleaseRef !== undefined);
-    const release =
-      published?.currentReleaseRef === undefined
-        ? null
-        : await readKnowledgeRelease(projectId, published.currentReleaseRef, signal);
-    return { definitions: definitions.items, release };
-  }, []);
+  const [searchParams] = useSearchParams();
+  const selection = readExactSelection(searchParams);
+  const selectionKey = exactSelectionKey(selection);
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setCursor(undefined);
+  }, [selectionKey, selector.projectId]);
+  const { state, retry } = usePageQuery<MatrixFacts>(
+    async (projectId, signal) => {
+      // 精确选择优先：直接读目标版本，不依赖目录首页是否包含它。
+      const exact = await readExactGovernanceBody(projectId, selection, "risk-matrix", signal);
+      if (exact !== null) return { definitions: [], release: null, exact };
+      const definitions = await listKnowledgeDefinitions(
+        projectId,
+        { definitionType: "risk-matrix", ...(cursor === undefined ? {} : { cursor }) },
+        signal,
+      );
+      const published = definitions.items.find((item) => item.currentReleaseRef !== undefined);
+      const release =
+        published?.currentReleaseRef === undefined
+          ? null
+          : await readKnowledgeRelease(projectId, published.currentReleaseRef, signal);
+      return { definitions: definitions.items, release, exact: null };
+    },
+    [selectionKey, cursor],
+  );
 
   return (
     <AppShell
@@ -94,7 +119,23 @@ export default function RiskMatrixPage() {
         >
           {(facts) => (
             <>
-              {facts.release === null || facts.release.body.definitionType !== "risk-matrix" ? (
+              {facts.exact !== null ? (
+                facts.exact.body.definitionType === "risk-matrix" ? (
+                  <Card
+                    title={facts.exact.body.matrix.matrixId}
+                    extra={
+                      <>
+                        {facts.exact.deactivatedAt !== undefined && (
+                          <LifecycleTag status="deactivated" />
+                        )}
+                        <VersionTag>矩阵 {facts.exact.body.matrix.matrixVersion}</VersionTag>
+                      </>
+                    }
+                  >
+                    <MatrixGrid matrix={facts.exact.body.matrix} />
+                  </Card>
+                ) : null
+              ) : facts.release === null || facts.release.body.definitionType !== "risk-matrix" ? (
                 <Card title="风险矩阵">
                   <div className="kmx-empty">当前工程无已发布风险矩阵（治理空态）</div>
                 </Card>
@@ -117,6 +158,13 @@ export default function RiskMatrixPage() {
                   columns={definitionColumns}
                   rows={facts.definitions.map((item) => ({ ...item }))}
                 />
+                {facts.definitions.length > 0 && cursor !== undefined && (
+                  <div className="kme-pager">
+                    <button type="button" className="kme-more" onClick={() => setCursor(undefined)}>
+                      回到首页
+                    </button>
+                  </div>
+                )}
               </Card>
 
               {facts.release !== null && (

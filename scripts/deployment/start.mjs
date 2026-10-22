@@ -2315,6 +2315,8 @@ export const createDeploymentApiV1 = async (input) => {
       db: foundation.runtime.db,
       access,
       artifactStore,
+      // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
+      readManifest: foundation.readArtifactManifest,
       contextSource: foundation.contextSource,
       documentConverter: foundation.documentConverter,
       dataCleaningStore: foundation.dataCleaningStore,

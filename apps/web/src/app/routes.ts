@@ -142,11 +142,13 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
   route({
     routeId: "knowledge.root",
     path: "/knowledge",
-    title: "知识与规则",
+    title: "治理",
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: "knowledge-modeling.read",
+    // 治理根只做工程上下文门禁：知识概览按自身服务端权限读取，
+    // 不阻断有权的审计与报告入口（design D-02）。
+    requiredViewCapability: null,
     render: null,
   }),
   route({

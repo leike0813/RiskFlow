@@ -32,6 +32,8 @@ import {
   MonitoringIndicatorSchema,
   ProcessDependencyRelationTypeSchema,
   ProcessNodeSchema,
+  QuantitativeIndicatorGroupSchema,
+  RiskAssessmentIndicatorTypeSchema,
   RiskMechanismTypeSchema,
   StateParameterDescriptionSchema,
   StructuralComponentSchema,
@@ -3982,6 +3984,197 @@ export const GovernanceMeasureEntryV1Schema = z.strictObject({
 });
 export type GovernanceMeasureEntryV1 = z.infer<typeof GovernanceMeasureEntryV1Schema>;
 
+// ---- D-03 新增知识正文白名单（规范、案例、指标配置）------------------------
+//
+// 只读 DTO 白名单：字段种类与现有上界在此声明，业务校验、权重合计、边界连续与引用兼容
+// 仍由拥有方正式 Schema 负责，contracts 不反向引入 core。
+
+const governanceUnit = z.string().regex(/^[\x21-\x7e]{1,32}$/u);
+const governanceParameterCode = z.string().trim().min(1).max(200);
+const governanceFieldPathSegment = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u);
+
+/** 监测特征口径：与 C14 冻结特征同源，`value` 为原始监测值口径。 */
+export const GOVERNANCE_MONITORING_METRIC_V1_VALUES = [
+  "value",
+  "short-term-slope",
+  "acceleration",
+  "dominant-frequency",
+  "anomaly-score",
+] as const;
+export const GovernanceMonitoringMetricV1Schema = z.enum(GOVERNANCE_MONITORING_METRIC_V1_VALUES);
+export type GovernanceMonitoringMetricV1 = z.infer<typeof GovernanceMonitoringMetricV1Schema>;
+
+export const GovernanceStandardLibraryEntryV1Schema = z.strictObject({
+  entryId: IdentifierSchema,
+  level: z.enum(["national", "industry", "enterprise"]),
+  standardIdentity: IdentifierSchema,
+  standardVersion: IdentifierSchema,
+  clauseRefs: z.array(IdentifierSchema).min(1),
+  retrievalText: z.string().min(1).optional(),
+  applicability: ApplicabilityConditionsSchema,
+  evidence: c32EvidenceList,
+});
+export type GovernanceStandardLibraryEntryV1 = z.infer<
+  typeof GovernanceStandardLibraryEntryV1Schema
+>;
+
+export const GovernanceCaseLibraryEntryV1Schema = z.strictObject({
+  entryId: IdentifierSchema,
+  constructionMethod: IdentifierSchema,
+  engineeringConditions: z.array(IdentifierSchema).min(1),
+  process: z.array(IdentifierSchema).min(1),
+  events: z.array(IdentifierSchema).min(1),
+  outcomes: z.array(IdentifierSchema).min(1),
+  treatments: z.array(IdentifierSchema).min(1),
+  applicability: ApplicabilityConditionsSchema,
+  evidence: c32EvidenceList,
+});
+export type GovernanceCaseLibraryEntryV1 = z.infer<typeof GovernanceCaseLibraryEntryV1Schema>;
+
+const governanceIndicatorBase = {
+  indicatorId: IdentifierSchema,
+  indicatorType: RiskAssessmentIndicatorTypeSchema,
+  group: QuantitativeIndicatorGroupSchema,
+  applicabilityConditions: governanceApplicabilityConditions,
+  quantizationIntervalRef: VersionReferenceSchema,
+};
+
+export const GovernanceIndicatorV1Schema = z.discriminatedUnion("valueKind", [
+  z.strictObject({
+    ...governanceIndicatorBase,
+    valueKind: z.literal("numeric"),
+    canonicalUnit: governanceUnit,
+  }),
+  z.strictObject({ ...governanceIndicatorBase, valueKind: z.literal("ordinal") }),
+  z.strictObject({ ...governanceIndicatorBase, valueKind: z.literal("boolean") }),
+]);
+export type GovernanceIndicatorV1 = z.infer<typeof GovernanceIndicatorV1Schema>;
+
+export const GovernanceFieldMappingOriginV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("source-field"),
+    documentType: IdentifierSchema,
+    fieldPath: z.array(governanceFieldPathSegment).min(1).max(16),
+  }),
+  z.strictObject({
+    kind: z.literal("monitoring-value"),
+    monitoringIndicator: MonitoringIndicatorSchema,
+    parameterCode: governanceParameterCode,
+    metric: z.literal("value"),
+  }),
+  z.strictObject({
+    kind: z.literal("monitoring-feature"),
+    monitoringIndicator: MonitoringIndicatorSchema,
+    parameterCode: governanceParameterCode,
+    metric: GovernanceMonitoringMetricV1Schema,
+  }),
+]);
+export type GovernanceFieldMappingOriginV1 = z.infer<typeof GovernanceFieldMappingOriginV1Schema>;
+
+export const GovernanceFieldMappingConversionV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("identity") }),
+  z.strictObject({
+    kind: z.literal("affine"),
+    scale: z.number().finite(),
+    offset: z.number().finite(),
+  }),
+]);
+export type GovernanceFieldMappingConversionV1 = z.infer<
+  typeof GovernanceFieldMappingConversionV1Schema
+>;
+
+export const GovernanceFieldMappingV1Schema = z.strictObject({
+  mappingId: IdentifierSchema,
+  targetIndicatorId: IdentifierSchema,
+  origin: GovernanceFieldMappingOriginV1Schema,
+  sourceUnit: governanceUnit,
+  targetUnit: governanceUnit,
+  conversion: GovernanceFieldMappingConversionV1Schema,
+});
+export type GovernanceFieldMappingV1 = z.infer<typeof GovernanceFieldMappingV1Schema>;
+
+export const GovernanceWeightEntryV1Schema = z.strictObject({
+  indicatorId: IdentifierSchema,
+  basisPoints: z.number().int().nonnegative().max(10_000),
+});
+export type GovernanceWeightEntryV1 = z.infer<typeof GovernanceWeightEntryV1Schema>;
+
+export const GovernanceAxisScoringStrategyV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("weighted-average"),
+    weightSetRef: VersionReferenceSchema,
+    rounding: z.strictObject({
+      mode: z.literal("half-away-from-zero"),
+      decimalScale: z.number().int().nonnegative().max(6),
+    }),
+  }),
+  z.strictObject({ kind: z.literal("maximum") }),
+]);
+export type GovernanceAxisScoringStrategyV1 = z.infer<typeof GovernanceAxisScoringStrategyV1Schema>;
+
+export const GovernanceRiskAcceptanceThresholdV1Schema = z.strictObject({
+  thresholdId: IdentifierSchema,
+  applicabilityConditions: governanceApplicabilityConditions,
+  maximumAcceptedLevelId: IdentifierSchema,
+});
+export type GovernanceRiskAcceptanceThresholdV1 = z.infer<
+  typeof GovernanceRiskAcceptanceThresholdV1Schema
+>;
+
+const governanceSideComparison = <const T extends "gt" | "gte" | "lt" | "lte">(operator: T) =>
+  z.strictObject({ operator: z.literal(operator), boundary: governanceDecimal });
+
+export const GovernanceMonitoringComparisonV1Schema = z.discriminatedUnion("operator", [
+  governanceSideComparison("gt"),
+  governanceSideComparison("gte"),
+  governanceSideComparison("lt"),
+  governanceSideComparison("lte"),
+  z.strictObject({
+    operator: z.literal("outside"),
+    lower: governanceDecimal,
+    upper: governanceDecimal,
+  }),
+]);
+export type GovernanceMonitoringComparisonV1 = z.infer<
+  typeof GovernanceMonitoringComparisonV1Schema
+>;
+
+export const GovernanceMonitoringWarningThresholdV1Schema = z.strictObject({
+  thresholdId: IdentifierSchema,
+  monitoringIndicator: MonitoringIndicatorSchema,
+  parameterCode: governanceParameterCode,
+  metric: GovernanceMonitoringMetricV1Schema,
+  unit: governanceUnit,
+  comparison: GovernanceMonitoringComparisonV1Schema,
+  warningLevelId: IdentifierSchema,
+});
+export type GovernanceMonitoringWarningThresholdV1 = z.infer<
+  typeof GovernanceMonitoringWarningThresholdV1Schema
+>;
+
+const governanceJointTriggerRuleBase = {
+  ruleId: IdentifierSchema,
+  applicabilityConditions: governanceApplicabilityConditions,
+  monitoringThresholdIds: z.array(IdentifierSchema).min(2).max(64),
+};
+
+export const GovernanceJointTriggerRuleV1Schema = z.discriminatedUnion("operator", [
+  z.strictObject({ ...governanceJointTriggerRuleBase, operator: z.literal("all-of") }),
+  z.strictObject({ ...governanceJointTriggerRuleBase, operator: z.literal("any-of") }),
+  z.strictObject({
+    ...governanceJointTriggerRuleBase,
+    operator: z.literal("at-least"),
+    count: z.number().int().positive(),
+  }),
+]);
+export type GovernanceJointTriggerRuleV1 = z.infer<typeof GovernanceJointTriggerRuleV1Schema>;
+
+/** 指标量化配置的通用头部：原包所属工程修订与配置兼容集合身份。 */
+const governanceConfigurationHeader = {
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+  configurationSetRef: VersionReferenceSchema,
+};
+
 export const KnowledgeGovernanceReadBodyV1Schema = z.discriminatedUnion("definitionType", [
   z.strictObject({
     definitionType: z.literal("process-model"),
@@ -4037,6 +4230,56 @@ export const KnowledgeGovernanceReadBodyV1Schema = z.discriminatedUnion("definit
   z.strictObject({
     definitionType: z.literal("measure-library"),
     measures: z.array(GovernanceMeasureEntryV1Schema).min(1).max(256),
+  }),
+  z.strictObject({
+    definitionType: z.literal("standard-library"),
+    entries: z.array(GovernanceStandardLibraryEntryV1Schema).min(1).max(512),
+  }),
+  z.strictObject({
+    definitionType: z.literal("case-library"),
+    entries: z.array(GovernanceCaseLibraryEntryV1Schema).min(1).max(512),
+  }),
+  z.strictObject({
+    definitionType: z.literal("indicator-system"),
+    ...governanceConfigurationHeader,
+    indicators: z.array(GovernanceIndicatorV1Schema).min(1).max(256),
+  }),
+  z.strictObject({
+    definitionType: z.literal("indicator-field-mapping"),
+    ...governanceConfigurationHeader,
+    mappings: z.array(GovernanceFieldMappingV1Schema).min(1).max(1024),
+  }),
+  z.strictObject({
+    definitionType: z.literal("weight-set"),
+    ...governanceConfigurationHeader,
+    weightSetId: IdentifierSchema,
+    weightSetVersion: IdentifierSchema,
+    sourceRef: VersionReferenceSchema,
+    possibilityWeights: z.array(GovernanceWeightEntryV1Schema).min(1).max(256),
+    consequenceWeights: z.array(GovernanceWeightEntryV1Schema).min(1).max(256),
+  }),
+  z.strictObject({
+    definitionType: z.literal("scoring-strategy"),
+    ...governanceConfigurationHeader,
+    possibility: GovernanceAxisScoringStrategyV1Schema,
+    consequence: GovernanceAxisScoringStrategyV1Schema,
+  }),
+  z.strictObject({
+    definitionType: z.literal("risk-acceptance-threshold"),
+    ...governanceConfigurationHeader,
+    riskMatrixRef: VersionReferenceSchema,
+    thresholds: z.array(GovernanceRiskAcceptanceThresholdV1Schema).min(1).max(64),
+  }),
+  z.strictObject({
+    definitionType: z.literal("monitoring-warning-threshold"),
+    ...governanceConfigurationHeader,
+    riskMatrixRef: VersionReferenceSchema,
+    thresholds: z.array(GovernanceMonitoringWarningThresholdV1Schema).min(1).max(512),
+  }),
+  z.strictObject({
+    definitionType: z.literal("joint-trigger-policy"),
+    ...governanceConfigurationHeader,
+    rules: z.array(GovernanceJointTriggerRuleV1Schema).min(1).max(64),
   }),
 ]);
 export type KnowledgeGovernanceReadBodyV1 = z.infer<typeof KnowledgeGovernanceReadBodyV1Schema>;

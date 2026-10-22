@@ -6,7 +6,9 @@ import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { VersionTag } from "../components/VersionTag";
+import { useSearchParams } from "react-router-dom";
 import { useEngineering, usePageQuery } from "../api/engineering";
+import { clientError } from "../api/client";
 import {
   listKnowledgeDefinitions,
   readCurrentReleaseSet,
@@ -14,13 +16,23 @@ import {
   type GovernanceReleaseView,
   type ScoringRuleMemberView,
 } from "../api/operations";
-import { LifecycleTag, knowledgeTabs, lifecycleStatusOf } from "./knowledgeShared";
+import {
+  LifecycleTag,
+  RULE_DEFINITION_TYPES_V1,
+  knowledgeTabs,
+  lifecycleStatusOf,
+  readExactGovernanceBody,
+  readExactSelection,
+  type GovernanceExactBodyV1,
+} from "./knowledgeShared";
 import "./RuleSetsPage.css";
 
 interface RuleSetFacts {
   readonly ruleSetRelease: GovernanceReleaseView | null;
   readonly scoringRules: ScoringRuleMemberView[];
   readonly scoringRulesRelease: GovernanceReleaseView | null;
+  /** 精确选择的规则正文：与当前发布集合各自独立。 */
+  readonly exact: GovernanceExactBodyV1 | null;
 }
 
 const ruleColumns: DataTableColumn[] = [
@@ -64,6 +76,44 @@ const ruleColumns: DataTableColumn[] = [
     ),
   },
   {
+    key: "ruleDetail",
+    title: "阈值·区间·例外",
+    render: (row) => {
+      const detail = row.ruleDetail as {
+        readonly scoringThresholds: readonly {
+          readonly thresholdId: string;
+          readonly operator: string;
+          readonly value: string | number | boolean;
+        }[];
+        readonly gradeIntervals: readonly {
+          readonly grade: string;
+          readonly lowerBound?: number;
+          readonly upperBound?: number;
+        }[];
+        readonly exceptionClauses: readonly string[];
+      };
+      return (
+        <span className="krs-rule-detail">
+          {detail.scoringThresholds
+            .map(
+              (threshold) =>
+                `${threshold.thresholdId} ${threshold.operator} ${String(threshold.value)}`,
+            )
+            .join("；")}
+          {detail.gradeIntervals
+            .map(
+              (interval) =>
+                `${interval.grade} [${interval.lowerBound ?? "—"}, ${interval.upperBound ?? "—"}]`,
+            )
+            .join("；")}
+          {detail.exceptionClauses.length > 0
+            ? `例外：${detail.exceptionClauses.join("、")}`
+            : "无例外"}
+        </span>
+      );
+    },
+  },
+  {
     key: "evidenceReferences",
     title: "证据",
     width: 220,
@@ -90,35 +140,61 @@ const ruleColumns: DataTableColumn[] = [
 
 export default function RuleSetsPage() {
   const { selector } = useEngineering();
-  const { state, retry } = usePageQuery<RuleSetFacts>(async (projectId, signal) => {
-    const releaseSet = await readCurrentReleaseSet(projectId, signal);
-    const ruleSetMember = releaseSet.find(
-      (member) => member.definitionType === "applicable-rule-set",
-    );
-    const ruleSetRelease =
-      ruleSetMember === undefined
-        ? null
-        : await readKnowledgeRelease(projectId, ruleSetMember.releaseRef, signal);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // 规则页的正文类型只有两类；精确选择与类型成套，不同时拼两套正文身份。
+  const selectedType = searchParams.getAll("definitionType")[0] ?? "structured-scoring-rule";
+  const selectionKey = JSON.stringify([
+    selectedType,
+    searchParams.getAll("release"),
+    searchParams.getAll("releaseVersion"),
+    searchParams.getAll("knowledgeRevision"),
+    searchParams.getAll("knowledgeRevisionVersion"),
+  ]);
+  const { state, retry } = usePageQuery<RuleSetFacts>(
+    async (projectId, signal) => {
+      // 选择校验放在查询回调内：非法选择按失败态收口，不在渲染期抛错。
+      const selection = readExactSelection(searchParams, RULE_DEFINITION_TYPES_V1);
+      if (selection.kind !== "none") {
+        const exact = await readExactGovernanceBody(projectId, selection, selectedType, signal);
+        if (exact === null) throw clientError("NOT_FOUND");
+        return {
+          ruleSetRelease: null,
+          scoringRules:
+            exact.body.definitionType === "structured-scoring-rule" ? exact.body.members : [],
+          scoringRulesRelease: null,
+          exact,
+        };
+      }
+      const releaseSet = await readCurrentReleaseSet(projectId, signal);
+      const ruleSetMember = releaseSet.find(
+        (member) => member.definitionType === "applicable-rule-set",
+      );
+      const ruleSetRelease =
+        ruleSetMember === undefined
+          ? null
+          : await readKnowledgeRelease(projectId, ruleSetMember.releaseRef, signal);
 
-    const scoringDefinitions = await listKnowledgeDefinitions(
-      projectId,
-      { definitionType: "structured-scoring-rule", lifecycleStatus: "published" },
-      signal,
-    );
-    const scoringDefinition = scoringDefinitions.items.find(
-      (item) => item.currentReleaseRef !== undefined,
-    );
-    const scoringRulesRelease =
-      scoringDefinition?.currentReleaseRef === undefined
-        ? null
-        : await readKnowledgeRelease(projectId, scoringDefinition.currentReleaseRef, signal);
-    const scoringRules =
-      scoringRulesRelease !== null &&
-      scoringRulesRelease.body.definitionType === "structured-scoring-rule"
-        ? scoringRulesRelease.body.members
-        : [];
-    return { ruleSetRelease, scoringRules, scoringRulesRelease };
-  }, []);
+      const scoringDefinitions = await listKnowledgeDefinitions(
+        projectId,
+        { definitionType: "structured-scoring-rule", lifecycleStatus: "published" },
+        signal,
+      );
+      const scoringDefinition = scoringDefinitions.items.find(
+        (item) => item.currentReleaseRef !== undefined,
+      );
+      const scoringRulesRelease =
+        scoringDefinition?.currentReleaseRef === undefined
+          ? null
+          : await readKnowledgeRelease(projectId, scoringDefinition.currentReleaseRef, signal);
+      const scoringRules =
+        scoringRulesRelease !== null &&
+        scoringRulesRelease.body.definitionType === "structured-scoring-rule"
+          ? scoringRulesRelease.body.members
+          : [];
+      return { ruleSetRelease, scoringRules, scoringRulesRelease, exact: null };
+    },
+    [selectionKey],
+  );
 
   return (
     <AppShell
@@ -135,6 +211,23 @@ export default function RuleSetsPage() {
 
         <SectionTabs items={knowledgeTabs} />
 
+        <div className="kme-filter-row">
+          {RULE_DEFINITION_TYPES_V1.map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={`kme-filter${selectedType === type ? " kme-filter--active" : ""}`}
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.set("definitionType", type);
+                setSearchParams(next);
+              }}
+            >
+              {type === "structured-scoring-rule" ? "结构化评分规则" : "适用规则集"}
+            </button>
+          ))}
+        </div>
+
         <PageStateView
           state={state}
           title="评分规则"
@@ -144,6 +237,44 @@ export default function RuleSetsPage() {
         >
           {(facts) => (
             <>
+              {facts.exact !== null && (
+                <Card
+                  title="所选规则版本"
+                  extra={<VersionTag>{facts.exact.ref.reference.versionId}</VersionTag>}
+                  style={{ marginBottom: 16 }}
+                >
+                  {facts.exact.body.definitionType === "structured-scoring-rule" ? (
+                    <DataTable
+                      columns={ruleColumns}
+                      rows={facts.exact.body.members.map((member) => ({
+                        ruleId: member.rule.ruleId,
+                        indicatorItem: member.rule.indicatorItem,
+                        applicability: member.rule.applicability,
+                        reviewStatus: member.rule.reviewStatus,
+                        ruleVersion: member.rule.ruleVersion,
+                        ruleDetail: {
+                          scoringThresholds: member.rule.scoringThresholds,
+                          gradeIntervals: member.rule.gradeIntervals,
+                          exceptionClauses: member.rule.exceptionClauses,
+                        },
+                        evidenceReferences: member.evidenceReferences,
+                      }))}
+                    />
+                  ) : (
+                    <div className="krs-ruleset-grid">
+                      {facts.exact.body.definitionType === "applicable-rule-set" &&
+                        facts.exact.body.includedMembers.map((member) => (
+                          <div key={member.ruleId} className="krs-member">
+                            <span className="mono">{member.ruleId}</span>
+                            <VersionTag>
+                              {member.ruleVersion.entityId}@{member.ruleVersion.versionId}
+                            </VersionTag>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </Card>
+              )}
               {facts.ruleSetRelease === null ||
               facts.ruleSetRelease.body.definitionType !== "applicable-rule-set" ? (
                 <Card title="适用规则集">
@@ -186,11 +317,13 @@ export default function RuleSetsPage() {
                       <div className="krs-member-list">
                         {facts.ruleSetRelease.body.includedMembers.map((member) => (
                           <span
-                            key={`${member.ruleId}@${member.ruleVersion}`}
+                            key={`${member.ruleId}@${member.ruleVersion.entityId}@${member.ruleVersion.versionId}`}
                             className="krs-member"
                           >
                             <span className="mono">{member.ruleId}</span>
-                            <VersionTag>{member.ruleVersion}</VersionTag>
+                            <VersionTag>
+                              {member.ruleVersion.entityId}@{member.ruleVersion.versionId}
+                            </VersionTag>
                           </span>
                         ))}
                         {facts.ruleSetRelease.body.includedMembers.length === 0 && (
@@ -205,7 +338,7 @@ export default function RuleSetsPage() {
                           .filter((decision) => decision.decision !== "included")
                           .map((decision) => (
                             <span
-                              key={`${decision.ruleId}@${decision.ruleVersion}`}
+                              key={`${decision.ruleId}@${decision.ruleVersion.entityId}@${decision.ruleVersion.versionId}`}
                               className="krs-member"
                             >
                               <span className="mono">{decision.ruleId}</span>
@@ -244,6 +377,11 @@ export default function RuleSetsPage() {
                       applicability: member.rule.applicability,
                       reviewStatus: member.rule.reviewStatus,
                       ruleVersion: member.rule.ruleVersion,
+                      ruleDetail: {
+                        scoringThresholds: member.rule.scoringThresholds,
+                        gradeIntervals: member.rule.gradeIntervals,
+                        exceptionClauses: member.rule.exceptionClauses,
+                      },
                       evidenceReferences: member.evidenceReferences,
                     }))}
                   />

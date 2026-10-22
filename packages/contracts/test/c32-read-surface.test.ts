@@ -282,3 +282,385 @@ describe("C32 成功结果判别联合", () => {
     expect(parsed.success).toBe(true);
   });
 });
+
+const governanceEvidence = [
+  {
+    locator: { sourceSegmentId: "DOC1-S1-SEG1" },
+    sourceVersion: { entityId: "s", versionId: "v1" },
+  },
+];
+
+const governanceApplicability = {
+  constructionMethod: ["m"],
+  stratumCondition: ["s"],
+  engineeringStage: ["e"],
+};
+
+const configurationHeader = {
+  projectRevisionRef: versionRef("project-revision"),
+  configurationSetRef: { entityId: "set", versionId: "v1" },
+};
+
+const governanceReleaseResult = (body: unknown) => ({
+  kind: "read-definition-release",
+  releaseRef: versionRef("knowledge-release"),
+  definitionRef: versionRef("knowledge-definition"),
+  definitionType: "risk-matrix",
+  revisionRef: versionRef("knowledge-revision"),
+  effectiveFrom: "2026-09-24T00:00:00.000Z",
+  evidenceReferences: governanceEvidence,
+  body,
+});
+
+describe("C32 新增知识正文分支", () => {
+  it("规范与案例正文保留原条目字段与来源", () => {
+    const standard = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "standard-library",
+        entries: [
+          {
+            entryId: "STD-1",
+            level: "national",
+            standardIdentity: "GB/T 50446",
+            standardVersion: "2017",
+            clauseRefs: ["4.1.2"],
+            retrievalText: "已登记条文",
+            applicability: governanceApplicability,
+            evidence: governanceEvidence,
+          },
+        ],
+      }),
+    );
+    expect(standard.success).toBe(true);
+
+    const standardWithoutRetrievalText = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "standard-library",
+        entries: [
+          {
+            entryId: "STD-2",
+            level: "industry",
+            standardIdentity: "JG/T 1",
+            standardVersion: "2020",
+            clauseRefs: ["3.2"],
+            applicability: governanceApplicability,
+            evidence: governanceEvidence,
+          },
+        ],
+      }),
+    );
+    expect(standardWithoutRetrievalText.success).toBe(true);
+
+    const caseLibrary = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "case-library",
+        entries: [
+          {
+            entryId: "CASE-1",
+            constructionMethod: "矿山法",
+            engineeringConditions: ["复合地层"],
+            process: ["开挖"],
+            events: ["塌方"],
+            outcomes: ["停工"],
+            treatments: ["超前加固"],
+            applicability: governanceApplicability,
+            evidence: governanceEvidence,
+          },
+        ],
+      }),
+    );
+    expect(caseLibrary.success).toBe(true);
+  });
+
+  it("指标体系三种值种类与量化区间实体保真", () => {
+    const parsed = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "indicator-system",
+        ...configurationHeader,
+        indicators: [
+          {
+            indicatorId: "IND-1",
+            indicatorType: "发生可能性评估指标",
+            group: "地质与围岩条件",
+            applicabilityConditions: [{ dimension: "施工工法数据", values: ["m"] }],
+            quantizationIntervalRef: { entityId: "qi-1", versionId: "1" },
+            valueKind: "numeric",
+            canonicalUnit: "MPa",
+          },
+          {
+            indicatorId: "IND-2",
+            indicatorType: "发生可能性评估指标",
+            group: "地质与围岩条件",
+            applicabilityConditions: [],
+            quantizationIntervalRef: { entityId: "qi-2", versionId: "1" },
+            valueKind: "ordinal",
+          },
+          {
+            indicatorId: "IND-3",
+            indicatorType: "发生可能性评估指标",
+            group: "地质与围岩条件",
+            applicabilityConditions: [],
+            quantizationIntervalRef: { entityId: "qi-3", versionId: "1" },
+            valueKind: "boolean",
+          },
+        ],
+      }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      const body = parsed.data.body as {
+        indicators: readonly { quantizationIntervalRef: unknown }[];
+      };
+      expect(body.indicators[0]?.quantizationIntervalRef).toEqual({
+        entityId: "qi-1",
+        versionId: "1",
+      });
+    }
+  });
+
+  it("字段映射保留来源与换算判别联合", () => {
+    const parsed = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "indicator-field-mapping",
+        ...configurationHeader,
+        mappings: [
+          {
+            mappingId: "MAP-1",
+            targetIndicatorId: "IND-1",
+            origin: {
+              kind: "source-field",
+              documentType: "doc",
+              fieldPath: ["a", "b"],
+            },
+            sourceUnit: "kPa",
+            targetUnit: "MPa",
+            conversion: { kind: "affine", scale: 0.001, offset: 0 },
+          },
+          {
+            mappingId: "MAP-2",
+            targetIndicatorId: "IND-2",
+            origin: {
+              kind: "monitoring-feature",
+              monitoringIndicator: "地表沉降",
+              parameterCode: "disp",
+              metric: "short-term-slope",
+            },
+            sourceUnit: "mm",
+            targetUnit: "mm",
+            conversion: { kind: "identity" },
+          },
+        ],
+      }),
+    );
+    expect(parsed.success).toBe(true);
+  });
+
+  it("权重两侧与评分策略两形态保真", () => {
+    const weight = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "weight-set",
+        ...configurationHeader,
+        weightSetId: "WS-1",
+        weightSetVersion: "2026.1",
+        sourceRef: { entityId: "src", versionId: "1" },
+        possibilityWeights: [{ indicatorId: "IND-1", basisPoints: 6000 }],
+        consequenceWeights: [{ indicatorId: "IND-1", basisPoints: 4000 }],
+      }),
+    );
+    expect(weight.success).toBe(true);
+
+    const strategy = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "scoring-strategy",
+        ...configurationHeader,
+        possibility: {
+          kind: "weighted-average",
+          weightSetRef: { entityId: "WS-1", versionId: "1" },
+          rounding: { mode: "half-away-from-zero", decimalScale: 2 },
+        },
+        consequence: { kind: "maximum" },
+      }),
+    );
+    expect(strategy.success).toBe(true);
+  });
+
+  it("两类阈值分别可读且联合规则三种 operator", () => {
+    const acceptance = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "risk-acceptance-threshold",
+        ...configurationHeader,
+        riskMatrixRef: { entityId: "matrix", versionId: "1" },
+        thresholds: [
+          {
+            thresholdId: "T-1",
+            applicabilityConditions: [],
+            maximumAcceptedLevelId: "II",
+          },
+        ],
+      }),
+    );
+    expect(acceptance.success).toBe(true);
+
+    const monitoring = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "monitoring-warning-threshold",
+        ...configurationHeader,
+        riskMatrixRef: { entityId: "matrix", versionId: "1" },
+        thresholds: [
+          {
+            thresholdId: "T-2",
+            monitoringIndicator: "地表沉降",
+            parameterCode: "disp",
+            metric: "value",
+            unit: "mm",
+            comparison: { operator: "gte", boundary: "10" },
+            warningLevelId: "III",
+          },
+          {
+            thresholdId: "T-3",
+            monitoringIndicator: "地下水位",
+            parameterCode: "settle",
+            metric: "value",
+            unit: "mm",
+            comparison: { operator: "outside", lower: "1", upper: "5" },
+            warningLevelId: "IV",
+          },
+        ],
+      }),
+    );
+    expect(monitoring.success).toBe(true);
+
+    const joint = KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+      governanceReleaseResult({
+        definitionType: "joint-trigger-policy",
+        ...configurationHeader,
+        rules: [
+          {
+            ruleId: "R-1",
+            applicabilityConditions: [],
+            monitoringThresholdIds: ["T-2", "T-3"],
+            operator: "all-of",
+          },
+          {
+            ruleId: "R-2",
+            applicabilityConditions: [],
+            monitoringThresholdIds: ["T-2", "T-3"],
+            operator: "any-of",
+          },
+          {
+            ruleId: "R-3",
+            applicabilityConditions: [],
+            monitoringThresholdIds: ["T-2", "T-3"],
+            operator: "at-least",
+            count: 2,
+          },
+        ],
+      }),
+    );
+    expect(joint.success).toBe(true);
+  });
+
+  it("拒绝类型不符、额外字段与超限", () => {
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "indicator-system",
+          ...configurationHeader,
+          indicators: [
+            {
+              indicatorId: "IND-1",
+              indicatorType: "发生可能性评估指标",
+              group: "地质与围岩条件",
+              applicabilityConditions: [],
+              quantizationIntervalRef: { entityId: "qi-1", versionId: "1" },
+              valueKind: "ordinal",
+              canonicalUnit: "MPa",
+            },
+          ],
+        }),
+      ).success,
+    ).toBe(false);
+
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "weight-set",
+          ...configurationHeader,
+          weightSetId: "WS-1",
+          weightSetVersion: "2026.1",
+          sourceRef: { entityId: "src", versionId: "1" },
+          possibilityWeights: [{ indicatorId: "IND-1", basisPoints: 6000 }],
+          consequenceWeights: [{ indicatorId: "IND-1", basisPoints: 4000 }],
+          surprise: true,
+        }),
+      ).success,
+    ).toBe(false);
+
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "risk-acceptance-threshold",
+          ...configurationHeader,
+          riskMatrixRef: { entityId: "matrix", versionId: "1" },
+          thresholds: Array.from({ length: 65 }, (_, index) => ({
+            thresholdId: `T-${index}`,
+            applicabilityConditions: [],
+            maximumAcceptedLevelId: "II",
+          })),
+        }),
+      ).success,
+    ).toBe(false);
+
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "joint-trigger-policy",
+          ...configurationHeader,
+          rules: [
+            {
+              ruleId: "R-1",
+              applicabilityConditions: [],
+              monitoringThresholdIds: ["T-2", "T-3"],
+              operator: "at-least",
+            },
+          ],
+        }),
+      ).success,
+    ).toBe(false);
+
+    // 原上界保持：规范库条目≤512、每条证据≤16。
+    const standardEntry = {
+      level: "national",
+      standardIdentity: "GB/T 50446",
+      standardVersion: "2017",
+      clauseRefs: ["4.1.2"],
+      applicability: governanceApplicability,
+      evidence: governanceEvidence,
+    };
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "standard-library",
+          entries: Array.from({ length: 513 }, (_, index) => ({
+            ...standardEntry,
+            entryId: `STD-${index}`,
+          })),
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      KnowledgeGovernanceReadSuccessV1Schema.safeParse(
+        governanceReleaseResult({
+          definitionType: "standard-library",
+          entries: [
+            {
+              ...standardEntry,
+              entryId: "STD-1",
+              evidence: Array.from({ length: 17 }, () => governanceEvidence[0]),
+            },
+          ],
+        }),
+      ).success,
+    ).toBe(false);
+  });
+});

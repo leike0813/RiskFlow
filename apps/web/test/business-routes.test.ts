@@ -6,6 +6,12 @@ import {
   WEB_LEGACY_PATH_ALIASES_V1,
 } from "../src/app/routes.js";
 import { WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
+import {
+  readEntryParam,
+  readExactSelection,
+  readReferenceTriple,
+  RULE_DEFINITION_TYPES_V1,
+} from "../src/pages/knowledgeShared.js";
 
 describe("C37 生产路由注册表", () => {
   it("全部登记业务路由且都能解析", () => {
@@ -139,5 +145,93 @@ describe("处置五类永久地址", () => {
         "not-found",
       );
     }
+  });
+});
+
+describe("治理精确选择参数", () => {
+  const params = (query: string) => new URLSearchParams(query);
+
+  it("发布与修订两套参数互斥，各自必须成套", () => {
+    expect(readExactSelection(params("release=rel-1&releaseVersion=1"))).toEqual({
+      kind: "release",
+      releaseRef: { kind: "knowledge-release", reference: { entityId: "rel-1", versionId: "1" } },
+    });
+    expect(
+      readExactSelection(params("knowledgeRevision=rev-1&knowledgeRevisionVersion=2")),
+    ).toEqual({
+      kind: "revision",
+      revisionRef: {
+        kind: "knowledge-revision",
+        reference: { entityId: "rev-1", versionId: "2" },
+      },
+    });
+    expect(readExactSelection(params(""))).toEqual({ kind: "none" });
+    // 两套并存、缺项、重复与空值一律拒绝，不回落当前发布或首条目录行。
+    for (const invalid of [
+      "release=rel-1&releaseVersion=1&knowledgeRevision=rev-1&knowledgeRevisionVersion=1",
+      "release=rel-1",
+      "releaseVersion=1",
+      "release=rel-1&releaseVersion=1&release=rel-2&releaseVersion=1",
+      "release=&releaseVersion=1",
+      "knowledgeRevision=rev-1",
+    ]) {
+      expect(() => readExactSelection(params(invalid)), invalid).toThrow();
+    }
+  });
+
+  it("正文类型与条目定位都不构成读取别的正文的线索", () => {
+    // 页面只允许两类规则正文：其它类型在解析期拒绝。
+    expect(() =>
+      readExactSelection(params("definitionType=risk-matrix"), RULE_DEFINITION_TYPES_V1),
+    ).toThrow();
+    expect(
+      readExactSelection(
+        params("definitionType=applicable-rule-set&release=rel-1&releaseVersion=1"),
+        RULE_DEFINITION_TYPES_V1,
+      ),
+    ).toMatchObject({ kind: "release" });
+    // 只给 entry 而不给精确版本是不完整选择：不查询目录、不猜最新。
+    expect(() => readExactSelection(params("entry=STD-001"))).toThrow();
+    expect(readEntryParam(params("entry=STD-001"))).toBe("STD-001");
+    expect(() => readEntryParam(params("entry=STD-001&entry=STD-002"))).toThrow();
+    expect(() => readEntryParam(params("entry="))).toThrow();
+  });
+
+  it("三键引用成套、无重复且种类符合，否则拒绝而不扩大范围", () => {
+    const subjectKeys = ["subjectKind", "subjectId", "subjectVersion"] as const;
+    expect(readReferenceTriple(params(""), subjectKeys)).toBeUndefined();
+    expect(
+      readReferenceTriple(
+        params("subjectKind=knowledge-release&subjectId=rel-1&subjectVersion=1"),
+        subjectKeys,
+      ),
+    ).toEqual({
+      kind: "knowledge-release",
+      reference: { entityId: "rel-1", versionId: "1" },
+    });
+    for (const invalid of [
+      "subjectKind=knowledge-release&subjectId=rel-1",
+      "subjectId=rel-1&subjectVersion=1",
+      "subjectKind=&subjectId=rel-1&subjectVersion=1",
+      "subjectKind=knowledge-release&subjectKind=risk-matrix&subjectId=rel-1&subjectVersion=1",
+    ]) {
+      expect(readReferenceTriple(params(invalid), subjectKeys), invalid).toBe("invalid");
+    }
+    // 报告来源必须是已登记的查询结果：别的种类不猜、不换对象。
+    const sourceKeys = ["sourceKind", "sourceId", "sourceVersion"] as const;
+    expect(
+      readReferenceTriple(
+        params("sourceKind=risk-matrix&sourceId=matrix-1&sourceVersion=1"),
+        sourceKeys,
+        "query-result",
+      ),
+    ).toBe("invalid");
+    expect(
+      readReferenceTriple(
+        params("sourceKind=query-result&sourceId=qr-1&sourceVersion=1"),
+        sourceKeys,
+        "query-result",
+      ),
+    ).toEqual({ kind: "query-result", reference: { entityId: "qr-1", versionId: "1" } });
   });
 });

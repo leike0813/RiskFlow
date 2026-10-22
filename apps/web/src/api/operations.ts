@@ -855,12 +855,32 @@ export interface MechanismView {
   readonly evidence: EvidenceReferenceView[];
 }
 
+export interface ScoringThresholdView {
+  readonly thresholdId: string;
+  readonly score: number;
+  readonly operator: string;
+  readonly value: string | number | boolean;
+  readonly upperValue?: number;
+}
+
+export interface GradeIntervalView {
+  readonly grade: string;
+  readonly lowerBound?: number;
+  readonly upperBound?: number;
+}
+
 export interface ScoringRuleView {
   readonly ruleId: string;
   readonly indicatorItem: string;
   readonly applicability: ApplicabilityView;
+  /** 规则精确版本：完整实体与版本，不压成版本号字符串。 */
   readonly ruleVersion: VersionRef;
   readonly reviewStatus: string;
+  /** 评分阈值、分级区间、例外与证据定位是规则的正式字段，不省略。 */
+  readonly scoringThresholds: ScoringThresholdView[];
+  readonly gradeIntervals: GradeIntervalView[];
+  readonly exceptionClauses: string[];
+  readonly evidenceLocator: { readonly sourceSegmentId: string };
 }
 
 export interface ScoringRuleMemberView {
@@ -871,14 +891,14 @@ export interface ScoringRuleMemberView {
 
 export interface RuleSetMemberView {
   readonly ruleId: string;
-  readonly ruleVersion: string;
+  readonly ruleVersion: VersionRef;
   readonly releaseRef?: KindRef;
   readonly revisionRef?: KindRef;
 }
 
 export interface RuleSetDecisionView {
   readonly ruleId: string;
-  readonly ruleVersion: string;
+  readonly ruleVersion: VersionRef;
   readonly decision: string;
   readonly reasonCode: string;
   readonly matchedDimensions: string[];
@@ -915,6 +935,125 @@ export interface MeasureView {
   readonly contraindications: string[];
 }
 
+export interface StandardLibraryEntryView {
+  readonly entryId: string;
+  readonly level: string;
+  readonly standardIdentity: string;
+  readonly standardVersion: string;
+  readonly clauseRefs: string[];
+  readonly retrievalText?: string;
+  readonly applicability: ApplicabilityView;
+  readonly evidence: EvidenceReferenceView[];
+}
+
+export interface CaseLibraryEntryView {
+  readonly entryId: string;
+  readonly constructionMethod: string;
+  readonly engineeringConditions: string[];
+  readonly process: string[];
+  readonly events: string[];
+  readonly outcomes: string[];
+  readonly treatments: string[];
+  readonly applicability: ApplicabilityView;
+  readonly evidence: EvidenceReferenceView[];
+}
+
+export interface IndicatorView {
+  readonly indicatorId: string;
+  readonly indicatorType: string;
+  readonly group: string;
+  readonly applicabilityConditions: { readonly dimension: string; readonly values: string[] }[];
+  /** 量化区间引用保留领域身份：实体与版本，不换成名称或当前版本。 */
+  readonly quantizationIntervalRef: VersionRef;
+  readonly valueKind: string;
+  readonly canonicalUnit?: string;
+}
+
+export interface FieldMappingOriginView {
+  readonly kind: string;
+  readonly documentType?: string;
+  readonly fieldPath?: string[];
+  readonly monitoringIndicator?: string;
+  readonly parameterCode?: string;
+  readonly metric?: string;
+}
+
+export interface FieldMappingConversionView {
+  readonly kind: string;
+  readonly scale?: number;
+  readonly offset?: number;
+}
+
+export interface FieldMappingView {
+  readonly mappingId: string;
+  readonly targetIndicatorId: string;
+  readonly origin: FieldMappingOriginView;
+  readonly sourceUnit: string;
+  readonly targetUnit: string;
+  readonly conversion: FieldMappingConversionView;
+}
+
+export interface WeightEntryView {
+  readonly indicatorId: string;
+  readonly basisPoints: number;
+}
+
+export interface WeightSetView {
+  readonly weightSetId: string;
+  readonly weightSetVersion: string;
+  readonly sourceRef: VersionRef;
+  readonly possibilityWeights: WeightEntryView[];
+  readonly consequenceWeights: WeightEntryView[];
+}
+
+export interface AxisScoringStrategyView {
+  readonly kind: string;
+  readonly weightSetRef?: VersionRef;
+  readonly rounding?: { readonly mode: string; readonly decimalScale: number };
+}
+
+export interface ScoringStrategyView {
+  readonly possibility: AxisScoringStrategyView;
+  readonly consequence: AxisScoringStrategyView;
+}
+
+export interface RiskAcceptanceThresholdView {
+  readonly thresholdId: string;
+  readonly applicabilityConditions: { readonly dimension: string; readonly values: string[] }[];
+  readonly maximumAcceptedLevelId: string;
+}
+
+export interface MonitoringComparisonView {
+  readonly operator: string;
+  readonly boundary?: string;
+  readonly lower?: string;
+  readonly upper?: string;
+}
+
+export interface MonitoringWarningThresholdView {
+  readonly thresholdId: string;
+  readonly monitoringIndicator: string;
+  readonly parameterCode: string;
+  readonly metric: string;
+  readonly unit: string;
+  readonly comparison: MonitoringComparisonView;
+  readonly warningLevelId: string;
+}
+
+export interface JointTriggerRuleView {
+  readonly ruleId: string;
+  readonly applicabilityConditions: { readonly dimension: string; readonly values: string[] }[];
+  readonly monitoringThresholdIds: string[];
+  readonly operator: string;
+  readonly count?: number;
+}
+
+/** 指标量化配置的通用头部：原包所属工程修订与配置兼容集合身份。 */
+export interface ConfigurationHeaderView {
+  readonly projectRevisionRef: KindRef;
+  readonly configurationSetRef: VersionRef;
+}
+
 export type GovernanceBodyView =
   | {
       readonly definitionType: "process-model";
@@ -939,7 +1078,52 @@ export type GovernanceBodyView =
       readonly decisions: RuleSetDecisionView[];
     }
   | { readonly definitionType: "risk-matrix"; readonly matrix: RiskMatrixView }
-  | { readonly definitionType: "measure-library"; readonly measures: MeasureView[] };
+  | { readonly definitionType: "measure-library"; readonly measures: MeasureView[] }
+  | {
+      readonly definitionType: "standard-library";
+      readonly entries: StandardLibraryEntryView[];
+    }
+  | {
+      readonly definitionType: "case-library";
+      readonly entries: CaseLibraryEntryView[];
+    }
+  | {
+      readonly definitionType: "indicator-system";
+      readonly header: ConfigurationHeaderView;
+      readonly indicators: IndicatorView[];
+    }
+  | {
+      readonly definitionType: "indicator-field-mapping";
+      readonly header: ConfigurationHeaderView;
+      readonly mappings: FieldMappingView[];
+    }
+  | {
+      readonly definitionType: "weight-set";
+      readonly header: ConfigurationHeaderView;
+      readonly weightSet: WeightSetView;
+    }
+  | {
+      readonly definitionType: "scoring-strategy";
+      readonly header: ConfigurationHeaderView;
+      readonly strategy: ScoringStrategyView;
+    }
+  | {
+      readonly definitionType: "risk-acceptance-threshold";
+      readonly header: ConfigurationHeaderView;
+      readonly riskMatrixRef: VersionRef;
+      readonly thresholds: RiskAcceptanceThresholdView[];
+    }
+  | {
+      readonly definitionType: "monitoring-warning-threshold";
+      readonly header: ConfigurationHeaderView;
+      readonly riskMatrixRef: VersionRef;
+      readonly thresholds: MonitoringWarningThresholdView[];
+    }
+  | {
+      readonly definitionType: "joint-trigger-policy";
+      readonly header: ConfigurationHeaderView;
+      readonly rules: JointTriggerRuleView[];
+    };
 
 const asNodeView = (value: unknown): ProcessModelNodeView => {
   const record = asRecord(value);
@@ -984,10 +1168,37 @@ const asMechanismView = (value: unknown): MechanismView => {
   };
 };
 
+const asScalar = (value: unknown): string | number | boolean => {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return asNumber(value);
+  return asString(value);
+};
+
+const asScoringThreshold = (value: unknown): ScoringThresholdView => {
+  const record = asRecord(value);
+  return {
+    thresholdId: asString(record.thresholdId),
+    score: asNumber(record.score),
+    operator: asString(record.operator),
+    value: asScalar(record.value),
+    ...(record.upperValue === undefined ? {} : { upperValue: asNumber(record.upperValue) }),
+  };
+};
+
+const asGradeInterval = (value: unknown): GradeIntervalView => {
+  const record = asRecord(value);
+  return {
+    grade: asString(record.grade),
+    ...(record.lowerBound === undefined ? {} : { lowerBound: asNumber(record.lowerBound) }),
+    ...(record.upperBound === undefined ? {} : { upperBound: asNumber(record.upperBound) }),
+  };
+};
+
 const asScoringRuleMember = (value: unknown): ScoringRuleMemberView => {
   const record = asRecord(value);
   const rule = asRecord(record.rule);
   const binding = asRecord(record.binding);
+  const locator = asRecord(rule.evidenceLocator);
   return {
     rule: {
       ruleId: asString(rule.ruleId),
@@ -995,6 +1206,10 @@ const asScoringRuleMember = (value: unknown): ScoringRuleMemberView => {
       applicability: asApplicability(rule.applicabilityConditions),
       ruleVersion: asVersionRef(rule.ruleVersion),
       reviewStatus: asString(rule.reviewStatus),
+      scoringThresholds: asArray(rule.scoringThresholds).map(asScoringThreshold),
+      gradeIntervals: asArray(rule.gradeIntervals).map(asGradeInterval),
+      exceptionClauses: asStringArray(rule.exceptionClauses),
+      evidenceLocator: { sourceSegmentId: asString(locator.sourceSegmentId) },
     },
     sourceVersionRef: asVersionRef(asRecord(binding.sourceVersionRef).reference),
     evidenceReferences: asEvidenceList(binding.evidenceReferences),
@@ -1005,7 +1220,7 @@ const asRuleSetMember = (value: unknown): RuleSetMemberView => {
   const record = asRecord(value);
   return {
     ruleId: asString(record.ruleId),
-    ruleVersion: asString(asRecord(record.ruleVersion).versionId),
+    ruleVersion: asVersionRef(record.ruleVersion),
     ...(record.releaseRef === undefined ? {} : { releaseRef: asKindRef(record.releaseRef) }),
     ...(record.revisionRef === undefined ? {} : { revisionRef: asKindRef(record.revisionRef) }),
   };
@@ -1015,7 +1230,7 @@ const asRuleSetDecision = (value: unknown): RuleSetDecisionView => {
   const record = asRecord(value);
   return {
     ruleId: asString(record.ruleId),
-    ruleVersion: asString(asRecord(record.ruleVersion).versionId),
+    ruleVersion: asVersionRef(record.ruleVersion),
     decision: asString(record.decision),
     reasonCode: asString(record.reasonCode),
     matchedDimensions: asStringArray(record.matchedDimensions),
@@ -1049,6 +1264,144 @@ const asMeasureView = (value: unknown): MeasureView => {
     targetIndicatorIds: asStringArray(record.targetIndicatorIds),
     evidenceRequirements: asStringArray(record.evidenceRequirements),
     contraindications: asStringArray(record.contraindications),
+  };
+};
+
+const asStandardLibraryEntry = (value: unknown): StandardLibraryEntryView => {
+  const record = asRecord(value);
+  return {
+    entryId: asString(record.entryId),
+    level: asString(record.level),
+    standardIdentity: asString(record.standardIdentity),
+    standardVersion: asString(record.standardVersion),
+    clauseRefs: asStringArray(record.clauseRefs),
+    ...(record.retrievalText === undefined
+      ? {}
+      : { retrievalText: asString(record.retrievalText) }),
+    applicability: asApplicability(record.applicability),
+    evidence: asEvidenceList(record.evidence),
+  };
+};
+
+const asCaseLibraryEntry = (value: unknown): CaseLibraryEntryView => {
+  const record = asRecord(value);
+  return {
+    entryId: asString(record.entryId),
+    constructionMethod: asString(record.constructionMethod),
+    engineeringConditions: asStringArray(record.engineeringConditions),
+    process: asStringArray(record.process),
+    events: asStringArray(record.events),
+    outcomes: asStringArray(record.outcomes),
+    treatments: asStringArray(record.treatments),
+    applicability: asApplicability(record.applicability),
+    evidence: asEvidenceList(record.evidence),
+  };
+};
+
+const asConditionList = (value: unknown): { dimension: string; values: string[] }[] =>
+  asArray(value).map((condition) => {
+    const entry = asRecord(condition);
+    return { dimension: asString(entry.dimension), values: asStringArray(entry.values) };
+  });
+
+const asIndicator = (value: unknown): IndicatorView => {
+  const record = asRecord(value);
+  return {
+    indicatorId: asString(record.indicatorId),
+    indicatorType: asString(record.indicatorType),
+    group: asString(record.group),
+    applicabilityConditions: asConditionList(record.applicabilityConditions),
+    quantizationIntervalRef: asVersionRef(record.quantizationIntervalRef),
+    valueKind: asString(record.valueKind),
+    ...(record.canonicalUnit === undefined
+      ? {}
+      : { canonicalUnit: asString(record.canonicalUnit) }),
+  };
+};
+
+const asFieldMappingOrigin = (value: unknown): FieldMappingOriginView => {
+  const record = asRecord(value);
+  const kind = asString(record.kind);
+  return {
+    kind,
+    ...(record.documentType === undefined ? {} : { documentType: asString(record.documentType) }),
+    ...(record.fieldPath === undefined ? {} : { fieldPath: asStringArray(record.fieldPath) }),
+    ...(record.monitoringIndicator === undefined
+      ? {}
+      : { monitoringIndicator: asString(record.monitoringIndicator) }),
+    ...(record.parameterCode === undefined
+      ? {}
+      : { parameterCode: asString(record.parameterCode) }),
+    ...(record.metric === undefined ? {} : { metric: asString(record.metric) }),
+  };
+};
+
+const asFieldMappingConversion = (value: unknown): FieldMappingConversionView => {
+  const record = asRecord(value);
+  return {
+    kind: asString(record.kind),
+    ...(record.scale === undefined ? {} : { scale: asNumber(record.scale) }),
+    ...(record.offset === undefined ? {} : { offset: asNumber(record.offset) }),
+  };
+};
+
+const asFieldMapping = (value: unknown): FieldMappingView => {
+  const record = asRecord(value);
+  return {
+    mappingId: asString(record.mappingId),
+    targetIndicatorId: asString(record.targetIndicatorId),
+    origin: asFieldMappingOrigin(record.origin),
+    sourceUnit: asString(record.sourceUnit),
+    targetUnit: asString(record.targetUnit),
+    conversion: asFieldMappingConversion(record.conversion),
+  };
+};
+
+const asWeightEntry = (value: unknown): WeightEntryView => {
+  const record = asRecord(value);
+  return {
+    indicatorId: asString(record.indicatorId),
+    basisPoints: asNumber(record.basisPoints),
+  };
+};
+
+const asConfigurationHeader = (value: unknown): ConfigurationHeaderView => {
+  const record = asRecord(value);
+  return {
+    projectRevisionRef: asKindRef(record.projectRevisionRef),
+    configurationSetRef: asVersionRef(record.configurationSetRef),
+  };
+};
+
+const asAxisScoringStrategy = (value: unknown): AxisScoringStrategyView => {
+  const record = asRecord(value);
+  const kind = asString(record.kind);
+  return {
+    kind,
+    ...(record.weightSetRef === undefined
+      ? {}
+      : { weightSetRef: asVersionRef(record.weightSetRef) }),
+    ...(record.rounding === undefined
+      ? {}
+      : {
+          rounding: (() => {
+            const rounding = asRecord(record.rounding);
+            return {
+              mode: asString(rounding.mode),
+              decimalScale: asNumber(rounding.decimalScale),
+            };
+          })(),
+        }),
+  };
+};
+
+const asMonitoringComparison = (value: unknown): MonitoringComparisonView => {
+  const record = asRecord(value);
+  return {
+    operator: asString(record.operator),
+    ...(record.boundary === undefined ? {} : { boundary: asString(record.boundary) }),
+    ...(record.lower === undefined ? {} : { lower: asString(record.lower) }),
+    ...(record.upper === undefined ? {} : { upper: asString(record.upper) }),
   };
 };
 
@@ -1110,6 +1463,96 @@ const asGovernanceBody = (value: unknown): GovernanceBodyView => {
       return {
         definitionType: "measure-library",
         measures: asArray(record.measures).map(asMeasureView),
+      };
+    case "standard-library":
+      return {
+        definitionType: "standard-library",
+        entries: asArray(record.entries).map(asStandardLibraryEntry),
+      };
+    case "case-library":
+      return {
+        definitionType: "case-library",
+        entries: asArray(record.entries).map(asCaseLibraryEntry),
+      };
+    case "indicator-system":
+      return {
+        definitionType: "indicator-system",
+        header: asConfigurationHeader(record),
+        indicators: asArray(record.indicators).map(asIndicator),
+      };
+    case "indicator-field-mapping":
+      return {
+        definitionType: "indicator-field-mapping",
+        header: asConfigurationHeader(record),
+        mappings: asArray(record.mappings).map(asFieldMapping),
+      };
+    case "weight-set":
+      return {
+        definitionType: "weight-set",
+        header: asConfigurationHeader(record),
+        weightSet: {
+          weightSetId: asString(record.weightSetId),
+          weightSetVersion: asString(record.weightSetVersion),
+          sourceRef: asVersionRef(record.sourceRef),
+          possibilityWeights: asArray(record.possibilityWeights).map(asWeightEntry),
+          consequenceWeights: asArray(record.consequenceWeights).map(asWeightEntry),
+        },
+      };
+    case "scoring-strategy":
+      return {
+        definitionType: "scoring-strategy",
+        header: asConfigurationHeader(record),
+        strategy: {
+          possibility: asAxisScoringStrategy(record.possibility),
+          consequence: asAxisScoringStrategy(record.consequence),
+        },
+      };
+    case "risk-acceptance-threshold":
+      return {
+        definitionType: "risk-acceptance-threshold",
+        header: asConfigurationHeader(record),
+        riskMatrixRef: asVersionRef(record.riskMatrixRef),
+        thresholds: asArray(record.thresholds).map((threshold) => {
+          const entry = asRecord(threshold);
+          return {
+            thresholdId: asString(entry.thresholdId),
+            applicabilityConditions: asConditionList(entry.applicabilityConditions),
+            maximumAcceptedLevelId: asString(entry.maximumAcceptedLevelId),
+          };
+        }),
+      };
+    case "monitoring-warning-threshold":
+      return {
+        definitionType: "monitoring-warning-threshold",
+        header: asConfigurationHeader(record),
+        riskMatrixRef: asVersionRef(record.riskMatrixRef),
+        thresholds: asArray(record.thresholds).map((threshold) => {
+          const entry = asRecord(threshold);
+          return {
+            thresholdId: asString(entry.thresholdId),
+            monitoringIndicator: asString(entry.monitoringIndicator),
+            parameterCode: asString(entry.parameterCode),
+            metric: asString(entry.metric),
+            unit: asString(entry.unit),
+            comparison: asMonitoringComparison(entry.comparison),
+            warningLevelId: asString(entry.warningLevelId),
+          };
+        }),
+      };
+    case "joint-trigger-policy":
+      return {
+        definitionType: "joint-trigger-policy",
+        header: asConfigurationHeader(record),
+        rules: asArray(record.rules).map((rule) => {
+          const entry = asRecord(rule);
+          return {
+            ruleId: asString(entry.ruleId),
+            applicabilityConditions: asConditionList(entry.applicabilityConditions),
+            monitoringThresholdIds: asStringArray(entry.monitoringThresholdIds),
+            operator: asString(entry.operator),
+            ...(entry.count === undefined ? {} : { count: asNumber(entry.count) }),
+          };
+        }),
       };
     default:
       throw drift();

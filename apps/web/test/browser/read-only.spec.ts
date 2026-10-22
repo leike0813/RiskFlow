@@ -234,6 +234,59 @@ test("知识治理四页呈现真实发布事实且无写入口", async ({ page 
   await expect(page.getByText(/降低推进速率.*同步注浆/)).toBeVisible();
 });
 
+test("治理根与新增四个承载呈现真实目录、量化配置与只读事实", async ({ page }) => {
+  await login(page, server.operatorLogin, `/knowledge?project=${server.projectId}`);
+  // 治理根：九个知识二级入口与当前有权的发布概览都是真实承载。
+  await expect(page.getByRole("heading", { name: "治理", level: 1 })).toBeVisible();
+  for (const label of [
+    "风险源清单",
+    "评分规则",
+    "指标体系与量化标准",
+    "措施库",
+    "风险矩阵",
+    "工序模型治理",
+    "规范标准库",
+    "类比工程案例库",
+    "检索结果",
+  ]) {
+    await expect(page.getByRole("link", { name: label, exact: true })).toBeVisible();
+  }
+  // 概览只列服务端登记的当前发布，不加载全工程正文。
+  await expect(page.getByText("risk-mechanism").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /新建|新增|发布|送审/ })).toHaveCount(0);
+
+  // 指标体系与量化标准：七类配置各自成区，真实已发布配置呈现量化实体与版本。
+  await page.getByRole("link", { name: "指标体系与量化标准", exact: true }).click();
+  await page.waitForURL(/\/knowledge\/indicators/);
+  for (const label of [
+    "指标体系",
+    "字段映射",
+    "权重",
+    "评分策略",
+    "风险可接受阈值",
+    "监测预警阈值",
+    "联合触发规则",
+  ]) {
+    await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
+  }
+  await expect(page.getByText("demo-indicator-settlement").first()).toBeVisible();
+  // 量化区间引用保留领域身份：不换成名称，也不换当前版本。
+  await expect(page.getByText(/无已登记关联的量化区间正文/).first()).toBeVisible();
+
+  // 规范标准库与类比案例库：工程内没有已登记来源时如实给空态，不编造条目。
+  await page.goto(`${server.origin}/knowledge/standards?project=${server.projectId}`);
+  await expect(page.getByRole("heading", { name: "规范标准库", level: 1 })).toBeVisible();
+  await expect(page.getByText(/当前工程尚无已发布规范标准库/).first()).toBeVisible();
+  await page.goto(`${server.origin}/knowledge/cases?project=${server.projectId}`);
+  await expect(page.getByRole("heading", { name: "类比工程案例库", level: 1 })).toBeVisible();
+  await expect(page.getByText(/当前工程尚无已发布类比案例库/).first()).toBeVisible();
+
+  // 工序模型治理：与识别业务只读视图共享同一份已解析模型内容。
+  await page.goto(`${server.origin}/knowledge/process-model?project=${server.projectId}`);
+  await expect(page.getByRole("heading", { name: "工序模型治理", level: 1 })).toBeVisible();
+  await expect(page.getByText("PN-EXPAND-02").first()).toBeVisible();
+});
+
 test("工序模型页呈现已发布模型的节点、监测指标与依赖关系", async ({ page }) => {
   await login(
     page,

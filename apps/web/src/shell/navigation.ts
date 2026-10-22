@@ -50,7 +50,7 @@ export const WEB_NAVIGATION_V1: readonly WebNavigationItemV1[] = Object.freeze([
   }),
   Object.freeze({
     id: "knowledge" as const,
-    label: "知识与规则",
+    label: "治理",
     routeId: "knowledge.root" as const,
     path: "/knowledge",
     requiredCapability: "knowledge-modeling.read" as const,

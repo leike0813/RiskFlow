@@ -4453,6 +4453,8 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       db: appRuntime.db,
       access,
       artifactStore,
+      // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
+      readManifest: artifactStore.readManifest,
     });
     const responseContext = createPostgresResponseLifecycleContextReader({
       db: appRuntime.db,
@@ -4956,6 +4958,8 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           db: appRuntime.db,
           access,
           artifactStore,
+          // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
+          readManifest: artifactStore.readManifest,
           // 定义正文按用途另签（design D-06）：页面列表上下文不带来源授权。
           authorizeDownstream,
         }),

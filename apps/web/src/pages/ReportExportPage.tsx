@@ -7,26 +7,30 @@ import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, type PageState } from "../api/engineering";
+import { clientError } from "../api/client";
 import {
   downloadReportArtifact,
+  prepareReportExport,
   readReportHistory,
   readReportPolicies,
   readReportPreview,
+  sendReportExport,
   type KindRef,
+  type PreparedReportExportV1,
   type ReportHistoryItemView,
   type ReportPolicyView,
 } from "../api/agentAuditOperations";
+import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
+import { readReferenceTriple } from "./knowledgeShared";
+import { availabilityFromBusiness } from "../shared/actions";
+import { asContractReference } from "../api/operations";
 import "./ReportExportPage.css";
 
-/** 导出范围由 C31 登记的 queryResultRef 固定：三个参数齐备才发起范围预览。 */
-const queryResultRefFrom = (params: URLSearchParams): KindRef | undefined => {
-  const kind = params.get("sourceKind");
-  const entityId = params.get("sourceId");
-  const versionId = params.get("sourceVersion");
-  if (kind === null || entityId === null || versionId === null) return undefined;
-  return { kind, reference: { entityId, versionId } };
-};
-
+/**
+ * 导出范围由 C31 登记的 queryResultRef 固定：三键成套、无重复且必须是 query-result。
+ *
+ * 不合法时整页拒绝——不回落导出历史里的别的来源，也不换一个对象预览。
+ */
 interface ReportData {
   readonly policies: readonly ReportPolicyView[];
   readonly history: readonly ReportHistoryItemView[];
@@ -34,19 +38,32 @@ interface ReportData {
 }
 
 /** 报告面只有四种只读查询：策略、范围预览、导出历史与工件读取，页面不新造导出命令。 */
-const useReportData = (): {
+const useReportData = (
+  historyCursor: string | undefined,
+  rejectedSource: boolean,
+): {
   readonly state: PageState<ReportData> | { readonly kind: "idle" };
   readonly retry: () => void;
 } =>
-  usePageQuery<ReportData>(async (projectId, signal) => {
-    const policies = await readReportPolicies(projectId, signal);
-    const history = await readReportHistory(projectId, {}, signal);
-    return {
-      policies,
-      history: history.items,
-      ...(history.nextCursor === undefined ? {} : { historyCursor: history.nextCursor }),
-    };
-  }, []);
+  usePageQuery<ReportData>(
+    async (projectId, signal) => {
+      // 显式来源不合法：直接拒绝，不读取也不拿历史来源顶替。
+      if (rejectedSource) throw clientError("NOT_FOUND");
+      const policies = await readReportPolicies(projectId, signal);
+      // 历史按原游标续页：复用同一精确查询，不扫描完整工程。
+      const history = await readReportHistory(
+        projectId,
+        historyCursor === undefined ? {} : { cursor: historyCursor },
+        signal,
+      );
+      return {
+        policies,
+        history: history.items,
+        ...(history.nextCursor === undefined ? {} : { historyCursor: history.nextCursor }),
+      };
+    },
+    [historyCursor, rejectedSource],
+  );
 
 /**
  * 页面自己创建的对象 URL 只在下一次下载或离开页面时释放：紧跟点击立即撤销会中断浏览器取文件。
@@ -72,7 +89,14 @@ const useReleasableObjectUrl = () => {
 export default function ReportExportPage() {
   const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
-  const sourceRef = queryResultRefFrom(searchParams);
+  const parsedSource = readReferenceTriple(
+    searchParams,
+    ["sourceKind", "sourceId", "sourceVersion"],
+    "query-result",
+  );
+  // URL 显式来源不合法时整页拒绝：不拿导出历史里的来源顶替，也不换一个对象预览。
+  const sourceRejected = parsedSource === "invalid";
+  const sourceRef = sourceRejected ? undefined : parsedSource;
   const [policyIndex, setPolicyIndex] = useState(0);
   const [previewState, setPreviewState] = useState<
     | { readonly kind: "idle" }
@@ -92,21 +116,51 @@ export default function ReportExportPage() {
   } | null>(null);
   const [downloadFailure, setDownloadFailure] = useState<string | null>(null);
   const [busyEntityId, setBusyEntityId] = useState<string | null>(null);
+  const [selectedSource, setSelectedSource] = useState<KindRef | undefined>(undefined);
+  const [generated, setGenerated] = useState<KindRef | undefined>(undefined);
+  const [generateFailure, setGenerateFailure] = useState<string | null>(null);
+  const [historyCursor, setHistoryCursor] = useState<string | undefined>(undefined);
   const objectUrl = useReleasableObjectUrl();
-  const { state, retry } = useReportData();
+  /** 预览与下载各自的请求序号：迟到的响应不覆盖新上下文（design D-08）。 */
+  const previewSequence = useRef(0);
+  const downloadSequence = useRef(0);
+  const { state, retry } = useReportData(historyCursor, sourceRejected);
+  const scope = useProjectConfirmationScope();
+  // URL 指定的来源优先；否则由已登记的报告历史选择真实来源引用。
+  const activeSource = sourceRef ?? selectedSource;
 
   const policies = state.kind === "ready" ? state.value.policies : [];
   const policy =
     policies.length === 0 ? undefined : policies[Math.min(policyIndex, policies.length - 1)];
 
+  // 工程、来源或策略变化即作废旧预览与旧下载：迟到响应不再落到新上下文。
+  useEffect(() => {
+    previewSequence.current += 1;
+    downloadSequence.current += 1;
+    setPreviewState({ kind: "idle" });
+    setDownloaded(null);
+    setDownloadFailure(null);
+  }, [
+    selector.projectId,
+    activeSource?.kind,
+    activeSource?.reference.entityId,
+    activeSource?.reference.versionId,
+    policy?.policyRef.entityId,
+    policy?.policyRef.versionId,
+  ]);
+
+  // 范围预览按原契约只取首屏：预览载荷没有游标位，续页只由原读面决定。
   const preview = async () => {
-    if (selector.projectId === null || policy === undefined || sourceRef === undefined) return;
+    if (selector.projectId === null || policy === undefined || activeSource === undefined) return;
+    const sequence = previewSequence.current + 1;
+    previewSequence.current = sequence;
     setPreviewState({ kind: "loading" });
     try {
       const result = await readReportPreview(selector.projectId, {
-        queryResultRef: sourceRef,
+        queryResultRef: activeSource,
         exportPolicyRef: policy.policyRef,
       });
+      if (previewSequence.current !== sequence) return;
       setPreviewState({
         kind: "ready",
         itemCount: result.itemCount,
@@ -115,6 +169,7 @@ export default function ReportExportPage() {
         hasNext: result.nextCursor !== undefined,
       });
     } catch (error) {
+      if (previewSequence.current !== sequence) return;
       setPreviewState({
         kind: "error",
         code: error instanceof Error ? error.message : "TERMINAL_FAILURE",
@@ -126,10 +181,16 @@ export default function ReportExportPage() {
   const download = async (artifactRef: KindRef) => {
     const projectId = selector.projectId;
     if (projectId === null) return;
+    const sequence = downloadSequence.current + 1;
+    downloadSequence.current = sequence;
     setBusyEntityId(artifactRef.reference.entityId);
     setDownloadFailure(null);
     try {
       const artifact = await downloadReportArtifact(projectId, artifactRef);
+      if (downloadSequence.current !== sequence) {
+        artifact.revoke();
+        return;
+      }
       try {
         const url = URL.createObjectURL(new Blob([artifact.json], { type: "application/json" }));
         objectUrl.hold(url);
@@ -144,6 +205,7 @@ export default function ReportExportPage() {
         artifact.revoke();
       }
     } catch (error) {
+      if (downloadSequence.current !== sequence) return;
       setDownloadFailure(error instanceof Error ? error.message : "TERMINAL_FAILURE");
     } finally {
       setBusyEntityId(null);
@@ -213,7 +275,7 @@ export default function ReportExportPage() {
 
   return (
     <AppShell
-      activeNav="review"
+      activeNav="knowledge"
       agentContext={selector.projectId === null ? [] : [selector.projectId]}
     >
       <div className="page">
@@ -298,9 +360,134 @@ export default function ReportExportPage() {
                 )}
               </section>
 
+              <section className="au-card" aria-label="报告来源">
+                <h3>报告来源</h3>
+                {data.history.length === 0 && sourceRef === undefined ? (
+                  <div className="rv-muted">
+                    当前工程暂无已登记的导出历史，也没有指定来源引用。可从总览任务记录进入报告导出。
+                  </div>
+                ) : (
+                  <>
+                    <p className="au-note">
+                      来源必须是已登记的查询结果引用：可从导出历史选择，或由总览任务记录带入。
+                    </p>
+                    <div className="au-actions">
+                      {sourceRef !== undefined && (
+                        <button
+                          type="button"
+                          className="au-btn au-btn-primary"
+                          onClick={() => setSelectedSource(undefined)}
+                        >
+                          使用地址来源{" "}
+                          <span className="mono">
+                            {sourceRef.kind} {sourceRef.reference.entityId}
+                          </span>
+                        </button>
+                      )}
+                      {data.history.map((item) => (
+                        <button
+                          key={`${item.sourceRef.kind}@${item.sourceRef.reference.entityId}`}
+                          type="button"
+                          className="au-btn"
+                          onClick={() => {
+                            setSelectedSource(item.sourceRef);
+                            setGenerated(undefined);
+                            setPreviewState({ kind: "idle" });
+                          }}
+                        >
+                          <span className="mono">
+                            {item.sourceRef.kind} {item.sourceRef.reference.entityId}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+
+              <section className="au-card" aria-label="生成报告">
+                <h3>生成报告</h3>
+                {activeSource === undefined || policy === undefined ? (
+                  <div className="rv-muted">选定来源与导出策略后，报告生成才可发起。</div>
+                ) : (
+                  <>
+                    <p className="au-note">
+                      生成会按已登记来源与策略写出完整报告工件，并留下审计记录；确认前不发生任何生成。
+                    </p>
+                    <ConfirmButton
+                      label="生成报告"
+                      availability={availabilityFromBusiness("allowed", {
+                        kind: "business",
+                        capability: "projection.export",
+                      })}
+                      requiredPermission={{ kind: "business", capability: "projection.export" }}
+                      scope={scope}
+                      intentRevision={`${activeSource.kind}@${activeSource.reference.entityId}@${activeSource.reference.versionId}@${policy.policyRef.entityId}@${policy.policyRef.versionId}`}
+                      createPlan={() => {
+                        if (scope === undefined || scope.kind !== "project")
+                          throw clientError("CONTRACT_INVALID");
+                        const request: PreparedReportExportV1 = prepareReportExport({
+                          projectId: scope.projectId,
+                          sourceRef: activeSource,
+                          exportPolicyRef: policy.policyRef,
+                        });
+                        return {
+                          confirmationId: `confirm-${request.envelope.queryId}`,
+                          operationId: "projection.export",
+                          scope,
+                          targets: [asContractReference(activeSource)],
+                          inputVersions: [
+                            {
+                              entityId: activeSource.reference.entityId,
+                              versionId: activeSource.reference.versionId,
+                            },
+                          ],
+                          expectedFacts: ["projection-export:v1"],
+                          externalEffects: ["按已登记来源与策略生成完整报告工件并登记审计记录"],
+                          impact: "standard",
+                          commandId: request.envelope.queryId,
+                          idempotencyKey: request.envelope.queryId,
+                          request,
+                        };
+                      }}
+                      submit={async (plan) => {
+                        try {
+                          const result = await sendReportExport(plan.request);
+                          setGenerated(result.exportArtifactRef);
+                          setGenerateFailure(null);
+                          return {
+                            kind: "reference" as const,
+                            resultRef: asContractReference(result.exportArtifactRef),
+                          };
+                        } catch (error) {
+                          setGenerateFailure(
+                            error instanceof Error ? error.message : "TERMINAL_FAILURE",
+                          );
+                          throw error;
+                        }
+                      }}
+                    />
+                    {generated !== undefined && (
+                      <p className="au-note">
+                        已生成工件{" "}
+                        <span className="mono">
+                          {generated.reference.entityId}@{generated.reference.versionId}
+                        </span>
+                        ，可在导出历史中下载。
+                      </p>
+                    )}
+                    {generateFailure !== null && (
+                      <p className="rv-fail">
+                        报告生成失败（{generateFailure}），可重试同一冻结请求。
+                      </p>
+                    )}
+                  </>
+                )}
+              </section>
+
               <section className="au-card" aria-label="导出范围预览">
                 <h3>导出范围预览</h3>
-                {sourceRef === undefined ? (
+                {activeSource === undefined ? (
                   <div className="rv-muted">
                     未指定已登记的查询结果引用，范围预览不可发起。请携带
                     <span className="mono">
@@ -316,8 +503,8 @@ export default function ReportExportPage() {
                     <p className="au-note">
                       范围来源{" "}
                       <span className="mono">
-                        {sourceRef.kind} {sourceRef.reference.entityId} ·{" "}
-                        {sourceRef.reference.versionId}
+                        {activeSource.kind} {activeSource.reference.entityId} ·{" "}
+                        {activeSource.reference.versionId}
                       </span>{" "}
                       · 策略{" "}
                       <span className="mono">
@@ -380,7 +567,15 @@ export default function ReportExportPage() {
                   />
                 )}
                 {data.historyCursor !== undefined && (
-                  <p className="au-note">导出历史按游标分页，当前呈现第一页。</p>
+                  <div className="au-actions">
+                    <button
+                      type="button"
+                      className="au-btn"
+                      onClick={() => setHistoryCursor(data.historyCursor)}
+                    >
+                      继续下一页
+                    </button>
+                  </div>
                 )}
                 {downloaded !== null && (
                   <p className="au-note">

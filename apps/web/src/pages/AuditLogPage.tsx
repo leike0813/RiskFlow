@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
@@ -7,12 +7,13 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { useEngineering, usePageQuery, type PageState } from "../api/engineering";
+import { clientError } from "../api/client";
 import {
   readReviewActivities,
   type KindRef,
   type ReviewActivityPageView,
 } from "../api/agentAuditOperations";
-import { reviewTabs } from "./ReviewDetailPage";
+import { knowledgeTabs, readReferenceTriple } from "./knowledgeShared";
 import "./ReviewDetailPage.css";
 
 /** 活动来源中文呈现（契约 ReviewActivitySourceTypeV1 四值）。 */
@@ -50,13 +51,15 @@ interface ActivityFeed {
 /** 首屏活动页：每来源有界一页，游标续页由用户显式加载。 */
 const useActivityFeed = (
   sourceType: string,
-  subjectRef: KindRef | undefined,
+  subjectRef: KindRef | undefined | "invalid",
 ): {
   readonly state: PageState<ActivityFeed> | { readonly kind: "idle" };
   readonly retry: () => void;
 } =>
   usePageQuery<ActivityFeed>(
     async (projectId, signal) => {
+      // 显式主题不合法：不发起任何读取，也不把范围悄悄放大成整个工程。
+      if (subjectRef === "invalid") throw clientError("NOT_FOUND");
       const page = await readReviewActivities(
         projectId,
         {
@@ -70,20 +73,16 @@ const useActivityFeed = (
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
       };
     },
-    [sourceType, subjectRef?.kind, subjectRef?.reference.entityId, subjectRef?.reference.versionId],
+    [
+      sourceType,
+      subjectRef === undefined || subjectRef === "invalid"
+        ? subjectRef
+        : `${subjectRef.kind}@${subjectRef.reference.entityId}@${subjectRef.reference.versionId}`,
+    ],
   );
 
 const activityRows = (feed: ActivityFeed) =>
   feed.pages.flatMap((page) => page.items.map((item) => ({ ...item })));
-
-/** 可证明的精确主题过滤：三个参数齐备才构造引用，缺一即读整个工程的活动。 */
-const subjectRefFrom = (params: URLSearchParams): KindRef | undefined => {
-  const kind = params.get("subjectKind");
-  const entityId = params.get("subjectId");
-  const versionId = params.get("subjectVersion");
-  if (kind === null || entityId === null || versionId === null) return undefined;
-  return { kind, reference: { entityId, versionId } };
-};
 
 /**
  * 版本与操作审计：活动流是一组独立的有界查询（每页一个游标、每页有界），
@@ -92,11 +91,25 @@ const subjectRefFrom = (params: URLSearchParams): KindRef | undefined => {
 export default function AuditLogPage() {
   const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
-  const subjectRef = subjectRefFrom(searchParams);
+  // 精确主题三键成套才定位：缺项、重复或空值由页面拒绝，不回落整个工程的活动。
+  const subjectRef = readReferenceTriple(searchParams, [
+    "subjectKind",
+    "subjectId",
+    "subjectVersion",
+  ]);
   const [sourceType, setSourceType] = useState<string>("全部");
   const [appended, setAppended] = useState<ActivityFeed | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailure, setMoreFailure] = useState<string | null>(null);
+  /** 续页请求序号：工程切换后的迟到响应不再落到新上下文（design D-08）。 */
+  const loadSequence = useRef(0);
+
+  // 工程或来源筛选切换：旧工程的已追加页、续页错误与在途续页一律作废。
+  useEffect(() => {
+    loadSequence.current += 1;
+    setAppended(null);
+    setMoreFailure(null);
+  }, [selector.projectId, sourceType]);
 
   const { state, retry } = useActivityFeed(sourceType, subjectRef);
   const firstCursor = state.kind === "ready" ? state.value.nextCursor : undefined;
@@ -104,6 +117,7 @@ export default function AuditLogPage() {
 
   /** 刷新只重取首屏：已追加的续页随首屏一起作废，避免新旧页混排。 */
   const refresh = () => {
+    loadSequence.current += 1;
     setAppended(null);
     setMoreFailure(null);
     retry();
@@ -113,19 +127,27 @@ export default function AuditLogPage() {
   const loadMore = async () => {
     const projectId = selector.projectId;
     if (projectId === null || cursor === undefined) return;
+    const asOf = state.kind === "ready" ? state.value.pages[0]?.asOfRecordedAt : undefined;
+    const sequence = loadSequence.current + 1;
+    loadSequence.current = sequence;
     setLoadingMore(true);
     setMoreFailure(null);
     try {
       const page = await readReviewActivities(projectId, {
         ...(sourceType === "全部" ? {} : { sourceType }),
-        ...(subjectRef === undefined ? {} : { subjectRef }),
+        ...(subjectRef === undefined || subjectRef === "invalid" ? {} : { subjectRef }),
+        // 续页沿用首屏固定读时点：本次翻页的历史不因后续新增活动而改变。
+        ...(asOf === undefined ? {} : { asOfRecordedAt: asOf }),
         cursor,
       });
+      // 迟到的续页不追加到已切换的工程或筛选上。
+      if (loadSequence.current !== sequence) return;
       setAppended((prev) => ({
         pages: [...(prev === null ? [] : prev.pages), page],
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
       }));
     } catch (error) {
+      if (loadSequence.current !== sequence) return;
       setMoreFailure(error instanceof Error ? error.message : "TERMINAL_FAILURE");
     } finally {
       setLoadingMore(false);
@@ -208,6 +230,39 @@ export default function AuditLogPage() {
       },
     },
     {
+      key: "persistedAt",
+      title: "持久化时间",
+      width: 190,
+      render: (row) => <span className="mono">{String(row.persistedAt).replace("T", " ")}</span>,
+    },
+    {
+      key: "subject",
+      title: "精确主体",
+      width: 240,
+      render: (row) => {
+        const subject = row.subjectRef as
+          { kind: string; reference: { entityId: string } } | undefined;
+        if (subject === undefined) return <span className="rv-muted">—</span>;
+        return (
+          <span className="rv-cell-stack">
+            <span className="mono">{subject.kind}</span>
+            <span className="rv-muted mono">{subject.reference.entityId}</span>
+          </span>
+        );
+      },
+    },
+    {
+      key: "commandId",
+      title: "已登记命令",
+      width: 180,
+      render: (row) =>
+        row.commandId === undefined ? (
+          <span className="rv-muted">—</span>
+        ) : (
+          <span className="mono">{String(row.commandId)}</span>
+        ),
+    },
+    {
       key: "activityId",
       title: "活动标识",
       render: (row) => <span className="rv-muted mono">{String(row.activityId)}</span>,
@@ -216,7 +271,7 @@ export default function AuditLogPage() {
 
   return (
     <AppShell
-      activeNav="review"
+      activeNav="knowledge"
       agentContext={selector.projectId === null ? [] : [selector.projectId]}
     >
       <div className="page">
@@ -229,7 +284,7 @@ export default function AuditLogPage() {
           </div>
         </header>
 
-        <SectionTabs items={reviewTabs} />
+        <SectionTabs items={knowledgeTabs} />
 
         <Card title="筛选与操作">
           <div className="rv-batch-bar">
@@ -253,7 +308,9 @@ export default function AuditLogPage() {
             <div className="rv-chip-note">
               {subjectRef === undefined
                 ? "未指定精确主题：呈现当前权限范围内的工程级活动"
-                : `主题 ${subjectRef.kind} ${subjectRef.reference.entityId}`}
+                : subjectRef === "invalid"
+                  ? "精确主题参数不完整、重复或为空：本页拒绝该选择，不回落工程级活动"
+                  : `主题 ${subjectRef.kind} ${subjectRef.reference.entityId}`}
             </div>
             <button type="button" className="rv-btn" onClick={refresh}>
               刷新首屏

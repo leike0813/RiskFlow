@@ -659,6 +659,78 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
   expect(afterLeave.created.length).toBeGreaterThanOrEqual(1);
 });
 
+test("报告生成经统一确认：取消零生成命令，确认按冻结查询信封生成，重试复用同一身份", async ({
+  page,
+}) => {
+  // 首条生成请求被传输层中断：页面必须按可重试失败收口，重试才复用同一冻结信封。
+  let failNextExport = true;
+  await page.route("**/queries/projection.export", async (route) => {
+    if (failNextExport) {
+      failNextExport = false;
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+  const exportBodies = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/queries/projection.export")) {
+      exportBodies.push(request.postDataJSON());
+    }
+  });
+
+  await loginOperator(
+    page,
+    withProject("/report/export", {
+      sourceKind: "query-result",
+      sourceId: audit().reportQueryResultRef.entityId,
+      sourceVersion: audit().reportQueryResultRef.versionId,
+    }),
+  );
+  await expect(page.getByRole("heading", { name: "报告导出", level: 1 })).toBeVisible();
+  const dialog = page.getByRole("dialog");
+
+  // 取消确认：不发出任何生成命令，也不产生任何生成请求。
+  await page.getByRole("button", { name: "生成报告" }).click();
+  await expect(dialog).toBeVisible();
+  // 确认摘要展示冻结身份：作用域、精确输入版本与外部副作用。
+  await expect(
+    dialog
+      .getByRole("region", { name: "目标对象" })
+      .getByText(audit().reportQueryResultRef.entityId),
+  ).toBeVisible();
+  await expect(dialog.getByText("按已登记来源与策略生成完整报告工件并登记审计记录")).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(exportBodies).toHaveLength(0);
+
+  // 确认：首条响应丢失按可重试失败收口，不冒充成功。
+  await page.getByRole("button", { name: "生成报告" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "确认提交" }).click();
+  await expect(dialog.getByRole("button", { name: "重试" })).toBeVisible({ timeout: 30_000 });
+  expect(exportBodies).toHaveLength(1);
+
+  // 重试复用同一冻结身份：queryId、requestedAt 与载荷逐字节不变。
+  await dialog.getByRole("button", { name: "重试" }).click();
+  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  expect(exportBodies).toHaveLength(2);
+  expect(exportBodies[1]).toEqual(exportBodies[0]);
+  const envelope = exportBodies[0];
+  expect(envelope.schemaVersion).toBe("1");
+  expect(envelope.queryId).toBeTruthy();
+  expect(envelope.requestedAt).toBeTruthy();
+  // 走既有查询信封：只读分支不冒充命令，不发 commandId/issuedAt。
+  expect(envelope.commandId).toBeUndefined();
+  expect(envelope.issuedAt).toBeUndefined();
+  expect(envelope.payload.sourceRef.kind).toBe("query-result");
+  expect(envelope.payload.sourceRef.reference.entityId).toBe(audit().reportQueryResultRef.entityId);
+  expect(envelope.payload.exportPolicyRef.entityId).toBe(audit().reportExportPolicyRef.entityId);
+
+  // 生成成功：真实工件引用回到页面。
+  await expect(page.getByText("已生成工件")).toBeVisible();
+});
+
 test("备份与恢复未接入：路由不存在、页面零恢复请求、零可触发动作", async ({ page }) => {
   const recoveryCalls = [];
   page.on("request", (request) => {

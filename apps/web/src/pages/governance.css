@@ -1,0 +1,127 @@
+/* 治理域新承载的局部布局：沿用生产令牌，不新建主题。 */
+
+.gov-entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gov-entry a {
+  display: inline-block;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--card);
+  text-decoration: none;
+}
+
+.gov-entry a:hover,
+.gov-entry a:focus-visible {
+  border-color: var(--blue);
+}
+
+.gov-releases {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gov-release {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gov-release-type {
+  min-width: 220px;
+  font-family: var(--font-mono);
+}
+
+.gov-section {
+  margin-bottom: 20px;
+}
+
+.gov-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gov-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gov-entry-item {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+
+.gov-entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gov-entry-title {
+  font-weight: 600;
+}
+
+.gov-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.gov-field {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.gov-field-label {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.gov-wide-table {
+  overflow-x: auto;
+}
+
+.kme-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.kme-pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.kme-count {
+  color: var(--text-2);
+}
+
+.kme-empty {
+  color: var(--text-2);
+  padding: 12px 0;
+}

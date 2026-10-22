@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { KnowledgeReleaseRefV1Schema } from "@riskflow/contracts/ports";
 import { clientError } from "../api/client";
 import AppShell from "../components/AppShell";
 import { AssociatedObjects } from "../components/AssociatedObjects";
@@ -12,20 +11,22 @@ import { SectionTabs } from "../components/SectionTabs";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery } from "../api/engineering";
 import {
-  listKnowledgeDefinitions,
-  readKnowledgeRelease,
+  type GovernanceBodyView,
   type GovernanceLifecycleStatus,
-  type GovernanceListPageView,
-  type GovernanceReleaseView,
-  type GovernanceRevisionView,
+  type KindRef,
   type MechanismView,
 } from "../api/operations";
 import {
+  KNOWLEDGE_ROUTE_TITLES_V1,
   LifecycleFilters,
   LifecycleTag,
   knowledgeTabs,
   lifecycleStatusOf,
   readGovernanceDetail,
+  readEntryParam,
+  readExactGovernanceBody,
+  readExactSelection,
+  useGovernanceCatalog,
 } from "./knowledgeShared";
 import "./MechanismLibraryPage.css";
 
@@ -58,10 +59,16 @@ const columns: DataTableColumn[] = [
   { key: "updatedAt", title: "更新时间", width: 170 },
 ];
 
-type GovernanceDetail = GovernanceReleaseView | GovernanceRevisionView;
+/** 机理详情的统一事实：正文、精确引用、治理状态与定义身份。 */
+interface GovernanceDetailView {
+  readonly body: GovernanceBodyView;
+  readonly subjectRef: KindRef;
+  readonly status: GovernanceLifecycleStatus;
+  readonly definitionRef: KindRef;
+}
 
 interface ExplicitMechanismSelection {
-  readonly release: GovernanceReleaseView;
+  readonly release: GovernanceDetailView;
   readonly entryId?: string;
 }
 
@@ -82,7 +89,7 @@ export default function MechanismLibraryPage() {
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">风险机理库</h1>
+            <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/mechanisms"]}</h1>
             <p className="page-subtitle">风险机理条目及其与工序、监测指标的关联（只读）</p>
           </div>
         </header>
@@ -116,27 +123,35 @@ function ExplicitMechanismView({
   readonly releaseVersions: readonly string[];
   readonly entryIds: readonly string[];
 }) {
+  const [searchParams] = useSearchParams();
   const selectionKey = JSON.stringify([releases, releaseVersions, entryIds]);
   const { state, retry } = usePageQuery<ExplicitMechanismSelection>(
     async (projectId, signal) => {
-      if (releases.length !== 1 || releaseVersions.length !== 1 || entryIds.length > 1) {
-        throw clientError("NOT_FOUND");
-      }
-      const parsed = KnowledgeReleaseRefV1Schema.safeParse({
-        kind: "knowledge-release",
-        reference: { entityId: releases[0] ?? "", versionId: releaseVersions[0] ?? "" },
-      });
-      if (!parsed.success) throw clientError("NOT_FOUND");
-      const release = await readKnowledgeRelease(projectId, parsed.data, signal);
-      const body = release.body;
+      // 成套选择：发布与修订两套互斥，缺项、重复、空值与错版一律安全拒绝。
+      const selection = readExactSelection(searchParams);
+      const exact = await readExactGovernanceBody(projectId, selection, "risk-mechanism", signal);
+      if (exact === null) throw clientError("NOT_FOUND");
+      const body = exact.body;
       if (body.definitionType !== "risk-mechanism") throw clientError("NOT_FOUND");
-      const entryId = entryIds[0];
-      if (entryId === undefined) return { release };
-      if (entryId.length === 0) throw clientError("NOT_FOUND");
+      const entryId = readEntryParam(searchParams);
+      const detail: GovernanceDetailView = {
+        body: exact.body,
+        subjectRef: exact.ref,
+        status:
+          exact.deactivatedAt === undefined ? ("published" as const) : ("deactivated" as const),
+        definitionRef: {
+          kind: "knowledge-definition",
+          reference: {
+            entityId: exact.ref.reference.entityId,
+            versionId: exact.ref.reference.versionId,
+          },
+        },
+      };
+      if (entryId === undefined) return { release: detail };
       if (!body.mechanisms.some((mechanism) => mechanism.mechanismId === entryId)) {
         throw clientError("NOT_FOUND");
       }
-      return { release, entryId };
+      return { release: detail, entryId };
     },
     [selectionKey],
   );
@@ -163,18 +178,7 @@ function MechanismCatalog() {
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const list = usePageQuery<GovernanceListPageView>(
-    (projectId, signal) =>
-      listKnowledgeDefinitions(
-        projectId,
-        {
-          definitionType: "risk-mechanism",
-          ...(statusFilter === undefined ? {} : { lifecycleStatus: statusFilter }),
-        },
-        signal,
-      ),
-    [statusFilter],
-  );
+  const list = useGovernanceCatalog("risk-mechanism", statusFilter);
 
   const selectedItem =
     list.state.kind === "ready"
@@ -183,11 +187,18 @@ function MechanismCatalog() {
         ) ?? list.state.value.items[0])
       : undefined;
 
-  const detail = usePageQuery<GovernanceDetail | null>(
-    (projectId, signal) =>
-      selectedItem === undefined
-        ? Promise.resolve(null)
-        : readGovernanceDetail(projectId, selectedItem, signal),
+  const detail = usePageQuery<GovernanceDetailView | null>(
+    async (projectId, signal) => {
+      if (selectedItem === undefined) return null;
+      const value = await readGovernanceDetail(projectId, selectedItem, signal);
+      if (value === null) return null;
+      return {
+        body: value.body,
+        subjectRef: "releaseRef" in value ? value.releaseRef : value.revisionRef,
+        status: lifecycleStatusOf(value),
+        definitionRef: value.definitionRef,
+      };
+    },
     [
       selectedItem?.definitionRef.reference.entityId,
       selectedItem?.currentReleaseRef?.reference.versionId,
@@ -218,6 +229,17 @@ function MechanismCatalog() {
                   )
                 }
               />
+              {page.nextCursor !== undefined && (
+                <div className="kme-pager">
+                  <button
+                    type="button"
+                    className="kme-more"
+                    onClick={() => list.setCursor(page.nextCursor)}
+                  >
+                    继续下一页
+                  </button>
+                </div>
+              )}
             </Card>
 
             {selectedItem !== undefined && (
@@ -245,8 +267,14 @@ function MechanismCatalog() {
   );
 }
 
-function MechanismDetail({ detail, entry }: { detail: GovernanceDetail; entry?: string }) {
-  const versionRef = "releaseRef" in detail ? detail.releaseRef : detail.revisionRef;
+function MechanismDetail({
+  detail,
+  entry,
+}: {
+  readonly detail: GovernanceDetailView;
+  readonly entry?: string;
+}) {
+  const versionRef = detail.subjectRef;
   const mechanisms = detail.body.definitionType === "risk-mechanism" ? detail.body.mechanisms : [];
   // 精确条目只展示该条目；无显式条目时保持原版本全部条目的浏览行为。
   const shown =
@@ -259,7 +287,7 @@ function MechanismDetail({ detail, entry }: { detail: GovernanceDetail; entry?: 
         title={`${detail.definitionRef.reference.entityId}`}
         extra={
           <>
-            <LifecycleTag status={lifecycleStatusOf(detail)} />
+            <LifecycleTag status={detail.status} />
             <VersionTag>{versionRef.reference.versionId}</VersionTag>
           </>
         }

@@ -41,6 +41,8 @@ const providers = (overrides = {}) => {
       projectAccessPresentation: stub(["read"]),
     },
     artifactStore: stub(["put", "open"]),
+    // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
+    readManifest: () => undefined,
     contextSource: stub([
       "apply",
       "freeze",

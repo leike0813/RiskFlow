@@ -2021,6 +2021,139 @@ describe("C32 read surface routes", () => {
     await app.close();
   });
 
+  it("carries the new knowledge body branches through the same result schema", async () => {
+    const app = buildApi({
+      access: accessStub(),
+      ports: {
+        knowledgeGovernanceRead: {
+          read: async () => ({
+            kind: "succeeded",
+            result: {
+              kind: "read-definition-release",
+              releaseRef: {
+                kind: "knowledge-release",
+                reference: { entityId: "r", versionId: "1" },
+              },
+              definitionRef: {
+                kind: "knowledge-definition",
+                reference: { entityId: "d", versionId: "1" },
+              },
+              definitionType: "standard-library",
+              revisionRef: {
+                kind: "knowledge-revision",
+                reference: { entityId: "rev", versionId: "1" },
+              },
+              effectiveFrom: NOW,
+              evidenceReferences: [
+                {
+                  locator: { sourceSegmentId: "DOC1-S1-SEG1" },
+                  sourceVersion: { entityId: "s", versionId: "v1" },
+                },
+              ],
+              body: {
+                definitionType: "standard-library",
+                entries: [
+                  {
+                    entryId: "STD-1",
+                    level: "national",
+                    standardIdentity: "GB/T 50446",
+                    standardVersion: "2017",
+                    clauseRefs: ["4.1.2"],
+                    applicability: {
+                      constructionMethod: ["m"],
+                      stratumCondition: ["s"],
+                      engineeringStage: ["e"],
+                    },
+                    evidence: [
+                      {
+                        locator: { sourceSegmentId: "DOC1-S1-SEG1" },
+                        sourceVersion: { entityId: "s", versionId: "v1" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+        },
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      idGenerator: () => "request-id",
+    });
+    const response = await postQuery(app, "knowledge-modeling.governance-read", {
+      operation: "read-definition-release",
+      knowledgeReleaseRef: {
+        kind: "knowledge-release",
+        reference: { entityId: "r", versionId: "1" },
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      kind: "succeeded",
+      result: {
+        kind: "read-definition-release",
+        definitionType: "standard-library",
+        body: { definitionType: "standard-library", entries: [{ entryId: "STD-1" }] },
+      },
+    });
+    await app.close();
+  });
+
+  it("rejects a governance body that leaves the result schema", async () => {
+    const app = buildApi({
+      access: accessStub(),
+      ports: {
+        knowledgeGovernanceRead: {
+          read: async () => ({
+            kind: "succeeded",
+            result: {
+              kind: "read-definition-release",
+              releaseRef: {
+                kind: "knowledge-release",
+                reference: { entityId: "r", versionId: "1" },
+              },
+              definitionRef: {
+                kind: "knowledge-definition",
+                reference: { entityId: "d", versionId: "1" },
+              },
+              definitionType: "standard-library",
+              revisionRef: {
+                kind: "knowledge-revision",
+                reference: { entityId: "rev", versionId: "1" },
+              },
+              effectiveFrom: NOW,
+              evidenceReferences: [
+                {
+                  locator: { sourceSegmentId: "DOC1-S1-SEG1" },
+                  sourceVersion: { entityId: "s", versionId: "v1" },
+                },
+              ],
+              body: {
+                definitionType: "standard-library",
+                entries: [],
+                surprise: true,
+              },
+            },
+          }),
+        },
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      idGenerator: () => "request-id",
+    });
+    const response = await postQuery(app, "knowledge-modeling.governance-read", {
+      operation: "read-definition-release",
+      knowledgeReleaseRef: {
+        kind: "knowledge-release",
+        reference: { entityId: "r", versionId: "1" },
+      },
+    });
+    expect(response.statusCode).toBe(500);
+    expect(response.json().code).toBe("TERMINAL_FAILURE");
+    await app.close();
+  });
+
   it("maps a failed projection readPage outcome to the failure envelope", async () => {
     const app = buildApi({
       access: accessStub(),

@@ -1,6 +1,6 @@
 import { TextDecoder } from "node:util";
 
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 
 import {
   KnowledgeGovernanceReadQueryV1Schema,
@@ -24,13 +24,33 @@ import {
   type AuthorizationDecisionV1,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
-import { ArtifactReadRequestV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
+import {
+  ArtifactReadRequestV1Schema,
+  ArtifactRefV1Schema,
+  ArtifactStoreError,
+  type ArtifactManifestReaderV1,
+  type ArtifactManifestV1,
+  type ArtifactReadHandleV1,
+  type ArtifactStoreV1,
+} from "@riskflow/core/artifacts";
 import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-  RiskMatrixDocumentV1Schema,
+  IndicatorFieldMappingDocumentV1Schema,
+  IndicatorSystemDocumentV1Schema,
+  JointTriggerPolicyDocumentV1Schema,
   MeasureLibraryDocumentV1Schema,
+  MonitoringWarningThresholdDocumentV1Schema,
+  RiskAcceptanceThresholdDocumentV1Schema,
+  RiskMatrixDocumentV1Schema,
+  ScoringStrategyDocumentV1Schema,
+  WeightSetDocumentV1Schema,
 } from "@riskflow/core/assessment-config";
-import { IdentificationKnowledgePackageV1Schema } from "@riskflow/core/identification-knowledge";
+import {
+  CaseLibraryPackageV1Schema,
+  ProcessModelPackageV1Schema,
+  RiskMechanismPackageV1Schema,
+  StandardLibraryPackageV1Schema,
+} from "@riskflow/core/identification-knowledge";
 import {
   deriveKnowledgeRevisionStatus,
   KnowledgeReviewLinkV1Schema,
@@ -43,32 +63,46 @@ import {
   StructuredScoringRuleDocumentV1Schema,
 } from "@riskflow/core/scoring-rules";
 import { StructuredScoringRuleSchema } from "@riskflow/contracts/records";
+import {
+  IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+  IDENTIFICATION_KNOWLEDGE_PACKAGE_PURPOSE_V1,
+} from "../identification-knowledge/purposes.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 
-/** 识别知识包（工序模型、风险机理）工件的用途码，与 `identification-knowledge` 域一致。 */
-const IDENTIFICATION_KNOWLEDGE_PACKAGE_PURPOSE_CODE_V1 = "identification-knowledge-package";
-
 /**
- * 定义类型 → 该类正文工件的用途码。
+ * 定义类型 → 该类正文工件允许的用途码集合。
  *
- * C04 判定读取时 `purposeCode` 必须与工件 manifest 逐字相等，因此治理读按类型取各自
- * 领域已登记的用途码，不使用治理读分支的统一码。未登记用途码的类型不在此读取，
- * 继续按既有语义返回不可用。
+ * C04 判定读取时 `purposeCode` 必须与工件 manifest 逐字相等，因此治理读不能自造用途码：
+ * 正文按登记 manifest 上的原用途一次选择（design D-06）。允许集合由各拥有方常量与
+ * 已存在的历史用途决定——C17 正式候选包与旧已登记包都属同一类正文；C18 配置沿
+ * `assessment-configuration`；C19 规则沿各自常量。不接受客户端用途，也不在失败后逐码试读。
  */
-const governanceArtifactPurposeCodeV1 = (definitionType: string): string | undefined => {
+const governanceArtifactPurposeCodesV1 = (definitionType: string): readonly string[] => {
   switch (definitionType) {
     case "process-model":
     case "risk-mechanism":
-      return IDENTIFICATION_KNOWLEDGE_PACKAGE_PURPOSE_CODE_V1;
+    case "standard-library":
+    case "case-library":
+      return [
+        IDENTIFICATION_KNOWLEDGE_PACKAGE_PURPOSE_V1,
+        IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+      ];
     case "structured-scoring-rule":
-      return STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1;
+      return [STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1];
     case "applicable-rule-set":
-      return APPLICABLE_RULE_SET_ARTIFACT_PURPOSE_CODE_V1;
+      return [APPLICABLE_RULE_SET_ARTIFACT_PURPOSE_CODE_V1];
     case "risk-matrix":
     case "measure-library":
-      return ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1;
+    case "indicator-system":
+    case "indicator-field-mapping":
+    case "weight-set":
+    case "scoring-strategy":
+    case "risk-acceptance-threshold":
+    case "monitoring-warning-threshold":
+    case "joint-trigger-policy":
+      return [ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1];
     default:
-      return undefined;
+      return [];
   }
 };
 
@@ -206,18 +240,234 @@ const failed = (error: ModuleErrorV1): KnowledgeGovernanceReadResultV1 => ({
 const denied = (queryId: string): KnowledgeGovernanceReadResultV1 =>
   failed(governanceError("AUTHORIZATION_DENIED", queryId));
 
-const decodeCursor = (cursor: string | undefined): number | "invalid" => {
-  if (cursor === undefined) return 0;
-  if (!/^offset-\d+$/u.test(cursor)) return "invalid";
-  return Number.parseInt(cursor.slice("offset-".length), 10);
+const unsupported = (queryId: string): KnowledgeGovernanceReadResultV1 =>
+  failed(governanceError("UNSUPPORTED_CONTRACT", queryId));
+
+const transient = (queryId: string): KnowledgeGovernanceReadResultV1 =>
+  failed(governanceError("TRANSIENT_FAILURE", queryId));
+
+/** 治理正文读取的读取上界：与原 C32 读取上界一致，超限明确失败，不截断。 */
+const GOVERNANCE_BODY_MAX_BYTES_V1 = 4 * 1024 * 1024;
+
+/** 正文读取的收口形态：拒绝、内容不匹配、基础设施故障与成功互不混淆。 */
+type GovernanceArtifactTextOutcomeV1 =
+  | { readonly kind: "succeeded"; readonly text: string }
+  | { readonly kind: "denied" }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "transient" };
+
+type GovernanceBodyOutcomeV1 =
+  | { readonly kind: "succeeded"; readonly body: KnowledgeGovernanceReadBodyV1 }
+  | { readonly kind: "denied" }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "transient" };
+
+/** 正文映射的统一出口：正文按公共联合定型，分支不再各自推断。 */
+const succeeded = (body: KnowledgeGovernanceReadBodyV1): GovernanceBodyOutcomeV1 => ({
+  kind: "succeeded",
+  body,
+});
+
+/**
+ * C04 读取失败的分类：权限与目标缺失同形拒绝；不可重试的内容问题按内容不匹配收口；
+ * 连接、I/O 与其它未知技术故障保留可重试语义——绝不改写成权限拒绝（design D-06）。
+ */
+const classifyArtifactReadError = (error: unknown): GovernanceArtifactTextOutcomeV1 => {
+  if (error instanceof ArtifactStoreError) {
+    if (error.code === "ARTIFACT_ACCESS_DENIED" || error.code === "ARTIFACT_REFERENCE_NOT_FOUND") {
+      return { kind: "denied" };
+    }
+    if (
+      error.code === "ARTIFACT_TOO_LARGE" ||
+      error.code === "ARTIFACT_HASH_MISMATCH" ||
+      error.code === "ARTIFACT_INTEGRITY_FAILURE" ||
+      error.code === "ARTIFACT_UNSUPPORTED_VERSION" ||
+      error.code === "ARTIFACT_INPUT_INVALID"
+    ) {
+      return { kind: "unsupported" };
+    }
+    return { kind: "transient" };
+  }
+  return { kind: "transient" };
 };
 
-const encodeCursor = (offset: number): string => `offset-${offset}`;
+/**
+ * 目录游标：原 base64url JSON 惯例，固定携带工程、类型、筛选与偏移（design D-05）。
+ *
+ * 游标只表示"这次筛选下的第几页"，因此必须与当前请求的筛选完全一致：换工程、换类型、
+ * 换状态筛选或换关键字后，旧游标一律拒绝，不串到别的目录。偏移是非负安全整数。
+ */
+interface GovernanceCatalogCursorV1 {
+  readonly projectId: string;
+  readonly definitionType: string;
+  readonly lifecycleStatus?: string;
+  readonly keyword?: string;
+  readonly offset: number;
+}
+
+const GOVERNANCE_CURSOR_FIELDS_V1 = [
+  "projectId",
+  "definitionType",
+  "lifecycleStatus",
+  "keyword",
+  "offset",
+] as const;
+
+const encodeCatalogCursor = (cursor: GovernanceCatalogCursorV1): string =>
+  Buffer.from(
+    JSON.stringify({
+      projectId: cursor.projectId,
+      definitionType: cursor.definitionType,
+      ...(cursor.lifecycleStatus === undefined ? {} : { lifecycleStatus: cursor.lifecycleStatus }),
+      ...(cursor.keyword === undefined ? {} : { keyword: cursor.keyword }),
+      offset: cursor.offset,
+    }),
+    "utf8",
+  ).toString("base64url");
+
+const decodeCatalogCursor = (cursor: string): GovernanceCatalogCursorV1 | "invalid" => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    return "invalid";
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "invalid";
+  const record = parsed as Record<string, unknown>;
+  if (
+    !Object.keys(record).every((field) =>
+      (GOVERNANCE_CURSOR_FIELDS_V1 as readonly string[]).includes(field),
+    )
+  )
+    return "invalid";
+  if (typeof record.projectId !== "string" || typeof record.definitionType !== "string") {
+    return "invalid";
+  }
+  if (record.lifecycleStatus !== undefined && typeof record.lifecycleStatus !== "string") {
+    return "invalid";
+  }
+  if (record.keyword !== undefined && typeof record.keyword !== "string") return "invalid";
+  if (
+    typeof record.offset !== "number" ||
+    !Number.isSafeInteger(record.offset) ||
+    record.offset < 0
+  ) {
+    return "invalid";
+  }
+  return {
+    projectId: record.projectId,
+    definitionType: record.definitionType,
+    ...(record.lifecycleStatus === undefined ? {} : { lifecycleStatus: record.lifecycleStatus }),
+    ...(record.keyword === undefined ? {} : { keyword: record.keyword }),
+    offset: record.offset,
+  };
+};
 
 const revisionRefOf = (row: KnowledgeRevisionRow) => ({
   kind: "knowledge-revision" as const,
   reference: { entityId: row.revision_id, versionId: row.version_id },
 });
+
+/** 目录派生行：稳定定义 + 当前修订/发布 + 生命周期状态 + 更新时间。 */
+interface GovernanceCatalogRowV1 {
+  readonly definition_id: string;
+  readonly definition_version_id: string;
+  readonly definition_type: string;
+  readonly revision_id: string | null;
+  readonly revision_version_id: string | null;
+  readonly release_id: string | null;
+  readonly release_version_id: string | null;
+  readonly lifecycle_status: string;
+  readonly updated_at: TimestampColumn;
+}
+
+/**
+ * 目录派生状态：稳定定义按工程与类型限定，当前修订、当前有效发布、最近发布与停用事实
+ * 各自在 SQL 内以有界查询取得，不在应用侧取全历史再筛选。
+ */
+const governanceCatalogStateSql = (projectId: string, definitionType: string) => sql`
+  SELECT
+    d.definition_id,
+    d.version_id AS definition_version_id,
+    d.definition_type,
+    lr.revision_id,
+    lr.revision_version_id,
+    ar.release_id,
+    ar.release_version_id,
+    COALESCE(GREATEST(lr.recorded_at, lr_all.recorded_at), TIMESTAMPTZ 'epoch') AS updated_at,
+    CASE
+      WHEN ar.release_id IS NOT NULL THEN 'published'
+      WHEN EXISTS (
+        SELECT 1 FROM business.knowledge_release_decisions dc
+        WHERE dc.project_id = d.project_id
+          AND dc.definition_id = d.definition_id
+          AND dc.decision = 'deactivated'
+      ) THEN 'deactivated'
+      WHEN EXISTS (
+        SELECT 1 FROM business.knowledge_review_links l
+        WHERE l.project_id = d.project_id
+          AND l.revision_id = lr.revision_id
+          AND l.review_decision_ref IS NULL
+      ) THEN 'in-review'
+      ELSE 'draft'
+    END AS lifecycle_status
+  FROM business.knowledge_definitions d
+  LEFT JOIN LATERAL (
+    SELECT r.revision_id, r.version_id AS revision_version_id, r.recorded_at
+    FROM business.knowledge_revisions r
+    WHERE r.project_id = d.project_id AND r.definition_id = d.definition_id
+    ORDER BY r.recorded_at DESC, r.revision_id ASC
+    LIMIT 1
+  ) lr ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT rl.release_id, rl.version_id AS release_version_id
+    FROM business.knowledge_releases rl
+    WHERE rl.project_id = d.project_id AND rl.definition_id = d.definition_id
+      AND NOT EXISTS (
+        SELECT 1 FROM business.knowledge_release_decisions dc
+        WHERE dc.project_id = rl.project_id
+          AND dc.release_id = rl.release_id
+          AND dc.decision = 'deactivated'
+      )
+    ORDER BY rl.recorded_at DESC, rl.release_id ASC
+    LIMIT 1
+  ) ar ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT rl.recorded_at
+    FROM business.knowledge_releases rl
+    WHERE rl.project_id = d.project_id AND rl.definition_id = d.definition_id
+    ORDER BY rl.recorded_at DESC, rl.release_id ASC
+    LIMIT 1
+  ) lr_all ON TRUE
+  WHERE d.project_id = ${projectId} AND d.definition_type = ${definitionType}
+`;
+
+/** 目录筛选：关键字只匹配既有定义身份，状态筛选作用于派生生命周期状态。 */
+const governanceCatalogFilteredSql = (
+  projectId: string,
+  definitionType: string,
+  keyword: string | undefined,
+  lifecycleStatus: string | undefined,
+) => {
+  const state = governanceCatalogStateSql(projectId, definitionType);
+  return sql`
+    SELECT * FROM (${state}) AS catalog_state
+    WHERE (
+      ${
+        keyword === undefined
+          ? sql.lit(true)
+          : sql`position(lower(${keyword}) in lower(catalog_state.definition_id)) > 0`
+      }
+    )
+    AND (
+      ${
+        lifecycleStatus === undefined
+          ? sql.lit(true)
+          : sql`catalog_state.lifecycle_status = ${lifecycleStatus}`
+      }
+    )
+  `;
+};
 
 const definitionRefOf = (row: {
   definition_id: string;
@@ -240,6 +490,15 @@ export interface PostgresKnowledgeGovernanceReadAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly access: LocalIdentityAccessV1;
   readonly artifactStore: ArtifactStoreV1;
+  /**
+   * 精确登记工件 manifest 的读取接缝（design D-06）：复用 C04 组合根已有的
+   * `foundation.readArtifactManifest`，类型沿用 C04 的 `ArtifactManifestReaderV1`。
+   *
+   * C04 判定读取时 `purposeCode` 必须与 manifest 逐字相等，而正式 C17 候选包与旧已登记包
+   * 的用途不同：治理读必须先按精确登记工件取到 manifest，才能一次选定合法用途；自造用途码
+   * 只会让正式发布在读面关闭失败。该接缝是必需的：没有 manifest 就没有合法用途。
+   */
+  readonly readManifest: ArtifactManifestReaderV1;
   /**
    * 正文读取的用途签发接缝（design D-06）：与 C17/C25 组合根同形的内部接缝。
    *
@@ -295,12 +554,14 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
   readonly #db: Kysely<GovernanceReadDatabase>;
   readonly #access: LocalIdentityAccessV1;
   readonly #artifactStore: ArtifactStoreV1;
+  readonly #readManifest: ArtifactManifestReaderV1;
   readonly #authorizeDownstream: KnowledgeGovernanceDownstreamAuthorizerV1 | undefined;
 
   constructor(options: PostgresKnowledgeGovernanceReadAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<GovernanceReadDatabase>;
     this.#access = options.access;
     this.#artifactStore = options.artifactStore;
+    this.#readManifest = options.readManifest;
     this.#authorizeDownstream = options.authorizeDownstream;
   }
 
@@ -313,8 +574,14 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       return failed(governanceError("UNSUPPORTED_CONTRACT", "knowledge-governance-read"));
     }
     const valid = parsed.data;
+    // 只有授权复核失败才是同形拒绝；操作内的数据库连接、I/O 与未知技术故障保留可重试
+    // 语义，不能被改写成 AUTHORIZATION_DENIED（design D-06）。
     try {
       await this.#verify(valid);
+    } catch {
+      return denied(valid.queryId);
+    }
+    try {
       switch (valid.payload.operation) {
         case "list-definitions":
           return await this.#listDefinitions(valid);
@@ -326,7 +593,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
           return await this.#currentReleaseSet(valid);
       }
     } catch {
-      return denied(valid.queryId);
+      return transient(valid.queryId);
     }
   }
 
@@ -355,114 +622,91 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     return decision;
   }
 
+  /**
+   * 治理目录：稳定定义在工程内单身份，当前修订/发布/停用与复核摘要由拥有方 SQL 内的
+   * 有界查询取得（design D-05）。不再取全历史在 JS 切片；筛选后的总量由数据库计算。
+   */
   async #listDefinitions(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
   ): Promise<KnowledgeGovernanceReadResultV1> {
     const payload = query.payload;
     if (payload.operation !== "list-definitions") return denied(query.queryId);
-    const cursor = decodeCursor(payload.cursor);
-    if (cursor === "invalid") return denied(query.queryId);
     const pageSize = payload.pageSize ?? 50;
-    const definitions = await this.#db
-      .selectFrom("business.knowledge_definitions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .where("definition_type", "=", payload.definitionType)
-      .execute();
-    const revisions = await this.#db
-      .selectFrom("business.knowledge_revisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .where("definition_type", "=", payload.definitionType)
-      .execute();
-    const releases = await this.#db
-      .selectFrom("business.knowledge_releases")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .where("definition_type", "=", payload.definitionType)
-      .execute();
-    const decisions = await this.#db
-      .selectFrom("business.knowledge_release_decisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .execute();
-    const links = await this.#db
-      .selectFrom("business.knowledge_review_links")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .execute();
-    const keyword = payload.keyword?.toLowerCase();
-    const items: KnowledgeGovernanceListItemV1[] = [];
-    for (const definition of definitions) {
-      if (keyword !== undefined && !definition.definition_id.toLowerCase().includes(keyword)) {
-        continue;
+    let offset = 0;
+    if (payload.cursor !== undefined) {
+      const cursor = decodeCatalogCursor(payload.cursor);
+      if (cursor === "invalid") return denied(query.queryId);
+      // 游标只表示"这次筛选下的第几页"：换工程、类型、状态筛选或关键字后旧游标一律拒绝。
+      if (
+        cursor.projectId !== query.projectId ||
+        cursor.definitionType !== payload.definitionType ||
+        cursor.lifecycleStatus !== payload.lifecycleStatus ||
+        cursor.keyword !== payload.keyword
+      ) {
+        return denied(query.queryId);
       }
-      const definitionRevisions = revisions
-        .filter((row) => row.definition_id === definition.definition_id)
-        .sort((left, right) => asIso(right.recorded_at).localeCompare(asIso(left.recorded_at)));
-      const definitionReleases = releases
-        .filter((row) => row.definition_id === definition.definition_id)
-        .sort((left, right) => asIso(right.recorded_at).localeCompare(asIso(left.recorded_at)));
-      const latestRevision = definitionRevisions[0];
-      const activeRelease = definitionReleases.find(
-        (release) =>
-          !decisions.some(
-            (decision) =>
-              decision.release_id === release.release_id && decision.decision === "deactivated",
-          ),
-      );
-      const anyDeactivated = definitionReleases.some((release) =>
-        decisions.some(
-          (decision) =>
-            decision.release_id === release.release_id && decision.decision === "deactivated",
-        ),
-      );
-      const openLink =
-        latestRevision === undefined
-          ? undefined
-          : links.find(
-              (link) =>
-                link.revision_id === latestRevision.revision_id &&
-                link.review_decision_ref === null,
-            );
-      const lifecycleStatus: KnowledgeGovernanceLifecycleFilterV1 =
-        activeRelease !== undefined
-          ? "published"
-          : anyDeactivated
-            ? "deactivated"
-            : openLink !== undefined
-              ? "in-review"
-              : "draft";
-      if (payload.lifecycleStatus !== undefined && lifecycleStatus !== payload.lifecycleStatus) {
-        continue;
-      }
-      const updatedAt = [
-        ...definitionRevisions.map((row) => asIso(row.recorded_at)),
-        ...definitionReleases.map((row) => asIso(row.recorded_at)),
-        asIso(definitionRevisions[0]?.recorded_at ?? new Date(0)),
-      ]
-        .sort()
-        .at(-1)!;
-      items.push({
-        definitionRef: definitionRefOf(definition),
-        definitionType: definition.definition_type as KnowledgeDefinitionTypeV1,
-        lifecycleStatus,
-        ...(latestRevision === undefined
-          ? {}
-          : { currentRevisionRef: revisionRefOf(latestRevision) }),
-        ...(activeRelease === undefined ? {} : { currentReleaseRef: releaseRefOf(activeRelease) }),
-        updatedAt,
-      });
+      offset = cursor.offset;
     }
-    const page = items.slice(cursor, cursor + pageSize);
-    const next = cursor + pageSize < items.length ? encodeCursor(cursor + pageSize) : undefined;
+    const filtered = governanceCatalogFilteredSql(
+      query.projectId,
+      payload.definitionType,
+      payload.keyword,
+      payload.lifecycleStatus,
+    );
+    const rows = await sql<GovernanceCatalogRowV1>`
+      SELECT * FROM (${filtered}) AS catalog_state
+      ORDER BY updated_at DESC, definition_id ASC
+      LIMIT ${pageSize} OFFSET ${offset}
+    `.execute(this.#db);
+    const counted = await sql<{ total_count: string | number }>`
+      SELECT count(*)::bigint AS total_count FROM (${filtered}) AS counted_state
+    `.execute(this.#db);
+    const totalCount = Number(counted.rows[0]?.total_count ?? 0);
+    const items: KnowledgeGovernanceListItemV1[] = rows.rows.map((row) => ({
+      definitionRef: {
+        kind: "knowledge-definition" as const,
+        reference: { entityId: row.definition_id, versionId: row.definition_version_id },
+      },
+      definitionType: row.definition_type as KnowledgeDefinitionTypeV1,
+      lifecycleStatus: row.lifecycle_status as KnowledgeGovernanceLifecycleFilterV1,
+      ...(row.revision_id === null || row.revision_version_id === null
+        ? {}
+        : {
+            currentRevisionRef: {
+              kind: "knowledge-revision" as const,
+              reference: { entityId: row.revision_id, versionId: row.revision_version_id },
+            },
+          }),
+      ...(row.release_id === null || row.release_version_id === null
+        ? {}
+        : {
+            currentReleaseRef: {
+              kind: "knowledge-release" as const,
+              reference: { entityId: row.release_id, versionId: row.release_version_id },
+            },
+          }),
+      updatedAt: asIso(row.updated_at),
+    }));
+    const nextOffset = offset + pageSize;
     return {
       kind: "succeeded",
       result: {
         kind: "list-definitions",
-        items: page,
-        totalCount: items.length,
-        ...(next === undefined ? {} : { nextCursor: next }),
+        items,
+        totalCount,
+        ...(nextOffset < totalCount
+          ? {
+              nextCursor: encodeCatalogCursor({
+                projectId: query.projectId,
+                definitionType: payload.definitionType,
+                ...(payload.lifecycleStatus === undefined
+                  ? {}
+                  : { lifecycleStatus: payload.lifecycleStatus }),
+                ...(payload.keyword === undefined ? {} : { keyword: payload.keyword }),
+                offset: nextOffset,
+              }),
+            }
+          : {}),
       },
     };
   }
@@ -508,7 +752,9 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       revision.definition_type,
       revision.candidate_artifact_ref,
     );
-    if (body === undefined) return denied(query.queryId);
+    if (body.kind === "denied") return denied(query.queryId);
+    if (body.kind === "unsupported") return unsupported(query.queryId);
+    if (body.kind === "transient") return transient(query.queryId);
     return {
       kind: "succeeded",
       result: {
@@ -518,7 +764,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         definitionType: revision.definition_type as KnowledgeDefinitionTypeV1,
         revisionStatus: projection.status as KnowledgeRevisionLifecycleStatusV1,
         evidenceReferences: revisionValue.evidenceReferences,
-        body,
+        body: body.body,
       },
     };
   }
@@ -557,7 +803,9 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       revision.definition_type,
       revision.candidate_artifact_ref,
     );
-    if (body === undefined) return denied(query.queryId);
+    if (body.kind === "denied") return denied(query.queryId);
+    if (body.kind === "unsupported") return unsupported(query.queryId);
+    if (body.kind === "transient") return transient(query.queryId);
     return {
       kind: "succeeded",
       result: {
@@ -569,7 +817,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         effectiveFrom: asIso(release.effective_from),
         ...(decision === undefined ? {} : { deactivatedAt: asIso(decision.occurred_at) }),
         evidenceReferences: revisionValue.evidenceReferences,
-        body,
+        body: body.body,
       },
     };
   }
@@ -617,44 +865,82 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     };
   }
 
+  /**
+   * 定义正文：按拥有方正式 Schema 解析后映射为只读 DTO。
+   *
+   * 失败分类不吞成同一形态（design D-06）：权限或目标缺失映射同形拒绝；JSON/Schema 与
+   * 工程/类型不匹配及超限按不可重试的内容问题收口；存储与 I/O 故障保留可重试语义。
+   */
   async #readBody(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
     definitionType: string,
     candidateArtifactRef: unknown,
-  ): Promise<KnowledgeGovernanceReadBodyV1 | undefined> {
-    const purposeCode = governanceArtifactPurposeCodeV1(definitionType);
-    if (purposeCode === undefined) return undefined;
-    const artifactText = await this.#readArtifactText(query, candidateArtifactRef, purposeCode);
-    if (artifactText === undefined) return undefined;
+  ): Promise<GovernanceBodyOutcomeV1> {
+    if (governanceArtifactPurposeCodesV1(definitionType).length === 0) {
+      return { kind: "unsupported" };
+    }
+    const artifactText = await this.#readArtifactText(query, candidateArtifactRef, definitionType);
+    if (artifactText.kind !== "succeeded") return artifactText;
     let value: unknown;
     try {
-      value = JSON.parse(artifactText);
+      value = JSON.parse(artifactText.text);
     } catch {
-      return undefined;
+      return { kind: "unsupported" };
     }
     try {
       switch (definitionType) {
         case "process-model": {
-          const parsed = IdentificationKnowledgePackageV1Schema.parse(value);
-          if (parsed.definitionType !== "process-model") return undefined;
-          return {
+          const parsed = ProcessModelPackageV1Schema.parse(value);
+          return succeeded({
             definitionType: "process-model",
             nodes: parsed.nodes,
             dependencyEdges: parsed.dependencyEdges,
-          };
+          });
         }
         case "risk-mechanism": {
-          const parsed = IdentificationKnowledgePackageV1Schema.parse(value);
-          if (parsed.definitionType !== "risk-mechanism") return undefined;
-          return {
+          const parsed = RiskMechanismPackageV1Schema.parse(value);
+          return succeeded({
             definitionType: "risk-mechanism",
             processModelReleaseRef: parsed.processModelReleaseRef,
             mechanisms: parsed.mechanisms,
-          };
+          });
+        }
+        case "standard-library": {
+          const parsed = StandardLibraryPackageV1Schema.parse(value);
+          return succeeded({
+            definitionType: "standard-library",
+            entries: parsed.entries.map((entry) => ({
+              entryId: entry.entryId,
+              level: entry.level,
+              standardIdentity: entry.standardIdentity,
+              standardVersion: entry.standardVersion,
+              clauseRefs: entry.clauseRefs,
+              ...(entry.retrievalText === undefined ? {} : { retrievalText: entry.retrievalText }),
+              applicability: entry.applicability,
+              evidence: entry.evidence,
+            })),
+          });
+        }
+        case "case-library": {
+          const parsed = CaseLibraryPackageV1Schema.parse(value);
+          return succeeded({
+            definitionType: "case-library",
+            entries: parsed.entries.map((entry) => ({
+              entryId: entry.entryId,
+              constructionMethod: entry.constructionMethod,
+              engineeringConditions: entry.engineeringConditions,
+              process: entry.process,
+              events: entry.events,
+              outcomes: entry.outcomes,
+              treatments: entry.treatments,
+              applicability: entry.applicability,
+              evidence: entry.evidence,
+            })),
+          });
         }
         case "structured-scoring-rule": {
           const parsed = StructuredScoringRuleDocumentV1Schema.parse(value);
-          return {
+          return succeeded({
             definitionType: "structured-scoring-rule",
             members: parsed.members.map((member) => ({
               rule: StructuredScoringRuleSchema.parse(member.rule),
@@ -663,11 +949,11 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
                 evidenceReferences: member.binding.evidenceReferences,
               },
             })),
-          };
+          });
         }
         case "applicable-rule-set": {
           const parsed = ApplicableRuleSetDocumentV1Schema.parse(value);
-          return {
+          return succeeded({
             definitionType: "applicable-rule-set",
             applicabilitySnapshotRef: parsed.applicabilitySnapshotRef,
             applicability: parsed.applicability,
@@ -691,11 +977,11 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
                 ? {}
                 : { ruleRevisionRef: decision.ruleRevisionRef }),
             })),
-          };
+          });
         }
         case "risk-matrix": {
           const parsed = RiskMatrixDocumentV1Schema.parse(value);
-          return {
+          return succeeded({
             definitionType: "risk-matrix",
             matrixId: parsed.content.matrixId,
             matrixVersion: parsed.content.matrixVersion,
@@ -703,20 +989,145 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
             consequenceAxis: parsed.content.consequenceAxis,
             riskLevels: parsed.content.riskLevels,
             cells: parsed.content.cells,
-          };
+          });
         }
         case "measure-library": {
           const parsed = MeasureLibraryDocumentV1Schema.parse(value);
-          return {
+          return succeeded({
             definitionType: "measure-library",
             measures: parsed.content.measures,
-          };
+          });
+        }
+        case "indicator-system": {
+          const parsed = IndicatorSystemDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "indicator-system",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            indicators: parsed.content.indicators.map((indicator) => {
+              const base = {
+                indicatorId: indicator.indicatorId,
+                indicatorType: indicator.indicatorType,
+                group: indicator.group,
+                applicabilityConditions: indicator.applicabilityConditions,
+                quantizationIntervalRef: indicator.quantizationIntervalRef,
+              };
+              switch (indicator.valueKind) {
+                case "numeric":
+                  return { ...base, valueKind: "numeric", canonicalUnit: indicator.canonicalUnit };
+                case "ordinal":
+                  return { ...base, valueKind: "ordinal" };
+                case "boolean":
+                  return { ...base, valueKind: "boolean" };
+              }
+            }),
+          });
+        }
+        case "indicator-field-mapping": {
+          const parsed = IndicatorFieldMappingDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "indicator-field-mapping",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            mappings: parsed.content.mappings.map((mapping) => ({
+              mappingId: mapping.mappingId,
+              targetIndicatorId: mapping.targetIndicatorId,
+              origin: mapping.origin,
+              sourceUnit: mapping.sourceUnit,
+              targetUnit: mapping.targetUnit,
+              conversion: mapping.conversion,
+            })),
+          });
+        }
+        case "weight-set": {
+          const parsed = WeightSetDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "weight-set",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            weightSetId: parsed.content.weightSetId,
+            weightSetVersion: parsed.content.weightSetVersion,
+            sourceRef: parsed.content.sourceRef,
+            possibilityWeights: parsed.content.possibilityWeights.map((weight) => ({
+              indicatorId: weight.indicatorId,
+              basisPoints: weight.basisPoints,
+            })),
+            consequenceWeights: parsed.content.consequenceWeights.map((weight) => ({
+              indicatorId: weight.indicatorId,
+              basisPoints: weight.basisPoints,
+            })),
+          });
+        }
+        case "scoring-strategy": {
+          const parsed = ScoringStrategyDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "scoring-strategy",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            possibility: parsed.content.possibility,
+            consequence: parsed.content.consequence,
+          });
+        }
+        case "risk-acceptance-threshold": {
+          const parsed = RiskAcceptanceThresholdDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "risk-acceptance-threshold",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            riskMatrixRef: parsed.content.riskMatrixRef,
+            thresholds: parsed.content.thresholds.map((threshold) => ({
+              thresholdId: threshold.thresholdId,
+              applicabilityConditions: threshold.applicabilityConditions,
+              maximumAcceptedLevelId: threshold.maximumAcceptedLevelId,
+            })),
+          });
+        }
+        case "monitoring-warning-threshold": {
+          const parsed = MonitoringWarningThresholdDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "monitoring-warning-threshold",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            riskMatrixRef: parsed.content.riskMatrixRef,
+            thresholds: parsed.content.thresholds.map((threshold) => ({
+              thresholdId: threshold.thresholdId,
+              monitoringIndicator: threshold.monitoringIndicator,
+              parameterCode: threshold.parameterCode,
+              metric: threshold.metric,
+              unit: threshold.unit,
+              comparison: threshold.comparison,
+              warningLevelId: threshold.warningLevelId,
+            })),
+          });
+        }
+        case "joint-trigger-policy": {
+          const parsed = JointTriggerPolicyDocumentV1Schema.parse(value);
+          return succeeded({
+            definitionType: "joint-trigger-policy",
+            projectRevisionRef: parsed.projectRevisionRef,
+            configurationSetRef: parsed.configurationSetRef,
+            rules: parsed.content.rules.map((rule) => {
+              const base = {
+                ruleId: rule.ruleId,
+                applicabilityConditions: rule.applicabilityConditions,
+                monitoringThresholdIds: rule.monitoringThresholdIds,
+              };
+              switch (rule.operator) {
+                case "all-of":
+                  return { ...base, operator: "all-of" };
+                case "any-of":
+                  return { ...base, operator: "any-of" };
+                case "at-least":
+                  return { ...base, operator: "at-least", count: rule.count };
+              }
+            }),
+          });
         }
         default:
-          return undefined;
+          return { kind: "unsupported" };
       }
     } catch {
-      return undefined;
+      return { kind: "unsupported" };
     }
   }
 
@@ -744,47 +1155,93 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     }).catch(() => query.authorization);
   }
 
+  /**
+   * 工件正文：先按精确登记工件取 manifest，一次选定合法用途后再读（design D-06）。
+   *
+   * 用途码不在这里自造：C04 判定读取时 `purposeCode` 必须与 manifest 逐字相等，正式 C17
+   * 候选包与旧已登记包的用途不同，自造用途会让正式发布在读面关闭失败。manifest 缺失或
+   * 越权同形拒绝；用途越界按内容不匹配收口；存储与 I/O 故障保留可重试语义。
+   */
   async #readArtifactText(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
     artifactRefValue: unknown,
-    purposeCode: string,
-  ): Promise<string | undefined> {
+    definitionType: string,
+  ): Promise<GovernanceArtifactTextOutcomeV1> {
+    const parsedRef = ArtifactRefV1Schema.safeParse(artifactRefValue);
+    if (!parsedRef.success) return { kind: "unsupported" };
+    let manifest: ArtifactManifestV1 | undefined;
     try {
-      const handle = await this.#artifactStore.open(
+      manifest = await this.#readManifest(query.projectId, parsedRef.data);
+    } catch {
+      return { kind: "transient" };
+    }
+    if (manifest === undefined) return { kind: "denied" };
+    if (manifest.access.projectId !== query.projectId) return { kind: "denied" };
+    if (
+      manifest.artifactRef.kind !== parsedRef.data.kind ||
+      manifest.artifactRef.reference.entityId !== parsedRef.data.reference.entityId ||
+      manifest.artifactRef.reference.versionId !== parsedRef.data.reference.versionId
+    ) {
+      return { kind: "denied" };
+    }
+    if (!governanceArtifactPurposeCodesV1(definitionType).includes(manifest.purposeCode)) {
+      return { kind: "unsupported" };
+    }
+    let handle: ArtifactReadHandleV1;
+    try {
+      handle = await this.#artifactStore.open(
         ArtifactReadRequestV1Schema.parse({
           schemaVersion: "1",
           requestId: `${query.queryId}:governance-body`,
           idempotencyKey: `${query.queryId}:governance-body`,
-          artifactRef: artifactRefValue,
+          artifactRef: parsedRef.data,
           projectId: query.projectId,
           actorId: query.actorId,
           requestedAt: query.requestedAt,
-          // C04 判定读取的 `purposeCode` 必须与工件 manifest 完全相等，因此这里用该定义
-          // 类型自己的用途码，而不是治理读分支的统一码；后者会让除播种类型外的全部正文
-          // 关闭失败。用途码取自各类型既有常量，不读 manifest 再照抄。
-          purposeCode,
+          // 用途取自登记 manifest：一次选定，不再按类型猜码重试。
+          purposeCode: manifest.purposeCode,
           requiredCapability: "knowledge-modeling.read",
-          authorization: await this.#bodyReadAuthorization(query, artifactRefValue),
+          authorization: await this.#bodyReadAuthorization(query, parsedRef.data),
         }),
       );
+    } catch (error) {
+      return classifyArtifactReadError(error);
+    }
+    let outcome: GovernanceArtifactTextOutcomeV1;
+    try {
       const chunks: Uint8Array[] = [];
       let size = 0;
+      let overflow = false;
       for await (const chunk of handle.content) {
         size += chunk.byteLength;
-        if (size > 4 * 1024 * 1024) throw new RangeError("governance artifact exceeds read bound");
+        // 超出读取上界后继续读完流：句柄必须按原完成契约释放，不能半途丢下。
+        if (size > GOVERNANCE_BODY_MAX_BYTES_V1) {
+          overflow = true;
+          continue;
+        }
         chunks.push(chunk);
       }
-      await handle.completed;
-      const buffer = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        buffer.set(chunk, offset);
-        offset += chunk.byteLength;
+      if (overflow) {
+        outcome = { kind: "unsupported" };
+      } else {
+        const buffer = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          buffer.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        outcome = { kind: "succeeded", text: new TextDecoder().decode(buffer) };
       }
-      return new TextDecoder().decode(buffer);
-    } catch {
-      return undefined;
+    } catch (error) {
+      outcome = classifyArtifactReadError(error);
     }
+    try {
+      await handle.completed;
+    } catch (error) {
+      // 读取回执缺失：本次读取没有完成，不能当作成功。
+      return classifyArtifactReadError(error);
+    }
+    return outcome;
   }
 }
 

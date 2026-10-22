@@ -102,6 +102,8 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
     "workspaceVisibility",
   ],
   artifactStore: ["put", "open"],
+  // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）：必需接缝，缺失即拒绝装配。
+  readManifest: null,
   // engineeringData 端口与 catalog resolvers 都取自同一真实 context-source registry。
   contextSource: [
     "apply",
@@ -181,6 +183,9 @@ const missingProviders = (options) => {
     }
     if (name === "projectPolicies" && typeof value.reader?.listProjectIds !== "function") {
       missing.push("projectPolicies.reader.listProjectIds");
+    }
+    if (name === "readManifest" && typeof value !== "function") {
+      missing.push("readManifest");
     }
   }
   return missing;
@@ -390,6 +395,8 @@ export const createDeploymentApiPortsV1 = (options) => {
     db: options.db,
     access: options.access,
     artifactStore: options.artifactStore,
+    // 精确登记工件的 manifest 读取接缝（design D-06）：治理读按登记用途一次选择正文。
+    readManifest: options.readManifest,
     ...(options.knowledgeGovernanceReadAuthorizer === undefined
       ? {}
       : { authorizeDownstream: options.knowledgeGovernanceReadAuthorizer }),

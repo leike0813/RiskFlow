@@ -78,6 +78,18 @@ const login = async (page, loginName, targetPath, fixture = server) => {
 const withProject = (path) => `${path}?project=${server.projectId}`;
 
 /**
+ * 待办页签入口（CH-9 D-08）：复核队列不再是独立页面，而是总览待办页签里的一个区域。
+ * 旧根 `/review` 与 `/review-audit` 永久解析到同一地址，新用例直接落到规范地址。
+ */
+const todoEntry = () => `/overview?project=${server.projectId}&tab=todo`;
+
+/**
+ * 复核队列区域的稳定定位：与同页的待办条目同时呈现复核任务，
+ * 因此队列断言一律收窄到该区域，不与待办列表混淆。
+ */
+const reviewQueue = (page) => page.locator('[data-review-queue-section="true"]');
+
+/**
  * SPA 内跳转：demo 会话只保存在 React 状态（无服务端会话恢复引导），整页刷新即回登录页，
  * 登录后不得再用 page.goto；pushState + popstate 事件驱动 React Router 换路由。
  */
@@ -511,29 +523,35 @@ test("关联图无主体时呈现引导与真实主体选择；带主体时呈�
 });
 
 test("复核队列呈现真实任务、过期禁决定与筛选空态", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/review"));
-  await expect(page.getByText("复核任务", { exact: true })).toBeVisible();
-  await expect(page.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
-  await expect(page.getByText("识别候选复核").first()).toBeVisible();
+  await login(page, server.operatorLogin, todoEntry());
+  const queue = reviewQueue(page);
+  await expect(queue).toBeVisible();
+  await expect(queue.getByText("复核任务", { exact: true })).toBeVisible();
+  await expect(queue.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
+  await expect(queue.getByText("识别候选复核").first()).toBeVisible();
   // 触发原因缺省呈现「—」，不伪造。
-  await expect(page.getByText("—").first()).toBeVisible();
+  await expect(queue.getByText("—").first()).toBeVisible();
 
   // 过期任务：按钮禁用并提示目标版本已被取代。
-  const staleRow = page.locator("tr", { hasText: ids().staleTask.reference.entityId });
+  const staleRow = queue.locator("tr", { hasText: ids().staleTask.reference.entityId });
   await expect(staleRow.getByText("已过期")).toBeVisible();
   await expect(staleRow.getByRole("button", { name: "通过" })).toBeDisabled();
   await expect(staleRow.getByRole("button", { name: "拒绝" })).toBeDisabled();
   await expect(staleRow.getByText("目标版本已被取代，请重新领取")).toBeVisible();
 
-  // 类型筛选空态：校准建议复核无任务。
-  await page.getByRole("button", { name: "校准建议复核" }).click();
-  await expect(page.getByText("当前筛选下暂无复核任务")).toBeVisible();
+  // 类型筛选空态：校准建议复核无任务。筛选落在 URL 的 reviewType 参数上。
+  await queue.getByRole("button", { name: "校准建议复核" }).click();
+  await expect(queue.getByText("当前筛选下暂无复核任务")).toBeVisible();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("reviewType") === "calibration-suggestion",
+  );
 });
 
 test("复核决定：通过、拒绝、批量通过与重复提交幂等", async ({ page }) => {
   test.setTimeout(180_000);
-  await login(page, server.operatorLogin, withProject("/review"));
-  await expect(page.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
+  await login(page, server.operatorLogin, todoEntry());
+  const queue = reviewQueue(page);
+  await expect(queue.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
 
   // 通过：确认对话框如实呈现作用域、命令身份与预计事实。
   // 同时拦截并原样留存命令信封，供下方同幂等键重放（逐字节一致才构成服务端重放）。
@@ -542,7 +560,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
     approveRequestBody = route.request().postData() ?? "";
     await route.continue();
   });
-  const pendingRow = page.locator("tr", { hasText: ids().pendingTask.reference.entityId });
+  const pendingRow = queue.locator("tr", { hasText: ids().pendingTask.reference.entityId });
   await pendingRow.getByRole("button", { name: "通过" }).click();
   const approveDialog = page.getByRole("dialog");
   await expect(approveDialog).toBeVisible();
@@ -564,7 +582,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   // 决定成立的证据是队列登记项与幂等重放，不是对话框文案：
   // 成功态对话框会随本次命令带来的上下文修订刷新而自行失效。
   await closeConfirmationDialog(page);
-  const approveOutcome = page.locator(".rq-outcomes li", {
+  const approveOutcome = queue.locator(".rq-outcomes li", {
     hasText: ids().pendingTask.reference.entityId,
   });
   await expect(approveOutcome.getByText(/已登记（决定 /)).toBeVisible();
@@ -578,7 +596,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   );
   await expect(page.getByText("运行暂停，等待人工复核")).toBeVisible();
   await page.goBack();
-  await expect(page.getByText("复核任务", { exact: true })).toBeVisible();
+  await expect(queue.getByText("复核任务", { exact: true })).toBeVisible();
   await page.unroute("**/commands/review-audit.decide-review");
   expect(approveRequestBody.length).toBeGreaterThan(0);
 
@@ -601,7 +619,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   expect(replay.body.result.reviewDecisionRef.reference.entityId).toBe(decisionRefId);
 
   // 拒绝：freshTask（stale 系列的现行版本）。
-  const freshRow = page.locator("tr", { hasText: ids().freshTask.reference.entityId });
+  const freshRow = queue.locator("tr", { hasText: ids().freshTask.reference.entityId });
   await freshRow.getByRole("button", { name: "拒绝" }).click();
   const rejectDialog = page.getByRole("dialog");
   await expect(rejectDialog).toBeVisible();
@@ -610,7 +628,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await rejectDialog.getByRole("button", { name: "确认提交" }).click();
   await closeConfirmationDialog(page);
   await expect(
-    page
+    queue
       .locator(".rq-outcomes li", { hasText: ids().freshTask.reference.entityId })
       .getByText(/已登记（决定 /),
   ).toBeVisible();
@@ -652,23 +670,24 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await page.unroute(branchPath);
   for (const task of ids().batchTasks) {
     await expect(
-      page
+      queue
         .locator(".rq-outcomes li", { hasText: task.reference.entityId })
         .getByText(/已登记（决定 /),
     ).toBeVisible();
   }
   // 已决定任务不再呈现操作按钮；队列如实刷新为已决定。
   for (const task of ids().batchTasks) {
-    const row = page.locator("tr", { hasText: task.reference.entityId });
+    const row = queue.locator("tr", { hasText: task.reference.entityId });
     await expect(row.getByText("已决定")).toBeVisible();
     await expect(row.getByRole("button", { name: "通过" })).toHaveCount(0);
   }
 });
 
 test("viewer 可读复核队列但决定失败闭合", async ({ page }) => {
-  await login(page, server.viewerLogin, withProject("/review"));
-  await expect(page.getByText(ids().viewerTask.reference.entityId)).toBeVisible();
-  const row = page.locator("tr", { hasText: ids().viewerTask.reference.entityId });
+  await login(page, server.viewerLogin, todoEntry());
+  const queue = reviewQueue(page);
+  await expect(queue.getByText(ids().viewerTask.reference.entityId)).toBeVisible();
+  const row = queue.locator("tr", { hasText: ids().viewerTask.reference.entityId });
   await row.getByRole("button", { name: "通过" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "确认提交" }).click();
@@ -679,30 +698,54 @@ test("viewer 可读复核队列但决定失败闭合", async ({ page }) => {
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page
+    queue
       .locator(".rq-outcomes li", { hasText: ids().viewerTask.reference.entityId })
       .getByText(/失败（NOT_FOUND）/),
   ).toBeVisible();
 });
 
 test("responder 无复核队列读取权限，但识别运行列表可读（降级按分支粒度）", async ({ page }) => {
-  await login(page, server.responderLogin, withProject("/review"));
-  await expect(page.getByText("当前角色不具备复核队列的读取权限")).toBeVisible();
+  await login(page, server.responderLogin, todoEntry());
+  await expect(reviewQueue(page).getByText("当前角色不具备复核队列的读取权限")).toBeVisible();
   // responder 仍具备识别只读分支：识别运行列表正常呈现。
   await gotoSpa(page, withProject("/identification"));
   await expect(page.getByText(ids().completedRunId)).toBeVisible();
 });
 
+/**
+ * CH-9 D-10 永久解析：复核根不再是独立一级入口，旧根一律落到总览待办页签；
+ * 根替换不吞审计与追溯，两条规范地址仍各自到达自己的页面。
+ */
+test("旧复核根永久解析到总览待办页签，审计与追溯不被根替换吞掉", async ({ page }) => {
+  await login(page, server.operatorLogin, todoEntry());
+  await expect(reviewQueue(page)).toBeVisible();
+  for (const legacy of ["/review", "/review-audit"]) {
+    await gotoSpa(page, withProject(legacy));
+    await expect.poll(() => new URL(page.url()).pathname).toBe("/overview");
+    expect(new URL(page.url()).searchParams.get("tab")).toBe("todo");
+    await expect(page.locator('[data-overview-tab="todo"]')).toBeVisible();
+    await expect(reviewQueue(page)).toBeVisible();
+  }
+
+  // 审计仍到达自己的页面，不被待办页签吞掉。
+  await gotoSpa(page, withProject("/review-audit/audit"));
+  await expect(page.getByRole("heading", { name: "版本与操作审计", level: 1 })).toBeVisible();
+  // 追溯仍按原行为窄解析：无主体只到同工程风险列表。
+  await gotoSpa(page, withProject("/review-audit/trace"));
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/identification/records");
+});
+
 test("旧证据追溯地址：无主体到风险列表；带主体解析到精确风险详情追溯", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification/records"));
   // 无主体：只到同工程风险列表，不猜测任何记录。
-  await gotoSpa(page, withProject("/review/trace"));
+  // CH-9：`/review/trace` 不再随旧复核前缀解析，追溯的规范地址是 `/review-audit/trace`。
+  await gotoSpa(page, withProject("/review-audit/trace"));
   await page.waitForURL(/\/identification\/records/);
   await expect(page.getByRole("heading", { name: "风险记录", level: 1 })).toBeVisible();
 
   await gotoSpa(
     page,
-    `${withProject("/review/trace")}&subject=${encodeURIComponent(ids().recordAutoId)}`,
+    `${withProject("/review-audit/trace")}&subject=${encodeURIComponent(ids().recordAutoId)}`,
   );
   // 窄解析到唯一登记版本并 replace 到规范详情的追溯页签。
   await page.waitForURL(/\/identification\/records\//);

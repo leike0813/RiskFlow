@@ -123,6 +123,10 @@
     "./risk-dashboard": {
       "types": "./dist/risk-dashboard/index.d.ts",
       "import": "./dist/risk-dashboard/index.js"
+    },
+    "./search-dock": {
+      "types": "./dist/search-dock/index.d.ts",
+      "import": "./dist/search-dock/index.js"
     }
   }
 }

@@ -74,7 +74,9 @@ import {
   type PostgresRecommendationAdapter,
   type RecommendationReviewAuthorizationProviderV1,
 } from "../../src/recommendation/index.js";
+import type { WarningResponseRouteDecisionReaderV1 } from "../../src/warning/index.js";
 import type { PostgresDatabase } from "../../src/postgres/types.js";
+import { HumanResponseDecisionV1Schema } from "@riskflow/core/human-decision-feedback";
 import {
   c25ConfigurationDocument,
   c25ConfigurationDocuments,
@@ -98,6 +100,8 @@ import {
 } from "../warning/fixture.js";
 
 export const C27_FIXTURE_TIME = "2033-04-05T06:07:08.000Z";
+/** C41 决定行的规范命令摘要：行内摘要与正文摘要同值，真实 C41 读也不会把它判成 drift。 */
+const C27_DECISION_DIGEST = "0".repeat(64);
 export const C27_MEASURE_CATEGORY = "渗流突涌";
 export const C27_WORKER_ID = "c27-recommendation-worker";
 const FOREIGN_PROJECT_ID = "project-c27-recommendation-foreign";
@@ -248,6 +252,18 @@ export interface RecommendationPostgresFixtureV1 {
   countAuditForCommand(action: string, commandId: string): Promise<number>;
   preinsertAuditConflict(auditEntryId: string): Promise<void>;
   clearAuditConflict(auditEntryId: string): Promise<void>;
+  /** 在 C41 自己的表内登记一条真实人工决定事实（pending-adoption／adopted／declined）。 */
+  recordDecision(input: {
+    readonly responseRecommendationRef: {
+      readonly entityId: string;
+      readonly versionId: string;
+    };
+    readonly state: "pending-adoption" | "adopted" | "declined";
+  }): Promise<void>;
+  /** 决定窄读的技术故障开关：用于证明来源变为不可用，而不是「没有未决」。 */
+  setDecisionReadFailure(value: boolean): void;
+  /** 清空本工程的 C41 决定事实：让每个用例从「完全没有决定」这一已知起点开始。 */
+  clearDecisions(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -792,6 +808,60 @@ export const startRecommendationFixture = async (
     authorization: access,
     now: () => C27_FIXTURE_TIME,
   });
+  /**
+   * C41 决定窄读的夹具接线：决定行写进 C41 自己的表，读取按 C41 发布窄读的同一映射
+   * （`adopted` 原样；`pending-adoption` 与 `declined` 都按已决定返回）。
+   * 真实 C41 adapter 的组网与写入由 C41 自己的用例覆盖，本夹具只提供同一事实的读取形状。
+   */
+  let decisionReadFailure = false;
+  const routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision"> = {
+    async readRouteDecision(input) {
+      if (decisionReadFailure) throw new Error("c27-fixture-decision-read-failure");
+      const ref = input.routeDecisionForRecommendationRef.reference;
+      const stored = await adminPool.query<{
+        decision_id: string;
+        version_id: string;
+        state: string;
+        decided_by: string;
+        decided_at: Date;
+        reason_code: string;
+        forecast_run_id: string | null;
+        forecast_run_version_id: string | null;
+      }>(
+        `SELECT decision_id, version_id, state, decided_by, decided_at, reason_code,
+                forecast_run_id, forecast_run_version_id
+           FROM business.human_response_decisions
+          WHERE project_id = $1 AND recommendation_id = $2 AND recommendation_version_id = $3`,
+        [input.projectId, ref.entityId, ref.versionId],
+      );
+      const row = stored.rows[0];
+      if (row === undefined) return { kind: "absent" };
+      return {
+        kind: "succeeded",
+        decision: {
+          decisionRef: {
+            kind: "route-decision",
+            reference: { entityId: row.decision_id, versionId: row.version_id },
+          },
+          state: row.state === "adopted" ? "adopted" : "declined",
+          actorId: row.decided_by,
+          decidedAt: row.decided_at.toISOString(),
+          reasonCode: row.reason_code,
+          ...(row.forecast_run_id === null || row.forecast_run_version_id === null
+            ? {}
+            : {
+                forecastRunRef: {
+                  kind: "workflow-run" as const,
+                  reference: {
+                    entityId: row.forecast_run_id,
+                    versionId: row.forecast_run_version_id,
+                  },
+                },
+              }),
+        },
+      };
+    },
+  };
   const adapter = createPostgresRecommendationAdapter({
     db,
     transactionUnit,
@@ -811,6 +881,7 @@ export const startRecommendationFixture = async (
         }),
     },
     now: () => new Date(C27_FIXTURE_TIME),
+    routeDecisions,
   });
   adapterRef.current = adapter;
 
@@ -1315,6 +1386,126 @@ export const startRecommendationFixture = async (
     },
     async clearAuditConflict(auditEntryId) {
       await adminPool.query("DELETE FROM audit.entries WHERE audit_entry_id = $1", [auditEntryId]);
+    },
+    /**
+     * 真实 C41 决定事实：只在拥有方表内登记状态与身份，不伪造读取结果。
+     * `adopted` 必须带真实路由决定与运行引用，`pending-adoption`／`declined` 一律不带（C41 终局互斥）。
+     */
+    async recordDecision(input) {
+      const ref = input.responseRecommendationRef;
+      const decisionId = `decision-${ref.entityId}-${ref.versionId}`;
+      const adopted = input.state === "adopted";
+      const routeDecisionId = adopted ? `route-${ref.entityId}-${ref.versionId}` : null;
+      const forecastRunId = adopted ? `c27-forecast-run-${ref.entityId}` : null;
+      const decision = HumanResponseDecisionV1Schema.parse({
+        schemaVersion: "1",
+        projectId,
+        decisionRef: {
+          kind: "route-decision",
+          reference: { entityId: decisionId, versionId: "1" },
+        },
+        responseRecommendationRef: {
+          kind: "response-recommendation",
+          reference: { entityId: ref.entityId, versionId: ref.versionId },
+        },
+        spatialScopeRef: rootSpatialScopeRef,
+        state: input.state,
+        reasonCode: "synthetic-human-decision",
+        decidedBy: managerId,
+        decidedAt: C27_FIXTURE_TIME,
+        commandId: `c27-decision-${ref.entityId}`,
+        idempotencyKey: `c27-decision-${ref.entityId}`,
+        commandDigest: C27_DECISION_DIGEST,
+        auditTrailRef: {
+          kind: "audit-trail",
+          reference: { entityId: `audit-${decisionId}`, versionId: "1" },
+        },
+        ...(adopted
+          ? {
+              routeDecisionRef: {
+                kind: "route-decision" as const,
+                reference: { entityId: routeDecisionId!, versionId: "1" },
+              },
+              forecastRunRef: {
+                kind: "workflow-run" as const,
+                reference: { entityId: forecastRunId!, versionId: "1" },
+              },
+            }
+          : {}),
+      });
+      const auditEntryId = `audit-${decisionId}`;
+      const authorizationContextRef = JSON.stringify({
+        kind: "authorization-context",
+        reference: { entityId: "c27-decision", versionId: "1" },
+      });
+      // 决定行按 C41 真实外键绑定审计事实：先登记该决定的审计条目，再登记决定本身。
+      await adminPool.query(
+        `INSERT INTO audit.entries (audit_entry_id, project_id, action, target_ref, actor_ref,
+                                    authorization_context_ref, version_ref, occurred_at, recorded_at,
+                                    command_id, idempotency_key)
+         VALUES ($1, $2, 'warning-response.adopt-recommendation', $3, $4, $5, $6, $7, $7, $8, $8)
+         ON CONFLICT (audit_entry_id) DO NOTHING`,
+        [
+          auditEntryId,
+          projectId,
+          JSON.stringify(decision.decisionRef),
+          managerId,
+          authorizationContextRef,
+          JSON.stringify({ entityId: decisionId, versionId: "1" }),
+          C27_FIXTURE_TIME,
+          decision.commandId,
+        ],
+      );
+      await adminPool.query(
+        `INSERT INTO business.human_response_decisions
+           (decision_id, version_id, schema_version, project_id, recommendation_id, recommendation_version_id,
+            spatial_scope_entity_id, spatial_scope_version_id, state, reason_code, decided_by, decided_at,
+            route_decision_id, route_decision_version_id, forecast_run_id, forecast_run_version_id,
+            decision_payload, content_digest, command_id, idempotency_key, actor_ref,
+            authorization_context_ref, audit_entry_id, occurred_at, recorded_at)
+         VALUES ($1, '1', '1', $2, $3, $4, $5, $6, $7, 'synthetic-human-decision', $8, $9,
+                 $10, $11, $12, $13, $14, $15, $16, $17, $8, $18, $19, $9, $9)
+         ON CONFLICT (decision_id, version_id) DO UPDATE
+            SET state = EXCLUDED.state,
+                route_decision_id = EXCLUDED.route_decision_id,
+                route_decision_version_id = EXCLUDED.route_decision_version_id,
+                forecast_run_id = EXCLUDED.forecast_run_id,
+                forecast_run_version_id = EXCLUDED.forecast_run_version_id,
+                decision_payload = EXCLUDED.decision_payload,
+                content_digest = EXCLUDED.content_digest,
+                decided_at = EXCLUDED.decided_at,
+                occurred_at = EXCLUDED.occurred_at,
+                recorded_at = EXCLUDED.recorded_at`,
+        [
+          decisionId,
+          projectId,
+          ref.entityId,
+          ref.versionId,
+          rootSpatialScopeRef.reference.entityId,
+          rootSpatialScopeRef.reference.versionId,
+          input.state,
+          managerId,
+          C27_FIXTURE_TIME,
+          routeDecisionId,
+          adopted ? "1" : null,
+          forecastRunId,
+          adopted ? "1" : null,
+          JSON.stringify(decision),
+          C27_DECISION_DIGEST,
+          decision.commandId,
+          decision.idempotencyKey,
+          authorizationContextRef,
+          auditEntryId,
+        ],
+      );
+    },
+    setDecisionReadFailure(value) {
+      decisionReadFailure = value;
+    },
+    async clearDecisions() {
+      await adminPool.query("DELETE FROM business.human_response_decisions WHERE project_id = $1", [
+        projectId,
+      ]);
     },
     async close() {
       await c26.close();

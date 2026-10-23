@@ -479,6 +479,42 @@ describe.sequential("local identity and project authorization", () => {
     });
     expect(responderRecord.context.grantedCapabilities).toContain("warning-response.record");
 
+    // CH-9 搜索入口分支：三个非经理工程角色都取得搜索入口资格，
+    // 复用既有投影读能力，不新增 capability 位，也不顺带取得来源或写权。
+    for (const role of ["reviewer", "field-responder", "business-viewer"] as const) {
+      const searchDecision = await access!.authorize({
+        invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
+        invocationId: `authorize-${role}-search`,
+        projectId: "project-a",
+        branch: "projection.search",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      expect(searchDecision.context.grantedCapabilities).toEqual(["projection.query"]);
+    }
+    // 系统管理员没有工程成员资格，因此没有搜索入口。
+    await expect(
+      access!.authorize({
+        invocation: { kind: "human-session", sessionToken: adminSessionToken! },
+        invocationId: "authorize-admin-search",
+        projectId: "project-a",
+        branch: "projection.search",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      }),
+    ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    // 搜索入口不授予资料目录来源权：现场处置人员与查看者之外的角色仍无该来源。
+    await expect(
+      access!.authorize({
+        invocation: { kind: "human-session", sessionToken: roleSessionTokens["field-responder"]! },
+        invocationId: "authorize-responder-source-catalog",
+        projectId: "project-a",
+        branch: "engineering-data.source-catalog",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      }),
+    ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+
     const childScope = await access!.administerProject({
       kind: "create-spatial-scope",
       projectId: "project-a",

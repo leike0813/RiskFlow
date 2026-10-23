@@ -2,7 +2,7 @@
 
 本表是「停靠区待办的承载与「助手工作」数据契约」票（`.scratch/ui-redesign-spec/issues/10-dock-todo-and-agent-contract.md`）的产出资产，属 UI 重做规格的一部分。承接票 05（原型形态）与票 06（后端变更 B-2 / B-6）。
 
-CH-9施工规划见 [deliver-search-dock-and-navigation/design.md](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-02／D-05／D-06：来源分别有界续页，只报本页成功可见数，不冒充工程总数；建议经有限正式候选和真实决定读取收口。现有预警仅有level标识而无冻结配置顺序时保留原事实及不可比较说明，不能按字符串猜严重度。规划尚未实施，真实接线与组合证据由IP-01～IP-07完成。
+CH-9施工规划见 [deliver-search-dock-and-navigation/design.md](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-02／D-05／D-06：来源分别有界续页，只报本页成功可见数，不冒充工程总数；建议经有限正式候选和真实决定读取收口。现有预警仅有level标识而无冻结配置顺序时保留原事实及不可比较说明，不能按字符串猜严重度。已实施：组合层只按来源授权决定组合，五个搜索来源与四个待办来源各自窄读；待办只报本页已加载可见数，不冒充工程总数；建议经C27有限正式候选与C41真实决定读取收口，技术失败不伪装未决。真实PG组合证据见 `packages/adapters/test/workflow/postgres-search-dock.test.ts`。
 
 ## 待办来源与生产取数
 
@@ -61,4 +61,4 @@ reviewer在 `core/access/policy.ts:22-44` 刻意无Agent读权，仍可读取/�
 
 ## 保留风险
 
-聚合接线与生产状态映射尚待CH-9实现；本次只定契约，不宣称聚合已存在。工具身份/工件正文的展示边界仍须沿实际读面确认，不展示模型思维链。合成报告与验收材料继续标注合成。
+聚合接线与生产状态映射已由CH-9实现：`/api/v1/projects/:projectId/queries/projection.search` 与 `.../queries/review-todo.read` 两个查询分支是唯一出口，组合层不产生业务事实。工具身份/工件正文的展示边界仍须沿实际读面确认，不展示模型思维链。合成报告与验收材料继续标注合成。

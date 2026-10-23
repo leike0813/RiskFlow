@@ -45,16 +45,24 @@ import {
   type AgentValidationResultV1,
 } from "@riskflow/core/agent-runtime";
 import {
+  AgentTaskRefV1Schema,
   KnowledgeRetrievalQueryV1Schema,
   KnowledgeQueryResultRefV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
   RecommendationCommandV1Schema,
+  ResponseRecommendationRefV1Schema,
   ReviewRequestV1Schema,
   ReviewTaskRefV1Schema,
   RiskInputVersionRefV1Schema,
   SpatialScopeRefV1Schema,
+  searchSummaryV1,
+  WarningResponseTaskRefV1Schema,
+  type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AuthorizationContextV1,
+  type ReviewTodoAfterV1,
+  type ReviewTodoItemV1,
+  type ReviewTodoSourceV1,
   type ContentArtifactRefV1,
   type ReviewRequestResultV1,
   type KnowledgeQueryResultRefV1,
@@ -127,6 +135,7 @@ import type {
   ResolveRefsInputV1,
   ResolveRefsResultV1,
   WarningResponseRecommendationReaderV1,
+  WarningResponseRouteDecisionReaderV1,
 } from "../warning/postgres-warning-lifecycle-adapter.js";
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
@@ -294,6 +303,16 @@ interface ResponseRecommendationRow {
   review_status: string;
   record_payload: JsonColumn;
   content_digest: string;
+}
+
+/** CH-9 建议待办候选行：登记时刻由 SQL 直接格式化为契约时间文本，毫秒/微秒都不在 JS 侧重排。 */
+interface RecommendationTodoRow {
+  recommendation_id: string;
+  version_id: string;
+  warning_response_task_id: string;
+  warning_response_task_version_id: string;
+  agent_task_id: string | null;
+  recorded_at: string;
 }
 
 type RecommendationDatabase = PostgresDatabase & {
@@ -1206,6 +1225,11 @@ export interface PostgresRecommendationAdapterOptionsV1 {
   readonly reviewAudit?: RecommendationReviewAuditPortV1;
   readonly reviewAuthorization?: RecommendationReviewAuthorizationProviderV1;
   readonly taskAuthorization?: RecommendationTaskAuthorizationProviderV1;
+  /**
+   * C41 决定窄读：待办来源必须按「尚无人工决定」判定未决，决定事实只由拥有方回答。
+   * 本模块不直查 C41 私表，也不把读不到的决定当未决。
+   */
+  readonly routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
   readonly now?: () => Date;
 }
 
@@ -1235,6 +1259,22 @@ export type MeasureCandidateSetReadResultV1 =
     }
   | { readonly kind: "failed"; readonly error: { readonly code: string } };
 
+/**
+ * CH-9 待办候选页的输入（design D-03、D-06）：C26 组合接缝只转交身份、授权、时间上界、
+ * 续页位置与页大小；`source` 在调用方持有完整来源请求时一并给出，用于来源自证。
+ */
+export type RecommendationTodoCandidatesInputV1 = {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestedAt: string;
+  readonly invocationId: string;
+  readonly authorization: AuthorizationContextV1;
+  readonly asOf: string;
+  readonly after?: ReviewTodoAfterV1;
+  readonly pageSize: number;
+  readonly source?: ReviewTodoSourceV1;
+};
+
 export class PostgresRecommendationAdapter
   implements
     RecommendationServiceV1,
@@ -1251,6 +1291,7 @@ export class PostgresRecommendationAdapter
   readonly #reviewAudit: RecommendationReviewAuditPortV1 | undefined;
   readonly #reviewAuthorization: RecommendationReviewAuthorizationProviderV1 | undefined;
   readonly #taskAuthorization: RecommendationTaskAuthorizationProviderV1 | undefined;
+  readonly #routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
   readonly #now: () => Date;
 
   constructor(options: PostgresRecommendationAdapterOptionsV1) {
@@ -1264,6 +1305,7 @@ export class PostgresRecommendationAdapter
     this.#reviewAudit = options.reviewAudit;
     this.#reviewAuthorization = options.reviewAuthorization;
     this.#taskAuthorization = options.taskAuthorization;
+    this.#routeDecisions = options.routeDecisions;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -3040,6 +3082,199 @@ export class PostgresRecommendationAdapter
         reference: { entityId: row.entity_id, versionId: row.version_id },
       })),
     };
+  }
+
+  /**
+   * CH-9 建议待办来源（design D-03、D-06）：只在正式 `response_recommendations` 内枚举候选。
+   * 返回的是 C26 组合接缝的形状（`succeeded`/`failed`）；`source` 由持有完整来源请求的调用方给出，
+   * 缺失时不重复判来源，出现且不是本来源则拒权。
+   *
+   * 空间、时间上界与来源过滤全部先于排序与截断，按 `(recorded_at, recommendation_id, version_id)`
+   * 升序 keyset 推进；最多扫描 `pageSize + 1` 行，对本页至多 50 条候选逐条向 C41 精确读决定。
+   *
+   * 未决判据是「尚无人工决定」：只有 `absent` 才输出。`adopted`、`declined` 都过滤，
+   * 库内 `pending-adoption` 也过滤——C41 窄读把该状态归入已决定（见其 state 三目映射），
+   * 因此「有决定行」不会被误判为未决；不能用 C41 关系页的批量读做此判据，那里只返回
+   * `adopted`/`declined` 且只带决定引用，`pending-adoption` 会与「不存在」同形。
+   *
+   * 决定读失败是来源不可用，既不当未决也不返回半页。本页可能因候选全已决定而为空，
+   * 此时仍返回扫描位置，调用方可以继续读取，而不是宣称整个工程没有建议。
+   */
+  async readTodoCandidates(input: RecommendationTodoCandidatesInputV1): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly items: readonly ReviewTodoItemV1[];
+        readonly nextAfter?: ReviewTodoAfterV1;
+      }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  > {
+    if (input.source !== undefined && input.source !== "recommendations") {
+      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    }
+    let resume: ReviewTodoAfterV1 | undefined;
+    if (input.after !== undefined) {
+      // 续页位置只在本来源内可解释：别的来源的位置既不能复用，也不能当作本来源的起点。
+      if (input.after.subjectRef.kind !== "response-recommendation") {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      resume = input.after;
+    }
+    try {
+      const verified = await this.#verifyRead(
+        {
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          invocationId: input.invocationId,
+          authorization: input.authorization,
+        },
+        "warning-response.read",
+      );
+      if (verified === undefined) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      if (scopeIds.length === 0) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      const rows = (
+        await sql<RecommendationTodoRow>`
+        SELECT r.recommendation_id,
+               r.version_id,
+               r.warning_response_task_id,
+               r.warning_response_task_version_id,
+               r.agent_task_id,
+               to_char(r.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at
+          FROM business.response_recommendations r
+         WHERE r.project_id = ${input.projectId}
+           AND r.spatial_scope_entity_id = ANY(${scopeIds})
+           AND r.recorded_at <= ${input.asOf}::timestamptz
+           ${
+             resume === undefined
+               ? sql``
+               : sql`AND (
+                   r.recorded_at > ${resume.submittedAt}::timestamptz
+                OR (r.recorded_at = ${resume.submittedAt}::timestamptz
+                    AND r.recommendation_id > ${resume.subjectRef.reference.entityId})
+                OR (r.recorded_at = ${resume.submittedAt}::timestamptz
+                    AND r.recommendation_id = ${resume.subjectRef.reference.entityId}
+                    AND r.version_id > ${resume.subjectRef.reference.versionId})
+               )`
+           }
+         ORDER BY r.recorded_at ASC, r.recommendation_id ASC, r.version_id ASC
+         LIMIT ${input.pageSize + 1}
+      `.execute(this.#db)
+      ).rows;
+      const scanned = rows.slice(0, input.pageSize);
+      // 无权读 Agent 任务时连关联探查都不做，也不输出任何存在性标记（design D-02）。
+      const agentTaskRefs = verified.grantedCapabilities.includes(
+        MODULE_BRANCH_CAPABILITY_V1["agent-task.read"],
+      )
+        ? await this.#readTodoAgentTaskRefs(input.projectId, scanned)
+        : new Map<string, AgentTaskRefV1>();
+      const items: ReviewTodoItemV1[] = [];
+      for (const row of scanned) {
+        const recommendationRef = ResponseRecommendationRefV1Schema.parse({
+          kind: "response-recommendation",
+          reference: { entityId: row.recommendation_id, versionId: row.version_id },
+        });
+        const decision = await this.#routeDecisions.readRouteDecision({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          invocationId: `${input.invocationId}:decision:${row.recommendation_id}:${row.version_id}`,
+          authorization: verified,
+          routeDecisionForRecommendationRef: recommendationRef,
+        });
+        if (decision.kind === "failed") {
+          // 读不到决定就是本来源不可用：故障不是未决，也不是空集。
+          return {
+            kind: "failed",
+            error: {
+              code:
+                decision.error.code === "AUTHORIZATION_DENIED"
+                  ? "AUTHORIZATION_DENIED"
+                  : "TRANSIENT_FAILURE",
+            },
+          };
+        }
+        if (decision.kind === "succeeded") continue;
+        const agentTaskRef =
+          row.agent_task_id === null ? undefined : agentTaskRefs.get(row.agent_task_id);
+        items.push({
+          source: "recommendations",
+          subjectRef: recommendationRef,
+          submittedAt: row.recorded_at,
+          summary: searchSummaryV1("处置建议", row.recommendation_id),
+          ...(agentTaskRef === undefined
+            ? {}
+            : { agentAssociation: { kind: "ready" as const, agentTaskRef } }),
+          recommendationRef,
+          taskRef: WarningResponseTaskRefV1Schema.parse({
+            kind: "warning-response-task",
+            reference: {
+              entityId: row.warning_response_task_id,
+              versionId: row.warning_response_task_version_id,
+            },
+          }),
+          decisionState: "undecided",
+          // 读授权只带单能力，采纳授权须按 C26 读面同一规则逐分支重新签发；C27 不代签，故不给动作。
+          actions: [],
+        });
+      }
+      const lastScanned = scanned.at(-1);
+      return {
+        kind: "succeeded",
+        items,
+        ...(rows.length > input.pageSize && lastScanned !== undefined
+          ? {
+              nextAfter: {
+                submittedAt: lastScanned.recorded_at,
+                subjectRef: ResponseRecommendationRefV1Schema.parse({
+                  kind: "response-recommendation",
+                  reference: {
+                    entityId: lastScanned.recommendation_id,
+                    versionId: lastScanned.version_id,
+                  },
+                }),
+              },
+            }
+          : {}),
+      };
+    } catch (error) {
+      return {
+        kind: "failed",
+        error: {
+          code: error instanceof AccessServiceError ? "AUTHORIZATION_DENIED" : "TRANSIENT_FAILURE",
+        },
+      };
+    }
+  }
+
+  /**
+   * 建议登记的 Agent 任务引用（design D-02、D-06）：只沿候选行上已登记的 `agent_task_id`
+   * 做一次有界读，回读 `agent_task_ref` 原文；解析不了的引用直接省略，不代造。
+   */
+  async #readTodoAgentTaskRefs(
+    projectId: string,
+    rows: readonly RecommendationTodoRow[],
+  ): Promise<Map<string, AgentTaskRefV1>> {
+    const ids = [
+      ...new Set(rows.flatMap((row) => (row.agent_task_id === null ? [] : [row.agent_task_id]))),
+    ];
+    if (ids.length === 0) return new Map();
+    const found = await sql<{ agent_task_id: string; agent_task_ref: JsonColumn }>`
+      SELECT t.agent_task_id, t.agent_task_ref
+        FROM business.agent_tasks t
+       WHERE t.project_id = ${projectId}
+         AND t.agent_task_id = ANY(${ids})
+    `.execute(this.#db);
+    const refs = new Map<string, AgentTaskRefV1>();
+    for (const row of found.rows) {
+      const parsed = AgentTaskRefV1Schema.safeParse(row.agent_task_ref);
+      if (parsed.success) refs.set(row.agent_task_id, parsed.data);
+    }
+    return refs;
   }
 
   /** 实体标识解析：只认本模块登记的建议，版本缺省时给出该实体的全部登记版本。 */

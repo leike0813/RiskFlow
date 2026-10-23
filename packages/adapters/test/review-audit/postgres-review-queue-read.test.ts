@@ -13,13 +13,17 @@ import {
   AuthorizationContextV1Schema,
   ReviewQueueReadQueryV1Schema,
   ReviewRequestV1Schema,
+  ReviewTodoSourceRequestV1Schema,
   RiskDashboardReviewsSourceRequestV1Schema,
+  SearchSourceRequestV1Schema,
   type AuthorizationContextV1,
   type ReviewQueueReadQueryV1,
   type ReviewRequestV1,
   type ReviewTargetRefV1,
+  type ReviewTodoSourceRequestV1,
   type RiskDashboardReviewsSourceRequestV1,
   type RiskDashboardReviewsSourceResultV1,
+  type SearchSourceRequestV1,
 } from "@riskflow/contracts/ports";
 
 import {
@@ -124,6 +128,51 @@ const queueQueryFor = (
     authorization,
     kind: "queue-read",
     payload,
+  });
+
+/** 搜索与待办共用同一读取时间上界：晚于全部夹具登记时间。 */
+const READ_AS_OF = "2030-01-01T00:01:00.000000Z";
+
+const searchRequestFor = (
+  projectId: string,
+  authorization: AuthorizationContextV1,
+  keyword: string,
+  options: {
+    readonly after?: SearchSourceRequestV1["after"];
+    readonly pageSize?: number;
+  } = {},
+): SearchSourceRequestV1 =>
+  SearchSourceRequestV1Schema.parse({
+    queryId: nextId("search-query"),
+    projectId,
+    actorId: authorization.actorId,
+    requestedAt: REVIEW_TEST_TIMESTAMP,
+    authorization,
+    keyword,
+    objectType: "review-task",
+    asOf: READ_AS_OF,
+    ...(options.after === undefined ? {} : { after: options.after }),
+    pageSize: options.pageSize ?? 10,
+  });
+
+const todoRequestFor = (
+  projectId: string,
+  authorization: AuthorizationContextV1,
+  options: {
+    readonly after?: ReviewTodoSourceRequestV1["after"];
+    readonly pageSize?: number;
+  } = {},
+): ReviewTodoSourceRequestV1 =>
+  ReviewTodoSourceRequestV1Schema.parse({
+    queryId: nextId("todo-query"),
+    projectId,
+    actorId: authorization.actorId,
+    requestedAt: REVIEW_TEST_TIMESTAMP,
+    authorization,
+    source: "reviews",
+    asOf: READ_AS_OF,
+    ...(options.after === undefined ? {} : { after: options.after }),
+    pageSize: options.pageSize ?? 10,
   });
 
 const makeAccess = (authorization: AuthorizationContextV1) => {
@@ -581,5 +630,224 @@ describe.sequential("PostgreSQL review queue read adapter (C33)", () => {
         dashboardRequestFor(projectId, authorizationFor("queue-project-dashboard-other")),
       ),
     );
+  });
+
+  it("搜索按任务标识与目标实体命中复核任务，并返回精确主体引用", async () => {
+    const projectId = "queue-project-search";
+    const authorization = authorizationFor(projectId);
+    const seeded = await requestTask(authorization, {
+      suffix: "search-target",
+      targetEntityId: "group-search-target",
+      issuedAt: "2030-01-01T00:00:05.000Z",
+    });
+    const taskId = seeded.reviewTaskRef.reference.entityId;
+    const reader = readAdapterFor(authorization);
+
+    const byTaskId = await reader.search(searchRequestFor(projectId, authorization, taskId));
+    if (byTaskId.kind !== "ready") throw new TypeError("search by task id failed");
+    expect(byTaskId.items).toEqual([
+      {
+        subjectRef: { kind: "review-task", reference: { entityId: taskId, versionId: "1" } },
+        summary: `复核任务 · ${taskId}`,
+        recordedAt: "2030-01-01T00:00:05.000000Z",
+      },
+    ]);
+
+    const byTarget = await reader.search(
+      searchRequestFor(projectId, authorization, "group-search-target"),
+    );
+    if (byTarget.kind !== "ready") throw new TypeError("search by target failed");
+    expect(byTarget.items).toEqual(byTaskId.items);
+  });
+
+  it("搜索不返回其它工程的复核任务", async () => {
+    const ownProject = "queue-project-search-own";
+    const otherProject = "queue-project-search-other";
+    const own = await requestTask(authorizationFor(ownProject), {
+      suffix: "search-own",
+      targetEntityId: "group-search-cross",
+    });
+    const other = await requestTask(authorizationFor(otherProject), {
+      suffix: "search-other",
+      targetEntityId: "group-search-cross",
+    });
+
+    const ownAuthorization = authorizationFor(ownProject);
+    const result = await readAdapterFor(ownAuthorization).search(
+      searchRequestFor(ownProject, ownAuthorization, "group-search-cross"),
+    );
+    if (result.kind !== "ready") throw new TypeError("cross project search failed");
+    const ids = result.items.map((item) => item.subjectRef.reference.entityId);
+    expect(ids).toEqual([own.reviewTaskRef.reference.entityId]);
+    expect(ids).not.toContain(other.reviewTaskRef.reference.entityId);
+  });
+
+  it("搜索未命中时返回空成功页而非失败", async () => {
+    const projectId = "queue-project-search-empty";
+    const authorization = authorizationFor(projectId);
+    await requestTask(authorization, { suffix: "search-empty" });
+
+    const result = await readAdapterFor(authorization).search(
+      searchRequestFor(projectId, authorization, "no-such-review-keyword"),
+    );
+    expect(result).toEqual({ kind: "ready", items: [] });
+  });
+
+  it("待办只返回 pending 复核任务，不含已决定与已取代任务", async () => {
+    const projectId = "queue-project-todo-pending";
+    const authorization = authorizationFor(projectId);
+    const pending = await requestTask(authorization, {
+      suffix: "todo-pending",
+      issuedAt: "2030-01-01T00:00:01.000Z",
+    });
+    const decided = await requestTask(authorization, {
+      suffix: "todo-decided",
+      issuedAt: "2030-01-01T00:00:02.000Z",
+    });
+    const decision = await writeAdapterFor(authorization).decideReview({
+      kind: "decide-review",
+      commandId: nextId("decide-todo"),
+      idempotencyKey: nextId("idempotency-decide-todo"),
+      projectId,
+      actorId: authorization.actorId,
+      issuedAt: REVIEW_TEST_TIMESTAMP,
+      authorization,
+      payload: {
+        reviewTaskRef: decided.reviewTaskRef,
+        targetRef: decided.request.payload.targetRef,
+        decision: { reviewType: "identification-group", kind: "approve-unchanged" },
+        reasonCode: "reviewed",
+      },
+    });
+    if (decision.kind !== "succeeded") throw new TypeError("decideReview seeding failed");
+
+    // 同等待运行同目标实体换目标版本 → 旧 pending 行转 superseded。
+    const superseded = await requestTask(authorization, {
+      suffix: "todo-superseded",
+      targetEntityId: "group-todo-superseded",
+      targetVersionId: "1",
+      waitingRunEntityId: "run-todo-superseded",
+      issuedAt: "2030-01-01T00:00:03.000Z",
+    });
+    const replacement = await requestTask(authorization, {
+      suffix: "todo-superseded-v2",
+      targetEntityId: "group-todo-superseded",
+      targetVersionId: "2",
+      waitingRunEntityId: "run-todo-superseded",
+      issuedAt: "2030-01-01T00:00:04.000Z",
+    });
+
+    const result = await readAdapterFor(authorization).readTodo(
+      todoRequestFor(projectId, authorization),
+    );
+    if (result.kind !== "ready") throw new TypeError("todo read failed");
+    const ids = result.items.map((item) => item.subjectRef.reference.entityId);
+    expect(ids).toEqual([
+      pending.reviewTaskRef.reference.entityId,
+      replacement.reviewTaskRef.reference.entityId,
+    ]);
+    expect(ids).not.toContain(decided.reviewTaskRef.reference.entityId);
+    expect(ids).not.toContain(superseded.reviewTaskRef.reference.entityId);
+    for (const item of result.items) {
+      if (item.source !== "reviews") throw new TypeError("unexpected todo source");
+      expect(item.item.status).toBe("pending");
+      // 内层沿用队列条目的毫秒形状；外层是排序键，必须是微秒形状。
+      expect(item.item.submittedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+      expect(item.submittedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);
+    }
+  });
+
+  it("待办包含目标版本被取代的 stale pending 并标记 stale", async () => {
+    const projectId = "queue-project-todo-stale";
+    const authorization = authorizationFor(projectId);
+    const stale = await requestTask(authorization, {
+      suffix: "todo-stale-v1",
+      targetEntityId: "group-todo-stale",
+      targetVersionId: "1",
+      waitingRunEntityId: "run-todo-stale-1",
+      issuedAt: "2030-01-01T00:00:01.000Z",
+    });
+    // 不同等待运行 → 前一条不被取代，仍为 pending，但目标版本已被更新版本顶替。
+    const current = await requestTask(authorization, {
+      suffix: "todo-stale-v2",
+      targetEntityId: "group-todo-stale",
+      targetVersionId: "2",
+      waitingRunEntityId: "run-todo-stale-2",
+      issuedAt: "2030-01-01T00:00:02.000Z",
+    });
+
+    const result = await readAdapterFor(authorization).readTodo(
+      todoRequestFor(projectId, authorization),
+    );
+    if (result.kind !== "ready") throw new TypeError("todo read failed");
+    const byId = new Map(result.items.map((item) => [item.subjectRef.reference.entityId, item]));
+    const staleItem = byId.get(stale.reviewTaskRef.reference.entityId);
+    const currentItem = byId.get(current.reviewTaskRef.reference.entityId);
+    if (staleItem === undefined || currentItem === undefined) {
+      throw new TypeError("todo items missing");
+    }
+    expect(staleItem.item).toMatchObject({ status: "pending", stale: true });
+    expect(currentItem.item).toMatchObject({ status: "pending", stale: false });
+  });
+
+  it("待办续页按提交时间键集继续，无重复无遗漏", async () => {
+    const projectId = "queue-project-todo-keyset";
+    const authorization = authorizationFor(projectId);
+    const seeded = [
+      await requestTask(authorization, {
+        suffix: "todo-keyset-a",
+        issuedAt: "2030-01-01T00:00:01.000Z",
+      }),
+      await requestTask(authorization, {
+        suffix: "todo-keyset-b",
+        issuedAt: "2030-01-01T00:00:02.000Z",
+      }),
+      await requestTask(authorization, {
+        suffix: "todo-keyset-c",
+        issuedAt: "2030-01-01T00:00:03.000Z",
+      }),
+    ];
+
+    const reader = readAdapterFor(authorization);
+    const first = await reader.readTodo(todoRequestFor(projectId, authorization, { pageSize: 2 }));
+    if (first.kind !== "ready" || first.nextAfter === undefined) {
+      throw new TypeError("first todo page failed");
+    }
+    expect(first.items.map((item) => item.subjectRef.reference.entityId)).toEqual(
+      seeded.slice(0, 2).map((task) => task.reviewTaskRef.reference.entityId),
+    );
+    expect(first.nextAfter.submittedAt).toBe("2030-01-01T00:00:02.000000Z");
+
+    const second = await reader.readTodo(
+      todoRequestFor(projectId, authorization, { pageSize: 2, after: first.nextAfter }),
+    );
+    if (second.kind !== "ready") throw new TypeError("second todo page failed");
+    expect(second.items.map((item) => item.subjectRef.reference.entityId)).toEqual([
+      seeded[2]!.reviewTaskRef.reference.entityId,
+    ]);
+    expect(second.nextAfter).toBeUndefined();
+
+    const ids = [...first.items, ...second.items].map((item) => item.subjectRef.reference.entityId);
+    expect(new Set(ids).size).toBe(seeded.length);
+  });
+
+  it("待办事项不输出触发原因、风险标识与助手关联", async () => {
+    const projectId = "queue-project-todo-absent";
+    const authorization = authorizationFor(projectId);
+    await requestTask(authorization, { suffix: "todo-absent" });
+
+    const result = await readAdapterFor(authorization).readTodo(
+      todoRequestFor(projectId, authorization),
+    );
+    if (result.kind !== "ready") throw new TypeError("todo read failed");
+    expect(result.items.length).toBeGreaterThan(0);
+    for (const item of result.items) {
+      if (item.source !== "reviews") throw new TypeError("unexpected todo source");
+      // 复核任务登记行没有触发原因列、没有可比风险等级，也没有助手读缝：一律省略而非伪造。
+      expect("triggerReason" in item.item).toBe(false);
+      expect("risk" in item).toBe(false);
+      expect("agentAssociation" in item).toBe(false);
+      expect("availableReason" in item).toBe(false);
+    }
   });
 });

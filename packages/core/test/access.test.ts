@@ -279,8 +279,43 @@ describe("access domain", () => {
     expect(isRegisteredAccessPolicyVersion("v1")).toBe(true);
     expect(isRegisteredAccessPolicyVersion("v2")).toBe(true);
     expect(isRegisteredAccessPolicyVersion("v3")).toBe(true);
+    expect(isRegisteredAccessPolicyVersion("v4")).toBe(true);
     expect(isRegisteredAccessPolicyVersion("latest")).toBe(false);
     expect(isRegisteredAccessPolicyVersion("v0")).toBe(false);
+  });
+
+  it("CH-9 搜索入口分支复用投影读能力且按 D-07 精确授予", () => {
+    // 入口分支不新增 capability 位：只复用既有投影读能力。
+    expect(branchCapability("projection.search")).toBe("projection.query");
+    expect(capabilitiesForBranches(["projection.search"])).toEqual(["projection.query"]);
+
+    // 四个工程角色取得搜索入口资格；系统管理员没有工程成员资格。
+    for (const role of [
+      "project-risk-manager",
+      "reviewer",
+      "field-responder",
+      "business-viewer",
+    ] as const) {
+      expect(isBranchAllowed([role], "projection.search")).toBe(true);
+    }
+    expect(PRESET_ROLE_BRANCHES_V1["system-administrator"]).toEqual([]);
+    expect(isBranchAllowed(["system-administrator"], "projection.search")).toBe(false);
+
+    // 搜索入口不授予任何来源、资料、Agent 或领域写权。
+    expect(isBranchAllowed(["field-responder"], "engineering-data.source-catalog")).toBe(false);
+    expect(isBranchAllowed(["field-responder"], "review-audit.decide-review")).toBe(false);
+    expect(isBranchAllowed(["reviewer"], "agent-task.read")).toBe(false);
+    for (const role of ["reviewer", "business-viewer"] as const) {
+      for (const capability of [
+        "engineering-data.write",
+        "warning-response.record",
+        "risk-assessment.prepare",
+        "risk-identification.run",
+        "agent-task.start",
+      ] as const) {
+        expect(capabilitiesForBranches(PRESET_ROLE_BRANCHES_V1[role])).not.toContain(capability);
+      }
+    }
   });
 
   it("CH-7 关闭分支复用记录能力且只授予项目风险经理", () => {

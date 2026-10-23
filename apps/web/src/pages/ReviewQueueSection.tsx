@@ -5,16 +5,14 @@ import type {
   CommandConfirmationPlanV1,
   CommandConfirmationResultV1,
 } from "../shared/confirmation";
-import { Link } from "react-router-dom";
-import AppShell from "../components/AppShell";
+import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { VersionTag } from "../components/VersionTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   asContractReference,
   readReviewQueue,
@@ -27,12 +25,11 @@ import {
   REVIEW_STATUS_TONE,
   REVIEW_TYPE_LABEL,
   reviewDecisionOptions,
-  reviewTabs,
   prepareReviewTaskDecision,
   sendReviewTaskDecision,
   type ReviewDecisionOption,
 } from "./ReviewDetailPage";
-import "./ReviewQueuePage.css";
+import "./ReviewQueueSection.css";
 
 /**
  * 逐项「通过」选项：取该复核类型在契约联合中的原样通过分支。
@@ -64,11 +61,17 @@ interface DecisionOutcome {
   readonly waitingRunId?: string;
 }
 
-export default function ReviewQueuePage() {
-  const { selector } = useEngineering();
+/**
+ * 复核队列区域（CH-9 起由 `/overview?tab=todo` 承载）。
+ *
+ * 类型/状态筛选落在地址栏，深链因此可复现；除去了页面级 AppShell 与 h1，
+ * 单项/批量决定、确认流与结果呈现保持原样。
+ */
+export default function ReviewQueueSection() {
   const projectPath = useProjectPath();
-  const [typeFilter, setTypeFilter] = useState<string>("全部");
-  const [statusFilter, setStatusFilter] = useState<string>("全部");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const typeFilter = searchParams.get("reviewType") ?? "全部";
+  const statusFilter = searchParams.get("status") ?? "全部";
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [outcomes, setOutcomes] = useState<DecisionOutcome[]>([]);
   const batchResults = useRef(
@@ -77,6 +80,18 @@ export default function ReviewQueuePage() {
       Extract<CommandConfirmationResultV1, { kind: "batch-result" }>["items"][number]
     >(),
   );
+
+  /**
+   * 筛选进入 URL；改动筛选即换掉旧游标（本区域只呈现有界的第一页），
+   * 并清空上一筛选的选择，避免决定落到已看不见的行上。
+   */
+  const applyFilter = (name: "reviewType" | "status", value: string): void => {
+    const next = new URLSearchParams(searchParams);
+    if (value === "全部") next.delete(name);
+    else next.set(name, value);
+    setSearchParams(next, { replace: true });
+    setSelected(new Set());
+  };
 
   const { state, retry } = usePageQuery<ReviewQueuePageView>(
     (projectId, signal) =>
@@ -397,260 +412,250 @@ export default function ReviewQueuePage() {
     },
   ];
 
-  return (
-    <AppShell
-      activeNav="review"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
-      <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">复核队列</h1>
-            <p className="page-subtitle">识别候选、知识草案等类型化复核任务的统一队列</p>
-          </div>
-        </header>
-
-        <SectionTabs items={reviewTabs} />
-
-        {outcomes.length > 0 && (
-          <Card title="决定提交结果" style={{ marginBottom: 16 }}>
-            <ul className="rq-outcomes">
-              {outcomes.map((outcome, index) => (
-                <li key={index}>
-                  {outcome.ok ? (
-                    <>
-                      <span className="mono">{outcome.entityId}</span> {outcome.decisionLabel}
-                      已登记（决定 {outcome.decisionRefId}）
-                      {outcome.waitingRunId !== undefined && (
-                        <>
-                          {" · "}
-                          <Link
-                            to={projectPath(
-                              `/identification/runs/${encodeURIComponent(outcome.waitingRunId)}`,
-                            )}
-                          >
-                            查看等待运行
-                          </Link>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <span className="mono">{outcome.entityId}</span> {outcome.decisionLabel}
-                      失败（{outcome.code}）
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-
-        <PageStateView
-          state={state}
-          title="复核队列"
-          emptyMessage="当前筛选下暂无复核任务"
-          forbiddenHint="当前角色不具备复核队列的读取权限"
-          onRetry={retry}
+  const filters = (
+    <div className="rq-filter" data-review-queue-filters="true" role="group" aria-label="复核筛选">
+      <span className="rq-filter-label">类型</span>
+      {["全部", ...Object.keys(REVIEW_TYPE_LABEL)].map((value) => (
+        <button
+          key={value}
+          type="button"
+          data-rq-filter="reviewType"
+          data-rq-filter-value={value}
+          className={`rq-chip${typeFilter === value ? " rq-chip--active" : ""}`}
+          aria-pressed={typeFilter === value}
+          onClick={() => applyFilter("reviewType", value)}
         >
-          {(page) => {
-            const pendingActionable = page.items.filter(
-              (item) => item.status === "pending" && !item.stale,
-            );
-            const selectedItems = pendingActionable.filter((item) =>
-              selected.has(taskEntityId(item)),
-            );
-            const batchApprovable =
-              selectedItems.length > 0 &&
-              selectedItems.every(
-                (item) => approveOptionOf(item.reviewTaskRef.reviewType) !== undefined,
-              );
-            return (
-              <Card
-                title="复核任务"
-                extra={
-                  <span>
-                    待决定 {page.items.filter((item) => item.status === "pending").length} 项 · 本页{" "}
-                    {page.items.length} 项
-                  </span>
-                }
-              >
-                <div className="rq-filter">
-                  <span className="rq-filter-label">类型</span>
-                  {["全部", ...Object.keys(REVIEW_TYPE_LABEL)].map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`rq-chip${typeFilter === value ? " rq-chip--active" : ""}`}
-                      onClick={() => {
-                        setTypeFilter(value);
-                        setSelected(new Set());
-                      }}
-                    >
-                      {value === "全部" ? value : REVIEW_TYPE_LABEL[value]}
-                    </button>
-                  ))}
-                  <span className="rq-filter-label">状态</span>
-                  {["全部", "pending", "decided", "superseded"].map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`rq-chip${statusFilter === value ? " rq-chip--active" : ""}`}
-                      onClick={() => {
-                        setStatusFilter(value);
-                        setSelected(new Set());
-                      }}
-                    >
-                      {value === "全部" ? value : REVIEW_STATUS_LABEL[value]}
-                    </button>
-                  ))}
-                </div>
+          {value === "全部" ? value : REVIEW_TYPE_LABEL[value]}
+        </button>
+      ))}
+      <span className="rq-filter-label">状态</span>
+      {["全部", "pending", "decided", "superseded"].map((value) => (
+        <button
+          key={value}
+          type="button"
+          data-rq-filter="status"
+          data-rq-filter-value={value}
+          className={`rq-chip${statusFilter === value ? " rq-chip--active" : ""}`}
+          aria-pressed={statusFilter === value}
+          onClick={() => applyFilter("status", value)}
+        >
+          {value === "全部" ? value : REVIEW_STATUS_LABEL[value]}
+        </button>
+      ))}
+    </div>
+  );
 
-                <div className="rq-toolbar">
-                  <span className="rq-toolbar-info">
-                    已选 {selectedItems.length} / {pendingActionable.length} 项可决定任务
-                    {selected.size > 0 && (
-                      <button
-                        type="button"
-                        className="rq-link-btn"
-                        onClick={() => setSelected(new Set())}
-                      >
-                        清空选择
-                      </button>
+  return (
+    <section className="rq-section" data-review-queue-section="true" aria-label="复核队列">
+      {filters}
+
+      {outcomes.length > 0 && (
+        <Card title="决定提交结果" style={{ marginBottom: 16 }}>
+          <ul className="rq-outcomes">
+            {outcomes.map((outcome, index) => (
+              <li key={index}>
+                {outcome.ok ? (
+                  <>
+                    <span className="mono">{outcome.entityId}</span> {outcome.decisionLabel}
+                    已登记（决定 {outcome.decisionRefId}）
+                    {outcome.waitingRunId !== undefined && (
+                      <>
+                        {" · "}
+                        <Link
+                          to={projectPath(
+                            `/identification/runs/${encodeURIComponent(outcome.waitingRunId)}`,
+                          )}
+                        >
+                          查看等待运行
+                        </Link>
+                      </>
                     )}
-                    {selectedItems.length === 0 && pendingActionable.length > 0 && (
-                      <button
-                        type="button"
-                        className="rq-link-btn"
-                        onClick={() =>
-                          setSelected(new Set(pendingActionable.map((item) => taskEntityId(item))))
-                        }
-                      >
-                        全选可决定
-                      </button>
-                    )}
-                  </span>
-                  {selectedItems.length === 0 ? (
-                    <button type="button" className="rq-btn-disabled" disabled>
-                      批量通过
-                    </button>
-                  ) : batchApprovable ? (
-                    <ConfirmButton
-                      label="批量通过"
-                      availability={{ kind: "allowed" }}
-                      requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
-                      scope={scope}
-                      intentRevision={selectedItems.map((item) => taskEntityId(item)).join(",")}
-                      createPlan={() => {
-                        if (scope === undefined) throw clientError("CONTRACT_INVALID");
-                        batchResults.current.clear();
-                        const batchRequests = selectedItems.flatMap((item) => {
-                          const option = approveOptionOf(item.reviewTaskRef.reviewType);
-                          return option === undefined ? [] : [decisionRequest(item, option)];
-                        });
-                        const first = batchRequests[0];
-                        if (first === undefined) throw clientError("CONTRACT_INVALID");
-                        return {
-                          confirmationId: `confirm-batch-${first.envelope.commandId}`,
-                          operationId: "review-audit.decide-review",
-                          scope,
-                          targets: selectedItems.map((item) =>
-                            asContractReference(item.reviewTaskRef.targetRef),
-                          ),
-                          inputVersions: selectedItems.map((item) => ({
-                            entityId: item.reviewTaskRef.targetRef.reference.entityId,
-                            versionId: item.reviewTaskRef.targetRef.reference.versionId,
-                          })),
-                          expectedFacts: selectedItems.map(
-                            (item) => `review-decision:${taskEntityId(item)}`,
-                          ),
-                          externalEffects: ["所选决定逐项写入复核审计且不可撤销"],
-                          // 批量复核是既有高影响动作：默认焦点落在取消，提交需额外确认。
-                          impact: "high",
-                          commandId: first.envelope.commandId,
-                          idempotencyKey: first.envelope.idempotencyKey,
-                          request: batchRequests,
-                        };
-                      }}
-                      submit={async (plan) => {
-                        const items = [];
-                        for (const [index, request] of plan.request.entries()) {
-                          const previous = batchResults.current.get(request.envelope.commandId);
-                          if (
-                            previous !== undefined &&
-                            (previous.outcome.kind === "succeeded" ||
-                              !previous.outcome.error.retryable)
-                          ) {
-                            items.push(previous);
-                            continue;
-                          }
-                          const item = selectedItems[index];
-                          if (item === undefined) continue;
-                          const option = approveOptionOf(item.reviewTaskRef.reviewType);
-                          if (option === undefined) continue;
-                          try {
-                            const submitted = await sendReviewTaskDecision(request);
-                            items.push({
-                              commandId: request.envelope.commandId,
-                              outcome: {
-                                kind: "succeeded" as const,
-                                result: {
-                                  kind: "reference" as const,
-                                  resultRef: asContractReference(submitted.reviewDecisionRef),
-                                },
-                              },
-                            });
-                            recordOutcome(
-                              item,
-                              option,
-                              true,
-                              submitted.reviewDecisionRef.reference.entityId,
-                            );
-                          } catch (error) {
-                            items.push({
-                              commandId: request.envelope.commandId,
-                              outcome: {
-                                kind: "failed" as const,
-                                error: safeHttpErrorOf(error),
-                              },
-                            });
-                            recordOutcome(item, option, false, safeHttpErrorOf(error).code);
-                          }
-                        }
-                        for (const item of items) batchResults.current.set(item.commandId, item);
-                        return { kind: "batch-result", items };
-                      }}
-                      onSucceeded={() => {
-                        batchResults.current.clear();
-                        setSelected(new Set());
-                        retry();
-                      }}
-                    />
-                  ) : (
+                  </>
+                ) : (
+                  <>
+                    <span className="mono">{outcome.entityId}</span> {outcome.decisionLabel}
+                    失败（{outcome.code}）
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <PageStateView
+        state={state}
+        title="复核队列"
+        emptyMessage="当前筛选下暂无复核任务"
+        forbiddenHint="当前角色不具备复核队列的读取权限"
+        onRetry={retry}
+      >
+        {(page) => {
+          const pendingActionable = page.items.filter(
+            (item) => item.status === "pending" && !item.stale,
+          );
+          const selectedItems = pendingActionable.filter((item) =>
+            selected.has(taskEntityId(item)),
+          );
+          const batchApprovable =
+            selectedItems.length > 0 &&
+            selectedItems.every(
+              (item) => approveOptionOf(item.reviewTaskRef.reviewType) !== undefined,
+            );
+          return (
+            <Card
+              title="复核任务"
+              extra={
+                <span>
+                  待决定 {page.items.filter((item) => item.status === "pending").length} 项 · 本页{" "}
+                  {page.items.length} 项
+                </span>
+              }
+            >
+              <div className="rq-toolbar">
+                <span className="rq-toolbar-info">
+                  已选 {selectedItems.length} / {pendingActionable.length} 项可决定任务
+                  {selected.size > 0 && (
                     <button
                       type="button"
-                      className="rq-btn-disabled"
-                      disabled
-                      title="所选含不支持原样通过的复核类型"
+                      className="rq-link-btn"
+                      onClick={() => setSelected(new Set())}
                     >
-                      批量通过
+                      清空选择
                     </button>
                   )}
-                </div>
-
-                {page.items.length === 0 ? (
-                  <div className="rq-target-id">当前筛选下暂无复核任务</div>
+                  {selectedItems.length === 0 && pendingActionable.length > 0 && (
+                    <button
+                      type="button"
+                      className="rq-link-btn"
+                      onClick={() =>
+                        setSelected(new Set(pendingActionable.map((item) => taskEntityId(item))))
+                      }
+                    >
+                      全选可决定
+                    </button>
+                  )}
+                </span>
+                {selectedItems.length === 0 ? (
+                  <button type="button" className="rq-btn-disabled" disabled>
+                    批量通过
+                  </button>
+                ) : batchApprovable ? (
+                  <ConfirmButton
+                    label="批量通过"
+                    availability={{ kind: "allowed" }}
+                    requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                    scope={scope}
+                    intentRevision={selectedItems.map((item) => taskEntityId(item)).join(",")}
+                    createPlan={() => {
+                      if (scope === undefined) throw clientError("CONTRACT_INVALID");
+                      batchResults.current.clear();
+                      const batchRequests = selectedItems.flatMap((item) => {
+                        const option = approveOptionOf(item.reviewTaskRef.reviewType);
+                        return option === undefined ? [] : [decisionRequest(item, option)];
+                      });
+                      const first = batchRequests[0];
+                      if (first === undefined) throw clientError("CONTRACT_INVALID");
+                      return {
+                        confirmationId: `confirm-batch-${first.envelope.commandId}`,
+                        operationId: "review-audit.decide-review",
+                        scope,
+                        targets: selectedItems.map((item) =>
+                          asContractReference(item.reviewTaskRef.targetRef),
+                        ),
+                        inputVersions: selectedItems.map((item) => ({
+                          entityId: item.reviewTaskRef.targetRef.reference.entityId,
+                          versionId: item.reviewTaskRef.targetRef.reference.versionId,
+                        })),
+                        expectedFacts: selectedItems.map(
+                          (item) => `review-decision:${taskEntityId(item)}`,
+                        ),
+                        externalEffects: ["所选决定逐项写入复核审计且不可撤销"],
+                        // 批量复核是既有高影响动作：默认焦点落在取消，提交需额外确认。
+                        impact: "high",
+                        commandId: first.envelope.commandId,
+                        idempotencyKey: first.envelope.idempotencyKey,
+                        request: batchRequests,
+                      };
+                    }}
+                    submit={async (plan) => {
+                      const items = [];
+                      for (const [index, request] of plan.request.entries()) {
+                        const previous = batchResults.current.get(request.envelope.commandId);
+                        if (
+                          previous !== undefined &&
+                          (previous.outcome.kind === "succeeded" ||
+                            !previous.outcome.error.retryable)
+                        ) {
+                          items.push(previous);
+                          continue;
+                        }
+                        const item = selectedItems[index];
+                        if (item === undefined) continue;
+                        const option = approveOptionOf(item.reviewTaskRef.reviewType);
+                        if (option === undefined) continue;
+                        try {
+                          const submitted = await sendReviewTaskDecision(request);
+                          items.push({
+                            commandId: request.envelope.commandId,
+                            outcome: {
+                              kind: "succeeded" as const,
+                              result: {
+                                kind: "reference" as const,
+                                resultRef: asContractReference(submitted.reviewDecisionRef),
+                              },
+                            },
+                          });
+                          recordOutcome(
+                            item,
+                            option,
+                            true,
+                            submitted.reviewDecisionRef.reference.entityId,
+                          );
+                        } catch (error) {
+                          items.push({
+                            commandId: request.envelope.commandId,
+                            outcome: {
+                              kind: "failed" as const,
+                              error: safeHttpErrorOf(error),
+                            },
+                          });
+                          recordOutcome(item, option, false, safeHttpErrorOf(error).code);
+                        }
+                      }
+                      for (const item of items) batchResults.current.set(item.commandId, item);
+                      return { kind: "batch-result", items };
+                    }}
+                    onSucceeded={() => {
+                      batchResults.current.clear();
+                      setSelected(new Set());
+                      retry();
+                    }}
+                  />
                 ) : (
-                  <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+                  <button
+                    type="button"
+                    className="rq-btn-disabled"
+                    disabled
+                    title="所选含不支持原样通过的复核类型"
+                  >
+                    批量通过
+                  </button>
                 )}
-                {page.nextCursor !== undefined && (
-                  <div className="rq-target-id">结果按游标分页，当前呈现第一页</div>
-                )}
-              </Card>
-            );
-          }}
-        </PageStateView>
-      </div>
-    </AppShell>
+              </div>
+
+              {page.items.length === 0 ? (
+                <div className="rq-target-id">当前筛选下暂无复核任务</div>
+              ) : (
+                <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+              )}
+              {page.nextCursor !== undefined && (
+                <div className="rq-target-id">结果按游标分页，当前呈现第一页</div>
+              )}
+            </Card>
+          );
+        }}
+      </PageStateView>
+    </section>
   );
 }

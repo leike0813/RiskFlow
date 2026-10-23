@@ -1,0 +1,274 @@
+import { useEffect, useState, type ReactNode } from "react";
+
+import type {
+  ReviewTodoItemV1,
+  ReviewTodoSourceStatusV1,
+  ReviewTodoSourceV1,
+} from "@riskflow/contracts/ports";
+
+import { projectPathWithSelector } from "../../api/context.js";
+import { useEngineeringOptional } from "../../api/engineering.js";
+import { C09HttpError } from "../../api/http.js";
+import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
+
+/** 两个语义组：待你复核与待你执行互不相加，也互不冒充完整待办。 */
+export const TODO_GROUPS_V1 = [
+  { key: "reviews", label: "待你复核", sources: ["reviews", "warnings"] },
+  { key: "execute", label: "待你执行", sources: ["commands", "recommendations"] },
+] as const;
+
+export const TODO_SOURCE_LABEL_V1: Record<ReviewTodoSourceV1, string> = {
+  reviews: "复核任务",
+  warnings: "未确认预警",
+  commands: "待确认命令",
+  recommendations: "待决定建议",
+};
+
+const displayTime = (value: string): string => value.slice(0, 19).replace("T", " ");
+
+/**
+ * 待办事项的详情承载路径：只由该来源自己的精确引用构造，不接受任意 href；
+ * 路径段一律编码。
+ */
+export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
+  const encode = encodeURIComponent;
+  switch (item.source) {
+    case "reviews": {
+      const { entityId, versionId } = item.subjectRef.reference;
+      return `/review-audit/tasks/${encode(entityId)}?version=${encode(versionId)}`;
+    }
+    case "warnings": {
+      const { entityId, versionId } = item.item.taskRef.reference;
+      return `/warnings/tasks/${encode(entityId)}?version=${encode(versionId)}`;
+    }
+    case "commands":
+      // 任务详情按任务身份版本读取：缺版本就取不到任务，因此版本随路径一起带上。
+      return `/agent/tasks/${encode(item.agentTaskRef.reference.entityId)}?taskVersion=${encode(
+        item.agentTaskRef.reference.versionId,
+      )}`;
+    case "recommendations": {
+      const { entityId, versionId } = item.recommendationRef.reference;
+      return `/response/recommendations/${encode(entityId)}?version=${encode(versionId)}`;
+    }
+  }
+};
+
+/**
+ * 页合并规则（design D-05）：正常续页把新页追加到该来源已加载的事项之后，
+ * 首屏与原位重试替换当前页。四个来源各自合并，互不影响。
+ */
+export const mergeTodoPageV1 = (
+  previous: readonly ReviewTodoItemV1[],
+  page: readonly ReviewTodoItemV1[],
+  isNextPage: boolean,
+): ReviewTodoItemV1[] => (isNextPage ? [...previous, ...page] : [...page]);
+
+type TodoSourceStateV1 =
+  | Readonly<{ kind: "idle" }>
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "ready"; status: ReviewTodoSourceStatusV1 }>
+  | Readonly<{ kind: "forbidden" }>
+  | Readonly<{ kind: "unavailable"; code: string }>
+  | Readonly<{ kind: "error"; code: string }>;
+
+/** 无权与不存在收口为 forbidden；技术故障保留安全码并区分模块失败与传输失败。 */
+const stateOfError = (error: unknown): TodoSourceStateV1 => {
+  if (error instanceof C09HttpError) {
+    const code = error.error.code;
+    if (code === "NOT_FOUND" || code === "AUTHENTICATION_REQUIRED") return { kind: "forbidden" };
+    return { kind: "error", code };
+  }
+  return { kind: "error", code: "TERMINAL_FAILURE" };
+};
+
+const TodoSourceBlock = ({
+  source,
+  projectId,
+  projectPath,
+}: {
+  readonly source: ReviewTodoSourceV1;
+  readonly projectId: string | null;
+  readonly projectPath: (path: string) => string;
+}): ReactNode => {
+  const [paging, setPaging] = useState<{ cursor?: string; retryCursor?: string }>({});
+  // 首次渲染即处于读取中：块只在已选工程时挂载，先报「尚未选择工程」是在说假话。
+  const [state, setState] = useState<TodoSourceStateV1>({ kind: "loading" });
+  // 已加载页的合并结果：「继续」取下一页并追加；重试回到同一位置，替换该页。
+  const [loaded, setLoaded] = useState<readonly ReviewTodoItemV1[]>([]);
+  const [tick, setTick] = useState(0);
+  const cursor = paging.cursor;
+  const retryCursor = paging.retryCursor;
+
+  useEffect(() => {
+    if (projectId === null) {
+      setState({ kind: "idle" });
+      return;
+    }
+    const controller = new AbortController();
+    let current = true;
+    setState({ kind: "loading" });
+    const request: ReviewTodoRequestV1 = {
+      source,
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(retryCursor === undefined ? {} : { retryCursor }),
+    };
+    readReviewTodo(projectId, request, controller.signal).then(
+      (result) => {
+        if (!current) return;
+        // 只读用例不接受等待分支；缺 result 的成功体按不可用收口。
+        if (result.kind !== "succeeded") {
+          setState({
+            kind: "unavailable",
+            code: result.kind === "failed" ? result.error.code : "CONTRACT_INVALID",
+          });
+          return;
+        }
+        // 指定来源的读取只返回该键；缺键说明服务端没有按请求返回，按不可用收口。
+        const status = result.result.sources[source];
+        setState(
+          status === undefined
+            ? { kind: "unavailable", code: "CONTRACT_INVALID" }
+            : { kind: "ready", status },
+        );
+        if (status !== undefined && status.kind === "ready") {
+          setLoaded((previous) => mergeTodoPageV1(previous, status.items, cursor !== undefined));
+        }
+      },
+      (error: unknown) => {
+        if (!current) return;
+        setState(stateOfError(error));
+      },
+    );
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [projectId, source, cursor, retryCursor, tick]);
+
+  const body = (): ReactNode => {
+    if (state.kind === "loading") return <p>加载中…</p>;
+    if (state.kind === "forbidden") return <p>当前角色不具备该来源的读取权限，因此不列事项。</p>;
+    if (state.kind === "error" || state.kind === "unavailable")
+      return (
+        <p>
+          <span>该来源当前不可用（{state.code}）。</span>
+          <button type="button" onClick={() => setTick((value) => value + 1)}>
+            重试
+          </button>
+        </p>
+      );
+    if (state.kind === "idle") return <p>尚未选择工程。</p>;
+    const status = state.status;
+    if (status.kind === "forbidden") return <p>当前角色不具备该来源的读取权限，因此不列事项。</p>;
+    if (status.kind === "unavailable")
+      return (
+        <p>
+          <span>该来源当前不可用（{status.error.code}）。</span>
+          <button
+            type="button"
+            onClick={() => {
+              // 失败后从同一位置重读，不悄悄跳到下一页。
+              const retryAt = status.retryCursor;
+              if (retryAt === undefined) setTick((value) => value + 1);
+              else setPaging({ retryCursor: retryAt });
+            }}
+          >
+            重试
+          </button>
+        </p>
+      );
+    const nextPage = status.nextCursor;
+    return (
+      <>
+        <p className="todo-count" data-todo-page-count="true">
+          本页 {loaded.length} 条
+        </p>
+        {loaded.length === 0 ? (
+          <p className="todo-empty">本页暂无事项。</p>
+        ) : (
+          <ul className="todo-items">
+            {loaded.map((item) => (
+              <li
+                key={`${item.source}:${item.subjectRef.reference.entityId}`}
+                data-todo-item="true"
+                data-todo-item-source={item.source}
+                data-todo-item-ref={item.subjectRef.reference.entityId}
+                data-todo-item-version={item.subjectRef.reference.versionId}
+              >
+                <span className="todo-summary">{item.summary}</span>
+                <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
+                <a className="todo-link" href={projectPath(reviewTodoItemPath(item))}>
+                  详情
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {nextPage === undefined ? null : (
+          <button
+            type="button"
+            className="todo-more"
+            data-todo-continue="true"
+            onClick={() => setPaging({ cursor: nextPage })}
+          >
+            继续
+          </button>
+        )}
+      </>
+    );
+  };
+
+  // 来源状态是这一块对外的事实：读成功但该来源无权时也必须如实报「无权」，
+  // 不能让上层把「读到了但看不到」误认成「读到了且有事项」。
+  const sourceState =
+    state.kind === "ready" ? state.status.kind : state.kind === "loading" ? "loading" : state.kind;
+  return (
+    <section
+      className="todo-source"
+      data-todo-source={source}
+      data-todo-state={sourceState}
+      aria-label={TODO_SOURCE_LABEL_V1[source]}
+    >
+      <h4 className="todo-source-title">{TODO_SOURCE_LABEL_V1[source]}</h4>
+      {body()}
+    </section>
+  );
+};
+
+/**
+ * CH-9 待办内容（设计 D-08）。
+ *
+ * 停靠区与总览主区共用同一份四来源读取：每个来源独立请求、独立分页与独立失败，
+ * 一个来源失败不会清空其它来源。这里只读，不提供任何决定或确认动作。
+ */
+export const TodoPanel = (): ReactNode => {
+  const engineering = useEngineeringOptional();
+  const projectId = engineering === null ? null : engineering.selector.projectId;
+  const projectPath = (path: string): string =>
+    engineering === null ? path : projectPathWithSelector(path, engineering.selector);
+  if (projectId === null)
+    return (
+      <div className="todo-panel" data-todo-panel="true" data-todo-panel-state="idle">
+        <p>尚未选择工程，待办暂不读取。</p>
+      </div>
+    );
+  return (
+    <div className="todo-panel" data-todo-panel="true">
+      {TODO_GROUPS_V1.map((group) => (
+        <div className="todo-group" key={group.key} data-todo-group={group.key}>
+          <h3 className="todo-group-title">{group.label}</h3>
+          {group.sources.map((source) => (
+            <TodoSourceBlock
+              key={source}
+              source={source}
+              projectId={projectId}
+              projectPath={projectPath}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export default TodoPanel;

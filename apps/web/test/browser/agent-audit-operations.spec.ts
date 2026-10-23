@@ -246,9 +246,14 @@ test("纯系统管理员在三条业务窄读口同形失败，在运维面照�
   }
 
   // 业务页按无权呈现：顶栏明确本工程无权，业务页不泄露任何队列或任务内容。
-  await gotoSpa(page, withProject("/review"));
+  // CH-9：复核队列并入总览待办页签，队列区域自身仍按同一权限事实失败闭合。
+  await gotoSpa(page, withProject("/overview", { tab: "todo" }));
   await expect(page.getByText("无权访问该工程")).toBeVisible();
-  await expect(page.getByText("当前角色不具备复核队列的读取权限")).toBeVisible();
+  await expect(
+    page
+      .locator('[data-review-queue-section="true"]')
+      .getByText("当前角色不具备复核队列的读取权限"),
+  ).toBeVisible();
   await expect(page.getByText(audit().reviewTask.entityId)).toHaveCount(0);
 });
 
@@ -345,9 +350,12 @@ test("确认对话框：焦点移入取消、Tab 环绕、Escape 归还焦点，
     }
   });
 
-  // 决定从复核队列行发起（详情页的分支按读面判定的动作清单呈现，两者都是真实读面）。
-  await loginOperator(page, withProject("/review"));
-  const pendingRow = page.locator("tr", { hasText: audit().reviewTask.entityId });
+  // 决定从复核队列行发起（队列已并入总览待办页签；详情页的分支按读面判定的动作清单呈现，
+  // 两者都是真实读面）。
+  await loginOperator(page, withProject("/overview", { tab: "todo" }));
+  const pendingRow = page
+    .locator('[data-review-queue-section="true"]')
+    .locator("tr", { hasText: audit().reviewTask.entityId });
   await expect(pendingRow).toBeVisible();
   const trigger = pendingRow.getByRole("button", { name: "通过", exact: true });
   await trigger.click();
@@ -384,11 +392,13 @@ test("reviewer 无 Agent 权时仍能打开精确复核和原决定确认", asyn
   });
   try {
     const accessRead = page.waitForResponse("**/api/v1/projects/*/access");
-    await loginViewer(page, withProject("/review"));
+    await loginViewer(page, withProject("/overview", { tab: "todo" }));
     const presentation = await (await accessRead).json();
     expect(presentation.capabilities).toContain("review-audit.decide");
     expect(presentation.capabilities).not.toContain("agent-task.read");
-    const row = page.locator("tr", { hasText: audit().reviewTask.entityId });
+    const row = page
+      .locator('[data-review-queue-section="true"]')
+      .locator("tr", { hasText: audit().reviewTask.entityId });
     await row.getByRole("button", { name: "通过", exact: true }).click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "确认提交" })).toBeEnabled();
     await page.keyboard.press("Escape");
@@ -409,40 +419,57 @@ test("reviewer 无 Agent 权时仍能打开精确复核和原决定确认", asyn
 });
 
 test("识别分组复核：按类型呈现分支、不自造候选，决定经队列落库后可见", async ({ page }) => {
-  await loginOperator(
+  const taskDetailPath = `/review-audit/tasks/${encodeURIComponent(audit().reviewTask.entityId)}`;
+  await loginOperator(page, withProject(taskDetailPath, { version: audit().reviewTask.versionId }));
+  // CH-9 D-10：旧识别复核地址仍永久解析到同任务同身份版本的统一复核详情。
+  await gotoSpa(
     page,
     withProject(`/review/identification/${encodeURIComponent(audit().reviewTask.entityId)}`, {
       version: audit().reviewTask.versionId,
     }),
   );
-  await expect(page.getByRole("heading", { name: "识别候选复核", level: 1 })).toBeVisible();
-  await expect(page.getByText(audit().reviewTask.entityId).first()).toBeVisible();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === taskDetailPath &&
+      url.searchParams.get("version") === audit().reviewTask.versionId,
+  );
+  const detail = page.locator('[data-review-detail="true"]');
+  await expect(detail).toHaveAttribute("data-review-type", "identification-group");
+  await expect(page.getByRole("heading", { name: "复核详情", level: 1 })).toBeVisible();
+  await expect(detail.getByText(audit().reviewTask.entityId).first()).toBeVisible();
 
   // 「修正并通过」只接受所属模块给出的候选集身份版本。复核详情未返回候选引用时它
   // 按业务不可用呈现，页面不得自造候选，也不得把候选输入框摆在决定之前。
+  const candidates = page.locator('[data-review-candidates="true"]');
+  await expect(candidates).toHaveAttribute("data-review-candidates-state", "empty");
   await expect(
-    page.getByText("复核详情未返回修正候选引用，「修正并通过」在当前候选集下业务不可用。"),
+    candidates.getByText("复核详情未返回修正候选引用，「修正并通过」在当前候选集下业务不可用。"),
   ).toBeVisible();
-  const revised = page.getByRole("button", { name: "修正并通过", exact: true });
+  await expect(candidates.locator("[data-identification-candidate]")).toHaveCount(0);
+  const revised = page
+    .locator('[data-review-decision="approve-revised-candidate"]')
+    .getByRole("button", { name: "修正并通过", exact: true });
   await expect(revised).toBeVisible();
   await expect(revised).toBeDisabled();
 
-  // 真实提交一次按原样通过：决定经 C07 命令落库，并在队列页按精确引用回显。
-  await gotoSpa(page, withProject("/review"));
-  const row = page.locator("tr", { hasText: audit().reviewTask.entityId });
+  // 真实提交一次按原样通过：决定经 C07 命令落库，并在总览待办页签的队列区域按精确引用回显。
+  await gotoSpa(page, withProject("/overview", { tab: "todo" }));
+  const queue = page.locator('[data-review-queue-section="true"]');
+  const row = queue.locator("tr", { hasText: audit().reviewTask.entityId });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "通过", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "确认提交" }).click();
-  const outcome = page.locator("li", { hasText: audit().reviewTask.entityId }).first();
+  const outcome = queue.locator(".rq-outcomes li", { hasText: audit().reviewTask.entityId });
   await expect(outcome.getByText(/已登记（决定 review-decision-/)).toBeVisible();
 
   // 决定之后该任务不再是待决：队列行不再给出决定入口。
-  const decidedRow = page.locator("tr", { hasText: audit().reviewTask.entityId });
+  const decidedRow = queue.locator("tr", { hasText: audit().reviewTask.entityId });
   await expect(decidedRow.getByRole("button", { name: "通过", exact: true })).toHaveCount(0);
 });
 
 test("授权撤销在同一个账号上关闭已成立的读取", async ({ page }) => {
-  await loginViewer(page, withProject("/review/audit"));
+  // CH-9：`/review/audit` 不再随旧复核前缀解析，审计的规范地址是 `/review-audit/audit`。
+  await loginViewer(page, withProject("/review-audit/audit"));
   const beforeRevoke = await submitQueryRequest(page, "review-audit.read", {
     kind: "activities",
     pageSize: 25,

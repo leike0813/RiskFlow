@@ -12,38 +12,45 @@ export type WebNavigationItemV1 = Readonly<{
   requiredCapability: ModuleCapabilityV1;
 }>;
 
+/**
+ * 六项一级业务导航（design D-10）。
+ *
+ * 复核与审计不再是独立一级入口：精确复核固定归入总览的待办来源区，
+ * 旧 `/review-audit` 与 `/review` 根永久解析到 `/overview?tab=todo`。
+ * Agent 与系统管理是辅助入口，不占一级业务导航。
+ */
 export const WEB_NAVIGATION_V1: readonly WebNavigationItemV1[] = Object.freeze([
   Object.freeze({
     id: "overview" as const,
-    label: "风险态势",
+    label: "风险总览",
     routeId: "overview.root" as const,
     path: "/overview",
     requiredCapability: "projection.query" as const,
   }),
   Object.freeze({
     id: "projects" as const,
-    label: "工程项目",
+    label: "工程",
     routeId: "projects.root" as const,
     path: "/projects",
     requiredCapability: "engineering-data.read" as const,
   }),
   Object.freeze({
     id: "identification" as const,
-    label: "风险识别",
+    label: "识别",
     routeId: "identification.root" as const,
     path: "/identification",
     requiredCapability: "risk-identification.read" as const,
   }),
   Object.freeze({
     id: "assessment" as const,
-    label: "风险评估",
+    label: "评估",
     routeId: "assessment.root" as const,
     path: "/assessment",
     requiredCapability: "risk-assessment.read" as const,
   }),
   Object.freeze({
     id: "warnings" as const,
-    label: "预警处置",
+    label: "预警与处置",
     routeId: "warnings.root" as const,
     path: "/warnings",
     requiredCapability: "warning-response.read" as const,
@@ -54,13 +61,6 @@ export const WEB_NAVIGATION_V1: readonly WebNavigationItemV1[] = Object.freeze([
     routeId: "knowledge.root" as const,
     path: "/knowledge",
     requiredCapability: "knowledge-modeling.read" as const,
-  }),
-  Object.freeze({
-    id: "reviews" as const,
-    label: "复核与审计",
-    routeId: "review-audit.root" as const,
-    path: "/review-audit",
-    requiredCapability: "review-audit.read" as const,
   }),
 ]);
 

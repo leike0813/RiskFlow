@@ -104,6 +104,10 @@ button[disabled] {
   gap: 0.75rem;
 }
 
+.app-header a {
+  color: #fff;
+}
+
 .app-nav {
   grid-column: 1;
   grid-row: 2;
@@ -268,24 +272,103 @@ button[disabled] {
   border-radius: 0.25rem;
 }
 
-.dock-evidence dl {
+.app-context-details {
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  /* 窄宽（原生缩放 200%）下上下文摘要不撑宽主区：内容自己横向滚动。 */
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.app-context-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.context-evidence dl {
   margin: 0;
 }
 
-.dock-evidence dl > div {
+.context-evidence dl > div {
   display: grid;
   grid-template-columns: 6rem minmax(0, 1fr);
   gap: 0.5rem;
 }
 
-.dock-evidence dt {
+.context-evidence dt {
   color: var(--text-2);
 }
 
-.dock-evidence dd {
+.context-evidence dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* CH-9：待办在停靠区与总览主区共用同一份内容与样式。 */
+.todo-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-group + .todo-group {
+  margin-top: 1rem;
+}
+
+.todo-group-title,
+.todo-source-title {
+  margin: 0 0 0.5rem;
+  font-size: var(--text-md, 1rem);
+}
+
+.todo-source {
+  padding: 0.5rem 0;
+}
+
+.todo-source + .todo-source {
+  border-top: 1px solid var(--border);
+}
+
+.todo-count,
+.todo-empty {
+  margin: 0 0 0.25rem;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.todo-items {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.todo-items li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.5rem;
+  padding: 0.35rem 0;
+}
+
+.todo-summary {
+  min-width: 0;
+}
+
+.todo-time {
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.todo-link {
+  grid-column: 2;
+  font-size: var(--text-sm);
+}
+
+.todo-more {
+  margin-top: 0.35rem;
 }
 
 .page-frame {

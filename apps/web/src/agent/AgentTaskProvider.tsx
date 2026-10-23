@@ -22,10 +22,16 @@ import {
 
 import {
   agentReadFailureOf,
+  readAgentCandidateValidation,
+  readAgentTaskActions,
+  readAgentTaskCandidates,
   readAgentTaskDetail,
   readAgentLaunchContext,
   readAgentTaskList,
+  type AgentActionEntryView,
+  type AgentCandidateEntryView,
   type AgentReadFailureView,
+  type AgentValidationCheckView,
   type AgentLaunchContextView,
   type AgentTaskDetailView,
   type AgentTaskListView,
@@ -57,12 +63,40 @@ export interface AgentTaskSnapshot {
   readonly lastUpdatedAt?: string;
 }
 
+/**
+ * 一段有界读的页状态。
+ * 四段各自持有自己的游标与失败：某段读失败只留在本段，不抹掉其它段与任务正文。
+ */
+export interface AgentSegmentState<T> {
+  readonly items: readonly T[];
+  readonly nextCursor?: string;
+  readonly loading: boolean;
+  readonly failure?: AgentReadFailureView;
+}
+
+/** 逐项校验绑定一个候选版本：切候选必须清游标与已读项。 */
+export interface AgentValidationSegmentState extends AgentSegmentState<AgentValidationCheckView> {
+  readonly candidateVersion?: number;
+}
+
+const EMPTY_SEGMENT: AgentSegmentState<never> = Object.freeze({ items: [], loading: false });
+
 export interface AgentTaskContextValue extends AgentTaskSnapshot {
   readonly allowed: boolean;
+  /** 四段页事实：与目录/详情同一份刷新，不另发轮询。 */
+  readonly actionPage: AgentSegmentState<AgentActionEntryView>;
+  readonly candidatePage: AgentSegmentState<AgentCandidateEntryView>;
+  readonly validationPage: AgentValidationSegmentState;
   setFilters: (next: AgentTaskFilters) => void;
   openTask: (taskRef: Pick<AgentTaskRefView, "kind" | "reference">) => void;
   closeTask: () => void;
   refreshNow: () => void;
+  /** 显式续读一页；没有下一游标或正在读时不发请求。 */
+  continueActions: () => void;
+  continueCandidates: () => void;
+  continueValidation: () => void;
+  /** 绑定候选版本读取逐项校验；换候选先清游标，传 undefined 收起。 */
+  selectCandidateVersion: (candidateVersion: number | undefined) => void;
 }
 
 const EMPTY_SNAPSHOT: AgentTaskSnapshot = { generation: 0, loading: false };
@@ -72,6 +106,43 @@ interface AgentReadOutcome<T> {
   readonly value?: T;
   readonly failure?: AgentReadFailureView;
 }
+
+interface PageShape<T> {
+  readonly items: readonly T[];
+  readonly nextCursor?: string;
+}
+
+/**
+ * 把一次页读结果并入本段：`append` 追加，否则替换；失败时保留已读项与游标。
+ * 预览/替换都不重算台账，页只由服务端游标决定。
+ */
+const mergePage = <T,>(
+  current: AgentSegmentState<T>,
+  outcome: AgentReadOutcome<PageShape<T>>,
+  loading: boolean,
+  append: boolean,
+): AgentSegmentState<T> => {
+  if (loading)
+    return append
+      ? {
+          items: current.items,
+          loading: true,
+          ...(current.nextCursor === undefined ? {} : { nextCursor: current.nextCursor }),
+        }
+      : { items: [], loading: true };
+  const page = outcome.value;
+  if (page !== undefined)
+    return {
+      items: append ? [...current.items, ...page.items] : page.items,
+      ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+      loading: false,
+    };
+  return {
+    ...current,
+    loading: false,
+    ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
+  };
+};
 
 const AgentTaskContext = createContext<AgentTaskContextValue | null>(null);
 
@@ -114,10 +185,25 @@ export function AgentTaskProvider(props: {
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const abortRef = useRef<AbortController | undefined>(undefined);
 
+  // 四段页事实：游标与已在途的页请求同样只属于本 Provider。
+  const [actionPage, setActionPage] =
+    useState<AgentSegmentState<AgentActionEntryView>>(EMPTY_SEGMENT);
+  const [candidatePage, setCandidatePage] =
+    useState<AgentSegmentState<AgentCandidateEntryView>>(EMPTY_SEGMENT);
+  const [validationPage, setValidationPage] = useState<AgentValidationSegmentState>(EMPTY_SEGMENT);
+  // 段读代际：只在任务身份变化时自增，使迟到页无法写回另一份任务的段状态。
+  const segmentGenerationRef = useRef(0);
+  const pageControllersRef = useRef(new Set<AbortController>());
+  const selectedCandidateRef = useRef<number | undefined>(undefined);
+  // 完整任务引用由详情读给出：段的窄读需要完整身份，不接受 state 版本冒充。
+  const taskRefValueRef = useRef<AgentTaskRefView | undefined>(undefined);
+
   const clearPending = useCallback(() => {
     generationRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = undefined;
+    for (const controller of pageControllersRef.current) controller.abort();
+    pageControllersRef.current.clear();
     if (timerRef.current !== undefined) {
       clearTimeout(timerRef.current);
       timerRef.current = undefined;
@@ -142,6 +228,122 @@ export function AgentTaskProvider(props: {
     setTaskRef(undefined);
     setFiltersState({});
   }, [allowed, clearPending]);
+
+  /**
+   * 段读的收口：独立在途、独立失败。任务身份变化后迟到的页由代际丢弃；
+   * 失败只写本段 `failure`，已读项、游标与任务正文都保留。
+   */
+  const readSegment = useCallback(
+    async <T,>(
+      read: (signal: AbortSignal) => Promise<PageShape<T>>,
+      write: (outcome: AgentReadOutcome<PageShape<T>>, loading: boolean) => void,
+    ): Promise<void> => {
+      const controller = new AbortController();
+      const segmentGeneration = segmentGenerationRef.current;
+      pageControllersRef.current.add(controller);
+      write({}, true);
+      try {
+        const value = await read(controller.signal);
+        if (segmentGeneration === segmentGenerationRef.current && !controller.signal.aborted)
+          write({ value }, false);
+      } catch (error) {
+        if (segmentGeneration === segmentGenerationRef.current && !controller.signal.aborted)
+          write({ failure: agentReadFailureOf(error) }, false);
+      } finally {
+        pageControllersRef.current.delete(controller);
+      }
+    },
+    [],
+  );
+
+  const loadActionPage = useCallback(
+    (taskRefValue: AgentTaskRefView, cursor: string | undefined, append: boolean) => {
+      const projectId = props.projectId;
+      if (projectId === undefined) return;
+      void readSegment(
+        (signal) =>
+          readAgentTaskActions(
+            projectId,
+            taskRefValue,
+            cursor === undefined ? {} : { cursor },
+            signal,
+          ),
+        (outcome, loading) =>
+          setActionPage((current) => mergePage(current, outcome, loading, append)),
+      );
+    },
+    [props.projectId, readSegment],
+  );
+
+  const loadCandidatePage = useCallback(
+    (taskRefValue: AgentTaskRefView, cursor: string | undefined, append: boolean) => {
+      const projectId = props.projectId;
+      if (projectId === undefined) return;
+      void readSegment(
+        (signal) =>
+          readAgentTaskCandidates(
+            projectId,
+            taskRefValue,
+            cursor === undefined ? {} : { cursor },
+            signal,
+          ),
+        (outcome, loading) =>
+          setCandidatePage((current) => mergePage(current, outcome, loading, append)),
+      );
+    },
+    [props.projectId, readSegment],
+  );
+
+  const loadValidationPage = useCallback(
+    (
+      taskRefValue: AgentTaskRefView,
+      candidateVersion: number,
+      cursor: string | undefined,
+      append: boolean,
+    ) => {
+      const projectId = props.projectId;
+      if (projectId === undefined) return;
+      void readSegment(
+        (signal) =>
+          readAgentCandidateValidation(
+            projectId,
+            taskRefValue,
+            candidateVersion,
+            cursor === undefined ? {} : { cursor },
+            signal,
+          ),
+        (outcome, loading) => {
+          // 切候选后，旧候选的迟到页不得写进新候选的段。
+          if (selectedCandidateRef.current !== candidateVersion) return;
+          setValidationPage((current) => ({
+            ...mergePage(current, outcome, loading, append),
+            candidateVersion,
+          }));
+        },
+      );
+    },
+    [props.projectId, readSegment],
+  );
+
+  const pagedIdentity =
+    snapshot.taskRef === undefined
+      ? ""
+      : `${snapshot.taskRef.reference.entityId}|${snapshot.taskRef.reference.versionId}`;
+
+  // 任务身份变化即作废旧游标与已读页；不随每次节拍刷新重建，读者的翻页位置因此保持。
+  useEffect(() => {
+    segmentGenerationRef.current += 1;
+    for (const controller of pageControllersRef.current) controller.abort();
+    pageControllersRef.current.clear();
+    selectedCandidateRef.current = undefined;
+    setActionPage(EMPTY_SEGMENT);
+    setCandidatePage(EMPTY_SEGMENT);
+    setValidationPage(EMPTY_SEGMENT);
+    const selected = taskRefValueRef.current;
+    if (selected === undefined || !allowed || props.projectId === undefined) return;
+    loadActionPage(selected, undefined, false);
+    loadCandidatePage(selected, undefined, false);
+  }, [pagedIdentity, allowed, props.projectId, loadActionPage, loadCandidatePage]);
 
   const load = useCallback(
     async (generation: number) => {
@@ -187,6 +389,8 @@ export function AgentTaskProvider(props: {
             : await read(() => readAgentLaunchContext(projectId, selectedRef, controller.signal));
         // 代际不匹配说明工程已切换或会话已注销；中止的读同样不写回。
         if (generation !== generationRef.current || controller.signal.aborted) return;
+        // 段的窄读需要完整任务身份；迟到或中止的响应不更新这份引用。
+        if (selectedRef !== undefined) taskRefValueRef.current = selectedRef;
         const failure = listed.failure ?? detailed.failure ?? launched.failure;
         const lastUpdatedAt = new Date().toISOString();
         if (failure !== undefined) {
@@ -212,10 +416,12 @@ export function AgentTaskProvider(props: {
           current.generation === generation
             ? {
                 generation,
-                ...(selectedRef === undefined ? {} : { taskRef: selectedRef }),
                 ...(listed.value === undefined ? {} : { list: listed.value }),
-                ...(detailed.value === undefined ? {} : { detail: detailed.value }),
                 ...(launched.value === undefined ? {} : { launchContext: launched.value }),
+                // 关闭任务后不再回填上一份任务与详情：段落、正文同时归零。
+                ...(selectedRef === undefined || detailed.value === undefined
+                  ? {}
+                  : { taskRef: selectedRef, detail: detailed.value }),
                 loading: false,
                 error: "",
                 failure: undefined,
@@ -254,14 +460,68 @@ export function AgentTaskProvider(props: {
     () => ({
       ...snapshot,
       allowed,
+      actionPage,
+      candidatePage,
+      validationPage,
       setFilters: (next) => setFiltersState(next),
       openTask: (next) => setTaskRef(next),
       closeTask: () => setTaskRef(undefined),
       refreshNow: () => {
         void load(generationRef.current);
       },
+      continueActions: () => {
+        const selected = taskRefValueRef.current;
+        if (selected === undefined || actionPage.loading || actionPage.nextCursor === undefined)
+          return;
+        loadActionPage(selected, actionPage.nextCursor, true);
+      },
+      continueCandidates: () => {
+        const selected = taskRefValueRef.current;
+        if (
+          selected === undefined ||
+          candidatePage.loading ||
+          candidatePage.nextCursor === undefined
+        )
+          return;
+        loadCandidatePage(selected, candidatePage.nextCursor, true);
+      },
+      continueValidation: () => {
+        const selected = taskRefValueRef.current;
+        const candidateVersion = validationPage.candidateVersion;
+        if (
+          selected === undefined ||
+          candidateVersion === undefined ||
+          validationPage.loading ||
+          validationPage.nextCursor === undefined
+        )
+          return;
+        loadValidationPage(selected, candidateVersion, validationPage.nextCursor, true);
+      },
+      selectCandidateVersion: (candidateVersion) => {
+        if (candidateVersion === selectedCandidateRef.current) return;
+        // 校验读绑定候选版本：换候选先清游标与已读项，再按新版本读第一页。
+        selectedCandidateRef.current = candidateVersion;
+        setValidationPage(
+          candidateVersion === undefined
+            ? EMPTY_SEGMENT
+            : { candidateVersion, items: [], loading: false },
+        );
+        const selected = taskRefValueRef.current;
+        if (selected === undefined || candidateVersion === undefined) return;
+        loadValidationPage(selected, candidateVersion, undefined, false);
+      },
     }),
-    [allowed, snapshot, load],
+    [
+      allowed,
+      snapshot,
+      actionPage,
+      candidatePage,
+      validationPage,
+      load,
+      loadActionPage,
+      loadCandidatePage,
+      loadValidationPage,
+    ],
   );
 
   return <AgentTaskContext.Provider value={value}>{props.children}</AgentTaskContext.Provider>;

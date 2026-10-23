@@ -25,6 +25,11 @@ import {
 } from "../src/shared/actions.js";
 import { navigationPermission, WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
 import {
+  isSearchShortcutV1,
+  searchRequestForV1,
+  searchResultIndexForKeyV1,
+} from "../src/shell/SearchPanel.js";
+import {
   parseAssessmentMatrixSelection,
   parseAssessmentRecordsSelection,
   parseAssessmentStartSelection,
@@ -267,7 +272,7 @@ describe("C37 旧前缀别名与质量子路径", () => {
     expect(resolveWebRoute("/review")).toEqual({
       kind: "redirect",
       from: "/review",
-      to: "/review-audit",
+      to: "/overview?tab=todo",
     });
     expect(resolveWebRoute("/project?revision=7").to).toBe("/projects?revision=7");
     // 已登记的详情模板按段边界透传 search 与编码后的路径身份。
@@ -322,7 +327,8 @@ describe("C37 旧前缀别名与质量子路径", () => {
     ]) {
       expect(applyWebPathAliasV1(unknown, "", BUSINESS_ROUTE_REGISTRY_V1)).toBeUndefined();
     }
-    expect(applyWebPathAliasV1("/review-audit")).toBeUndefined();
+    // 旧复核根不再走前缀别名，而是按完整模板永久解析到总览待办页签。
+    expect(applyWebPathAliasV1("/review-audit")).toBe("/overview?tab=todo");
     expect(applyWebPathAliasV1("/projection")).toBeUndefined();
     expect(resolveWebRoute("/projects").kind).toBe("matched");
   });
@@ -345,6 +351,34 @@ describe("C37 旧前缀别名与质量子路径", () => {
     expect(applyWebPathAliasV1("/review-audit/runs/extra")).toBeUndefined();
     expect(applyWebPathAliasV1("/review/runs/extra")).toBeUndefined();
     expect(resolveWebRoute("/review-audit/runs/extra").kind).toBe("not-found");
+  });
+
+  it("旧复核根换成待办页签，但既有子路径转换保持可用", () => {
+    // 根：两条旧根都永久解析到总览待办页签。
+    expect(applyWebPathAliasV1("/review-audit")).toBe("/overview?tab=todo");
+    expect(applyWebPathAliasV1("/review")).toBe("/overview?tab=todo");
+    // 既有子路径转换保持：审计与追溯不被根替换吞掉。
+    expect(
+      applyWebPathAliasV1("/review/audit", "?project=project-1", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBe("/review-audit/audit?project=project-1");
+    expect(
+      applyWebPathAliasV1("/review/trace", "?project=project-1", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBe("/review-audit/trace?project=project-1");
+    // 旧识别复核与旧通用任务模板解析到同一任务身份版本。
+    expect(
+      applyWebPathAliasV1(
+        "/review/identification/task-1",
+        "?version=3",
+        BUSINESS_ROUTE_REGISTRY_V1,
+      ),
+    ).toBe("/review-audit/tasks/task-1?version=3");
+    expect(
+      applyWebPathAliasV1("/review/tasks/task-1", "?version=3", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBe("/review-audit/tasks/task-1?version=3");
+    // 旧未知后缀不重定向：别名不得把未知对象变成另一个合法页面。
+    expect(
+      applyWebPathAliasV1("/review/unknown-child", "", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toBeUndefined();
   });
 
   it("评估旧地址只换承载，非法选择原样交给目标页", () => {
@@ -734,5 +768,47 @@ describe("处置双版本与永久入口选择", () => {
     expect(calibration.searchParams.get("version")).toBe("cv2");
     expect(calibration.searchParams.get("revision")).toBe("rev1");
     expect(calibration.searchParams.has("execution")).toBe(false);
+  });
+});
+
+describe("CH-9 搜索输入与快捷键", () => {
+  it("空关键词不构造搜索请求，类型筛选与游标原样进入请求", () => {
+    // 空输入只给导航快捷入口：没有请求就没有业务搜索。
+    expect(searchRequestForV1("", "全部")).toBeUndefined();
+    expect(searchRequestForV1("   ", "warning-response-task")).toBeUndefined();
+    expect(searchRequestForV1("\n\t", "review-task", { cursor: "c1" })).toBeUndefined();
+
+    expect(searchRequestForV1(" 渗漏 ", "全部")).toEqual({ keyword: "渗漏" });
+    expect(searchRequestForV1("渗漏", "warning-response-task")).toEqual({
+      keyword: "渗漏",
+      objectType: "warning-response-task",
+    });
+    // 继续与重试是两种互斥位置，不得同时出现在同一请求里。
+    expect(searchRequestForV1("渗漏", "全部", { cursor: "next" })).toEqual({
+      keyword: "渗漏",
+      cursor: "next",
+    });
+    expect(searchRequestForV1("渗漏", "全部", { retryCursor: "same" })).toEqual({
+      keyword: "渗漏",
+      retryCursor: "same",
+    });
+  });
+
+  it("Ctrl/Meta+K 打开搜索，输入法组合期间不接管按键", () => {
+    expect(isSearchShortcutV1({ key: "k", ctrlKey: true })).toBe(true);
+    expect(isSearchShortcutV1({ key: "K", metaKey: true })).toBe(true);
+    expect(isSearchShortcutV1({ key: "k" })).toBe(false);
+    expect(isSearchShortcutV1({ key: "j", ctrlKey: true })).toBe(false);
+    expect(isSearchShortcutV1({ key: "k", ctrlKey: true, isComposing: true })).toBe(false);
+  });
+
+  it("方向键在结果列表内移动，越界回到确定位置", () => {
+    expect(searchResultIndexForKeyV1(-1, "ArrowDown", 3)).toBe(0);
+    expect(searchResultIndexForKeyV1(2, "ArrowDown", 3)).toBe(0);
+    expect(searchResultIndexForKeyV1(0, "ArrowUp", 3)).toBe(2);
+    expect(searchResultIndexForKeyV1(1, "End", 3)).toBe(2);
+    expect(searchResultIndexForKeyV1(1, "Home", 3)).toBe(0);
+    expect(searchResultIndexForKeyV1(1, "Enter", 3)).toBeUndefined();
+    expect(searchResultIndexForKeyV1(-1, "ArrowDown", 0)).toBeUndefined();
   });
 });

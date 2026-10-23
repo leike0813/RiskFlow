@@ -72,16 +72,36 @@ const providers = (overrides = {}) => {
     knowledgeModeling: stub(["govern", "resolve", "retrieve"]),
     applicableRuleSetAssembly: stub(["assemble"]),
     riskIdentification: stub(["plan", "analyze", "finalize"]),
-    riskIdentificationRead: stub(["read", "readDashboard"]),
+    riskIdentificationRead: stub(["read", "readDashboard", "search"]),
     riskAssessment: stub(["prepare", "evaluate"]),
-    riskAssessmentRead: stub(["read", "readDashboard"]),
+    riskAssessmentRead: stub(["read", "readDashboard", "search"]),
     workflow: stub(["startRun", "resumeRun", "cancelRun"]),
     humanDecisionFeedback: stub(["record"]),
     reviewAudit: stub(["requestReview", "decideReview", "trace"]),
-    agentTask: stub(["startTask", "resumeTask", "cancelTask", "confirmCommand"]),
+    agentTask: stub([
+      "startTask",
+      "resumeTask",
+      "cancelTask",
+      "confirmCommand",
+      "readTodoCommands",
+    ]),
     agentTaskRead: stub(["read"]),
-    warningLifecycle: stub(["open", "acknowledge", "closeTask", "read", "readDashboard"]),
-    recommendation: stub(["measureCandidates", "createCandidate", "validateAndRecord"]),
+    warningLifecycle: stub([
+      "open",
+      "acknowledge",
+      "closeTask",
+      "read",
+      "readDashboard",
+      "search",
+      "readTodoWarnings",
+      "readTodoRecommendations",
+    ]),
+    recommendation: stub([
+      "measureCandidates",
+      "createCandidate",
+      "validateAndRecord",
+      "readTodoCandidates",
+    ]),
     responseLifecycle: stub(["calculateDeviation"]),
     calibration: stub(["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"]),
     transactionUnit: stub(["execute"]),
@@ -177,6 +197,9 @@ describe("生产 API 全端口装配契约", () => {
           closeTask: (command) => (calls.push(["warning.closeTask", command.kind]), "closed"),
           read: () => undefined,
           readDashboard: () => undefined,
+          search: () => undefined,
+          readTodoWarnings: () => undefined,
+          readTodoRecommendations: () => undefined,
         },
         recommendation: {
           measureCandidates: () => undefined,
@@ -188,6 +211,7 @@ describe("生产 API 全端口装配契约", () => {
             calls.push(["recommendation.validateAndRecord", command.kind]),
             "recorded"
           ),
+          readTodoCandidates: () => undefined,
         },
         responseLifecycle: {
           calculateDeviation: (command) => (
@@ -315,10 +339,24 @@ describe("生产 API 全端口装配契约", () => {
             redacted: false,
           }),
         },
-        riskIdentificationRead: tracking("riskRecords"),
-        riskAssessmentRead: tracking("assessments"),
+        riskIdentificationRead: {
+          ...tracking("riskRecords"),
+          search: async () => ({ kind: "ready", items: [] }),
+        },
+        riskAssessmentRead: {
+          ...tracking("assessments"),
+          search: async () => ({ kind: "ready", items: [] }),
+        },
         warningLifecycle: {
-          ...stub(["open", "acknowledge", "closeTask", "read"]),
+          ...stub([
+            "open",
+            "acknowledge",
+            "closeTask",
+            "read",
+            "search",
+            "readTodoWarnings",
+            "readTodoRecommendations",
+          ]),
           readDashboard: async () => {
             calls.push("warnings");
             return { kind: "failed", error: denied };

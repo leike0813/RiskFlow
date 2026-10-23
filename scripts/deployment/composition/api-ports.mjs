@@ -34,6 +34,10 @@ import { createPostgresQualityProjectionAdapter } from "../../../packages/adapte
 import { ReportExportPolicyV1Schema } from "../../../packages/core/dist/workflow/index.js";
 import { createRiskDashboardReadService } from "../../../packages/core/dist/risk-dashboard/index.js";
 import {
+  createReviewTodoReadService,
+  createSearchReadService,
+} from "../../../packages/core/dist/search-dock/index.js";
+import {
   SYSTEM_OPERATIONS_REASON_CODES_V1,
   SYSTEM_OPERATIONS_COMPONENT_IDS_V1,
   SYSTEM_OPERATIONS_TIMEOUT_MS_V1,
@@ -67,7 +71,7 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
   reviewAudit: ["requestReview", "decideReview", "trace"],
   reviewQueueRead: ["read"],
   reviewAuditRead: ["read"],
-  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand"],
+  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand", "readTodoCommands"],
   agentTaskRead: ["read"],
   workflow: ["startRun", "resumeRun", "cancelRun"],
   projection: ["query", "subscribe", "export"],
@@ -81,6 +85,10 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
   projectAccessPresentation: ["read"],
   // CH-3：仪表盘公共读面由六个来源的所属窄读组合而成，缺一个来源即拒绝装配。
   riskDashboardRead: ["read"],
+  // CH-9：搜索与待办公共读面由五个搜索来源与四个待办来源的所属窄读组合而成，
+  // 缺任一来源即拒绝装配，不补空来源冒充「无事项」。
+  searchRead: ["read"],
+  reviewTodoRead: ["read"],
   // CH-4 工程工作区：修订与精确读来自真实工作区适配器，缺真实实例即拒绝装配。
   engineeringWorkspace: ["revise", "read"],
   // CH-4 工程访问维护：经理作用域目录与四类动作来自 C06 真实实现。
@@ -129,15 +137,24 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
   applicableRuleSetAssembly: ["assemble"],
   riskIdentification: ["plan", "analyze", "finalize"],
   // CH-3：三个所属窄读方法是仪表盘来源的实现本体，缺任一即拒绝装配。
-  riskIdentificationRead: ["read", "readDashboard"],
+  riskIdentificationRead: ["read", "readDashboard", "search"],
   riskAssessment: ["prepare", "evaluate"],
-  riskAssessmentRead: ["read", "readDashboard"],
+  riskAssessmentRead: ["read", "readDashboard", "search"],
   workflow: ["startRun", "resumeRun", "cancelRun"],
   humanDecisionFeedback: ["record"],
   reviewAudit: ["requestReview", "decideReview", "trace"],
-  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand"],
+  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand", "readTodoCommands"],
   agentTaskRead: ["read"],
-  warningLifecycle: ["open", "acknowledge", "closeTask", "read", "readDashboard"],
+  warningLifecycle: [
+    "open",
+    "acknowledge",
+    "closeTask",
+    "read",
+    "readDashboard",
+    "search",
+    "readTodoWarnings",
+    "readTodoRecommendations",
+  ],
   recommendation: ["measureCandidates", "createCandidate", "validateAndRecord"],
   responseLifecycle: ["calculateDeviation"],
   calibration: ["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"],
@@ -428,6 +445,27 @@ export const createDeploymentApiPortsV1 = (options) => {
     authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
     ...(options.now === undefined ? {} : { now: options.now }),
   });
+  // CH-9：搜索与待办只组合所属来源的窄读方法，不在此处另写聚合规则或 SQL。
+  const searchDockOptions = {
+    searchSources: {
+      riskRecords: options.riskIdentificationRead,
+      sourceVersions: engineeringDataCatalog,
+      warningTasks: options.warningLifecycle,
+      reviewTasks: reviewQueueRead,
+      assessmentRecords: options.riskAssessmentRead,
+    },
+    todoSources: {
+      reviews: reviewQueueRead,
+      warnings: options.warningLifecycle,
+      commands: options.agentTask,
+      // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
+      recommendations: options.warningLifecycle,
+    },
+    authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
+    ...(options.now === undefined ? {} : { now: options.now }),
+  };
+  const searchRead = createSearchReadService(searchDockOptions);
+  const reviewTodoRead = createReviewTodoReadService(searchDockOptions);
 
   const ports = {
     ...(options.sourceOriginal === undefined ? {} : { sourceOriginal: options.sourceOriginal }),
@@ -496,6 +534,9 @@ export const createDeploymentApiPortsV1 = (options) => {
     projectAccessPresentation: options.access.projectAccessPresentation,
     // CH-3：仪表盘公共读面。
     riskDashboardRead,
+    // CH-9：搜索与待办公共读面；五个搜索来源与四个待办来源各自按当前分支判权。
+    searchRead,
+    reviewTodoRead,
     // CH-4：工程工作区只组合所属领域的真实窄读，不在此处另造接入关系。
     engineeringWorkspace: createPostgresEngineeringWorkspaceAdapter({
       access: options.access,

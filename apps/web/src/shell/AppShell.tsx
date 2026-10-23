@@ -1,8 +1,15 @@
-import { useEffect, useState, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import type { ModuleCapabilityV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
-import type { SafeHttpErrorV1 } from "../api/errors.js";
+import { decodeSafeHttpError, type SafeHttpErrorV1 } from "../api/errors.js";
 import { focusMainHeading } from "../shared/focus.js";
 import { useEngineeringOptional } from "../api/engineering.js";
 import { readAssessmentSourceSelection } from "../api/client.js";
@@ -18,9 +25,32 @@ import {
   RightDock,
   type AgentContributionV1,
   type DockPanelV1,
-  type EvidenceDockContentV1,
+  type TodoContributionV1,
 } from "./dock/RightDock.js";
+import { TodoPanel } from "./dock/TodoPanel.js";
+import { isSearchShortcutV1, SearchPanel } from "./SearchPanel.js";
 import "./AppShell.css";
+
+/** 上下文证据：结构定位必有，正文只在真实未脱敏时存在。 */
+export type ContextEvidenceV1 =
+  | Readonly<{
+      kind: "full";
+      sourceName: string;
+      chapterPath: string;
+      sourceSegmentId: string;
+      body: string;
+      monitoringSummary?: string | undefined;
+    }>
+  | Readonly<{
+      kind: "redacted";
+      sourceName: string;
+      chapterPath: string;
+      sourceSegmentId: string;
+    }>
+  | Readonly<{ kind: "error"; error: SafeHttpErrorV1 }>;
+
+/** 停靠区待办内容：外壳提供具体实现，停靠区只认识槽。 */
+const TODO_DOCK_CONTRIBUTION: TodoContributionV1 = { kind: "ready", slot: () => <TodoPanel /> };
 
 export type WebProjectOptionV1 = Readonly<{ projectId: string; label: string }>;
 export type WebSpatialScopeOptionV1 = Readonly<{ ref: SpatialScopeRefV1; label: string }>;
@@ -52,8 +82,17 @@ export type AppShellPropsV1 = Readonly<{
   onLogout?: (() => Promise<void>) | undefined;
   /** 是否已建立正式会话；未认证时不渲染登出入口。 */
   sessionAuthenticated?: boolean;
+  /**
+   * 当前会话的系统管理资格，只来自服务端身份事实。
+   * 资格未知（undefined）时不呈现管理入口，也不据此推断工程业务权。
+   */
+  systemAdministrator?: boolean | undefined;
   initialDockPanel?: DockPanelV1 | undefined;
-  evidence?: EvidenceDockContentV1 | undefined;
+  /**
+   * 上下文证据与摘要：CH-9 起不再占用停靠区页签，改为随页面呈现的可折叠区域。
+   * 证据仍只在同一上下文修订内呈现，过期证据不展示正文。
+   */
+  evidence?: ContextEvidenceV1 | undefined;
   evidenceContextRevision?: number | undefined;
   contextSummary?: ReactNode | undefined;
   versionAuditSummary?: ReactNode | undefined;
@@ -67,6 +106,21 @@ const routeTitle = (route: WebRouteResolutionV1): string =>
     : route.kind === "redirect"
       ? "风险态势"
       : "页面不可用";
+
+/**
+ * CH-9 D-10：系统管理的五条既有管理地址。
+ *
+ * 全部来自已登记的业务路由（辅助入口，不占一级导航）。
+ * 入口只对当前服务端确认的系统管理员呈现，且不依赖工程上下文。
+ */
+const ADMINISTRATOR_MENU_V1: readonly Readonly<{ routeId: string; label: string }>[] =
+  Object.freeze([
+    Object.freeze({ routeId: "business.ops.access", label: "账号与权限" }),
+    Object.freeze({ routeId: "business.ops.data.sources", label: "数据来源" }),
+    Object.freeze({ routeId: "business.ops.health", label: "系统健康" }),
+    Object.freeze({ routeId: "business.ops.model.versions", label: "模型版本" }),
+    Object.freeze({ routeId: "business.ops.backup", label: "备份" }),
+  ]);
 
 const navigateClick = (
   event: MouseEvent<HTMLAnchorElement>,
@@ -85,6 +139,49 @@ const navigateClick = (
     return;
   event.preventDefault();
   onNavigate(routeId);
+};
+
+/**
+ * 上下文证据的只读呈现：脱敏只给结构定位，正文只在真实未脱敏时呈现，
+ * 安全错误只给码值，不泄露原始载荷。
+ */
+const ContextEvidence = ({ content }: { readonly content: ContextEvidenceV1 }): ReactNode => {
+  if (content.kind === "error") {
+    const safe = decodeSafeHttpError(content.error);
+    return (
+      <p data-evidence-state="error">
+        <code>{safe.code}</code>
+        <span>{safe.retryable ? "可重试" : "不可重试"}</span>
+        <span>{safe.requestId}</span>
+      </p>
+    );
+  }
+  return (
+    <div className="context-evidence" data-evidence-kind={content.kind}>
+      <dl>
+        <div>
+          <dt>资料</dt>
+          <dd>{content.sourceName}</dd>
+        </div>
+        <div>
+          <dt>章节</dt>
+          <dd>{content.chapterPath}</dd>
+        </div>
+        <div>
+          <dt>资料段标识</dt>
+          <dd>{content.sourceSegmentId}</dd>
+        </div>
+      </dl>
+      {content.kind === "redacted" ? (
+        <p data-redacted="true">资料正文已脱敏</p>
+      ) : (
+        <div>
+          <p>{content.body}</p>
+          {content.monitoringSummary === undefined ? null : <p>{content.monitoringSummary}</p>}
+        </div>
+      )}
+    </div>
+  );
 };
 
 /**
@@ -372,6 +469,7 @@ export const AppShell = ({
   onContextChange,
   onLogout,
   sessionAuthenticated,
+  systemAdministrator,
   initialDockPanel,
   evidence,
   evidenceContextRevision,
@@ -387,6 +485,8 @@ export const AppShell = ({
   // 不持久化也不影响导航条目本身——折叠不卸载导航、不丢焦点。
   const [navCompact, setNavCompact] = useState(false);
   const [dockPanel, setDockPanel] = useState<DockPanelV1>(initialDockPanel ?? "closed");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const logoutClick = (): void => {
     if (onLogout === undefined || logoutPending) return;
     setLogoutPending(true);
@@ -402,8 +502,52 @@ export const AppShell = ({
   useEffect(() => {
     focusMainHeading();
   }, [pathname, context.revision]);
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (
+        !isSearchShortcutV1({
+          key: event.key,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          isComposing: event.isComposing,
+        })
+      )
+        return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  // 工程切换后旧结果不属于当前工程：面板收起，结果随卸载清空。
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [context.projectId]);
+  const closeSearch = (): void => {
+    setSearchOpen(false);
+    searchTriggerRef.current?.focus({ preventScroll: true });
+  };
+  const visibleEvidence = evidenceContextRevision === context.revision ? evidence : undefined;
+  const hasContextDetails =
+    contextSummary !== undefined ||
+    versionAuditSummary !== undefined ||
+    relatedObjects !== undefined ||
+    visibleEvidence !== undefined;
   const activeSection = route.kind === "matched" ? route.route.section : null;
   const title = routeTitle(route);
+  /**
+   * CH-9 D-10：系统管理入口是用户菜单里的五条既有管理地址。
+   *
+   * 路径只从注册表解析：未登记的条目不发明路径，也不退化成别的合法对象。
+   * 管理入口与工程上下文相互独立——没有工程时同样可达。
+   */
+  const administratorEntries =
+    systemAdministrator === true
+      ? ADMINISTRATOR_MENU_V1.map((entry) => ({
+          ...entry,
+          path: routePathFor(entry.routeId, registry),
+        })).filter((entry): entry is typeof entry & { path: string } => entry.path !== undefined)
+      : [];
   return (
     <div
       className="app-shell"
@@ -416,7 +560,47 @@ export const AppShell = ({
       <header className="app-header">
         <p className="app-header-title">RiskFlow</p>
         <div className="app-header-meta" aria-label="用户入口">
+          {/*
+            CH-9 D-08：顶栏搜索是唯一打开手势之外的第二入口（Ctrl/Meta+K）。
+            面板挂在这里而不是页面里：它属于宿主外壳，跨页可用。
+          */}
+          <div className="app-search">
+            <button
+              ref={searchTriggerRef}
+              type="button"
+              data-search-trigger="true"
+              aria-expanded={searchOpen}
+              aria-controls={searchOpen ? "app-search-panel" : undefined}
+              onClick={() => {
+                if (searchOpen) closeSearch();
+                else setSearchOpen(true);
+              }}
+            >
+              搜索
+            </button>
+            {searchOpen ? (
+              <SearchPanel projectId={context.projectId} onClose={closeSearch} />
+            ) : null}
+          </div>
           <span>风险管理</span>
+          {systemAdministrator !== true ? null : administratorEntries.length === 0 ? (
+            <span data-user-role="administrator">系统管理员</span>
+          ) : (
+            <nav className="app-header-menu" aria-label="系统管理">
+              {administratorEntries.map((entry) => (
+                <a
+                  key={entry.routeId}
+                  className="app-header-link"
+                  data-user-role="administrator"
+                  data-administrator-route={entry.routeId}
+                  href={entry.path}
+                  onClick={(event) => navigateClick(event, entry.routeId, onNavigate)}
+                >
+                  {entry.label}
+                </a>
+              ))}
+            </nav>
+          )}
           <button type="button" disabled aria-disabled="true">
             通知
           </button>
@@ -483,6 +667,19 @@ export const AppShell = ({
         <p className="visually-hidden" role="status" aria-live="polite">
           {title}
         </p>
+        {/*
+          CH-9 D-08：原「上下文」停靠页签的摘要、版本审计、关联对象与证据内移到所属页面，
+          收在一处可操作的 details 里；证据仍只在同一上下文修订内呈现。
+        */}
+        {hasContextDetails ? (
+          <details className="app-context-details" data-context-details="true">
+            <summary>上下文与证据</summary>
+            {contextSummary}
+            {versionAuditSummary}
+            {relatedObjects}
+            {visibleEvidence === undefined ? null : <ContextEvidence content={visibleEvidence} />}
+          </details>
+        ) : null}
         {routeContent}
       </main>
       <RightDock
@@ -490,12 +687,7 @@ export const AppShell = ({
         onPanelChange={setDockPanel}
         capabilities={capabilities}
         capabilityFailure={capabilityFailure}
-        evidence={evidence}
-        evidenceContextRevision={evidenceContextRevision}
-        contextRevision={context.revision}
-        contextSummary={contextSummary}
-        versionAuditSummary={versionAuditSummary}
-        relatedObjects={relatedObjects}
+        todoContribution={TODO_DOCK_CONTRIBUTION}
         agentContribution={agentContribution}
       />
     </div>

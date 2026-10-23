@@ -71,6 +71,10 @@ import { createPostgresExternalRiskInputFactsReader } from "../../../packages/ad
 import { createRiskInputFactsReader } from "../../../packages/core/dist/risk-assessment/engine/index.js";
 import { createRiskDashboardReadService } from "../../../packages/core/dist/risk-dashboard/index.js";
 import {
+  createReviewTodoReadService,
+  createSearchReadService,
+} from "../../../packages/core/dist/search-dock/index.js";
+import {
   CALIBRATION_VALIDATION_POLICY,
   DEMO_FORECAST_POLICIES,
   DEMO_RUNTIME_POLICY_REFS,
@@ -4343,11 +4347,18 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     //
     // 五者的 C34 读视图只消费 db 与 C06 授权复验；策略、证明、图执行器等写路径接缝
     // 一律显式未接线——它们属于处置写入，不在本装配的读取面内。
+    // C41 决定读由下方 humanDecisionFeedback 提供；本持有者在构造完成后才被填实。
+    const recommendationRouteDecisionsRef = { current: undefined };
+    // C41 决定读在本适配器之后构造，因此这里转发到运行时的实际读入口，首次调用时解析。
+    const recommendationRouteDecisions = {
+      readRouteDecision: (input) => recommendationRouteDecisionsRef.current.readRouteDecision(input),
+    };
     const recommendation = createPostgresRecommendationAdapter({
       db: appRuntime.db,
       transactionUnit,
       access,
       artifactStore,
+      routeDecisions: recommendationRouteDecisions,
       reader: new PostgresRecommendationContextReader({
         db: appRuntime.db,
         artifactStore,
@@ -4565,6 +4576,8 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
       },
     });
+    // C41 决定读此时才可用：正式建议的未决判定只认它的真实决定。
+    recommendationRouteDecisionsRef.current = humanDecisionFeedback;
     const warningLifecycle = createPostgresWarningLifecycleAdapter({
       db: appRuntime.db,
       transactionUnit,
@@ -4907,6 +4920,31 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       },
     });
 
+    // CH-9：搜索与待办的来源与仪表盘同一批真实适配器。
+    const searchTodoSources = {
+      searchSources: {
+        riskRecords: identificationRead,
+        sourceVersions: engineeringDataCatalog,
+        warningTasks: warningLifecycle,
+        reviewTasks: createPostgresReviewQueueReadAdapter({
+          db: appRuntime.db,
+          authorization: access,
+        }),
+        assessmentRecords: assessmentEngine,
+      },
+      todoSources: {
+        reviews: createPostgresReviewQueueReadAdapter({
+          db: appRuntime.db,
+          authorization: access,
+        }),
+        warnings: warningLifecycle,
+        commands: cleaning.agentTaskAdapter,
+        // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
+        recommendations: warningLifecycle,
+      },
+      authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
+    };
+
     const api = buildApi({
       access,
       ports: {
@@ -4927,6 +4965,9 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           },
           authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
         }),
+        // CH-9：搜索与待办公共读面。
+        searchRead: createSearchReadService(searchTodoSources),
+        reviewTodoRead: createReviewTodoReadService(searchTodoSources),
         /**
          * C34 写命令接缝：HTTP 端口按公开命令联合分派到各领域适配器的真实方法。
          * 缺这一组注入，`warning-response.acknowledge` 等分支在 C30 直接 NOT_FOUND——

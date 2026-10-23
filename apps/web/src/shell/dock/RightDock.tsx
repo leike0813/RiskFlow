@@ -2,47 +2,29 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 
 import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
-import { decodeSafeHttpError, type SafeHttpErrorV1 } from "../../api/errors.js";
+import type { SafeHttpErrorV1 } from "../../api/errors.js";
 import { dockTabIndexForKey } from "../../shared/focus.js";
 
-export type DockPanelV1 = "closed" | "context" | "agent";
+export type DockPanelV1 = "closed" | "todo" | "agent";
 
-export type EvidenceDockContentV1 =
-  | Readonly<{
-      kind: "full";
-      sourceName: string;
-      chapterPath: string;
-      sourceSegmentId: string;
-      body: string;
-      monitoringSummary?: string | undefined;
-    }>
-  | Readonly<{
-      kind: "redacted";
-      sourceName: string;
-      chapterPath: string;
-      sourceSegmentId: string;
-    }>
-  | Readonly<{ kind: "error"; error: SafeHttpErrorV1 }>;
-
-export type AgentContributionV1 =
-  | Readonly<{ kind: "forbidden" }>
-  | Readonly<{ kind: "unavailable" }>
-  | Readonly<{ kind: "ready"; slot: AgentContributionSlotV1 }>;
+/** 停靠区实际页签：关闭态不是页签，只有能力位筛选后的贡献才会出现。 */
+export type DockTabV1 = Exclude<DockPanelV1, "closed">;
 
 /**
- * Agent 内容槽：Agent 域自己读共享任务事实，外壳只负责把它放进停靠区。
- * 外壳因此不需要认识任务身份——任务引用只有一份来源，不在外壳里复制。
+ * 停靠内容槽：待办与助手域各自读业务事实，外壳只负责把内容放进停靠区。
+ * 停靠区因此不需要认识任务、命令或复核身份——引用只有一份来源。
  */
-export type AgentContributionSlotV1 = () => ReactNode;
+export type DockContributionV1 =
+  | Readonly<{ kind: "forbidden" }>
+  | Readonly<{ kind: "unavailable" }>
+  | Readonly<{ kind: "ready"; slot: () => ReactNode }>;
+
+export type TodoContributionV1 = DockContributionV1;
+export type AgentContributionV1 = DockContributionV1;
 
 export type RightDockPropsV1 = Readonly<{
   initialPanel?: DockPanelV1 | undefined;
-  evidence?: EvidenceDockContentV1 | undefined;
-  evidenceContextRevision?: number | undefined;
-  contextRevision?: number | undefined;
-  contextSummary?: ReactNode | undefined;
-  versionAuditSummary?: ReactNode | undefined;
-  relatedObjects?: ReactNode | undefined;
+  todoContribution?: TodoContributionV1 | undefined;
   agentContribution?: AgentContributionV1 | undefined;
   /** 当前工程入口能力；未就绪时为 undefined，表示资格未知而不是无权。 */
   capabilities?: readonly ModuleCapabilityV1[] | undefined;
@@ -51,106 +33,49 @@ export type RightDockPropsV1 = Readonly<{
   onPanelChange?: ((panel: DockPanelV1) => void) | undefined;
 }>;
 
-export const isEvidenceInContext = (
-  evidenceContextRevision: number | undefined,
-  contextRevision: number | undefined,
-): boolean =>
-  evidenceContextRevision === contextRevision &&
-  (evidenceContextRevision !== undefined || contextRevision === undefined);
-
 /**
- * 证据确实过期：面板里持有一份证据，而它的上下文修订已与当前上下文对不上。
+ * CH-2 D-08 / CH-9 D-08：停靠贡献按入口资格独立筛选。
  *
- * 手里的证据为空时不算过期——业务页本来就没有证据可失效，停靠区据此收起会让
- * 「上下文」面板在每次打开时立刻关闭，连带 Agent 标签也变得难以到达。
+ * 待办读 `review-todo.read`、助手读 `agent-task.read`；两类入口权相互独立，
+ * 一项被拒只移除自己的页签，不影响另一项。能力未知（尚未读取）保留两个位置与原因；
+ * 只有两项都被当前工程确认拒绝时，停靠区才整体收起。
  */
-export const isEvidenceStale = (
-  evidence: EvidenceDockContentV1 | undefined,
-  evidenceInContext: boolean,
-): boolean => evidence !== undefined && !evidenceInContext;
+const DOCK_CONTRIBUTIONS_V1 = [
+  { id: "todo", requiredCapability: "review-todo.read" },
+  { id: "agent", requiredCapability: "agent-task.read" },
+] as const;
 
-const SafeError = ({ error }: { error: SafeHttpErrorV1 }): ReactNode => {
-  const safe = decodeSafeHttpError(error);
-  return (
-    <p data-dock-state="error">
-      <code>{safe.code}</code>
-      <span>{safe.retryable ? "可重试" : "不可重试"}</span>
-      <span>{safe.requestId}</span>
-    </p>
-  );
+export const dockContributionsV1 = (
+  capabilities: readonly ModuleCapabilityV1[] | undefined,
+): readonly DockTabV1[] =>
+  DOCK_CONTRIBUTIONS_V1.filter(
+    (contribution) =>
+      capabilities === undefined || capabilities.includes(contribution.requiredCapability),
+  ).map((contribution) => contribution.id);
+
+const DOCK_TAB_LABEL_V1: Record<DockTabV1, string> = {
+  todo: "待办",
+  agent: "助手工作",
 };
 
-const Evidence = ({ content }: { content: EvidenceDockContentV1 }): ReactNode => {
-  if (content.kind === "error") return <SafeError error={content.error} />;
-  return (
-    <div className="dock-evidence" data-evidence-kind={content.kind}>
-      <dl>
-        <div>
-          <dt>资料</dt>
-          <dd>{content.sourceName}</dd>
-        </div>
-        <div>
-          <dt>章节</dt>
-          <dd>{content.chapterPath}</dd>
-        </div>
-        <div>
-          <dt>资料段标识</dt>
-          <dd>{content.sourceSegmentId}</dd>
-        </div>
-      </dl>
-      {content.kind === "redacted" ? (
-        <p data-redacted="true">资料正文已脱敏</p>
-      ) : (
-        <div>
-          <p>{content.body}</p>
-          {content.monitoringSummary === undefined ? null : <p>{content.monitoringSummary}</p>}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const AgentPanel = ({
+const DockSlot = ({
   contribution,
+  unavailableText,
+  forbiddenText,
 }: {
-  contribution: AgentContributionV1 | undefined;
+  readonly contribution: DockContributionV1 | undefined;
+  readonly unavailableText: string;
+  readonly forbiddenText: string;
 }): ReactNode => {
   if (contribution === undefined || contribution.kind === "unavailable")
-    return <p data-dock-state="unavailable">Agent 功能当前不可用</p>;
-  if (contribution.kind === "forbidden") return <p data-dock-state="forbidden">无权使用 Agent</p>;
+    return <p data-dock-state="unavailable">{unavailableText}</p>;
+  if (contribution.kind === "forbidden") return <p data-dock-state="forbidden">{forbiddenText}</p>;
   return <div data-dock-state="ready">{contribution.slot()}</div>;
 };
 
-/**
- * CH-2 D-08：停靠贡献按入口资格独立筛选。
- *
- * 每一类贡献声明自己的入口能力位——待办读 `review-todo.read`、助手读 `agent-task.read`，
- * 上下文沿获准证据槽。两类入口权相互独立：不要求交集，单页签被拒不影响另一类。
- * 能力未知（尚未读取）保留位置与原因；已被当前工程确认拒绝时不再提供该页签。
- */
-export const dockContributionsV1 = (capabilities: readonly ModuleCapabilityV1[] | undefined) =>
-  (
-    [
-      { id: "context", requiredCapability: null },
-      { id: "agent", requiredCapability: "agent-task.read" },
-    ] as const
-  )
-    .filter(
-      (contribution) =>
-        contribution.requiredCapability === null ||
-        capabilities === undefined ||
-        capabilities.includes(contribution.requiredCapability),
-    )
-    .map((contribution) => contribution.id);
-
 export const RightDock = ({
   initialPanel = "closed",
-  evidence,
-  evidenceContextRevision,
-  contextRevision,
-  contextSummary,
-  versionAuditSummary,
-  relatedObjects,
+  todoContribution,
   agentContribution,
   capabilities,
   capabilityFailure,
@@ -164,9 +89,6 @@ export const RightDock = ({
   const panelHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previousPanel = useRef(panel);
-  const evidenceInContext = isEvidenceInContext(evidenceContextRevision, contextRevision);
-  const visibleEvidence = evidenceInContext ? evidence : undefined;
-  const staleEvidence = isEvidenceStale(evidence, evidenceInContext);
   useEffect(() => {
     if (allowedPanel === "closed" && previousPanel.current !== "closed")
       openButtonRef.current?.focus({ preventScroll: true });
@@ -180,12 +102,6 @@ export const RightDock = ({
       onPanelChange?.(allowedPanel);
     }
   }, [panel, allowedPanel, onPanelChange]);
-  useEffect(() => {
-    if (staleEvidence && allowedPanel === "context") {
-      setPanel("closed");
-      onPanelChange?.("closed");
-    }
-  }, [staleEvidence, onPanelChange, allowedPanel]);
   const changePanel = (next: DockPanelV1): void => {
     if (next !== "closed" && !contributions.includes(next)) return;
     setPanel(next);
@@ -204,13 +120,28 @@ export const RightDock = ({
     changePanel(contributions[next] ?? "closed");
     tabRefs.current[next]?.focus();
   };
+  if (contributions.length === 0)
+    // 两项入口权都被拒：停靠区整体收起，不渲染空页签或假计数。
+    return (
+      <aside
+        className="right-dock"
+        aria-label="待办与助手工作停靠区"
+        data-panel="closed"
+        data-dock-tabs=""
+      />
+    );
   return (
-    <aside className="right-dock" aria-label="上下文与 Agent 停靠区" data-panel={allowedPanel}>
+    <aside
+      className="right-dock"
+      aria-label="待办与助手工作停靠区"
+      data-panel={allowedPanel}
+      data-dock-tabs={contributions.join(",")}
+    >
       {allowedPanel === "closed" ? (
         <button
           ref={openButtonRef}
           type="button"
-          onClick={() => changePanel("context")}
+          onClick={() => changePanel(contributions[0] ?? "closed")}
           aria-controls="dock-panel"
         >
           打开停靠区
@@ -218,7 +149,7 @@ export const RightDock = ({
       ) : (
         <div id="dock-panel" className="dock-panel">
           <h2 ref={panelHeadingRef} tabIndex={-1} id="dock-panel-heading">
-            上下文与 Agent 停靠区
+            待办与助手工作停靠区
           </h2>
           {capabilityFailure === undefined ? null : (
             <p data-dock-state="capability-failed">
@@ -238,13 +169,14 @@ export const RightDock = ({
                   }}
                   type="button"
                   role="tab"
+                  data-dock-tab={tab}
                   aria-selected={allowedPanel === tab}
                   aria-controls={`dock-${tab}`}
                   tabIndex={allowedPanel === tab ? 0 : -1}
                   onClick={() => changePanel(tab)}
                   onKeyDown={(event) => onTabKeyDown(event, index)}
                 >
-                  {tab === "context" ? "上下文" : "Agent"}
+                  {DOCK_TAB_LABEL_V1[tab]}
                 </button>
               ))}
             </div>
@@ -252,16 +184,21 @@ export const RightDock = ({
               关闭
             </button>
           </div>
-          {allowedPanel === "context" ? (
-            <section id="dock-context" role="tabpanel" aria-label="上下文" tabIndex={0}>
-              {contextSummary}
-              {visibleEvidence === undefined ? null : <Evidence content={visibleEvidence} />}
-              {versionAuditSummary}
-              {relatedObjects}
+          {allowedPanel === "todo" ? (
+            <section id="dock-todo" role="tabpanel" aria-label="待办" tabIndex={0}>
+              <DockSlot
+                contribution={todoContribution}
+                unavailableText="待办功能当前不可用"
+                forbiddenText="无权读取待办"
+              />
             </section>
           ) : (
-            <section id="dock-agent" role="tabpanel" aria-label="Agent" tabIndex={0}>
-              <AgentPanel contribution={agentContribution} />
+            <section id="dock-agent" role="tabpanel" aria-label="助手工作" tabIndex={0}>
+              <DockSlot
+                contribution={agentContribution}
+                unavailableText="助手工作当前不可用"
+                forbiddenText="无权使用助手工作"
+              />
             </section>
           )}
         </div>
@@ -269,5 +206,3 @@ export const RightDock = ({
     </aside>
   );
 };
-
-export const ContextDock = RightDock;

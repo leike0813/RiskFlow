@@ -13,14 +13,23 @@ import { PresetRoleV1Schema, type PresetRoleV1 } from "@riskflow/contracts/vocab
 // CH-7（design D-02）升 v4 只追加 `warning-response.close-task` 分支：它复用既有
 // `warning-response.record` 能力，因此只有持有全部分支的项目风险经理得到关闭权；
 // 复核人、查看者与现场处置人员沿原白名单不获得该分支。
-export const ACCESS_POLICY_VERSION = "access-policy/v4" as const;
+// CH-9（design D-07）升 v5 只追加 `projection.search` 搜索入口分支：它复用既有
+// `projection.query` 能力，不新增 capability 位，也不授予任何来源、资料、Agent
+// 或领域写权；旧 v1～v4 行与授权快照同样不重写，继续只作登记身份解析。
+export const ACCESS_POLICY_VERSION = "access-policy/v5" as const;
 export const ACCESS_POLICY_REF_V1 = Object.freeze({
   entityId: "access-policy",
-  versionId: "v4",
+  versionId: "v5",
 });
 
 /** 已登记的历史策略身份：只用于解析旧授权快照的主体与范围，不是放行凭据。 */
-export const ACCESS_POLICY_HISTORY_VERSIONS = Object.freeze(["v1", "v2", "v3", "v4"] as const);
+export const ACCESS_POLICY_HISTORY_VERSIONS = Object.freeze([
+  "v1",
+  "v2",
+  "v3",
+  "v4",
+  "v5",
+] as const);
 export type AccessPolicyHistoryVersion = (typeof ACCESS_POLICY_HISTORY_VERSIONS)[number];
 export const isRegisteredAccessPolicyVersion = (
   versionId: string,
@@ -64,6 +73,8 @@ const roleBranches: Readonly<Record<PresetRoleV1, readonly ModuleBranchV1[]>> = 
     "review-todo.read",
     // CH-3（design D-03）：仪表盘入口资格；六个来源的读权由各来源分支单独判权。
     "projection.dashboard-read",
+    // CH-9（design D-07）：搜索入口分支；只复用投影读能力，五类对象的可见性由各来源单独判权。
+    "projection.search",
   ),
   "field-responder": branchSet(
     "warning-response.record-execution",
@@ -90,6 +101,8 @@ const roleBranches: Readonly<Record<PresetRoleV1, readonly ModuleBranchV1[]>> = 
     // CH-3（design D-03）：仪表盘入口资格；现场处置人员仍无资料目录来源，
     // 该来源在仪表盘内按当前授权独立失败，不影响其它来源。
     "projection.dashboard-read",
+    // CH-9（design D-07）：搜索入口分支；仍无资料目录来源时该来源在搜索内独立失败。
+    "projection.search",
   ),
   "business-viewer": branchSet(
     "projection.query",
@@ -121,6 +134,8 @@ const roleBranches: Readonly<Record<PresetRoleV1, readonly ModuleBranchV1[]>> = 
     "review-todo.read",
     // CH-3（design D-03）：仪表盘入口资格；不因此获得任何来源写权或 Agent 能力。
     "projection.dashboard-read",
+    // CH-9（design D-07）：搜索入口分支；只读定位，不因此获得来源、资料或领域写权。
+    "projection.search",
   ),
 });
 

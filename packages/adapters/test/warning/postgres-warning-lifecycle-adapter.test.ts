@@ -11,6 +11,11 @@ import {
   type RiskAssessmentRecordRefV1,
   type RiskDashboardTimelineEventV1,
   type RiskDashboardWarningsSourceRequestV1,
+  type ReviewTodoAfterV1,
+  type ReviewTodoItemV1,
+  type ReviewTodoSourceRequestV1,
+  type SearchAfterV1,
+  type SearchSourceRequestV1,
   type WarningRecordRefV1,
   type WarningResponseTaskRefV1,
 } from "@riskflow/contracts/ports";
@@ -2227,6 +2232,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     readRecommendationView: unwiredOwning,
     readRecommendationRefsForTask: unwiredPage,
     resolveRecommendationRefs: async () => ({ kind: "succeeded", refs: [] }),
+    readTodoCandidates: unwiredPage,
     ...overrides,
   });
   const routeDecisionReader = (
@@ -2798,6 +2804,443 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     expect(result.result.decision).toMatchObject({
       kind: "failed",
       error: { code: "TERMINAL_FAILURE", category: "technical", retryable: false },
+    });
+  }, 240_000);
+
+  // ============================================================ CH-9 搜索与待办窄读
+
+  /** 窄读请求的公共时间上界：远晚于夹具登记时刻，微秒精度符合仪表盘时间契约。 */
+  const narrowReadAsOf = "2034-12-31T00:00:00.000000Z";
+
+  /** 搜索窄读信封：授权默认只覆盖入口空间，关键词与对象类型按用例填写。 */
+  const searchRequest = async (
+    state: WarningLifecyclePostgresFixtureV1,
+    input: {
+      readonly queryId: string;
+      readonly keyword: string;
+      readonly pageSize?: number;
+      readonly after?: SearchAfterV1;
+      readonly authorization?: AuthorizationContextV1;
+    },
+  ): Promise<SearchSourceRequestV1> => ({
+    queryId: input.queryId,
+    projectId: state.projectId,
+    actorId: state.managerId,
+    requestedAt: C26_FIXTURE_TIME,
+    authorization:
+      input.authorization ??
+      (await state.readAuthorization(input.queryId, [state.c25.accessRootScopeRef])),
+    keyword: input.keyword,
+    objectType: "warning-response-task",
+    asOf: narrowReadAsOf,
+    pageSize: input.pageSize ?? 50,
+    ...(input.after === undefined ? {} : { after: input.after }),
+  });
+
+  /** 预警待办窄读信封：与搜索同一授权形状，来源固定为本来源。 */
+  const todoWarningsRequest = async (
+    state: WarningLifecyclePostgresFixtureV1,
+    input: {
+      readonly queryId: string;
+      readonly pageSize?: number;
+      readonly after?: ReviewTodoAfterV1;
+    },
+  ): Promise<ReviewTodoSourceRequestV1> => ({
+    queryId: input.queryId,
+    projectId: state.projectId,
+    actorId: state.managerId,
+    requestedAt: C26_FIXTURE_TIME,
+    authorization: await state.readAuthorization(input.queryId, [state.c25.accessRootScopeRef]),
+    source: "warnings",
+    asOf: narrowReadAsOf,
+    pageSize: input.pageSize ?? 50,
+    ...(input.after === undefined ? {} : { after: input.after }),
+  });
+
+  /** 建议待办窄读信封：来源固定为建议，其余身份与授权形状与搜索一致。 */
+  const todoRecommendationsRequest = async (
+    state: WarningLifecyclePostgresFixtureV1,
+    input: {
+      readonly queryId: string;
+      readonly pageSize?: number;
+      readonly after?: ReviewTodoAfterV1;
+      readonly source?: ReviewTodoSourceRequestV1["source"];
+    },
+  ): Promise<ReviewTodoSourceRequestV1> => ({
+    queryId: input.queryId,
+    projectId: state.projectId,
+    actorId: state.managerId,
+    requestedAt: C26_FIXTURE_TIME,
+    authorization: await state.readAuthorization(input.queryId, [state.c25.accessRootScopeRef]),
+    source: input.source ?? "recommendations",
+    asOf: narrowReadAsOf,
+    pageSize: input.pageSize ?? 20,
+    ...(input.after === undefined ? {} : { after: input.after }),
+  });
+
+  /** 独立推导待办期望页：按登记时刻与精确版本升序，且该精确版本没有确认事实。 */
+  const unacknowledgedWarningRows = async (
+    state: WarningLifecyclePostgresFixtureV1,
+  ): Promise<readonly { warningRecordId: string; versionId: string; recordedAt: string }[]> => {
+    const rows = await state.c25.postgres.postgres.adminPool.query<{
+      warning_record_id: string;
+      version_id: string;
+      recorded_at: string;
+    }>(
+      `SELECT w.warning_record_id,
+              w.version_id,
+              to_char(w.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at
+         FROM business.warning_records w
+        WHERE w.project_id = $1
+          AND w.spatial_scope_entity_id = ANY($2::text[])
+          AND w.trigger_type = ANY($3::text[])
+          AND w.recorded_at <= $4::timestamptz
+          AND NOT EXISTS (
+            SELECT 1
+              FROM business.warning_acknowledgements a
+             WHERE a.project_id = w.project_id
+               AND a.warning_record_id = w.warning_record_id
+               AND a.warning_record_version_id = w.version_id
+          )
+        ORDER BY w.recorded_at ASC,
+                 w.warning_record_id COLLATE "C" ASC,
+                 w.version_id COLLATE "C" ASC`,
+      [
+        state.projectId,
+        [rootScopeEntityId(state)],
+        [...WARNING_TRIGGER_TYPE_VALUES],
+        narrowReadAsOf,
+      ],
+    );
+    return rows.rows.map((row) => ({
+      warningRecordId: row.warning_record_id,
+      versionId: row.version_id,
+      recordedAt: row.recorded_at,
+    }));
+  };
+
+  /** 逐页推进直到没有下一位置：每页换独立 queryId，按同身份取得当前授权。 */
+  const readAllTodoWarnings = async (
+    state: WarningLifecyclePostgresFixtureV1,
+    prefix: string,
+    pageSize: number,
+  ): Promise<{
+    readonly items: readonly ReviewTodoItemV1[];
+    readonly pages: readonly (readonly ReviewTodoItemV1[])[];
+  }> => {
+    const items: ReviewTodoItemV1[] = [];
+    const pages: ReviewTodoItemV1[][] = [];
+    let after: ReviewTodoAfterV1 | undefined;
+    for (let index = 0; index < 200; index += 1) {
+      const result = await state.adapter.readTodoWarnings(
+        await todoWarningsRequest(state, { queryId: `${prefix}-${index}`, pageSize, after }),
+      );
+      expect(result.kind).toBe("ready");
+      if (result.kind !== "ready") return { items, pages };
+      pages.push([...result.items]);
+      items.push(...result.items);
+      after = result.nextAfter;
+      if (after === undefined) break;
+      // 未到末页时每页都满，续页位置才成立。
+      expect(result.items).toHaveLength(pageSize);
+    }
+    return { items, pages };
+  };
+
+  it("搜索按任务标识与风险输入标识命中处置任务的精确版本", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "search-hit");
+    const task = (await state.taskRows()).find(
+      (row) => row.taskId === opened.taskRef.reference.entityId,
+    );
+    expect(task).toBeDefined();
+    if (task === undefined) return;
+
+    const byTask = await state.adapter.search(
+      await searchRequest(state, {
+        queryId: "c26-search-by-task",
+        keyword: opened.taskRef.reference.entityId,
+      }),
+    );
+    expect(byTask.kind).toBe("ready");
+    if (byTask.kind !== "ready") return;
+    expect(byTask.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
+    for (const item of byTask.items) {
+      expect(item.subjectRef.kind).toBe("warning-response-task");
+      expect(item.summary).toBe(`处置任务 · ${opened.taskRef.reference.entityId}`);
+      expect(item.recordedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);
+    }
+
+    const byRiskInput = await state.adapter.search(
+      await searchRequest(state, {
+        queryId: "c26-search-by-risk-input",
+        keyword: task.riskInputEntityId,
+      }),
+    );
+    expect(byRiskInput.kind).toBe("ready");
+    if (byRiskInput.kind !== "ready") return;
+    expect(byRiskInput.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
+  }, 240_000);
+
+  it("搜索不返回调用方未获准空间的处置任务，获准该空间后仍可命中", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "search-scope");
+    const taskId = opened.taskRef.reference.entityId;
+    const setTaskScope = async (scopeEntityId: string): Promise<void> => {
+      const updated = await state.c25.postgres.postgres.adminPool.query(
+        `UPDATE business.warning_response_tasks
+            SET spatial_scope_entity_id = $2
+          WHERE project_id = $1 AND task_id = $3`,
+        [state.projectId, scopeEntityId, taskId],
+      );
+      expect(updated.rowCount).toBe(1);
+    };
+    const searchByTask = async (queryId: string, authorization?: AuthorizationContextV1) =>
+      state.adapter.search(
+        await searchRequest(state, {
+          queryId,
+          keyword: taskId,
+          ...(authorization === undefined ? {} : { authorization }),
+        }),
+      );
+
+    // 任务行落在未获准空间时，入口空间的搜索看不到任何该任务版本。
+    await setTaskScope(state.restrictedScopeRef.reference.entityId);
+    expect(await searchByTask("c26-search-scope-root-hidden")).toEqual({
+      kind: "ready",
+      items: [],
+    });
+
+    const restricted = await searchByTask(
+      "c26-search-scope-restricted",
+      await state.restrictedReadAuthorization("c26-search-scope-restricted", [
+        state.restrictedScopeRef,
+      ]),
+    );
+    expect(restricted.kind).toBe("ready");
+    if (restricted.kind !== "ready") return;
+    expect(restricted.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
+
+    // 同一任务回到获准空间后重新可见：不是被关键词或版本过滤掉的假阴性。
+    await setTaskScope(rootScopeEntityId(state));
+    const visible = await searchByTask("c26-search-scope-root-visible");
+    expect(visible.kind).toBe("ready");
+    if (visible.kind !== "ready") return;
+    expect(visible.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
+  }, 240_000);
+
+  it("搜索无命中时返回空页而不是错误", async () => {
+    const state = fixture!;
+    const result = await state.adapter.search(
+      await searchRequest(state, {
+        queryId: "c26-search-empty",
+        keyword: "c26-search-no-such-keyword-4b1d",
+      }),
+    );
+    expect(result).toEqual({ kind: "ready", items: [] });
+  }, 120_000);
+
+  it("待办只列尚未确认的预警，状态与风险可比较性固定", async () => {
+    const state = fixture!;
+    const opened = await openTask(state, "todo-unacknowledged");
+    expect(opened.warningRefs.length).toBeGreaterThan(1);
+    const [acknowledgedRef, ...unacknowledgedRefs] = opened.warningRefs;
+    const acknowledged = await state.adapter.acknowledge(
+      await state.acknowledgeCommand({
+        commandId: "c26-todo-unacknowledged-ack",
+        warningRecordRef: acknowledgedRef!,
+        warningResponseTaskRef: opened.taskRef,
+      }),
+    );
+    expect(acknowledged.kind).toBe("succeeded");
+
+    const expected = await unacknowledgedWarningRows(state);
+    const { items } = await readAllTodoWarnings(state, "c26-todo-unacknowledged", 50);
+    expect(
+      items.map((item) => ({
+        entityId: item.subjectRef.reference.entityId,
+        versionId: item.subjectRef.reference.versionId,
+        submittedAt: item.submittedAt,
+      })),
+    ).toEqual(
+      expected.map((row) => ({
+        entityId: row.warningRecordId,
+        versionId: row.versionId,
+        submittedAt: row.recordedAt,
+      })),
+    );
+
+    const entities = items.map((item) => item.subjectRef.reference.entityId);
+    expect(entities).not.toContain(acknowledgedRef!.reference.entityId);
+    for (const ref of unacknowledgedRefs) {
+      expect(entities).toContain(ref.reference.entityId);
+    }
+    for (const item of items) {
+      expect(item.source).toBe("warnings");
+      if (item.source !== "warnings") continue;
+      expect(item).toMatchObject({
+        status: "unacknowledged",
+        risk: { comparability: "unavailable" },
+        item: { acknowledged: false },
+      });
+      expect(item.summary).toBe(`预警记录 · ${item.subjectRef.reference.entityId}`);
+      expect(item.item.warningRecordRef).toEqual(item.subjectRef);
+      expect(WARNING_TRIGGER_TYPE_VALUES).toContain(item.item.triggerType);
+      expect(item.submittedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);
+      expect(item.agentAssociation).toBeUndefined();
+      expect(item.availableReason).toBeUndefined();
+    }
+  }, 240_000);
+
+  it("待办续页沿登记时刻与精确版本推进，不重不漏", async () => {
+    const state = fixture!;
+    const expected = await unacknowledgedWarningRows(state);
+    expect(expected.length).toBeGreaterThan(2);
+
+    const { items, pages } = await readAllTodoWarnings(state, "c26-todo-keyset", 2);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(items).toHaveLength(expected.length);
+    expect(
+      new Set(
+        items.map(
+          (item) =>
+            `${item.subjectRef.reference.entityId}\u0000${item.subjectRef.reference.versionId}`,
+        ),
+      ).size,
+    ).toBe(items.length);
+    expect(
+      items.map((item) => ({
+        entityId: item.subjectRef.reference.entityId,
+        versionId: item.subjectRef.reference.versionId,
+        submittedAt: item.submittedAt,
+      })),
+    ).toEqual(
+      expected.map((row) => ({
+        entityId: row.warningRecordId,
+        versionId: row.versionId,
+        submittedAt: row.recordedAt,
+      })),
+    );
+  }, 240_000);
+
+  it("建议待办只把同一请求转给所属方，拒权与故障按本读面收口", async () => {
+    const state = fixture!;
+    type CandidateInput = Parameters<
+      WarningResponseRecommendationReaderV1["readTodoCandidates"]
+    >[0];
+    const seen: CandidateInput[] = [];
+    const recommendationRef = {
+      kind: "response-recommendation" as const,
+      reference: { entityId: "c26-todo-recommendation", versionId: "1" },
+    };
+    const item: ReviewTodoItemV1 = {
+      source: "recommendations",
+      subjectRef: recommendationRef,
+      submittedAt: "2034-01-01T00:00:00.000000Z",
+      summary: "处置建议 · c26-todo-recommendation",
+      recommendationRef,
+      taskRef: {
+        kind: "warning-response-task",
+        reference: { entityId: "c26-todo-task", versionId: "1" },
+      },
+      decisionState: "undecided",
+      actions: [],
+    };
+    const nextAfter = { submittedAt: item.submittedAt, subjectRef: recommendationRef };
+
+    const adapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readTodoCandidates: async (input) => {
+          seen.push(input);
+          return { kind: "succeeded", items: [item], nextAfter };
+        },
+      }),
+    });
+    const result = await adapter.readTodoRecommendations(
+      await todoRecommendationsRequest(state, {
+        queryId: "c26-todo-recommendations",
+        pageSize: 7,
+      }),
+    );
+    expect(result).toEqual({ kind: "ready", items: [item], nextAfter });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      projectId: state.projectId,
+      actorId: state.managerId,
+      invocationId: "c26-todo-recommendations",
+      asOf: narrowReadAsOf,
+      pageSize: 7,
+    });
+    expect(seen[0]!.after).toBeUndefined();
+
+    // 续页位置原样转给所属方，C26 不解析也不改写扫描位置。
+    await adapter.readTodoRecommendations(
+      await todoRecommendationsRequest(state, {
+        queryId: "c26-todo-recommendations-next",
+        after: nextAfter,
+      }),
+    );
+    expect(seen[1]!.after).toEqual(nextAfter);
+
+    // 别的来源的请求与别的来源的续页位置都不转发。
+    const before = seen.length;
+    expect(
+      await adapter.readTodoRecommendations(
+        await todoRecommendationsRequest(state, {
+          queryId: "c26-todo-recommendations-wrong-source",
+          source: "warnings",
+        }),
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(
+      await adapter.readTodoRecommendations(
+        await todoRecommendationsRequest(state, {
+          queryId: "c26-todo-recommendations-wrong-after",
+          after: {
+            submittedAt: item.submittedAt,
+            subjectRef: {
+              kind: "warning-record",
+              reference: { entityId: "c26-todo-warning", versionId: "1" },
+            },
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(seen).toHaveLength(before);
+
+    // 所属方的技术故障是来源不可用，不是「没有未决」的空页。
+    const failedAdapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readTodoCandidates: async () => ({
+          kind: "failed",
+          error: { code: "TRANSIENT_FAILURE" },
+        }),
+      }),
+    });
+    expect(
+      await failedAdapter.readTodoRecommendations(
+        await todoRecommendationsRequest(state, { queryId: "c26-todo-recommendations-failed" }),
+      ),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "BUSINESS_BLOCKED", blockerKind: "recommendation-todo-TRANSIENT_FAILURE" },
+    });
+
+    const deniedAdapter = state.withOwningReaders({
+      recommendations: recommendationReader({
+        readTodoCandidates: async () => ({
+          kind: "failed",
+          error: { code: "AUTHORIZATION_DENIED" },
+        }),
+      }),
+    });
+    expect(
+      await deniedAdapter.readTodoRecommendations(
+        await todoRecommendationsRequest(state, { queryId: "c26-todo-recommendations-denied" }),
+      ),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED", category: "authorization" },
     });
   }, 240_000);
 });

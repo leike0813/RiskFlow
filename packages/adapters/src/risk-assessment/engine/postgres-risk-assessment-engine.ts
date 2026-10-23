@@ -118,6 +118,8 @@ import {
   RISK_DASHBOARD_GROUP_LIMIT_V1,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
   riskDashboardTimelineResumeV1,
+  searchSourceResumeV1,
+  searchSummaryV1,
   RiskAssessmentReadQueryV1Schema,
   RiskAssessmentReadResultV1Schema,
   RiskInputVersionRefV1Schema,
@@ -150,6 +152,9 @@ import {
   type RiskAssessmentReadResultV1,
   type RiskAssessmentRecordRefV1,
   type RiskInputVersionRefV1,
+  type SearchItemV1,
+  type SearchSourceRequestV1,
+  type SearchSourceResultV1,
   type SpatialScopeRefV1,
   type SourceVersionRefV1,
   type WorkflowEntryModeV1,
@@ -3106,6 +3111,140 @@ export class PostgresRiskAssessmentEngine
       }
       return { kind: "failed", error: failureToModuleError(error, request.queryId) };
     }
+  }
+
+  /**
+   * CH-9 关键词搜索（design D-03）：在评估所有权域内按字面子串匹配登记字段。
+   *
+   * 可见候选与目录、历史、仪表盘共用同一受权关系（`#authorizedRecordBase`）：
+   * 空间范围与全部来源证据可见性先于排序与截断，因此无权记录既不参与结果，也不参与计数。
+   * 搜索只读登记字段，不计算 P/C、不读当前风险矩阵。
+   */
+  async search(request: SearchSourceRequestV1): Promise<SearchSourceResultV1> {
+    if (request.objectType !== "risk-assessment-record") {
+      return { kind: "failed", error: this.#readDenied(request) };
+    }
+    try {
+      const verified = await this.#verifySearchAuthorization(request);
+      if (verified === undefined) return { kind: "failed", error: this.#readDenied(request) };
+      const query = await this.#authorizedRecordBase(
+        request.projectId,
+        {},
+        verified,
+        request.queryId,
+      );
+      const keyword = request.keyword;
+      const indicatorItem = sql`r.record_payload -> 'indicatorResults' -> 0 ->> 'indicatorItem'`;
+      const triggerIndicatorItem = sql`r.record_payload -> 'triggerIndicators' -> 0 ->> 'indicatorItem'`;
+
+      let searchQuery = query
+        .select([
+          sql<string>`r.record_id`.as("record_id"),
+          sql<string>`r.version_id`.as("version_id"),
+          sql<string>`r.risk_record_id`.as("risk_record_id"),
+          sql<string>`r.external_risk_event_id`.as("external_risk_event_id"),
+          sql<string | null>`${indicatorItem}`.as("indicator_item"),
+          sql<string | null>`${triggerIndicatorItem}`.as("trigger_indicator_item"),
+          sql<string>`to_char(r.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+            "recorded_at",
+          ),
+        ])
+        .where(sql<SqlBool>`r.recorded_at <= ${request.asOf}::timestamptz`)
+        .where(
+          sql<SqlBool>`(
+            position(lower(${keyword}) in lower(r.record_id)) > 0
+            OR position(lower(${keyword}) in lower(r.version_id)) > 0
+            OR position(lower(${keyword}) in lower(coalesce(r.risk_record_id, ''))) > 0
+            OR position(lower(${keyword}) in lower(coalesce(r.external_risk_event_id, ''))) > 0
+            OR position(lower(${keyword}) in lower(coalesce(${indicatorItem}, ''))) > 0
+            OR position(lower(${keyword}) in lower(coalesce(${triggerIndicatorItem}, ''))) > 0
+          )`,
+        );
+
+      const after = request.after;
+      if (after !== undefined) {
+        const resume = searchSourceResumeV1("risk-assessment-record", after);
+        if (resume.kind === "before") {
+          searchQuery = searchQuery.where(
+            sql<SqlBool>`r.recorded_at < ${resume.recordedAt}::timestamptz`,
+          );
+        } else if (resume.kind === "at-or-before") {
+          searchQuery = searchQuery.where(
+            sql<SqlBool>`r.recorded_at <= ${resume.recordedAt}::timestamptz`,
+          );
+        } else {
+          searchQuery = searchQuery.where(sql<SqlBool>`(
+            r.recorded_at < ${resume.recordedAt}::timestamptz
+            OR (r.recorded_at = ${resume.recordedAt}::timestamptz
+                AND r.record_id COLLATE "C" > ${resume.entityId})
+            OR (r.recorded_at = ${resume.recordedAt}::timestamptz
+                AND r.record_id = ${resume.entityId}
+                AND r.version_id COLLATE "C" > ${resume.versionId})
+          )`);
+        }
+      }
+
+      const rows = await searchQuery
+        .orderBy("r.recorded_at", "desc")
+        .orderBy(sql`r.record_id COLLATE "C"`, "asc")
+        .orderBy(sql`r.version_id COLLATE "C"`, "asc")
+        .limit(request.pageSize + 1)
+        .execute();
+      const items: SearchItemV1[] = rows.map((row) => ({
+        subjectRef: {
+          kind: "risk-assessment-record" as const,
+          reference: { entityId: row.record_id, versionId: row.version_id },
+        },
+        summary: searchSummaryV1(
+          "风险评估记录",
+          row.indicator_item ?? row.risk_record_id ?? row.external_risk_event_id ?? row.record_id,
+        ),
+        recordedAt: row.recorded_at,
+      }));
+      return { kind: "ready", items };
+    } catch (error) {
+      if (error instanceof RiskAssessmentReadFailure) {
+        return { kind: "failed", error: error.error };
+      }
+      return { kind: "failed", error: failureToModuleError(error, request.queryId) };
+    }
+  }
+
+  /** 当前授权复验：搜索沿评估读分支重新判定当前权限。 */
+  async #verifySearchAuthorization(
+    request: SearchSourceRequestV1,
+  ): Promise<AuthorizationContextV1 | undefined> {
+    const decision = await this.#access
+      .verify({
+        authorizationContextRef: request.authorization.authorizationContextRef,
+        invocationId: request.queryId,
+        projectId: request.projectId,
+        branch: "risk-assessment.read",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        requestedAt: request.requestedAt,
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof AccessServiceError &&
+          error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+          error.details.code !== "ACCESS_TERMINAL_FAILURE"
+        ) {
+          return undefined;
+        }
+        throw error;
+      });
+    if (decision === undefined || decision.redacted) return undefined;
+    const context = decision.context;
+    if (
+      context.projectId !== request.projectId ||
+      context.actorId !== request.actorId ||
+      context.grantedCapabilities.length !== 1 ||
+      !context.grantedCapabilities.includes("risk-assessment.read")
+    ) {
+      return undefined;
+    }
+    return context;
   }
 
   /** 统计量必须是可安全呈现的非负整数；超界整来源失败，不溢出也不夹取。 */

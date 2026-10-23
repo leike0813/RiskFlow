@@ -24,7 +24,7 @@
 
 **辅助入口**（不占一级）：
 
-- **全局搜索** —— 主入口之一，搜风险记录／资料版本／处置任务／复核任务／评估记录；五类具体字段和有界查询沿CH-9 [design](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-01～D-04，当前尚未实施
+- **全局搜索** —— 主入口之一，搜风险记录／资料版本／处置任务／复核任务／评估记录；五类具体字段和有界查询沿CH-9 [design](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-01～D-04，已实施：五类各自按所属SQL正式字段字面子串匹配，权限先于排序与LIMIT
 - **停靠区（右侧）** —— 待办（复核任务）+ 智能助手
 - **用户菜单** —— 系统管理（`/ops/*` 五页）
 

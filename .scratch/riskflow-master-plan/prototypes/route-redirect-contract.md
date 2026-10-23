@@ -64,7 +64,7 @@ CH7 复用原所属域精确读，只有需要进入任务页签的记录才要�
 
 同时保留原 `revision/assessmentSources`（如有）。从待办页内打开时是全屏覆盖层，地址栏就是该精确 URL；刷新或复制直达时呈现同一详情视图的全屏形态，不依赖背景页面或待办项仍在队列。
 
-CH-9具体覆盖层与最终入口规划已落 [deliver-search-dock-and-navigation/design.md](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-09／D-10：只特判已知完整旧模板，旧根转换不得吞掉audit／trace／runs或精确任务子路径。当前仅规划，旧生产入口在实施与组合验收前继续服务。
+CH-9具体覆盖层与最终入口规划已落 [deliver-search-dock-and-navigation/design.md](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-09／D-10：只特判已知完整旧模板，旧根转换不得吞掉audit／trace／runs或精确任务子路径。已实施：`/review-audit`与`/review`根永久replace到`/overview?tab=todo`，两旧identification模板replace到`/review-audit/tasks/:taskId?version=`；audit／trace／runs子路径按原注册表解析。
 
 返回/取消：有同会话、同工程且仍合法的短生命周期背景 URL 时恢复该 URL，否则去当前会话合法默认入口 `/overview`（工程缺失仍走既有上下文门禁）。只存背景 URL/必要呈现状态，不持久缓存任务、证据或其他业务正文；注销、工程切换、权限失效时丢弃背景。
 

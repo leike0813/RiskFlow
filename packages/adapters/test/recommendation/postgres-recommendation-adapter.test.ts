@@ -1,6 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
+import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { RecommendationTodoCandidatesInputV1 } from "../../src/recommendation/index.js";
 import * as recommendationMigration from "../../src/postgres/migrations/warning-response/deliver-response-recommendation/000045_response_recommendation.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import {
@@ -1067,4 +1069,199 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       await runtime.close();
     }
   }, 240_000);
+});
+
+/**
+ * CH-9 建议待办来源（design D-03、D-06）：独立夹具，登记本组用例自己的四条正式建议，
+ * 人工决定一律写进 C41 自己的表，再由来源按「尚无决定」判定未决。
+ */
+describe("C27 建议待办来源", () => {
+  /** 全部建议在同一冻结时钟上登记：契约时间文本因此固定，游标比较走标识字节序。 */
+  const AS_OF = "2033-04-05T06:07:08.000000Z";
+  const PREFIXES = ["c27-todo-a", "c27-todo-b", "c27-todo-c", "c27-todo-d"] as const;
+  let state: RecommendationPostgresFixtureV1;
+  let authorization: AuthorizationContextV1;
+  /** 来源自身的稳定全序：登记时刻、建议标识、版本。 */
+  let ordered: readonly { readonly entityId: string; readonly versionId: string }[];
+
+  const request = (
+    overrides: Partial<RecommendationTodoCandidatesInputV1> = {},
+  ): RecommendationTodoCandidatesInputV1 => ({
+    projectId: state.projectId,
+    actorId: state.managerId,
+    requestedAt: authorization.decidedAt,
+    invocationId: "c27-todo-source-read",
+    authorization,
+    asOf: AS_OF,
+    pageSize: 20,
+    source: "recommendations",
+    ...overrides,
+  });
+
+  beforeAll(async () => {
+    state = await startRecommendationFixture();
+    for (const prefix of PREFIXES) {
+      const opened = await state.openWarnings({ commandPrefix: `${prefix}-open`, assessments: 1 });
+      const query = await state.measureCandidates({
+        queryId: `${prefix}-query`,
+        warningResponseTaskRef: opened.taskRef,
+        assessmentRecordRef: opened.assessmentRecordRefs[0]!,
+        measureLibraryReleaseRef: state.measureLibraryReleaseRef,
+      });
+      if (query.kind !== "succeeded") {
+        throw new Error(`C27 todo fixture candidates: ${JSON.stringify(query)}`);
+      }
+      const agent = await state.runAgent({
+        suffix: `${prefix}-agent`,
+        queryResultRef: query.result.knowledgeQueryResultRef,
+        selections: [{ measureId: MEASURE_GR, order: 1 }],
+      });
+      const bound = await state.createCandidate({
+        commandId: `${prefix}-bind`,
+        warningResponseTaskRef: opened.taskRef,
+        measureCandidateQueryResultRef: query.result.knowledgeQueryResultRef,
+        agentTaskResultRef: agent.agentResultRef!,
+      });
+      if (bound.kind !== "succeeded") {
+        throw new Error(`C27 todo fixture bind: ${JSON.stringify(bound)}`);
+      }
+      const recorded = await state.validateAndRecord({
+        commandId: `${prefix}-record`,
+        recommendationCandidateRef: agent.candidateRef!,
+        responseValidationPolicyRef: state.validationPolicyRef,
+        siteContextRef: state.siteContextRef,
+      });
+      if (recorded.kind !== "succeeded" || recorded.result.kind !== "recorded") {
+        throw new Error(`C27 todo fixture record: ${JSON.stringify(recorded)}`);
+      }
+    }
+    const rows = await state.db
+      .selectFrom("business.response_recommendations")
+      .select(["recommendation_id", "version_id"])
+      .orderBy("recorded_at", "asc")
+      .orderBy("recommendation_id", "asc")
+      .orderBy("version_id", "asc")
+      .execute();
+    ordered = rows.map((row) => ({ entityId: row.recommendation_id, versionId: row.version_id }));
+    if (ordered.length !== PREFIXES.length) {
+      throw new Error(`C27 todo fixture requires ${PREFIXES.length} distinct recommendations`);
+    }
+    authorization = await state.c26.readAuthorization("c27-todo-read");
+  }, 900_000);
+
+  afterAll(async () => {
+    await state?.close();
+  });
+
+  beforeEach(async () => {
+    // 每个用例都从「完全没有人工决定」这一已知起点开始，不继承上一个用例的决定。
+    await state.clearDecisions();
+    state.setDecisionReadFailure(false);
+  });
+
+  pgIt("尚无人工决定的建议出现在待办，已采纳／已拒绝／待采纳都不算未决", async () => {
+    const [undecided, adopted, declined, pending] = ordered;
+    await state.recordDecision({ responseRecommendationRef: adopted!, state: "adopted" });
+    await state.recordDecision({ responseRecommendationRef: declined!, state: "declined" });
+    // 库内 `pending-adoption` 已有人工输入：C41 窄读按已决定返回，因此不得当作未决。
+    await state.recordDecision({ responseRecommendationRef: pending!, state: "pending-adoption" });
+
+    const result = await state.adapter.readTodoCandidates(request({ pageSize: 20 }));
+    expect(result.kind).toBe("succeeded");
+    if (result.kind !== "succeeded") return;
+    expect(result.items.map((item) => item.subjectRef.reference.entityId)).toEqual([
+      undecided!.entityId,
+    ]);
+    expect(result.nextAfter).toBeUndefined();
+    const item = result.items[0];
+    if (item?.source !== "recommendations") throw new Error("C27 todo item source mismatch");
+    expect(item.subjectRef).toEqual({ kind: "response-recommendation", reference: undecided });
+    expect(item.recommendationRef).toEqual(item.subjectRef);
+    expect(item.decisionState).toBe("undecided");
+    expect(item.summary).toBe(`处置建议 · ${undecided!.entityId}`);
+    expect(item.submittedAt).toBe(AS_OF);
+    expect(item.taskRef.kind).toBe("warning-response-task");
+    expect(item.taskRef.reference.entityId).not.toBe("");
+    expect(item.risk).toBeUndefined();
+    expect(item.availableReason).toBeUndefined();
+  });
+
+  pgIt("决定读取技术失败时来源不可用，既不当未决也不当空页", async () => {
+    state.setDecisionReadFailure(true);
+    const result = await state.adapter.readTodoCandidates(request({ pageSize: 20 }));
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.error.code).toBe("TRANSIENT_FAILURE");
+  });
+
+  pgIt("整页候选都已有决定时返回空事项但保留继续位置", async () => {
+    const [first, second, third, fourth] = ordered;
+    await state.recordDecision({ responseRecommendationRef: first!, state: "adopted" });
+    await state.recordDecision({ responseRecommendationRef: second!, state: "declined" });
+
+    const result = await state.adapter.readTodoCandidates(request({ pageSize: 2 }));
+    expect(result.kind).toBe("succeeded");
+    if (result.kind !== "succeeded") return;
+    expect(result.items).toEqual([]);
+    // 空但可续：扫描位置停在最后一条已扫描候选，而不是宣称本工程没有建议。
+    expect(result.nextAfter).toEqual({
+      submittedAt: AS_OF,
+      subjectRef: { kind: "response-recommendation", reference: second },
+    });
+
+    const next = await state.adapter.readTodoCandidates(
+      request({ pageSize: 2, after: result.nextAfter! }),
+    );
+    expect(next.kind).toBe("succeeded");
+    if (next.kind !== "succeeded") return;
+    expect(next.items.map((item) => item.subjectRef.reference.entityId)).toEqual([
+      third!.entityId,
+      fourth!.entityId,
+    ]);
+    expect(next.nextAfter).toBeUndefined();
+  });
+
+  pgIt("逐页续读沿登记时刻与精确标识推进，无重复也无缺口", async () => {
+    const collected: string[] = [];
+    let after: RecommendationTodoCandidatesInputV1["after"];
+    for (let attempt = 0; attempt <= PREFIXES.length; attempt += 1) {
+      const page = await state.adapter.readTodoCandidates(
+        request({ pageSize: 1, ...(after === undefined ? {} : { after }) }),
+      );
+      expect(page.kind).toBe("succeeded");
+      if (page.kind !== "succeeded") return;
+      for (const item of page.items) collected.push(item.subjectRef.reference.entityId);
+      if (page.nextAfter === undefined) break;
+      expect(page.items).toHaveLength(1);
+      after = page.nextAfter;
+    }
+    expect(collected).toEqual(ordered.map((entry) => entry.entityId));
+    expect(new Set(collected).size).toBe(collected.length);
+  });
+
+  pgIt("当前授权没有 Agent 读权时任何事项都不带助手关联", async () => {
+    expect(authorization.grantedCapabilities).not.toContain("agent-task.read");
+    const result = await state.adapter.readTodoCandidates(request({ pageSize: 20 }));
+    expect(result.kind).toBe("succeeded");
+    if (result.kind !== "succeeded") return;
+    expect(result.items).toHaveLength(ordered.length);
+    expect(result.items.every((item) => item.agentAssociation === undefined)).toBe(true);
+  });
+
+  pgIt("非本来源的请求与别的来源的续页位置一律拒权", async () => {
+    const wrongSource = await state.adapter.readTodoCandidates(request({ source: "warnings" }));
+    expect(wrongSource.kind === "failed" && wrongSource.error.code).toBe("AUTHORIZATION_DENIED");
+    const wrongAfter = await state.adapter.readTodoCandidates(
+      request({
+        after: {
+          submittedAt: AS_OF,
+          subjectRef: {
+            kind: "warning-record",
+            reference: { entityId: ordered[0]!.entityId, versionId: "1" },
+          },
+        },
+      }),
+    );
+    expect(wrongAfter.kind === "failed" && wrongAfter.error.code).toBe("AUTHORIZATION_DENIED");
+  });
 });

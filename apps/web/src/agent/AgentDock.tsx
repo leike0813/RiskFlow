@@ -10,15 +10,14 @@ import type {
 } from "../api/agentAuditOperations";
 import type { AgentContributionV1 } from "../shell/dock/RightDock";
 import { useAgentTask, useAgentTaskOptional } from "./AgentTaskProvider";
+import { AgentTaskContent } from "./AgentTaskContent";
 import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
   AgentActionAvailabilityList,
-  AgentBudgetCompare,
   AgentEmpty,
   AgentField,
   AgentFields,
-  AgentProposalPanel,
   TaskStatusChip,
   agentTaskDetailPath,
 } from "./agentShared";
@@ -155,31 +154,13 @@ export function AgentDockContent({
           </AgentFields>
         </section>
 
-        <section className="ag-card" aria-label="资源消耗">
-          <h3 className="ag-card-title">资源消耗</h3>
-          <AgentBudgetCompare budget={detail.budget} />
-        </section>
-
-        <section className="ag-card" aria-label="当前提案">
-          <h3 className="ag-card-title">当前提案</h3>
-          <AgentProposalPanel
-            {...(detail.currentProposal === undefined ? {} : { proposal: detail.currentProposal })}
-          />
-        </section>
+        {/* 四段事实与工作台、任务详情是同一份正文组件，不是停靠栏的复制品。 */}
+        <AgentTaskContent detail={detail} detailHref={projectPath(agentTaskDetailPath(taskRef))} />
 
         <section className="ag-card" aria-label="任务动作可用性">
           <h3 className="ag-card-title">任务动作可用性</h3>
           <AgentActionAvailabilityList actions={detail.actions} />
         </section>
-        {detail.resultRef === undefined ? null : (
-          <section className="ag-card" aria-label="正式结果">
-            <h3 className="ag-card-title">正式结果</h3>
-            <p className="mono">
-              {detail.resultRef.kind} · {detail.resultRef.reference.entityId} ·{" "}
-              {detail.resultRef.reference.versionId}
-            </p>
-          </section>
-        )}
       </div>
 
       <footer className="agent-dock-footer">

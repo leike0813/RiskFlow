@@ -394,6 +394,7 @@ export const startWarningLifecycleFixture = async (
     readRecommendationView: async () => unwiredOwningView("recommendations.readRecommendationView"),
     readRecommendationRefsForTask: () => unwiredRelationPage("readRecommendationRefsForTask"),
     resolveRecommendationRefs: () => unwiredRelationPage("resolveRecommendationRefs"),
+    readTodoCandidates: () => unwiredRelationPage("recommendations.readTodoCandidates"),
   };
   const unwiredRouteDecisions: WarningResponseRouteDecisionReaderV1 = {
     readRouteDecision: async () => unwiredOwningView("routeDecisions.readRouteDecision"),

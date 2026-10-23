@@ -221,7 +221,7 @@ Agent 任务模块不成为跨层后门：
 
 ## 14. 界面契约
 
-UI CH-9 的双页签规划见 [deliver-search-dock-and-navigation](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-08～D-10：待办与助手工作独立授权；助手仍共享同一任务，工具行动、逐项校验、预算与正式结果有界读取，复核保持原精确URL及整体决定。当前为规划，不宣称新组合已启用。
+UI CH-9 的双页签规划见 [deliver-search-dock-and-navigation](../../../openspec/changes/deliver-search-dock-and-navigation/design.md) D-08～D-10：待办与助手工作独立授权；助手仍共享同一任务，工具行动、逐项校验、预算与正式结果有界读取，复核保持原精确URL及整体决定。已实施：待办与助手工作为两个独立页签，助手四段正文由唯一Provider承载并各自有界续页。
 
 停靠栏和全屏工作台共享同一会话与 Agent 任务状态。Agent 任务详情至少展示：
 

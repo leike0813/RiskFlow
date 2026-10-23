@@ -2230,16 +2230,21 @@ test("总览接入与待办导航保留工程且零命令，无资料资格时�
   page.on("request", (request) => {
     if (request.url().includes("/commands/")) commands.push(request.url());
   });
-  for (const [name, pathname] of [
+  // CH-9：总览的「查看复核队列」不再指向独立页面，旧 `/review-audit` 根永久解析回总览待办页签。
+  for (const [name, pathname, tab] of [
     ["资料目录", "/projects/documents"],
     ["监测数据", "/projects/monitoring"],
-    ["查看复核队列", "/review-audit"],
+    ["查看复核队列", "/overview", "todo"],
     ["查看预警目录", "/warnings"],
     ["查看处置任务", "/warnings/tasks"],
   ]) {
     await page.getByRole("link", { name, exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe(pathname);
     expect(new URL(page.url()).searchParams.get("project")).toBe(server.projectId);
+    if (tab !== undefined) expect(new URL(page.url()).searchParams.get("tab")).toBe(tab);
+    // 待办页签订的落点必须是真实复核队列区域，而不只是换了个地址。
+    if (tab === "todo")
+      await expect(page.locator('[data-review-queue-section="true"]')).toBeVisible();
     await page.goBack();
     await expect(page.locator(".ov-source-grid")).toBeVisible();
   }

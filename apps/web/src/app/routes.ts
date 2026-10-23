@@ -7,7 +7,7 @@ import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
 import { ASSESSMENT_ROUTE_TITLES } from "../pages/assessmentShared.js";
 
 export type WebNavigationIdV1 =
-  "overview" | "projects" | "identification" | "assessment" | "warnings" | "knowledge" | "reviews";
+  "overview" | "projects" | "identification" | "assessment" | "warnings" | "knowledge";
 
 export type WebRouteIdV1 =
   | "session.login"
@@ -155,7 +155,9 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     routeId: "review-audit.root",
     path: "/review-audit",
     title: "复核与审计",
-    section: "reviews",
+    // 复核不再是独立一级入口：旧根永久解析到总览的待办来源区，
+    // 因此它不再对应任何一级导航项（design D-10）。
+    section: null,
     regions: [{ key: "main", kind: "review" }],
     contextRequirement: "project",
     requiredViewCapability: "review-audit.read",
@@ -281,15 +283,58 @@ export const createWebRouteRegistry = (
 };
 
 /**
- * C37 D-17：旧前缀别名。`/project` → `/projects`、`/review` → `/review-audit`，
+ * C37 D-17：旧前缀别名。`/project` → `/projects`、`/assessment/quality-evaluation` → `/assessment/quality`，
  * 重定向时保留 params 与 search；别名不进入导航，只做深链兼容。
  * 安全原因：不得让旧前缀绕过既有能力门禁，因此别名只指向同 section 的目标根。
+ *
+ * CH-9 D-10：`/review` 不再是前缀别名。复核不再是独立一级入口，
+ * 旧根与旧识别复核地址按完整模板特判（见 `reviewLegacyTargetV1`），
+ * 避免广义前缀替换吞掉审计、追溯与任务子路径。
  */
 export const WEB_LEGACY_PATH_ALIASES_V1: Readonly<Record<string, string>> = Object.freeze({
   "/project": "/projects",
-  "/review": "/review-audit",
   "/assessment/quality-evaluation": "/assessment/quality",
 });
+
+/**
+ * CH-9：旧复核地址的永久解析目标（design D-10）。
+ *
+ * 只有三条完整模板被特判：
+ * - 旧复核根 `/review-audit` 与 `/review` → 同工程 `/overview?tab=todo`；
+ * - 旧识别复核 `/review-audit/identification/:taskId` 与 `/review/identification/:taskId`
+ *   → 同任务同身份版本的 `/review-audit/tasks/:taskId`；
+ * - 旧通用任务 `/review/tasks/:taskId` → 原通用任务地址。
+ *
+ * 根转换不吞审计、追溯、运行与任务子路径：那些路径按原注册表解析。
+ */
+const REVIEW_LEGACY_ROOT_PATHS_V1: readonly string[] = Object.freeze(["/review-audit", "/review"]);
+
+/** 旧复核根的规范目标：总览的待办页签；原类型／状态筛选保留，冲突的 tab 以待办规范化。 */
+const reviewLegacyRootTarget = (search: string): string => {
+  const params = new URLSearchParams(search);
+  params.set("tab", "todo");
+  return `/overview?${params.toString()}`;
+};
+
+/**
+ * 旧复核任务地址的规范目标：同任务同身份版本的 `/review-audit/tasks/:taskId`。
+ *
+ * 只接受三条完整模板：两旧识别复核模板与旧通用任务模板；
+ * 未知中段或后缀不解析成合法对象。工程、修订与评估来源参数原样保留。
+ */
+const reviewLegacyTaskTarget = (pathname: string, search: string): string | undefined => {
+  const segments = pathname.split("/").slice(1);
+  const taskId =
+    (segments[0] === "review-audit" || segments[0] === "review") &&
+    segments[1] === "identification" &&
+    segments.length === 3
+      ? segments[2]
+      : segments[0] === "review" && segments[1] === "tasks" && segments.length === 3
+        ? segments[2]
+        : undefined;
+  if (taskId === undefined || taskId === "") return undefined;
+  return `/review-audit/tasks/${encodeURIComponent(taskId)}${search}`;
+};
 
 /**
  * 旧工程地址的已知模板：只有这五条永久精确解析。
@@ -404,6 +449,26 @@ export const applyWebPathAliasV1 = (
     return registeredTargetMatches("/assessment/records", registry)
       ? assessmentLegacyReassessmentTarget(search)
       : undefined;
+  }
+  // CH-9 D-10：旧复核根只按完整路径特判，转换到总览的待办页签；
+  // 审计、追溯与任务子路径不在此列，仍按原注册表解析。
+  if (REVIEW_LEGACY_ROOT_PATHS_V1.includes(pathname)) {
+    return registeredTargetMatches("/overview", registry)
+      ? reviewLegacyRootTarget(search)
+      : undefined;
+  }
+  // CH-9 D-10：两旧识别复核模板与旧通用任务模板解析到同一任务身份版本。
+  const reviewTaskTarget = reviewLegacyTaskTarget(pathname, search);
+  if (reviewTaskTarget !== undefined) {
+    return registeredTargetMatches("/review-audit/tasks/:taskId", registry)
+      ? reviewTaskTarget
+      : undefined;
+  }
+  // CH-9 D-10：旧 `/review` 的其余子路径沿既有前缀转换（审计、追溯等），
+  // 只把根换成待办页签。既有转换因此保持可用，根替换也不吞掉这些子路径。
+  if (pathname.startsWith("/review/")) {
+    const candidate = `/review-audit${pathname.slice("/review".length)}`;
+    if (registeredTargetMatches(candidate, registry)) return `${candidate}${search}`;
   }
   for (const [from, to] of Object.entries(WEB_LEGACY_PATH_ALIASES_V1)) {
     const candidate =

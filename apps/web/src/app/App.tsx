@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Route, Routes } from "react-router-dom";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
@@ -18,6 +26,7 @@ import {
   type WebRouteResolutionV1,
 } from "./routes.js";
 import { AppShell, type AppShellPropsV1 } from "../shell/AppShell.js";
+import { ReviewOverlay } from "../shell/ReviewOverlay.js";
 import type { SafeHttpErrorV1 } from "../api/errors.js";
 import { safeErrorFields } from "../shared/page-shells/PageFrame.js";
 import { PageFrame, type PageRegionV1 } from "../shared/page-shells/PageFrame.js";
@@ -40,6 +49,13 @@ export type AppPropsV1 = Readonly<{
   projectOptions?: AppShellPropsV1["projectOptions"];
   spatialScopeOptions?: AppShellPropsV1["spatialScopeOptions"];
   processNodeOptions?: AppShellPropsV1["processNodeOptions"];
+  /**
+   * CH-9 D-10：当前会话的系统管理资格。
+   *
+   * 只由服务端身份事实给出；资格未知时不呈现管理入口，
+   * 也不据此推断工程业务权。管理入口与工程上下文相互独立。
+   */
+  systemAdministrator?: boolean | undefined;
   onLogin?: (input: SessionLoginInputV1) => void;
   onChangePassword?: (input: SessionChangePasswordInputV1) => void;
   /** 恢复失败后的重试入口：重发同一条自省，不绕过既有工程门禁。 */
@@ -340,6 +356,49 @@ const AppShellBody = ({
   );
   const routeTarget = routerSearch === undefined ? pathname : `${pathname}${routerSearch}`;
   const resolution = useMemo(() => resolveWebRoute(routeTarget, registry), [routeTarget, registry]);
+  /**
+   * CH-9 D-10：精确复核的全屏承载与短生命周期背景地址。
+   *
+   * 背景只记 URL 与工程身份，不缓存业务正文：页内打开精确复核时记录来路，
+   * 关闭时回到该背景并重新读取。刷新或外部直达没有背景，仍用同一正文全屏呈现。
+   * 切工程、注销与撤权清空背景，旧请求与旧选择因此不会跨工程复活。
+   */
+  const reviewOverlayRouteId = "business.review.audit.tasksparam";
+  const isReviewRoute =
+    resolution.kind === "matched" && resolution.route.routeId === reviewOverlayRouteId;
+  const [reviewBackground, setReviewBackground] = useState<
+    Readonly<{ url: string; projectId: string | null }> | undefined
+  >(undefined);
+  const previousTarget = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!isReviewRoute) {
+      previousTarget.current = routeTarget;
+      setReviewBackground(undefined);
+      return;
+    }
+    const from = previousTarget.current;
+    previousTarget.current = routeTarget;
+    if (from === undefined || from === routeTarget) return;
+    // 只接受同工程且非复核自身的来路：跨工程背景不合法，刷新直达也没有背景。
+    const fromPath = from.split("?")[0] ?? from;
+    if (fromPath === pathname) return;
+    const fromProject = new URLSearchParams(from.split("?")[1] ?? "").get("project");
+    const currentProject = new URLSearchParams(routerSearch ?? "").get("project");
+    if (fromProject !== currentProject) return;
+    setReviewBackground({ url: from, projectId: currentProject });
+  }, [isReviewRoute, routeTarget, pathname, routerSearch]);
+  const closeReview = (): void => {
+    const background = reviewBackground;
+    setReviewBackground(undefined);
+    if (background === undefined) {
+      const fallback = "/overview";
+      if (inRouter) routerNavigate?.(fallback, { replace: true });
+      else if (typeof window !== "undefined") window.history.replaceState({}, "", fallback);
+      return;
+    }
+    if (inRouter) routerNavigate?.(background.url, { replace: true });
+    else if (typeof window !== "undefined") window.history.replaceState({}, "", background.url);
+  };
   // 只有会话门禁路由才算 sessionRoute；Agent 与系统管理虽是辅助入口（section 为 null），
   // 却是合法业务深链，登录成功后必须原样返回，不能被重定向到概览。
   const sessionRoute = isSessionRouteV1(resolution) ? resolution : undefined;
@@ -460,16 +519,29 @@ const AppShellBody = ({
       context={context}
       routeContent={
         <Fragment key={`${pathname}:${context.revision}`}>
-          {routeContentFor({
-            resolution: effectiveResolution,
-            context,
-            capabilities: props.capabilities,
-            routeContent: props.routeContent,
-          })}
+          {isReviewRoute ? (
+            // 精确复核同一份正文：页内打开是全屏覆盖层，刷新直达是同一视图整页呈现。
+            <ReviewOverlay hasBackground={reviewBackground !== undefined} onClose={closeReview}>
+              {routeContentFor({
+                resolution: effectiveResolution,
+                context,
+                capabilities: props.capabilities,
+                routeContent: props.routeContent,
+              })}
+            </ReviewOverlay>
+          ) : (
+            routeContentFor({
+              resolution: effectiveResolution,
+              context,
+              capabilities: props.capabilities,
+              routeContent: props.routeContent,
+            })
+          )}
         </Fragment>
       }
       capabilities={props.capabilities}
       capabilityFailure={props.capabilityFailure}
+      systemAdministrator={props.systemAdministrator}
       projectOptions={props.projectOptions}
       spatialScopeOptions={props.spatialScopeOptions}
       processNodeOptions={props.processNodeOptions}

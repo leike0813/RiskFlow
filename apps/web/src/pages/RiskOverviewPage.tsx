@@ -23,8 +23,10 @@ import { Timeline, type TimelineItem } from "../components/Timeline";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readRiskDashboard } from "../api/operations";
 import { PageRegions, type PageRegionV1 } from "../shared/page-shells/index.js";
+import { TodoPanel } from "../shell/dock/TodoPanel.js";
 import { AssessmentLevelDonut, ProcessDistributionBars } from "./RiskOverviewCharts";
 import { OverviewRunsSection } from "./OverviewRunsSection";
+import ReviewQueueSection from "./ReviewQueueSection";
 import "./RiskOverviewPage.css";
 import "./assessment-response.css";
 
@@ -530,6 +532,24 @@ export default function RiskOverviewPage() {
         >
           {(value) => <PageRegions regions={regionsFor(value)} value={null} />}
         </PageStateView>
+
+        {/*
+          CH-9 D-08：待办只在可见时读取。四来源各自独立，复核队列筛选区域同页呈现；
+          不建立统一待办总数，一个来源失败不影响其它来源与 CH-3 摘要。
+        */}
+        {tab === "todo" ? (
+          <section
+            className="ov-todo"
+            data-overview-tab="todo"
+            aria-labelledby="overview-todo-title"
+          >
+            <h2 className="ov-section-title" id="overview-todo-title">
+              待办
+            </h2>
+            <TodoPanel />
+            <ReviewQueueSection />
+          </section>
+        ) : null}
 
         <h2 className="ov-section-title" id="overview-runs" ref={runsHeading} tabIndex={-1}>
           历史运行

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { sql, type Kysely, type Transaction } from "kysely";
+import { sql, type Kysely, type SqlBool, type Transaction } from "kysely";
 
 import {
   AgentCommandProposalV1Schema,
@@ -119,6 +119,13 @@ import {
   WorkflowRunRefV1Schema,
   StartAgentTaskCommandV1Schema,
   AuthorizationContextRefV1Schema,
+  ReviewTodoAfterV1Schema,
+  ReviewTodoCommandItemV1Schema,
+  searchSummaryV1,
+  type ReviewTodoCommandItemV1,
+  type ReviewTodoCommandsSourceV1,
+  type ReviewTodoSourceRequestV1,
+  type ReviewTodoSourceResultV1,
   type AgentTaskPortV1,
   type AgentTaskResultRefV1,
   type AgentTaskRefV1,
@@ -262,6 +269,9 @@ const READ_COMPLETED_RESULT_COMMAND_KIND = "agent-task.read-completed-result";
 const UI_READ_BRANCH = "agent-task.read" satisfies ModuleBranchV1;
 const UI_READ_CAPABILITY = "agent-task.read";
 const UI_READ_STAGE_CODE = "agent-task.ui-read";
+/** 待办命令来源窄读与 UI 窄读共用同一读分支，只用独立阶段码收口失败。 */
+const TODO_COMMANDS_STAGE_CODE = "agent-task.todo-commands";
+const TODO_COMMAND_CONFIRM_CAPABILITY = "agent-task.confirm";
 
 /**
  * C35 分页游标是不透明绑定令牌（design D-03）：它记录工程、actor、筛选条件、固定记录
@@ -269,6 +279,14 @@ const UI_READ_STAGE_CODE = "agent-task.ui-read";
  * 字段未知或被改写一律失败关闭，游标不能被跨工程或跨筛选复用。
  */
 type UiReadCursorBinding = AgentUiReadCursorV1;
+
+/** UI 窄读与待办命令窄读共用同一只读授权关卡，只约束这四项。 */
+type AgentReadAuthorizationRequest = {
+  readonly queryId: string;
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly authorization: AuthorizationContextV1;
+};
 
 const encodeUiReadCursor = (binding: UiReadCursorBinding): string =>
   Buffer.from(JSON.stringify(binding), "utf8").toString("base64url");
@@ -573,7 +591,8 @@ export class PostgresAgentTaskAdapter
     AgentTaskFailureEvidenceReaderV1,
     AgentTaskCompletedResultReaderV1,
     AgentTaskExecutionAuthorityReaderV1,
-    AgentTaskReadPortV1
+    AgentTaskReadPortV1,
+    ReviewTodoCommandsSourceV1
 {
   readonly #db: Kysely<AgentRuntimeDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
@@ -734,48 +753,15 @@ export class PostgresAgentTaskAdapter
       return await this.#uiRead(valid);
     } catch (error) {
       // 保留业务错误分类，技术故障带诊断引用返回。
-      if (error instanceof AgentRuntimeError) {
-        return {
-          kind: "failed",
-          error: mapAgentError(error, { causalRunId: valid.queryId }),
-        };
-      }
-      if (
-        error instanceof AccessServiceError &&
-        !["ACCESS_TRANSIENT_FAILURE", "ACCESS_TERMINAL_FAILURE"].includes(error.details.code)
-      )
-        return this.#uiReadDenied(valid.queryId);
-      const failure = mapPostgresError(error, "agent-task.ui-read");
-      const retryable =
-        error instanceof AccessServiceError
-          ? error.details.code === "ACCESS_TRANSIENT_FAILURE"
-          : failure.retryable;
       return {
         kind: "failed",
-        error: ModuleErrorV1Schema.parse({
-          code: retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
-          category: "technical",
-          retryable,
-          stageCode: UI_READ_STAGE_CODE,
-          occurredAt: this.#now(),
-          causalRunId: valid.queryId,
-          diagnosticRef: failure.diagnosticRef,
-          ...(retryable
-            ? {
-                attempt: 1,
-                retryPolicyRef: {
-                  entityId: "agent-retry-policy",
-                  versionId: "1",
-                },
-              }
-            : {}),
-        }),
+        error: this.#narrowReadError(valid.queryId, UI_READ_STAGE_CODE, error),
       };
     }
   }
 
   /** 拒绝先于读取：缺能力、跨工程、跨 actor 的请求无法探出目标是否存在。 */
-  async #verifyUiRead(query: AgentTaskReadQueryV1): Promise<void> {
+  async #verifyUiRead(query: AgentReadAuthorizationRequest): Promise<void> {
     if (this.#authorization === undefined)
       throw new AgentRuntimeError(
         makeAgentError({
@@ -838,19 +824,56 @@ export class PostgresAgentTaskAdapter
   }
 
   #uiReadDenied(queryId: string): AgentTaskReadResultV1 {
-    return {
-      kind: "failed",
-      error: ModuleErrorV1Schema.parse({
-        stageCode: UI_READ_STAGE_CODE,
-        occurredAt: this.#now(),
-        causalRunId: queryId,
-        code: "AUTHORIZATION_DENIED",
-        category: "authorization",
-        retryable: false,
-        requiredCapability: UI_READ_CAPABILITY,
-        authorizationPolicyRef: ACCESS_POLICY_REF_V1,
-      }),
-    };
+    return { kind: "failed", error: this.#narrowReadDeniedError(queryId, UI_READ_STAGE_CODE) };
+  }
+
+  #narrowReadDeniedError(queryId: string, stageCode: string): ModuleErrorV1 {
+    return ModuleErrorV1Schema.parse({
+      stageCode,
+      occurredAt: this.#now(),
+      causalRunId: queryId,
+      code: "AUTHORIZATION_DENIED",
+      category: "authorization",
+      retryable: false,
+      requiredCapability: UI_READ_CAPABILITY,
+      authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+    });
+  }
+
+  /**
+   * 只读窄读的统一失败映射：授权不符按拒权，未知 DB／I/O 异常按 transient／terminal，
+   * 不把技术故障 catch 成拒权或成功零值。
+   */
+  #narrowReadError(queryId: string, stageCode: string, error: unknown): ModuleErrorV1 {
+    if (error instanceof AgentRuntimeError) return mapAgentError(error, { causalRunId: queryId });
+    if (
+      error instanceof AccessServiceError &&
+      !["ACCESS_TRANSIENT_FAILURE", "ACCESS_TERMINAL_FAILURE"].includes(error.details.code)
+    )
+      return this.#narrowReadDeniedError(queryId, stageCode);
+    const failure = mapPostgresError(error, stageCode);
+    const retryable =
+      error instanceof AccessServiceError
+        ? error.details.code === "ACCESS_TRANSIENT_FAILURE"
+        : failure.retryable;
+    return ModuleErrorV1Schema.parse({
+      code: retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
+      category: "technical",
+      retryable,
+      stageCode,
+      occurredAt: this.#now(),
+      causalRunId: queryId,
+      diagnosticRef: failure.diagnosticRef,
+      ...(retryable
+        ? {
+            attempt: 1,
+            retryPolicyRef: {
+              entityId: "agent-retry-policy",
+              versionId: "1",
+            },
+          }
+        : {}),
+    });
   }
 
   #uiReadUnsupported(queryId: string): AgentTaskReadResultV1 {
@@ -1021,7 +1044,8 @@ export class PostgresAgentTaskAdapter
       row.current_proposal_artifact_ref === null
         ? undefined
         : AgentProposalSummaryV1Schema.parse(
-            this.#proposalSummary(
+            // 提案摘要要从受保护工件读出真实正文，因此必须等待读取完成再按 Schema 解析。
+            await this.#proposalSummary(
               query,
               row,
               ArtifactRefV1Schema.parse(row.current_proposal_artifact_ref),
@@ -1080,7 +1104,7 @@ export class PostgresAgentTaskAdapter
   }
 
   async #proposalSummary(
-    query: AgentTaskReadQueryV1,
+    request: { readonly authorization: AuthorizationContextV1 },
     row: AgentTaskRow,
     proposalArtifactRef: ArtifactRefV1,
   ): Promise<AgentProposalSummaryV1> {
@@ -1088,7 +1112,7 @@ export class PostgresAgentTaskAdapter
       await this.#readJsonArtifact(
         rowSnapshot(row),
         proposalArtifactRef,
-        query.authorization,
+        request.authorization,
         "agent-command-proposal",
         UI_READ_CAPABILITY,
       ),
@@ -1341,6 +1365,131 @@ export class PostgresAgentTaskAdapter
         }),
       },
     };
+  }
+
+  /**
+   * CH-9 待办「待你执行 · 命令」窄读：只有当前操作者发起、仍在等待用户确认、
+   * 且该提案尚无确认或驳回记录的交互式任务才算未决命令。
+   *
+   * 排序时刻取任务进入等待确认的 `updated_at`，不是提案的 `proposedAt`（后者另存于工件）；
+   * 续页位置按契约只携带提案引用，因此键集比较也用提案引用而不是 `agent_task_id`，
+   * 排序键与续页键同形，同刻的行既不重复也不漏。提案正文只在当前页内逐行读取持久工件。
+   */
+  async readTodoCommands(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1> {
+    const failed = (error: ModuleErrorV1): ReviewTodoSourceResultV1 => ({ kind: "failed", error });
+    if (request.source !== "commands")
+      return failed(this.#narrowReadDeniedError(request.queryId, TODO_COMMANDS_STAGE_CODE));
+    try {
+      await this.#verifyUiRead(request);
+      const after = request.after;
+      if (after !== undefined && after.subjectRef.kind !== "command-proposal")
+        return failed(
+          ModuleErrorV1Schema.parse({
+            stageCode: TODO_COMMANDS_STAGE_CODE,
+            occurredAt: this.#now(),
+            causalRunId: request.queryId,
+            code: "UNSUPPORTED_CONTRACT",
+            category: "technical",
+            retryable: false,
+            schemaVersion: "1",
+          }),
+        );
+      let query = this.#db
+        .selectFrom("business.agent_tasks")
+        .selectAll()
+        .select(
+          sql<string>`to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+            "submitted_at",
+          ),
+        )
+        .where("project_id", "=", request.projectId)
+        .where("status", "=", "waiting-user-confirmation")
+        .where("trigger_mode", "=", "interactive")
+        .where(sql<SqlBool>`current_proposal_ref IS NOT NULL`)
+        .where(sql<SqlBool>`current_proposal_artifact_ref IS NOT NULL`)
+        // 发起人就是当前操作者：别人的待确认命令不属于本次待办。
+        .where(sql<SqlBool>`envelope ->> 'actorId' = ${request.actorId}`)
+        // 提案一旦留下确认或驳回记录就不再未决；按提案标识判定，不按任务标识。
+        .where(
+          sql<SqlBool>`NOT EXISTS (
+            SELECT 1 FROM business.agent_command_confirmations AS decided
+            WHERE decided.agent_task_id = business.agent_tasks.agent_task_id
+              AND decided.proposal_entity_id =
+                business.agent_tasks.current_proposal_ref -> 'reference' ->> 'entityId'
+              AND decided.proposal_version_id =
+                business.agent_tasks.current_proposal_ref -> 'reference' ->> 'versionId'
+          )`,
+        )
+        .where(sql<SqlBool>`updated_at <= ${request.asOf}::timestamptz`);
+      if (after !== undefined) {
+        // 键集严格大于：先比提交时刻，同刻再比提案引用；排序键与此处完全一致。
+        query = query.where(
+          sql<SqlBool>`(updated_at > ${after.submittedAt}::timestamptz
+            OR (updated_at = ${after.submittedAt}::timestamptz
+              AND ((current_proposal_ref -> 'reference' ->> 'entityId') COLLATE "C",
+                   (current_proposal_ref -> 'reference' ->> 'versionId') COLLATE "C")
+                > (${after.subjectRef.reference.entityId}, ${after.subjectRef.reference.versionId})))`,
+        );
+      }
+      const rows = await query
+        .orderBy("updated_at", "asc")
+        .orderBy(sql`(current_proposal_ref -> 'reference' ->> 'entityId') COLLATE "C"`, "asc")
+        .orderBy(sql`(current_proposal_ref -> 'reference' ->> 'versionId') COLLATE "C"`, "asc")
+        .limit(request.pageSize + 1)
+        .execute();
+      const page = rows.slice(0, request.pageSize);
+      // 读权不隐含写权：只有当前授权上下文确实带确认能力时才给出可执行动作，否则不输出。
+      const actions: ReadActionV1[] = request.authorization.grantedCapabilities.includes(
+        TODO_COMMAND_CONFIRM_CAPABILITY,
+      )
+        ? [{ branch: "agent-task.confirm-command", availability: "allowed" }]
+        : [];
+      const items: ReviewTodoCommandItemV1[] = [];
+      for (const row of page) {
+        // 当前页提案有界读：只为这一页的行打开持久提案工件，不读候选全集。
+        const taskRef = AgentTaskRefV1Schema.safeParse(row.agent_task_ref);
+        const proposalRef = AgentCommandProposalV1Schema.shape.commandProposalRef.safeParse(
+          row.current_proposal_ref,
+        );
+        if (!taskRef.success || !proposalRef.success || row.current_proposal_artifact_ref === null)
+          continue;
+        const summary = await this.#proposalSummary(
+          request,
+          row,
+          ArtifactRefV1Schema.parse(row.current_proposal_artifact_ref),
+        );
+        items.push(
+          ReviewTodoCommandItemV1Schema.parse({
+            source: "commands",
+            subjectRef: proposalRef.data,
+            submittedAt: row.submitted_at,
+            summary: searchSummaryV1("待确认命令", proposalRef.data.reference.entityId),
+            agentTaskRef: taskRef.data,
+            commandProposalRef: proposalRef.data,
+            status: mapAgentInternalStatus("waiting-user-confirmation"),
+            proposedAt: summary.proposedAt,
+            actions,
+          }),
+        );
+      }
+      const lastRow = rows.length > request.pageSize ? page.at(-1) : undefined;
+      const lastProposal =
+        lastRow === undefined
+          ? undefined
+          : AgentCommandProposalV1Schema.shape.commandProposalRef.safeParse(
+              lastRow.current_proposal_ref,
+            );
+      const nextAfter =
+        lastRow !== undefined && lastProposal?.success === true
+          ? ReviewTodoAfterV1Schema.parse({
+              submittedAt: lastRow.submitted_at,
+              subjectRef: lastProposal.data,
+            })
+          : undefined;
+      return { kind: "ready", items, ...(nextAfter === undefined ? {} : { nextAfter }) };
+    } catch (error) {
+      return failed(this.#narrowReadError(request.queryId, TODO_COMMANDS_STAGE_CODE, error));
+    }
   }
 
   async #selectTaskById(

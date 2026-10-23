@@ -18,6 +18,7 @@ import {
   type AgentTaskCompletedResultReadResultV1,
   type AgentTaskDefinitionV1,
   type AgentTaskFailureEvidenceReadRequestV1,
+  prepareAgentTaskStart,
 } from "@riskflow/core/agent-runtime";
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import { z } from "@riskflow/core/model";
@@ -27,6 +28,7 @@ import type {
   AgentTaskTypeV1,
   AuthorizationContextV1,
   ModuleErrorV1,
+  ReviewTodoSourceRequestV1,
 } from "@riskflow/contracts/ports";
 
 import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
@@ -1864,6 +1866,381 @@ describe("postgres agent runtime adapter", () => {
 
     // 只读面不产生任何回执、审计或事件。
     expect(await readSideEffectCounters()).toEqual(before);
+  });
+
+  /**
+   * CH-9 待办「待你执行 · 命令」来源：只有当前操作者发起、仍在等待确认、且该提案还没有
+   * 确认或驳回记录的任务才算未决命令。种子走真实写入路径后把行置为等待确认，避免全局
+   * claim 的排队不确定性；排序时刻是任务的 updated_at，提案时间另存于持久提案工件。
+   */
+  /**
+   * 回归：带当前提案的任务必须能读出详情与提案。
+   *
+   * 详情读要把提案正文从受保护工件读出并按 Schema 解析；读不到正文时不能把失败
+   * 折算成「任务没有提案」，也不能整体收口成技术失败。
+   */
+  it("reads the detail of a task that has a current proposal", async () => {
+    const prepared = prepareAgentTaskStart(
+      {
+        ...startCommand,
+        commandId: "command-detail-proposal",
+        idempotencyKey: "idempotency-detail-proposal",
+        payload: { ...startCommand.payload, triggerMode: "interactive" },
+      },
+      cleaningDefinition,
+      "2030-01-01T00:30:00.000Z",
+    );
+    await adapter.createTask(prepared);
+    const targetRef = await putArtifact("detail-target", "content", "agent-candidate");
+    const commandArtifactRef = await putArtifact("detail-command", "diagnostic", "agent-command", {
+      commandKind: "fixture-cleaning.apply",
+      targetRef,
+    });
+    const proposal = AgentCommandProposalV1Schema.parse({
+      schemaVersion: "1",
+      commandProposalRef: {
+        kind: "command-proposal",
+        reference: ref("proposal-detail", "1"),
+      },
+      taskRef: prepared.taskRef,
+      projectId: authorization.projectId,
+      targetRef,
+      expectedTargetVersion: targetRef.reference,
+      commandArtifactRef,
+      commandIdempotencyKey: "detail-apply",
+      expectedEffect: "cleaning-applied",
+      externalEffects: [],
+      proposedAt: "2030-01-01T00:29:00.000Z",
+    });
+    const proposalArtifactRef = await putArtifact(
+      "detail-proposal",
+      "diagnostic",
+      "agent-command-proposal",
+      proposal,
+    );
+    await fixture.postgres.adminPool.query(
+      `UPDATE business.agent_tasks
+          SET status = 'waiting-user-confirmation',
+              current_proposal_ref = $1::jsonb,
+              current_proposal_artifact_ref = $2::jsonb,
+              updated_at = $3
+        WHERE agent_task_id = $4`,
+      [
+        JSON.stringify(proposal.commandProposalRef),
+        JSON.stringify(proposalArtifactRef),
+        "2030-01-01T00:30:00.000Z",
+        prepared.taskRef.reference.entityId,
+      ],
+    );
+
+    const readAuthorization = await access!.authorize({
+      invocation: { kind: "human-session", sessionToken: managerSessionToken! },
+      invocationId: "detail-proposal-read",
+      projectId: "project-1",
+      branch: "agent-task.read",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    const detail = await readerAdapter.read({
+      queryId: "detail-proposal-read",
+      projectId: "project-1",
+      actorId: managerAccountId!,
+      requestedAt: READ_REQUESTED_AT,
+      authorization: readAuthorization.context,
+      kind: "detail",
+      payload: { agentTaskRef: prepared.taskRef },
+    } as never);
+    expect(detail.kind).toBe("succeeded");
+    if (detail.kind !== "succeeded" || detail.result.kind !== "detail") return;
+    expect(detail.result.currentProposal?.commandProposalRef.reference.entityId).toBe(
+      "proposal-detail",
+    );
+    expect(detail.result.currentProposal?.commandProposalRef.reference.versionId).toBe("1");
+  });
+
+  it("lists only the current actor's unconfirmed command proposals with bounded keyset paging", async () => {
+    const todoAuthorizationFor = async (requestId: string) => {
+      const decision = await access!.authorize({
+        invocation: { kind: "human-session", sessionToken: managerSessionToken! },
+        invocationId: requestId,
+        projectId: "project-1",
+        branch: "agent-task.read",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      return decision.context;
+    };
+    const todoRequest = async (
+      queryId: string,
+      overrides: {
+        readonly after?: ReviewTodoSourceRequestV1["after"];
+        readonly pageSize?: number;
+      } = {},
+    ): Promise<ReviewTodoSourceRequestV1> => ({
+      queryId,
+      projectId: "project-1",
+      actorId: managerAccountId!,
+      requestedAt: READ_REQUESTED_AT,
+      authorization: await todoAuthorizationFor(queryId),
+      source: "commands",
+      asOf: "2030-01-01T01:00:00.000Z",
+      pageSize: overrides.pageSize ?? 25,
+      ...(overrides.after === undefined ? {} : { after: overrides.after }),
+    });
+
+    /**
+     * 造一条等待确认的任务：真实 C06 启动载荷 + 一次等待态写入，提案正文落在工件里。
+     * 只有这样才有 current_proposal_ref／artifact_ref 与真实 envelope.actorId 可供过滤。
+     */
+    const seed = async (input: {
+      readonly id: string;
+      readonly actorId: string;
+      readonly submittedAt: string;
+      readonly proposedAt: string;
+      readonly status?: "waiting-user-confirmation" | "running";
+      readonly proposal?: boolean;
+      readonly decided?: boolean;
+    }) => {
+      const prepared = prepareAgentTaskStart(
+        {
+          ...startCommand,
+          commandId: `command-todo-${input.id}`,
+          idempotencyKey: `idempotency-todo-${input.id}`,
+          actorId: input.actorId,
+          authorization: { ...authorization, actorId: input.actorId },
+          payload: { ...startCommand.payload, triggerMode: "interactive" },
+        },
+        cleaningDefinition,
+        input.submittedAt,
+      );
+      await adapter.createTask(prepared);
+      const targetRef = await putArtifact(`todo-target-${input.id}`, "content", "agent-candidate");
+      const commandArtifactRef = await putArtifact(
+        `todo-command-${input.id}`,
+        "diagnostic",
+        "agent-command",
+        { commandKind: "fixture-cleaning.apply", targetRef },
+      );
+      const proposal = AgentCommandProposalV1Schema.parse({
+        schemaVersion: "1",
+        commandProposalRef: {
+          kind: "command-proposal",
+          reference: ref(`proposal-todo-${input.id}`, "1"),
+        },
+        taskRef: prepared.taskRef,
+        projectId: authorization.projectId,
+        targetRef,
+        expectedTargetVersion: targetRef.reference,
+        commandArtifactRef,
+        commandIdempotencyKey: `todo-apply-${input.id}`,
+        expectedEffect: "cleaning-applied",
+        externalEffects: [],
+        proposedAt: input.proposedAt,
+      });
+      const proposalArtifactRef = await putArtifact(
+        `todo-proposal-${input.id}`,
+        "diagnostic",
+        "agent-command-proposal",
+        proposal,
+      );
+      const withProposal = input.proposal !== false;
+      await fixture.postgres.adminPool.query(
+        `UPDATE business.agent_tasks
+            SET status = $1,
+                current_proposal_ref = $2::jsonb,
+                current_proposal_artifact_ref = $3::jsonb,
+                updated_at = $4
+          WHERE agent_task_id = $5`,
+        [
+          input.status ?? "waiting-user-confirmation",
+          withProposal ? JSON.stringify(proposal.commandProposalRef) : null,
+          withProposal ? JSON.stringify(proposalArtifactRef) : null,
+          input.submittedAt,
+          prepared.taskRef.reference.entityId,
+        ],
+      );
+      if (input.decided === true) {
+        await fixture.postgres.adminPool.query(
+          `INSERT INTO business.agent_command_confirmations
+             (agent_task_id, proposal_entity_id, proposal_version_id, proposal_ref, decision,
+              actor_id, authorization_context_ref, target_version_ref, command_idempotency_key,
+              decided_at)
+           VALUES ($1, $2, $3, $4::jsonb, 'confirmed', $5, $6::jsonb, $7::jsonb, $8, $9)`,
+          [
+            prepared.taskRef.reference.entityId,
+            proposal.commandProposalRef.reference.entityId,
+            proposal.commandProposalRef.reference.versionId,
+            JSON.stringify(proposal.commandProposalRef),
+            input.actorId,
+            JSON.stringify(authorization.authorizationContextRef),
+            JSON.stringify(targetRef.reference),
+            `todo-confirm-${input.id}`,
+            input.submittedAt,
+          ],
+        );
+      }
+      return { taskRef: prepared.taskRef, proposalRef: proposal.commandProposalRef };
+    };
+
+    const actor = managerAccountId!;
+    const first = await seed({
+      id: "first",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:20:00.000Z",
+      proposedAt: "2030-01-01T00:19:00.000Z",
+    });
+    // 同刻的两条：续页键集必须靠提案引用区分，不能靠 agent_task_id。
+    const second = await seed({
+      id: "second",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:21:00.000Z",
+      proposedAt: "2030-01-01T00:21:00.000Z",
+    });
+    const third = await seed({
+      id: "third",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:21:00.000Z",
+      proposedAt: "2030-01-01T00:20:30.000Z",
+    });
+    const decided = await seed({
+      id: "decided",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:22:00.000Z",
+      proposedAt: "2030-01-01T00:22:00.000Z",
+      decided: true,
+    });
+    const running = await seed({
+      id: "running",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:23:00.000Z",
+      proposedAt: "2030-01-01T00:23:00.000Z",
+      status: "running",
+    });
+    const foreign = await seed({
+      id: "foreign",
+      actorId: "account-other",
+      submittedAt: "2030-01-01T00:24:00.000Z",
+      proposedAt: "2030-01-01T00:24:00.000Z",
+    });
+    const proposalless = await seed({
+      id: "proposalless",
+      actorId: actor,
+      submittedAt: "2030-01-01T00:25:00.000Z",
+      proposedAt: "2030-01-01T00:25:00.000Z",
+      proposal: false,
+    });
+
+    const pageOne = await readerAdapter.readTodoCommands(
+      await todoRequest("todo-commands-page-one", { pageSize: 2 }),
+    );
+    expect(pageOne.kind, JSON.stringify(pageOne)).toBe("ready");
+    if (pageOne.kind !== "ready") return;
+    expect(pageOne.items).toHaveLength(2);
+    const [head, secondItem] = pageOne.items;
+    expect(head?.source).toBe("commands");
+    expect(secondItem?.source).toBe("commands");
+    if (head === undefined || head.source !== "commands") return;
+    if (secondItem === undefined || secondItem.source !== "commands") return;
+    // 命中项只保留本工程内、当前操作者发起、仍待确认且尚无决定的那三条。
+    expect(head.commandProposalRef).toEqual(first.proposalRef);
+    expect(head.subjectRef).toEqual(first.proposalRef);
+    expect(head.agentTaskRef).toEqual(first.taskRef);
+    expect(head.status).toBe("waiting");
+    expect(head.summary).toContain("待确认命令");
+    expect(head.agentAssociation).toBeUndefined();
+    // 读上下文不含确认能力，因此不宣称可执行动作。
+    expect(head.actions).toEqual([]);
+    expect(secondItem.commandProposalRef).toEqual(second.proposalRef);
+    // 提案时间与排序时刻是两个事实：proposedAt 来自持久提案工件。
+    expect(head.proposedAt).toBe("2030-01-01T00:19:00.000Z");
+    expect(head.submittedAt).not.toBe(head.proposedAt);
+    const persistedSubmittedAt = await fixture.postgres.adminPool.query<{
+      submitted_at: string;
+    }>(
+      `SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS submitted_at
+         FROM business.agent_tasks
+        WHERE agent_task_id = $1`,
+      [first.taskRef.reference.entityId],
+    );
+    expect(head.submittedAt).toBe(persistedSubmittedAt.rows[0]?.submitted_at);
+    expect(pageOne.nextAfter).toMatchObject({ subjectRef: second.proposalRef });
+    expect(pageOne.nextAfter?.submittedAt).toMatch(/^2030-01-01T00:21:00\.000000Z$/u);
+    const nextAfter = pageOne.nextAfter;
+    if (nextAfter === undefined) return;
+
+    const pageTwo = await readerAdapter.readTodoCommands(
+      await todoRequest("todo-commands-page-two", {
+        pageSize: 2,
+        after: nextAfter,
+      }),
+    );
+    expect(pageTwo.kind, JSON.stringify(pageTwo)).toBe("ready");
+    if (pageTwo.kind !== "ready") return;
+    // 同刻的第二条仍在内，既无重复也无缺口。
+    expect(pageTwo.items).toHaveLength(1);
+    const [thirdItem] = pageTwo.items;
+    expect(thirdItem?.source).toBe("commands");
+    if (thirdItem === undefined || thirdItem.source !== "commands") return;
+    expect(thirdItem.commandProposalRef).toEqual(third.proposalRef);
+    expect(pageTwo.nextAfter).toBeUndefined();
+    expect(
+      [...pageOne.items, ...pageTwo.items].map((item) =>
+        item.source === "commands" ? item.commandProposalRef : undefined,
+      ),
+    ).toEqual([first.proposalRef, second.proposalRef, third.proposalRef]);
+
+    // 已决定、非等待状态、他人发起与无提案的任务都不在本次待办里。
+    const excluded = [decided, running, foreign, proposalless].map((seed) => seed.proposalRef);
+    const excludedTasks = [decided, running, foreign, proposalless].map(
+      (seed) => seed.taskRef.reference.entityId,
+    );
+    const everything = await readerAdapter.readTodoCommands(await todoRequest("todo-commands-all"));
+    expect(everything.kind).toBe("ready");
+    if (everything.kind !== "ready") return;
+    const visibleProposals = everything.items.map((item) =>
+      item.source === "commands" ? item.commandProposalRef : undefined,
+    );
+    const visibleTasks = everything.items.map((item) =>
+      item.source === "commands" ? item.agentTaskRef.reference.entityId : undefined,
+    );
+    for (const proposal of excluded) expect(visibleProposals).not.toContainEqual(proposal);
+    for (const taskRef of excludedTasks) expect(visibleTasks).not.toContain(taskRef);
+
+    // 来源守卫与读权：错来源或缺读能力都按拒权收口，不落到存储层。
+    const wrongSource = await readerAdapter.readTodoCommands({
+      ...(await todoRequest("todo-commands-wrong-source")),
+      source: "warnings",
+    });
+    expect(wrongSource).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+    const capabilityless = await todoRequest("todo-commands-no-capability");
+    const missingCapability = await readerAdapter.readTodoCommands({
+      ...capabilityless,
+      authorization: { ...capabilityless.authorization, grantedCapabilities: [] },
+    });
+    expect(missingCapability).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+
+    // 授权上下文确实带确认能力时才输出可执行动作。
+    const confirmable = await todoRequest("todo-commands-confirm-capability", {
+      pageSize: 1,
+    });
+    const allowed = await readerAdapter.readTodoCommands({
+      ...confirmable,
+      authorization: {
+        ...confirmable.authorization,
+        grantedCapabilities: ["agent-task.read", "agent-task.confirm"],
+      },
+    });
+    expect(allowed.kind, JSON.stringify(allowed)).toBe("ready");
+    if (allowed.kind !== "ready") return;
+    expect(allowed.items[0]?.actions).toEqual([
+      { branch: "agent-task.confirm-command", availability: "allowed" },
+    ]);
   });
 
   /**

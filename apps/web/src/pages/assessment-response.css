@@ -3,8 +3,13 @@
 .ar-ref {
   display: inline-flex;
   align-items: baseline;
+  /* 精确引用可能很长：窄宽下按字符换行，不把所在区域撑出横向滚动。 */
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .ar-ref-kind {

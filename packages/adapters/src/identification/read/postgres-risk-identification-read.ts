@@ -35,6 +35,8 @@ import {
   riskDashboardTimelineResumeV1,
   RiskIdentificationReadQueryV1Schema,
   RouteDecisionRefV1Schema,
+  searchSourceResumeV1,
+  searchSummaryV1,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   StandardizedRiskRecordRefV1Schema,
@@ -63,6 +65,9 @@ import {
   type RiskRecordCatalogItemV1,
   type RiskRecordReadSuccessV1,
   type RouteDecisionRefV1,
+  type SearchItemV1,
+  type SearchSourceRequestV1,
+  type SearchSourceResultV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
   type WaitingRefV1,
@@ -1667,6 +1672,159 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       SELECT jsonb_agg(jsonb_build_object('kind', 'source-version', 'reference', evidence -> 'sourceVersion'))
       FROM jsonb_array_elements(evidence_references) AS evidence
     ), '[]'::jsonb)`;
+  }
+
+  /**
+   * CH-9 关键词搜索（design D-03）：在风险记录所有权域内按字面子串匹配登记字段。
+   *
+   * 可见性谓词与仪表盘共用同一形状：共享候选 + 全部登记来源可见 + 全部空间范围在现行授权内，
+   * 且都落在 SQL 的 ORDER BY／LIMIT 之前，因此无权对象既不参与结果，也不参与排序或计数。
+   * 关键词只作字面子串（沿知识目录同一写法），不接受正则、通配符或任何命令语义。
+   */
+  async search(request: SearchSourceRequestV1): Promise<SearchSourceResultV1> {
+    const branch = READ_BRANCH_V1["record-catalog"];
+    const failed = (error: ModuleErrorV1): SearchSourceResultV1 => ({ kind: "failed", error });
+    if (request.objectType !== "standardized-risk-record") {
+      return failed(this.#denied(request.queryId, branch));
+    }
+    try {
+      const verified = await this.#verifySearch(request, branch);
+      const scopeEntityIds = verified.spatialScopeRefs.map((ref) => ref.reference.entityId);
+      const visibilityReader = this.#authorization.filterVisibleSources;
+      if (visibilityReader === undefined) return failed(this.#denied(request.queryId, branch));
+
+      // 先取候选记录的登记来源去重集合，再一次性批验当前可见子集；两段都在排序与截断之前。
+      const declared = await this.#db
+        .selectFrom(RECORDS_TABLE)
+        .select(
+          sql<unknown>`jsonb_array_elements(${this.#dashboardRequiredSources()})`.as("source"),
+        )
+        .where(this.#candidateRecordPredicate(request.projectId))
+        .where(this.#dashboardSpatialPredicate(scopeEntityIds))
+        .distinct()
+        .limit(DASHBOARD_SOURCE_LIMIT_V1 + 1)
+        .execute();
+      if (declared.length > DASHBOARD_SOURCE_LIMIT_V1) {
+        return failed(this.#blocked("search-source-limit", request.queryId));
+      }
+      const sources: SourceVersionRefV1[] = [];
+      for (const row of declared) {
+        const parsed = SourceVersionRefV1Schema.safeParse(row.source);
+        if (!parsed.success) return failed(this.#denied(request.queryId, branch));
+        sources.push(parsed.data);
+      }
+      const visibleSources = await visibilityReader.call(this.#authorization, {
+        branch,
+        authorization: verified,
+        sourceVersionRefs: sources,
+      });
+
+      const keyword = request.keyword;
+      const riskEvent = sql<string | null>`payload -> 'record' ->> 'riskEvent'`;
+      const riskSource = sql<string | null>`payload -> 'record' ->> 'riskSource'`;
+      const riskFactor = sql<string | null>`payload -> 'record' ->> 'riskFactor'`;
+      const processNodeId = sql<string | null>`payload -> 'record' ->> 'processNodeId'`;
+
+      let query = this.#db
+        .selectFrom(RECORDS_TABLE)
+        .select([
+          "risk_record_id",
+          "version_id",
+          riskEvent.as("risk_event"),
+          riskSource.as("risk_source"),
+          riskFactor.as("risk_factor"),
+          processNodeId.as("process_node_id"),
+          sql<string>`to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+            "recorded_at",
+          ),
+        ])
+        .where(this.#candidateRecordPredicate(request.projectId))
+        .where(
+          sql<SqlBool>`NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(${this.#dashboardRequiredSources()}) AS declared
+            WHERE NOT ${JSON.stringify(visibleSources)}::jsonb @> jsonb_build_array(declared)
+          )`,
+        )
+        .where(this.#dashboardSpatialPredicate(scopeEntityIds))
+        .where(sql<SqlBool>`created_at <= ${request.asOf}::timestamptz`)
+        .where(
+          sql<SqlBool>`(
+            position(lower(${keyword}) in lower(risk_record_id)) > 0
+            OR position(lower(${keyword}) in lower(version_id)) > 0
+            OR position(lower(${keyword}) in lower(${riskEvent})) > 0
+            OR position(lower(${keyword}) in lower(${riskSource})) > 0
+            OR position(lower(${keyword}) in lower(${riskFactor})) > 0
+            OR position(lower(${keyword}) in lower(${processNodeId})) > 0
+          )`,
+        );
+
+      const after = request.after;
+      if (after !== undefined) {
+        const resume = searchSourceResumeV1("standardized-risk-record", after);
+        if (resume.kind === "before") {
+          query = query.where(sql<SqlBool>`created_at < ${resume.recordedAt}::timestamptz`);
+        } else if (resume.kind === "at-or-before") {
+          query = query.where(sql<SqlBool>`created_at <= ${resume.recordedAt}::timestamptz`);
+        } else {
+          query = query.where(
+            sql<SqlBool>`(created_at < ${resume.recordedAt}::timestamptz
+              OR (created_at = ${resume.recordedAt}::timestamptz
+                AND (risk_record_id COLLATE "C", version_id COLLATE "C") > (${resume.entityId}, ${resume.versionId})))`,
+          );
+        }
+      }
+
+      const rows = await query
+        .orderBy("created_at", "desc")
+        .orderBy(sql`risk_record_id COLLATE "C"`, "asc")
+        .orderBy(sql`version_id COLLATE "C"`, "asc")
+        .limit(request.pageSize + 1)
+        .execute();
+
+      const items: SearchItemV1[] = rows.map((row) => ({
+        subjectRef: StandardizedRiskRecordRefV1Schema.parse({
+          kind: "standardized-risk-record",
+          reference: { entityId: row.risk_record_id, versionId: row.version_id },
+        }),
+        summary: searchSummaryV1("标准化风险记录", row.risk_event ?? row.risk_record_id),
+        recordedAt: row.recorded_at,
+      }));
+      return { kind: "ready", items };
+    } catch (error) {
+      return failed(this.#technicalError(error, request.queryId, branch));
+    }
+  }
+
+  /** 当前授权复验：搜索按记录目录分支复验当前权限，冻结上下文不替代当前收窄上下文。 */
+  async #verifySearch(
+    request: SearchSourceRequestV1,
+    branch: ModuleBranchV1,
+  ): Promise<AuthorizationContextV1> {
+    if (
+      request.projectId !== request.authorization.projectId ||
+      request.actorId !== request.authorization.actorId ||
+      !request.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      throw new ReadDeniedError("risk identification search authorization denied");
+    }
+    const decision = await this.#authorization.verify({
+      authorizationContextRef: request.authorization.authorizationContextRef,
+      invocationId: request.queryId,
+      projectId: request.projectId,
+      branch,
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt: request.authorization.decidedAt,
+    });
+    if (
+      decision.redacted ||
+      decision.context.actorId !== request.actorId ||
+      decision.context.projectId !== request.projectId ||
+      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      throw new ReadDeniedError("risk identification search authorization denied");
+    }
+    return decision.context;
   }
 
   #dashboardSpatialPredicate(scopeEntityIds: readonly string[], scope?: SpatialScopeRefV1) {

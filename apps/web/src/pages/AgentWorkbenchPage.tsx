@@ -13,20 +13,18 @@ import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { Icon } from "../components/icons";
 import { useEngineering, useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
+import { AgentTaskContent } from "../agent/AgentTaskContent";
 import type { AgentTaskRefView } from "../api/agentAuditOperations";
 import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
   AgentActionAvailabilityList,
-  AgentBudgetCompare,
   AgentCard,
   AgentEmpty,
   AgentField,
   AgentFields,
   AgentLaunchPanel,
-  AgentProposalPanel,
   TaskStatusChip,
-  VersionRefText,
   agentTaskDetailPath,
 } from "../agent/agentShared";
 // Agent 域共享分区样式与停靠栏同源，全应用只保留一份。
@@ -179,6 +177,14 @@ export default function AgentWorkbenchPage() {
                 处置建议组合排序、偏差超限后的校准建议候选。行点击按精确身份打开任务详情。
               </p>
             </AgentCard>
+
+            {/* 四段事实与停靠栏、任务详情是同一份正文组件，不各自复制一套读取。 */}
+            <AgentTaskContent
+              detail={detail}
+              detailHref={
+                taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef))
+              }
+            />
           </div>
 
           <div className="awb-col awb-col--side">
@@ -193,64 +199,46 @@ export default function AgentWorkbenchPage() {
                 </AgentEmpty>
               </AgentCard>
             ) : (
-              <>
-                <AgentCard title="当前任务">
-                  <div className="awb-task-head">
+              <AgentCard title="当前任务">
+                <div className="awb-task-head">
+                  <span className="mono">
+                    {taskRef.reference.entityId} · {taskRef.reference.versionId}
+                  </span>
+                  <TaskStatusChip status={detail.summary.status} />
+                </div>
+                <AgentFields>
+                  <AgentField label="任务类型">
+                    {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}
+                  </AgentField>
+                  <AgentField label="触发方式">
+                    {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)}
+                  </AgentField>
+                  <AgentField label="发起者">
+                    <span className="mono">{detail.summary.initiatorActorId}</span>
+                  </AgentField>
+                  <AgentField label="上游工作流运行">
                     <span className="mono">
-                      {taskRef.reference.entityId} · {taskRef.reference.versionId}
+                      {detail.summary.parentRunRef.reference.entityId} ·{" "}
+                      {detail.summary.parentRunRef.reference.versionId}
                     </span>
-                    <TaskStatusChip status={detail.summary.status} />
-                  </div>
-                  <AgentFields>
-                    <AgentField label="任务类型">
-                      {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}
-                    </AgentField>
-                    <AgentField label="触发方式">
-                      {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)}
-                    </AgentField>
-                    <AgentField label="发起者">
-                      <span className="mono">{detail.summary.initiatorActorId}</span>
-                    </AgentField>
-                    <AgentField label="上游工作流运行">
-                      <span className="mono">
-                        {detail.summary.parentRunRef.reference.entityId} ·{" "}
-                        {detail.summary.parentRunRef.reference.versionId}
-                      </span>
-                    </AgentField>
-                    <AgentField label="冻结输入">
-                      <span className="mono">
-                        {detail.summary.frozenInputRef.reference.entityId} ·{" "}
-                        {detail.summary.frozenInputRef.reference.versionId}
-                      </span>
-                    </AgentField>
-                  </AgentFields>
-                  <div className="ag-btn-row">
-                    <Link
-                      className="ag-btn ag-btn--primary"
-                      to={projectPath(agentTaskDetailPath(taskRef))}
-                    >
-                      打开任务详情
-                      <Icon name="arrowRight" size={13} />
-                    </Link>
-                  </div>
-                </AgentCard>
-
-                <AgentCard
-                  title="资源消耗"
-                  extra={<span className="ag-muted">原策略上限 / 原台账用量</span>}
-                >
-                  <AgentBudgetCompare budget={detail.budget} />
-                  <div className="agd-refs">
-                    <VersionRefText label="预算策略" reference={taskRef.budgetPolicyRef} />
-                    <VersionRefText label="工具策略" reference={taskRef.toolPolicyRef} />
-                    <VersionRefText label="校验策略" reference={taskRef.validationPolicyRef} />
-                  </div>
-                </AgentCard>
-
-                <AgentCard title="当前提案">
-                  <AgentProposalPanel proposal={detail.currentProposal} />
-                </AgentCard>
-              </>
+                  </AgentField>
+                  <AgentField label="冻结输入">
+                    <span className="mono">
+                      {detail.summary.frozenInputRef.reference.entityId} ·{" "}
+                      {detail.summary.frozenInputRef.reference.versionId}
+                    </span>
+                  </AgentField>
+                </AgentFields>
+                <div className="ag-btn-row">
+                  <Link
+                    className="ag-btn ag-btn--primary"
+                    to={projectPath(agentTaskDetailPath(taskRef))}
+                  >
+                    打开任务详情
+                    <Icon name="arrowRight" size={13} />
+                  </Link>
+                </div>
+              </AgentCard>
             )}
           </div>
 
@@ -273,34 +261,6 @@ export default function AgentWorkbenchPage() {
                   />
                 )}
               </div>
-            </AgentCard>
-
-            <AgentCard title="失败与结果引用">
-              {detail === undefined ? (
-                <AgentEmpty>选择任务后呈现结构化安全错误与正式结果引用。</AgentEmpty>
-              ) : detail.safeError !== undefined ? (
-                <AgentFields>
-                  <AgentField label="错误码">
-                    <span className="mono">{detail.safeError.code}</span>
-                  </AgentField>
-                  <AgentField label="是否可重试">
-                    {detail.safeError.retryable ? "可重试" : "不可重试"}
-                  </AgentField>
-                  <AgentField label="失败阶段">
-                    <span className="mono">{detail.safeError.stage}</span>
-                  </AgentField>
-                </AgentFields>
-              ) : detail.resultRef !== undefined ? (
-                <AgentFields>
-                  <AgentField label="正式结果引用">
-                    <span className="mono">
-                      {detail.resultRef.reference.entityId} · {detail.resultRef.reference.versionId}
-                    </span>
-                  </AgentField>
-                </AgentFields>
-              ) : (
-                <AgentEmpty>当前任务尚未产生失败或正式结果引用。</AgentEmpty>
-              )}
             </AgentCard>
 
             <AgentCard title="读取状态">

@@ -251,6 +251,18 @@
   margin-top: 12px;
 }
 
+/* CH-9 共享正文：同一份四段事实在详细页、工作台与停靠栏内都是单列堆叠。 */
+.agent-task-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.agent-segment {
+  min-width: 0;
+}
+
 /* 任务摘要头部 */
 .ag-task-summary {
   display: flex;

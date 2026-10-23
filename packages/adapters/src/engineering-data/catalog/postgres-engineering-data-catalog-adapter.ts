@@ -14,6 +14,8 @@ import {
   RiskDashboardDocumentsSourceResultV1Schema,
   RiskDashboardMonitoringSourceRequestV1Schema,
   RiskDashboardMonitoringSourceResultV1Schema,
+  searchSourceResumeV1,
+  searchSummaryV1,
   type AuthorizationContextV1,
   type CleaningAvailabilityV1,
   type EngineeringDataCatalogPortV1,
@@ -31,6 +33,9 @@ import {
   type RiskDashboardMonitoringSourceRequestV1,
   type RiskDashboardMonitoringSourceResultV1,
   type RiskDashboardMonitoringSourceV1,
+  type SearchItemV1,
+  type SearchSourceRequestV1,
+  type SearchSourceResultV1,
   type SourceCatalogItemV1,
   type SourceVersionRefV1,
   SourceVersionRefV1Schema,
@@ -436,6 +441,36 @@ const dashboardFailed = (queryId: string): ModuleErrorV1 =>
     causalRunId: queryId,
   });
 
+/** 搜索来源无权：与目录读同形的稳定失败，不区分「无权」与「不存在」。 */
+const searchDenied = (queryId: string): ModuleErrorV1 =>
+  ModuleErrorV1Schema.parse({
+    code: "AUTHORIZATION_DENIED",
+    category: "authorization",
+    retryable: false,
+    requiredCapability: "engineering-data.read",
+    authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+    stageCode: "engineering-data.source-search",
+    occurredAt: new Date().toISOString(),
+    causalRunId: queryId,
+  });
+
+/** 搜索来源的技术故障：按 transient 收口，不折算成权限拒绝（design D-07）。 */
+const searchFailed = (queryId: string): ModuleErrorV1 =>
+  ModuleErrorV1Schema.parse({
+    code: "TRANSIENT_FAILURE",
+    category: "technical",
+    retryable: true,
+    attempt: 1,
+    retryPolicyRef: { entityId: "read-retry-policy", versionId: "v1" },
+    diagnosticRef: {
+      kind: "diagnostic-artifact",
+      reference: { entityId: "engineering-data-source-search-failure", versionId: "1" },
+    },
+    stageCode: "engineering-data.source-search",
+    occurredAt: new Date().toISOString(),
+    causalRunId: queryId,
+  });
+
 /** 清洗摘要读取所需的最小请求事实：目录读与仪表盘概况共用。 */
 interface DashboardCleaningQueryV1 {
   readonly queryId: string;
@@ -523,6 +558,148 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     });
     if (decision.context.actorId !== query.actorId) {
       throw new Error("catalog authorization denied");
+    }
+    return decision;
+  }
+
+  /**
+   * CH-9 关键词搜索（design D-03）：在资料所有权域内按字面子串匹配登记字段。
+   *
+   * 可见候选与资料目录共用同一形状：`access_status='ready'` 加来源 grant 归属，
+   * 过滤落在 SQL 的 ORDER BY／LIMIT 之前，因此无权资料既不参与结果，也不参与排序或计数。
+   * 历史精确版本按 `source_version_id` + `version_id` 命中，不被当前指针替代。
+   */
+  async search(request: SearchSourceRequestV1): Promise<SearchSourceResultV1> {
+    if (request.objectType !== "source-version") {
+      return { kind: "failed", error: searchDenied(request.queryId) };
+    }
+    try {
+      const decision = await this.#verifySearch(request, "engineering-data.source-catalog");
+      const keyword = request.keyword;
+      const metadata = sql`delivery.source_metadata`;
+      const documentType = sql`${metadata} ->> 'documentType'`;
+      const sourceOrganization = sql`${metadata} ->> 'sourceOrganization'`;
+      const externalVersion = sql`${metadata} ->> 'externalVersion'`;
+
+      let query = this.#db
+        .selectFrom("business.source_versions as version")
+        .innerJoin("business.source_deliveries as delivery", (join) =>
+          join
+            .onRef("delivery.project_id", "=", "version.project_id")
+            .onRef("delivery.source_delivery_id", "=", "version.source_delivery_id"),
+        )
+        .innerJoin("business.source_items as item", (join) =>
+          join
+            .onRef("item.source_item_id", "=", "version.source_item_id")
+            .onRef("item.project_id", "=", "version.project_id"),
+        )
+        .select([
+          "version.source_version_id",
+          "version.version_id",
+          "version.source_id",
+          "version.recorded_at",
+          "item.name",
+          sql<string | null>`${documentType}`.as("document_type"),
+          sql<string | null>`${sourceOrganization}`.as("source_organization"),
+          sql<string | null>`${externalVersion}`.as("external_version"),
+          sql<string>`to_char(version.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+            "recorded_at_text",
+          ),
+        ])
+        .where("version.project_id", "=", request.projectId)
+        .where("version.access_status", "=", "ready")
+        .where(sql<SqlBool>`version.recorded_at <= ${request.asOf}::timestamptz`)
+        .where(
+          sql<SqlBool>`(
+            position(lower(${keyword}) in lower(version.source_id)) > 0
+            OR position(lower(${keyword}) in lower(version.version_id)) > 0
+            OR position(lower(${keyword}) in lower(item.name)) > 0
+            OR position(lower(${keyword}) in lower(${documentType})) > 0
+            OR position(lower(${keyword}) in lower(${sourceOrganization})) > 0
+            OR position(lower(${keyword}) in lower(${externalVersion})) > 0
+          )`,
+        );
+      const grants = decision.context.sourceAccessGrantRefs.map(
+        (grant) => grant.reference.entityId,
+      );
+      if (grants.length > 0) {
+        query = query.where(
+          sql<SqlBool>`version.source_access_grant_ref -> 'reference' ->> 'entityId' = ANY(${grants})`,
+        );
+      }
+
+      const after = request.after;
+      if (after !== undefined) {
+        const resume = searchSourceResumeV1("source-version", after);
+        if (resume.kind === "before") {
+          query = query.where(
+            sql<SqlBool>`version.recorded_at < ${resume.recordedAt}::timestamptz`,
+          );
+        } else if (resume.kind === "at-or-before") {
+          query = query.where(
+            sql<SqlBool>`version.recorded_at <= ${resume.recordedAt}::timestamptz`,
+          );
+        } else {
+          query = query.where(
+            sql<SqlBool>`(version.recorded_at < ${resume.recordedAt}::timestamptz
+              OR (version.recorded_at = ${resume.recordedAt}::timestamptz
+                AND (version.source_version_id COLLATE "C", version.version_id COLLATE "C") > (${resume.entityId}, ${resume.versionId})))`,
+          );
+        }
+      }
+
+      const rows = await query
+        .orderBy("version.recorded_at", "desc")
+        .orderBy(sql`version.source_version_id COLLATE "C"`, "asc")
+        .orderBy(sql`version.version_id COLLATE "C"`, "asc")
+        .limit(request.pageSize + 1)
+        .execute();
+
+      const items: SearchItemV1[] = rows.map((row) => ({
+        subjectRef: SourceVersionRefV1Schema.parse({
+          kind: "source-version",
+          reference: { entityId: row.source_version_id, versionId: row.version_id },
+        }),
+        summary: searchSummaryV1("资料版本", row.name ?? row.source_id),
+        recordedAt: row.recorded_at_text,
+      }));
+      return { kind: "ready", items };
+    } catch (error) {
+      // 授权不符按拒权收口；未知 DB／I/O 异常按 transient 收口，不折算成拒权。
+      if (error instanceof AccessServiceError)
+        return { kind: "failed", error: searchDenied(request.queryId) };
+      return { kind: "failed", error: searchFailed(request.queryId) };
+    }
+  }
+
+  /** 当前授权复验：搜索按资料目录分支重新判定当前权限。 */
+  async #verifySearch(
+    request: SearchSourceRequestV1,
+    branch: ModuleBranchV1,
+  ): Promise<AuthorizationDecisionV1> {
+    if (
+      request.projectId !== request.authorization.projectId ||
+      request.actorId !== request.authorization.actorId ||
+      !request.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      throw dashboardDeniedError();
+    }
+    const decision = await this.#access.verify({
+      authorizationContextRef: request.authorization.authorizationContextRef,
+      invocationId: request.queryId,
+      projectId: request.projectId,
+      branch,
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt: request.requestedAt,
+    });
+    if (
+      decision.redacted ||
+      decision.context.projectId !== request.projectId ||
+      decision.context.actorId !== request.actorId ||
+      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+    ) {
+      throw dashboardDeniedError();
     }
     return decision;
   }

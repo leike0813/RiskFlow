@@ -656,6 +656,11 @@ export const MODULE_BRANCH_CAPABILITY_V1 = {
   "projection.query": "projection.query",
   "projection.subscribe": "projection.subscribe",
   "projection.export": "projection.export",
+  // CH-9（design D-07）：搜索入口分支，复用既有投影读能力，不新增 capability 位。
+  // 入口资格不隐含任何来源读权：五类对象的可见性由各来源按当前授权单独判定。
+  // 位置紧邻 projection.query：能力→分支的反查按本表顺序取首个匹配，
+  // 插入在其它 projection.query 映射之前会改写既有分支签发。
+  "projection.search": "projection.query",
   "engineering-data.context-read": "engineering-data.read",
   "engineering-data.source-catalog": "engineering-data.read",
   "engineering-data.monitoring-catalog": "engineering-data.read",
@@ -6749,4 +6754,480 @@ export interface RiskDashboardSourcesV1 {
   readonly reviews: RiskDashboardReviewsSourceV1;
   readonly documents: RiskDashboardDocumentsSourceV1;
   readonly monitoring: RiskDashboardMonitoringSourceV1;
+}
+
+/* ========================================================================
+ * CH-9 搜索与待办只读契约（design D-02～D-06）
+ *
+ * 两个用例复用既有查询信封与结果信封，不复制信封形状：
+ * - 搜索：单工程关键词定位五类正式对象，服务端按来源可见性裁剪后稳定分页；
+ * - 待办：四来源真实未决事项聚合，每来源独立授权、独立分页与独立失败。
+ *
+ * 入口资格与来源读权是两件事：入口分支只证明「可以请求」，
+ * 五类对象与四个待办来源的可见性由各所属模块按当前授权单独判定。
+ * ======================================================================== */
+
+/** 安全显示摘要上界：只表达已登记事实的最小摘要，不接受任意文本或 HTML。 */
+const searchDockSummaryV1 = z.string().trim().min(1).max(512);
+
+/**
+ * 搜索覆盖的五类正式对象：取值与各来源精确引用的判别键一致，
+ * 因此类型由引用判别，不再另存近义 kind（design D-02、D-03）。
+ */
+export const SEARCH_OBJECT_TYPES_V1 = [
+  "standardized-risk-record",
+  "source-version",
+  "warning-response-task",
+  "review-task",
+  "risk-assessment-record",
+] as const;
+export const SearchObjectTypeV1Schema = z.enum(SEARCH_OBJECT_TYPES_V1);
+export type SearchObjectTypeV1 = z.infer<typeof SearchObjectTypeV1Schema>;
+
+/** 搜索命中的精确引用联合：五个所属来源的原引用形状，不新增字段。 */
+export const SearchSubjectRefV1Schema = z.discriminatedUnion("kind", [
+  StandardizedRiskRecordRefV1Schema,
+  SourceVersionRefV1Schema,
+  WarningResponseTaskRefV1Schema,
+  ReviewTaskIdentityRefV1Schema,
+  RiskAssessmentRecordRefV1Schema,
+]);
+export type SearchSubjectRefV1 = z.infer<typeof SearchSubjectRefV1Schema>;
+
+/** 搜索命中项：精确引用、安全摘要与真实登记时间；不含任意 href／HTML。 */
+export const SearchItemV1Schema = z.strictObject({
+  subjectRef: SearchSubjectRefV1Schema,
+  summary: searchDockSummaryV1,
+  recordedAt: RiskDashboardTimestampV1Schema,
+});
+export type SearchItemV1 = z.infer<typeof SearchItemV1Schema>;
+
+/**
+ * 搜索安全显示摘要：只由所属来源的既有中文类型标签与真实登记字段拼成，
+ * 不拼接模型说明、不读取资料原文、不解释语义（design D-02）。
+ * 长度超出上界时按字符截断，不折行、不改写事实。
+ */
+export const searchSummaryV1 = (label: string, detail: string): string => {
+  const text = `${label} · ${detail.trim()}`;
+  return text.length <= 512 ? text : `${text.slice(0, 511)}…`;
+};
+
+/**
+ * 搜索全局顺序：登记时间降序、类型升序、实体标识升序、版本标识升序。
+ * 类型顺序由 `SEARCH_OBJECT_TYPES_V1` 唯一定义，组合层与各来源窄读共用，
+ * 因此跨类型续页在每个来源上都可折算成确定的续页形态（design D-04）。
+ */
+export const searchSourceOrderV1 = (kind: SearchObjectTypeV1): number =>
+  SEARCH_OBJECT_TYPES_V1.indexOf(kind);
+
+/**
+ * 与 PostgreSQL `COLLATE "C"` 的 UTF-8 字节序一致：按码点比较，不依赖部署 locale，
+ * 也不使用 JavaScript 的 localeCompare（design D-04）。
+ */
+export const compareSearchIdentifiersV1 = (left: string, right: string): number => {
+  let leftIndex = 0;
+  let rightIndex = 0;
+  while (leftIndex < left.length && rightIndex < right.length) {
+    const leftPoint = left.codePointAt(leftIndex)!;
+    const rightPoint = right.codePointAt(rightIndex)!;
+    if (leftPoint !== rightPoint) return leftPoint < rightPoint ? -1 : 1;
+    leftIndex += leftPoint > 0xffff ? 2 : 1;
+    rightIndex += rightPoint > 0xffff ? 2 : 1;
+  }
+  return leftIndex < left.length ? 1 : rightIndex < right.length ? -1 : 0;
+};
+
+/**
+ * 搜索续页位置在单一来源内的投影：全局位置与该来源自身顺序的唯一差别是
+ * 类型在同刻命中项中的先后，因此位置可折算成三种续页形态（design D-04）。
+ * - `before`：只取登记时刻更早的命中（本来源在同刻排在位置之前）。
+ * - `at-or-before`：取登记时刻更早或同刻的全部命中（本来源在同刻排在位置之后）。
+ * - `keyset`：取登记时刻更早，或同刻且主体标识更大的命中（本来源即位置来源）。
+ */
+export type SearchSourceResumeV1 =
+  | { readonly kind: "before"; readonly recordedAt: string }
+  | { readonly kind: "at-or-before"; readonly recordedAt: string }
+  | {
+      readonly kind: "keyset";
+      readonly recordedAt: string;
+      readonly entityId: string;
+      readonly versionId: string;
+    };
+
+/** 把全局搜索续页位置折算为指定类型的续页形态。 */
+export const searchSourceResumeV1 = (
+  kind: SearchObjectTypeV1,
+  after: SearchAfterV1,
+): SearchSourceResumeV1 => {
+  const sourceOrder = searchSourceOrderV1(kind);
+  const afterOrder = searchSourceOrderV1(after.kind);
+  if (sourceOrder > afterOrder) return { kind: "at-or-before", recordedAt: after.recordedAt };
+  if (sourceOrder < afterOrder) return { kind: "before", recordedAt: after.recordedAt };
+  return {
+    kind: "keyset",
+    recordedAt: after.recordedAt,
+    entityId: after.entityId,
+    versionId: after.versionId,
+  };
+};
+
+/** 搜索续页位置：完整排序键（登记时间、类型、实体、版本），绑定工程与时间上界。 */
+export const SearchAfterV1Schema = z.strictObject({
+  recordedAt: RiskDashboardTimestampV1Schema,
+  kind: SearchObjectTypeV1Schema,
+  entityId: IdentifierSchema,
+  versionId: IdentifierSchema,
+});
+export type SearchAfterV1 = z.infer<typeof SearchAfterV1Schema>;
+
+/**
+ * 搜索来源状态：合并后的命中项在聚合结果顶层，来源状态只报本页可见数与失败原因。
+ * `forbidden` 不区分「无权」与「不存在」；`unavailable` 保留原技术错误。
+ */
+export const SearchSourceStatusV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("ready"),
+    /** 本页该来源贡献的可见命中数；不是工程总数。 */
+    pageCount: z.number().int().nonnegative().safe(),
+  }),
+  z.strictObject({ kind: z.literal("forbidden") }),
+  z.strictObject({
+    kind: z.literal("unavailable"),
+    error: ModuleErrorV1Schema,
+  }),
+]);
+export type SearchSourceStatusV1 = z.infer<typeof SearchSourceStatusV1Schema>;
+
+/** 搜索来源键集合：无类型筛选时五键齐全，指定类型时只返回该键。 */
+export const SearchSourcesV1Schema = z
+  .partialRecord(SearchObjectTypeV1Schema, SearchSourceStatusV1Schema)
+  .refine(
+    (sources) => {
+      const count = Object.keys(sources).length;
+      return count === SEARCH_OBJECT_TYPES_V1.length || count === 1;
+    },
+    { message: "search sources must cover every queried object type" },
+  );
+export type SearchSourcesV1 = z.infer<typeof SearchSourcesV1Schema>;
+
+/** 搜索读请求：关键词、可选对象类型、有界页与互斥游标。 */
+export const SearchReadQueryV1Schema = querySchema(
+  "search",
+  z
+    .strictObject({
+      keyword: z.string().trim().min(1).max(100),
+      objectType: SearchObjectTypeV1Schema.optional(),
+      cursor: c32ReadCursor.optional(),
+      retryCursor: c32ReadCursor.optional(),
+      pageSize: c32ReadPageSize.optional(),
+    })
+    .refine(
+      (payload) =>
+        payload.cursor === undefined ||
+        payload.retryCursor === undefined ||
+        payload.cursor !== payload.retryCursor,
+      { message: "search cursor and retryCursor are mutually exclusive" },
+    ),
+  branchCapability("projection.search"),
+);
+export type SearchReadQueryV1 = z.infer<typeof SearchReadQueryV1Schema>;
+
+export const SearchReadSuccessV1Schema = z
+  .strictObject({
+    kind: z.literal("search"),
+    schemaVersion: z.literal("1"),
+    /** 本次读取的时间上界；续页沿用同一上界。 */
+    asOf: RiskDashboardTimestampV1Schema,
+    items: z.array(SearchItemV1Schema).max(C32_READ_PAGE_SIZE_MAX_V1),
+    sources: SearchSourcesV1Schema,
+    /** 是否所有被查询来源都已成功读取。 */
+    complete: z.boolean(),
+    nextCursor: c32ReadCursor.optional(),
+    retryCursor: c32ReadCursor.optional(),
+  })
+  .refine((result) => result.nextCursor === undefined || result.retryCursor === undefined, {
+    message: "search continuation and retry cursors are mutually exclusive",
+  });
+export type SearchReadSuccessV1 = z.infer<typeof SearchReadSuccessV1Schema>;
+
+export const SearchReadResultV1Schema = moduleResultSchema(SearchReadSuccessV1Schema);
+export type SearchReadResultV1 = z.infer<typeof SearchReadResultV1Schema>;
+
+/** 搜索公共读端口：一次返回一页命中项与逐来源状态。 */
+export interface SearchReadPortV1 {
+  read(query: SearchReadQueryV1): Promise<SearchReadResultV1>;
+}
+
+/** 搜索来源窄读请求：所属来源据此在自己的可见性子集内过滤、排序与截断。 */
+export const SearchSourceRequestV1Schema = z.strictObject({
+  queryId: IdentifierSchema,
+  projectId: IdentifierSchema,
+  actorId: IdentifierSchema,
+  requestedAt: IsoDateTimeSchema,
+  authorization: AuthorizationContextV1Schema,
+  keyword: z.string().trim().min(1).max(100),
+  objectType: SearchObjectTypeV1Schema,
+  asOf: RiskDashboardTimestampV1Schema,
+  after: SearchAfterV1Schema.optional(),
+  /** 组合层传入的页大小；来源最多返回 pageSize+1 条候选以判定是否还有后续。 */
+  pageSize: c32ReadPageSize,
+});
+export type SearchSourceRequestV1 = z.infer<typeof SearchSourceRequestV1Schema>;
+
+/** 搜索来源窄读结果：命中项候选或安全技术错误。 */
+export const SearchSourceResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("ready"),
+    items: z.array(SearchItemV1Schema).max(C32_READ_PAGE_SIZE_MAX_V1 + 1),
+  }),
+  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+]);
+export type SearchSourceResultV1 = z.infer<typeof SearchSourceResultV1Schema>;
+
+/** 待办的四个来源：两个语义组（待你复核／待你执行），各自独立授权与分页。 */
+export const REVIEW_TODO_SOURCE_KEYS_V1 = [
+  "reviews",
+  "warnings",
+  "commands",
+  "recommendations",
+] as const;
+export const ReviewTodoSourceV1Schema = z.enum(REVIEW_TODO_SOURCE_KEYS_V1);
+export type ReviewTodoSourceV1 = z.infer<typeof ReviewTodoSourceV1Schema>;
+
+/** 待办事项的精确主体：四个来源各自的原引用形状。 */
+export const ReviewTodoSubjectRefV1Schema = z.discriminatedUnion("kind", [
+  ReviewTaskIdentityRefV1Schema,
+  WarningRecordRefV1Schema,
+  CommandProposalRefV1Schema,
+  ResponseRecommendationRefV1Schema,
+]);
+export type ReviewTodoSubjectRefV1 = z.infer<typeof ReviewTodoSubjectRefV1Schema>;
+
+/** 待办续页位置：提交时间与精确主体，绑定来源、页大小与时间上界。 */
+export const ReviewTodoAfterV1Schema = z.strictObject({
+  submittedAt: RiskDashboardTimestampV1Schema,
+  subjectRef: ReviewTodoSubjectRefV1Schema,
+});
+export type ReviewTodoAfterV1 = z.infer<typeof ReviewTodoAfterV1Schema>;
+
+/**
+ * 可选助手关联：只沿已登记明确引用建立；存在真实关联且当前有 Agent 读权时才输出，
+ * 无权与无真实关联一律省略，不返回 denied 布尔泄露关联存在性（design D-02、D-06）。
+ */
+export const ReviewTodoAgentAssociationV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("ready"), agentTaskRef: AgentTaskRefV1Schema }),
+  z.strictObject({ kind: z.literal("unavailable"), error: ModuleErrorV1Schema }),
+]);
+export type ReviewTodoAgentAssociationV1 = z.infer<typeof ReviewTodoAgentAssociationV1Schema>;
+
+/** 待办事项公共部分：精确主体、提交时间、安全摘要、可用原因与可选风险标识。 */
+const reviewTodoItemBaseV1 = {
+  submittedAt: RiskDashboardTimestampV1Schema,
+  summary: searchDockSummaryV1,
+  availableReason: IdentifierSchema.optional(),
+  agentAssociation: ReviewTodoAgentAssociationV1Schema.optional(),
+  /**
+   * 风险等级标识：只保留原配置身份，不补等级、不臆造可比较序。
+   * 现有窄读没有冻结矩阵身份与等级序，因此 comparability 恒为 unavailable，
+   * 调用方不得据此推断跨矩阵严重度（design D-06）。
+   */
+  risk: z
+    .strictObject({
+      levelId: IdentifierSchema,
+      comparability: z.literal("unavailable"),
+    })
+    .optional(),
+};
+
+/** 复核待办项：原复核队列条目与精确任务主体。 */
+export const ReviewTodoReviewItemV1Schema = z.strictObject({
+  source: z.literal("reviews"),
+  subjectRef: ReviewTaskIdentityRefV1Schema,
+  ...reviewTodoItemBaseV1,
+  item: ReviewQueueItemV1Schema,
+});
+export type ReviewTodoReviewItemV1 = z.infer<typeof ReviewTodoReviewItemV1Schema>;
+
+/** 预警待办项：原预警目录条目与精确预警记录主体。 */
+export const ReviewTodoWarningItemV1Schema = z.strictObject({
+  source: z.literal("warnings"),
+  subjectRef: WarningRecordRefV1Schema,
+  ...reviewTodoItemBaseV1,
+  status: z.literal("unacknowledged"),
+  item: WarningCatalogItemV1Schema,
+});
+export type ReviewTodoWarningItemV1 = z.infer<typeof ReviewTodoWarningItemV1Schema>;
+
+/** 命令待办项：精确提案引用、任务引用、真实状态与可执行动作。 */
+export const ReviewTodoCommandItemV1Schema = z.strictObject({
+  source: z.literal("commands"),
+  subjectRef: CommandProposalRefV1Schema,
+  ...reviewTodoItemBaseV1,
+  agentTaskRef: AgentTaskRefV1Schema,
+  commandProposalRef: CommandProposalRefV1Schema,
+  status: AgentTaskStatusV1Schema,
+  /** 原提案时间；不假定等于任务进入等待确认的时刻。 */
+  proposedAt: IsoDateTimeSchema,
+  actions: readActionsV1,
+});
+export type ReviewTodoCommandItemV1 = z.infer<typeof ReviewTodoCommandItemV1Schema>;
+
+/** 建议待办项：精确建议引用、所属任务、提交时间与「尚无人工决定」的缺省判据。 */
+export const ReviewTodoRecommendationItemV1Schema = z.strictObject({
+  source: z.literal("recommendations"),
+  subjectRef: ResponseRecommendationRefV1Schema,
+  ...reviewTodoItemBaseV1,
+  recommendationRef: ResponseRecommendationRefV1Schema,
+  taskRef: WarningResponseTaskRefV1Schema,
+  decisionState: z.literal("undecided"),
+  actions: readActionsV1,
+});
+export type ReviewTodoRecommendationItemV1 = z.infer<typeof ReviewTodoRecommendationItemV1Schema>;
+
+/** 待办事项联合：按来源判别，四类真实未决各有自己的原形状。 */
+export const ReviewTodoItemV1Schema = z.discriminatedUnion("source", [
+  ReviewTodoReviewItemV1Schema,
+  ReviewTodoWarningItemV1Schema,
+  ReviewTodoCommandItemV1Schema,
+  ReviewTodoRecommendationItemV1Schema,
+]);
+export type ReviewTodoItemV1 = z.infer<typeof ReviewTodoItemV1Schema>;
+
+/**
+ * 待办来源状态：每键独立一页、可见数与继续位置；
+ * 助手关联只在存在真实关联且当前有 Agent 读权时出现，关联故障局部收口。
+ */
+export const ReviewTodoSourceStatusV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("ready"),
+    items: z.array(ReviewTodoItemV1Schema).max(C32_READ_PAGE_SIZE_MAX_V1),
+    /** 本页该来源的成功可见事项数；不是工程待办总数。 */
+    pageCount: z.number().int().nonnegative().safe(),
+    nextCursor: c32ReadCursor.optional(),
+  }),
+  z.strictObject({ kind: z.literal("forbidden") }),
+  z.strictObject({
+    kind: z.literal("unavailable"),
+    error: ModuleErrorV1Schema,
+    retryCursor: c32ReadCursor.optional(),
+  }),
+]);
+export type ReviewTodoSourceStatusV1 = z.infer<typeof ReviewTodoSourceStatusV1Schema>;
+
+/** 待办来源键集合：无 source 时四键齐全，指定 source 时只返回该键。 */
+export const ReviewTodoSourcesV1Schema = z
+  .partialRecord(ReviewTodoSourceV1Schema, ReviewTodoSourceStatusV1Schema)
+  .refine(
+    (sources) => {
+      const count = Object.keys(sources).length;
+      return count === REVIEW_TODO_SOURCE_KEYS_V1.length || count === 1;
+    },
+    { message: "review todo sources must cover every requested source" },
+  );
+export type ReviewTodoSourcesV1 = z.infer<typeof ReviewTodoSourcesV1Schema>;
+
+/** 待办读请求：可选来源、有界页与互斥游标。 */
+export const ReviewTodoReadQueryV1Schema = querySchema(
+  "todo-read",
+  z
+    .strictObject({
+      source: ReviewTodoSourceV1Schema.optional(),
+      cursor: c32ReadCursor.optional(),
+      retryCursor: c32ReadCursor.optional(),
+      pageSize: c32ReadPageSize.optional(),
+    })
+    .refine(
+      (payload) =>
+        payload.cursor === undefined ||
+        payload.retryCursor === undefined ||
+        payload.cursor !== payload.retryCursor,
+      { message: "review todo cursor and retryCursor are mutually exclusive" },
+    ),
+  branchCapability("review-todo.read"),
+);
+export type ReviewTodoReadQueryV1 = z.infer<typeof ReviewTodoReadQueryV1Schema>;
+
+export const ReviewTodoReadSuccessV1Schema = z.strictObject({
+  kind: z.literal("todo-read"),
+  schemaVersion: z.literal("1"),
+  /** 本次读取的时间上界；续页沿用同一上界。 */
+  asOf: RiskDashboardTimestampV1Schema,
+  sources: ReviewTodoSourcesV1Schema,
+});
+export type ReviewTodoReadSuccessV1 = z.infer<typeof ReviewTodoReadSuccessV1Schema>;
+
+export const ReviewTodoReadResultV1Schema = moduleResultSchema(ReviewTodoReadSuccessV1Schema);
+export type ReviewTodoReadResultV1 = z.infer<typeof ReviewTodoReadResultV1Schema>;
+
+/** 待办公共读端口：一次返回四个来源各自的状态、一页与继续位置。 */
+export interface ReviewTodoReadPortV1 {
+  read(query: ReviewTodoReadQueryV1): Promise<ReviewTodoReadResultV1>;
+}
+
+/** 待办来源窄读请求：所属来源据此在自己的未决集合内过滤、排序与截断。 */
+export const ReviewTodoSourceRequestV1Schema = z.strictObject({
+  queryId: IdentifierSchema,
+  projectId: IdentifierSchema,
+  actorId: IdentifierSchema,
+  requestedAt: IsoDateTimeSchema,
+  authorization: AuthorizationContextV1Schema,
+  source: ReviewTodoSourceV1Schema,
+  asOf: RiskDashboardTimestampV1Schema,
+  after: ReviewTodoAfterV1Schema.optional(),
+  pageSize: c32ReadPageSize,
+});
+export type ReviewTodoSourceRequestV1 = z.infer<typeof ReviewTodoSourceRequestV1Schema>;
+
+/** 待办来源窄读结果：一页事项与下一位置，或安全技术错误。 */
+export const ReviewTodoSourceResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("ready"),
+    items: z.array(ReviewTodoItemV1Schema).max(C32_READ_PAGE_SIZE_MAX_V1),
+    /** 该来源的下一位置；缺省表示已到末页。游标封装由组合层负责。 */
+    nextAfter: ReviewTodoAfterV1Schema.optional(),
+  }),
+  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+]);
+export type ReviewTodoSourceResultV1 = z.infer<typeof ReviewTodoSourceResultV1Schema>;
+
+/**
+ * 五个搜索来源的窄读接口：每个所属 adapter 一个 `search` 方法。
+ * 方法名与所属 adapter 的既有窄读方法一致，组合根直接注入既有 adapter。
+ */
+export interface SearchSourceV1 {
+  search(request: SearchSourceRequestV1): Promise<SearchSourceResultV1>;
+}
+
+/** 聚合层消费的五个搜索来源集合；键集合封闭。 */
+export interface SearchSourceCollectionV1 {
+  readonly riskRecords: SearchSourceV1;
+  readonly sourceVersions: SearchSourceV1;
+  readonly warningTasks: SearchSourceV1;
+  readonly reviewTasks: SearchSourceV1;
+  readonly assessmentRecords: SearchSourceV1;
+}
+
+/**
+ * 四个待办来源的窄读接口：方法名与所属 adapter 的既有命名一致，
+ * 组合根直接注入既有 adapter，无需额外包装。
+ */
+export interface ReviewTodoReviewsSourceV1 {
+  readTodo(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1>;
+}
+export interface ReviewTodoWarningsSourceV1 {
+  readTodoWarnings(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1>;
+}
+export interface ReviewTodoCommandsSourceV1 {
+  readTodoCommands(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1>;
+}
+export interface ReviewTodoRecommendationsSourceV1 {
+  readTodoRecommendations(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1>;
+}
+
+/** 聚合层消费的四个待办来源集合；键集合封闭。 */
+export interface ReviewTodoSourceCollectionV1 {
+  readonly reviews: ReviewTodoReviewsSourceV1;
+  readonly warnings: ReviewTodoWarningsSourceV1;
+  readonly commands: ReviewTodoCommandsSourceV1;
+  readonly recommendations: ReviewTodoRecommendationsSourceV1;
 }

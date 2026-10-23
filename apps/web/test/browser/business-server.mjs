@@ -132,6 +132,8 @@ import {
   KnowledgeGovernanceCommandV1Schema,
   StartAgentTaskCommandV1Schema,
 } from "../../../../packages/contracts/dist/ports/index.js";
+import { AgentCommandProposalV1Schema } from "../../../../packages/core/dist/agent-runtime/index.js";
+import { ArtifactRefV1Schema } from "../../../../packages/core/dist/artifacts/index.js";
 import {
   createEffectForecastModelReaderV1,
   createPostgresResponseLifecycleAdapter,
@@ -175,6 +177,10 @@ import {
   WorkflowGraphResultRowV1Schema,
 } from "../../../../packages/core/dist/workflow/index.js";
 import { createRiskDashboardReadService } from "../../../../packages/core/dist/risk-dashboard/index.js";
+import {
+  createReviewTodoReadService,
+  createSearchReadService,
+} from "../../../../packages/core/dist/search-dock/index.js";
 import { StandardizedRiskRecordEnvelopeSchema } from "../../../../packages/contracts/dist/records/index.js";
 import { IdentificationInputSnapshotV1Schema } from "../../../../packages/contracts/dist/workflows/index.js";
 
@@ -353,6 +359,8 @@ export const startBusinessBrowserServer = async ({
   paginationAcceptance = false,
   mechanismHistoryAcceptance = false,
   tracePaginationAcceptance = false,
+  // CH-9：搜索／待办的续页与「待确认命令」需要额外真实登记行，默认启动不承担这份成本。
+  searchDockAcceptance = false,
 } = {}) => {
   if (!existsSync(WEB_DIST)) throw new Error(`apps/web production build is missing: ${WEB_DIST}`);
   if (!existsSync(MIGRATION_ROOT)) {
@@ -2297,6 +2305,27 @@ export const startBusinessBrowserServer = async ({
       issuedAt: "2030-06-01T07:40:00.000Z",
     });
 
+    /**
+     * CH-9 搜索／待办续页：两处都按默认页大小 20 分页，而默认种子只有一个待决复核任务集，
+     * 凑不满一页。这里经**原来的复核请求命令**登记 24 条同关键词的真实 pending 任务：
+     * 关键词 `ch9-page` 只出现在 target 标识里，因此搜索续页与待办续页读的是同一批登记行。
+     */
+    const ch9PagedReviewTasks = [];
+    if (searchDockAcceptance) {
+      for (let index = 0; index < 24; index += 1) {
+        const suffix = `ch9-page-${String(index).padStart(2, "0")}`;
+        ch9PagedReviewTasks.push(
+          await requestReviewTask(suffix, {
+            targetEntityId: `identification-group:${PROJECT_ID}:ch9-page-${index}`,
+            waitingRunEntityId: runIdFor(`ch9-${suffix}`),
+            issuedAt: new Date(
+              Date.parse("2030-06-01T07:50:00.000Z") + index * 1_000,
+            ).toISOString(),
+          }),
+        );
+      }
+    }
+
     // C04 正文写入与生产读侧共用同一 body-write 派生调用身份（真实授权接缝）。
     const putGraphBody = async (artifactId, body) => {
       const authorization = await operatorAuth(
@@ -3649,6 +3678,11 @@ export const startBusinessBrowserServer = async ({
       port: scoringRules,
     });
     registeredAgentTaskDefinitions.push(scoringRuleAuthoringDefinition);
+    /**
+     * CH-9：确认提案时由原 C08 端口执行命令。本装配只记录执行事实（不写业务表），
+     * 因此「确认走原确认路径」可被观察，而不必为演示新增命令执行语义。
+     */
+    const ch9ExecutedCommands = [];
     scoringAgentTasksRef.current = new PostgresAgentTaskAdapter({
       db: appRuntime.db,
       registry: new AgentTaskDefinitionRegistry([scoringRuleAuthoringDefinition]),
@@ -3656,7 +3690,150 @@ export const startBusinessBrowserServer = async ({
       artifactStore,
       referenceGuard: artifactStore.referenceGuard,
       authorization: access,
+      commandExecutor: {
+        execute: async ({ proposal }) => {
+          ch9ExecutedCommands.push(proposal.commandProposalRef.reference);
+          return { resultRef: proposal.targetRef };
+        },
+      },
     });
+
+    /**
+     * CH-9 待办「待确认命令」：命令来源要求 `waiting-user-confirmation` + `interactive` +
+     * 当前提案引用与提案工件。这里用 C08 的**真实方法**（startTask → claim → markWaiting）
+     * 造出待确认任务，提案正文落在 C04 工件里，不直接改表。
+     */
+    const ch9CommandTasks = [];
+    if (searchDockAcceptance) {
+      const putProposalArtifact = async (
+        artifactId,
+        artifactKind,
+        purposeCode,
+        value,
+        authorization,
+      ) =>
+        (
+          await artifactStore.put(
+            ArtifactPutCommandV1Schema.parse({
+              schemaVersion: "1",
+              commandId: `${artifactId}:put`,
+              idempotencyKey: `${artifactId}:put`,
+              projectId: authorization.projectId,
+              actorId: authorization.actorId,
+              issuedAt: authorization.decidedAt,
+              authorization,
+              requiredCapability: authorization.grantedCapabilities[0],
+              artifactId,
+              artifactKind,
+              purposeCode,
+              mediaType: "application/json",
+              parentArtifactRefs: [],
+              evidenceReferences: [],
+              additionalSpatialScopeRefs: [],
+              additionalSourceAccessGrantRefs: [],
+            }),
+            (async function* () {
+              yield new TextEncoder().encode(JSON.stringify(value));
+            })(),
+          )
+        ).artifactRef;
+      for (const [suffix, proposedAt] of [
+        ["waiting", "2030-06-01T08:30:00.000Z"],
+        ["confirmed", "2030-06-01T08:31:00.000Z"],
+      ]) {
+        const commandId = `demo-ch9-command-${suffix}`;
+        const authorization = await operatorAuth(commandId, "agent-task.start-task");
+        const started = await scoringAgentTasksRef.current.startTask(
+          StartAgentTaskCommandV1Schema.parse({
+            kind: "start-task",
+            commandId,
+            idempotencyKey: commandId,
+            projectId: PROJECT_ID,
+            actorId: authorization.actorId,
+            issuedAt: proposedAt,
+            authorization,
+            payload: {
+              taskType: scoringRuleAuthoringDefinition.metadata.taskType,
+              triggerMode: "interactive",
+              parentRunRef: completedRunRef,
+              frozenInputRef: completedRunRef,
+              modelDeploymentRef: scoringRuleAuthoringDefinition.budgetPolicy.modelDeploymentRef,
+              promptTemplateRef: scoringRuleAuthoringDefinition.budgetPolicy.promptTemplateRef,
+              toolPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.toolPolicyRef,
+              budgetPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.policyRef,
+              incrementSchemaRef: scoringRuleAuthoringDefinition.metadata.incrementSchemaRef,
+              validationPolicyRef: scoringRuleAuthoringDefinition.metadata.validationPolicyRef,
+            },
+          }),
+        );
+        if (started.kind !== "succeeded")
+          throw new Error(
+            `demo CH-9 command task ${suffix} start failed: ${JSON.stringify(started)}`,
+          );
+        const taskRef = started.result.agentTaskRef;
+        const claim = await scoringAgentTasksRef.current.claim({
+          workerId: `demo-ch9-command-worker-${suffix}`,
+          leaseDurationMs: 600_000,
+          now: proposedAt,
+        });
+        if (
+          claim === undefined ||
+          claim.task.envelope.agentTaskRef.reference.entityId !== taskRef.reference.entityId
+        )
+          throw new Error(`demo CH-9 command task ${suffix} claim mismatch`);
+        const frozenAuthorization = claim.task.envelope.authorization;
+        const targetRef = await putProposalArtifact(
+          `demo-ch9-command-target-${suffix}`,
+          "content",
+          "agent-candidate",
+          { action: "apply-approved-command", fixture: "合成样本、待甲方复核" },
+          frozenAuthorization,
+        );
+        const commandArtifactRef = await putProposalArtifact(
+          `demo-ch9-command-payload-${suffix}`,
+          "diagnostic",
+          "agent-command",
+          { commandKind: "demo-ch9.apply", targetRef },
+          frozenAuthorization,
+        );
+        const proposal = AgentCommandProposalV1Schema.parse({
+          schemaVersion: "1",
+          commandProposalRef: {
+            kind: "command-proposal",
+            reference: { entityId: `command-proposal:ch9-${suffix}`, versionId: "1" },
+          },
+          taskRef,
+          projectId: PROJECT_ID,
+          targetRef,
+          expectedTargetVersion: targetRef.reference,
+          commandArtifactRef,
+          commandIdempotencyKey: `${commandId}-apply`,
+          expectedEffect: "demo-ch9-applied",
+          externalEffects: ["business-write"],
+          proposedAt,
+        });
+        const proposalArtifactRef = await putProposalArtifact(
+          `demo-ch9-command-proposal-${suffix}`,
+          "diagnostic",
+          "agent-command-proposal",
+          proposal,
+          frozenAuthorization,
+        );
+        await scoringAgentTasksRef.current.markWaiting({
+          taskRef,
+          workerId: claim.workerId,
+          leaseToken: claim.leaseToken,
+          proposalRef: proposal.commandProposalRef,
+          proposalArtifactRef,
+          now: new Date(Date.parse(proposedAt) + 1_000).toISOString(),
+        });
+        ch9CommandTasks.push({
+          taskRef,
+          proposalRef: proposal.commandProposalRef,
+          proposalArtifactRef: ArtifactRefV1Schema.parse(proposalArtifactRef),
+        });
+      }
+    }
 
     // ---- C34 评估只读（design D-04）：C25 引擎 + 全部真实接缝 ----
     //
@@ -4817,11 +4994,20 @@ export const startBusinessBrowserServer = async ({
     //
     // 五者的 C34 读视图只消费 db 与 C06 授权复验；策略、证明、图执行器等写路径接缝
     // 一律显式未接线——它们属于处置写入，不在本装配的读取面内。
+    // C41 决定读由下方 humanDecisionFeedback 提供；本持有者在构造完成后才被填实。
+    const recommendationRouteDecisionsRef = { current: undefined };
+    // C41 决定读在本适配器之后构造（同下文 humanDecisionFeedback），因此这里转发到
+    // 运行时的实际读入口，首次调用时解析。正式建议的未决判定只认 C41 的真实决定。
+    const recommendationRouteDecisions = {
+      readRouteDecision: (input) =>
+        recommendationRouteDecisionsRef.current.readRouteDecision(input),
+    };
     const recommendation = createPostgresRecommendationAdapter({
       db: appRuntime.db,
       transactionUnit,
       access,
       artifactStore,
+      routeDecisions: recommendationRouteDecisions,
       reader: new PostgresRecommendationContextReader({
         db: appRuntime.db,
         artifactStore,
@@ -5039,6 +5225,8 @@ export const startBusinessBrowserServer = async ({
         retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
       },
     });
+    // C41 决定读此时才可用：正式建议的未决判定只认它的真实决定。
+    recommendationRouteDecisionsRef.current = humanDecisionFeedback;
     const warningLifecycle = createPostgresWarningLifecycleAdapter({
       db: appRuntime.db,
       transactionUnit,
@@ -5441,6 +5629,27 @@ export const startBusinessBrowserServer = async ({
       return failingSource(source);
     };
 
+    // CH-9：搜索与待办的来源与仪表盘同一批真实适配器；
+    // 搜索按对象类型读，待办按来源读，两者的读权各自按所属分支判定。
+    const searchTodoSources = {
+      searchSources: {
+        riskRecords: identificationRead,
+        sourceVersions: engineeringDataCatalog,
+        warningTasks: warningLifecycle,
+        reviewTasks: dashboardSources.reviews,
+        assessmentRecords: assessmentEngine,
+      },
+      todoSources: {
+        reviews: dashboardSources.reviews,
+        warnings: warningLifecycle,
+        commands: cleaning.agentTaskAdapter,
+        // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
+        recommendations: warningLifecycle,
+      },
+      authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
+      now: () => new Date(dashboardClock.value),
+    };
+
     const api = buildApi({
       access,
       ports: {
@@ -5495,6 +5704,9 @@ export const startBusinessBrowserServer = async ({
           authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
           now: () => new Date(dashboardClock.value),
         }),
+        // CH-9：搜索与待办公共读面；来源与仪表盘同一批真实适配器。
+        searchRead: createSearchReadService(searchTodoSources),
+        reviewTodoRead: createReviewTodoReadService(searchTodoSources),
         /**
          * C34 写命令接缝：HTTP 端口按公开命令联合分派到各领域适配器的真实方法。
          * 缺这一组注入，`warning-response.acknowledge` 等分支在 C30 直接 NOT_FOUND——
@@ -5558,6 +5770,14 @@ export const startBusinessBrowserServer = async ({
         // Agent 任务窄读就是 C15 组合根那个 C08 adapter 本身：它实现同一 `AgentTaskReadPortV1`，
         // 读的是同一个 `agent_tasks` 表，不另开一条数据通路。
         agentTaskRead,
+        // CH-9：原 C08 命令端口（启动／恢复／取消／确认）。待确认命令的「确认」必须走
+        // 这里原来的确认路径；待办层不另造提交，缺端口时该分支按缺端口失败。
+        agentTask: {
+          startTask: (command) => scoringAgentTasksRef.current.startTask(command),
+          resumeTask: (command) => scoringAgentTasksRef.current.resumeTask(command),
+          cancelTask: (command) => scoringAgentTasksRef.current.cancelTask(command),
+          confirmCommand: (command) => scoringAgentTasksRef.current.confirmCommand(command),
+        },
         // 复核与审计窄读：C07 的真实窄读适配器，与写面同一张审计表。
         reviewAuditRead,
         // 报告导出窄读：上面那个真实报告导出服务的读面。
@@ -5853,6 +6073,19 @@ export const startBusinessBrowserServer = async ({
       },
       /** 撤权接缝：真实 C06 成员状态改写，供浏览器观察授权撤销后的失败闭合。 */
       setViewerMembershipStatus,
+      /**
+       * CH-9：搜索／待办验收额外登记的真实事实（仅在 searchDockAcceptance 启动时非空）。
+       * 复核任务与待确认命令都是原命令路径写下的行，不是界面夹具。
+       */
+      searchDock: {
+        pagedReviewTasks: ch9PagedReviewTasks,
+        commandTasks: ch9CommandTasks.map((item) => ({
+          taskRef: item.taskRef,
+          proposalRef: item.proposalRef,
+        })),
+        /** 原 C08 端口真实执行过的命令提案（确认走原路径的可观察证据）。 */
+        executedCommands: ch9ExecutedCommands,
+      },
       /**
        * CH-3 来源故障注入：把指定来源的窄读换成失败分支，其余来源仍真实读。
        * 传 `null` 恢复全部真实读。故障在组合层之外注入，观察走的是正式 dashboard HTTP。

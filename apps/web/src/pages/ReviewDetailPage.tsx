@@ -4,7 +4,6 @@ import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
@@ -14,19 +13,13 @@ import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
 import {
   asContractReference,
   prepareReviewDecision,
+  readCalibrationSuggestion,
   sendReviewDecision,
+  type CalibrationView,
   type ReviewTaskRefView as ReviewTaskRef,
 } from "../api/operations";
 import { readReviewTaskDetail, type ReviewTaskDetailView } from "../api/agentAuditOperations";
 import "./ReviewDetailPage.css";
-
-export const reviewTabs = [
-  { to: "/review", label: "复核队列" },
-  { to: "/review/audit", label: "审计日志" },
-  // 旧「证据追溯」页签无主体，改为直接指向规范风险记录列表，不猜测任何记录。
-  { to: "/identification/records", label: "风险记录" },
-  { to: "/overview?tab=runs", label: "运行记录" },
-];
 
 /** 复核类型中文呈现（契约 ReviewTypeV1 五值，UI 不扩张取值）。 */
 export const REVIEW_TYPE_LABEL: Record<string, string> = {
@@ -297,7 +290,7 @@ export function ReviewDecisionPanel({
 
   return (
     <>
-      <ul className="rv-decision-list">
+      <ul className="rv-decision-list" data-review-decisions="true">
         {options.map((option) => {
           const missingRef = option.requiresCandidateRef && candidateRef === undefined;
           const effective: DecisionAvailability =
@@ -310,7 +303,7 @@ export function ReviewDecisionPanel({
                 ? "缺少所属模块给出的候选集身份版本，无法构造精确决定"
                 : undefined;
           return (
-            <li key={option.kind} className="rv-decision-item">
+            <li key={option.kind} className="rv-decision-item" data-review-decision={option.kind}>
               <ConfirmButton
                 label={option.label}
                 availability={availabilityFromBusiness(effective, {
@@ -364,7 +357,7 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
         </StatusTag>
       }
     >
-      <dl className="rv-field-grid">
+      <dl className="rv-field-grid" data-review-facts="true">
         <div className="rv-field">
           <dt>任务标识</dt>
           <dd className="mono">{detail.reviewTaskRef.reference.entityId}</dd>
@@ -428,59 +421,255 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
 export function ReviewDecisionRecordCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
   return (
     <Card title="已登记决定">
-      {detail.decision === undefined ? (
-        <div className="rv-muted">该复核任务尚无决定记录。</div>
-      ) : (
-        <dl className="rv-field-grid">
-          <div className="rv-field">
-            <dt>决定引用</dt>
-            <dd className="mono">{detail.decision.reviewDecisionRef.reference.entityId}</dd>
-          </div>
-          <div className="rv-field">
-            <dt>决定形态</dt>
-            <dd className="mono">
-              {String(detail.decision.decision.kind)} ·{" "}
-              {String(detail.decision.decision.reviewType)}
-            </dd>
-          </div>
-          <div className="rv-field">
-            <dt>原因码</dt>
-            <dd className="mono">{detail.decision.reasonCode}</dd>
-          </div>
-          <div className="rv-field">
-            <dt>决定人</dt>
-            <dd>{detail.decision.actorRef}</dd>
-          </div>
-          <div className="rv-field">
-            <dt>决定时间</dt>
-            <dd className="mono">{detail.decision.decidedAt}</dd>
-          </div>
-          {detail.decision.decision.revisedCandidateRef !== undefined && (
+      <div data-review-decision-records="true">
+        {detail.decision === undefined ? (
+          <div className="rv-muted">该复核任务尚无决定记录。</div>
+        ) : (
+          <dl className="rv-field-grid">
             <div className="rv-field">
-              <dt>所选候选</dt>
+              <dt>决定引用</dt>
+              <dd className="mono">{detail.decision.reviewDecisionRef.reference.entityId}</dd>
+            </div>
+            <div className="rv-field">
+              <dt>决定形态</dt>
               <dd className="mono">
-                {String(
-                  (
-                    detail.decision.decision.revisedCandidateRef as {
-                      reference?: { entityId?: string; versionId?: string };
-                    }
-                  ).reference?.entityId,
-                )}{" "}
-                <VersionTag>
+                {String(detail.decision.decision.kind)} ·{" "}
+                {String(detail.decision.decision.reviewType)}
+              </dd>
+            </div>
+            <div className="rv-field">
+              <dt>原因码</dt>
+              <dd className="mono">{detail.decision.reasonCode}</dd>
+            </div>
+            <div className="rv-field">
+              <dt>决定人</dt>
+              <dd>{detail.decision.actorRef}</dd>
+            </div>
+            <div className="rv-field">
+              <dt>决定时间</dt>
+              <dd className="mono">{detail.decision.decidedAt}</dd>
+            </div>
+            {detail.decision.decision.revisedCandidateRef !== undefined && (
+              <div className="rv-field">
+                <dt>所选候选</dt>
+                <dd className="mono">
                   {String(
                     (
                       detail.decision.decision.revisedCandidateRef as {
                         reference?: { entityId?: string; versionId?: string };
                       }
-                    ).reference?.versionId,
-                  )}
-                </VersionTag>
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
+                    ).reference?.entityId,
+                  )}{" "}
+                  <VersionTag>
+                    {String(
+                      (
+                        detail.decision.decision.revisedCandidateRef as {
+                          reference?: { entityId?: string; versionId?: string };
+                        }
+                      ).reference?.versionId,
+                    )}
+                  </VersionTag>
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
+      </div>
     </Card>
+  );
+}
+
+/**
+ * 识别候选／证据：只读呈现上游已生成的精确候选引用。
+ * 六种分支由统一决定面板按 `identification-group` 给出；页面不生成、不编辑候选。
+ */
+export function IdentificationCandidateSection({
+  detail,
+}: {
+  readonly detail: ReviewTaskDetailView;
+}) {
+  return (
+    <Card
+      title="识别候选与证据"
+      extra={<span className="rv-muted">候选由识别所属模块生成，页面不生成候选</span>}
+    >
+      <div
+        data-review-candidates="true"
+        data-review-candidates-state={detail.revisedCandidateRefs.length === 0 ? "empty" : "ready"}
+      >
+        <dl className="rv-field-grid">
+          <div className="rv-field">
+            <dt>复核对象</dt>
+            <dd className="mono">
+              {detail.targetRef.kind} · {detail.targetRef.reference.entityId}
+            </dd>
+          </div>
+          <div className="rv-field">
+            <dt>对象版本</dt>
+            <dd>
+              <VersionTag>{detail.targetRef.reference.versionId}</VersionTag>
+            </dd>
+          </div>
+        </dl>
+        {detail.revisedCandidateRefs.length === 0 ? (
+          <p className="rv-muted">
+            复核详情未返回修正候选引用，「修正并通过」在当前候选集下业务不可用。
+          </p>
+        ) : (
+          <ul className="rv-candidate-refs">
+            {detail.revisedCandidateRefs.map((candidateRef) => (
+              <li
+                key={`${candidateRef.kind}:${candidateRef.reference.entityId}:${candidateRef.reference.versionId}`}
+                data-identification-candidate={candidateRef.reference.entityId}
+              >
+                <span className="mono">
+                  {candidateRef.kind} · {candidateRef.reference.entityId}
+                </span>{" "}
+                <VersionTag>{candidateRef.reference.versionId}</VersionTag>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="rv-muted">
+          原样通过 / 修正并通过 / 确认合并 / 保持分离 / 拒绝 / 退回上游，六种分支各自独立提交。
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 校准逐项确定性校验：只读列表。
+ * 逐项结果不构成部分接受——人工决定始终是整个建议的批准生成草稿／拒绝／退回。
+ */
+export function CalibrationValidationList({
+  validation,
+}: {
+  readonly validation: CalibrationView;
+}) {
+  return (
+    <div className="rv-calibration">
+      <dl className="rv-field-grid">
+        <div className="rv-field">
+          <dt>建议状态</dt>
+          <dd className="mono">{validation.status}</dd>
+        </div>
+        <div className="rv-field">
+          <dt>校验策略</dt>
+          <dd>
+            <VersionTag>{validation.validationPolicyRef.versionId}</VersionTag>
+          </dd>
+        </div>
+      </dl>
+      {validation.operations.length === 0 ? (
+        <p className="rv-muted">该建议没有登记确定性校验项。</p>
+      ) : (
+        <ul className="rv-calibration-items">
+          {validation.operations.map((operation, index) => (
+            <li
+              key={`${String(operation.operation)}-${index}`}
+              className="rv-calibration-item"
+              data-review-calibration-item="true"
+            >
+              <span className="mono">{String(operation.operation)}</span>{" "}
+              <StatusTag tone={operation.valid ? "success" : "failed"}>
+                {operation.valid ? "通过" : "拒绝"}
+              </StatusTag>
+              {operation.reasonCode === undefined ? null : (
+                <span className="mono rv-muted">{operation.reasonCode}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="rv-muted" data-review-calibration-decision="whole-suggestion">
+        逐项校验只读；人工决定只作用于整个建议，不提供逐项接受、也不直接改配置。
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 按精确目标引用读取校准建议的逐项校验（原 `calibration-read`）。
+ * 失败只在本区显示，整体三类决定仍然可用。
+ */
+export function CalibrationValidationPanel({
+  targetRef,
+}: {
+  readonly targetRef: ReviewTaskDetailView["targetRef"];
+}) {
+  const { state } = usePageQuery<CalibrationView>(
+    (projectId, signal) => readCalibrationSuggestion(projectId, targetRef, signal),
+    [targetRef.kind, targetRef.reference.entityId, targetRef.reference.versionId],
+  );
+  return (
+    <Card title="校准逐项确定性校验">
+      <section
+        aria-label="校准逐项确定性校验"
+        data-review-calibration-validation="true"
+        data-review-calibration-state={state.kind}
+      >
+        {state.kind === "ready" ? (
+          <CalibrationValidationList validation={state.value} />
+        ) : (
+          <p className="rv-muted">
+            {state.kind === "error"
+              ? `读取逐项校验失败（${state.error.code}），整体决定仍可提交。`
+              : state.kind === "forbidden"
+                ? "当前角色不具备读取该建议逐项校验的权限，整体决定仍可提交。"
+                : "正在读取校准逐项校验…"}
+          </p>
+        )}
+      </section>
+    </Card>
+  );
+}
+
+/**
+ * 统一复核正文：同一页面承载五类复核。
+ * 识别补上候选／证据与六分支，校准补上逐项只读校验，其余三类只按自身决定集合呈现。
+ */
+export function ReviewTaskBody({
+  taskRef,
+  detail,
+  projectId,
+  onDecided,
+}: {
+  readonly taskRef: ReviewTaskRef;
+  readonly detail: ReviewTaskDetailView;
+  readonly projectId: string | null;
+  readonly onDecided: (outcome: ReviewDecisionOutcome) => void;
+}) {
+  return (
+    <div className="rv-stack" data-review-body="v1" data-review-type={detail.reviewType}>
+      <ReviewTaskFactsCard detail={detail} />
+
+      {detail.reviewType === "identification-group" ? (
+        <IdentificationCandidateSection detail={detail} />
+      ) : null}
+
+      {detail.reviewType === "calibration-suggestion" ? (
+        <CalibrationValidationPanel targetRef={detail.targetRef} />
+      ) : null}
+
+      <Card title="提交决定">
+        {projectId === null ? (
+          <div className="rv-muted">尚未选择工程，无法提交决定。</div>
+        ) : (
+          <ReviewDecisionPanel
+            taskRef={taskRef}
+            detail={detail}
+            candidateOptions={detail.revisedCandidateRefs.map((candidateRef) => ({
+              entityId: candidateRef.reference.entityId,
+              versionId: candidateRef.reference.versionId,
+            }))}
+            onDecided={onDecided}
+          />
+        )}
+      </Card>
+
+      <ReviewDecisionRecordCard detail={detail} />
+    </div>
   );
 }
 
@@ -525,6 +714,8 @@ export default function ReviewDetailPage() {
   const [outcomes, setOutcomes] = useState<readonly ReviewDecisionOutcome[]>([]);
 
   const { state, retry } = useLocatedReviewTask(taskId, versionId);
+  // 复核类型与状态由任务自身决定，不由页签决定；未读出前两个属性一律缺席。
+  const locatedOnPage = state.kind === "ready" ? state.value.detail : undefined;
 
   return (
     <AppShell
@@ -535,15 +726,18 @@ export default function ReviewDetailPage() {
           : [selector.projectId, taskId ?? ""].filter((tag) => tag.length > 0)
       }
     >
-      <div className="page">
+      <div
+        className="page"
+        data-review-detail="true"
+        data-review-type={locatedOnPage?.reviewType}
+        data-review-status={locatedOnPage?.status}
+      >
         <header className="page-header">
           <div>
             <h1 className="page-title">复核详情</h1>
             <p className="page-subtitle">按实体标识与身份版本定位的复核任务、决定与后续精确引用</p>
           </div>
         </header>
-
-        <SectionTabs items={reviewTabs} />
 
         {outcomes.length > 0 && (
           <Card title="决定提交结果" style={{ marginBottom: 16 }}>
@@ -588,41 +782,16 @@ export default function ReviewDetailPage() {
                 </Card>
               );
             }
-            const { taskRef, detail } = result;
-            const projectId = selector.projectId;
             return (
-              <div className="rv-stack">
-                <ReviewTaskFactsCard detail={detail} />
-
-                {detail.reviewType === "identification-group" && (
-                  <Link
-                    className="rv-jump"
-                    to={projectPath(
-                      `/review-audit/identification/${encodeURIComponent(detail.reviewTaskRef.reference.entityId)}?version=${encodeURIComponent(detail.reviewTaskRef.reference.versionId)}`,
-                    )}
-                  >
-                    进入识别候选复核（选择修正候选）
-                  </Link>
-                )}
-
-                <Card title="提交决定">
-                  {projectId === null ? (
-                    <div className="rv-muted">尚未选择工程，无法提交决定。</div>
-                  ) : (
-                    <ReviewDecisionPanel
-                      taskRef={taskRef}
-                      detail={detail}
-                      candidateOptions={[]}
-                      onDecided={(outcome) => {
-                        setOutcomes((prev) => [outcome, ...prev]);
-                        retry();
-                      }}
-                    />
-                  )}
-                </Card>
-
-                <ReviewDecisionRecordCard detail={detail} />
-              </div>
+              <ReviewTaskBody
+                taskRef={result.taskRef}
+                detail={result.detail}
+                projectId={selector.projectId}
+                onDecided={(outcome) => {
+                  setOutcomes((prev) => [outcome, ...prev]);
+                  retry();
+                }}
+              />
             );
           }}
         </PageStateView>

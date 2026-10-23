@@ -74,6 +74,10 @@ import {
   RiskAssessmentReadResultV1Schema,
   RiskDashboardReadQueryV1Schema,
   RiskDashboardReadResultV1Schema,
+  ReviewTodoReadQueryV1Schema,
+  ReviewTodoReadResultV1Schema,
+  SearchReadQueryV1Schema,
+  SearchReadResultV1Schema,
   RiskIdentificationReadQueryV1Schema,
   RiskIdentificationReadResultV1Schema,
   CalibrationGovernanceCommandV1Schema,
@@ -131,6 +135,10 @@ import {
   type RecommendationCommandV1,
   type RiskDashboardReadPortV1,
   type RiskDashboardReadQueryV1,
+  type ReviewTodoReadPortV1,
+  type ReviewTodoReadQueryV1,
+  type SearchReadPortV1,
+  type SearchReadQueryV1,
   type ResumeAgentTaskCommandV1,
   type ResumeWorkflowRunCommandV1,
   type ReviewAuditPortV1,
@@ -533,6 +541,12 @@ export interface ApiPortsV1 {
    */
   readonly riskDashboardRead?: RiskDashboardReadPortV1;
   /**
+   * CH-9 搜索与待办读面：两条独立可选注入位，未注入时对应查询分支不激活。
+   * 入口能力与来源读权分别判定，组合层不因缺来源而伪造空结果。
+   */
+  readonly searchRead?: SearchReadPortV1;
+  readonly reviewTodoRead?: ReviewTodoReadPortV1;
+  /**
    * C35 独立系统管理面注入位：HTTP 只从唯一 Cookie 取会话 token 并转交，
    * 不构造管理授权上下文，管理身份证明全部在所属适配器内完成（design D-10）。
    */
@@ -854,6 +868,11 @@ const invokeProjectionReportRead: HttpInvokerV1 = (ports, request) =>
 const invokeRiskDashboardRead: HttpInvokerV1 = (ports, request) =>
   ports.riskDashboardRead?.read(request as RiskDashboardReadQueryV1) ??
   missingPort("riskDashboardRead");
+// CH-9 搜索与待办读面：直接转发 `read`；来源读权由组合层按来源分支分别判定。
+const invokeSearchRead: HttpInvokerV1 = (ports, request) =>
+  ports.searchRead?.read(request as SearchReadQueryV1) ?? missingPort("searchRead");
+const invokeReviewTodoRead: HttpInvokerV1 = (ports, request) =>
+  ports.reviewTodoRead?.read(request as ReviewTodoReadQueryV1) ?? missingPort("reviewTodoRead");
 const invokeCalibrationGovernance: HttpInvokerV1 = (ports, request) => {
   const command = request as CalibrationGovernanceCommandV1;
   const governance = ports.calibrationGovernance;
@@ -1231,6 +1250,21 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     "riskDashboardRead",
     invokeRiskDashboardRead,
     [["projection.dashboard-read", "read"]],
+  ),
+  // CH-9 搜索与待办读面：两条独立查询分支；未注入端口时不激活（design D-07）。
+  ...queryRoutes(
+    SearchReadQueryV1Schema,
+    SearchReadResultV1Schema,
+    "searchRead",
+    invokeSearchRead,
+    [["projection.search", "search"]],
+  ),
+  ...queryRoutes(
+    ReviewTodoReadQueryV1Schema,
+    ReviewTodoReadResultV1Schema,
+    "reviewTodoRead",
+    invokeReviewTodoRead,
+    [["review-todo.read", "todo-read"]],
   ),
   ...commandRoutesByResult(
     CalibrationGovernanceCommandV1Schema,

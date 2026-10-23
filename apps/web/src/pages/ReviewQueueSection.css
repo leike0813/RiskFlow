@@ -1,6 +1,8 @@
 .rq-filter {
   display: flex;
   align-items: center;
+  /* 窄宽（原生缩放 200%）下筛选行换行，不把主区撑出横向滚动。 */
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -37,6 +39,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* 窄宽下工具条换行：批量选择的可用性优先于单行排布。 */
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   margin-bottom: 10px;
   padding: 8px 12px;
   background: var(--bluegray-soft);
@@ -48,7 +54,9 @@
   color: var(--text-2);
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 
 .rq-link-btn {
@@ -92,6 +100,7 @@
 
 .rq-row-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

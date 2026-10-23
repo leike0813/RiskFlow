@@ -20,6 +20,7 @@ import {
   type EngineeringPageState,
 } from "./api/engineering.js";
 import { readEngineeringContext } from "./api/operations.js";
+import { readSystemIdentity } from "./api/agentAuditOperations.js";
 import { selectorFromSearch } from "./api/context.js";
 import { SessionProvider } from "./api/session.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
@@ -299,6 +300,31 @@ const AppRoot = (): ReactNode => {
   }, [capabilityScope, capabilityProjectId]);
   useEffect(() => refreshCapabilities.current(), [pathname, search]);
   /**
+   * CH-9 D-10：当前会话的系统管理资格。
+   *
+   * 资格只来自服务端身份事实（`/api/v1/administration` 的身份读），
+   * 不从空的业务能力集合推断管理员，也不从客户端角色镜像推断。
+   * 该读与工程无关：无工程时同样成立，因此管理入口在无工程上下文时也可达。
+   */
+  const [systemAdministrator, setSystemAdministrator] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (session.kind !== "authenticated") {
+      setSystemAdministrator(undefined);
+      return undefined;
+    }
+    const controller = new AbortController();
+    void readSystemIdentity(controller.signal).then(
+      (identity) => {
+        if (!controller.signal.aborted) setSystemAdministrator(identity.isSystemAdministrator);
+      },
+      () => {
+        // 身份读失败只表示资格未知：不据此显示管理入口，也不阻断其它页面。
+        if (!controller.signal.aborted) setSystemAdministrator(undefined);
+      },
+    );
+    return () => controller.abort();
+  }, [session.kind, session.kind === "authenticated" ? session.metadata.sessionRef : undefined]);
+  /**
    * 这里不再下发 pathname：`App` 自带 popstate 监听与会话跳转（匿名 → 带 `next` 的
    * 登录页、受限 → 带 `next` 的改密页），把 pathname 钉死会让这些跳转永不生效，
    * 原深链也就无法在登录或改密完成后被送回。
@@ -349,6 +375,8 @@ const AppRoot = (): ReactNode => {
           // 能力未知（未注入、检查中或技术故障）都不下发集合：壳层据此呈现
           // 接缝不可用，而不是把未知当成无权或管理员。
           {...(capabilities.kind === "ready" ? { capabilities: capabilities.capabilities } : {})}
+          // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
+          {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
           // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
           capabilityFailure={
             capabilities.kind === "failed"

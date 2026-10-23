@@ -474,36 +474,16 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     load: () => import("../pages/RetrievalResultPage.js"),
   },
 
-  // 复核与审计
-  {
-    routeId: "review-audit.root",
-    path: "/review-audit",
-    title: "复核队列",
-    section: "reviews",
-    regions: [{ key: "main", kind: "review" }],
-    contextRequirement: "project",
-    requiredViewCapability: null,
-    load: () => import("../pages/ReviewQueuePage.js"),
-  },
+  // 复核与审计：精确复核固定归入总览的待办来源区，旧根与旧识别复核地址永久解析到规范目标。
   {
     routeId: "business.review.audit.tasksparam",
     path: "/review-audit/tasks/:taskId",
     title: "复核详情",
-    section: "reviews",
+    section: "overview",
     regions: [{ key: "main", kind: "review" }],
     contextRequirement: "project",
     requiredViewCapability: null,
     load: () => import("../pages/ReviewDetailPage.js"),
-  },
-  {
-    routeId: "business.review.audit.identificationparam",
-    path: "/review-audit/identification/:taskId",
-    title: "识别复核",
-    section: "reviews",
-    regions: [{ key: "main", kind: "review" }],
-    contextRequirement: "project",
-    requiredViewCapability: null,
-    load: () => import("../pages/IdentificationReviewPage.js"),
   },
   {
     routeId: "business.review.audit.audit",
@@ -519,7 +499,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     routeId: "business.review.audit.trace",
     path: "/review-audit/trace",
     title: "证据追溯",
-    section: "reviews",
+    section: "overview",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,

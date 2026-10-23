@@ -188,3 +188,32 @@
   margin-top: 8px;
   font-size: 13px;
 }
+
+/* 识别候选／校准逐项校验：只读呈现上游给出的精确引用与逐项结果 */
+.rv-candidate-refs {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.rv-calibration-items {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.rv-calibration-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.rv-calibration-item:last-child {
+  border-bottom: 0;
+}

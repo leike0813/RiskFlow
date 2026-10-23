@@ -48,6 +48,9 @@ import {
   OpenWarningCommandV1Schema,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
   riskDashboardTimelineResumeV1,
+  searchSourceResumeV1,
+  searchSummaryV1,
+  WarningResponseTaskRefV1Schema,
   RiskInputVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   WARNING_RESPONSE_READ_OPERATIONS_V1,
@@ -77,7 +80,15 @@ import {
   type OpenWarningSuccessV1,
   type ReadActionV1,
   type RecommendationValidationResultV1,
+  type ReviewTodoAfterV1,
+  type ReviewTodoItemV1,
+  type ReviewTodoRecommendationsSourceV1,
+  type ReviewTodoSourceRequestV1,
+  type ReviewTodoSourceResultV1,
   type RiskInputVersionRefV1,
+  type SearchItemV1,
+  type SearchSourceRequestV1,
+  type SearchSourceResultV1,
   type ResponseRecommendationRefV1,
   type RiskAssessmentRecordRefV1,
   type RiskDashboardTimelineEventV1,
@@ -332,6 +343,25 @@ type C26TaskLinkRow = {
   readonly warning_record_id: string;
   readonly task_id: string;
   readonly first_included_version_id: string;
+};
+
+/** 搜索命中行：任务自身的精确版本，登记时刻取该版本业务时点。 */
+type C26WarningTaskSearchRow = {
+  readonly task_id: string;
+  readonly version_id: string;
+  readonly occurred_at: string;
+};
+
+/** 预警待办行：未确认预警记录，登记时刻由 SQL 直接格式化为契约时间文本。 */
+type C26WarningTodoRow = {
+  readonly warning_record_id: string;
+  readonly version_id: string;
+  readonly assessment_record_id: string;
+  readonly assessment_record_version_id: string;
+  readonly trigger_type: string;
+  readonly risk_level_id: string;
+  readonly occurred_at: Date;
+  readonly recorded_at: string;
 };
 
 type C26TaskLinkDetailRow = {
@@ -967,6 +997,24 @@ export interface WarningResponseRecommendationReaderV1 {
   ): Promise<RelationPageResultV1>;
   /** 把实体标识解析为精确建议引用；不属于本模块时返回空集合。 */
   resolveRecommendationRefs(input: ResolveRefsInputV1): Promise<ResolveRefsResultV1>;
+  /** C27 正式建议的未决候选页：所属方按自己的登记事实枚举候选并判定未决。 */
+  readTodoCandidates(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly asOf: string;
+    readonly after?: ReviewTodoAfterV1;
+    readonly pageSize: number;
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly items: readonly ReviewTodoItemV1[];
+        readonly nextAfter?: ReviewTodoAfterV1;
+      }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  >;
 }
 
 /** C26 组合窄读时交给所属方的全部输入：授权、调用身份与精确对象引用。 */
@@ -1289,7 +1337,11 @@ export interface PostgresWarningLifecycleAdapterOptionsV1 {
  * 同时实现事务绑定的应用内投递写入器，供 C03 幂等消费者在自有事务内调用。
  */
 export class PostgresWarningLifecycleAdapter
-  implements WarningLifecycleServiceV1, WarningInAppNotificationWriterV1, WarningResponseReadPortV1
+  implements
+    WarningLifecycleServiceV1,
+    WarningInAppNotificationWriterV1,
+    WarningResponseReadPortV1,
+    ReviewTodoRecommendationsSourceV1
 {
   readonly #db: Kysely<WarningDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
@@ -2988,6 +3040,287 @@ export class PostgresWarningLifecycleAdapter
       if (typed.success) return { kind: "failed", error: typed.data };
       return { kind: "failed", error: this.#toModuleError(error, request.queryId) };
     }
+  }
+
+  /**
+   * CH-9 关键词搜索（design D-03）：在处置任务所有权域内按字面子串匹配登记字段。
+   *
+   * 命中主体是任务自身的精确版本，因此行源是任务版本表；可见空间沿任务行的空间列判定，
+   * 谓词先于排序与截断，无权任务既不参与结果也不参与计数。关键词只作字面子串，不接受
+   * 正则、通配符或任何命令语义。
+   */
+  async search(request: SearchSourceRequestV1): Promise<SearchSourceResultV1> {
+    const failed = (error: ModuleErrorV1): SearchSourceResultV1 => ({ kind: "failed", error });
+    if (request.objectType !== "warning-response-task") {
+      return failed(this.#readDenied(request));
+    }
+    try {
+      const verified = await this.#verifyCurrentRead(request);
+      if (verified === undefined) return failed(this.#readDenied(request));
+      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      const resume =
+        request.after === undefined
+          ? undefined
+          : searchSourceResumeV1("warning-response-task", request.after);
+      const rows = (
+        await sql<C26WarningTaskSearchRow>`
+        SELECT t.task_id,
+               v.version_id,
+               to_char(v.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at
+          FROM business.warning_response_task_versions v
+          JOIN business.warning_response_tasks t
+            ON t.project_id = v.project_id
+           AND t.task_id = v.task_id
+         WHERE t.project_id = ${request.projectId}
+           AND t.spatial_scope_entity_id = ANY(${scopeIds})
+           AND v.occurred_at <= ${request.asOf}::timestamptz
+           AND (
+             position(lower(${request.keyword}) in lower(v.task_id)) > 0
+             OR position(lower(${request.keyword}) in lower(v.version_id)) > 0
+             OR position(lower(${request.keyword}) in lower(t.risk_input_entity_id)) > 0
+             OR position(lower(${request.keyword}) in lower(t.risk_input_kind)) > 0
+           )
+           ${
+             resume === undefined
+               ? sql``
+               : resume.kind === "before"
+                 ? sql`AND v.occurred_at < ${resume.recordedAt}::timestamptz`
+                 : resume.kind === "at-or-before"
+                   ? sql`AND v.occurred_at <= ${resume.recordedAt}::timestamptz`
+                   : sql`AND (
+                       v.occurred_at < ${resume.recordedAt}::timestamptz
+                    OR (v.occurred_at = ${resume.recordedAt}::timestamptz
+                        AND v.task_id COLLATE "C" > ${resume.entityId})
+                    OR (v.occurred_at = ${resume.recordedAt}::timestamptz
+                        AND v.task_id = ${resume.entityId}
+                        AND v.version_id COLLATE "C" > ${resume.versionId})
+                   )`
+           }
+         ORDER BY v.occurred_at DESC, v.task_id COLLATE "C" ASC, v.version_id COLLATE "C" ASC
+         LIMIT ${request.pageSize + 1}
+      `.execute(this.#db)
+      ).rows;
+      const items: SearchItemV1[] = rows.map((row) => ({
+        subjectRef: WarningResponseTaskRefV1Schema.parse({
+          kind: "warning-response-task",
+          reference: { entityId: row.task_id, versionId: row.version_id },
+        }),
+        summary: searchSummaryV1("处置任务", row.task_id),
+        recordedAt: row.occurred_at,
+      }));
+      return { kind: "ready", items };
+    } catch (error) {
+      return failed(this.#toModuleError(error, request.queryId));
+    }
+  }
+
+  /**
+   * CH-9 预警待办来源（design D-03、D-06）：只列尚未确认的预警记录。
+   *
+   * 未确认由 `NOT EXISTS` 在 SQL 内证明，页边界与「无精确版本确认事实」同源，不在 JS 侧预筛；
+   * 排序按登记时刻升序与精确版本全序，续页沿同一三元组 keyset 推进。风险等级只保留原配置
+   * 身份，冻结矩阵序在这里不可证明，因此 comparability 恒为 unavailable。
+   */
+  async readTodoWarnings(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1> {
+    const failed = (error: ModuleErrorV1): ReviewTodoSourceResultV1 => ({ kind: "failed", error });
+    if (request.source !== "warnings") return failed(this.#readDenied(request));
+    const after = request.after;
+    const afterWarning =
+      after !== undefined && after.subjectRef.kind === "warning-record"
+        ? { submittedAt: after.submittedAt, subjectRef: after.subjectRef }
+        : undefined;
+    // 续页位置只在本来源内可解释：别的来源的位置既不能复用，也不能当作本来源的起点。
+    if (after !== undefined && afterWarning === undefined) return failed(this.#readDenied(request));
+    try {
+      const verified = await this.#verifyCurrentRead(request);
+      if (verified === undefined) return failed(this.#readDenied(request));
+      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      const rows = (
+        await sql<C26WarningTodoRow>`
+        SELECT w.warning_record_id,
+               w.version_id,
+               w.assessment_record_id,
+               w.assessment_record_version_id,
+               w.trigger_type,
+               w.risk_level_id,
+               w.occurred_at,
+               to_char(w.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at
+          FROM business.warning_records w
+         WHERE w.project_id = ${request.projectId}
+           AND w.spatial_scope_entity_id = ANY(${scopeIds})
+           AND w.trigger_type = ANY(${[...WARNING_TRIGGER_TYPE_VALUES]})
+           AND w.recorded_at <= ${request.asOf}::timestamptz
+           AND NOT EXISTS (
+             SELECT 1
+               FROM business.warning_acknowledgements a
+              WHERE a.project_id = w.project_id
+                AND a.warning_record_id = w.warning_record_id
+                AND a.warning_record_version_id = w.version_id
+           )
+           ${
+             afterWarning === undefined
+               ? sql``
+               : sql`AND (
+                   w.recorded_at > ${afterWarning.submittedAt}::timestamptz
+                OR (w.recorded_at = ${afterWarning.submittedAt}::timestamptz
+                    AND w.warning_record_id COLLATE "C" > ${afterWarning.subjectRef.reference.entityId})
+                OR (w.recorded_at = ${afterWarning.submittedAt}::timestamptz
+                    AND w.warning_record_id = ${afterWarning.subjectRef.reference.entityId}
+                    AND w.version_id COLLATE "C" > ${afterWarning.subjectRef.reference.versionId})
+               )`
+           }
+         ORDER BY w.recorded_at ASC,
+                  w.warning_record_id COLLATE "C" ASC,
+                  w.version_id COLLATE "C" ASC
+         LIMIT ${request.pageSize + 1}
+      `.execute(this.#db)
+      ).rows;
+      const page = rows.slice(0, request.pageSize);
+      const links = await this.#taskLinksOf(
+        request,
+        page.map((row) => row.warning_record_id),
+      );
+      const items: ReviewTodoItemV1[] = [];
+      for (const row of page) {
+        const triggerType = WarningTriggerTypeSchema.safeParse(row.trigger_type);
+        // 闭集外的触发类型不臆造，直接跳过该行。
+        if (!triggerType.success) continue;
+        const taskRef = links.get(row.warning_record_id);
+        if (taskRef === undefined) {
+          throw new WarningResponseReadFailure(
+            this.#readBlocked(request, "warning-task-link-missing"),
+          );
+        }
+        const subjectRef = WarningRecordRefV1Schema.parse({
+          kind: "warning-record",
+          reference: { entityId: row.warning_record_id, versionId: row.version_id },
+        });
+        items.push({
+          source: "warnings",
+          subjectRef,
+          submittedAt: row.recorded_at,
+          summary: searchSummaryV1("预警记录", row.warning_record_id),
+          risk: { levelId: row.risk_level_id, comparability: "unavailable" },
+          status: "unacknowledged",
+          item: {
+            warningRecordRef: subjectRef,
+            assessmentRecordRef: {
+              kind: "risk-assessment-record",
+              reference: {
+                entityId: row.assessment_record_id,
+                versionId: row.assessment_record_version_id,
+              },
+            },
+            taskRef,
+            triggerType: triggerType.data,
+            warningLevel: row.risk_level_id,
+            occurredAt: asIso(row.occurred_at),
+            // `NOT EXISTS` 已在本页 SQL 内证明该精确版本没有确认事实。
+            acknowledged: false,
+          },
+        });
+      }
+      const last = items.at(-1);
+      return {
+        kind: "ready",
+        items,
+        ...(rows.length > request.pageSize && last !== undefined
+          ? { nextAfter: { submittedAt: last.submittedAt, subjectRef: last.subjectRef } }
+          : {}),
+      };
+    } catch (error) {
+      if (error instanceof WarningResponseReadFailure) return failed(error.error);
+      return failed(this.#toModuleError(error, request.queryId));
+    }
+  }
+
+  /**
+   * CH-9 建议待办来源（design D-03、D-06）：候选枚举与「尚无人工决定」的判定都属于 C27，
+   * C26 只把同一请求原样转给所属方，不直查建议私表，也不替 C41 判决定。
+   * 所属方返回的拒权与故障按本读面同一形状收口，故障仍是不可用而不是空页。
+   */
+  async readTodoRecommendations(
+    request: ReviewTodoSourceRequestV1,
+  ): Promise<ReviewTodoSourceResultV1> {
+    const failed = (error: ModuleErrorV1): ReviewTodoSourceResultV1 => ({ kind: "failed", error });
+    if (request.source !== "recommendations") return failed(this.#readDenied(request));
+    const after = request.after;
+    // 续页位置只在本来源内可解释：别的来源的位置不能当作本来源的起点。
+    if (after !== undefined && after.subjectRef.kind !== "response-recommendation") {
+      return failed(this.#readDenied(request));
+    }
+    const candidates = await this.#recommendations.readTodoCandidates({
+      projectId: request.projectId,
+      actorId: request.actorId,
+      requestedAt: request.requestedAt,
+      invocationId: request.queryId,
+      authorization: request.authorization,
+      asOf: request.asOf,
+      ...(after === undefined ? {} : { after }),
+      pageSize: request.pageSize,
+    });
+    if (candidates.kind === "failed") {
+      return failed(
+        candidates.error.code === "AUTHORIZATION_DENIED"
+          ? this.#readDenied(request)
+          : this.#readBlocked(request, `recommendation-todo-${candidates.error.code}`),
+      );
+    }
+    return {
+      kind: "ready",
+      items: [...candidates.items],
+      ...(candidates.nextAfter === undefined ? {} : { nextAfter: candidates.nextAfter }),
+    };
+  }
+
+  /**
+   * 搜索与待办来源的当前授权复验：身份、工程与能力先按请求声明比对，再按 `warning-response.read`
+   * 复验当前权限。技术性访问失败不折算为拒权，交由上层映射为可重试失败。
+   */
+  async #verifyCurrentRead(input: {
+    readonly queryId: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<AuthorizationContextV1 | undefined> {
+    if (
+      input.projectId !== input.authorization.projectId ||
+      input.actorId !== input.authorization.actorId ||
+      !input.authorization.grantedCapabilities.includes("warning-response.read")
+    ) {
+      return undefined;
+    }
+    const decision = await this.#access
+      .verify({
+        authorizationContextRef: input.authorization.authorizationContextRef,
+        invocationId: input.queryId,
+        projectId: input.projectId,
+        branch: "warning-response.read",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        requestedAt: input.requestedAt,
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof AccessServiceError &&
+          error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+          error.details.code !== "ACCESS_TERMINAL_FAILURE"
+        ) {
+          return undefined;
+        }
+        throw error;
+      });
+    if (decision === undefined || decision.redacted) return undefined;
+    const context = decision.context;
+    if (
+      context.projectId !== input.projectId ||
+      context.actorId !== input.actorId ||
+      !context.grantedCapabilities.includes("warning-response.read")
+    ) {
+      return undefined;
+    }
+    return context;
   }
 
   /** 仪表盘请求的空间必须是当前授权空间之一；否则按拒权收口。 */
@@ -4790,7 +5123,7 @@ export class PostgresWarningLifecycleAdapter
   }
 
   async #taskLinksOf(
-    command: WarningResponseReadQueryV1,
+    command: { readonly projectId: string },
     warningRecordIds: readonly string[],
   ): Promise<Map<string, WarningResponseTaskRefV1>> {
     if (warningRecordIds.length === 0) return new Map();

@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { z } from "zod";
 import { sql, type Kysely, type SqlBool } from "kysely";
 
 import {
@@ -16,10 +18,10 @@ import {
   RiskDashboardReviewsSourceRequestV1Schema,
   RiskDashboardReviewsSourceResultV1Schema,
   searchSourceResumeV1,
+  RiskDashboardTimestampV1Schema,
   searchSummaryV1,
   type AuthorizationContextV1,
   type ModuleErrorV1,
-  type ReviewQueueItemV1,
   type ReviewQueueReadPortV1,
   type ReviewQueueReadQueryV1,
   type ReviewQueueReadResultV1,
@@ -74,15 +76,24 @@ interface ReviewQueueReadAuthorizationRequestV1 {
 const asIso = (value: TimestampColumn): string =>
   value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 
-const asTime = (value: TimestampColumn): number => new Date(value).getTime();
+const queueCursorSchema = z.strictObject({
+  v: z.literal(1),
+  projectId: z.string().min(1),
+  reviewType: z.string().optional(),
+  status: z.string().optional(),
+  submittedAt: RiskDashboardTimestampV1Schema,
+  entityId: z.string().min(1),
+  versionId: z.string().min(1),
+});
 
-const decodeCursor = (cursor: string | undefined): number | "invalid" => {
-  if (cursor === undefined) return 0;
-  if (!/^offset-\d+$/u.test(cursor)) return "invalid";
-  return Number.parseInt(cursor.slice("offset-".length), 10);
-};
-
-const encodeCursor = (offset: number): string => `offset-${offset}`;
+const stalePredicate = sql<boolean>`(
+  task.status = 'superseded' OR EXISTS (
+    SELECT 1 FROM business.review_tasks AS newer
+    WHERE newer.project_id = task.project_id AND newer.review_type = task.review_type
+      AND newer.target_kind = task.target_kind AND newer.target_entity_id = task.target_entity_id
+      AND newer.target_version_id <> task.target_version_id AND newer.requested_at > task.requested_at
+  )
+)`;
 
 /** 复核任务的精确主体引用：只由登记行的主键列构造，不接受自由文本。 */
 const reviewTaskSubject = (entityId: string, versionId: string) =>
@@ -521,17 +532,7 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
           sql<string>`to_char(task.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
             "submitted_at",
           ),
-          sql<boolean>`(
-            task.status = 'superseded' OR EXISTS (
-              SELECT 1 FROM business.review_tasks AS newer
-              WHERE newer.project_id = task.project_id
-                AND newer.review_type = task.review_type
-                AND newer.target_kind = task.target_kind
-                AND newer.target_entity_id = task.target_entity_id
-                AND newer.target_version_id <> task.target_version_id
-                AND newer.requested_at > task.requested_at
-            )
-          )`.as("stale"),
+          stalePredicate.as("stale"),
         ])
         .where(sql<SqlBool>`task.project_id = ${request.projectId}`)
         .where(sql<SqlBool>`task.status = 'pending'`)
@@ -620,61 +621,76 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
   }
 
   async #queueRead(query: ReviewQueueReadQueryV1): Promise<ReviewQueueReadResultV1> {
-    const cursor = decodeCursor(query.payload.cursor);
-    if (cursor === "invalid") throw new Error("review queue read cursor is not provable");
+    let cursor: z.infer<typeof queueCursorSchema> | undefined;
+    if (query.payload.cursor !== undefined) {
+      cursor = queueCursorSchema.parse(
+        JSON.parse(Buffer.from(query.payload.cursor, "base64url").toString("utf8")),
+      );
+      if (
+        cursor.projectId !== query.projectId ||
+        cursor.reviewType !== query.payload.reviewType ||
+        cursor.status !== query.payload.status
+      )
+        throw new Error("review queue cursor does not match the query");
+    }
     const pageSize = query.payload.pageSize ?? DEFAULT_PAGE_SIZE_V1;
-
-    const rows = await this.#db
-      .selectFrom(REVIEW_TASKS_TABLE)
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .orderBy("requested_at", "asc")
-      .orderBy("review_task_id", "asc")
+    let selected = this.#db
+      .selectFrom("business.review_tasks as task")
+      .selectAll("task")
+      .select([
+        stalePredicate.as("stale"),
+        sql<string>`to_char(task.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+          "submitted_at",
+        ),
+      ])
+      .where("task.project_id", "=", query.projectId);
+    if (query.payload.reviewType !== undefined)
+      selected = selected.where("task.review_type", "=", query.payload.reviewType);
+    if (query.payload.status !== undefined)
+      selected = selected.where("task.status", "=", query.payload.status);
+    if (cursor !== undefined)
+      selected = selected.where(sql<SqlBool>`(
+      task.requested_at > ${cursor.submittedAt}::timestamptz OR
+      (task.requested_at = ${cursor.submittedAt}::timestamptz AND
+        (task.review_task_id COLLATE "C", task.version_id COLLATE "C") > (${cursor.entityId}, ${cursor.versionId}))
+    )`);
+    const rows = await selected
+      .orderBy("task.requested_at", "asc")
+      .orderBy(sql`task.review_task_id COLLATE "C"`, "asc")
+      .orderBy(sql`task.version_id COLLATE "C"`, "asc")
+      .limit(pageSize + 1)
       .execute();
-
-    // 过期判定按全工程行计算（含筛选外任务）：目标版本是否被取代与调用方的筛选条件无关。
-    const newerTargetVersionExists = new Set<string>();
-    for (const row of rows) {
-      for (const other of rows) {
-        if (
-          other.review_type === row.review_type &&
-          other.target_kind === row.target_kind &&
-          other.target_entity_id === row.target_entity_id &&
-          other.target_version_id !== row.target_version_id &&
-          asTime(other.requested_at) > asTime(row.requested_at)
-        ) {
-          newerTargetVersionExists.add(row.review_task_id);
-          break;
-        }
-      }
-    }
-
-    const items: ReviewQueueItemV1[] = [];
-    for (const row of rows) {
-      if (query.payload.reviewType !== undefined && row.review_type !== query.payload.reviewType) {
-        continue;
-      }
-      if (query.payload.status !== undefined && row.status !== query.payload.status) continue;
-      // 登记行由本模块写路径经 ReviewTaskRefV1Schema 构造；不可解析的行不进入队列（不伪造引用）。
-      const reviewTaskRef = ReviewTaskRefV1Schema.safeParse(row.review_task_ref);
-      if (!reviewTaskRef.success) continue;
-      items.push({
-        reviewTaskRef: reviewTaskRef.data,
-        reviewType: reviewTaskRef.data.reviewType,
-        submittedAt: asIso(row.requested_at),
-        status: row.status,
-        stale: row.status === "superseded" || newerTargetVersionExists.has(row.review_task_id),
-      });
-    }
-
-    const page = items.slice(cursor, cursor + pageSize);
-    const next = cursor + pageSize < items.length ? encodeCursor(cursor + pageSize) : undefined;
+    const page = rows.slice(0, pageSize);
+    const last = page.at(-1);
     return {
       kind: "succeeded",
       result: {
         kind: "queue-read",
-        items: page,
-        ...(next === undefined ? {} : { nextCursor: next }),
+        items: page.map((row) => {
+          const reviewTaskRef = ReviewTaskRefV1Schema.parse(row.review_task_ref);
+          return {
+            reviewTaskRef,
+            reviewType: reviewTaskRef.reviewType,
+            submittedAt: asIso(row.requested_at),
+            status: row.status,
+            stale: row.stale,
+          };
+        }),
+        ...(rows.length <= pageSize || last === undefined
+          ? {}
+          : {
+              nextCursor: Buffer.from(
+                JSON.stringify({
+                  v: 1,
+                  projectId: query.projectId,
+                  reviewType: query.payload.reviewType,
+                  status: query.payload.status,
+                  submittedAt: last.submitted_at,
+                  entityId: last.review_task_id,
+                  versionId: last.version_id,
+                }),
+              ).toString("base64url"),
+            }),
       },
     };
   }

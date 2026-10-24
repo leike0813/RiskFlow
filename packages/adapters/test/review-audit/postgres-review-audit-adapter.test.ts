@@ -2059,7 +2059,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
 
 /**
  * C35 统一复核详情与活动只读面（IP-03）：真实 PostgreSQL、真实 C07 写入路径产物。
- * 只断言稳定可观察契约——精确定位、五类决定原样返回、动作可用性只反映业务状态、
+ * 只断言稳定可观察契约——精确定位、五类决定原样返回、独立当前决定资格与终态只读、
  * 多源归并顺序、固定记录时点下的续页稳定与游标绑定失败关闭，以及读取不写任何事实。
  */
 describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
@@ -2092,7 +2092,10 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
   ): PostgresReviewAuditRead =>
     new PostgresReviewAuditRead({
       db: requireFixture().runtime.db,
-      authorization: { verify: verify ?? makeAccess(authorization).verify },
+      authorization: {
+        verify: verify ?? makeAccess(authorization).verify,
+        authorizeBusinessAction: async () => makeAccess(authorization).verify(),
+      },
       now: () => new Date(REVIEW_TEST_TIMESTAMP),
     });
 
@@ -2218,12 +2221,21 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     if (created.kind !== "succeeded") return;
     const reader = readAdapterFor(authorization);
 
-    // 待复核：只有读能力时不得输出"全部允许"的写动作清单。
+    // 当前决定资格允许提交；只有读取资格的同一主体仍然不能提交。
     const pendingDetail = await succeededDetail(
       reader,
       taskDetailQuery(pending.projectId, authorization, created.result.reviewTaskRef),
     );
-    expect(pendingDetail.actions).toEqual([]);
+    expect(pendingDetail.actions).toContainEqual({
+      branch: "review-audit.decide-review",
+      availability: "allowed",
+    });
+    const readOnly = { ...authorization, grantedCapabilities: ["review-audit.read"] };
+    const readOnlyDetail = await succeededDetail(
+      readAdapterFor(readOnly),
+      taskDetailQuery(pending.projectId, readOnly, created.result.reviewTaskRef),
+    );
+    expect(readOnlyDetail.actions.some((action) => action.availability === "allowed")).toBe(false);
 
     // 五类决定按原联合返回，不归并为通用通过。
     const decided = await writer.decideReview(

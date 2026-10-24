@@ -3679,8 +3679,7 @@ export const startBusinessBrowserServer = async ({
     });
     registeredAgentTaskDefinitions.push(scoringRuleAuthoringDefinition);
     /**
-     * CH-9：确认提案时由原 C08 端口执行命令。本装配只记录执行事实（不写业务表），
-     * 因此「确认走原确认路径」可被观察，而不必为演示新增命令执行语义。
+     * CH-9：确认使用原 C08 端口与 C16 提交修订，执行产物为真实 draft 修订引用。
      */
     const ch9ExecutedCommands = [];
     scoringAgentTasksRef.current = new PostgresAgentTaskAdapter({
@@ -3691,9 +3690,31 @@ export const startBusinessBrowserServer = async ({
       referenceGuard: artifactStore.referenceGuard,
       authorization: access,
       commandExecutor: {
-        execute: async ({ proposal }) => {
+        execute: async ({ proposal, command, authorization }) => {
+          const submitAuthorization = await authorizeDownstream({
+            actorId: authorization.actorId,
+            projectId: authorization.projectId,
+            invocationId: proposal.commandIdempotencyKey,
+            branch: "knowledge-modeling.submit-revision",
+            requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+            requestedSourceVersionRefs: [sourceA.sourceVersionRef],
+          });
+          const submitted = await knowledgeGovernance.govern(
+            KnowledgeGovernanceCommandV1Schema.parse({
+              ...command,
+              commandId: proposal.commandIdempotencyKey,
+              idempotencyKey: proposal.commandIdempotencyKey,
+              projectId: authorization.projectId,
+              actorId: authorization.actorId,
+              issuedAt: authorization.decidedAt,
+              authorization: submitAuthorization,
+            }),
+          );
+          if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
+            throw new Error(`CH-9 command submission failed: ${JSON.stringify(submitted)}`);
+          }
           ch9ExecutedCommands.push(proposal.commandProposalRef.reference);
-          return { resultRef: proposal.targetRef };
+          return { resultRef: submitted.result.knowledgeRevisionRef };
         },
       },
     });
@@ -3703,137 +3724,10 @@ export const startBusinessBrowserServer = async ({
      * 当前提案引用与提案工件。这里用 C08 的**真实方法**（startTask → claim → markWaiting）
      * 造出待确认任务，提案正文落在 C04 工件里，不直接改表。
      */
+    const configurationSetRef = riskLevelOnly
+      ? { ...DEMO_CONFIGURATION_SET_REF, versionId: "risk-level-only" }
+      : DEMO_CONFIGURATION_SET_REF;
     const ch9CommandTasks = [];
-    if (searchDockAcceptance) {
-      const putProposalArtifact = async (
-        artifactId,
-        artifactKind,
-        purposeCode,
-        value,
-        authorization,
-      ) =>
-        (
-          await artifactStore.put(
-            ArtifactPutCommandV1Schema.parse({
-              schemaVersion: "1",
-              commandId: `${artifactId}:put`,
-              idempotencyKey: `${artifactId}:put`,
-              projectId: authorization.projectId,
-              actorId: authorization.actorId,
-              issuedAt: authorization.decidedAt,
-              authorization,
-              requiredCapability: authorization.grantedCapabilities[0],
-              artifactId,
-              artifactKind,
-              purposeCode,
-              mediaType: "application/json",
-              parentArtifactRefs: [],
-              evidenceReferences: [],
-              additionalSpatialScopeRefs: [],
-              additionalSourceAccessGrantRefs: [],
-            }),
-            (async function* () {
-              yield new TextEncoder().encode(JSON.stringify(value));
-            })(),
-          )
-        ).artifactRef;
-      for (const [suffix, proposedAt] of [
-        ["waiting", "2030-06-01T08:30:00.000Z"],
-        ["confirmed", "2030-06-01T08:31:00.000Z"],
-      ]) {
-        const commandId = `demo-ch9-command-${suffix}`;
-        const authorization = await operatorAuth(commandId, "agent-task.start-task");
-        const started = await scoringAgentTasksRef.current.startTask(
-          StartAgentTaskCommandV1Schema.parse({
-            kind: "start-task",
-            commandId,
-            idempotencyKey: commandId,
-            projectId: PROJECT_ID,
-            actorId: authorization.actorId,
-            issuedAt: proposedAt,
-            authorization,
-            payload: {
-              taskType: scoringRuleAuthoringDefinition.metadata.taskType,
-              triggerMode: "interactive",
-              parentRunRef: completedRunRef,
-              frozenInputRef: completedRunRef,
-              modelDeploymentRef: scoringRuleAuthoringDefinition.budgetPolicy.modelDeploymentRef,
-              promptTemplateRef: scoringRuleAuthoringDefinition.budgetPolicy.promptTemplateRef,
-              toolPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.toolPolicyRef,
-              budgetPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.policyRef,
-              incrementSchemaRef: scoringRuleAuthoringDefinition.metadata.incrementSchemaRef,
-              validationPolicyRef: scoringRuleAuthoringDefinition.metadata.validationPolicyRef,
-            },
-          }),
-        );
-        if (started.kind !== "succeeded")
-          throw new Error(
-            `demo CH-9 command task ${suffix} start failed: ${JSON.stringify(started)}`,
-          );
-        const taskRef = started.result.agentTaskRef;
-        const claim = await scoringAgentTasksRef.current.claim({
-          workerId: `demo-ch9-command-worker-${suffix}`,
-          leaseDurationMs: 600_000,
-          now: proposedAt,
-        });
-        if (
-          claim === undefined ||
-          claim.task.envelope.agentTaskRef.reference.entityId !== taskRef.reference.entityId
-        )
-          throw new Error(`demo CH-9 command task ${suffix} claim mismatch`);
-        const frozenAuthorization = claim.task.envelope.authorization;
-        const targetRef = await putProposalArtifact(
-          `demo-ch9-command-target-${suffix}`,
-          "content",
-          "agent-candidate",
-          { action: "apply-approved-command", fixture: "合成样本、待甲方复核" },
-          frozenAuthorization,
-        );
-        const commandArtifactRef = await putProposalArtifact(
-          `demo-ch9-command-payload-${suffix}`,
-          "diagnostic",
-          "agent-command",
-          { commandKind: "demo-ch9.apply", targetRef },
-          frozenAuthorization,
-        );
-        const proposal = AgentCommandProposalV1Schema.parse({
-          schemaVersion: "1",
-          commandProposalRef: {
-            kind: "command-proposal",
-            reference: { entityId: `command-proposal:ch9-${suffix}`, versionId: "1" },
-          },
-          taskRef,
-          projectId: PROJECT_ID,
-          targetRef,
-          expectedTargetVersion: targetRef.reference,
-          commandArtifactRef,
-          commandIdempotencyKey: `${commandId}-apply`,
-          expectedEffect: "demo-ch9-applied",
-          externalEffects: ["business-write"],
-          proposedAt,
-        });
-        const proposalArtifactRef = await putProposalArtifact(
-          `demo-ch9-command-proposal-${suffix}`,
-          "diagnostic",
-          "agent-command-proposal",
-          proposal,
-          frozenAuthorization,
-        );
-        await scoringAgentTasksRef.current.markWaiting({
-          taskRef,
-          workerId: claim.workerId,
-          leaseToken: claim.leaseToken,
-          proposalRef: proposal.commandProposalRef,
-          proposalArtifactRef,
-          now: new Date(Date.parse(proposedAt) + 1_000).toISOString(),
-        });
-        ch9CommandTasks.push({
-          taskRef,
-          proposalRef: proposal.commandProposalRef,
-          proposalArtifactRef: ArtifactRefV1Schema.parse(proposalArtifactRef),
-        });
-      }
-    }
 
     // ---- C34 评估只读（design D-04）：C25 引擎 + 全部真实接缝 ----
     //
@@ -3983,9 +3877,6 @@ export const startBusinessBrowserServer = async ({
 
     // C18：11 类配置逐类走同一条提交→审核→发布链。不存在独立配置发布入口。
     // `forecast-policy` 正文要带真实模型工件引用，故该类配置在工件登记后单独发布（见下）。
-    const configurationSetRef = riskLevelOnly
-      ? { ...DEMO_CONFIGURATION_SET_REF, versionId: "risk-level-only" }
-      : DEMO_CONFIGURATION_SET_REF;
     const assessmentConfigurationDocuments = (forecastModelRef) => {
       const documents = makeDemoAssessmentConfigurationDocuments({
         projectRevisionRef,
@@ -4283,6 +4174,145 @@ export const startBusinessBrowserServer = async ({
     );
     configurationDocuments = assessmentConfigurationDocuments(forecastModelArtifactRef.reference);
     await publishConfigurationDefinition("forecast-policy", configurationDocuments);
+    if (searchDockAcceptance) {
+      const putProposalArtifact = async (
+        artifactId,
+        artifactKind,
+        purposeCode,
+        value,
+        authorization,
+      ) =>
+        (
+          await artifactStore.put(
+            ArtifactPutCommandV1Schema.parse({
+              schemaVersion: "1",
+              commandId: `${artifactId}:put`,
+              idempotencyKey: `${artifactId}:put`,
+              projectId: authorization.projectId,
+              actorId: authorization.actorId,
+              issuedAt: authorization.decidedAt,
+              authorization,
+              requiredCapability: authorization.grantedCapabilities[0],
+              artifactId,
+              artifactKind,
+              purposeCode,
+              mediaType: "application/json",
+              parentArtifactRefs: [],
+              evidenceReferences: [],
+              additionalSpatialScopeRefs: [],
+              additionalSourceAccessGrantRefs: [],
+            }),
+            (async function* () {
+              yield new TextEncoder().encode(JSON.stringify(value));
+            })(),
+          )
+        ).artifactRef;
+      for (const [suffix, proposedAt] of [
+        ["waiting", "2030-06-01T08:30:00.000Z"],
+        ["confirmed", "2030-06-01T08:31:00.000Z"],
+      ]) {
+        const commandId = `demo-ch9-command-${suffix}`;
+        const authorization = await operatorAuth(commandId, "agent-task.start-task");
+        const started = await scoringAgentTasksRef.current.startTask(
+          StartAgentTaskCommandV1Schema.parse({
+            kind: "start-task",
+            commandId,
+            idempotencyKey: commandId,
+            projectId: PROJECT_ID,
+            actorId: authorization.actorId,
+            issuedAt: proposedAt,
+            authorization,
+            payload: {
+              taskType: scoringRuleAuthoringDefinition.metadata.taskType,
+              triggerMode: "interactive",
+              parentRunRef: completedRunRef,
+              frozenInputRef: completedRunRef,
+              modelDeploymentRef: scoringRuleAuthoringDefinition.budgetPolicy.modelDeploymentRef,
+              promptTemplateRef: scoringRuleAuthoringDefinition.budgetPolicy.promptTemplateRef,
+              toolPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.toolPolicyRef,
+              budgetPolicyRef: scoringRuleAuthoringDefinition.budgetPolicy.policyRef,
+              incrementSchemaRef: scoringRuleAuthoringDefinition.metadata.incrementSchemaRef,
+              validationPolicyRef: scoringRuleAuthoringDefinition.metadata.validationPolicyRef,
+            },
+          }),
+        );
+        if (started.kind !== "succeeded")
+          throw new Error(
+            `demo CH-9 command task ${suffix} start failed: ${JSON.stringify(started)}`,
+          );
+        const taskRef = started.result.agentTaskRef;
+        const claim = await scoringAgentTasksRef.current.claim({
+          workerId: `demo-ch9-command-worker-${suffix}`,
+          leaseDurationMs: 600_000,
+          now: proposedAt,
+        });
+        if (
+          claim === undefined ||
+          claim.task.envelope.agentTaskRef.reference.entityId !== taskRef.reference.entityId
+        )
+          throw new Error(`demo CH-9 command task ${suffix} claim mismatch`);
+        const frozenAuthorization = claim.task.envelope.authorization;
+        const targetRef = await putBody(
+          `demo-ch9-command-target-${suffix}`,
+          "assessment-configuration",
+          new TextEncoder().encode(JSON.stringify(configurationDocuments["risk-matrix"])),
+          "application/vnd.riskflow.assessment-configuration+json",
+          frozenAuthorization,
+          "agent-task.start",
+        );
+        const commandArtifactRef = await putProposalArtifact(
+          `demo-ch9-command-payload-${suffix}`,
+          "diagnostic",
+          "agent-command",
+          {
+            kind: "submit-revision",
+            payload: {
+              definitionType: "risk-matrix",
+              candidateArtifactRef: targetRef,
+              baseReleaseRef: publishedConfigurationReleaseRefs.get("risk-matrix"),
+              evidenceReferences: [evidenceFor(sourceA.sourceVersionRef, sourceA.segmentIds[0])],
+            },
+          },
+          frozenAuthorization,
+        );
+        const proposal = AgentCommandProposalV1Schema.parse({
+          schemaVersion: "1",
+          commandProposalRef: {
+            kind: "command-proposal",
+            reference: { entityId: `command-proposal:ch9-${suffix}`, versionId: "1" },
+          },
+          taskRef,
+          projectId: PROJECT_ID,
+          targetRef,
+          expectedTargetVersion: targetRef.reference,
+          commandArtifactRef,
+          commandIdempotencyKey: `${commandId}-apply`,
+          expectedEffect: "knowledge-revision-submitted",
+          externalEffects: ["business-write"],
+          proposedAt,
+        });
+        const proposalArtifactRef = await putProposalArtifact(
+          `demo-ch9-command-proposal-${suffix}`,
+          "diagnostic",
+          "agent-command-proposal",
+          proposal,
+          frozenAuthorization,
+        );
+        await scoringAgentTasksRef.current.markWaiting({
+          taskRef,
+          workerId: claim.workerId,
+          leaseToken: claim.leaseToken,
+          proposalRef: proposal.commandProposalRef,
+          proposalArtifactRef,
+          now: new Date(Date.parse(proposedAt) + 1_000).toISOString(),
+        });
+        ch9CommandTasks.push({
+          taskRef,
+          proposalRef: proposal.commandProposalRef,
+          proposalArtifactRef: ArtifactRefV1Schema.parse(proposalArtifactRef),
+        });
+      }
+    }
 
     // ---- C19 规则编制与适用规则集发布 ----
     //
@@ -5002,6 +5032,9 @@ export const startBusinessBrowserServer = async ({
       readRouteDecision: (input) =>
         recommendationRouteDecisionsRef.current.readRouteDecision(input),
     };
+    const ch9RecommendationRisk = searchDockAcceptance
+      ? await registerExternalRiskEvent("ch9-acknowledged")
+      : undefined;
     const recommendation = createPostgresRecommendationAdapter({
       db: appRuntime.db,
       transactionUnit,
@@ -5036,6 +5069,14 @@ export const startBusinessBrowserServer = async ({
             },
             riskEventCategory: "地表沉降超限",
           },
+          ...(ch9RecommendationRisk === undefined
+            ? []
+            : [
+                {
+                  riskInputRef: ch9RecommendationRisk,
+                  riskEventCategory: "地表沉降超限",
+                },
+              ]),
         ],
         // 目标指标与已复核证据都取 C18 已发布集合里的标识：沿用旧夹具的 `MS-001`
         // 或指标显示名会让三项校验在「措施不在冻结候选/指标不匹配」处关闭失败。
@@ -5631,6 +5672,7 @@ export const startBusinessBrowserServer = async ({
 
     // CH-9：搜索与待办的来源与仪表盘同一批真实适配器；
     // 搜索按对象类型读，待办按来源读，两者的读权各自按所属分支判定。
+    let todoReviewFailure = false;
     const searchTodoSources = {
       searchSources: {
         riskRecords: identificationRead,
@@ -5640,12 +5682,18 @@ export const startBusinessBrowserServer = async ({
         assessmentRecords: assessmentEngine,
       },
       todoSources: {
-        reviews: dashboardSources.reviews,
+        reviews: {
+          readTodo(request) {
+            if (todoReviewFailure) throw new Error("synthetic-review-source-unavailable");
+            return dashboardSources.reviews.readTodo(request);
+          },
+        },
         warnings: warningLifecycle,
         commands: cleaning.agentTaskAdapter,
         // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
         recommendations: warningLifecycle,
       },
+      reviewAssociations: { runs: identificationRead, tasks: cleaning.agentTaskAdapter },
       authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
       now: () => new Date(dashboardClock.value),
     };
@@ -6090,6 +6138,9 @@ export const startBusinessBrowserServer = async ({
        * CH-3 来源故障注入：把指定来源的窄读换成失败分支，其余来源仍真实读。
        * 传 `null` 恢复全部真实读。故障在组合层之外注入，观察走的是正式 dashboard HTTP。
        */
+      setTodoReviewFailure(failed) {
+        todoReviewFailure = failed;
+      },
       setDashboardSourceFailure(source, denied = false) {
         dashboardSourceFailure.source = source;
         dashboardSourceFailure.denied = denied;

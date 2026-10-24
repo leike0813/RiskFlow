@@ -66,6 +66,7 @@ import type {
   ResolveMonitoringSnapshotQueryV1,
 } from "@riskflow/core/engineering-data/monitoring";
 import type { PostgresDatabase } from "../../postgres/types.js";
+import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 import { monitoringEvidenceSourceVersionRefs } from "../monitoring/postgres-monitoring-store.js";
 
 type TimestampColumn = Date | string;
@@ -333,7 +334,7 @@ export interface EngineeringDataReadResolversV1 {
 
 export interface PostgresEngineeringDataCatalogAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 & Pick<PostgresLocalIdentityAccess, "workspaceVisibility">;
   readonly artifactStore: ArtifactStoreV1;
   readonly resolvers: EngineeringDataReadResolversV1;
   /** 仪表盘概况的统计时点；缺省取系统时钟。 */
@@ -482,7 +483,7 @@ interface DashboardCleaningQueryV1 {
 
 export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCatalogPortV1 {
   readonly #db: Kysely<CatalogDatabase>;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresEngineeringDataCatalogAdapterOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #resolvers: EngineeringDataReadResolversV1;
   readonly #now: () => Date;
@@ -575,6 +576,10 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     }
     try {
       const decision = await this.#verifySearch(request, "engineering-data.source-catalog");
+      const visible = await this.#access.workspaceVisibility(
+        decision.context,
+        "engineering-data.source-catalog",
+      );
       const keyword = request.keyword;
       const metadata = sql`delivery.source_metadata`;
       const documentType = sql`${metadata} ->> 'documentType'`;
@@ -619,14 +624,9 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
             OR position(lower(${keyword}) in lower(${externalVersion})) > 0
           )`,
         );
-      const grants = decision.context.sourceAccessGrantRefs.map(
-        (grant) => grant.reference.entityId,
+      query = query.where(
+        visible(sql`jsonb_build_array(version.source_version_ref)`, sql`'[]'::jsonb`),
       );
-      if (grants.length > 0) {
-        query = query.where(
-          sql<SqlBool>`version.source_access_grant_ref -> 'reference' ->> 'entityId' = ANY(${grants})`,
-        );
-      }
 
       const after = request.after;
       if (after !== undefined) {
@@ -666,7 +666,11 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       return { kind: "ready", items };
     } catch (error) {
       // 授权不符按拒权收口；未知 DB／I/O 异常按 transient 收口，不折算成拒权。
-      if (error instanceof AccessServiceError)
+      if (
+        error instanceof AccessServiceError &&
+        error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+        error.details.code !== "ACCESS_TERMINAL_FAILURE"
+      )
         return { kind: "failed", error: searchDenied(request.queryId) };
       return { kind: "failed", error: searchFailed(request.queryId) };
     }

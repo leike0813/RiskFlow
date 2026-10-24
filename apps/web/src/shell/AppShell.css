@@ -441,3 +441,28 @@ button[disabled] {
     transition-duration: 0.01ms !important;
   }
 }
+
+.review-overlay {
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+}
+
+.review-overlay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.review-overlay-body {
+  min-width: 0;
+  padding: var(--space-3);
+}

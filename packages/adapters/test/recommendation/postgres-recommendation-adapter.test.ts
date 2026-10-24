@@ -1239,13 +1239,15 @@ describe("C27 建议待办来源", () => {
     expect(new Set(collected).size).toBe(collected.length);
   });
 
-  pgIt("当前授权没有 Agent 读权时任何事项都不带助手关联", async () => {
+  pgIt("建议读上下文只有单能力时仍独立取得经理的真实 Agent 关联", async () => {
     expect(authorization.grantedCapabilities).not.toContain("agent-task.read");
     const result = await state.adapter.readTodoCandidates(request({ pageSize: 20 }));
     expect(result.kind).toBe("succeeded");
     if (result.kind !== "succeeded") return;
     expect(result.items).toHaveLength(ordered.length);
-    expect(result.items.every((item) => item.agentAssociation === undefined)).toBe(true);
+    expect(result.items.map((item) => item.agentAssociation)).toEqual(
+      result.items.map(() => expect.objectContaining({ kind: "ready" })),
+    );
   });
 
   pgIt("非本来源的请求与别的来源的续页位置一律拒权", async () => {

@@ -128,7 +128,7 @@ describe("CH-9 搜索与待办只读契约", () => {
         kind: "search",
         payload: { keyword: "边坡", cursor: "c1", retryCursor: "c2" },
       }).success,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("搜索命中项只接受精确引用与安全摘要", () => {
@@ -237,6 +237,13 @@ describe("CH-9 搜索与待办只读契约", () => {
         ...queryBase,
         kind: "todo-read",
         payload: { source: "reviews", cursor: "c1", retryCursor: "c1" },
+      }).success,
+    ).toBe(false);
+    expect(
+      ReviewTodoReadQueryV1Schema.safeParse({
+        ...queryBase,
+        kind: "todo-read",
+        payload: { source: "reviews", cursor: "c1", retryCursor: "c2" },
       }).success,
     ).toBe(false);
     expect(

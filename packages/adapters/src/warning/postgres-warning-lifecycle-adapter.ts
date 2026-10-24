@@ -3263,7 +3263,20 @@ export class PostgresWarningLifecycleAdapter
       return failed(
         candidates.error.code === "AUTHORIZATION_DENIED"
           ? this.#readDenied(request)
-          : this.#readBlocked(request, `recommendation-todo-${candidates.error.code}`),
+          : toWarningModuleError(
+              {
+                code:
+                  candidates.error.code === "TRANSIENT_FAILURE"
+                    ? "TRANSIENT_FAILURE"
+                    : "TERMINAL_FAILURE",
+                reasonCode: "assessment-contract-drift",
+                targetRef: {
+                  kind: "warning-record",
+                  reference: { entityId: "warning-response.failure", versionId: "1" },
+                },
+              },
+              request.queryId,
+            ),
       );
     }
     return {

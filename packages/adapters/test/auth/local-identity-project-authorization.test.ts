@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
@@ -1383,6 +1384,35 @@ describe.sequential("local identity and project authorization", () => {
       requestedSourceVersionRefs: [sourceOne],
     });
     expect(viewerProjectionDecision.redacted).toBe(false);
+    const currentViewer = await access!.authorize({
+      invocation: { kind: "human-session", sessionToken: roleSessionTokens["business-viewer"]! },
+      invocationId: "search-visible-before-source-shrink",
+      projectId: "project-a",
+      branch: "projection.search",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    const readVisibility = async () => {
+      const runtime = createPostgresRuntime(fixture!.app);
+      try {
+        const sources = await access!.workspaceVisibility(
+          currentViewer.context,
+          "projection.search",
+        );
+        const registered = await access!.registeredResourceVisibility(
+          currentViewer.context,
+          "projection.search",
+        );
+        const result = await sql<{ source: boolean; registered: boolean }>`SELECT
+          ${sources(sql`${JSON.stringify([sourceOne])}::jsonb`, sql`'[]'::jsonb`)} AS source,
+          ${registered(sql`${JSON.stringify(viewerProjectionDecision!.context.authorizationContextRef)}::jsonb`)} AS registered
+        `.execute(runtime.db);
+        return result.rows[0];
+      } finally {
+        await runtime.close();
+      }
+    };
+    expect(await readVisibility()).toEqual({ source: true, registered: true });
     await access!.administerProject({
       kind: "revise-source-access",
       projectId: "project-a",
@@ -1396,6 +1426,7 @@ describe.sequential("local identity and project authorization", () => {
       spatialScopeRefs: [rootScopeRef!],
       registeredByAccountId: userAccountId!,
     });
+    expect(await readVisibility()).toEqual({ source: false, registered: false });
     const narrowed = await access!.verify({
       authorizationContextRef: viewerProjectionDecision.contextRef,
       invocationId: "authorize-viewer-source-one-projection-before-shrink",

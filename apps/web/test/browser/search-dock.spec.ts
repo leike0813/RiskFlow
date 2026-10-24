@@ -227,11 +227,7 @@ const buildAcceptanceFacts = async (page) => {
     "commands",
   );
   expect(acknowledgedA.status, JSON.stringify(acknowledgedA.body)).toBe(200);
-  // 正式建议只由 C27 自己的写路径产生（measureCandidates → runAgent → createCandidate →
-  // validateAndRecord）；本装配没有这条写路径时如实留空，由场景 2 记为阻塞，不伪造建议。
-  const listedRecommendation = await recommendationFor(page, acknowledgedWarningA.taskRef).catch(
-    () => undefined,
-  );
+  const listedRecommendation = await recommendationFor(page, acknowledgedWarningA.taskRef);
 
   // 运行 B：另一条风险输入的预警保持未确认，是待办「预警」来源的真实事项。
   const knownA = new Set(warningsA.map((warning) => warning.warningRecordRef.reference.entityId));
@@ -262,10 +258,8 @@ const buildAcceptanceFacts = async (page) => {
     "commands",
   );
   expect(acknowledged.status, JSON.stringify(acknowledged.body)).toBe(200);
-  const decidedRecommendation = await recommendationFor(page, decidedWarning.taskRef).catch(
-    () => undefined,
-  );
-  if (decidedRecommendation !== undefined) {
+  const decidedRecommendation = await recommendationFor(page, decidedWarning.taskRef);
+  {
     const adopted = await postBranch(
       page,
       "warning-response.adopt-recommendation",
@@ -296,9 +290,8 @@ const buildAcceptanceFacts = async (page) => {
   expect(decided.status, JSON.stringify(decided.body)).toBe(200);
 
   // 已确认的命令提案：原 C08 确认路径 + 本装配记录的确定性执行端口。
-  // 该分支在本宿主上返回 404（HTTP 目录已登记，但命令分发未落到端口）；如实记录为阻塞。
   const [waitingCommand, confirmedSeed] = server.searchDock.commandTasks;
-  let confirmedCommand;
+  const confirmedCommand = confirmedSeed;
   const confirmed = await postBranch(
     page,
     "agent-task.confirm-command",
@@ -309,8 +302,8 @@ const buildAcceptanceFacts = async (page) => {
     }),
     "commands",
   );
-  if (confirmed.status === 200) {
-    confirmedCommand = confirmedSeed;
+  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+  {
     expect(
       server.searchDock.executedCommands.some(
         (proposal) =>
@@ -319,11 +312,6 @@ const buildAcceptanceFacts = async (page) => {
       ),
       "确认必须经原 C08 执行端口，且执行的是同一提案版本",
     ).toBe(true);
-  } else {
-    test.info().annotations.push({
-      type: "blocked",
-      description: `agent-task.confirm-command 被宿主拒绝：${confirmed.status} ${JSON.stringify(confirmed.body)}`,
-    });
   }
 
   return {
@@ -522,7 +510,21 @@ test("五类搜索精确穿透：键盘搜索命中各自类型的原版本并�
     await expect(page.getByText(item.entityId, { exact: false }).first()).toBeVisible({
       timeout: 60_000,
     });
+    if (item.kind === "review-task") await page.getByRole("button", { name: "关闭复核" }).click();
   }
+});
+
+test("搜索空结果与键盘退出：空命中明确反馈，Escape 一次关闭并归还焦点", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
+  const { panel, result } = await search(page, "ch9-empty-no-such-record-zz");
+  expect(result.complete).toBe(true);
+  expect(result.items).toEqual([]);
+  await expect(panel.locator('[data-search-state="empty"]')).toBeVisible();
+  expect(await panel.evaluate((element) => element.matches(":modal"))).toBe(true);
+  await panel.locator("[data-search-input]").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-search-panel]")).toHaveCount(0);
+  await expect(page.locator("[data-search-trigger]")).toBeFocused();
 });
 
 test("四来源真实未决：各来源只列自己的未决事项，已处理事实不收录", async ({ page }) => {
@@ -533,9 +535,7 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
     const block = await waitTodoSettled(page, source);
     await expect(block).toHaveAttribute("data-todo-state", "ready");
     await expect(block.locator("[data-todo-page-count]")).toBeVisible();
-    // 建议来源依赖 C27 自己的写路径；本装配没有它时如实为空，由本场景记为阻塞。
-    if (source !== "recommendations" || fixture.listedRecommendation !== undefined)
-      await expect(block.locator("[data-todo-item]").first()).toBeVisible();
+    await expect(block.locator("[data-todo-item]").first()).toBeVisible();
   }
 
   // 未决事实出现；已处理事实（已决定／已确认／已确认命令／已采纳）不出现。
@@ -554,12 +554,11 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
       `[data-todo-item-ref="${fixture.listedWarning.warningRecordRef.reference.entityId}"]`,
     ),
   ).toHaveCount(1);
-  if (fixture.listedRecommendation !== undefined)
-    await expect(
-      recommendations.locator(
-        `[data-todo-item-ref="${fixture.listedRecommendation.reference.entityId}"]`,
-      ),
-    ).toHaveCount(1);
+  await expect(
+    recommendations.locator(
+      `[data-todo-item-ref="${fixture.listedRecommendation.reference.entityId}"]`,
+    ),
+  ).toHaveCount(1);
   await expect(
     commands.locator("[data-todo-item]", {
       hasText: fixture.waitingCommand.proposalRef.reference.entityId,
@@ -572,14 +571,12 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
   await expect(warnings, "已确认的预警不得进入待办").not.toContainText(
     fixture.acknowledgedWarning.warningRecordRef.reference.entityId,
   );
-  if (fixture.confirmedCommand !== undefined)
-    await expect(commands, "已确认的命令提案不得进入待办").not.toContainText(
-      fixture.confirmedCommand.proposalRef.reference.entityId,
-    );
-  if (fixture.adoptedRecommendation !== undefined)
-    await expect(recommendations, "已采纳的建议不得进入待办").not.toContainText(
-      fixture.adoptedRecommendation.reference.entityId,
-    );
+  await expect(commands, "已确认的命令提案不得进入待办").not.toContainText(
+    fixture.confirmedCommand.proposalRef.reference.entityId,
+  );
+  await expect(recommendations, "已采纳的建议不得进入待办").not.toContainText(
+    fixture.adoptedRecommendation.reference.entityId,
+  );
 
   // 停靠双页签是同一份待办内容的第二个入口。
   await page.getByRole("button", { name: "打开停靠区" }).click();
@@ -626,12 +623,13 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
   };
   page.on("request", onRequest);
   try {
-    // 待办给的是原任务地址；任务详情按精确身份版本读取，这里补上同一身份版本参数。
-    await page.goto(
-      `${server.origin}${withProject(target.pathname, {
-        taskVersion: fixture.waitingCommand.taskRef.reference.versionId,
-      })}`,
+    expect(target.searchParams.get("taskVersion")).toBe(
+      fixture.waitingCommand.taskRef.reference.versionId,
     );
+    await page
+      .locator(`a[href=${JSON.stringify(href)}]`)
+      .first()
+      .click();
     const content = page.locator("[data-agent-task-content]");
     await expect(content).toBeVisible({ timeout: 60_000 });
     await expect(content.getByText(proposalEntityId, { exact: false }).first()).toBeVisible({
@@ -644,23 +642,28 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
     // 页面给出的提案版本就是种子里登记的那个版本；后面确认后必须一字不差。
     const proposalVersion = fixture.waitingCommand.proposalRef.reference.versionId;
     expect(displayed).toContain(proposalVersion);
+    await content.getByRole("button", { name: "确认执行", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "确认命令" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "确认命令" })).toHaveCount(0);
   } finally {
     page.off("request", onRequest);
   }
   expect(commands, "打开待确认命令不得发出任何写命令").toHaveLength(0);
 
-  // 确认走原 C08 端口：一次真实命令，执行的是页面显示过的同一提案版本。
-  const confirmed = await postBranch(
-    page,
-    "agent-task.confirm-command",
-    commandEnvelope(`spec-ch9-confirm-waiting-${proposalEntityId}`, {
-      agentTaskRef: fixture.waitingCommand.taskRef,
-      commandProposalRef: fixture.waitingCommand.proposalRef,
-      confirmation: "confirmed",
-    }),
-    "commands",
+  await page.getByRole("button", { name: "确认执行", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "确认命令" });
+  await confirmation.getByRole("checkbox").check();
+  const submitted = page.waitForResponse((response) =>
+    response.url().includes("/commands/agent-task.confirm-command"),
   );
-  if (confirmed.status === 200) {
+  await confirmation.getByRole("button", { name: "确认提交", exact: true }).click();
+  const confirmed = await submitted;
+  expect(confirmed.status(), JSON.stringify(await confirmed.json())).toBe(200);
+  expect(confirmed.request().postDataJSON().payload.commandProposalRef).toEqual(
+    fixture.waitingCommand.proposalRef,
+  );
+  {
     const executed = server.searchDock.executedCommands.find(
       (proposal) => proposal.entityId === proposalEntityId,
     );
@@ -673,11 +676,6 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
     await page.goto(`${server.origin}${withProject("/overview?tab=todo")}`);
     await waitTodoSettled(page, "commands");
     await expect(todoSource(page, "commands")).not.toContainText(proposalEntityId);
-  } else {
-    test.info().annotations.push({
-      type: "blocked",
-      description: `确认命令被宿主拒绝（原命令确认分支不可用）：${confirmed.status} ${JSON.stringify(confirmed.body)}`,
-    });
   }
 });
 
@@ -911,4 +909,87 @@ test("独立故障与迟到响应：中止一个来源不影响其它来源，�
   } finally {
     await page.unroute("**/queries/projection.search");
   }
+});
+
+test("待办原位重试：连续失败可再次请求，恢复后保留前页且不重复", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
+  const source = await waitTodoSettled(page, "reviews");
+  const ids = () =>
+    source
+      .locator("[data-todo-item-ref]")
+      .evaluateAll((items) => items.map((item) => item.getAttribute("data-todo-item-ref")));
+  const firstPage = await ids();
+  expect(firstPage).toHaveLength(20);
+  const request = () =>
+    page.waitForResponse(
+      (response) =>
+        response.url().includes("/queries/review-todo.read") &&
+        response.request().postDataJSON()?.payload?.source === "reviews",
+      { timeout: 10_000 },
+    );
+  await server.setTodoReviewFailure(true);
+  try {
+    await source.locator("[data-todo-continue]").click();
+    await expect(source).toHaveAttribute("data-todo-state", "unavailable");
+    const failedAgain = request();
+    await source.getByRole("button", { name: "重试", exact: true }).click();
+    await failedAgain;
+    await expect(source).toHaveAttribute("data-todo-state", "unavailable");
+    await server.setTodoReviewFailure(false);
+    const recovered = request();
+    await source.getByRole("button", { name: "重试", exact: true }).click();
+    await recovered;
+    await expect(source).toHaveAttribute("data-todo-state", "ready");
+    const combined = await ids();
+    for (const id of firstPage) expect(combined).toContain(id);
+    expect(combined.length).toBeGreaterThan(firstPage.length);
+    expect(new Set(combined).size).toBe(combined.length);
+  } finally {
+    await server.setTodoReviewFailure(false);
+  }
+});
+
+test("修正候选取上游精确引用进入确认，取消不提交", async ({ page }) => {
+  const task = server.identification.pendingTask;
+  const candidate = {
+    kind: "identification-candidate-set",
+    reference: {
+      entityId: "synthetic-corrected-candidate",
+      versionId: "synthetic-version-2",
+    },
+  };
+  // 仅补充候选选择的 UI 边界；真实登记与来源约束由 C33 PostgreSQL 用例验证，不提交该合成引用。
+  await page.route("**/queries/risk-identification.run-read", async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    const body = await response.json();
+    expect(body.result.kind).toBe("run-read");
+    await route.fulfill({
+      response,
+      json: { ...body, result: { ...body.result, revisedCandidateRefs: [candidate] } },
+    });
+  });
+  await login(
+    page,
+    server.operatorLogin,
+    withProject(`/review-audit/tasks/${encodeURIComponent(task.reference.entityId)}`, {
+      version: task.reference.versionId,
+    }),
+  );
+  await page.getByRole("radio").check();
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/commands/")) writes.push(request.url());
+  });
+  await page.locator('[data-review-decision="approve-revised-candidate"] button').click();
+  const dialog = page.getByRole("dialog", { name: "确认命令" });
+  await expect(
+    dialog.getByText(`${candidate.reference.entityId}@${candidate.reference.versionId}`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("[data-review-overlay]")).toBeVisible();
+  expect(writes).toEqual([]);
 });

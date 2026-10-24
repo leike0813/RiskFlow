@@ -6921,13 +6921,9 @@ export const SearchReadQueryV1Schema = querySchema(
       retryCursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
     })
-    .refine(
-      (payload) =>
-        payload.cursor === undefined ||
-        payload.retryCursor === undefined ||
-        payload.cursor !== payload.retryCursor,
-      { message: "search cursor and retryCursor are mutually exclusive" },
-    ),
+    .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
+      message: "search cursor and retryCursor are mutually exclusive",
+    }),
   branchCapability("projection.search"),
 );
 export type SearchReadQueryV1 = z.infer<typeof SearchReadQueryV1Schema>;
@@ -7136,13 +7132,9 @@ export const ReviewTodoReadQueryV1Schema = querySchema(
       retryCursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
     })
-    .refine(
-      (payload) =>
-        payload.cursor === undefined ||
-        payload.retryCursor === undefined ||
-        payload.cursor !== payload.retryCursor,
-      { message: "review todo cursor and retryCursor are mutually exclusive" },
-    ),
+    .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
+      message: "review todo cursor and retryCursor are mutually exclusive",
+    }),
   branchCapability("review-todo.read"),
 );
 export type ReviewTodoReadQueryV1 = z.infer<typeof ReviewTodoReadQueryV1Schema>;

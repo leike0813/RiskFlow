@@ -45,7 +45,6 @@ import {
   type AgentValidationResultV1,
 } from "@riskflow/core/agent-runtime";
 import {
-  AgentTaskRefV1Schema,
   KnowledgeRetrievalQueryV1Schema,
   KnowledgeQueryResultRefV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
@@ -57,7 +56,6 @@ import {
   SpatialScopeRefV1Schema,
   searchSummaryV1,
   WarningResponseTaskRefV1Schema,
-  type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AuthorizationContextV1,
   type ReviewTodoAfterV1,
@@ -140,6 +138,8 @@ import type {
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
+import type { PostgresAgentTaskAdapter } from "../agent-runtime/postgres-agent-task-adapter.js";
 
 type JsonColumn = JsonValue;
 
@@ -1217,11 +1217,13 @@ export class PostgresRecommendationContextReader implements RecommendationContex
 export interface PostgresRecommendationAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 &
+    Partial<Pick<PostgresLocalIdentityAccess, "registeredResourceVisibility">>;
   readonly artifactStore: ArtifactStoreV1;
   readonly reader: RecommendationContextReaderV1;
   readonly policies: RecommendationPolicyProviderV1;
-  readonly agentTasks: RecommendationAgentTaskReaderV1;
+  readonly agentTasks: RecommendationAgentTaskReaderV1 &
+    Partial<Pick<PostgresAgentTaskAdapter, "readTodoAssociation">>;
   readonly reviewAudit?: RecommendationReviewAuditPortV1;
   readonly reviewAuthorization?: RecommendationReviewAuthorizationProviderV1;
   readonly taskAuthorization?: RecommendationTaskAuthorizationProviderV1;
@@ -1283,11 +1285,11 @@ export class PostgresRecommendationAdapter
 {
   readonly #db: Kysely<RecommendationDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresRecommendationAdapterOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #reader: RecommendationContextReaderV1;
   readonly #policies: RecommendationPolicyProviderV1;
-  readonly #agentTasks: RecommendationAgentTaskReaderV1;
+  readonly #agentTasks: PostgresRecommendationAdapterOptionsV1["agentTasks"];
   readonly #reviewAudit: RecommendationReviewAuditPortV1 | undefined;
   readonly #reviewAuthorization: RecommendationReviewAuthorizationProviderV1 | undefined;
   readonly #taskAuthorization: RecommendationTaskAuthorizationProviderV1 | undefined;
@@ -3137,6 +3139,12 @@ export class PostgresRecommendationAdapter
       if (scopeIds.length === 0) {
         return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
       }
+      if (this.#access.registeredResourceVisibility === undefined)
+        throw new Error("recommendation resource authorization is not configured");
+      const visible = await this.#access.registeredResourceVisibility(
+        verified,
+        "warning-response.read",
+      );
       const rows = (
         await sql<RecommendationTodoRow>`
         SELECT r.recommendation_id,
@@ -3149,29 +3157,28 @@ export class PostgresRecommendationAdapter
          WHERE r.project_id = ${input.projectId}
            AND r.spatial_scope_entity_id = ANY(${scopeIds})
            AND r.recorded_at <= ${input.asOf}::timestamptz
+           AND ${visible(sql`r.authorization_context_ref`)}
            ${
              resume === undefined
                ? sql``
                : sql`AND (
                    r.recorded_at > ${resume.submittedAt}::timestamptz
                 OR (r.recorded_at = ${resume.submittedAt}::timestamptz
-                    AND r.recommendation_id > ${resume.subjectRef.reference.entityId})
+                    AND r.recommendation_id COLLATE "C" > ${resume.subjectRef.reference.entityId})
                 OR (r.recorded_at = ${resume.submittedAt}::timestamptz
                     AND r.recommendation_id = ${resume.subjectRef.reference.entityId}
-                    AND r.version_id > ${resume.subjectRef.reference.versionId})
+                    AND r.version_id COLLATE "C" > ${resume.subjectRef.reference.versionId})
                )`
            }
-         ORDER BY r.recorded_at ASC, r.recommendation_id ASC, r.version_id ASC
+         ORDER BY r.recorded_at ASC, r.recommendation_id COLLATE "C" ASC, r.version_id COLLATE "C" ASC
          LIMIT ${input.pageSize + 1}
       `.execute(this.#db)
       ).rows;
       const scanned = rows.slice(0, input.pageSize);
-      // 无权读 Agent 任务时连关联探查都不做，也不输出任何存在性标记（design D-02）。
-      const agentTaskRefs = verified.grantedCapabilities.includes(
-        MODULE_BRANCH_CAPABILITY_V1["agent-task.read"],
-      )
-        ? await this.#readTodoAgentTaskRefs(input.projectId, scanned)
-        : new Map<string, AgentTaskRefV1>();
+      const associations = new Map<
+        string,
+        Awaited<ReturnType<PostgresAgentTaskAdapter["readTodoAssociation"]>>
+      >();
       const items: ReviewTodoItemV1[] = [];
       for (const row of scanned) {
         const recommendationRef = ResponseRecommendationRefV1Schema.parse({
@@ -3199,16 +3206,37 @@ export class PostgresRecommendationAdapter
           };
         }
         if (decision.kind === "succeeded") continue;
-        const agentTaskRef =
-          row.agent_task_id === null ? undefined : agentTaskRefs.get(row.agent_task_id);
+        let agentAssociation;
+        if (row.agent_task_id !== null) {
+          if (!associations.has(row.agent_task_id)) {
+            const readAssociation = this.#agentTasks.readTodoAssociation;
+            associations.set(
+              row.agent_task_id,
+              readAssociation === undefined
+                ? {
+                    kind: "unavailable",
+                    error: this.#terminalError(
+                      input.invocationId,
+                      "recommendation.agent-association",
+                    ),
+                  }
+                : await readAssociation.call(this.#agentTasks, {
+                    projectId: input.projectId,
+                    actorId: input.actorId,
+                    queryId: input.invocationId,
+                    requestedAt: input.requestedAt,
+                    agentTaskId: row.agent_task_id,
+                  }),
+            );
+          }
+          agentAssociation = associations.get(row.agent_task_id);
+        }
         items.push({
           source: "recommendations",
           subjectRef: recommendationRef,
           submittedAt: row.recorded_at,
           summary: searchSummaryV1("处置建议", row.recommendation_id),
-          ...(agentTaskRef === undefined
-            ? {}
-            : { agentAssociation: { kind: "ready" as const, agentTaskRef } }),
+          ...(agentAssociation === undefined ? {} : { agentAssociation }),
           recommendationRef,
           taskRef: WarningResponseTaskRefV1Schema.parse({
             kind: "warning-response-task",
@@ -3245,36 +3273,15 @@ export class PostgresRecommendationAdapter
       return {
         kind: "failed",
         error: {
-          code: error instanceof AccessServiceError ? "AUTHORIZATION_DENIED" : "TRANSIENT_FAILURE",
+          code:
+            error instanceof AccessServiceError &&
+            error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+            error.details.code !== "ACCESS_TERMINAL_FAILURE"
+              ? "AUTHORIZATION_DENIED"
+              : "TRANSIENT_FAILURE",
         },
       };
     }
-  }
-
-  /**
-   * 建议登记的 Agent 任务引用（design D-02、D-06）：只沿候选行上已登记的 `agent_task_id`
-   * 做一次有界读，回读 `agent_task_ref` 原文；解析不了的引用直接省略，不代造。
-   */
-  async #readTodoAgentTaskRefs(
-    projectId: string,
-    rows: readonly RecommendationTodoRow[],
-  ): Promise<Map<string, AgentTaskRefV1>> {
-    const ids = [
-      ...new Set(rows.flatMap((row) => (row.agent_task_id === null ? [] : [row.agent_task_id]))),
-    ];
-    if (ids.length === 0) return new Map();
-    const found = await sql<{ agent_task_id: string; agent_task_ref: JsonColumn }>`
-      SELECT t.agent_task_id, t.agent_task_ref
-        FROM business.agent_tasks t
-       WHERE t.project_id = ${projectId}
-         AND t.agent_task_id = ANY(${ids})
-    `.execute(this.#db);
-    const refs = new Map<string, AgentTaskRefV1>();
-    for (const row of found.rows) {
-      const parsed = AgentTaskRefV1Schema.safeParse(row.agent_task_ref);
-      if (parsed.success) refs.set(row.agent_task_id, parsed.data);
-    }
-    return refs;
   }
 
   /** 实体标识解析：只认本模块登记的建议，版本缺省时给出该实体的全部登记版本。 */
@@ -3335,7 +3342,12 @@ export class PostgresRecommendationAdapter
         requestedAt: input.requestedAt,
       })
       .catch((error: unknown) => {
-        if (error instanceof AccessServiceError) return undefined;
+        if (
+          error instanceof AccessServiceError &&
+          error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+          error.details.code !== "ACCESS_TERMINAL_FAILURE"
+        )
+          return undefined;
         throw error;
       });
     if (decision === undefined || decision.redacted) return undefined;

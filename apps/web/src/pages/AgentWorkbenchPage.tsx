@@ -98,6 +98,7 @@ export default function AgentWorkbenchPage() {
     launchContext,
     openTask,
     refreshNow,
+    continueList,
     error,
     loading,
     lastUpdatedAt,
@@ -157,7 +158,16 @@ export default function AgentWorkbenchPage() {
               extra={
                 <span className="ag-muted">
                   {list === undefined ? "" : `${list.items.length} 项`}
-                  {list?.nextCursor !== undefined ? " · 后续页需按游标续读" : ""}
+                  {list?.nextCursor === undefined ? null : (
+                    <button
+                      type="button"
+                      onClick={continueList}
+                      disabled={loading}
+                      data-agent-list-continue="true"
+                    >
+                      继续读取任务
+                    </button>
+                  )}
                 </span>
               }
             >

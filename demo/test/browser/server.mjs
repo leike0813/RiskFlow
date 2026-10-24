@@ -4942,6 +4942,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
         recommendations: warningLifecycle,
       },
+      reviewAssociations: { runs: identificationRead, tasks: cleaning.agentTaskAdapter },
       authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
     };
 

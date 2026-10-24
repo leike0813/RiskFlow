@@ -3223,7 +3223,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       ),
     ).toMatchObject({
       kind: "failed",
-      error: { code: "BUSINESS_BLOCKED", blockerKind: "recommendation-todo-TRANSIENT_FAILURE" },
+      error: { code: "TRANSIENT_FAILURE", retryable: true },
     });
 
     const deniedAdapter = state.withOwningReaders({

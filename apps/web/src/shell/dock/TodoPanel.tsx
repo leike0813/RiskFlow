@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import type {
   ReviewTodoItemV1,
@@ -53,16 +54,6 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
   }
 };
 
-/**
- * 页合并规则（design D-05）：正常续页把新页追加到该来源已加载的事项之后，
- * 首屏与原位重试替换当前页。四个来源各自合并，互不影响。
- */
-export const mergeTodoPageV1 = (
-  previous: readonly ReviewTodoItemV1[],
-  page: readonly ReviewTodoItemV1[],
-  isNextPage: boolean,
-): ReviewTodoItemV1[] => (isNextPage ? [...previous, ...page] : [...page]);
-
 type TodoSourceStateV1 =
   | Readonly<{ kind: "idle" }>
   | Readonly<{ kind: "loading" }>
@@ -96,6 +87,7 @@ const TodoSourceBlock = ({
   // 已加载页的合并结果：「继续」取下一页并追加；重试回到同一位置，替换该页。
   const [loaded, setLoaded] = useState<readonly ReviewTodoItemV1[]>([]);
   const [tick, setTick] = useState(0);
+  const pageStartRef = useRef(0);
   const cursor = paging.cursor;
   const retryCursor = paging.retryCursor;
 
@@ -131,7 +123,7 @@ const TodoSourceBlock = ({
             : { kind: "ready", status },
         );
         if (status !== undefined && status.kind === "ready") {
-          setLoaded((previous) => mergeTodoPageV1(previous, status.items, cursor !== undefined));
+          setLoaded((previous) => [...previous.slice(0, pageStartRef.current), ...status.items]);
         }
       },
       (error: unknown) => {
@@ -169,8 +161,8 @@ const TodoSourceBlock = ({
             onClick={() => {
               // 失败后从同一位置重读，不悄悄跳到下一页。
               const retryAt = status.retryCursor;
-              if (retryAt === undefined) setTick((value) => value + 1);
-              else setPaging({ retryCursor: retryAt });
+              if (retryAt !== undefined) setPaging({ retryCursor: retryAt });
+              setTick((value) => value + 1);
             }}
           >
             重试
@@ -197,9 +189,9 @@ const TodoSourceBlock = ({
               >
                 <span className="todo-summary">{item.summary}</span>
                 <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
-                <a className="todo-link" href={projectPath(reviewTodoItemPath(item))}>
+                <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
                   详情
-                </a>
+                </Link>
               </li>
             ))}
           </ul>
@@ -209,7 +201,10 @@ const TodoSourceBlock = ({
             type="button"
             className="todo-more"
             data-todo-continue="true"
-            onClick={() => setPaging({ cursor: nextPage })}
+            onClick={() => {
+              pageStartRef.current = loaded.length;
+              setPaging({ cursor: nextPage });
+            }}
           >
             继续
           </button>
@@ -259,7 +254,7 @@ export const TodoPanel = (): ReactNode => {
           <h3 className="todo-group-title">{group.label}</h3>
           {group.sources.map((source) => (
             <TodoSourceBlock
-              key={source}
+              key={`${projectId}:${source}`}
               source={source}
               projectId={projectId}
               projectPath={projectPath}

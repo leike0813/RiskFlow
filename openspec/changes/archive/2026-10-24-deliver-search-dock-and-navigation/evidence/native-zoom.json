@@ -1,0 +1,365 @@
+{
+  "change": "deliver-search-dock-and-navigation",
+  "date": "2026-10-23",
+  "qualification": "合成样本，待甲方复核",
+  "projectId": "demo-c32-project",
+  "projectRevisionRef": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "demo-c32-project",
+      "versionId": "1"
+    }
+  },
+  "sourceVersionRefs": [
+    {
+      "entityId": "s_8c79d2bf12558fa45b039bb369a6eaf2",
+      "versionId": "1"
+    },
+    {
+      "entityId": "s_9a4f0e0c0545731e69422cc73319f96e",
+      "versionId": "1"
+    }
+  ],
+  "browser": "153.0.8010.12",
+  "method": {
+    "window": "CDP Browser.setWindowBounds 设置真实浏览器外窗口；未设置模拟 viewport",
+    "zoom": "xdotool 向 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom 或 deviceScaleFactor 模拟",
+    "screenshot": "CDP Page.captureScreenshot 不传 CSS clip，保存真实原生缩放下的完整可视区域",
+    "checks": "六个组合逐项执行 Ctrl+K 键盘搜索（焦点环可见、Escape 收起并交还焦点）、待办续页与二维表格局部滚动、精确复核覆盖层打开／取消（零写命令）／确认（原决定命令）",
+    "requestBoundary": "取证只读搜索与待办；复核只确认一次原决定命令，取消不产生任何写命令",
+    "transport": "浏览器访问真实 HTTPS loopback（自签证书仅忽略信任）；Secure/SameSite Cookie 与业务请求未经伪 scheme 或忽略语义处理",
+    "display": "需要至少 1920x1080 的专用 Xvfb；外窗口尺寸由 CDP 设置并严格断言，显示不足会失败而不是裁剪后计为通过"
+  },
+  "results": [
+    {
+      "width": 1280,
+      "height": 720,
+      "zoom": 100,
+      "outer": [
+        1280,
+        720
+      ],
+      "inner": [
+        1280,
+        632
+      ],
+      "dpr": 1,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1280x720-100-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 10,
+        "totalItems": 30,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": true,
+        "scrolled": true,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-4a442f0b-b2e4-4941-9cad-fb0bce765ddf",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1280x720-100-search.png",
+        "native-zoom/ch9-1280x720-100-todo.png",
+        "native-zoom/ch9-1280x720-100-review-overlay.png",
+        "native-zoom/ch9-1280x720-100-review-cancelled.png",
+        "native-zoom/ch9-1280x720-100-review-confirmed.png"
+      ]
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "zoom": 200,
+      "outer": [
+        1280,
+        720
+      ],
+      "inner": [
+        640,
+        316
+      ],
+      "dpr": 2,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1280x720-200-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 9,
+        "totalItems": 29,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": true,
+        "scrolled": true,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-83f63e6a-ad81-4596-9d49-447c65df574d",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1280x720-200-search.png",
+        "native-zoom/ch9-1280x720-200-todo.png",
+        "native-zoom/ch9-1280x720-200-review-overlay.png",
+        "native-zoom/ch9-1280x720-200-review-cancelled.png",
+        "native-zoom/ch9-1280x720-200-review-confirmed.png"
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "zoom": 100,
+      "outer": [
+        1440,
+        900
+      ],
+      "inner": [
+        1440,
+        812
+      ],
+      "dpr": 1,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1440x900-100-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 8,
+        "totalItems": 28,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": true,
+        "scrolled": true,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-801200c0-a558-46f4-be99-ffd8c3bb2f06",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1440x900-100-search.png",
+        "native-zoom/ch9-1440x900-100-todo.png",
+        "native-zoom/ch9-1440x900-100-review-overlay.png",
+        "native-zoom/ch9-1440x900-100-review-cancelled.png",
+        "native-zoom/ch9-1440x900-100-review-confirmed.png"
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "zoom": 200,
+      "outer": [
+        1440,
+        900
+      ],
+      "inner": [
+        720,
+        406
+      ],
+      "dpr": 2,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1440x900-200-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 7,
+        "totalItems": 27,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": true,
+        "scrolled": true,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-369f8136-6168-4ee8-8d92-41fc85ea3bd8",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1440x900-200-search.png",
+        "native-zoom/ch9-1440x900-200-todo.png",
+        "native-zoom/ch9-1440x900-200-review-overlay.png",
+        "native-zoom/ch9-1440x900-200-review-cancelled.png",
+        "native-zoom/ch9-1440x900-200-review-confirmed.png"
+      ]
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "zoom": 100,
+      "outer": [
+        1920,
+        1080
+      ],
+      "inner": [
+        1920,
+        992
+      ],
+      "dpr": 1,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1920x1080-100-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 6,
+        "totalItems": 26,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": false,
+        "scrolled": false,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-87803468-94dd-41e6-91a8-e7ce7e8ce380",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1920x1080-100-search.png",
+        "native-zoom/ch9-1920x1080-100-todo.png",
+        "native-zoom/ch9-1920x1080-100-review-overlay.png",
+        "native-zoom/ch9-1920x1080-100-review-cancelled.png",
+        "native-zoom/ch9-1920x1080-100-review-confirmed.png"
+      ]
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "zoom": 200,
+      "outer": [
+        1920,
+        1080
+      ],
+      "inner": [
+        960,
+        496
+      ],
+      "dpr": 2,
+      "search": {
+        "keyboardShortcut": "Control+k",
+        "keyword": "0bd91a15-6749-4286-b920-5beecd4b3c59",
+        "results": 1,
+        "focusRingVisible": true,
+        "escapeClosed": true,
+        "triggerRefocused": true,
+        "screenshots": [
+          "native-zoom/ch9-1920x1080-200-search.png"
+        ]
+      },
+      "todo": {
+        "firstPageItems": 20,
+        "appendedItems": 5,
+        "totalItems": 25,
+        "duplicateItems": 0
+      },
+      "overflow": {
+        "overflow": true,
+        "scrolled": true,
+        "localVerticalScroll": true,
+        "mainHorizontalOverflow": false,
+        "pageOverflow": false
+      },
+      "review": {
+        "taskId": "review-task-93978e3a-7f17-4413-a7a9-1ba711e241a4",
+        "versionId": "1",
+        "overlayVisible": true,
+        "overlayClosed": true,
+        "decisionCancelled": true,
+        "writeCommandsOnCancel": 0,
+        "cancelFocusVisible": true,
+        "decisionConfirmed": true
+      },
+      "screenshots": [
+        "native-zoom/ch9-1920x1080-200-search.png",
+        "native-zoom/ch9-1920x1080-200-todo.png",
+        "native-zoom/ch9-1920x1080-200-review-overlay.png",
+        "native-zoom/ch9-1920x1080-200-review-cancelled.png",
+        "native-zoom/ch9-1920x1080-200-review-confirmed.png"
+      ]
+    }
+  ]
+}

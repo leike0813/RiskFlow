@@ -53,7 +53,7 @@ const authorization = {
   authorizationContextRef: { kind: "authorization-context" as const, reference: ref("auth-1") },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: ["agent-task.start", "agent-task.confirm"] as const,
+  grantedCapabilities: ["agent-task.start"] as const,
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ref("access-policy"),
@@ -2001,13 +2001,27 @@ describe("postgres agent runtime adapter", () => {
       readonly proposal?: boolean;
       readonly decided?: boolean;
     }) => {
+      const frozenAuthorization =
+        input.actorId === managerAccountId
+          ? (
+              await access!.authorizeBusinessAction({
+                actorId: input.actorId,
+                projectId: "project-1",
+                invocationId: `command-todo-${input.id}`,
+                branch: "agent-task.start-task",
+                capability: "agent-task.start",
+                requestedSpatialScopeRefs: [],
+                requestedSourceVersionRefs: [],
+              })
+            ).context
+          : { ...authorization, actorId: input.actorId };
       const prepared = prepareAgentTaskStart(
         {
           ...startCommand,
           commandId: `command-todo-${input.id}`,
           idempotencyKey: `idempotency-todo-${input.id}`,
           actorId: input.actorId,
-          authorization: { ...authorization, actorId: input.actorId },
+          authorization: frozenAuthorization,
           payload: { ...startCommand.payload, triggerMode: "interactive" },
         },
         cleaningDefinition,
@@ -2148,8 +2162,10 @@ describe("postgres agent runtime adapter", () => {
     expect(head.status).toBe("waiting");
     expect(head.summary).toContain("待确认命令");
     expect(head.agentAssociation).toBeUndefined();
-    // 读上下文不含确认能力，因此不宣称可执行动作。
-    expect(head.actions).toEqual([]);
+    // 当前经理可独立取得确认资格，读上下文仍只有读能力。
+    expect(head.actions).toEqual([
+      { branch: "agent-task.confirm-command", availability: "allowed" },
+    ]);
     expect(secondItem.commandProposalRef).toEqual(second.proposalRef);
     // 提案时间与排序时刻是两个事实：proposedAt 来自持久提案工件。
     expect(head.proposedAt).toBe("2030-01-01T00:19:00.000Z");
@@ -2225,17 +2241,11 @@ describe("postgres agent runtime adapter", () => {
       error: { code: "AUTHORIZATION_DENIED" },
     });
 
-    // 授权上下文确实带确认能力时才输出可执行动作。
+    // 确认资格来自当前 C06 决定，不往读上下文伪造第二项能力。
     const confirmable = await todoRequest("todo-commands-confirm-capability", {
       pageSize: 1,
     });
-    const allowed = await readerAdapter.readTodoCommands({
-      ...confirmable,
-      authorization: {
-        ...confirmable.authorization,
-        grantedCapabilities: ["agent-task.read", "agent-task.confirm"],
-      },
-    });
+    const allowed = await readerAdapter.readTodoCommands(confirmable);
     expect(allowed.kind, JSON.stringify(allowed)).toBe("ready");
     if (allowed.kind !== "ready") return;
     expect(allowed.items[0]?.actions).toEqual([

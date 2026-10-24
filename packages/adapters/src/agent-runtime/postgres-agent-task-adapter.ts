@@ -126,6 +126,7 @@ import {
   type ReviewTodoCommandsSourceV1,
   type ReviewTodoSourceRequestV1,
   type ReviewTodoSourceResultV1,
+  type ReviewTodoAgentAssociationV1,
   type AgentTaskPortV1,
   type AgentTaskResultRefV1,
   type AgentTaskRefV1,
@@ -150,6 +151,7 @@ import {
 import { PostgresPersistenceError, mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction, PostgresTransactionUnit } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
 type JsonColumn = JsonValue;
 type TimestampColumn = Date | string;
@@ -317,14 +319,12 @@ const resultRefEquals = (left: AgentTaskResultRefV1, right: AgentTaskResultRefV1
   refEqual(left.reference, right.reference) &&
   agentTaskRefEquals(left.agentTaskRef, right.agentTaskRef);
 
+/** 用户确认独立检查当前命令能力；任务启动能力只冻结资源，不替代确认权限。 */
 const authorizationWithinFrozenScope = (
   frozen: AgentTaskEnvelopeV1["frozenAuthorization"],
   current: AgentTaskEnvelopeV1["authorization"],
 ): boolean =>
   frozen.projectId === current.projectId &&
-  current.grantedCapabilities.every((capability) =>
-    frozen.grantedCapabilities.includes(capability),
-  ) &&
   current.spatialScopeRefs.every((scope) =>
     frozen.spatialScopeRefs.some(
       (parent) => parent.reference.entityId === scope.reference.entityId,
@@ -576,7 +576,10 @@ export interface PostgresAgentTaskAdapterOptions {
   readonly db: Kysely<PostgresDatabase>;
   readonly registry: AgentTaskDefinitionRegistry;
   readonly transactionUnit?: TransactionUnitV1;
-  readonly authorization?: LocalIdentityAccessV1;
+  readonly authorization?: LocalIdentityAccessV1 &
+    Partial<
+      Pick<PostgresLocalIdentityAccess, "authorizeBusinessAction" | "registeredResourceVisibility">
+    >;
   readonly artifactStore?: ArtifactStoreV1;
   readonly referenceGuard: ArtifactReferenceGuardV1;
   readonly commandExecutor?: AgentCommandExecutorV1;
@@ -598,7 +601,7 @@ export class PostgresAgentTaskAdapter
   readonly #transactionUnit: TransactionUnitV1;
   readonly #registry: AgentTaskDefinitionRegistry;
   readonly #commandExecutor?: AgentCommandExecutorV1;
-  readonly #authorization?: LocalIdentityAccessV1;
+  readonly #authorization?: PostgresAgentTaskAdapterOptions["authorization"];
   readonly #referenceGuard: ArtifactReferenceGuardV1;
   readonly #now: () => string;
   readonly artifactStore?: ArtifactStoreV1;
@@ -1040,6 +1043,7 @@ export class PostgresAgentTaskAdapter
     const taskRef = query.payload.agentTaskRef;
     const row = await this.#selectOwnedTask(query, taskRef);
     const internalStatus = AgentInternalStatusV1Schema.parse(row.status);
+    const summary = this.#uiSummary(query, row);
     const currentProposal =
       row.current_proposal_artifact_ref === null
         ? undefined
@@ -1051,14 +1055,55 @@ export class PostgresAgentTaskAdapter
               ArtifactRefV1Schema.parse(row.current_proposal_artifact_ref),
             ),
           );
+    const actions = this.#uiActionAvailability(internalStatus);
+    if (internalStatus === "waiting-user-confirmation" && currentProposal !== undefined) {
+      let availability: ReadActionV1["availability"] = "denied";
+      let reasonCode: string | undefined;
+      if (
+        summary.initiatorActorId === query.actorId &&
+        this.#authorization?.authorizeBusinessAction !== undefined
+      ) {
+        try {
+          // 用户确认独立签发当前能力，不把用户动作签成 Agent 任务执行身份。
+          const decision = await this.#authorization.authorizeBusinessAction({
+            actorId: query.actorId,
+            projectId: query.projectId,
+            invocationId: `${query.queryId}:confirm`,
+            branch: "agent-task.confirm-command",
+            capability: TODO_COMMAND_CONFIRM_CAPABILITY,
+            requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
+            requestedSourceVersionRefs: [],
+            requestedSourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
+          });
+          if (
+            !decision.redacted &&
+            decision.context.grantedCapabilities.includes(TODO_COMMAND_CONFIRM_CAPABILITY)
+          )
+            availability = "allowed";
+        } catch (error) {
+          if (!(error instanceof AccessServiceError)) throw error;
+          availability =
+            error.details.code === "ACCESS_TRANSIENT_FAILURE" ||
+            error.details.code === "ACCESS_TERMINAL_FAILURE"
+              ? "business-unavailable"
+              : "denied";
+          reasonCode = error.details.code;
+        }
+      }
+      actions.push({
+        branch: "agent-task.confirm-command",
+        availability,
+        ...(reasonCode === undefined ? {} : { reasonCode }),
+      });
+    }
     return AgentTaskDetailV1Schema.parse({
       kind: "detail",
-      summary: this.#uiSummary(query, row),
+      summary,
       budget: AgentTaskBudgetViewV1Schema.parse({
         policy: AgentTaskBudgetPolicyV1Schema.parse(row.budget_policy),
         ledger: AgentBudgetLedgerV1Schema.parse(row.budget_ledger),
       }),
-      actions: this.#uiActionAvailability(internalStatus),
+      actions,
       ...(currentProposal === undefined ? {} : { currentProposal }),
       ...(row.result_ref === null
         ? {}
@@ -1381,6 +1426,36 @@ export class PostgresAgentTaskAdapter
       return failed(this.#narrowReadDeniedError(request.queryId, TODO_COMMANDS_STAGE_CODE));
     try {
       await this.#verifyUiRead(request);
+      const access = this.#authorization;
+      if (
+        access?.registeredResourceVisibility === undefined ||
+        access.authorizeBusinessAction === undefined
+      )
+        throw new Error("todo resource authorization is not configured");
+      let confirmation;
+      try {
+        confirmation = await access.authorizeBusinessAction({
+          actorId: request.actorId,
+          projectId: request.projectId,
+          invocationId: request.queryId,
+          branch: "agent-task.confirm-command",
+          capability: TODO_COMMAND_CONFIRM_CAPABILITY,
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+        });
+      } catch (error) {
+        if (
+          !(error instanceof AccessServiceError) ||
+          error.details.code === "ACCESS_TRANSIENT_FAILURE" ||
+          error.details.code === "ACCESS_TERMINAL_FAILURE"
+        )
+          throw error;
+        return { kind: "ready", items: [] };
+      }
+      const visible = await access.registeredResourceVisibility(
+        confirmation.context,
+        "agent-task.confirm-command",
+      );
       const after = request.after;
       if (after !== undefined && after.subjectRef.kind !== "command-proposal")
         return failed(
@@ -1421,6 +1496,7 @@ export class PostgresAgentTaskAdapter
           )`,
         )
         .where(sql<SqlBool>`updated_at <= ${request.asOf}::timestamptz`);
+      query = query.where(visible(sql`authorization_context_ref`));
       if (after !== undefined) {
         // 键集严格大于：先比提交时刻，同刻再比提案引用；排序键与此处完全一致。
         query = query.where(
@@ -1438,12 +1514,9 @@ export class PostgresAgentTaskAdapter
         .limit(request.pageSize + 1)
         .execute();
       const page = rows.slice(0, request.pageSize);
-      // 读权不隐含写权：只有当前授权上下文确实带确认能力时才给出可执行动作，否则不输出。
-      const actions: ReadActionV1[] = request.authorization.grantedCapabilities.includes(
-        TODO_COMMAND_CONFIRM_CAPABILITY,
-      )
-        ? [{ branch: "agent-task.confirm-command", availability: "allowed" }]
-        : [];
+      const actions: ReadActionV1[] = [
+        { branch: "agent-task.confirm-command", availability: "allowed" },
+      ];
       const items: ReviewTodoCommandItemV1[] = [];
       for (const row of page) {
         // 当前页提案有界读：只为这一页的行打开持久提案工件，不读候选全集。
@@ -1489,6 +1562,55 @@ export class PostgresAgentTaskAdapter
       return { kind: "ready", items, ...(nextAfter === undefined ? {} : { nextAfter }) };
     } catch (error) {
       return failed(this.#narrowReadError(request.queryId, TODO_COMMANDS_STAGE_CODE, error));
+    }
+  }
+
+  /** 已登记任务的关联窄读：先独立取得当前 Agent 资格，再按冻结资源裁剪精确任务。 */
+  async readTodoAssociation(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly queryId: string;
+    readonly requestedAt: string;
+    readonly agentTaskId: string;
+  }): Promise<ReviewTodoAgentAssociationV1 | undefined> {
+    try {
+      const access = this.#authorization;
+      if (
+        access?.authorizeBusinessAction === undefined ||
+        access.registeredResourceVisibility === undefined
+      )
+        throw new Error("agent association authorization is not configured");
+      const decision = await access.authorizeBusinessAction({
+        actorId: input.actorId,
+        projectId: input.projectId,
+        invocationId: input.queryId,
+        branch: UI_READ_BRANCH,
+        capability: UI_READ_CAPABILITY,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      const visible = await access.registeredResourceVisibility(decision.context, UI_READ_BRANCH);
+      const row = await this.#db
+        .selectFrom("business.agent_tasks")
+        .select("agent_task_ref")
+        .where("project_id", "=", input.projectId)
+        .where("agent_task_id", "=", input.agentTaskId)
+        .where(visible(sql`authorization_context_ref`))
+        .executeTakeFirst();
+      return row === undefined
+        ? undefined
+        : { kind: "ready", agentTaskRef: AgentTaskRefV1Schema.parse(row.agent_task_ref) };
+    } catch (error) {
+      if (
+        error instanceof AccessServiceError &&
+        error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+        error.details.code !== "ACCESS_TERMINAL_FAILURE"
+      )
+        return undefined;
+      return {
+        kind: "unavailable",
+        error: this.#narrowReadError(input.queryId, TODO_COMMANDS_STAGE_CODE, error),
+      };
     }
   }
 

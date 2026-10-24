@@ -92,6 +92,8 @@ export interface AgentTaskContextValue extends AgentTaskSnapshot {
   closeTask: () => void;
   refreshNow: () => void;
   /** 显式续读一页；没有下一游标或正在读时不发请求。 */
+  continueList: () => void;
+  retainView: () => () => void;
   continueActions: () => void;
   continueCandidates: () => void;
   continueValidation: () => void;
@@ -148,6 +150,7 @@ const AgentTaskContext = createContext<AgentTaskContextValue | null>(null);
 
 export function useAgentTask(): AgentTaskContextValue {
   const value = useContext(AgentTaskContext);
+  useEffect(() => value?.retainView(), [value?.retainView]);
   if (value === null) throw new Error("AgentTaskProvider is missing");
   return value;
 }
@@ -174,6 +177,21 @@ export function AgentTaskProvider(props: {
   const allowed = props.allowed !== false;
   const [snapshot, setSnapshot] = useState<AgentTaskSnapshot>(EMPTY_SNAPSHOT);
   const [filters, setFiltersState] = useState<AgentTaskFilters>({});
+  const [listCursor, setListCursor] = useState<string | undefined>();
+  const [pageRefresh, setPageRefresh] = useState(0);
+  const [activeViews, setActiveViews] = useState(0);
+  const [visible, setVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState !== "hidden",
+  );
+  const retainView = useCallback(() => {
+    setActiveViews((count) => count + 1);
+    return () => setActiveViews((count) => count - 1);
+  }, []);
+  useEffect(() => {
+    const change = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
   const [taskRef, setTaskRef] = useState<Pick<AgentTaskRefView, "kind" | "reference"> | undefined>(
     undefined,
   );
@@ -197,6 +215,8 @@ export function AgentTaskProvider(props: {
   const selectedCandidateRef = useRef<number | undefined>(undefined);
   // 完整任务引用由详情读给出：段的窄读需要完整身份，不接受 state 版本冒充。
   const taskRefValueRef = useRef<AgentTaskRefView | undefined>(undefined);
+  const validationGenerationRef = useRef(0);
+  const validationControllerRef = useRef<AbortController | undefined>(undefined);
 
   const clearPending = useCallback(() => {
     generationRef.current += 1;
@@ -204,6 +224,14 @@ export function AgentTaskProvider(props: {
     abortRef.current = undefined;
     for (const controller of pageControllersRef.current) controller.abort();
     pageControllersRef.current.clear();
+    inFlightRef.current = false;
+    segmentGenerationRef.current += 1;
+    validationGenerationRef.current += 1;
+    taskRefValueRef.current = undefined;
+    selectedCandidateRef.current = undefined;
+    setActionPage(EMPTY_SEGMENT);
+    setCandidatePage(EMPTY_SEGMENT);
+    setValidationPage(EMPTY_SEGMENT);
     if (timerRef.current !== undefined) {
       clearTimeout(timerRef.current);
       timerRef.current = undefined;
@@ -216,6 +244,7 @@ export function AgentTaskProvider(props: {
     setSnapshot({ generation: generationRef.current, loading: false });
     setTaskRef(undefined);
     setFiltersState({});
+    setListCursor(undefined);
   }, [props.projectId, clearPending]);
 
   useEffect(() => () => clearPending(), [clearPending]);
@@ -237,8 +266,10 @@ export function AgentTaskProvider(props: {
     async <T,>(
       read: (signal: AbortSignal) => Promise<PageShape<T>>,
       write: (outcome: AgentReadOutcome<PageShape<T>>, loading: boolean) => void,
+      validation = false,
     ): Promise<void> => {
       const controller = new AbortController();
+      if (validation) validationControllerRef.current = controller;
       const segmentGeneration = segmentGenerationRef.current;
       pageControllersRef.current.add(controller);
       write({}, true);
@@ -250,6 +281,10 @@ export function AgentTaskProvider(props: {
         if (segmentGeneration === segmentGenerationRef.current && !controller.signal.aborted)
           write({ failure: agentReadFailureOf(error) }, false);
       } finally {
+        if (segmentGeneration === segmentGenerationRef.current && controller.signal.aborted)
+          write({}, false);
+        if (validationControllerRef.current === controller)
+          validationControllerRef.current = undefined;
         pageControllersRef.current.delete(controller);
       }
     },
@@ -303,6 +338,7 @@ export function AgentTaskProvider(props: {
     ) => {
       const projectId = props.projectId;
       if (projectId === undefined) return;
+      const validationGeneration = validationGenerationRef.current;
       void readSegment(
         (signal) =>
           readAgentCandidateValidation(
@@ -314,12 +350,17 @@ export function AgentTaskProvider(props: {
           ),
         (outcome, loading) => {
           // 切候选后，旧候选的迟到页不得写进新候选的段。
-          if (selectedCandidateRef.current !== candidateVersion) return;
+          if (
+            selectedCandidateRef.current !== candidateVersion ||
+            validationGeneration !== validationGenerationRef.current
+          )
+            return;
           setValidationPage((current) => ({
             ...mergePage(current, outcome, loading, append),
             candidateVersion,
           }));
         },
+        true,
       );
     },
     [props.projectId, readSegment],
@@ -328,11 +369,12 @@ export function AgentTaskProvider(props: {
   const pagedIdentity =
     snapshot.taskRef === undefined
       ? ""
-      : `${snapshot.taskRef.reference.entityId}|${snapshot.taskRef.reference.versionId}`;
+      : `${props.projectId}|${snapshot.taskRef.reference.entityId}|${snapshot.taskRef.reference.versionId}|${snapshot.detail?.summary.taskVersion}`;
 
   // 任务身份变化即作废旧游标与已读页；不随每次节拍刷新重建，读者的翻页位置因此保持。
   useEffect(() => {
     segmentGenerationRef.current += 1;
+    validationGenerationRef.current += 1;
     for (const controller of pageControllersRef.current) controller.abort();
     pageControllersRef.current.clear();
     selectedCandidateRef.current = undefined;
@@ -343,7 +385,7 @@ export function AgentTaskProvider(props: {
     if (selected === undefined || !allowed || props.projectId === undefined) return;
     loadActionPage(selected, undefined, false);
     loadCandidatePage(selected, undefined, false);
-  }, [pagedIdentity, allowed, props.projectId, loadActionPage, loadCandidatePage]);
+  }, [pagedIdentity, pageRefresh, allowed, props.projectId, loadActionPage, loadCandidatePage]);
 
   const load = useCallback(
     async (generation: number) => {
@@ -373,6 +415,7 @@ export function AgentTaskProvider(props: {
               ...(filters.taskType === undefined ? {} : { taskType: filters.taskType }),
               ...(filters.status === undefined ? {} : { status: filters.status }),
               ...(filters.parentRunRef === undefined ? {} : { parentRunRef: filters.parentRunRef }),
+              ...(listCursor === undefined ? {} : { cursor: listCursor }),
             },
             controller.signal,
           ),
@@ -390,7 +433,7 @@ export function AgentTaskProvider(props: {
         // 代际不匹配说明工程已切换或会话已注销；中止的读同样不写回。
         if (generation !== generationRef.current || controller.signal.aborted) return;
         // 段的窄读需要完整任务身份；迟到或中止的响应不更新这份引用。
-        if (selectedRef !== undefined) taskRefValueRef.current = selectedRef;
+        taskRefValueRef.current = selectedRef;
         const failure = listed.failure ?? detailed.failure ?? launched.failure;
         const lastUpdatedAt = new Date().toISOString();
         if (failure !== undefined) {
@@ -430,31 +473,55 @@ export function AgentTaskProvider(props: {
             : current,
         );
       } finally {
-        inFlightRef.current = false;
-        if (abortRef.current === controller) abortRef.current = undefined;
+        if (abortRef.current === controller) {
+          inFlightRef.current = false;
+          abortRef.current = undefined;
+        }
       }
     },
-    [allowed, props.projectId, filters.taskType, filters.status, filters.parentRunRef, taskRef],
+    [
+      allowed,
+      props.projectId,
+      filters.taskType,
+      filters.status,
+      filters.parentRunRef,
+      taskRef,
+      listCursor,
+    ],
   );
+  useEffect(() => {
+    if (allowed && props.projectId !== undefined && activeViews > 0 && visible)
+      void load(generationRef.current);
+  }, [load, allowed, props.projectId, activeViews, visible]);
 
+  const terminal =
+    snapshot.detail !== undefined &&
+    ["completed", "cancelled", "failed"].includes(snapshot.detail.summary.status);
   // 单在途节拍刷新：上一轮结束（或超时）后才安排下一轮，慢读不会堆叠请求。
   useEffect(() => {
-    if (!allowed || props.projectId === undefined) return undefined;
+    if (!allowed || props.projectId === undefined || activeViews === 0 || !visible) {
+      abortRef.current?.abort();
+      for (const controller of pageControllersRef.current) controller.abort();
+      return undefined;
+    }
+    if (terminal) return undefined;
+    let current = true;
     const generation = generationRef.current;
     const tick = () => {
       void load(generation).finally(() => {
-        if (generation !== generationRef.current) return;
+        if (!current || generation !== generationRef.current) return;
         timerRef.current = setTimeout(tick, AGENT_TASK_REFRESH_INTERVAL_MS_V1);
       });
     };
     timerRef.current = setTimeout(tick, AGENT_TASK_REFRESH_INTERVAL_MS_V1);
     return () => {
+      current = false;
       if (timerRef.current !== undefined) {
         clearTimeout(timerRef.current);
         timerRef.current = undefined;
       }
     };
-  }, [allowed, load, props.projectId]);
+  }, [allowed, load, props.projectId, activeViews, visible, terminal]);
 
   const value = useMemo<AgentTaskContextValue>(
     () => ({
@@ -463,10 +530,40 @@ export function AgentTaskProvider(props: {
       actionPage,
       candidatePage,
       validationPage,
-      setFilters: (next) => setFiltersState(next),
-      openTask: (next) => setTaskRef(next),
-      closeTask: () => setTaskRef(undefined),
+      retainView,
+      setFilters: (next) => {
+        setListCursor(undefined);
+        setFiltersState(next);
+      },
+      openTask: (next) => {
+        if (
+          next.reference.entityId === taskRef?.reference.entityId &&
+          next.reference.versionId === taskRef.reference.versionId
+        )
+          return;
+        clearPending();
+        setSnapshot({
+          generation: generationRef.current,
+          loading: false,
+          ...(snapshot.list === undefined ? {} : { list: snapshot.list }),
+        });
+        setTaskRef(next);
+      },
+      closeTask: () => {
+        clearPending();
+        setSnapshot({
+          generation: generationRef.current,
+          loading: false,
+          ...(snapshot.list === undefined ? {} : { list: snapshot.list }),
+        });
+        setTaskRef(undefined);
+      },
+      continueList: () => {
+        if (!snapshot.loading && snapshot.list?.nextCursor !== undefined)
+          setListCursor(snapshot.list.nextCursor);
+      },
       refreshNow: () => {
+        setPageRefresh((value) => value + 1);
         void load(generationRef.current);
       },
       continueActions: () => {
@@ -500,6 +597,8 @@ export function AgentTaskProvider(props: {
       selectCandidateVersion: (candidateVersion) => {
         if (candidateVersion === selectedCandidateRef.current) return;
         // 校验读绑定候选版本：换候选先清游标与已读项，再按新版本读第一页。
+        validationGenerationRef.current += 1;
+        validationControllerRef.current?.abort();
         selectedCandidateRef.current = candidateVersion;
         setValidationPage(
           candidateVersion === undefined
@@ -521,6 +620,9 @@ export function AgentTaskProvider(props: {
       loadActionPage,
       loadCandidatePage,
       loadValidationPage,
+      retainView,
+      clearPending,
+      taskRef,
     ],
   );
 

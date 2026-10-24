@@ -84,6 +84,7 @@ const providers = (overrides = {}) => {
       "cancelTask",
       "confirmCommand",
       "readTodoCommands",
+      "readTodoAssociation",
     ]),
     agentTaskRead: stub(["read"]),
     warningLifecycle: stub([

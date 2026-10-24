@@ -24,6 +24,8 @@ import {
   type ModuleCapabilityV1,
   type ModuleErrorV1,
   type ReviewTodoAfterV1,
+  type ReviewTodoAgentAssociationV1,
+  type RiskIdentificationReadPortV1,
   type ReviewTodoItemV1,
   type ReviewTodoReadQueryV1,
   type ReviewTodoReadResultV1,
@@ -286,6 +288,18 @@ export interface SearchDockServiceOptionsV1 {
   readonly searchSources: SearchSourceCollectionV1;
   /** 四个待办来源的窄读实现。 */
   readonly todoSources: ReviewTodoSourceCollectionV1;
+  readonly reviewAssociations?: {
+    readonly runs: RiskIdentificationReadPortV1;
+    readonly tasks: {
+      readTodoAssociation(input: {
+        projectId: string;
+        actorId: string;
+        queryId: string;
+        requestedAt: string;
+        agentTaskId: string;
+      }): Promise<ReviewTodoAgentAssociationV1 | undefined>;
+    };
+  };
   /** 当前授权决定：按来源分支单独签发，不复用入口能力。 */
   readonly authorizeBusinessAction: (
     input: BusinessActionAuthorizationInputV1,
@@ -369,13 +383,9 @@ export const createSearchReadService = (
       const keyword = query.payload.keyword;
       const objectType = query.payload.objectType;
       const pageSize = Math.min(query.payload.pageSize ?? PAGE_SIZE_DEFAULT_V1, PAGE_SIZE_MAX_V1);
-      const decoded = decodeSearchCursorV1(
-        query.payload.cursor,
-        query.projectId,
-        keyword,
-        objectType,
-      );
-      if (query.payload.cursor !== undefined && decoded === undefined) {
+      const cursor = query.payload.cursor ?? query.payload.retryCursor;
+      const decoded = decodeSearchCursorV1(cursor, query.projectId, keyword, objectType);
+      if (cursor !== undefined && decoded === undefined) {
         return SearchReadResultV1Schema.parse({
           kind: "failed",
           error: contractErrorV1("search.cursor", query.queryId, occurredAt),
@@ -621,14 +631,15 @@ export const createReviewTodoReadService = (
 
       // 游标按来源绑定：指定来源续页必须携该来源的原游标；未指定来源时不接受游标。
       let cursorPosition: { readonly asOf: string; readonly after?: ReviewTodoAfterV1 } | undefined;
-      if (query.payload.cursor !== undefined) {
+      const cursor = query.payload.cursor ?? query.payload.retryCursor;
+      if (cursor !== undefined) {
         if (requestedSource === undefined) {
           return ReviewTodoReadResultV1Schema.parse({
             kind: "failed",
             error: contractErrorV1("todo.cursor", query.queryId, occurredAt),
           });
         }
-        const decoded = decodeTodoCursorV1(query.payload.cursor, query.projectId, requestedSource);
+        const decoded = decodeTodoCursorV1(cursor, query.projectId, requestedSource);
         if (decoded === undefined) {
           return ReviewTodoReadResultV1Schema.parse({
             kind: "failed",
@@ -684,6 +695,88 @@ export const createReviewTodoReadService = (
                   error: contractErrorV1("todo.source-result", query.queryId, occurredAt),
                 },
               };
+            }
+            if (
+              key === "reviews" &&
+              parsed.data.kind === "ready" &&
+              options.reviewAssociations !== undefined
+            ) {
+              const agent = await authorizeSource("agent-task.read", "agent-task.read", query);
+              if (agent.kind !== "denied") {
+                const runAuthorization =
+                  agent.kind === "failed"
+                    ? agent
+                    : await authorizeSource(
+                        "risk-identification.run-read",
+                        "risk-identification.read",
+                        query,
+                      );
+                const associations = new Map<
+                  string,
+                  Promise<ReviewTodoAgentAssociationV1 | undefined>
+                >();
+                const items = await Promise.all(
+                  parsed.data.items.map(async (item) => {
+                    if (item.source !== "reviews" || runAuthorization.kind === "denied")
+                      return item;
+                    if (runAuthorization.kind === "failed")
+                      return {
+                        ...item,
+                        agentAssociation: {
+                          kind: "unavailable" as const,
+                          error: runAuthorization.error,
+                        },
+                      };
+                    const waitingRunRef = item.item.reviewTaskRef.waitingRunRef;
+                    const identity = JSON.stringify(waitingRunRef);
+                    let association = associations.get(identity);
+                    if (association === undefined) {
+                      association = (async () => {
+                        try {
+                          const run = await options.reviewAssociations!.runs.read({
+                            kind: "run-read",
+                            queryId: query.queryId,
+                            actorId: query.actorId,
+                            projectId: query.projectId,
+                            requestedAt: query.requestedAt,
+                            authorization: runAuthorization.decision.context,
+                            payload: { runRef: waitingRunRef },
+                          });
+                          if (run.kind === "failed")
+                            return run.error.code === "AUTHORIZATION_DENIED"
+                              ? undefined
+                              : { kind: "unavailable" as const, error: run.error };
+                          if (run.kind !== "succeeded" || run.result.kind !== "run-read")
+                            return undefined;
+                          const task = run.result.agentTaskRefs[0];
+                          return task === undefined
+                            ? undefined
+                            : options.reviewAssociations!.tasks.readTodoAssociation({
+                                projectId: query.projectId,
+                                actorId: query.actorId,
+                                queryId: query.queryId,
+                                requestedAt: query.requestedAt,
+                                agentTaskId: task.reference.entityId,
+                              });
+                        } catch {
+                          return {
+                            kind: "unavailable" as const,
+                            error: transientErrorV1(
+                              "todo.agent-association",
+                              query.queryId,
+                              occurredAt,
+                            ),
+                          };
+                        }
+                      })();
+                      associations.set(identity, association);
+                    }
+                    const value = await association;
+                    return value === undefined ? item : { ...item, agentAssociation: value };
+                  }),
+                );
+                return { key, output: { ...parsed.data, items } };
+              }
             }
             return { key, output: parsed.data };
           } catch {
@@ -759,7 +852,7 @@ export const createReviewTodoReadService = (
         result: {
           kind: "todo-read",
           schemaVersion: "1",
-          asOf: occurredAt,
+          asOf: cursorPosition?.asOf ?? occurredAt,
           sources,
         },
       });

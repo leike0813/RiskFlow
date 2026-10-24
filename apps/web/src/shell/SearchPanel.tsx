@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
   SEARCH_OBJECT_TYPES_V1,
@@ -125,19 +126,9 @@ export interface SearchPanelPropsV1 {
  * 输入法组合期间不提交，空输入不搜索；结果只由精确引用构造同源详情路径，
  * 面板不执行任何命令。
  */
-/**
- * 页合并规则（design D-03）：正常续页把新页追加到已加载结果之后，
- * 首屏与原位重试替换当前页。因此计数永远只表达「本页已加载」，
- * 既不重新计算工程总数，也不把已加载页说成全部。
- */
-export const mergeSearchPageV1 = (
-  previous: readonly SearchItemV1[],
-  page: readonly SearchItemV1[],
-  isNextPage: boolean,
-): SearchItemV1[] => (isNextPage ? [...previous, ...page] : [...page]);
-
 export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNode => {
   const engineering = useEngineeringOptional();
+  const navigate = useNavigate();
   const [keyword, setKeyword] = useState("");
   const [debounced, setDebounced] = useState("");
   const [objectType, setObjectType] = useState<SearchObjectTypeV1 | "全部">("全部");
@@ -147,31 +138,39 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
   const [loaded, setLoaded] = useState<SearchItemV1[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [tick, setTick] = useState(0);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const composing = useRef(false);
+  const [composing, setComposing] = useState(false);
+  const abortRef = useRef<AbortController | undefined>(undefined);
+  const pageStartRef = useRef(0);
   // 代次守卫：取消拦不住已 resolve 的响应，只有代次能判定它是否还属于当前关键词。
   const generation = useRef(0);
   const cursor = paging.cursor;
   const retryCursor = paging.retryCursor;
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
     inputRef.current?.focus({ preventScroll: true });
+    return () => dialog?.close();
   }, []);
 
   useEffect(() => {
     // 输入法组合期间的半成品不是关键词：组合结束后由 compositionend 再提交。
-    if (composing.current) return;
+    if (composing) return;
     const timer = window.setTimeout(() => setDebounced(keyword.trim()), 250);
     return () => window.clearTimeout(timer);
-  }, [keyword]);
+  }, [keyword, composing]);
 
   const request = useMemo(
     () =>
-      searchRequestForV1(debounced, objectType, {
-        ...(cursor === undefined ? {} : { cursor }),
-        ...(retryCursor === undefined ? {} : { retryCursor }),
-      }),
-    [debounced, objectType, cursor, retryCursor],
+      composing || keyword.trim() !== debounced
+        ? undefined
+        : searchRequestForV1(debounced, objectType, {
+            ...(cursor === undefined ? {} : { cursor }),
+            ...(retryCursor === undefined ? {} : { retryCursor }),
+          }),
+    [keyword, debounced, composing, objectType, cursor, retryCursor],
   );
 
   useEffect(() => {
@@ -183,6 +182,7 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
       return;
     }
     const controller = new AbortController();
+    abortRef.current = controller;
     generation.current += 1;
     const current = generation.current;
     setState({ kind: "loading" });
@@ -191,9 +191,10 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
         if (current !== generation.current) return;
         setState(stateOfResult(result));
         if (result.kind === "succeeded") {
-          setLoaded((previous) =>
-            mergeSearchPageV1(previous, result.result.items, request.cursor !== undefined),
-          );
+          setLoaded((previous) => [
+            ...previous.slice(0, pageStartRef.current),
+            ...result.result.items,
+          ]);
         }
         setActiveIndex(-1);
       },
@@ -210,6 +211,9 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
   }, [projectId, request, tick]);
 
   const clearResults = (): void => {
+    generation.current += 1;
+    abortRef.current?.abort();
+    pageStartRef.current = 0;
     setPaging({});
     setState({ kind: "idle" });
     setLoaded([]);
@@ -222,19 +226,22 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
   };
 
   const openItem = (item: SearchItemV1): void => {
-    if (typeof window === "undefined") return;
-    window.location.assign(hrefOf(item));
+    onClose();
+    navigate(hrefOf(item));
   };
 
   const items = state.kind === "ready" ? loaded : [];
-  const showResults = state.kind === "ready" && loaded.length > 0;
+  const showResults = state.kind === "ready";
   const stateName =
-    state.kind === "idle" || (state.kind === "ready" && state.value.items.length === 0)
-      ? "empty"
-      : state.kind;
+    state.kind === "idle" || (state.kind === "ready" && loaded.length === 0) ? "empty" : state.kind;
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+      return;
+    }
     if (event.key === "Enter") {
       const item = items[activeIndex];
       if (item === undefined) return;
@@ -276,9 +283,17 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
           <ul>
             {WEB_NAVIGATION_V1.map((item) => (
               <li key={item.id}>
-                <a href={item.path} data-search-shortcut={item.id}>
+                <Link
+                  to={
+                    engineering === null
+                      ? item.path
+                      : projectPathWithSelector(item.path, engineering.selector)
+                  }
+                  data-search-shortcut={item.id}
+                  onClick={onClose}
+                >
                   {item.label}
-                </a>
+                </Link>
               </li>
             ))}
           </ul>
@@ -295,21 +310,30 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
     const nextPage = value.nextCursor;
     return (
       <>
+        {items.length === 0 && value.complete && <p data-search-state="empty">没有匹配结果。</p>}
         <p className="search-count" data-search-page-count="true">
           本页 {items.length} 条
         </p>
-        <ul className="search-results" data-search-results="true" aria-label="搜索命中">
+        <ul
+          id="search-results"
+          className="search-results"
+          data-search-results="true"
+          aria-label="搜索命中"
+        >
           {items.map((item, index) => (
-            <li key={`${item.subjectRef.kind}:${item.subjectRef.reference.entityId}`}>
-              <a
-                href={hrefOf(item)}
+            <li
+              key={`${item.subjectRef.kind}:${item.subjectRef.reference.entityId}:${item.subjectRef.reference.versionId}`}
+            >
+              <Link
+                to={hrefOf(item)}
                 data-search-result="true"
                 data-search-result-kind={item.subjectRef.kind}
                 data-search-result-ref={item.subjectRef.reference.entityId}
                 data-search-result-version={item.subjectRef.reference.versionId}
                 data-active={index === activeIndex ? "true" : undefined}
-                onClick={() => {
-                  if (index !== activeIndex) setActiveIndex(index);
+                onClick={(event) => {
+                  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                    onClose();
                 }}
               >
                 <span className="search-result-kind">
@@ -317,7 +341,7 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
                 </span>
                 <span className="search-result-summary">{item.summary}</span>
                 <span className="mono search-result-time">{displayTime(item.recordedAt)}</span>
-              </a>
+              </Link>
             </li>
           ))}
         </ul>
@@ -344,7 +368,10 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
             <button
               type="button"
               data-search-retry="true"
-              onClick={() => setPaging({ retryCursor: retryPage })}
+              onClick={() => {
+                setPaging({ retryCursor: retryPage });
+                setTick((value) => value + 1);
+              }}
             >
               重试本页
             </button>
@@ -354,7 +381,10 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
             <button
               type="button"
               data-search-continue="true"
-              onClick={() => setPaging({ cursor: nextPage })}
+              onClick={() => {
+                pageStartRef.current = loaded.length;
+                setPaging({ cursor: nextPage });
+              }}
             >
               继续
             </button>
@@ -365,15 +395,14 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
   };
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="search-panel"
       id="app-search-panel"
-      role="dialog"
+      aria-modal="true"
       aria-label="搜索"
       data-search-panel="true"
-      onKeyDown={(event) => {
-        // 面板内任何控件上的 Escape 都收起面板，焦点由外壳还给触发器。
-        if (event.key !== "Escape") return;
+      onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
@@ -394,10 +423,11 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
             clearResults();
           }}
           onCompositionStart={() => {
-            composing.current = true;
+            clearResults();
+            setComposing(true);
           }}
           onCompositionEnd={(event) => {
-            composing.current = false;
+            setComposing(false);
             const value = event.currentTarget.value;
             setKeyword(value);
             setDebounced(value.trim());
@@ -429,7 +459,7 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
       <button type="button" className="search-close" onClick={onClose} aria-label="关闭搜索">
         关闭
       </button>
-    </div>
+    </dialog>
   );
 };
 

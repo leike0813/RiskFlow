@@ -72,6 +72,9 @@ export default function ReviewQueueSection() {
   const [searchParams, setSearchParams] = useSearchParams();
   const typeFilter = searchParams.get("reviewType") ?? "全部";
   const statusFilter = searchParams.get("status") ?? "全部";
+  const filterKey = `${typeFilter}:${statusFilter}`;
+  const [paging, setPaging] = useState<{ key: string; cursor: string } | undefined>();
+  const cursor = paging?.key === filterKey ? paging.cursor : undefined;
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [outcomes, setOutcomes] = useState<DecisionOutcome[]>([]);
   const batchResults = useRef(
@@ -82,7 +85,7 @@ export default function ReviewQueueSection() {
   );
 
   /**
-   * 筛选进入 URL；改动筛选即换掉旧游标（本区域只呈现有界的第一页），
+   * 筛选进入 URL；改动筛选即换掉旧游标，
    * 并清空上一筛选的选择，避免决定落到已看不见的行上。
    */
   const applyFilter = (name: "reviewType" | "status", value: string): void => {
@@ -91,6 +94,7 @@ export default function ReviewQueueSection() {
     else next.set(name, value);
     setSearchParams(next, { replace: true });
     setSelected(new Set());
+    setPaging(undefined);
   };
 
   const { state, retry } = usePageQuery<ReviewQueuePageView>(
@@ -100,10 +104,11 @@ export default function ReviewQueueSection() {
         {
           ...(typeFilter === "全部" ? {} : { reviewType: typeFilter }),
           ...(statusFilter === "全部" ? {} : { status: statusFilter }),
+          ...(cursor === undefined ? {} : { cursor }),
         },
         signal,
       ),
-    [typeFilter, statusFilter],
+    [typeFilter, statusFilter, cursor],
   );
 
   const scope = useProjectConfirmationScope();
@@ -650,7 +655,16 @@ export default function ReviewQueueSection() {
                 <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
               )}
               {page.nextCursor !== undefined && (
-                <div className="rq-target-id">结果按游标分页，当前呈现第一页</div>
+                <button
+                  type="button"
+                  data-review-queue-continue="true"
+                  onClick={() => {
+                    setSelected(new Set());
+                    setPaging({ key: filterKey, cursor: page.nextCursor! });
+                  }}
+                >
+                  继续读取复核队列
+                </button>
               )}
             </Card>
           );

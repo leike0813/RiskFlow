@@ -223,6 +223,22 @@ describe("CH-9 搜索组合用例", () => {
 
   it("重试游标回到原位置，不越过失败来源", async () => {
     const seen: (SearchAfterV1 | undefined)[] = [];
+    const after: SearchAfterV1 = {
+      recordedAt: asOf,
+      kind: "standardized-risk-record",
+      entityId: "previous-record",
+      versionId: "v1",
+    };
+    const cursor = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        mode: "search",
+        projectId: queryBase.projectId,
+        keyword: "边坡",
+        asOf,
+        after,
+      }),
+    ).toString("base64url");
     const port = service({
       searchSources: searchSources({
         riskRecords: async (request) => {
@@ -234,7 +250,7 @@ describe("CH-9 搜索组合用例", () => {
     const first = await port.read({
       ...queryBase,
       kind: "search",
-      payload: { keyword: "边坡" },
+      payload: { keyword: "边坡", cursor },
     });
     if (first.kind !== "succeeded") throw new Error("expected succeeded result");
     const retryCursor = first.result.retryCursor;
@@ -244,8 +260,7 @@ describe("CH-9 搜索组合用例", () => {
       kind: "search",
       payload: { keyword: "边坡", retryCursor },
     });
-    // 两次请求都没有 after：重试沿原位置重放，不推进成功来源。
-    expect(seen).toEqual([undefined, undefined]);
+    expect(seen).toEqual([after, after]);
   });
 
   it("错关键词与错工程的游标安全失败，不退化为第一页", async () => {
@@ -476,10 +491,31 @@ describe("CH-9 待办组合用例", () => {
   });
 
   it("待办来源失败时给出绑定原位置的重试游标", async () => {
+    const after: ReviewTodoAfterV1 = {
+      submittedAt: asOf,
+      subjectRef: {
+        kind: "review-task",
+        reference: { entityId: "previous-task", versionId: "v1" },
+      },
+    };
+    const seen: (ReviewTodoAfterV1 | undefined)[] = [];
+    const cursor = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        mode: "todo",
+        projectId: queryBase.projectId,
+        source: "reviews",
+        asOf,
+        after,
+      }),
+    ).toString("base64url");
     const port = createReviewTodoReadService({
       searchSources: searchSources({}),
       todoSources: todoSources({
-        reviews: async () => ({ kind: "failed", error: transientError }),
+        reviews: async (request) => {
+          seen.push(request.after);
+          return { kind: "failed", error: transientError };
+        },
       }),
       authorizeBusinessAction: async (input) => decision([input.capability]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
@@ -487,7 +523,7 @@ describe("CH-9 待办组合用例", () => {
     const first = await port.read({
       ...queryBase,
       kind: "todo-read",
-      payload: { source: "reviews" },
+      payload: { source: "reviews", cursor },
     });
     if (first.kind !== "succeeded") throw new Error("expected succeeded result");
     const reviews = first.result.sources.reviews;
@@ -505,6 +541,8 @@ describe("CH-9 待办组合用例", () => {
     const retried = retry.result.sources.reviews;
     if (retried.kind !== "unavailable") throw new Error("expected unavailable reviews source");
     expect(retried.retryCursor).toBeDefined();
+    expect(retry.result.asOf).toBe(first.result.asOf);
+    expect(seen).toEqual([after, after]);
   });
 
   it("时间上界固定为六位小数 UTC 文本", () => {

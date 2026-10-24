@@ -2001,6 +2001,7 @@ export interface IdentificationRunDetailView {
   readonly acceptedRiskRecordRefs: KindRef[];
   readonly pendingReviewGroupRefs: KindRef[];
   readonly rejectedGroupRefs: KindRef[];
+  readonly revisedCandidateRefs?: readonly KindRef[];
   readonly waitingRef?: WaitingRefView;
   /** 运行头部：取同一条最早运行状态登记的启动者与启动时间。 */
   readonly startedBy: string;
@@ -2073,6 +2074,11 @@ export const readIdentificationRun = async (
     acceptedRiskRecordRefs: asArray(result.acceptedRiskRecordRefs).map(asKindRef),
     pendingReviewGroupRefs: asArray(result.pendingReviewGroupRefs).map(asKindRef),
     rejectedGroupRefs: asArray(result.rejectedGroupRefs).map(asKindRef),
+    ...(result.revisedCandidateRefs === undefined
+      ? {}
+      : {
+          revisedCandidateRefs: asArray(result.revisedCandidateRefs).map(asKindRef),
+        }),
     ...(result.waitingRef === undefined ? {} : { waitingRef: asWaitingRef(result.waitingRef) }),
     startedBy: asString(result.startedBy),
     startedAt: asString(result.startedAt),

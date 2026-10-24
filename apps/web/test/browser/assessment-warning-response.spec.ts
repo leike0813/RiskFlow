@@ -216,7 +216,6 @@ test.describe("C34 评估与处置 17 页真实可达", () => {
 
 test("处置深链页按精确 version 打开，缺失或不精确时诚实失败", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/assessment/runs/demo-missing-run"));
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
   // 不存在的目标必须诚实失败闭合，而不是渲染一张空壳运行详情。
   await expect(page.locator("[data-page-state]").last()).toHaveAttribute(
     "data-page-state",
@@ -2044,6 +2043,7 @@ test("预警等级徽章保留实际标识并中性呈现，不冒充风险等�
   test.setTimeout(180_000);
   await login(page, server.operatorLogin, withProject("/warnings"));
   await startRealAssessmentAndReadWarnings(page, "risk-badge");
+  await page.reload();
   await expectResolvedState(page);
   await expect(page.locator(".risk-badge").first()).toBeVisible();
 

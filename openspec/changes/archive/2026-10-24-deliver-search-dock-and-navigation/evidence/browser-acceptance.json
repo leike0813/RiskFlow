@@ -1,0 +1,37 @@
+{
+  "change": "deliver-search-dock-and-navigation",
+  "date": "2026-10-24",
+  "qualification": "合成样本，待甲方复核",
+  "method": {
+    "command": "NODE_OPTIONS=--max-old-space-size=12288 pnpm build && pnpm exec playwright test -c playwright.config.ts --project=chromium --retries=0 --workers=1 --reporter=line --output=test-results/ch9-final-regression apps/web/test/browser/search-dock.spec.ts",
+    "host": "apps/web/test/browser/business-server.mjs：真实 HTTPS loopback（自签证书只忽略信任）、真实 PostgreSQL（testcontainers）+ 生产迁移、正式 apps/web/dist 构建、真实 Secure Cookie 会话",
+    "fixture": "真实领域登记与命令：pending 复核任务、未确认预警、待确认命令提案、正式建议与已决定／已确认／已采纳对照事实",
+    "note": "不使用夹具响应、路由拦截或静态截图替代行为断言；唯一例外是「修正候选」选择边界：候选集引用由已登记运行读面注入，真实登记与来源约束由 C33 PostgreSQL 用例验证，该用例不提交合成引用"
+  },
+  "result": {
+    "passed": 12,
+    "failed": 0,
+    "exitCode": 0
+  },
+  "scenarios": [
+    "五类搜索精确穿透：键盘搜索命中各自类型的原版本并打开精确承载",
+    "搜索空结果与键盘退出：空命中明确反馈，Escape 一次关闭并归还焦点",
+    "四来源真实未决：各来源只列自己的未决事项，已处理事实不收录",
+    "历史复核直达：已决定的复核任务按精确 URL 打开详情且不提供决定",
+    "原命令确认：打开待确认命令零写命令，确认走原确认路径且提案版本不变",
+    "六导航与辅助入口：复核与审计不是一级入口，旧根永久解析到待办，审计与追溯仍各自可达",
+    "单域角色：现场处置角色仍可达本域，六导航不成为权限交集",
+    "撤权：一个来源的授权撤回后只有该来源失败，其余来源继续可用",
+    "后续页：搜索与待办各自的「继续」真实读取下一页且不漏不重",
+    "独立故障与迟到响应：中止一个来源不影响其它来源，被取代关键词的迟到响应不复活旧结果",
+    "待办原位重试：连续失败可再次请求，恢复后保留前页且不重复",
+    "修正候选取上游精确引用进入确认，取消不提交"
+  ],
+  "regressionSuite": {
+    "command": "pnpm exec playwright test -c playwright.config.ts --project=chromium --retries=0 apps/web/test/browser/{search-dock,read-only,identification-review,assessment-warning-response,agent-audit-operations}.spec.ts",
+    "passed": 131,
+    "failed": 1,
+    "failedDetail": "agent-audit-operations「识别分组复核」残留旧文案断言；改为结构化空态断言后该用例单独复跑通过",
+    "exitCodeAfterFix": 0
+  }
+}

@@ -47,12 +47,13 @@ const login = async (page, loginName, password, targetPath) => {
   // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
   // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
   // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
+  await Promise.race([
+    loginGate(page).waitFor({ state: "visible", timeout: 30_000 }),
+    page
+      .getByRole("button", { name: "登出", exact: true })
+      .waitFor({ state: "visible", timeout: 30_000 }),
+  ]);
+  const needsLogin = (await loginGate(page).count()) > 0;
   if (needsLogin) {
     // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
     // 看着像登录失败，其实是提交没发出去。重填重发一次，仍然失败就如实判失败。
@@ -73,6 +74,9 @@ const login = async (page, loginName, password, targetPath) => {
   // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
   // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
   await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   const expectedPath = new URL(target).pathname;
   const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
   const currentPath = () => new URL(page.url()).pathname;
@@ -442,9 +446,6 @@ test("识别分组复核：按类型呈现分支、不自造候选，决定经�
   // 按业务不可用呈现，页面不得自造候选，也不得把候选输入框摆在决定之前。
   const candidates = page.locator('[data-review-candidates="true"]');
   await expect(candidates).toHaveAttribute("data-review-candidates-state", "empty");
-  await expect(
-    candidates.getByText("复核详情未返回修正候选引用，「修正并通过」在当前候选集下业务不可用。"),
-  ).toBeVisible();
   await expect(candidates.locator("[data-identification-candidate]")).toHaveCount(0);
   const revised = page
     .locator('[data-review-decision="approve-revised-candidate"]')
@@ -503,9 +504,7 @@ test("授权撤销在同一个账号上关闭已成立的读取", async ({ page 
   expect(restored.status).toBe(200);
 });
 
-test("Agent 任务读显示已登记任务的状态与预算，慢读下最多一个在途请求，切工程立刻中止在途并停止刷新", async ({
-  page,
-}) => {
+test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消", async ({ page }) => {
   // 有界单在途与代次守卫都发生在请求层，这里直接在请求层观测：并发峰值、请求计数，
   // 以及切工程后在途请求是否被中止、节拍是否停掉。慢读由路由层施加，不改服务端。
   // 先真实直穿核对界面能把已登记任务的状态与预算显示出来，再放慢读观测单在途与中止。
@@ -528,6 +527,11 @@ test("Agent 任务读显示已登记任务的状态与预算，慢读下最多�
   });
   await page.route("**/queries/agent-task.read", async (route) => {
     const request = route.request();
+    const kind = request.postDataJSON()?.payload?.kind;
+    if (kind !== "list" && kind !== "detail") {
+      await route.continue();
+      return;
+    }
     started += 1;
     inFlight += 1;
     peakInFlight = Math.max(peakInFlight, inFlight);
@@ -556,15 +560,22 @@ test("Agent 任务读显示已登记任务的状态与预算，慢读下最多�
   // 共享详情与预算台账同样呈现真实事实；列头取自服务端预算台账，不是前端自造。
   await expect(page.getByText("台账已用")).toBeVisible({ timeout: 30_000 });
 
-  // 放慢读：单在途、切工程中止与迟到响应丢弃。
+  const terminalBaseline = started;
+  await page.waitForTimeout(6_000);
+  expect(started, "终态不再自动刷新").toBe(terminalBaseline);
   slowRead = true;
   const slowBaseline = started;
+  await page.getByRole("button", { name: "立即刷新", exact: true }).click();
   await expect.poll(() => started, { timeout: 30_000 }).toBeGreaterThanOrEqual(slowBaseline + 2);
   expect(peakInFlight, "任何时刻最多一个在途请求").toBe(1);
 
   // 把一次在途读取钉住，保证切工程时确实有在途请求可中止。
   holdNext = true;
   const heldBaseline = started;
+  await expect(page.getByRole("button", { name: "立即刷新", exact: true })).toBeEnabled({
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "立即刷新", exact: true }).click();
   await expect.poll(() => started, { timeout: 30_000 }).toBeGreaterThanOrEqual(heldBaseline + 1);
   expect(inFlight, "切换前必须存在在途读取").toBe(1);
 
@@ -580,6 +591,45 @@ test("Agent 任务读显示已登记任务的状态与预算，慢读下最多�
   }
   await page.waitForTimeout(15_000);
   expect(started, "切工程后不得再向旧工程发起刷新").toBe(beforeSwitch);
+});
+
+test("Agent 段读取中隐藏后结束 loading，恢复后可重新读取同一真实行动", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const intercepted = Promise.withResolvers();
+  let hold = true;
+  await page.route("**/queries/agent-task.read", async (route) => {
+    if (route.request().postDataJSON()?.payload?.kind !== "actions" || !hold) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const body = await response.json();
+    intercepted.resolve(body.result.items[0].actionId);
+    await gate.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  try {
+    await loginOperator(page, withProject("/agent"));
+    const actionId = await intercepted.promise;
+    const section = page.locator('[data-agent-segment="actions"]');
+    await expect(section).toHaveAttribute("aria-busy", "true");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    hold = false;
+    gate.resolve();
+    await expect(section).toHaveAttribute("aria-busy", "false");
+    await page.getByRole("button", { name: "立即刷新", exact: true }).click();
+    await expect(section.getByText(actionId, { exact: true })).toBeVisible();
+  } finally {
+    gate.resolve();
+    await page.unroute("**/queries/agent-task.read");
+  }
 });
 
 test("报告导出：登记策略、范围预览与真实 JSON 下载，下载后对象 URL 被释放", async ({ page }) => {

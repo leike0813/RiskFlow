@@ -242,7 +242,6 @@ describe.sequential("PostgreSQL review queue read adapter (C33)", () => {
     expect(first.result.items.map((item) => item.reviewTaskRef)).toEqual(
       seeded.slice(0, 2).map((task) => task.reviewTaskRef),
     );
-    expect(first.result.nextCursor).toBe("offset-2");
     const firstItem = first.result.items[0]!;
     expect(firstItem.reviewType).toBe("identification-group");
     expect(firstItem.submittedAt).toBe("2030-01-01T00:00:01.000Z");

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { sql, type Kysely } from "kysely";
 
-import { ACCESS_POLICY_REF_V1, type LocalIdentityAccessV1 } from "@riskflow/core/access";
+import { ACCESS_POLICY_REF_V1, AccessServiceError } from "@riskflow/core/access";
 import { sha256CanonicalJson, type JsonValue } from "@riskflow/core/persistence";
 import {
   ReviewActivityEntryV1Schema,
@@ -37,6 +37,7 @@ import {
 import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
 const REVIEW_TASKS_TABLE = "business.review_tasks";
 const REVIEW_DECISIONS_TABLE = "business.review_decisions";
@@ -298,7 +299,7 @@ export interface PostgresReviewAuditReadOptionsV1 {
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & 本模块只读行形状>`。 */
   readonly db: unknown;
   /** C05 当前授权复验端口：披露任何事实之前按当前 actor/工程复验。 */
-  readonly authorization: Pick<LocalIdentityAccessV1, "verify">;
+  readonly authorization: Pick<PostgresLocalIdentityAccess, "verify" | "authorizeBusinessAction">;
   readonly now?: () => Date;
 }
 
@@ -307,7 +308,7 @@ export interface PostgresReviewAuditReadOptionsV1 {
  *
  * 任务详情按实体 + 身份版本精确定位当前工程内的任务，不使用队列索引也不回落到最新版本；
  * 返回原 `ReviewTaskStateV1` 的一次安全 pick（剔除 `requestedAuthorizationContextRef`）、
- * 原五类决定联合与只报告业务状态的动作可用性。已决定与被替代任务只读。
+ * 原五类决定联合、独立当前决定资格与业务终态；已决定与被替代任务只读。
  *
  * 活动读复用既有 `audit.review_activity_v1` view 与 `audit.entries`，不新增视图或迁移：
  * view 承载复核请求/决定、被替代、安全授权与复核拒绝事实，`audit.entries` 只补齐
@@ -319,7 +320,7 @@ export interface PostgresReviewAuditReadOptionsV1 {
  */
 export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
   readonly #db: Kysely<ReviewAuditReadDatabaseV1>;
-  readonly #authorization: Pick<LocalIdentityAccessV1, "verify">;
+  readonly #authorization: PostgresReviewAuditReadOptionsV1["authorization"];
   readonly #now: () => Date;
 
   constructor(options: PostgresReviewAuditReadOptionsV1) {
@@ -448,7 +449,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       ...(state.decidedAt === undefined ? {} : { decidedAt: state.decidedAt }),
       ...(state.supersededAt === undefined ? {} : { supersededAt: state.supersededAt }),
       ...(decision === undefined ? {} : { decision }),
-      actions: this.#taskActions(state.status),
+      actions: await this.#taskActions(query, state.status),
     });
   }
 
@@ -545,14 +546,17 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     };
   }
 
-  /**
-   * 动作可用性只反映业务状态：终态任务无法再决定。
-   * 授权层面的允许/拒绝不在读面推断——`review-audit.read` 不等于写权，
-   * 未被业务状态阻断的分支不进入清单，因此不存在"全部允许"的列表。
-   */
-  #taskActions(
+  /** 终态由业务事实关闭；pending 的决定能力独立检查，不由只读资格推导。 */
+  async #taskActions(
+    query: ReviewAuditReadQueryV1,
     status: string,
-  ): { branch: DecideBranch; availability: "business-unavailable"; reasonCode: string }[] {
+  ): Promise<
+    {
+      branch: DecideBranch;
+      availability: "allowed" | "denied" | "business-unavailable";
+      reasonCode?: string;
+    }[]
+  > {
     if (status === "decided")
       return [
         {
@@ -569,7 +573,37 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
           reasonCode: "TASK_SUPERSEDED",
         },
       ];
-    return [];
+    try {
+      const decision = await this.#authorization.authorizeBusinessAction({
+        actorId: query.actorId,
+        projectId: query.projectId,
+        invocationId: `${query.queryId}:decide`,
+        branch: DECIDE_BRANCH_V1,
+        capability: "review-audit.decide",
+        requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
+        requestedSourceVersionRefs: [],
+      });
+      return [
+        {
+          branch: DECIDE_BRANCH_V1,
+          availability:
+            !decision.redacted &&
+            decision.context.actorId === query.actorId &&
+            decision.context.projectId === query.projectId &&
+            decision.context.grantedCapabilities.includes("review-audit.decide")
+              ? "allowed"
+              : "denied",
+        },
+      ];
+    } catch (error) {
+      if (
+        !(error instanceof AccessServiceError) ||
+        error.details.code === "ACCESS_TRANSIENT_FAILURE" ||
+        error.details.code === "ACCESS_TERMINAL_FAILURE"
+      )
+        throw error;
+      return [{ branch: DECIDE_BRANCH_V1, availability: "denied" }];
+    }
   }
 
   /**

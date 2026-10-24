@@ -427,8 +427,6 @@ C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requ
 - **THEN** 前者按原只读端口返回精确配对／已证明独立形态，后者沿原同形拒绝
 - **AND** 不新增 HTTP 旁路、业务回执或客户端授权字段，技术故障不伪装为未关联
 
-
-
 ### Requirement: C34 校准治理命令必须复用唯一命令路由目录
 
 系统 MUST 登记 `warning-response.calibration-review-outcome` 与 `warning-response.calibration-governance-draft` 两条命令分支，映射独立校准治理端口与既有 `warning-response.record` 能力。端口未注入时路由与 OpenAPI 不激活；客户端只提交既有命令信封和精确建议/决定载荷，服务端签发单分支授权，领域所属模块分别核对下游权限与真实决定。（RA-S7）
@@ -569,6 +567,7 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 - **WHEN** 所需生产端口未接通或所属读取失败
 - **THEN** 装配或请求明确失败，Web 显示安全不可用/故障并保留合法重试，不以空数组、静态结果或跳过关键验收计作通过
+
 ### Requirement: WR-H-R1 任务关闭必须进入唯一正式命令目录
 
 系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/commands/warning-response.close-task`，绑定公共 `close-task` 分支、既有 `warning-response.record` 能力、预警处置记录端口及 strict 请求／结果 Schema。运行时路由、Web 分支与 OpenAPI MUST 同源；端口未注入时不可伪装为可用。Cookie、同源、请求大小、当前工程／空间／来源授权、安全错误、命令身份及幂等语义沿既有边界。HTTP 只分派领域关闭，不自行改状态或创造解除事实。（RA-S7）
@@ -582,3 +581,15 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 - **WHEN** 请求附带 actor、授权、自由字段、客户端状态，或者记录端口未注入
 - **THEN** 非法请求在领域调用前拒绝，未注入入口不激活且不出现在 OpenAPI
 - **AND** 无权和不可见目标保持原同形拒绝，不泄露数据库或私有闭环正文
+
+### Requirement: SD-H1 搜索与待办必须正式接入唯一 HTTP 目录
+
+系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/queries/projection.search` 和 `POST /api/v1/projects/:projectId/queries/review-todo.read`，分别绑定搜索与待办专用只读端口、公共 strict 请求／结果以及既有 `projection.query`、`review-todo.read` 能力。运行路由与 OpenAPI MUST 同源，端口未注入时不激活；正式部署、浏览器宿主与客户端须同版接通，缺实现不返回成功空数组。原查询信封、Cookie、同源、服务端主体／工程／授权、安全错误和请求资源边界保持；来源授权不能用入口能力代替。不得接收 actor、授权、SQL、开放字段袋、任意路径／工件／URL 或通过搜索执行写命令。（RI-S14；RI-S6；RA-S1～RA-S7）
+
+#### Scenario: SD-H-S01 正式 Cookie 查询与 OpenAPI
+- **WHEN** 当前会话通过两个已装配的合法入口读取搜索或待办
+- **THEN** 服务端组装原查询信封并只分派所属只读端口，结果保持来源状态、精确版本及游标；运行时和 OpenAPI 一致
+
+#### Scenario: SD-H-S02 非法输入和缺失端口
+- **WHEN** 输入伪造主体／授权、跨工程、未知类型、超界分页、契约外字段，或所需端口未接通
+- **THEN** 沿原错误边界拒绝或不激活，不调用写端口、不泄露未授权存在性、不以假空成功补齐；技术异常保留可识别的失败语义

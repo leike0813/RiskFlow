@@ -12,6 +12,16 @@ import type { ReactElement } from "react";
 import { Link } from "react-router-dom";
 
 import { DataTable, type DataTableColumn } from "../components/DataTable";
+import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
+import {
+  clientError,
+  prepareCommand,
+  sendPreparedCommand,
+  unwrapQueryResult,
+  type PreparedCommandV1,
+} from "../api/client";
+import { asContractReference } from "../api/operations";
+import { availabilityFromBusiness } from "../shared/actions";
 import type {
   AgentReadFailureView,
   AgentTaskDetailView,
@@ -227,7 +237,9 @@ export function AgentTaskContent({
     continueCandidates,
     continueValidation,
     selectCandidateVersion,
+    refreshNow,
   } = useAgentTask();
+  const scope = useProjectConfirmationScope();
 
   if (detail === undefined) {
     return (
@@ -259,11 +271,19 @@ export function AgentTaskContent({
 
   const { summary, budget, currentProposal, resultRef, safeError } = detail;
   const ref = summary.agentTaskRef;
+  const confirmationAvailability = detail.actions.find(
+    (action) => action.branch === "agent-task.confirm-command",
+  )?.availability;
 
   return (
     <div className="agent-task-content" data-agent-task-content="true">
       <AgentCard title="工具行动" extra={<span className="ag-muted">服务端已登记的安全行动</span>}>
-        <section className="agent-segment" data-agent-segment="actions" aria-label="安全工具行动">
+        <section
+          className="agent-segment"
+          data-agent-segment="actions"
+          aria-label="安全工具行动"
+          aria-busy={actionPage.loading}
+        >
           {actionPage.items.length === 0 ? (
             <AgentEmpty>该任务当前没有已登记的工具行动。</AgentEmpty>
           ) : (
@@ -281,7 +301,12 @@ export function AgentTaskContent({
       </AgentCard>
 
       <AgentCard title="Agent 增量与确定性校验">
-        <section className="agent-segment" data-agent-segment="candidates" aria-label="候选版本">
+        <section
+          className="agent-segment"
+          data-agent-segment="candidates"
+          aria-label="候选版本"
+          aria-busy={candidatePage.loading}
+        >
           {candidatePage.items.length === 0 ? (
             <AgentEmpty>该任务尚未产出增量候选。</AgentEmpty>
           ) : (
@@ -305,6 +330,7 @@ export function AgentTaskContent({
           className="agent-segment ag-subsection"
           data-agent-validation-section="true"
           aria-label="逐项确定性校验"
+          aria-busy={validationPage.loading}
         >
           <header className="ag-subsection-head">
             <h4 className="ag-subsection-title">
@@ -380,6 +406,81 @@ export function AgentTaskContent({
             <AgentEmpty>当前任务尚未产生失败或正式结果引用。</AgentEmpty>
           )}
           <AgentProposalPanel proposal={currentProposal} />
+          {currentProposal === undefined ? null : (
+            <div className="ag-btn-row" data-agent-proposal-decisions="true">
+              {(
+                [
+                  ["confirmed", "确认执行"],
+                  ["rejected", "拒绝提案"],
+                ] as const
+              ).map(([confirmation, label]) => (
+                <ConfirmButton<PreparedCommandV1>
+                  key={confirmation}
+                  label={label}
+                  availability={availabilityFromBusiness(
+                    confirmationAvailability === "allowed" ||
+                      confirmationAvailability === "hidden" ||
+                      confirmationAvailability === "business-unavailable"
+                      ? confirmationAvailability
+                      : "denied",
+                    { kind: "business", capability: "agent-task.confirm" },
+                  )}
+                  requiredPermission={{ kind: "business", capability: "agent-task.confirm" }}
+                  scope={scope}
+                  intentRevision={`${ref.reference.entityId}:${detail.summary.taskVersion}:${currentProposal.commandProposalRef.reference.versionId}`}
+                  createPlan={() => {
+                    if (scope === undefined || scope.kind !== "project")
+                      throw clientError("CONTRACT_INVALID");
+                    const request = prepareCommand({
+                      projectId: scope.projectId,
+                      branch: "agent-task.confirm-command",
+                      payload: {
+                        agentTaskRef: ref,
+                        commandProposalRef: currentProposal.commandProposalRef,
+                        confirmation,
+                      },
+                    });
+                    return {
+                      confirmationId: `confirm-${request.envelope.commandId}`,
+                      operationId: request.branch,
+                      scope,
+                      targets: [asContractReference(currentProposal.targetRef)],
+                      inputVersions: [
+                        ref.reference,
+                        currentProposal.commandProposalRef.reference,
+                        currentProposal.expectedTargetVersion,
+                      ],
+                      expectedFacts: [
+                        confirmation === "confirmed"
+                          ? currentProposal.expectedEffect
+                          : "command-proposal-rejected",
+                      ],
+                      externalEffects:
+                        confirmation === "confirmed" ? currentProposal.externalEffects : [],
+                      impact: confirmation === "confirmed" ? "high" : "standard",
+                      commandId: request.envelope.commandId,
+                      idempotencyKey: request.envelope.idempotencyKey,
+                      request,
+                    };
+                  }}
+                  submit={async (plan) => {
+                    const result = unwrapQueryResult(await sendPreparedCommand(plan.request));
+                    if (
+                      typeof result !== "object" ||
+                      result === null ||
+                      !("commandProposalRef" in result)
+                    )
+                      throw clientError("CONTRACT_INVALID");
+                    return {
+                      kind: "reference",
+                      resultRef: asContractReference(result.commandProposalRef),
+                    };
+                  }}
+                  onSucceeded={refreshNow}
+                />
+              ))}
+            </div>
+          )}
           {detailHref === undefined ? null : (
             <div className="ag-btn-row">
               <Link className="ag-btn" to={detailHref}>

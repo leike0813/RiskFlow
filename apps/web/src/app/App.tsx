@@ -366,10 +366,41 @@ const AppShellBody = ({
   const reviewOverlayRouteId = "business.review.audit.tasksparam";
   const isReviewRoute =
     resolution.kind === "matched" && resolution.route.routeId === reviewOverlayRouteId;
+  const sessionIdentity =
+    session.kind === "authenticated"
+      ? `${session.metadata.sessionRef.entityId}:${session.metadata.sessionRef.versionId}`
+      : undefined;
   const [reviewBackground, setReviewBackground] = useState<
-    Readonly<{ url: string; projectId: string | null }> | undefined
+    | Readonly<{
+        url: string;
+        projectId: string | null;
+        sessionIdentity: string;
+        focusTarget: HTMLElement | null;
+      }>
+    | undefined
   >(undefined);
   const previousTarget = useRef<string | undefined>(undefined);
+  const focusTarget = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const capture = (event: MouseEvent): void => {
+      if (event.target instanceof Element)
+        focusTarget.current = event.target.closest<HTMLElement>("a");
+    };
+    document.addEventListener("click", capture, true);
+    return () => document.removeEventListener("click", capture, true);
+  }, []);
+  useEffect(() => {
+    if (
+      sessionIdentity === undefined ||
+      (reviewBackground !== undefined &&
+        (reviewBackground.projectId !== context.projectId ||
+          reviewBackground.sessionIdentity !== sessionIdentity ||
+          props.capabilities?.includes("review-audit.read") === false))
+    ) {
+      previousTarget.current = undefined;
+      setReviewBackground(undefined);
+    }
+  }, [context.projectId, sessionIdentity, props.capabilities, reviewBackground]);
   useEffect(() => {
     if (!isReviewRoute) {
       previousTarget.current = routeTarget;
@@ -378,26 +409,40 @@ const AppShellBody = ({
     }
     const from = previousTarget.current;
     previousTarget.current = routeTarget;
-    if (from === undefined || from === routeTarget) return;
+    if (from === undefined || from === routeTarget || sessionIdentity === undefined) return;
     // 只接受同工程且非复核自身的来路：跨工程背景不合法，刷新直达也没有背景。
     const fromPath = from.split("?")[0] ?? from;
     if (fromPath === pathname) return;
     const fromProject = new URLSearchParams(from.split("?")[1] ?? "").get("project");
     const currentProject = new URLSearchParams(routerSearch ?? "").get("project");
-    if (fromProject !== currentProject) return;
-    setReviewBackground({ url: from, projectId: currentProject });
-  }, [isReviewRoute, routeTarget, pathname, routerSearch]);
+    if (fromProject !== currentProject || currentProject !== context.projectId) return;
+    setReviewBackground({
+      url: from,
+      projectId: context.projectId,
+      sessionIdentity,
+      focusTarget: focusTarget.current,
+    });
+  }, [isReviewRoute, routeTarget, pathname, routerSearch, sessionIdentity]);
   const closeReview = (): void => {
-    const background = reviewBackground;
+    const background =
+      reviewBackground?.projectId === context.projectId &&
+      reviewBackground.sessionIdentity === sessionIdentity &&
+      props.capabilities?.includes("review-audit.read") !== false
+        ? reviewBackground
+        : undefined;
     setReviewBackground(undefined);
     if (background === undefined) {
-      const fallback = "/overview";
+      const fallback =
+        context.projectId === null
+          ? "/overview"
+          : `/overview?project=${encodeURIComponent(context.projectId)}`;
       if (inRouter) routerNavigate?.(fallback, { replace: true });
       else if (typeof window !== "undefined") window.history.replaceState({}, "", fallback);
       return;
     }
     if (inRouter) routerNavigate?.(background.url, { replace: true });
     else if (typeof window !== "undefined") window.history.replaceState({}, "", background.url);
+    if (background.focusTarget?.isConnected) background.focusTarget.focus({ preventScroll: true });
   };
   // 只有会话门禁路由才算 sessionRoute；Agent 与系统管理虽是辅助入口（section 为 null），
   // 却是合法业务深链，登录成功后必须原样返回，不能被重定向到概览。
@@ -517,6 +562,9 @@ const AppShellBody = ({
       route={effectiveResolution}
       registry={registry}
       context={context}
+      todoInMain={
+        pathname === "/overview" && new URLSearchParams(routerSearch ?? "").get("tab") === "todo"
+      }
       routeContent={
         <Fragment key={`${pathname}:${context.revision}`}>
           {isReviewRoute ? (

@@ -71,7 +71,14 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
   reviewAudit: ["requestReview", "decideReview", "trace"],
   reviewQueueRead: ["read"],
   reviewAuditRead: ["read"],
-  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand", "readTodoCommands"],
+  agentTask: [
+    "startTask",
+    "resumeTask",
+    "cancelTask",
+    "confirmCommand",
+    "readTodoCommands",
+    "readTodoAssociation",
+  ],
   agentTaskRead: ["read"],
   workflow: ["startRun", "resumeRun", "cancelRun"],
   projection: ["query", "subscribe", "export"],
@@ -143,7 +150,14 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
   workflow: ["startRun", "resumeRun", "cancelRun"],
   humanDecisionFeedback: ["record"],
   reviewAudit: ["requestReview", "decideReview", "trace"],
-  agentTask: ["startTask", "resumeTask", "cancelTask", "confirmCommand", "readTodoCommands"],
+  agentTask: [
+    "startTask",
+    "resumeTask",
+    "cancelTask",
+    "confirmCommand",
+    "readTodoCommands",
+    "readTodoAssociation",
+  ],
   agentTaskRead: ["read"],
   warningLifecycle: [
     "open",
@@ -461,6 +475,7 @@ export const createDeploymentApiPortsV1 = (options) => {
       // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
       recommendations: options.warningLifecycle,
     },
+    reviewAssociations: { runs: options.riskIdentificationRead, tasks: options.agentTask },
     authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
     ...(options.now === undefined ? {} : { now: options.now }),
   };

@@ -22,14 +22,18 @@ export const ReviewOverlay = ({
 }: ReviewOverlayPropsV1): ReactNode => {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   // 打开前的焦点位置：关闭时它仍在页面上就还给它，否则还给主标题。
   const openerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     openerRef.current =
       typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
+    const dialog = dialogRef.current;
+    dialog?.showModal();
     // 打开时把焦点交给覆盖层自身，键盘用户因此不会停在背景页面的旧位置。
     (headingRef.current ?? closeRef.current)?.focus({ preventScroll: true });
     return () => {
+      dialog?.close();
       const opener = openerRef.current;
       if (opener !== null && opener.isConnected && typeof opener.focus === "function") {
         opener.focus({ preventScroll: true });
@@ -42,11 +46,16 @@ export const ReviewOverlay = ({
     };
   }, []);
   return (
-    <section
+    <dialog
+      ref={dialogRef}
       className="review-overlay"
       data-review-overlay="true"
       data-has-background={hasBackground ? "true" : "false"}
-      role="dialog"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
+      }}
       aria-modal="true"
       aria-label="精确复核"
     >
@@ -59,6 +68,6 @@ export const ReviewOverlay = ({
         </button>
       </header>
       <div className="review-overlay-body">{children}</div>
-    </section>
+    </dialog>
   );
 };

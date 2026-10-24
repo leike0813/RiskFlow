@@ -6,8 +6,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { App } from "../src/app/App.js";
-import { mergeSearchPageV1 } from "../src/shell/SearchPanel.js";
-import { mergeTodoPageV1 } from "../src/shell/dock/TodoPanel.js";
 import { makeSafeHttpError } from "../src/api/http.js";
 import { CommandConfirmationDialog } from "../src/shared/CommandConfirmationDialog.js";
 import { PageFrame } from "../src/shared/page-shells/PageFrame.js";
@@ -117,60 +115,6 @@ describe("C10 Web shell SSR 结构", () => {
     );
     expect(restricted).not.toContain("data-navigation=");
     expect(restricted).not.toContain("context-bar");
-  });
-
-  it("appends the next page and replaces the retried page", () => {
-    const first = {
-      subjectRef: {
-        kind: "standardized-risk-record" as const,
-        reference: { entityId: "record-1", versionId: "v1" },
-      },
-      summary: "第一条",
-      recordedAt: "2026-10-22T00:00:00.000000Z",
-    };
-    const second = {
-      subjectRef: {
-        kind: "standardized-risk-record" as const,
-        reference: { entityId: "record-2", versionId: "v1" },
-      },
-      summary: "第二条",
-      recordedAt: "2026-10-21T00:00:00.000000Z",
-    };
-    // 正常续页追加：已加载的第一页仍在结果里。
-    expect(mergeSearchPageV1([first], [second], true)).toEqual([first, second]);
-    // 首屏与原位重试替换当前页：重试回到同一位置，不重复累加。
-    expect(mergeSearchPageV1([first], [second], false)).toEqual([second]);
-    // 待办来源按同一规则合并。
-    const todoItem = {
-      source: "reviews" as const,
-      subjectRef: {
-        kind: "review-task" as const,
-        reference: { entityId: "task-1", versionId: "v1" },
-      },
-      submittedAt: "2026-10-22T00:00:00.000000Z",
-      summary: "复核待决",
-      item: {
-        reviewTaskRef: {
-          kind: "review-task" as const,
-          reference: { entityId: "task-1", versionId: "v1" },
-          waitingRunRef: {
-            kind: "workflow-run" as const,
-            reference: { entityId: "run-1", versionId: "v1" },
-          },
-          reviewType: "identification-group" as const,
-          targetRef: {
-            kind: "identification-candidate-set" as const,
-            reference: { entityId: "group-1", versionId: "v1" },
-          },
-        },
-        reviewType: "identification-group" as const,
-        submittedAt: "2026-10-22T00:00:00.000Z",
-        status: "pending" as const,
-        stale: false,
-      },
-    };
-    expect(mergeTodoPageV1([todoItem], [todoItem], true)).toHaveLength(2);
-    expect(mergeTodoPageV1([todoItem], [todoItem], false)).toHaveLength(1);
   });
 
   it("renders the administrator menu only for a confirmed system administrator", () => {
@@ -1009,7 +953,9 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(shell).not.toContain('data-search-panel="true"');
 
     const panel = renderToStaticMarkup(
-      <SearchPanel projectId="project-1" onClose={() => undefined} />,
+      <MemoryRouter>
+        <SearchPanel projectId="project-1" onClose={() => undefined} />
+      </MemoryRouter>,
     );
     expect(panel).toContain('data-search-panel="true"');
     expect(panel).toContain('data-search-input="true"');

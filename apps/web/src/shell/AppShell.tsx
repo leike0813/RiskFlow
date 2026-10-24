@@ -62,6 +62,7 @@ export type AppShellPropsV1 = Readonly<{
   registry: WebRouteRegistryV1;
   context: WebContextV1;
   routeContent?: ReactNode | undefined;
+  todoInMain?: boolean | undefined;
   capabilities?: readonly ModuleCapabilityV1[] | undefined;
   /** 入口能力读取的技术故障：保留已获准位置并给出重试，不解释为零事项。 */
   capabilityFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
@@ -460,6 +461,7 @@ export const AppShell = ({
   registry,
   context,
   routeContent,
+  todoInMain,
   capabilities,
   capabilityFailure,
   projectOptions,
@@ -504,6 +506,7 @@ export const AppShell = ({
   }, [pathname, context.revision]);
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (document.querySelector("dialog:modal") !== null) return;
       if (
         !isSearchShortcutV1({
           key: event.key,
@@ -525,7 +528,7 @@ export const AppShell = ({
   }, [context.projectId]);
   const closeSearch = (): void => {
     setSearchOpen(false);
-    searchTriggerRef.current?.focus({ preventScroll: true });
+    window.requestAnimationFrame(() => searchTriggerRef.current?.focus({ preventScroll: true }));
   };
   const visibleEvidence = evidenceContextRevision === context.revision ? evidence : undefined;
   const hasContextDetails =
@@ -687,7 +690,11 @@ export const AppShell = ({
         onPanelChange={setDockPanel}
         capabilities={capabilities}
         capabilityFailure={capabilityFailure}
-        todoContribution={TODO_DOCK_CONTRIBUTION}
+        todoContribution={
+          todoInMain
+            ? { kind: "ready", slot: () => <a href="#main-content">待办已在主区打开</a> }
+            : TODO_DOCK_CONTRIBUTION
+        }
         agentContribution={agentContribution}
       />
     </div>

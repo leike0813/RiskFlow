@@ -228,6 +228,10 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     authorization: AuthorizationContextV1,
     branch: ModuleBranchV1,
   ): Promise<WorkspaceVisibilityV1>;
+  registeredResourceVisibility(
+    authorization: AuthorizationContextV1,
+    branch: ModuleBranchV1,
+  ): Promise<(authorizationContextRef: RawBuilder<unknown>) => RawBuilder<boolean>>;
   close(): Promise<void>;
   executeDeploymentProjectAccess(input: {
     readonly sessionToken: string;
@@ -3518,6 +3522,22 @@ export const createPostgresLocalIdentityAccess = (
         ))`;
   };
 
+  const registeredResourceVisibility: PostgresLocalIdentityAccess["registeredResourceVisibility"] =
+    async (authorization, branch) => {
+      const visible = await workspaceVisibility(authorization, branch);
+      return (reference) => sql<boolean>`EXISTS (
+        SELECT 1 FROM business.authorization_contexts AS resource
+        WHERE resource.context_id = ${reference}->'reference'->>'entityId'
+          AND resource.version_id = ${reference}->'reference'->>'versionId'
+          AND resource.project_id = ${authorization.projectId}
+          AND resource.context_kind = 'c02'
+          AND ${visible(
+            sql`resource.revision_snapshot->'sourceVersionRefs'`,
+            sql`resource.context_json->'spatialScopeRefs'`,
+          )}
+      )`;
+    };
+
   const verify: PostgresLocalIdentityAccess["verify"] = async (request) => {
     const valid = AuthorizationVerificationRequestV1Schema.parse(request);
     const stored = await loadStoredContext(db, valid.authorizationContextRef);
@@ -4745,6 +4765,7 @@ export const createPostgresLocalIdentityAccess = (
     filterVisibleSources,
     verify,
     workspaceVisibility,
+    registeredResourceVisibility,
     readCurrentSpatialScopeRef: async (projectId, scopeId) => {
       const row = await db
         .selectFrom("business.access_spatial_scopes")

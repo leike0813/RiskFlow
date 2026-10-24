@@ -206,6 +206,7 @@ interface SearchDockFixtureV1 {
       readonly source?: TodoSourceNameV1;
       readonly cursor?: string;
       readonly pageSize?: number;
+      readonly retryCursor?: string;
     },
   ): Promise<ReviewTodoReadResultV1>;
   seedRiskRecords(
@@ -802,6 +803,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       const options = {
         searchSources: { ...searchSources, ...searchOverrides },
         todoSources: { ...todoSources, ...todoOverrides },
+        reviewAssociations: { runs: identification, tasks: state.agentTasks },
         authorizeBusinessAction,
         now: clock,
       };
@@ -862,6 +864,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
           ...(options.source === undefined ? {} : { source: options.source }),
           ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
           ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
+          ...(options.retryCursor === undefined ? {} : { retryCursor: options.retryCursor }),
         },
       });
       return ReviewTodoReadResultV1Schema.parse(await port.read(query as never));
@@ -1675,6 +1678,9 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
       await f.todoRead(failingTodo, { source: "warnings", pageSize: 20 }),
     );
     expect(todoRetrySeed.sources.warnings?.kind).toBe("unavailable");
+    const warningFailure = todoRetrySeed.sources.warnings;
+    if (warningFailure?.kind !== "unavailable" || warningFailure.retryCursor === undefined)
+      throw new TypeError("todo failure retry cursor missing");
 
     const todoFirstSamples: number[] = [];
     const todoNextSamples: number[] = [];
@@ -1696,7 +1702,11 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
 
       const retryStarted = performance.now();
       const retried = expectTodoSucceeded(
-        await f.todoRead(failingTodo, { source: "warnings", pageSize: 20 }),
+        await f.todoRead(failingTodo, {
+          source: "warnings",
+          pageSize: 20,
+          retryCursor: warningFailure.retryCursor,
+        }),
       );
       todoRetrySamples.push(performance.now() - retryStarted);
       // 重试仍停在原位：失败来源保持不可用，不伪装成空页。

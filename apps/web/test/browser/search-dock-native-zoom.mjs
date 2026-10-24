@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import { chromium, expect } from "@playwright/test";
 
@@ -297,12 +297,10 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
   // ---- 精确复核：全屏覆盖层可打开并承载同一份精确正文。
   const taskId = reviewTask.reference.entityId;
   const versionId = reviewTask.reference.versionId;
-  await page.goto(
-    `${server.origin}${withProject(
-      server,
-      `/review-audit/tasks/${encodeURIComponent(taskId)}?version=${encodeURIComponent(versionId)}`,
-    )}`,
-  );
+  await page
+    .locator(`[data-todo-item-ref="${taskId}"]`)
+    .getByRole("link", { name: "详情" })
+    .click();
   await expect(page.locator("[data-review-overlay]")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("[data-review-detail]")).toHaveAttribute(
     "data-review-status",
@@ -310,22 +308,9 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
     { timeout: 60_000 },
   );
   await capture("review-overlay");
-  // 覆盖层只承载正文与焦点，不持有业务事实：关闭后回到来路。
-  await page.getByRole("button", { name: "关闭复核" }).click();
-  await expect(page.locator("[data-review-overlay]")).toHaveCount(0);
-
-  // ---- 复核决定：走原队列的决定控件（覆盖层内的正文对 pending 任务是只读的，
-  //      这是服务端按分支状态给出的事实）。确认层取消必须零写命令。
-  await page.goto(`${server.origin}${withProject(server, "/overview?tab=todo")}`);
-  const queue = page.locator('[data-review-queue-section="true"]');
-  await expect(queue).toBeVisible({ timeout: 60_000 });
-  // 队列行显示复核类型、目标与状态，不显示任务标识；因此按「可提交的通过」按钮定位，
-  // 过期行的按钮是置灰的，不会被选中。
-  // 过期行的「通过」是置灰的（服务端按目标版本判定），因此只取真正可提交的那一个。
-  const queueDecision = queue
-    .locator("button:not([disabled])")
-    .filter({ hasText: /^通过$/ })
-    .first();
+  const overlay = page.locator("[data-review-overlay]");
+  expect(await overlay.evaluate((element) => element.matches(":modal"))).toBe(true);
+  const queueDecision = overlay.locator('[data-review-decision="approve-unchanged"] button');
   await expect(queueDecision).toBeEnabled({ timeout: 60_000 });
 
   const commands = [];
@@ -344,13 +329,32 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
     await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeFocused();
     cancelFocusVisible = await focusIsVisible(page);
     expect(cancelFocusVisible).toBe(true);
-    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "确认命令" })).toHaveCount(0);
+    await expect(overlay).toBeVisible();
   } finally {
     page.off("request", onRequest);
   }
   expect(commands, "取消不得发出任何写命令").toHaveLength(0);
   await capture("review-cancelled");
+  await queueDecision.click();
+  const submitted = page.waitForResponse((response) =>
+    response.url().includes("/commands/review-audit.decide-review"),
+  );
+  await page
+    .getByRole("dialog", { name: "确认命令" })
+    .getByRole("button", { name: "确认提交" })
+    .click();
+  const decided = await submitted;
+  expect(decided.status(), JSON.stringify(await decided.json())).toBe(200);
+  await expect(page.locator("[data-review-detail]")).toHaveAttribute(
+    "data-review-status",
+    "decided",
+  );
+  await capture("review-confirmed");
+  await page.getByRole("button", { name: "关闭复核" }).click();
+  await expect(overlay).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("tab")).toBe("todo");
 
   return {
     width: windowSize.width,
@@ -381,6 +385,7 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
       decisionCancelled: true,
       writeCommandsOnCancel: commands.length,
       cancelFocusVisible,
+      decisionConfirmed: true,
     },
     screenshots: captured,
   };

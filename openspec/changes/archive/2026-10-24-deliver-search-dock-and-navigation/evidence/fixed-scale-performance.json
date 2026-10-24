@@ -1,0 +1,57 @@
+{
+  "change": "deliver-search-dock-and-navigation",
+  "date": "2026-10-23",
+  "qualification": "合成样本，待甲方复核",
+  "method": {
+    "command": "pnpm exec vitest run packages/adapters/test/workflow/postgres-search-dock.test.ts --reporter=verbose --silent=false --disableConsoleIntercept",
+    "database": "真实 PostgreSQL（testcontainers）+ 生产迁移",
+    "scale": "五类搜索各≥100条、四来源各≥60候选，同时刻 Unicode 标识与历史版本",
+    "iterations": "首屏／续页／失败重试各 200 次",
+    "note": "只断言设计上限（候选≤255、单来源扫描≤51、待办单来源页≤51），不设生产时延目标"
+  },
+  "scale": {
+    "searchPerKind": 100,
+    "todoPerSource": 60,
+    "iterations": 200
+  },
+  "bounds": {
+    "searchCandidatesMax": 255,
+    "sourceScanMax": 51,
+    "observedSearchSourceScan": 51,
+    "observedTodoSourceScan": 50
+  },
+  "latencyMs": {
+    "search": {
+      "first": {
+        "p50": 68.11,
+        "p95": 104.09
+      },
+      "next": {
+        "p50": 68.04,
+        "p95": 99.83
+      },
+      "retry": {
+        "p50": 65.98,
+        "p95": 98.26
+      }
+    },
+    "todo": {
+      "first": {
+        "p50": 322.02,
+        "p95": 368.18
+      },
+      "next": {
+        "p50": 243,
+        "p95": 290.51
+      },
+      "retry": {
+        "p50": 20.23,
+        "p95": 30.28
+      }
+    }
+  },
+  "bytes": {
+    "searchFirstPage": 12251,
+    "todoFirstPage": 33873
+  }
+}

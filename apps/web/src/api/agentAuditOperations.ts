@@ -351,6 +351,7 @@ export interface AgentProposalSummaryView {
   readonly targetRef: KindRef;
   readonly expectedTargetVersion: VersionRef;
   readonly expectedEffect: string;
+  readonly externalEffects: readonly string[];
   readonly proposedAt: string;
 }
 
@@ -362,6 +363,7 @@ const asProposalSummary = (value: unknown): AgentProposalSummaryView => {
     targetRef: asKindRef(record.targetRef),
     expectedTargetVersion: asVersionRef(record.expectedTargetVersion),
     expectedEffect: asString(record.expectedEffect),
+    externalEffects: asArray(record.externalEffects).map(asString),
     proposedAt: asString(record.proposedAt),
   };
 };

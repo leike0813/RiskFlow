@@ -14,7 +14,7 @@
   },
   "content": {
     "matrixId": "risk-matrix-synthetic-v1",
-    "matrixVersion": "1",
+    "matrixVersion": "2",
     "possibilityAxis": {
       "bands": [
         {
@@ -30,6 +30,16 @@
         {
           "bandId": "p-band-3",
           "lower": "2",
+          "upper": "3"
+        },
+        {
+          "bandId": "p-band-4",
+          "lower": "3",
+          "upper": "4"
+        },
+        {
+          "bandId": "p-band-5",
+          "lower": "4",
           "upper": "5"
         }
       ]
@@ -39,11 +49,26 @@
         {
           "bandId": "c-band-1",
           "lower": "0",
-          "upper": "10"
+          "upper": "5"
         },
         {
           "bandId": "c-band-2",
+          "lower": "5",
+          "upper": "10"
+        },
+        {
+          "bandId": "c-band-3",
           "lower": "10",
+          "upper": "20"
+        },
+        {
+          "bandId": "c-band-4",
+          "lower": "20",
+          "upper": "50"
+        },
+        {
+          "bandId": "c-band-5",
+          "lower": "50",
           "upper": "100"
         }
       ]
@@ -75,6 +100,21 @@
       {
         "possibilityBandId": "p-band-1",
         "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-1"
+      },
+      {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-2"
+      },
+      {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-2"
+      },
+      {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-5",
         "riskLevelId": "level-2"
       },
       {
@@ -85,6 +125,21 @@
       {
         "possibilityBandId": "p-band-2",
         "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-2"
+      },
+      {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-5",
         "riskLevelId": "level-3"
       },
       {
@@ -95,6 +150,71 @@
       {
         "possibilityBandId": "p-band-3",
         "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-5",
         "riskLevelId": "level-4"
       }
     ]

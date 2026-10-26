@@ -149,7 +149,7 @@
       },
       "deterministicExpectation": {
         "possibilityBandId": "p-band-1",
-        "consequenceBandId": "c-band-2",
+        "consequenceBandId": "c-band-3",
         "riskLevelId": "level-2"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -181,7 +181,7 @@
       },
       "deterministicExpectation": {
         "possibilityBandId": "p-band-2",
-        "consequenceBandId": "c-band-2",
+        "consequenceBandId": "c-band-3",
         "riskLevelId": "level-3"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -196,7 +196,7 @@
         "consequenceScore": 4.0
       },
       "deterministicExpectation": {
-        "possibilityBandId": "p-band-3",
+        "possibilityBandId": "p-band-4",
         "consequenceBandId": "c-band-1",
         "riskLevelId": "level-3"
       },
@@ -212,8 +212,8 @@
         "consequenceScore": 100.0
       },
       "deterministicExpectation": {
-        "possibilityBandId": "p-band-3",
-        "consequenceBandId": "c-band-2",
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-5",
         "riskLevelId": "level-4"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -229,7 +229,7 @@
       },
       "deterministicExpectation": {
         "possibilityBandId": "p-band-2",
-        "consequenceBandId": "c-band-2",
+        "consequenceBandId": "c-band-3",
         "riskLevelId": "level-3"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -245,7 +245,7 @@
       },
       "deterministicExpectation": {
         "possibilityBandId": "p-band-1",
-        "consequenceBandId": "c-band-1",
+        "consequenceBandId": "c-band-2",
         "riskLevelId": "level-1"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -261,7 +261,7 @@
       },
       "deterministicExpectation": {
         "possibilityBandId": "p-band-3",
-        "consequenceBandId": "c-band-1",
+        "consequenceBandId": "c-band-2",
         "riskLevelId": "level-3"
       },
       "evidence": "configurations/risk-matrix.json",
@@ -276,9 +276,409 @@
         "consequenceScore": 4.0
       },
       "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-12",
+      "title": "风险矩阵映射 0.5/2.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 0.5,
+        "consequenceScore": 2.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-1"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-13",
+      "title": "风险矩阵映射 0.5/7.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 0.5,
+        "consequenceScore": 7.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-1"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-14",
+      "title": "风险矩阵映射 0.5/15.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 0.5,
+        "consequenceScore": 15.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-2"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-15",
+      "title": "风险矩阵映射 0.5/35.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 0.5,
+        "consequenceScore": 35.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-2"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-16",
+      "title": "风险矩阵映射 0.5/75.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 0.5,
+        "consequenceScore": 75.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-1",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-2"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-17",
+      "title": "风险矩阵映射 1.5/2.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 1.5,
+        "consequenceScore": 2.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-2"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-18",
+      "title": "风险矩阵映射 1.5/7.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 1.5,
+        "consequenceScore": 7.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-2"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-19",
+      "title": "风险矩阵映射 1.5/15.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 1.5,
+        "consequenceScore": 15.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-20",
+      "title": "风险矩阵映射 1.5/35.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 1.5,
+        "consequenceScore": 35.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-21",
+      "title": "风险矩阵映射 1.5/75.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 1.5,
+        "consequenceScore": 75.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-2",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-22",
+      "title": "风险矩阵映射 2.5/2.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 2.5,
+        "consequenceScore": 2.5
+      },
+      "deterministicExpectation": {
         "possibilityBandId": "p-band-3",
         "consequenceBandId": "c-band-1",
         "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-23",
+      "title": "风险矩阵映射 2.5/7.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 2.5,
+        "consequenceScore": 7.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-24",
+      "title": "风险矩阵映射 2.5/15.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 2.5,
+        "consequenceScore": 15.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-25",
+      "title": "风险矩阵映射 2.5/35.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 2.5,
+        "consequenceScore": 35.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-26",
+      "title": "风险矩阵映射 2.5/75.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 2.5,
+        "consequenceScore": 75.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-3",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-27",
+      "title": "风险矩阵映射 3.5/2.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 3.5,
+        "consequenceScore": 2.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-28",
+      "title": "风险矩阵映射 3.5/7.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 3.5,
+        "consequenceScore": 7.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-29",
+      "title": "风险矩阵映射 3.5/15.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 3.5,
+        "consequenceScore": 15.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-30",
+      "title": "风险矩阵映射 3.5/35.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 3.5,
+        "consequenceScore": 35.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-31",
+      "title": "风险矩阵映射 3.5/75.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 3.5,
+        "consequenceScore": 75.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-4",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-32",
+      "title": "风险矩阵映射 4.5/2.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 4.5,
+        "consequenceScore": 2.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-1",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-33",
+      "title": "风险矩阵映射 4.5/7.5",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 4.5,
+        "consequenceScore": 7.5
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-2",
+        "riskLevelId": "level-3"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-34",
+      "title": "风险矩阵映射 4.5/15.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 4.5,
+        "consequenceScore": 15.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-3",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-35",
+      "title": "风险矩阵映射 4.5/35.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 4.5,
+        "consequenceScore": 35.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-4",
+        "riskLevelId": "level-4"
+      },
+      "evidence": "configurations/risk-matrix.json",
+      "executionStatus": "not-executed"
+    },
+    {
+      "acceptanceCaseId": "SYN-BIZ-MATRIX-36",
+      "title": "风险矩阵映射 4.5/75.0",
+      "category": "risk-matrix",
+      "input": {
+        "likelihoodScore": 4.5,
+        "consequenceScore": 75.0
+      },
+      "deterministicExpectation": {
+        "possibilityBandId": "p-band-5",
+        "consequenceBandId": "c-band-5",
+        "riskLevelId": "level-4"
       },
       "evidence": "configurations/risk-matrix.json",
       "executionStatus": "not-executed"
@@ -459,7 +859,7 @@
       "input": {
         "likelihoodScore": 2.0,
         "consequenceScore": 6.0,
-        "riskMatrixVersion": "1"
+        "riskMatrixVersion": "2"
       },
       "deterministicExpectation": {
         "outcome": "level-3",

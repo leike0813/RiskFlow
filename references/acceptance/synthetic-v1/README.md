@@ -17,7 +17,7 @@
 | scenarios.json | 72 个用例的输入描述（开发 12 + 试运行 60），不含任何答案字段 |
 | expected.json | 候选预期，独立文件，候选标签未经人工复核 |
 | sources.json | 来源登记：只写已有 Artifact 的标识、定位与短摘录 |
-| acceptance-cases.json | 静态包异常用例（8 条，登记 mutation 与预期失败码）与业务/边界验收候选表（23 条），均标记未执行 |
+| acceptance-cases.json | 静态包异常用例（8 条，登记 mutation 与预期失败码）与业务/边界验收候选表（48 条），均标记未执行 |
 | monitoring.json | 监测序列修订、样本、样本工件与批次（生产公共 Schema） |
 | feedback.json | 处置反馈冻结输入行（生产公共 Schema） |
 | configurations/ | 11 类评估配置，逐个通过 AssessmentConfigurationDocumentV1Schema |
@@ -72,6 +72,8 @@ MinerU 五格式内容验收使用独立版本目录，保留本目录中的历�
 文本 PDF、扫描 PDF 与五格式关键字段清单；PNG、JPEG、DOCX 直接引用本目录中的原件。
 
 ## 使用边界
+
+风险矩阵为版本 2 的 5×5 合成配置：P 分界 0/1/2/3/4/5，C 分界 0/5/10/20/50/100，四级等级映射见 configurations/risk-matrix.json。细分区间保留原评分含义；正式运行须登记新修订并发布，历史评估继续引用原版本。25 格覆盖与边界候选是输入材料，不代表 UI 或业务验收通过。
 
 本包只提供输入材料与候选预期。它不写入业务数据库、不生成正式评估结论，也不代表甲方验收结论。
 把候选标签当作质量结论使用属于误用。

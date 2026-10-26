@@ -30,6 +30,17 @@ PACK_VERSION = "1"
 LABEL = "合成样本，待甲方复核"
 LABEL_STATUS = "candidate"
 
+MATRIX_VERSION = "2"
+MATRIX_P_BOUNDARIES = (0, 1, 2, 3, 4, 5)
+MATRIX_C_BOUNDARIES = (0, 5, 10, 20, 50, 100)
+MATRIX_LEVELS = (
+    (1, 1, 2, 2, 2),
+    (2, 2, 3, 3, 3),
+    (3, 3, 4, 4, 4),
+    (3, 3, 4, 4, 4),
+    (3, 3, 4, 4, 4),
+)
+
 PROJECT_ID = "synthetic-station-tunnel-project"
 PROJECT_NAME = "合成·岚江站站隧一体化工程"
 PROJECT_REVISION = {"entityId": "project-revision-synthetic-v1", "versionId": "1"}
@@ -304,18 +315,15 @@ def consequence_score(settlement: float) -> float:
     return band_score(settlement, SETTLEMENT_SCORE)
 
 
+def matrix_band(value: float, boundaries: tuple[int, ...]) -> int:
+    for index, (lower, upper) in enumerate(zip(boundaries, boundaries[1:])):
+        if lower <= value < upper or (index == len(boundaries) - 2 and value == upper):
+            return index
+    raise ValueError(f"value outside synthetic matrix axis: {value}")
+
+
 def risk_level(likelihood: float, consequence: float) -> str:
-    p_band = "p-band-1" if likelihood < 1 else ("p-band-2" if likelihood < 2 else "p-band-3")
-    c_band = "c-band-1" if consequence < 10 else "c-band-2"
-    cells = {
-        ("p-band-1", "c-band-1"): "level-1",
-        ("p-band-1", "c-band-2"): "level-2",
-        ("p-band-2", "c-band-1"): "level-2",
-        ("p-band-2", "c-band-2"): "level-3",
-        ("p-band-3", "c-band-1"): "level-3",
-        ("p-band-3", "c-band-2"): "level-4",
-    }
-    return cells[(p_band, c_band)]
+    return f"level-{MATRIX_LEVELS[matrix_band(likelihood, MATRIX_P_BOUNDARIES)][matrix_band(consequence, MATRIX_C_BOUNDARIES)]}"
 
 
 def threshold_breached(indicator: str, value: float) -> bool:
@@ -462,7 +470,7 @@ def configuration_document(definition_type: str, content: dict) -> dict:
 
 def build_configurations() -> list[tuple[str, dict]]:
     quantization = {"entityId": "quantization-interval-synthetic-v1", "versionId": "1"}
-    matrix_ref = {"entityId": "risk-matrix-synthetic-v1", "versionId": "1"}
+    matrix_ref = {"entityId": "risk-matrix-synthetic-v1", "versionId": MATRIX_VERSION}
 
     indicator_system = configuration_document(
         "indicator-system",
@@ -573,18 +581,17 @@ def build_configurations() -> list[tuple[str, dict]]:
         "risk-matrix",
         {
             "matrixId": "risk-matrix-synthetic-v1",
-            "matrixVersion": "1",
+            "matrixVersion": MATRIX_VERSION,
             "possibilityAxis": {
                 "bands": [
-                    {"bandId": "p-band-1", "lower": "0", "upper": "1"},
-                    {"bandId": "p-band-2", "lower": "1", "upper": "2"},
-                    {"bandId": "p-band-3", "lower": "2", "upper": "5"},
+                    {"bandId": f"p-band-{index + 1}", "lower": str(lower), "upper": str(upper)}
+                    for index, (lower, upper) in enumerate(zip(MATRIX_P_BOUNDARIES, MATRIX_P_BOUNDARIES[1:]))
                 ]
             },
             "consequenceAxis": {
                 "bands": [
-                    {"bandId": "c-band-1", "lower": "0", "upper": "10"},
-                    {"bandId": "c-band-2", "lower": "10", "upper": "100"},
+                    {"bandId": f"c-band-{index + 1}", "lower": str(lower), "upper": str(upper)}
+                    for index, (lower, upper) in enumerate(zip(MATRIX_C_BOUNDARIES, MATRIX_C_BOUNDARIES[1:]))
                 ]
             },
             "riskLevels": [
@@ -594,12 +601,9 @@ def build_configurations() -> list[tuple[str, dict]]:
                 {"levelId": "level-4", "ordinal": 4},
             ],
             "cells": [
-                {"possibilityBandId": "p-band-1", "consequenceBandId": "c-band-1", "riskLevelId": "level-1"},
-                {"possibilityBandId": "p-band-1", "consequenceBandId": "c-band-2", "riskLevelId": "level-2"},
-                {"possibilityBandId": "p-band-2", "consequenceBandId": "c-band-1", "riskLevelId": "level-2"},
-                {"possibilityBandId": "p-band-2", "consequenceBandId": "c-band-2", "riskLevelId": "level-3"},
-                {"possibilityBandId": "p-band-3", "consequenceBandId": "c-band-1", "riskLevelId": "level-3"},
-                {"possibilityBandId": "p-band-3", "consequenceBandId": "c-band-2", "riskLevelId": "level-4"},
+                {"possibilityBandId": f"p-band-{p + 1}", "consequenceBandId": f"c-band-{c + 1}", "riskLevelId": f"level-{level}"}
+                for p, levels in enumerate(MATRIX_LEVELS)
+                for c, level in enumerate(levels)
             ],
         },
     )
@@ -1469,16 +1473,23 @@ def build_acceptance_cases() -> dict:
 
 MATRIX_SAMPLES = [
     ("1", 0.8, 4.0, "p-band-1", "c-band-1", "level-1"),
-    ("2", 0.8, 12.0, "p-band-1", "c-band-2", "level-2"),
+    ("2", 0.8, 12.0, "p-band-1", "c-band-3", "level-2"),
     ("3", 1.6, 4.0, "p-band-2", "c-band-1", "level-2"),
-    ("4", 1.6, 12.0, "p-band-2", "c-band-2", "level-3"),
-    ("5", 3.2, 4.0, "p-band-3", "c-band-1", "level-3"),
-    ("6", 4.8, 100.0, "p-band-3", "c-band-2", "level-4"),
-    ("7", 1.0, 10.0, "p-band-2", "c-band-2", "level-3"),
-    ("8", 0.999, 9.999, "p-band-1", "c-band-1", "level-1"),
-    ("9", 2.0, 9.99, "p-band-3", "c-band-1", "level-3"),
-    ("10", 5.0, 4.0, "p-band-3", "c-band-1", "level-3"),
+    ("4", 1.6, 12.0, "p-band-2", "c-band-3", "level-3"),
+    ("5", 3.2, 4.0, "p-band-4", "c-band-1", "level-3"),
+    ("6", 4.8, 100.0, "p-band-5", "c-band-5", "level-4"),
+    ("7", 1.0, 10.0, "p-band-2", "c-band-3", "level-3"),
+    ("8", 0.999, 9.999, "p-band-1", "c-band-2", "level-1"),
+    ("9", 2.0, 9.99, "p-band-3", "c-band-2", "level-3"),
+    ("10", 5.0, 4.0, "p-band-5", "c-band-1", "level-3"),
 ]
+
+MATRIX_SAMPLES.extend(
+    (str(12 + p * 5 + c), (p_lower + p_upper) / 2, (c_lower + c_upper) / 2,
+     f"p-band-{p + 1}", f"c-band-{c + 1}", f"level-{MATRIX_LEVELS[p][c]}")
+    for p, (p_lower, p_upper) in enumerate(zip(MATRIX_P_BOUNDARIES, MATRIX_P_BOUNDARIES[1:]))
+    for c, (c_lower, c_upper) in enumerate(zip(MATRIX_C_BOUNDARIES, MATRIX_C_BOUNDARIES[1:]))
+)
 
 
 def build_business_acceptance_cases() -> list[dict]:
@@ -1612,7 +1623,7 @@ def build_business_acceptance_cases() -> list[dict]:
             "historical-replay",
             "历史重放",
             "traceability",
-            {"likelihoodScore": 2.0, "consequenceScore": 6.0, "riskMatrixVersion": "1"},
+            {"likelihoodScore": 2.0, "consequenceScore": 6.0, "riskMatrixVersion": MATRIX_VERSION},
             {"outcome": "level-3", "replayStable": True},
             "configurations/risk-matrix.json",
         ),
@@ -2741,14 +2752,23 @@ def check() -> None:
         for row in matrix_rows
         if "possibilityBandId" in row["deterministicExpectation"]
     }
-    require(len(covered_cells) == 6, "矩阵 6 个单元格未全覆盖")
+    require(len(covered_cells) == 25, "矩阵 25 个单元格未全覆盖")
     closed_upper = [
         row
         for row in matrix_rows
         if row["input"]["likelihoodScore"] == 5.0
-        and row["deterministicExpectation"].get("possibilityBandId") == "p-band-3"
+        and row["deterministicExpectation"].get("possibilityBandId") == "p-band-5"
     ]
-    require(bool(closed_upper), "末带上界闭合语义缺失（P=5.0 应落在 p-band-3）")
+    require(bool(closed_upper), "末带上界闭合语义缺失（P=5.0 应落在 p-band-5）")
+    for boundaries in (MATRIX_P_BOUNDARIES, MATRIX_C_BOUNDARIES):
+        for index, boundary in enumerate(boundaries):
+            require(matrix_band(boundary, boundaries) == min(index, 4), "矩阵边界归属错误")
+        for value in (-0.001, boundaries[-1] + 0.001):
+            try:
+                matrix_band(value, boundaries)
+            except ValueError:
+                continue
+            require(False, "矩阵越界值未拒绝")
     require(
         any(
             row["input"]["likelihoodScore"] > 5.0
@@ -2782,10 +2802,10 @@ def check() -> None:
     )
     matrix = next(item for item in configurations if item["definitionType"] == "risk-matrix")
     require(
-        len(matrix["content"]["possibilityAxis"]["bands"]) == 3
-        and len(matrix["content"]["consequenceAxis"]["bands"]) == 2
-        and len(matrix["content"]["cells"]) == 6,
-        "风险矩阵不是 3×2 形状",
+        len(matrix["content"]["possibilityAxis"]["bands"]) == 5
+        and len(matrix["content"]["consequenceAxis"]["bands"]) == 5
+        and len(matrix["content"]["cells"]) == 25,
+        "风险矩阵不是 5×5 形状",
     )
     thresholds = next(
         item for item in configurations if item["definitionType"] == "monitoring-warning-threshold"

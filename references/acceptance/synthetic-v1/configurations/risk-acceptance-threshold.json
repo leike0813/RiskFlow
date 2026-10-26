@@ -15,7 +15,7 @@
   "content": {
     "riskMatrixRef": {
       "entityId": "risk-matrix-synthetic-v1",
-      "versionId": "1"
+      "versionId": "2"
     },
     "thresholds": [
       {

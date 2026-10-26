@@ -1,0 +1,651 @@
+{
+  "change": "restore-approved-ui-prototype",
+  "task": "IP-08 / 3.1",
+  "date": "2026-10-26",
+  "qualification": "合成样本，待甲方复核",
+  "projectId": "demo-c32-project",
+  "projectRevisionRef": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "demo-c32-project",
+      "versionId": "1"
+    }
+  },
+  "sourceVersionRefs": [
+    {
+      "entityId": "s_8c79d2bf12558fa45b039bb369a6eaf2",
+      "versionId": "1"
+    },
+    {
+      "entityId": "s_9a4f0e0c0545731e69422cc73319f96e",
+      "versionId": "1"
+    }
+  ],
+  "browser": "153.0.8010.12",
+  "method": {
+    "server": "startBusinessBrowserServer({dashboardAcceptance:true}) 加载正式生产构建、真实 API 与业务种子",
+    "window": "Chromium viewport:null；CDP Browser.setWindowBounds 设置外窗口并回读 bounds，未设置模拟 viewport",
+    "zoom": "xdotool 向 --class=riskflow-ui-restoration-zoom 的 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom、deviceScaleFactor 或 pageScaleFactor",
+    "screenshot": "CDP Page.captureScreenshot 不传 CSS clip，保存原生缩放后的完整可视区域",
+    "runner": "xvfb-run -a -s '-screen 0 2560x1440x24' node apps/web/test/browser/ui-restoration-native-zoom.mjs",
+    "checks": "六个组合逐项检查总览标题与业务内容、矩阵真实 DOM 网格（从格子坐标推导行列，不假定 5x5；允许无落点）、资料目录非空表格、搜索开关、导航折叠、右栏关闭；窄宽同时收起左右面板后核对实际布局变化",
+    "scrolling": "二维区域仅在 scrollWidth 大于 clientWidth 且实际改变 scrollLeft 时记为 scrolled；无溢出记为 false",
+    "errors": "浏览器 pageerror 和页面崩溃立即失败，空页不以 h1 或 DOM 挂载视为通过",
+    "transport": "浏览器访问真实 HTTPS loopback（自签证书仅忽略信任）；Secure/SameSite Cookie 和业务请求未降级"
+  },
+  "results": [
+    {
+      "combination": "1280x720@100",
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1280,
+          720
+        ],
+        "inner": [
+          1280,
+          633
+        ],
+        "dpr": 1
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 776,
+            "gridTemplateColumns": "152px 776px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.015625,
+            "mainWidth": 1232,
+            "gridTemplateColumns": "48px 1232px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 696,
+          "scrollWidth": 696,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1280x720-100-overview.png",
+        "native-zoom/ip08-1280x720-100-overview-panels-collapsed.png",
+        "native-zoom/ip08-1280x720-100-assessment-matrix.png",
+        "native-zoom/ip08-1280x720-100-documents.png"
+      ]
+    },
+    {
+      "combination": "1280x720@200",
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1280,
+          720
+        ],
+        "inner": [
+          640,
+          316
+        ],
+        "dpr": 2
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 136,
+            "gridTemplateColumns": "152px 136px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.0078125,
+            "mainWidth": 592,
+            "gridTemplateColumns": "48px 592px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 71,
+          "scrollWidth": 578,
+          "overflow": true,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 240,
+          "scrolled": true,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1280x720-200-overview.png",
+        "native-zoom/ip08-1280x720-200-overview-panels-collapsed.png",
+        "native-zoom/ip08-1280x720-200-assessment-matrix.png",
+        "native-zoom/ip08-1280x720-200-documents.png"
+      ]
+    },
+    {
+      "combination": "1440x900@100",
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1440,
+          900
+        ],
+        "inner": [
+          1440,
+          813
+        ],
+        "dpr": 1
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 936,
+            "gridTemplateColumns": "152px 936px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.015625,
+            "mainWidth": 1392,
+            "gridTemplateColumns": "48px 1392px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 871,
+          "scrollWidth": 871,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1440x900-100-overview.png",
+        "native-zoom/ip08-1440x900-100-overview-panels-collapsed.png",
+        "native-zoom/ip08-1440x900-100-assessment-matrix.png",
+        "native-zoom/ip08-1440x900-100-documents.png"
+      ]
+    },
+    {
+      "combination": "1440x900@200",
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1440,
+          900
+        ],
+        "inner": [
+          720,
+          406
+        ],
+        "dpr": 2
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 216,
+            "gridTemplateColumns": "152px 216px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.0078125,
+            "mainWidth": 672,
+            "gridTemplateColumns": "48px 672px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 151,
+          "scrollWidth": 578,
+          "overflow": true,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 240,
+          "scrolled": true,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1440x900-200-overview.png",
+        "native-zoom/ip08-1440x900-200-overview-panels-collapsed.png",
+        "native-zoom/ip08-1440x900-200-assessment-matrix.png",
+        "native-zoom/ip08-1440x900-200-documents.png"
+      ]
+    },
+    {
+      "combination": "1920x1080@100",
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1920,
+          1080
+        ],
+        "inner": [
+          1920,
+          993
+        ],
+        "dpr": 1
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 1416,
+            "gridTemplateColumns": "152px 1416px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.015625,
+            "mainWidth": 1872,
+            "gridTemplateColumns": "48px 1872px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 1351,
+          "scrollWidth": 1351,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1920x1080-100-overview.png",
+        "native-zoom/ip08-1920x1080-100-overview-panels-collapsed.png",
+        "native-zoom/ip08-1920x1080-100-assessment-matrix.png",
+        "native-zoom/ip08-1920x1080-100-documents.png"
+      ]
+    },
+    {
+      "combination": "1920x1080@200",
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1920,
+          1080
+        ],
+        "inner": [
+          960,
+          496
+        ],
+        "dpr": 2
+      },
+      "urls": {
+        "overview": "https://127.0.0.1:35643/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "assessmentMatrix": "https://127.0.0.1:35643/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+        "documents": "https://127.0.0.1:35643/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D"
+      },
+      "overview": {
+        "heading": "本工程风险态势",
+        "search": {
+          "opened": true,
+          "inputVisible": true,
+          "escapeClosed": true,
+          "triggerRefocused": true
+        },
+        "navigationCollapse": {
+          "reachable": true,
+          "collapsed": true,
+          "expanded": {
+            "navWidth": 152,
+            "dockWidth": 352,
+            "mainWidth": 456,
+            "gridTemplateColumns": "152px 456px 352px"
+          },
+          "collapsedLayout": {
+            "navWidth": 48,
+            "dockWidth": 99.0078125,
+            "mainWidth": 912,
+            "gridTemplateColumns": "48px 912px"
+          }
+        },
+        "rightDockClose": {
+          "reachable": true,
+          "closed": true,
+          "reopenControlVisible": true
+        }
+      },
+      "assessmentMatrix": {
+        "heading": "风险矩阵",
+        "chartVisible": true,
+        "geometry": {
+          "cells": 6,
+          "columns": 2,
+          "rows": 3,
+          "plots": 0
+        },
+        "scroll": {
+          "found": false,
+          "element": null,
+          "overflow": false,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 0,
+          "scrolled": false,
+          "pageOverflow": false
+        }
+      },
+      "documents": {
+        "heading": "资料目录",
+        "rows": 3,
+        "nonEmpty": true,
+        "scroll": {
+          "found": true,
+          "element": "data-table-host",
+          "clientWidth": 391,
+          "scrollWidth": 578,
+          "overflow": true,
+          "scrollLeftBefore": 0,
+          "scrollLeftAfter": 187,
+          "scrolled": true,
+          "pageOverflow": false
+        }
+      },
+      "screenshots": [
+        "native-zoom/ip08-1920x1080-200-overview.png",
+        "native-zoom/ip08-1920x1080-200-overview-panels-collapsed.png",
+        "native-zoom/ip08-1920x1080-200-assessment-matrix.png",
+        "native-zoom/ip08-1920x1080-200-documents.png"
+      ]
+    }
+  ],
+  "pageErrors": []
+}

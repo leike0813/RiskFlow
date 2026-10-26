@@ -578,7 +578,10 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   // ---- C34 风险评估只读（design D-04）----
   /** C11 实现的评估启动输入候选窄读：适用性快照与外部事件两个目录。 */
   readonly entryContext: AssessmentEntryContextReadPortV1;
-  readonly configuration?: Pick<PostgresAssessmentConfigurationAdapter, "readConfigurationMembers">;
+  readonly configuration?: Pick<
+    PostgresAssessmentConfigurationAdapter,
+    "readConfigurationMembers" | "readPublishedConfigurationMember"
+  >;
   /** C30 实现的运行投影窄读：按精确运行引用返回已登记的阶段与结果引用。 */
   readonly runRead: AssessmentRunReadPortV1;
   /** C30 实现的入口元数据窄读：重评前驱、原因与变化引用只来自已登记入口事实。 */
@@ -3023,6 +3026,43 @@ export class PostgresRiskAssessmentEngine
         );
       }
       const recordedAssessmentCount = this.#dashboardCount(total.count, request.queryId);
+      const scoreGroups = await query
+        .select([
+          sql<string>`i.snapshot_payload -> 'riskMatrixRef' ->> 'entityId'`.as("matrix_entity_id"),
+          sql<string>`i.snapshot_payload -> 'riskMatrixRef' ->> 'versionId'`.as(
+            "matrix_version_id",
+          ),
+          "r.likelihood_score_canonical",
+          "r.consequence_score_canonical",
+          "r.risk_level_id",
+          sql<string>`count(*)`.as("count"),
+        ])
+        .groupBy(sql`i.snapshot_payload -> 'riskMatrixRef' ->> 'entityId'`)
+        .groupBy(sql`i.snapshot_payload -> 'riskMatrixRef' ->> 'versionId'`)
+        .groupBy([
+          "r.likelihood_score_canonical",
+          "r.consequence_score_canonical",
+          "r.risk_level_id",
+        ])
+        .orderBy(sql`i.snapshot_payload -> 'riskMatrixRef' ->> 'entityId'`)
+        .orderBy(sql`i.snapshot_payload -> 'riskMatrixRef' ->> 'versionId'`)
+        .orderBy("r.likelihood_score_canonical")
+        .orderBy("r.consequence_score_canonical")
+        .orderBy("r.risk_level_id")
+        .limit(RISK_DASHBOARD_GROUP_LIMIT_V1 + 1)
+        .execute();
+      if (scoreGroups.length > RISK_DASHBOARD_GROUP_LIMIT_V1) {
+        throw new RiskAssessmentReadFailure(
+          this.#readBlocked(request.queryId, "dashboard-group-limit"),
+        );
+      }
+      const scoreCounts = scoreGroups.map((row) => ({
+        riskMatrixRef: { entityId: row.matrix_entity_id, versionId: row.matrix_version_id },
+        likelihoodScore: Number(row.likelihood_score_canonical),
+        consequenceScore: Number(row.consequence_score_canonical),
+        riskLevelId: row.risk_level_id,
+        count: this.#dashboardCount(row.count, request.queryId),
+      }));
       const matrixLevelCounts = groups.map((row) => ({
         riskMatrixRef: { entityId: row.matrix_entity_id, versionId: row.matrix_version_id },
         riskLevelId: row.risk_level_id,
@@ -3093,6 +3133,7 @@ export class PostgresRiskAssessmentEngine
         data: {
           recordedAssessmentCount,
           matrixLevelCounts,
+          scoreCounts,
         },
         events: rows.map((row) => ({
           source: "assessments" as const,
@@ -3409,6 +3450,9 @@ export class PostgresRiskAssessmentEngine
       const last = states.get(candidate.riskInputKey);
       items.push({
         riskInput: candidate.riskInput,
+        ...(candidate.riskEventSummary === undefined
+          ? {}
+          : { riskEventSummary: candidate.riskEventSummary }),
         spatialScopeRefs: candidate.spatialScopeRefs,
         assessmentState: last === undefined ? "unassessed" : "assessed",
         ...(last === undefined ? {} : { lastAssessmentRecordRef: last }),
@@ -3476,6 +3520,7 @@ export class PostgresRiskAssessmentEngine
           reference: item.riskRecordRef.reference,
         } as RiskInputVersionRefV1,
         riskInputKey: `risk-record ${item.riskRecordRef.reference.entityId}`,
+        riskEventSummary: item.riskEventSummary,
         spatialScopeRefs: item.spatialScopeRefs,
         evidenceReferences: item.evidenceReferences,
       })),
@@ -3839,6 +3884,58 @@ export class PostgresRiskAssessmentEngine
       }
       items.push(this.#catalogItemOf(row, preparation, context.decision, command.queryId));
     }
+    const refs = items.flatMap((item) =>
+      item.riskInput.kind === "standardized-risk-record"
+        ? [{ kind: "standardized-risk-record" as const, reference: item.riskInput.reference }]
+        : [],
+    );
+    if (refs.length > 0) {
+      const invocationId = `${command.queryId}:record-names`;
+      try {
+        const authorization = await this.#authorizeFor(
+          {
+            branch: "risk-identification.record-catalog",
+            invocationId,
+            projectId: command.projectId,
+            actorId: command.actorId,
+            requestedAt: command.requestedAt,
+            requestedSpatialScopeRefs: verified.spatialScopeRefs,
+            requestedSourceVersionRefs: [],
+          },
+          "risk-identification.read",
+        );
+        const read = await this.#recordCatalog.read({
+          kind: "record-catalog",
+          queryId: invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          authorization,
+          payload: { recordRefs: refs, pageSize: 50 },
+        });
+        if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
+        if (read.kind === "succeeded" && read.result.kind === "record-catalog") {
+          const names = new Map(
+            read.result.items.map((item) => [
+              versionKey(item.riskRecordRef.reference),
+              item.riskEventSummary,
+            ]),
+          );
+          for (let index = 0; index < items.length; index += 1) {
+            const item = items[index]!;
+            if (item.riskInput.kind !== "standardized-risk-record") continue;
+            const riskEventSummary = names.get(versionKey(item.riskInput.reference));
+            if (riskEventSummary !== undefined) items[index] = { ...item, riskEventSummary };
+          }
+        }
+      } catch (error) {
+        const denied =
+          error instanceof AccessServiceError
+            ? error.details.code === "AUTHORIZATION_DENIED"
+            : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
+        if (!denied) throw error;
+      }
+    }
     return RiskAssessmentReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -4000,6 +4097,16 @@ export class PostgresRiskAssessmentEngine
       command.queryId,
     );
     if (command.payload.operation === "record-catalog") {
+      if (command.payload.recordRefs !== undefined)
+        query = query.where(
+          sql<SqlBool>`(${sql.join(
+            command.payload.recordRefs.map(
+              (ref) =>
+                sql`(r.record_id = ${ref.reference.entityId} AND r.version_id = ${ref.reference.versionId})`,
+            ),
+            sql` OR `,
+          )})`,
+        );
       if (command.payload.entryMode !== undefined)
         query = query.where("p.entry_mode", "=", command.payload.entryMode);
       if (command.payload.riskMatrixVersion !== undefined)
@@ -4253,7 +4360,16 @@ export class PostgresRiskAssessmentEngine
       changedInputRefs: metadata?.changedInputRefs ?? [],
       applicability: decision.decision.applicability,
       configurationRefs: decision.decision.configurationRefs,
-      indicators: this.#indicatorExplanations(decision.decision, values, command.queryId),
+      indicators: this.#indicatorExplanations(
+        decision.decision,
+        values,
+        command.queryId,
+        await this.#indicatorNames(
+          command,
+          verified,
+          decision.decision.configurationRefs.indicatorSystemRef,
+        ),
+      ),
       axes: {
         possibility: this.#axisOf(decision.decision.axisScores.possibility),
         consequence: this.#axisOf(decision.decision.axisScores.consequence),
@@ -4279,11 +4395,57 @@ export class PostgresRiskAssessmentEngine
     return RiskAssessmentReadResultV1Schema.parse({ kind: "succeeded", result: view });
   }
 
+  async #indicatorNames(
+    command: RiskAssessmentReadQueryV1,
+    verified: AuthorizationContextV1,
+    releaseRef: VersionReference,
+  ): Promise<ReadonlyMap<string, string>> {
+    if (this.#configuration === undefined) return new Map();
+    const requestId = `${command.queryId}:indicator-names`;
+    try {
+      const authorization = await this.#authorizeFor(
+        {
+          branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
+          invocationId: requestId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+        },
+        BASIS_READ_CAPABILITY,
+      );
+      const member = await this.#configuration.readPublishedConfigurationMember({
+        projectId: command.projectId,
+        requestId,
+        releaseRef,
+        authorization,
+      });
+      if (member === undefined) return new Map();
+      const document = AssessmentConfigurationDocumentV1Schema.parse(member.body);
+      if (document.definitionType !== "indicator-system") {
+        throw this.#readBlocked(command.queryId, "indicator-system-type-mismatch");
+      }
+      return new Map(
+        document.content.indicators.flatMap((indicator) =>
+          indicator.name === undefined ? [] : [[indicator.indicatorId, indicator.name] as const],
+        ),
+      );
+    } catch (error) {
+      const denied =
+        error instanceof AccessServiceError
+          ? error.details.code === "AUTHORIZATION_DENIED"
+          : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
+      if (!denied) throw error;
+      return new Map();
+    }
+  }
+
   /** 指标解释逐项取自保存的实际值集与同记录的规则引用，不在读侧重算得分。 */
   #indicatorExplanations(
     decision: AssessmentDecisionArtifactV1,
     values: LoadedValueSetV1,
     causalRunId: string,
+    names: ReadonlyMap<string, string>,
   ): AssessmentRecordViewV1["indicators"] {
     const byId = new Map(values.values.values.map((value) => [value.indicatorId, value]));
     return decision.rules.map((rule) => {
@@ -4295,6 +4457,7 @@ export class PostgresRiskAssessmentEngine
       }
       return {
         indicatorId: rule.indicatorId,
+        ...(names.has(rule.indicatorId) ? { name: names.get(rule.indicatorId)! } : {}),
         actualValue: value.actualValue,
         canonicalValue: value.canonicalValue,
         ...(value.canonicalUnit === undefined ? {} : { canonicalUnit: value.canonicalUnit }),
@@ -4872,6 +5035,7 @@ class RiskAssessmentReadFailure extends Error {
 
 interface PendingCandidatePageV1 {
   readonly items: readonly {
+    readonly riskEventSummary?: string;
     readonly riskInput: RiskInputVersionRefV1;
     readonly riskInputKey: string;
     readonly spatialScopeRefs: SpatialScopeRefV1[];

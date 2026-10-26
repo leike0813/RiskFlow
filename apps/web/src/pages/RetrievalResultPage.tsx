@@ -1,11 +1,10 @@
 import { makeSafeHttpError } from "../api/http";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { C09HttpError } from "../api/http";
 import { useEngineering, type PageState } from "../api/engineering";
 import { readRetrievalResult, type RetrievalResultView } from "../api/operations";
@@ -16,6 +15,8 @@ const SOURCE_KIND_LABEL: Record<string, string> = {
   "standard-library": "标准规范库",
   "case-library": "案例库",
 };
+
+const textValue = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /**
  * 检索结果查看页：只作为深链目标，按 URL 中的精确 knowledgeQueryResultRef 呈现已登记
@@ -69,12 +70,12 @@ export default function RetrievalResultPage() {
   }, [selector.projectId, resultEntityId, resultVersionId]);
 
   return (
-    <AppShell activeNav="knowledge">
+    <>
       <div className="page">
         <div className="page-header">
           <div>
             <div className="page-title">检索结果</div>
-            <div className="page-subtitle">已登记检索事实的只读呈现，按精确结果引用重建</div>
+            <div className="page-subtitle">本次检索命中的资料、工序与风险机理</div>
           </div>
         </div>
 
@@ -97,23 +98,25 @@ export default function RetrievalResultPage() {
 
         {state.kind === "ready" && state.value.kind === "hybrid-evidence" && (
           <>
-            <Card
-              title="混合检索命中"
-              extra={
-                <VersionTag>
-                  策略 {state.value.policyRef.entityId}@{state.value.policyRef.versionId}
-                </VersionTag>
-              }
-            >
+            <Card title="检索命中" extra={<span>命中 {state.value.hits.length} 条</span>}>
               <DataTable
                 columns={[
                   { key: "rank", title: "名次", width: 56, align: "center" },
-                  { key: "sourceEntryId", title: "条目标识" },
                   {
                     key: "sourceKind",
                     title: "来源库",
                     render: (row) =>
                       SOURCE_KIND_LABEL[String(row.sourceKind)] ?? String(row.sourceKind),
+                  },
+                  {
+                    key: "sourceEntryId",
+                    title: "命中条目",
+                    render: (row) => (
+                      <div>
+                        <div>名称未登记</div>
+                        <div className="rr-subline mono">{String(row.sourceEntryId)}</div>
+                      </div>
+                    ),
                   },
                   {
                     key: "fusionScore",
@@ -137,22 +140,35 @@ export default function RetrievalResultPage() {
                 rows={state.value.hits.map((hit) => ({ ...hit }))}
               />
               <div className="rr-note">
-                排序信号为 RRF 融合名次与分值，不是风险置信度，不参与 P/C、矩阵与预警判定。
+                排序分数只反映检索匹配度，不参与风险等级、矩阵与预警判定。
               </div>
             </Card>
+            <TechnicalDetails
+              items={[
+                {
+                  label: "检索结果",
+                  value: `${state.value.knowledgeQueryResultRef.reference.entityId}@${state.value.knowledgeQueryResultRef.reference.versionId}`,
+                },
+                {
+                  label: "检索策略",
+                  value: `${state.value.policyRef.entityId}@${state.value.policyRef.versionId}`,
+                },
+                ...state.value.hits.flatMap((hit) => [
+                  { label: "命中条目", value: hit.sourceEntryId },
+                  {
+                    label: "来源版本",
+                    value: `${hit.sourceReleaseRef.reference.entityId}@${hit.sourceReleaseRef.reference.versionId}`,
+                  },
+                ]),
+              ]}
+            />
           </>
         )}
 
         {state.kind === "ready" && state.value.kind === "relationship-context" && (
           <>
             <Card
-              title={`当前工序节点：${state.value.nodeId}`}
-              extra={
-                <VersionTag>
-                  工序模型发布{" "}
-                  {state.value.releaseBinding.processModelReleaseRef.reference.entityId}
-                </VersionTag>
-              }
+              title={`当前工序：${textValue(state.value.currentNode.processKind) || "工序名称未登记"}`}
             >
               <RelationshipNode node={state.value.currentNode} />
             </Card>
@@ -162,9 +178,7 @@ export default function RetrievalResultPage() {
               ) : (
                 <DataTable
                   columns={[
-                    { key: "nodeId", title: "节点标识" },
                     { key: "processKind", title: "工序" },
-                    { key: "edgeId", title: "边标识" },
                     { key: "relationType", title: "关系类型" },
                     {
                       key: "upstream",
@@ -182,8 +196,14 @@ export default function RetrievalResultPage() {
               ) : (
                 <DataTable
                   columns={[
-                    { key: "mechanismId", title: "机理标识" },
                     { key: "mechanismType", title: "机理类型" },
+                    {
+                      key: "mechanismId",
+                      title: "机理条目",
+                      render: (row) => (
+                        <span className="rr-subline mono">{String(row.mechanismId)}</span>
+                      ),
+                    },
                   ]}
                   rows={state.value.mechanisms.map((mechanism) => ({ ...mechanism }))}
                 />
@@ -195,17 +215,40 @@ export default function RetrievalResultPage() {
               ) : (
                 <DataTable
                   columns={[
-                    { key: "mechanismId", title: "机理标识" },
                     { key: "reasonCode", title: "筛除原因码" },
+                    {
+                      key: "mechanismId",
+                      title: "机理条目",
+                      render: (row) => (
+                        <span className="rr-subline mono">{String(row.mechanismId)}</span>
+                      ),
+                    },
                   ]}
                   rows={state.value.excludedMechanisms.map((excluded) => ({ ...excluded }))}
                 />
               )}
             </Card>
+            <TechnicalDetails
+              items={[
+                {
+                  label: "检索结果",
+                  value: `${state.value.knowledgeQueryResultRef.reference.entityId}@${state.value.knowledgeQueryResultRef.reference.versionId}`,
+                },
+                { label: "当前工序", value: state.value.nodeId },
+                ...state.value.neighborNodes.flatMap((node) => [
+                  { label: "邻接工序", value: textValue(node.nodeId) },
+                  { label: "依赖边", value: textValue(node.edgeId) },
+                ]),
+                {
+                  label: "工序模型版本",
+                  value: `${state.value.releaseBinding.processModelReleaseRef.reference.entityId}@${state.value.releaseBinding.processModelReleaseRef.reference.versionId}`,
+                },
+              ]}
+            />
           </>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }
 

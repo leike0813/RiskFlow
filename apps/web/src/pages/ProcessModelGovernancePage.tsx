@@ -1,7 +1,6 @@
 import { useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { SectionTabs } from "../components/SectionTabs";
-import { useEngineering, useProjectPath } from "../api/engineering";
+import { useProjectPath } from "../api/engineering";
 import type { GovernanceBodyView, KindRef } from "../api/operations";
 import {
   GovernanceCatalogSection,
@@ -16,7 +15,6 @@ import "./ProcessModelPage.css";
  * 工序模型治理：与识别业务只读视图共享已解析的模型内容，但各自拥有选择与状态。
  */
 export default function ProcessModelGovernancePage() {
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const entries = searchParams.getAll("entry");
@@ -32,10 +30,7 @@ export default function ProcessModelGovernancePage() {
   ].some((key) => searchParams.has(key));
 
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -78,6 +73,6 @@ export default function ProcessModelGovernancePage() {
           }}
         />
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -35,7 +35,6 @@ import {
   type ContentArtifactRefV1,
   type ModuleErrorV1,
   type ProjectRevisionRefV1,
-  type RiskIdentificationReadPortV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
@@ -53,6 +52,7 @@ import type { CompositeConfidence, StandardizedRiskRecord } from "@riskflow/cont
 
 import { bootstrapInitialSystemAdministrator } from "../../src/auth/index.js";
 import { createPostgresRiskCandidateFinalizationAdapter } from "../../src/identification/candidate-finalization/index.js";
+import { createPostgresRiskIdentificationReadAdapter } from "../../src/identification/read/index.js";
 import {
   createAssessmentEntryContextReadPort,
   PostgresEngineeringContextSourceRegistry,
@@ -1161,11 +1161,7 @@ export const startRiskAssessmentEngineFixture = async (
 
   // 组合根为 C11 冻结的监测读取接缝注入资料版本（风险输入证据同源）。
   // 记录解释与重评历史依赖 C30 已登记的运行事实（design D-12），因此这里注入真实 C30 适配器的
-  // 两个窄读端口；C33 风险记录目录仍保持显式未接线，一旦被误调用立即失败，
-  // 绝不用成功空结果冒充已实现读取。
-  const unwiredReadDependency = (label: string): never => {
-    throw new Error(`C25 fixture seam 之外的读依赖未接线：${label}`);
-  };
+  // 两个窄读端口；风险名称沿 C33 真实目录及相同授权读取。
   const authorizedArtifactStore = createDeploymentAuthorizedArtifactStoreV1({
     access,
     store: {
@@ -1185,9 +1181,11 @@ export const startRiskAssessmentEngineFixture = async (
     authorization: access,
     now: () => new Date(T0),
   });
-  const unusedRecordCatalog: RiskIdentificationReadPortV1 = {
-    read: async () => unwiredReadDependency("recordCatalog.read"),
-  };
+  const recordCatalog = createPostgresRiskIdentificationReadAdapter({
+    db: postgres.runtime.db,
+    artifactStore: currentArtifactStore,
+    authorization: access,
+  });
   let scoringConfigurationReady = true;
   const engine = createPostgresRiskAssessmentEngine({
     db: postgres.runtime.db,
@@ -1198,6 +1196,26 @@ export const startRiskAssessmentEngineFixture = async (
     riskInputFacts,
     basisReader,
     configuration: {
+      readPublishedConfigurationMember: async (input) => {
+        const member = configurationMembers.find(
+          (candidate) =>
+            JSON.stringify(candidate.releaseRef) ===
+            JSON.stringify({ kind: "knowledge-release", reference: input.releaseRef }),
+        );
+        if (
+          member === undefined ||
+          !isAssessmentConfigurationDefinitionTypeV1(member.definitionType)
+        )
+          return undefined;
+        return {
+          body: {
+            ...configurationDocuments[member.definitionType],
+            projectRevisionRef,
+            configurationSetRef: CONFIGURATION_SET_REF,
+          },
+          sha256: member.contentDigest,
+        };
+      },
       readConfigurationMembers: async () =>
         scoringConfigurationReady
           ? {
@@ -1231,7 +1249,7 @@ export const startRiskAssessmentEngineFixture = async (
     entryContext: createAssessmentEntryContextReadPort(registry),
     runRead: workflow.runRead,
     entriesRead: workflow.entriesRead,
-    recordCatalog: unusedRecordCatalog,
+    recordCatalog,
     now: () => new Date(T0),
   });
 

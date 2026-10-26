@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { Icon } from "../components/icons";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useProjectPath } from "../api/engineering";
 import type {
   AgentTaskDetailView,
@@ -25,6 +26,8 @@ import "./AgentDock.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
+
+const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 /** Provider 用空串表示「没有错误」；空串不是一条失败事实。 */
 const failureText = (error: string | undefined): string | undefined =>
@@ -68,18 +71,18 @@ export function AgentDockContent({
     return (
       <>
         <div className="agent-dock-body">
-          <section className="ag-card" aria-label="当前工程的 Agent 任务">
-            <h3 className="ag-card-title">当前工程的 Agent 任务</h3>
+          <section className="ag-card" aria-label="当前工程的助手任务">
+            <h3 className="ag-card-title">当前工程的助手任务</h3>
             {failure !== undefined ? (
-              <AgentEmpty>{`读取任务失败（${failure}）。`}</AgentEmpty>
+              <AgentEmpty>暂时无法读取助手任务，请稍后重试。</AgentEmpty>
             ) : taskRef !== undefined ? (
               <AgentEmpty>正在读取任务详情…</AgentEmpty>
             ) : list === undefined ? (
               <AgentEmpty>
-                {loading ? "正在读取当前工程的 Agent 任务…" : "尚未读取到任务列表。"}
+                {loading ? "正在读取当前工程的助手任务…" : "尚未读取到任务列表。"}
               </AgentEmpty>
             ) : list.items.length === 0 ? (
-              <AgentEmpty>当前工程暂无 Agent 任务。</AgentEmpty>
+              <AgentEmpty>当前工程暂无助手任务。</AgentEmpty>
             ) : (
               <ul className="agent-dock-tasks">
                 {list.items.map((item) => (
@@ -91,22 +94,29 @@ export function AgentDockContent({
                       className="agent-dock-task"
                       onClick={() => onSelectTask(item.agentTaskRef)}
                     >
-                      <span className="agent-dock-task-ref mono">
-                        {item.agentTaskRef.reference.entityId} ·{" "}
-                        {item.agentTaskRef.reference.versionId}
+                      <span className="agent-dock-task-ref">
+                        {label(AGENT_TASK_TYPE_LABELS, item.agentTaskRef.taskType)}
                       </span>
                       <span className="agent-dock-task-meta">
-                        {label(AGENT_TASK_TYPE_LABELS, item.agentTaskRef.taskType)} ·{" "}
-                        {label(AGENT_TRIGGER_MODE_LABELS, item.agentTaskRef.triggerMode)}
+                        {label(AGENT_TRIGGER_MODE_LABELS, item.agentTaskRef.triggerMode)} · 创建于{" "}
+                        {timeLabel(item.createdAt)}
                       </span>
                       <TaskStatusChip status={item.status} />
                     </button>
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "任务",
+                          value: `${item.agentTaskRef.reference.entityId} · ${item.agentTaskRef.reference.versionId}`,
+                        },
+                      ]}
+                    />
                   </li>
                 ))}
               </ul>
             )}
             {list?.nextCursor === undefined ? null : (
-              <p className="ag-note">本列表按游标分页；工作台可继续读取后续页。</p>
+              <p className="ag-note">工作台可继续读取后续任务记录。</p>
             )}
           </section>
         </div>
@@ -120,45 +130,50 @@ export function AgentDockContent({
         <section className="ag-card ag-task-summary" aria-label="当前任务摘要">
           <div className="ag-task-summary-main">
             <p className="ag-task-summary-id">
-              <span className="mono">{taskRef.reference.entityId}</span>
+              <span>{label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}</span>
               <TaskStatusChip status={detail.summary.status} />
             </p>
             <p className="ag-task-summary-meta">
-              {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)} ·{" "}
-              {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)}
+              {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)} · 创建于{" "}
+              {timeLabel(detail.summary.createdAt)}
             </p>
-            <p className="ag-task-summary-text mono">
-              {taskRef.reference.entityId} · {taskRef.reference.versionId}
-            </p>
+            <TechnicalDetails
+              items={[
+                {
+                  label: "任务",
+                  value: `${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
+                },
+              ]}
+            />
           </div>
         </section>
 
         <section className="ag-card" aria-label="任务上下文">
-          <h3 className="ag-card-title">任务上下文</h3>
+          <h3 className="ag-card-title">任务时间</h3>
           <AgentFields>
-            <AgentField label="发起者">
-              <span className="mono">{detail.summary.initiatorActorId}</span>
-            </AgentField>
-            <AgentField label="上游工作流运行">
-              <span className="mono">
-                {detail.summary.parentRunRef.reference.entityId} ·{" "}
-                {detail.summary.parentRunRef.reference.versionId}
-              </span>
-            </AgentField>
-            <AgentField label="冻结输入">
-              <span className="mono">
-                {detail.summary.frozenInputRef.reference.entityId} ·{" "}
-                {detail.summary.frozenInputRef.reference.versionId}
-              </span>
-            </AgentField>
+            <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
+            <AgentField label="最近更新">{timeLabel(detail.summary.updatedAt)}</AgentField>
           </AgentFields>
+          <TechnicalDetails
+            items={[
+              { label: "发起账号", value: detail.summary.initiatorActorId },
+              {
+                label: "上游任务",
+                value: `${detail.summary.parentRunRef.reference.entityId} · ${detail.summary.parentRunRef.reference.versionId}`,
+              },
+              {
+                label: "冻结输入",
+                value: `${detail.summary.frozenInputRef.reference.entityId} · ${detail.summary.frozenInputRef.reference.versionId}`,
+              },
+            ]}
+          />
         </section>
 
         {/* 四段事实与工作台、任务详情是同一份正文组件，不是停靠栏的复制品。 */}
         <AgentTaskContent detail={detail} detailHref={projectPath(agentTaskDetailPath(taskRef))} />
 
-        <section className="ag-card" aria-label="任务动作可用性">
-          <h3 className="ag-card-title">任务动作可用性</h3>
+        <section className="ag-card" aria-label="可执行操作">
+          <h3 className="ag-card-title">可执行操作</h3>
           <AgentActionAvailabilityList actions={detail.actions} />
         </section>
       </div>

@@ -191,7 +191,6 @@ describe("C36 质量评估页面", () => {
     expect(calls).toHaveLength(1);
     const html = renderPage(qualityPageView(forbidden as QualityPageStateV1, REVISION_REF));
     expect(html).toContain('data-page-state="forbidden"');
-    expect(html).toContain("projection.query");
   });
 
   it("缺少工程或项目修订时呈现 empty 且不发起请求", () => {

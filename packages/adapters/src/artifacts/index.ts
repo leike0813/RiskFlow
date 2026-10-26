@@ -29,6 +29,7 @@ export interface ContentAddressedArtifactStoreConfigV1 extends PostgresConnectio
 }
 
 export interface ContentAddressedArtifactStoreHandleV1 extends ArtifactStoreV1 {
+  readonly listFeedbackArtifacts: PostgresArtifactRegistry["listFeedbackArtifacts"];
   readonly referenceGuard: ArtifactReferenceGuardV1;
   readonly maintenance: ArtifactMaintenanceV1;
   readonly readManifest: ArtifactManifestReaderV1;
@@ -69,6 +70,7 @@ export const createContentAddressedArtifactStore = async (
       open: store.open.bind(store),
       verifyContent: store.verifyContent.bind(store),
       readManifest: registry.readManifest.bind(registry),
+      listFeedbackArtifacts: registry.listFeedbackArtifacts.bind(registry),
       referenceGuard: registry,
       maintenance,
       async close() {

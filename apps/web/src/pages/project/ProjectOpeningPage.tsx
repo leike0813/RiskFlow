@@ -1,6 +1,5 @@
 import { useState } from "react";
 
-import AppShell from "../../components/AppShell";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useSystemConfirmationScope } from "../../components/ConfirmButton";
 import { SectionTabs } from "../../components/SectionTabs";
@@ -45,6 +44,12 @@ export default function ProjectOpeningPage() {
       projectId: input.projectId,
       initialRiskManagerAccountId: input.initialRiskManagerAccountId,
     });
+    const manager =
+      accounts.state.kind === "ready"
+        ? accounts.state.value.find(
+            (account) => account.accountRef.entityId === input.initialRiskManagerAccountId,
+          )
+        : undefined;
     return {
       confirmationId: `confirm-${request.commandId}`,
       operationId: "system-administration.execute",
@@ -57,6 +62,15 @@ export default function ProjectOpeningPage() {
         "预计结果：工程访问进入开通状态",
         "副作用：只建立访问与成员事实，不代为登记业务修订或评估配置",
       ],
+      summary: {
+        action: "开通工程",
+        target: "新工程（名称未登记）",
+        impact: `初始工程风险负责人：${
+          manager === undefined
+            ? "账号（名称未登记）"
+            : `${manager.displayName}（${manager.loginName}）`
+        }；只建立访问与成员事实，不代为登记业务修订或评估配置。`,
+      },
       externalEffects: ["开通工程"],
       impact: "standard",
       commandId: request.commandId,
@@ -66,7 +80,7 @@ export default function ProjectOpeningPage() {
   };
 
   return (
-    <AppShell activeNav="project" agentContext={[]}>
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -156,6 +170,6 @@ export default function ProjectOpeningPage() {
           }
         </SystemReadView>
       </div>
-    </AppShell>
+    </>
   );
 }

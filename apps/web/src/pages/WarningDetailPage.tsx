@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
+import { WarningRecordSchema } from "@riskflow/contracts/records";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
+import { RiskBadge } from "../components/RiskBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import { PageStateView } from "../components/PageStateView";
@@ -11,6 +13,7 @@ import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering
 import {
   actionAvailability,
   readAssessmentRecord,
+  readRiskRecord,
   readWarningRecord,
   readWarningResponseResolve,
   asContractReference,
@@ -18,12 +21,29 @@ import {
   sendWarningAcknowledgement,
   type AssessmentRecordView,
   type KindRef,
+  type RiskRecordDetailView,
   type WarningRecordView,
   type WarningResponseResolveView,
 } from "../api/operations";
-import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
+import { FieldRow, NextPageButton } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
+import { triggerFactText } from "./assessmentShared";
 import "./assessment-response.css";
+import "./WarningDetailPage.css";
+
+const NOTIFICATION_STATUS_LABEL: Readonly<Record<string, string>> = {
+  "intent-recorded": "已记录通知意图",
+  delivered: "已登记投递",
+};
+
+const NOTIFICATION_CHANNEL_LABEL: Readonly<Record<string, string>> = {
+  "in-app": "站内通知",
+};
+
+const scalarText = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : "结构化取值已登记";
 
 /**
  * P-WR-02 预警详情（design D-02、D-05、D-06）。
@@ -35,7 +55,6 @@ import "./assessment-response.css";
 export default function WarningDetailPage() {
   const { warningId } = useParams<{ warningId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { selector } = useEngineering();
   const version = searchParams.get("version");
 
   const resolve = usePageQuery<WarningResponseResolveView>(
@@ -65,31 +84,28 @@ export default function WarningDetailPage() {
   }, [resolve.state, version, searchParams, setSearchParams]);
 
   return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">预警详情</h1>
-            <p className="page-subtitle">登记触发事实、通知意图与确认记录</p>
-          </div>
-        </header>
         {warningId !== undefined && version !== null ? (
           <WarningRecordSection
+            heading
             recordRef={{
               kind: "warning-record",
               reference: { entityId: warningId, versionId: version },
             }}
           />
         ) : (
-          <PageStateView state={resolve.state} title="预警定位" onRetry={resolve.retry}>
-            {() => null}
-          </PageStateView>
+          <>
+            <header className="page-header">
+              <h1 className="page-title">预警详情</h1>
+            </header>
+            <PageStateView state={resolve.state} title="预警定位" onRetry={resolve.retry}>
+              {() => null}
+            </PageStateView>
+          </>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -97,7 +113,13 @@ export default function WarningDetailPage() {
  * 预警正文、确认和附加冻结解释由独立页与任务页共同消费。
  * 通知分页按完整工程选择器、修订与预警引用重挂，上下文变化从第一页读取。
  */
-export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRef }) {
+export function WarningRecordSection({
+  recordRef,
+  heading = false,
+}: {
+  readonly recordRef: KindRef;
+  readonly heading?: boolean;
+}) {
   const { selector, context } = useEngineering();
   const projectPath = useProjectPath();
   const notificationContext = JSON.stringify([selector, context.revision, recordRef]);
@@ -135,6 +157,22 @@ export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRe
     [assessmentRef?.reference.entityId, assessmentRef?.reference.versionId],
   );
 
+  const riskRecordId =
+    assessment.state.kind === "ready" &&
+    assessment.state.value.record.kind === "standardized-risk-record"
+      ? assessment.state.value.record.riskRecordId
+      : null;
+  // 主体名称独立读取：失败只影响文案，不把已获准的评估与预警正文置空。
+  const riskRecord = usePageQuery<RiskRecordDetailView | null>(
+    (projectId, signal) =>
+      riskRecordId === null
+        ? Promise.resolve(null)
+        : readRiskRecord(projectId, { riskRecordId }, signal),
+    [riskRecordId, assessmentRef?.reference.versionId],
+  );
+  const riskEvent =
+    riskRecord.state.kind === "ready" ? riskRecord.state.value?.record.riskEvent : undefined;
+
   const acknowledgementRef =
     warning.state.kind === "ready" ? warning.state.value.warningRecordRef : null;
   const taskRef = warning.state.kind === "ready" ? warning.state.value.taskRef : null;
@@ -146,6 +184,14 @@ export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRe
 
   return (
     <>
+      {heading ? (
+        <header className="page-header">
+          <div>
+            <h1 className="page-title">{riskEvent ?? "预警详情"}</h1>
+            <p className="page-subtitle">预警 · 触发指标、通知与确认</p>
+          </div>
+        </header>
+      ) : null}
       <div className="wd-header-actions">
         {/* 确认状态是处置进度，不是风险等级；风险等级另有 matrixPlot 呈现。 */}
         {warning.state.kind === "ready" && (
@@ -195,6 +241,11 @@ export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRe
                 },
               ],
               expectedFacts: ["warning-record:v1"],
+              summary: {
+                action: "确认预警",
+                target: "当前预警",
+                impact: "登记已查看并确认该预警，不关闭处置任务。",
+              },
               externalEffects: ["该预警进入已确认状态"],
               impact: "standard",
               commandId: request.envelope.commandId,
@@ -218,98 +269,168 @@ export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRe
         emptyMessage="该预警暂无登记事实"
         onRetry={warning.retry}
       >
-        {(value) => (
-          <>
-            <Card title="预警登记">
-              <dl>
-                <FieldRow label="预警引用">
-                  <VersionRefText reference={value.warningRecordRef.reference} />
-                </FieldRow>
-                <FieldRow label="关联评估记录">
-                  <Link
-                    className="mono"
-                    to={projectPath(
-                      `assessment/records/${value.assessmentRecordRef.reference.entityId}?version=${value.assessmentRecordRef.reference.versionId}`,
-                    )}
-                  >
-                    {value.assessmentRecordRef.reference.entityId}
-                  </Link>
-                </FieldRow>
-                <FieldRow label="关联处置任务">
-                  <Link
-                    className="mono"
-                    to={projectPath(
-                      buildResponseWorkspacePath({
-                        taskId: value.taskRef.reference.entityId,
-                        version: value.taskRef.reference.versionId,
-                        tab: "warning",
-                      }).replace(/^\//, ""),
-                    )}
-                  >
-                    {value.taskRef.reference.entityId}
-                  </Link>
-                </FieldRow>
-                {assessment.state.kind === "ready" && (
-                  <FieldRow label="矩阵落点">
-                    <span className="mono">
-                      {assessment.state.value.matrixPlot.possibilityBandId} ×{" "}
-                      {assessment.state.value.matrixPlot.consequenceBandId} →{" "}
-                      {assessment.state.value.matrixPlot.riskLevelId}（序{" "}
-                      {assessment.state.value.matrixPlot.riskLevelOrdinal}）
-                    </span>
-                  </FieldRow>
+        {(value) => {
+          const body = WarningRecordSchema.safeParse(value.record);
+          const level =
+            assessment.state.kind === "ready" ? assessment.state.value.matrixPlot : undefined;
+          return (
+            <div className="wd-stack">
+              <Card title={riskEvent ?? "预警结论"}>
+                {body.success ? (
+                  <>
+                    <p className="wd-lead">
+                      本条预警由“{body.data.triggerType}”触发，建议处置方向为 “
+                      {body.data.recommendedResponseDirection}”。确认预警只登记已查看事实，
+                      不会关闭处置任务，也不表示风险已经解除。
+                    </p>
+                    <div className="wd-summary">
+                      <div>
+                        <span>触发类型</span>
+                        <strong>{body.data.triggerType}</strong>
+                      </div>
+                      <div>
+                        <span>风险等级</span>
+                        {level === undefined ? (
+                          <span className="ar-note">关联评估等级当前不可读</span>
+                        ) : (
+                          <RiskBadge
+                            levelId={level.riskLevelId}
+                            ordinal={level.riskLevelOrdinal}
+                            displayName={`第 ${level.riskLevelOrdinal} 级`}
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <span>通知状态</span>
+                        <strong>
+                          {NOTIFICATION_STATUS_LABEL[body.data.notificationStatus] ??
+                            "通知状态已登记"}
+                        </strong>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="ar-note">
+                    预警正文暂不可用；关联评估、通知与确认事实仍按各自读取结果展示。
+                  </p>
                 )}
-                <FieldRow label="确认记录">
-                  {value.acknowledgement === undefined ? (
-                    <StatusTag tone="review">待确认</StatusTag>
-                  ) : (
-                    <span>
-                      <StatusTag tone="success">已确认</StatusTag>{" "}
-                      <span className="mono">
-                        {value.acknowledgement.actorId} · {value.acknowledgement.acknowledgedAt}
+                <dl className="wd-fields">
+                  <FieldRow label="关联评估">
+                    <Link
+                      to={projectPath(
+                        `assessment/records/${value.assessmentRecordRef.reference.entityId}?version=${value.assessmentRecordRef.reference.versionId}`,
+                      )}
+                    >
+                      查看触发本次预警的评估记录
+                    </Link>
+                  </FieldRow>
+                  <FieldRow label="处置任务">
+                    <Link
+                      to={projectPath(
+                        buildResponseWorkspacePath({
+                          taskId: value.taskRef.reference.entityId,
+                          version: value.taskRef.reference.versionId,
+                          tab: "warning",
+                        }).replace(/^\//, ""),
+                      )}
+                    >
+                      打开该预警的处置任务
+                    </Link>
+                  </FieldRow>
+                  {body.success ? (
+                    <FieldRow label="预警开立">
+                      {body.data.audit.recordedAt.replace("T", " ")}
+                    </FieldRow>
+                  ) : null}
+                  <FieldRow label="确认记录">
+                    {value.acknowledgement === undefined ? (
+                      <StatusTag tone="review">待确认</StatusTag>
+                    ) : (
+                      <span>
+                        <StatusTag tone="success">已确认</StatusTag> 于{" "}
+                        {value.acknowledgement.acknowledgedAt.replace("T", " ")}
                       </span>
-                    </span>
-                  )}
-                </FieldRow>
-                {value.acknowledgement !== undefined && (
-                  <FieldRow label="确认审计">
-                    <VersionRefText reference={value.acknowledgement.auditTrailRef.reference} />
+                    )}
                   </FieldRow>
-                )}
-              </dl>
-            </Card>
+                </dl>
+              </Card>
 
-            <div className="ar-two-col" style={{ marginTop: 16 }}>
-              <FieldCard title="触发事实（冻结）">
+              <Card title="触发指标" style={{ marginTop: 16 }}>
+                {body.success ? (
+                  <ul className="wd-trigger-list wd-trigger-list--stacked">
+                    {body.data.triggerIndicators.map((indicator, index) => {
+                      const measured =
+                        assessment.state.kind === "ready"
+                          ? assessment.state.value.indicators.find(
+                              (item) => item.indicatorId === indicator.indicatorItem,
+                            )
+                          : undefined;
+                      return (
+                        <li className="wd-trigger" key={`${indicator.indicatorItem}-${index}`}>
+                          <span className="wd-trigger-dot" aria-hidden="true" />
+                          <div>
+                            <div className="wd-trigger-name">触发指标 {index + 1}</div>
+                            <div className="wd-trigger-desc">
+                              {indicator.triggerType} · 记录实测值{" "}
+                              {triggerFactText(indicator, level).actual}
+                              {measured?.canonicalUnit === undefined
+                                ? ""
+                                : ` ${measured.canonicalUnit}`}
+                            </div>
+                            <TechnicalDetails
+                              items={[
+                                { label: "实测值", value: scalarText(indicator.actualValue) },
+                              ]}
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="ar-note">触发指标随预警正文暂不可用。</p>
+                )}
+              </Card>
+
+              <Card title="冻结阈值与触发事实" style={{ marginTop: 16 }}>
                 {assessment.state.kind === "ready" ? (
                   assessment.state.value.triggerFacts.length === 0 ? (
                     <p className="ar-note">关联评估记录未登记触发事实。</p>
                   ) : (
-                    <div className="ar-table-scroll">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>类型</th>
-                            <th>指标</th>
-                            <th>阈值</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {assessment.state.value.triggerFacts.map((fact, index) => (
-                            <tr key={`${fact.triggerType}-${index}`}>
-                              <td className="mono">{fact.triggerType}</td>
-                              <td className="mono">{fact.indicatorItem}</td>
-                              <td className="mono">
-                                {fact.thresholdId ?? "—"}
-                                {fact.thresholdValue === undefined
-                                  ? ""
-                                  : ` = ${fact.thresholdValue}`}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <ul className="wd-fact-list">
+                      {assessment.state.value.triggerFacts.map((fact, index) => (
+                        <li key={`${fact.triggerType}-${index}`}>
+                          <div className="wd-fact-head">
+                            <StatusTag tone="review">{fact.triggerType}</StatusTag>
+                            <span>触发事实 {index + 1}</span>
+                          </div>
+                          <div className="wd-fact-grid">
+                            <span>
+                              记录触发值{" "}
+                              <strong>
+                                {
+                                  triggerFactText(
+                                    fact,
+                                    assessment.state.kind === "ready"
+                                      ? assessment.state.value.matrixPlot
+                                      : undefined,
+                                  ).actual
+                                }
+                              </strong>
+                            </span>
+                            <span>
+                              冻结阈值 <strong>{triggerFactText(fact).threshold}</strong>
+                            </span>
+                          </div>
+                          <TechnicalDetails
+                            items={[
+                              { label: "触发值", value: scalarText(fact.actualValue) },
+                              { label: "阈值", value: fact.thresholdValue ?? "未登记" },
+                            ]}
+                          />
+                        </li>
+                      ))}
+                    </ul>
                   )
                 ) : (
                   <p className="ar-note">
@@ -318,47 +439,120 @@ export function WarningRecordSection({ recordRef }: { readonly recordRef: KindRe
                     。页面不以当前阈值配置补齐。
                   </p>
                 )}
-                <p className="ar-note">阈值取该评估记录保存的触发事实，不引用当前配置。</p>
-              </FieldCard>
+                <p className="ar-note wd-gap">阈值取该评估记录保存的触发事实，不引用当前配置。</p>
+              </Card>
 
-              <FieldCard title="通知登记">
+              <Card title="通知登记" style={{ marginTop: 16 }}>
                 {value.notifications.length === 0 ? (
                   <p className="ar-note">暂无已登记通知。</p>
                 ) : (
-                  <div className="ar-table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>接收主体</th>
-                          <th>渠道</th>
-                          <th>记录时间</th>
-                          <th>投递时间</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {value.notifications.map((notification) => (
-                          <tr
-                            key={`${notification.intentRef.reference.entityId}-${notification.recipientActorId}`}
+                  <ul className="wd-notification-list">
+                    {value.notifications.map((notification, index) => (
+                      <li
+                        key={`${notification.intentRef.reference.entityId}-${notification.recipientActorId}`}
+                      >
+                        <div className="wd-notification-head">
+                          <strong>
+                            {NOTIFICATION_CHANNEL_LABEL[notification.channel] ?? "已登记通知渠道"}{" "}
+                            {index + 1}
+                          </strong>
+                          <StatusTag
+                            tone={notification.deliveredAt === undefined ? "review" : "success"}
                           >
-                            <td className="mono">{notification.recipientActorId}</td>
-                            <td className="mono">{notification.channel}</td>
-                            <td className="mono">{notification.recordedAt}</td>
-                            <td className="mono">{notification.deliveredAt ?? "未登记投递"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                            {notification.deliveredAt === undefined ? "尚未登记投递" : "已登记投递"}
+                          </StatusTag>
+                        </div>
+                        <div className="wd-notification-times">
+                          <span>登记于 {notification.recordedAt.replace("T", " ")}</span>
+                          <span>
+                            {notification.deliveredAt === undefined
+                              ? "尚未登记送达时间"
+                              : `送达于 ${notification.deliveredAt.replace("T", " ")}`}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 <NextPageButton
                   nextCursor={value.notificationsNextCursor}
                   onContinue={setNotificationCursor}
                 />
-                <p className="ar-note">通知意图不等于已送达；未登记投递时按登记事实呈现。</p>
-              </FieldCard>
+                <p className="ar-note wd-gap">通知意图不等于已送达；未登记投递时按登记事实呈现。</p>
+              </Card>
+
+              <Card title="追溯与重放" style={{ marginTop: 16 }}>
+                <p className="ar-note">以下为预警、评估、通知与确认的精确引用，供核对与审计。</p>
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "预警记录",
+                      value: `${value.warningRecordRef.reference.entityId} · ${value.warningRecordRef.reference.versionId}`,
+                    },
+                    {
+                      label: "关联评估",
+                      value: `${value.assessmentRecordRef.reference.entityId} · ${value.assessmentRecordRef.reference.versionId}`,
+                    },
+                    {
+                      label: "处置任务",
+                      value: `${value.taskRef.reference.entityId} · ${value.taskRef.reference.versionId}`,
+                    },
+                    ...(body.success
+                      ? [
+                          { label: "通知状态", value: body.data.notificationStatus },
+                          ...body.data.triggerIndicators.map((indicator, index) => ({
+                            label: `触发指标 ${index + 1}`,
+                            value: indicator.indicatorItem,
+                          })),
+                          ...body.data.evidenceReferences.map((reference, index) => ({
+                            label: `证据 ${index + 1}`,
+                            value: `${reference.locator.sourceSegmentId} · ${reference.sourceVersion.entityId} · ${reference.sourceVersion.versionId}`,
+                          })),
+                        ]
+                      : []),
+                    ...(value.acknowledgement === undefined
+                      ? []
+                      : [
+                          {
+                            label: "确认操作者",
+                            value: value.acknowledgement.actorId,
+                          },
+                          {
+                            label: "确认审计",
+                            value: `${value.acknowledgement.auditTrailRef.reference.entityId} · ${value.acknowledgement.auditTrailRef.reference.versionId}`,
+                          },
+                        ]),
+                    ...value.notifications.flatMap((notification, index) => [
+                      {
+                        label: `通知 ${index + 1} 意图`,
+                        value: `${notification.intentRef.reference.entityId} · ${notification.intentRef.reference.versionId}`,
+                      },
+                      {
+                        label: `通知 ${index + 1} 接收账号`,
+                        value: notification.recipientActorId,
+                      },
+                    ]),
+                    ...(assessment.state.kind === "ready"
+                      ? assessment.state.value.triggerFacts.flatMap((fact, index) => [
+                          ...(fact.thresholdId === undefined
+                            ? []
+                            : [{ label: `触发事实 ${index + 1} 阈值`, value: fact.thresholdId }]),
+                          ...(fact.jointRuleId === undefined
+                            ? []
+                            : [
+                                {
+                                  label: `触发事实 ${index + 1} 联合规则`,
+                                  value: fact.jointRuleId,
+                                },
+                              ]),
+                        ])
+                      : []),
+                  ]}
+                />
+              </Card>
             </div>
-          </>
-        )}
+          );
+        }}
       </PageStateView>
     </>
   );

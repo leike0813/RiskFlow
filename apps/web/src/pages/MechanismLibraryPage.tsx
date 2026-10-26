@@ -1,27 +1,24 @@
 import { useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { EvidenceLink } from "../components/EvidenceLink";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { SectionTabs } from "../components/SectionTabs";
-import { useEngineering } from "../api/engineering";
-import type { MechanismView } from "../api/operations";
+import { usePageQuery } from "../api/engineering";
+import { readKnowledgeRelease, type KindRef, type MechanismView } from "../api/operations";
 import {
   KNOWLEDGE_ROUTE_TITLES_V1,
   GovernanceCatalogSection,
+  GovernanceStats,
   knowledgeTabs,
 } from "./knowledgeShared";
 import "./MechanismLibraryPage.css";
 
 export default function MechanismLibraryPage() {
-  const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
   const entry = searchParams.get("entry") ?? undefined;
 
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -37,83 +34,154 @@ export default function MechanismLibraryPage() {
           title="机理条目"
           emptyMessage="当前筛选下无机理条目"
           basePath="/knowledge/mechanisms"
-          renderBody={(body, ref) =>
-            body.definitionType !== "risk-mechanism" ? null : (
+          renderBody={(body, ref) => {
+            if (body.definitionType !== "risk-mechanism") return null;
+            const mechanisms = body.mechanisms.filter(
+              (item) => entry === undefined || item.mechanismId === entry,
+            );
+            return (
               <>
-                {body.mechanisms
-                  .filter((item) => entry === undefined || item.mechanismId === entry)
-                  .map((item) => (
-                    <MechanismCard key={item.mechanismId} mechanism={item} />
-                  ))}
+                <GovernanceStats
+                  items={[
+                    { label: "风险事件", value: mechanisms.length },
+                    {
+                      label: "已登记监测征兆",
+                      value: mechanisms.reduce(
+                        (sum, item) => sum + item.monitoringIndicators.length,
+                        0,
+                      ),
+                    },
+                    {
+                      label: "证据定位",
+                      value: mechanisms.reduce((sum, item) => sum + item.evidence.length, 0),
+                    },
+                  ]}
+                />
+                <MechanismItems
+                  mechanisms={mechanisms}
+                  processModelRef={body.processModelReleaseRef}
+                />
                 <AssociatedObjects subjectRef={ref} />
               </>
-            )
-          }
+            );
+          }}
         />
       </div>
-    </AppShell>
+    </>
   );
 }
 
-function MechanismCard({ mechanism }: { mechanism: MechanismView }) {
+function MechanismItems({
+  mechanisms,
+  processModelRef,
+}: {
+  mechanisms: readonly MechanismView[];
+  processModelRef: KindRef;
+}) {
+  const model = usePageQuery(
+    async (projectId, signal) => {
+      const release = await readKnowledgeRelease(projectId, processModelRef, signal);
+      return release.body.definitionType === "process-model" ? release.body.nodes : [];
+    },
+    [processModelRef.reference.entityId, processModelRef.reference.versionId],
+  );
+  const nodes = model.state.kind === "ready" ? model.state.value : [];
   return (
-    <div className="kme-detail-grid">
-      <div className="kme-field">
-        <div className="kme-field-label">机理条目</div>
-        <div className="kme-field-value mono">{mechanism.mechanismId}</div>
-      </div>
-      <div className="kme-field">
-        <div className="kme-field-label">机理类型</div>
-        <div className="kme-field-value">{mechanism.mechanismType}</div>
-      </div>
-      <div className="kme-field">
-        <div className="kme-field-label">适用工序</div>
-        <div className="kme-tags">
-          {mechanism.nodeIds.map((node) => (
-            <span key={node} className="kme-tag">
-              {node}
-            </span>
-          ))}
+    <>
+      {model.state.kind === "error" ? (
+        <p className="ar-note">
+          工序名称暂不可读。
+          <button type="button" onClick={model.retry}>
+            重试
+          </button>
+        </p>
+      ) : null}
+      {mechanisms.map((item) => (
+        <MechanismCard
+          key={item.mechanismId}
+          mechanism={item}
+          processNames={item.nodeIds.map(
+            (id) => nodes.find((node) => node.nodeId === id)?.processKind ?? "工序名称未登记",
+          )}
+        />
+      ))}
+    </>
+  );
+}
+
+function MechanismCard({
+  mechanism,
+  processNames,
+}: {
+  mechanism: MechanismView;
+  processNames: readonly string[];
+}) {
+  return (
+    <section className="kme-item">
+      <h2 className="kme-item-title">{mechanism.consequences[0] ?? "风险事件未登记"}</h2>
+      <div className="kme-detail-grid">
+        <div className="kme-field">
+          <div className="kme-field-label">机理类型</div>
+          <div className="kme-field-value">{mechanism.mechanismType}</div>
         </div>
-      </div>
-      <div className="kme-field">
-        <div className="kme-field-label">地质水文适用</div>
-        <div className="kme-field-value">{mechanism.applicability.stratumCondition.join("、")}</div>
-      </div>
-      <div className="kme-field kme-field--full">
-        <div className="kme-field-label">触发条件</div>
-        <div className="kme-field-value">
-          {mechanism.triggeringFactors.join("；")}
-          {mechanism.preconditions.length > 0 && `（前提：${mechanism.preconditions.join("；")}）`}
+        <div className="kme-field">
+          <div className="kme-field-label">适用工序</div>
+          <div className="kme-field-value">
+            {processNames.length === 0 ? "未登记适用工序" : processNames.join("、")}
+          </div>
         </div>
-      </div>
-      <div className="kme-field">
-        <div className="kme-field-label">监测征兆</div>
-        <div className="kme-tags">
-          {mechanism.monitoringIndicators.map((indicator) => (
-            <span key={indicator} className="kme-tag">
-              {indicator}
-            </span>
-          ))}
+        <div className="kme-field">
+          <div className="kme-field-label">地质水文适用</div>
+          <div className="kme-field-value">
+            {mechanism.applicability.stratumCondition.join("、")}
+          </div>
         </div>
-      </div>
-      <div className="kme-field">
-        <div className="kme-field-label">风险事件表达</div>
-        <div className="kme-field-value">{mechanism.consequences.join("；")}</div>
-      </div>
-      <div className="kme-field kme-field--full">
-        <div className="kme-field-label">证据定位</div>
-        <div className="kme-evidence-list">
-          {mechanism.evidence.map((reference) => (
-            <EvidenceLink
-              key={reference.sourceSegmentId}
-              segmentId={reference.sourceSegmentId}
-              sourceVersionRef={reference.sourceVersionRef}
-              referencedBy={mechanism.mechanismId}
-            />
-          ))}
+        <div className="kme-field kme-field--full">
+          <div className="kme-field-label">触发条件</div>
+          <div className="kme-field-value">
+            {mechanism.triggeringFactors.join("；")}
+            {mechanism.preconditions.length > 0 &&
+              `（前提：${mechanism.preconditions.join("；")}）`}
+          </div>
         </div>
+        <div className="kme-field">
+          <div className="kme-field-label">监测征兆</div>
+          <div className="kme-tags">
+            {mechanism.monitoringIndicators.map((indicator) => (
+              <span key={indicator} className="kme-tag">
+                {indicator}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="kme-field">
+          <div className="kme-field-label">演化路径</div>
+          <div className="kme-field-value">{mechanism.evolutionPath.join(" → ") || "未登记"}</div>
+        </div>
+        <div className="kme-field">
+          <div className="kme-field-label">状态参数</div>
+          <div className="kme-field-value">{mechanism.stateParameters.join("、") || "未登记"}</div>
+        </div>
+        <div className="kme-field kme-field--full">
+          <div className="kme-field-label">证据定位</div>
+          <div className="kme-evidence-list">
+            {mechanism.evidence.map((reference) => (
+              <EvidenceLink
+                key={reference.sourceSegmentId}
+                segmentId={reference.sourceSegmentId}
+                sourceVersionRef={reference.sourceVersionRef}
+                referencedBy={mechanism.mechanismId}
+              />
+            ))}
+          </div>
+        </div>
+        <TechnicalDetails
+          items={[
+            { label: "机理条目", value: mechanism.mechanismId },
+            ...mechanism.nodeIds.map((node) => ({ label: "适用工序", value: node })),
+          ]}
+        />
       </div>
-    </div>
+    </section>
   );
 }

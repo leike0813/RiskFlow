@@ -14,11 +14,16 @@
   font-size: 13px;
 }
 
-.runs-ref {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.runs-task {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+
+.runs-task-title {
+  font-weight: 600;
+  color: var(--text);
 }
 
 .runs-paging {

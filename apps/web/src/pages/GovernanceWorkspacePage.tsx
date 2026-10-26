@@ -1,12 +1,18 @@
 import { Link } from "react-router-dom";
 
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
+import { SectionTabs } from "../components/SectionTabs";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readCurrentReleaseSet, type ReleaseSetMemberView } from "../api/operations";
-import { KNOWLEDGE_ROUTE_TITLES_V1, knowledgeTabs } from "./knowledgeShared";
+import {
+  definitionTypeLabel,
+  GovernanceStats,
+  KNOWLEDGE_ROUTE_TITLES_V1,
+  knowledgeTabs,
+} from "./knowledgeShared";
 import "./governance.css";
 
 /**
@@ -24,17 +30,26 @@ export default function GovernanceWorkspacePage() {
   );
 
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge"]}</h1>
-            <p className="page-subtitle">知识版本、评分口径与处置措施的只读治理工作区</p>
+            <p className="page-subtitle">知识版本、评分口径与处置措施</p>
           </div>
         </header>
+
+        <SectionTabs items={knowledgeTabs} />
+
+        <GovernanceStats
+          items={[
+            { label: "知识承载", value: knowledgeTabs.length },
+            {
+              label: "当前已发布",
+              value: state.kind === "ready" ? state.value.length : "—",
+            },
+          ]}
+        />
 
         <Card title="知识承载">
           <ul className="gov-entries">
@@ -46,10 +61,10 @@ export default function GovernanceWorkspacePage() {
           </ul>
         </Card>
 
-        <Card title="当前发布概览">
+        <Card title="当前版本">
           <PageStateView
             state={state}
-            title="当前发布概览"
+            title="当前版本"
             emptyMessage="当前工程尚无已发布知识版本"
             onRetry={retry}
           >
@@ -60,19 +75,26 @@ export default function GovernanceWorkspacePage() {
                 <ul className="gov-releases">
                   {releases.map((member) => (
                     <li key={member.definitionType} className="gov-release">
-                      <span className="gov-release-type">{member.definitionType}</span>
-                      <VersionTag>
-                        {member.releaseRef.reference.entityId}@
-                        {member.releaseRef.reference.versionId}
-                      </VersionTag>
+                      <span className="gov-release-type">
+                        {definitionTypeLabel(member.definitionType)}
+                      </span>
+                      <VersionTag>{member.releaseRef.reference.versionId}</VersionTag>
                     </li>
                   ))}
                 </ul>
               )
             }
           </PageStateView>
+          {state.kind === "ready" && state.value.length > 0 && (
+            <TechnicalDetails
+              items={state.value.map((member) => ({
+                label: definitionTypeLabel(member.definitionType),
+                value: `${member.releaseRef.reference.entityId}@${member.releaseRef.reference.versionId}`,
+              }))}
+            />
+          )}
         </Card>
       </div>
-    </AppShell>
+    </>
   );
 }

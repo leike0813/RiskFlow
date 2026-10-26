@@ -4,11 +4,11 @@
   border: 1px solid var(--border);
   border-radius: var(--card-radius);
   box-shadow: var(--card-shadow);
-  padding: 16px 20px;
+  padding: var(--space-2) var(--space-3);
 }
 
 .kpi-label {
-  font-size: 14px;
+  font-size: var(--text-xs);
   color: var(--text-2);
 }
 
@@ -20,15 +20,15 @@
 }
 
 .kpi-value {
-  font-size: 34px;
-  line-height: 40px;
-  font-weight: 700;
+  font-size: var(--text-kpi);
+  line-height: var(--text-kpi-lh);
+  font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .kpi-unit {
-  font-size: 14px;
+  font-size: var(--text-sm);
   color: var(--text-2);
 }
 

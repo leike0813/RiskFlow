@@ -5,7 +5,51 @@
  * 页面与运行页共用同一份名称，URL 只表达选择而不缓存领域正文。
  * 不建全站页面配置、路由转换框架或泛型状态层。
  */
-import type { KindRef } from "../api/operations";
+import type { AssessmentRecordView, KindRef } from "../api/operations";
+
+/** 只解释记录保存的触发事实；等级顺序来自同一条冻结结果。 */
+export const triggerFactText = (
+  fact: Pick<
+    AssessmentRecordView["triggerFacts"][number],
+    "triggerType" | "actualValue" | "thresholdValue"
+  >,
+  result?: Pick<AssessmentRecordView["matrixPlot"], "riskLevelId" | "riskLevelOrdinal">,
+): { readonly actual: string; readonly threshold: string } => {
+  const raw = fact.thresholdValue;
+  const [operator, boundary, extra] = raw?.split(":") ?? [];
+  const comparison: Readonly<Record<string, string>> = { gt: ">", gte: "≥", lt: "<", lte: "≤" };
+  const joint: Readonly<Record<string, string>> = {
+    "all-of": "全部监测条件满足",
+    "any-of": "任一监测条件满足",
+    "at-least": "监测条件满足指定数量",
+  };
+  const level = fact.triggerType === "风险等级超过风险可接受阈值";
+  const ordinal = raw === undefined ? NaN : Number(raw);
+  return {
+    actual: level
+      ? result !== undefined && fact.actualValue === result.riskLevelId
+        ? `第 ${result.riskLevelOrdinal} 级`
+        : "等级名称未登记"
+      : fact.actualValue === undefined
+        ? "未登记触发值"
+        : typeof fact.actualValue === "object"
+          ? "结构化取值已登记"
+          : String(fact.actualValue),
+    threshold: level
+      ? Number.isSafeInteger(ordinal) && ordinal > 0
+        ? `最高可接受第 ${ordinal} 级`
+        : "等级判据未登记"
+      : operator !== undefined && boundary !== undefined && extra === undefined
+        ? comparison[operator] !== undefined
+          ? `${comparison[operator]} ${boundary}`
+          : joint[operator] !== undefined
+            ? `${joint[operator]} · 本次命中 ${boundary} 项`
+            : "判据说明未登记"
+        : raw?.includes("..")
+          ? `超出区间 [${raw.replace("..", ", ")}]`
+          : "判据说明未登记",
+  };
+};
 
 /** 评估域三个二级入口；矩阵与运行保留精确深链，不占二级入口。 */
 export const assessmentTabs = [
@@ -29,6 +73,19 @@ export const ASSESSMENT_ROUTE_TITLES = {
 
 /** 评估域主标题：列表页与详情页同源，不另造技术名称。 */
 export const ASSESSMENT_TITLE = ASSESSMENT_ROUTE_TITLES["/assessment"];
+
+export const ASSESSMENT_STAGE_LABELS: Readonly<Record<string, string>> = {
+  A0: "评估准备",
+  A1: "核对评分依据",
+  A2: "固定评估输入",
+  A3: "取得指标实际值",
+  A4: "计算分值与风险等级",
+  A5: "登记评估结果",
+  A6: "生成预警",
+  A7: "组合处置候选",
+  A8: "登记处置建议",
+  A9: "汇总评估结果",
+};
 
 /** 风险输入的两种契约种类：标准化风险记录与已登记外部风险事件。 */
 export const ASSESSMENT_RISK_INPUT_KINDS_V1 = [

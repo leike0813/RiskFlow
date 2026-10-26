@@ -22,6 +22,7 @@ import {
   type IdentificationGraphResultRowV1,
   type IdentificationGraphRunStateV1,
 } from "@riskflow/core/identification/graph";
+import type { IdentificationGraphWorkPlanBodyV1 } from "@riskflow/core/identification/graph";
 import type { JsonValue } from "@riskflow/core/persistence";
 import {
   MODULE_BRANCH_CAPABILITY_V1,
@@ -45,7 +46,10 @@ import {
   type AuthorizationContextV1,
   type AuthorizationContextRefV1,
   type IdentificationCandidateSetRefV1,
+  type IdentificationInputSnapshotRefV1,
   type IdentificationRunStageV1,
+  type KnowledgeGovernanceReadPortV1,
+  type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
   type ReviewDecisionRefV1,
@@ -80,6 +84,7 @@ import { IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1 } from "../graph/index.js";
 import { mapPostgresError } from "../../postgres/pool.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 import { createRegisteredResourceAuthorizerV1 } from "../../auth/deployment-authorization.js";
+import { DeploymentAuthorizationError } from "../../auth/deployment-authorization.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 
 const GRAPH_TABLE = "business.identification_graph_results";
@@ -195,6 +200,30 @@ type RiskIdentificationReadDatabaseV1 = PostgresDatabase & {
 
 type ResourceAuthorization = (ref: AuthorizationContextRefV1) => Promise<AuthorizationContextV1>;
 
+type IdentificationWorkPlanV1 = IdentificationGraphWorkPlanBodyV1;
+
+type ProcessNodeNameAuthorizationV1 = (input: {
+  readonly branch: "knowledge-modeling.governance-read";
+  readonly invocationId: string;
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestedAt: string;
+  readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
+  readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
+}) => Promise<AuthorizationContextV1 | undefined>;
+
+interface ProcessNodeNameNeedV1 {
+  readonly runId: string;
+  readonly snapshotRef: IdentificationInputSnapshotRefV1;
+  readonly nodeId: string;
+}
+
+interface FrozenProcessNodeNameLookupV1 {
+  readonly key: string;
+  readonly nodeIds: readonly string[];
+  readonly release: KnowledgeReleaseRefV1["reference"] | undefined;
+}
+
 const asIso = (value: TimestampColumn): string =>
   value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 
@@ -221,6 +250,28 @@ const decodeCursor = (cursor: string | undefined): number | "invalid" => {
 };
 
 const encodeCursor = (offset: number): string => `offset-${offset}`;
+
+/** 同一读请求内的公开发布解析上界；目录一页至多 50 条，不能把并发随页增长。 */
+const PROCESS_NODE_NAME_CONCURRENCY_V1 = 4;
+
+const resolveBounded = async <T, R>(
+  items: readonly T[],
+  limit: number,
+  resolve: (item: T) => Promise<R>,
+): Promise<R[]> => {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      const item = items[index];
+      if (item !== undefined) results[index] = await resolve(item);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+};
 
 const boundedContent = async (
   content: AsyncIterable<Uint8Array>,
@@ -387,6 +438,14 @@ class ReadDeniedError extends Error {
   }
 }
 
+/** 治理发布读取的已知技术失败；保留可重试性，不让名称解析吞掉故障。 */
+class ProcessNodeNameReadFailure extends Error {
+  constructor(readonly retryable: boolean) {
+    super("process node name read failed");
+    this.name = "ProcessNodeNameReadFailure";
+  }
+}
+
 /** 只把真正的权限拒绝归入同形拒绝；其余故障按原技术映射传播。 */
 const isDeniedError = (error: unknown): boolean =>
   error instanceof ReadDeniedError ||
@@ -415,6 +474,10 @@ export interface PostgresRiskIdentificationReadAdapterOptionsV1 {
       readonly sourceVersionRefs: readonly SourceVersionRefV1[];
     }): Promise<readonly SourceVersionRefV1[]>;
   };
+  /** 工序模型发布的公开窄读；缺失时名称留空，主体读取不受影响。 */
+  readonly knowledgeGovernanceRead?: KnowledgeGovernanceReadPortV1;
+  /** 为公开治理读按当前主体另签上下文；缺失时名称留空，不复用识别读上下文。 */
+  readonly authorizeKnowledgeRead?: ProcessNodeNameAuthorizationV1;
   readonly now?: () => Date;
 }
 
@@ -433,12 +496,16 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   readonly #db: Kysely<RiskIdentificationReadDatabaseV1>;
   readonly #artifactStore: ArtifactStoreV1;
   readonly #authorization: PostgresRiskIdentificationReadAdapterOptionsV1["authorization"];
+  readonly #knowledgeGovernanceRead: KnowledgeGovernanceReadPortV1 | undefined;
+  readonly #authorizeKnowledgeRead: ProcessNodeNameAuthorizationV1 | undefined;
   readonly #now: () => Date;
 
   constructor(options: PostgresRiskIdentificationReadAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<RiskIdentificationReadDatabaseV1>;
     this.#artifactStore = options.artifactStore;
     this.#authorization = options.authorization;
+    this.#knowledgeGovernanceRead = options.knowledgeGovernanceRead;
+    this.#authorizeKnowledgeRead = options.authorizeKnowledgeRead;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -607,9 +674,11 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const retryable =
       error instanceof ArtifactStoreError
         ? error.retryable
-        : error instanceof AccessServiceError
-          ? error.details.retryable
-          : mapPostgresError(error, `${STAGE_CODE_V1}.read`).retryable;
+        : error instanceof ProcessNodeNameReadFailure
+          ? error.retryable
+          : error instanceof AccessServiceError
+            ? error.details.retryable
+            : mapPostgresError(error, `${STAGE_CODE_V1}.read`).retryable;
     return readError({
       code: retryable ? "TRANSIENT_FAILURE" : "TERMINAL_FAILURE",
       causalRunId,
@@ -883,6 +952,25 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       .where("result_version_id", "=", row.resultVersionId);
   }
 
+  /** 只按记录自身冻结的 `(run, input snapshot)` 定位同一份 work-plan，不取当前计划。 */
+  async #workPlanRowFor(
+    query: RiskIdentificationReadQueryV1,
+    runId: string,
+    snapshotRef: IdentificationInputSnapshotRefV1,
+  ): Promise<IdentificationGraphResultDbRow | undefined> {
+    return this.#db
+      .selectFrom(GRAPH_TABLE)
+      .selectAll()
+      .where("project_id", "=", query.projectId)
+      .where("result_kind", "=", "work-plan")
+      .where("run_id", "=", runId)
+      .where(sql<SqlBool>`input_snapshot_ref = ${JSON.stringify(snapshotRef)}::jsonb`)
+      .orderBy("persisted_at", "desc")
+      .orderBy("result_id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+  }
+
   async #workPlanOf(
     row: IdentificationGraphResultRowV1,
     query: RiskIdentificationReadQueryV1,
@@ -909,6 +997,164 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       throw new Error("work plan binding mismatch");
     }
     return body.workPlan;
+  }
+
+  /** 发布正文中的 `processKind` 就是正式中文工序名；只按精确 nodeId 投影。 */
+  async #processNodeNamesOfRelease(
+    query: RiskIdentificationReadQueryV1,
+    release: KnowledgeReleaseRefV1["reference"],
+  ): Promise<ReadonlyMap<string, string> | undefined> {
+    const read = this.#knowledgeGovernanceRead;
+    const authorize = this.#authorizeKnowledgeRead;
+    if (read === undefined || authorize === undefined) return undefined;
+    const queryId = `${query.queryId}:process-node-name:${refKey(release)}`;
+    let authorization: AuthorizationContextV1 | undefined;
+    try {
+      authorization = await authorize({
+        branch: "knowledge-modeling.governance-read",
+        invocationId: queryId,
+        projectId: query.projectId,
+        actorId: query.actorId,
+        requestedAt: query.requestedAt,
+      });
+    } catch (error) {
+      if (error instanceof DeploymentAuthorizationError || isDeniedError(error)) return undefined;
+      throw error;
+    }
+    if (
+      authorization === undefined ||
+      authorization.projectId !== query.projectId ||
+      authorization.actorId !== query.actorId ||
+      !authorization.grantedCapabilities.includes(
+        MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.governance-read"],
+      )
+    ) {
+      return undefined;
+    }
+    let result: Awaited<ReturnType<KnowledgeGovernanceReadPortV1["read"]>>;
+    try {
+      result = await read.read({
+        kind: "governance-read",
+        queryId,
+        projectId: query.projectId,
+        actorId: query.actorId,
+        requestedAt: query.requestedAt,
+        authorization,
+        payload: {
+          operation: "read-definition-release",
+          knowledgeReleaseRef: { kind: "knowledge-release", reference: release },
+        },
+      });
+    } catch (error) {
+      if (error instanceof DeploymentAuthorizationError || isDeniedError(error)) return undefined;
+      throw error;
+    }
+    if (result.kind === "failed") {
+      if (result.error.code === "AUTHORIZATION_DENIED") return undefined;
+      throw new ProcessNodeNameReadFailure(result.error.code === "TRANSIENT_FAILURE");
+    }
+    if (
+      result.kind !== "succeeded" ||
+      result.result.kind !== "read-definition-release" ||
+      result.result.definitionType !== "process-model" ||
+      refKey(result.result.releaseRef.reference) !== refKey(release) ||
+      result.result.body.definitionType !== "process-model"
+    ) {
+      throw new ProcessNodeNameReadFailure(false);
+    }
+    return new Map(result.result.body.nodes.map((node) => [node.nodeId, node.processKind]));
+  }
+
+  /** 详情与运行详情已有 work-plan，直接复用，不再按快照读第二遍。 */
+  async #processNodeNamesOfPlan(
+    query: RiskIdentificationReadQueryV1,
+    plan: IdentificationWorkPlanV1,
+  ): Promise<ReadonlyMap<string, string> | undefined> {
+    return this.#processNodeNamesOfRelease(
+      query,
+      plan.inputSnapshot.processModelReleaseRef.reference,
+    );
+  }
+
+  /** 目录当前页按 `(run, snapshot)` 去重取冻结计划，再按模型版本去重读取发布。 */
+  async #catalogProcessNodeNames(
+    query: RiskIdentificationReadQueryV1,
+    verified: AuthorizationContextV1,
+    needs: readonly ProcessNodeNameNeedV1[],
+  ): Promise<ReadonlyMap<string, string>> {
+    if (
+      needs.length === 0 ||
+      this.#knowledgeGovernanceRead === undefined ||
+      this.#authorizeKnowledgeRead === undefined
+    ) {
+      return new Map();
+    }
+
+    const grouped = new Map<
+      string,
+      { runId: string; snapshotRef: IdentificationInputSnapshotRefV1; nodeIds: Set<string> }
+    >();
+    for (const need of needs) {
+      const key = `${need.runId}\u0000${refKey(need.snapshotRef.reference)}`;
+      const entry = grouped.get(key);
+      if (entry === undefined) {
+        grouped.set(key, {
+          runId: need.runId,
+          snapshotRef: need.snapshotRef,
+          nodeIds: new Set([need.nodeId]),
+        });
+      } else {
+        entry.nodeIds.add(need.nodeId);
+      }
+    }
+
+    const resourceAuthorization = this.#resourceAuthorization(query, verified);
+    const lookups: FrozenProcessNodeNameLookupV1[] = await resolveBounded(
+      [...grouped.entries()],
+      PROCESS_NODE_NAME_CONCURRENCY_V1,
+      async ([key, need]) => {
+        try {
+          const row = await this.#workPlanRowFor(query, need.runId, need.snapshotRef);
+          if (row === undefined) {
+            return { key, nodeIds: [...need.nodeIds], release: undefined };
+          }
+          const plan = await this.#workPlanOf(this.#graphRow(row), query, resourceAuthorization);
+          return {
+            key,
+            nodeIds: [...need.nodeIds],
+            release: plan.inputSnapshot.processModelReleaseRef.reference,
+          };
+        } catch (error) {
+          // 名称是辅助投影：辅助冻结计划不可见时保留主体，技术故障仍向上传播。
+          if (!isDeniedError(error)) throw error;
+          return { key, nodeIds: [...need.nodeIds], release: undefined };
+        }
+      },
+    );
+
+    const releases = new Map<string, KnowledgeReleaseRefV1["reference"]>();
+    for (const lookup of lookups) {
+      if (lookup.release !== undefined) releases.set(refKey(lookup.release), lookup.release);
+    }
+    const resolved = await resolveBounded(
+      [...releases.entries()],
+      PROCESS_NODE_NAME_CONCURRENCY_V1,
+      async ([key, release]) =>
+        [key, await this.#processNodeNamesOfRelease(query, release)] as const,
+    );
+    const namesByRelease = new Map(resolved);
+
+    const names = new Map<string, string>();
+    for (const lookup of lookups) {
+      if (lookup.release === undefined) continue;
+      const nodeNames = namesByRelease.get(refKey(lookup.release));
+      if (nodeNames === undefined) continue;
+      for (const nodeId of lookup.nodeIds) {
+        const name = nodeNames.get(nodeId);
+        if (name !== undefined) names.set(`${lookup.key}\u0000${nodeId}`, name);
+      }
+    }
+    return names;
   }
 
   async #runRead(
@@ -1048,11 +1294,19 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     for (const ref of runState.completedWorkItemRefs) {
       workItemStatus.set(refKey(ref.reference), "completed");
     }
-    const workItemCoverage: RiskIdentificationWorkItemCoverageV1[] = workItems.map((item) => ({
-      workItemRef: item.workItemRef,
-      processNodeId: item.nodeId,
-      status: workItemStatus.get(refKey(item.workItemRef.reference)) ?? "pending",
-    }));
+    const nodeNames =
+      workPlan === undefined ? undefined : await this.#processNodeNamesOfPlan(query, workPlan);
+    const workItemCoverage: (RiskIdentificationWorkItemCoverageV1 & {
+      readonly processNodeName?: string;
+    })[] = workItems.map((item) => {
+      const processNodeName = nodeNames?.get(item.nodeId);
+      return {
+        workItemRef: item.workItemRef,
+        processNodeId: item.nodeId,
+        ...(processNodeName === undefined ? {} : { processNodeName }),
+        status: workItemStatus.get(refKey(item.workItemRef.reference)) ?? "pending",
+      };
+    });
 
     // 合并组摘要：验收路由集（同所有权域 C22 登记 + C04 正文）× run-state 分组游标。
     const mergeGroups: RiskIdentificationMergeGroupSummaryV1[] = [];
@@ -1333,10 +1587,22 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           : scoped.where(
               sql<SqlBool>`payload -> 'record' ->> 'processNodeId' = ${query.payload.processNodeId}`,
             );
+      const withExactRecords =
+        query.payload.recordRefs === undefined
+          ? withProcessNode
+          : withProcessNode.where(
+              sql<SqlBool>`(${sql.join(
+                query.payload.recordRefs.map(
+                  (ref) =>
+                    sql`(risk_record_id = ${ref.reference.entityId} AND version_id = ${ref.reference.versionId})`,
+                ),
+                sql` OR `,
+              )})`,
+            );
       const withRun =
         runFilter === undefined
-          ? withProcessNode
-          : withProcessNode.where(sql<SqlBool>`identification_run_ref -> 'reference' ->> 'entityId' = ${runFilter.reference.entityId}
+          ? withExactRecords
+          : withExactRecords.where(sql<SqlBool>`identification_run_ref -> 'reference' ->> 'entityId' = ${runFilter.reference.entityId}
               AND identification_run_ref -> 'reference' ->> 'versionId' = ${runFilter.reference.versionId}`);
       // 多取一行判断是否还有下一页，游标语义与既有 offset 游标保持一致。
       rows = await withRun
@@ -1349,11 +1615,34 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       throw mapPostgresError(error, `${STAGE_CODE_V1}.record-catalog`);
     }
 
-    const items: RiskRecordCatalogItemV1[] = [];
+    const visibleItems: {
+      readonly row: StandardizedRiskRecordDbRow;
+      readonly item: RiskRecordCatalogItemV1;
+    }[] = [];
     for (const row of rows.slice(0, pageSize)) {
       const item = this.#catalogItem(row);
-      if (item !== undefined && (await visible(item))) items.push(item);
+      if (item !== undefined && (await visible(item))) visibleItems.push({ row, item });
     }
+    const nameNeeds: ProcessNodeNameNeedV1[] = [];
+    for (const { row, item } of visibleItems) {
+      const snapshotRef = IdentificationInputSnapshotRefV1Schema.safeParse(row.input_snapshot_ref);
+      const runRef = WorkflowRunRefV1Schema.safeParse(row.identification_run_ref);
+      if (!snapshotRef.success || !runRef.success) continue;
+      nameNeeds.push({
+        runId: runRef.data.reference.entityId,
+        snapshotRef: snapshotRef.data,
+        nodeId: item.processNodeId,
+      });
+    }
+    const processNodeNames = await this.#catalogProcessNodeNames(query, verified, nameNeeds);
+    const items: RiskRecordCatalogItemV1[] = visibleItems.map(({ row, item }) => {
+      const snapshotRef = IdentificationInputSnapshotRefV1Schema.safeParse(row.input_snapshot_ref);
+      const runRef = WorkflowRunRefV1Schema.safeParse(row.identification_run_ref);
+      if (!snapshotRef.success || !runRef.success) return item;
+      const key = `${runRef.data.reference.entityId}\u0000${refKey(snapshotRef.data.reference)}\u0000${item.processNodeId}`;
+      const processNodeName = processNodeNames.get(key);
+      return processNodeName === undefined ? item : { ...item, processNodeName };
+    });
     const next = rows.length > pageSize ? encodeCursor(cursor + pageSize) : undefined;
     return succeeded({
       kind: "record-catalog",
@@ -1374,7 +1663,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     verified: AuthorizationContextV1,
     record: StandardizedRiskRecordDbRow,
     runId: string,
-  ): Promise<RiskRecordReadSuccessV1["riskMechanismContext"]> {
+  ): Promise<{
+    readonly context: RiskRecordReadSuccessV1["riskMechanismContext"];
+    readonly plan: IdentificationWorkPlanV1 | undefined;
+  }> {
     const branch = READ_BRANCH_V1["record-read"];
     const unavailable = (
       error: ModuleErrorV1,
@@ -1383,17 +1675,13 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       const snapshotRef = IdentificationInputSnapshotRefV1Schema.safeParse(
         record.input_snapshot_ref,
       );
-      if (!snapshotRef.success) return unavailable(this.#denied(query.queryId, branch));
-      const planRow = await this.#db
-        .selectFrom(GRAPH_TABLE)
-        .selectAll()
-        .where("project_id", "=", query.projectId)
-        .where("result_kind", "=", "work-plan")
-        .where("run_id", "=", runId)
-        .where(sql<SqlBool>`input_snapshot_ref = ${JSON.stringify(snapshotRef.data)}::jsonb`)
-        .limit(1)
-        .executeTakeFirst();
-      if (planRow === undefined) return unavailable(this.#denied(query.queryId, branch));
+      if (!snapshotRef.success) {
+        return { context: unavailable(this.#denied(query.queryId, branch)), plan: undefined };
+      }
+      const planRow = await this.#workPlanRowFor(query, runId, snapshotRef.data);
+      if (planRow === undefined) {
+        return { context: unavailable(this.#denied(query.queryId, branch)), plan: undefined };
+      }
       const plan = await this.#workPlanOf(
         this.#graphRow(planRow),
         query,
@@ -1403,14 +1691,19 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         kind: "knowledge-release",
         reference: plan.inputSnapshot.riskMechanismReleaseRef.reference,
       });
-      if (!releaseRef.success) return unavailable(this.#denied(query.queryId, branch));
-      return { kind: "ready", releaseRef: releaseRef.data };
+      if (!releaseRef.success) {
+        return { context: unavailable(this.#denied(query.queryId, branch)), plan };
+      }
+      return { context: { kind: "ready", releaseRef: releaseRef.data }, plan };
     } catch (error) {
-      return unavailable(
-        isDeniedError(error)
-          ? this.#denied(query.queryId, branch)
-          : this.#technicalError(error, query.queryId, branch),
-      );
+      return {
+        context: unavailable(
+          isDeniedError(error)
+            ? this.#denied(query.queryId, branch)
+            : this.#technicalError(error, query.queryId, branch),
+        ),
+        plan: undefined,
+      };
     }
   }
 
@@ -1470,19 +1763,25 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     if (acceptanceDecisionRef === undefined) return denied();
 
     // 正文与全部字段已按原记录授权；机理上下文独立读取，失败只影响该字段。
-    const riskMechanismContext = await this.#riskMechanismContext(
+    const mechanism = await this.#riskMechanismContext(
       query,
       verified,
       row,
       identificationRunRef.data.reference.entityId,
     );
+    const nodeNames =
+      mechanism.plan === undefined
+        ? undefined
+        : await this.#processNodeNamesOfPlan(query, mechanism.plan);
+    const processNodeName = nodeNames?.get(envelope.data.record.processNodeId);
 
     return succeeded({
       kind: "record-read",
+      ...(processNodeName === undefined ? {} : { processNodeName }),
       riskRecordRef: riskRecordRef.data,
       record: envelope.data.record,
       riskMechanismEntryIds: [...riskMechanismEntryIds],
-      riskMechanismContext,
+      riskMechanismContext: mechanism.context,
       sourceSegmentIds: [...sourceSegmentIds],
       compositeConfidence: envelope.data.compositeConfidence,
       acceptanceDecisionRef,

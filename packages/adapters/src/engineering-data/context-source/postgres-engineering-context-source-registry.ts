@@ -84,6 +84,7 @@ import {
   type EngineeringDataReadBranchQueryV1,
   type EngineeringDataReadQueryRecordV1,
   type EngineeringDataReadResolutionResultV1,
+  type EngineeringRevisionReadPositionV1,
   type EvidenceAccessItemV1,
   type EvidenceAccessReadResultV1,
   type RegisterSourceSegmentSetCommandV1,
@@ -137,6 +138,7 @@ import {
   type ModuleCapabilityV1,
   type ModuleErrorV1,
   type QueryResultRefV1,
+  type ProjectRevisionRefV1,
   type SourceAccessGrantRefV1,
   type SourceDeliveryRefV1,
   type SourceSegmentSetRefV1,
@@ -170,6 +172,7 @@ import type {
 } from "@riskflow/core/engineering-data/monitoring";
 
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
+import type { WorkspaceVisibilityV1 } from "../../auth/postgres-local-identity-access.js";
 import {
   DEPLOYMENT_PROJECT_PAGE_MAX_V1,
   type DeploymentProjectSummaryV1,
@@ -928,6 +931,12 @@ const assertDeploymentListingInput = (limit: number): void => {
     throw listingContractFailure();
 };
 
+/** 修订目录由调用方多取一行判断续页；上限 51 是 50 条正式页加一条探测。 */
+const assertRevisionPageSize = (limit: number): void => {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 51)
+    throw new TypeError("revision page size out of bounds");
+};
+
 // 第 max+1 条登记即判定超限：必须明确失败，不截断后宣称覆盖完整。
 const assertListingBound = (
   size: number,
@@ -1139,6 +1148,60 @@ export class PostgresEngineeringContextSourceRegistry
     return this.#readSpatialRevision(projectId, scopeId, versionId);
   }
 
+  /** 仅供授权层传入当前页获准工程，不枚举其它工程。 */
+  async readProjectNames(projectIds: readonly string[]): Promise<
+    readonly {
+      projectId: string;
+      name: string;
+      projectRevisionRef: import("@riskflow/contracts/ports").ProjectRevisionRefV1;
+    }[]
+  > {
+    if (projectIds.length > 50) throw new TypeError("project name page too large");
+    if (projectIds.length === 0) return [];
+    const rows = await this.#db
+      .selectFrom("business.engineering_projects as project")
+      .innerJoin(
+        "business.engineering_project_revisions as revision",
+        "revision.revision_id",
+        "project.current_revision_id",
+      )
+      .select(["project.project_id", "revision.name", "revision.revision_no"])
+      .where("project.project_id", "in", [...projectIds])
+      .execute();
+    return rows.map((row) => ({
+      projectId: row.project_id,
+      name: row.name,
+      projectRevisionRef: {
+        kind: "project-revision" as const,
+        reference: { entityId: row.project_id, versionId: String(row.revision_no) },
+      },
+    }));
+  }
+
+  async readSpatialNames(
+    projectId: string,
+    refs: readonly SpatialScopeRefV1[],
+  ): Promise<readonly { reference: SpatialScopeRefV1["reference"]; name: string }[]> {
+    if (refs.length > 50) throw new TypeError("spatial name page too large");
+    if (refs.length === 0) return [];
+    const rows = await this.#db
+      .selectFrom("business.engineering_spatial_segment_revisions")
+      .select(["scope_id", "revision_id", "name"])
+      .where("project_id", "=", projectId)
+      .where(
+        "revision_id",
+        "in",
+        refs.map((ref) =>
+          spatialRevisionStorageId(ref.reference.entityId, ref.reference.versionId),
+        ),
+      )
+      .execute();
+    return rows.map((row) => ({
+      reference: { entityId: row.scope_id, versionId: versionIdFromStorageId(row.revision_id) },
+      name: row.name,
+    }));
+  }
+
   /** 当前工程业务修订：工程尚无首修订时缺席，不等于工程不存在。 */
   async readCurrentProjectRevision(
     projectId: string,
@@ -1172,6 +1235,80 @@ export class PostgresEngineeringContextSourceRegistry
       scopeId,
       versionIdFromStorageId(identity.current_revision_id),
     );
+  }
+
+  /**
+   * 工程业务修订目录（design D-10）。
+   *
+   * 按登记时间与精确修订身份 keyset 分页；只返回该工程的修订，调用方传 limit+1 判断续页。
+   */
+  async listProjectRevisions(input: {
+    readonly projectId: string;
+    readonly limit: number;
+    readonly after?: EngineeringRevisionReadPositionV1;
+  }): Promise<readonly ProjectBusinessRevisionV1[]> {
+    assertRevisionPageSize(input.limit);
+    let query = this.#db
+      .selectFrom("business.engineering_project_revisions")
+      .selectAll()
+      .where("project_id", "=", input.projectId);
+    const after = input.after;
+    if (after !== undefined) {
+      const afterId = projectRevisionStorageId(after.entityId, after.versionId);
+      query = query.where(
+        sql<SqlBool>`(recorded_at < ${after.recordedAt}::timestamptz
+          OR (recorded_at = ${after.recordedAt}::timestamptz
+            AND revision_id COLLATE "C" < ${afterId} COLLATE "C"))`,
+      );
+    }
+    const rows = await query
+      .orderBy("recorded_at", "desc")
+      .orderBy(sql`revision_id COLLATE "C"`, "desc")
+      .limit(input.limit)
+      .execute();
+    return rows.map(toProjectRevision);
+  }
+
+  /**
+   * 精确工程修订下的空间业务修订目录（design D-10）。
+   *
+   * 授权空间稳定 ID 为空表示工程级不受限（与 C09/C32 同义）；否则在 SQL 分页前
+   * 展开其登记后代闭包。空间修订只取该工程修订登记的区段。
+   */
+  async listSpatialRevisions(input: {
+    readonly projectId: string;
+    readonly projectRevisionRef: ProjectRevisionRefV1;
+    readonly visibility: WorkspaceVisibilityV1;
+    readonly limit: number;
+    readonly after?: EngineeringRevisionReadPositionV1;
+  }): Promise<readonly SpatialBusinessRevisionV1[]> {
+    assertRevisionPageSize(input.limit);
+    let query = this.#db
+      .selectFrom("business.engineering_spatial_segment_revisions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where(
+        sql<SqlBool>`project_revision_ref -> 'reference' ->> 'entityId' = ${input.projectRevisionRef.reference.entityId}`,
+      )
+      .where(
+        sql<SqlBool>`project_revision_ref -> 'reference' ->> 'versionId' = ${input.projectRevisionRef.reference.versionId}`,
+      )
+      .where(input.visibility(sql`'[]'::jsonb`, sql`jsonb_build_array(spatial_scope_ref)`));
+    const after = input.after;
+    if (after !== undefined) {
+      const afterId = spatialRevisionStorageId(after.entityId, after.versionId);
+      query = query.where(
+        sql<SqlBool>`(recorded_at < ${after.recordedAt}::timestamptz
+          OR (recorded_at = ${after.recordedAt}::timestamptz
+            AND revision_id COLLATE "C" < ${afterId} COLLATE "C"))`,
+      );
+    }
+    const rows = await query
+      .orderBy("recorded_at", "desc")
+      .orderBy(sql`revision_id COLLATE "C"`, "desc")
+      .limit(input.limit)
+      .execute();
+    return rows.map(toSpatialRevision);
   }
 
   /**

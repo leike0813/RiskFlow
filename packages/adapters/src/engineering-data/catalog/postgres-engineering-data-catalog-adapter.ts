@@ -1,4 +1,5 @@
 import { TextDecoder } from "node:util";
+import { z } from "zod";
 
 import { sql, type Kysely, type SqlBool } from "kysely";
 
@@ -16,6 +17,7 @@ import {
   RiskDashboardMonitoringSourceResultV1Schema,
   searchSourceResumeV1,
   searchSummaryV1,
+  SpatialScopeRefV1Schema,
   type AuthorizationContextV1,
   type CleaningAvailabilityV1,
   type EngineeringDataCatalogPortV1,
@@ -102,6 +104,7 @@ interface SpatialIdentityRow {
 }
 
 interface SourceVersionRow {
+  spatial_scope_refs: unknown;
   source_version_id: string;
   version_id: string;
   source_id: string;
@@ -115,6 +118,7 @@ interface SourceVersionRow {
 }
 
 interface SourceDeliveryRow {
+  occurred_at: TimestampColumn;
   source_delivery_id: string;
   project_id: string;
   source_metadata: unknown;
@@ -122,6 +126,7 @@ interface SourceDeliveryRow {
 }
 
 interface SourceItemRow {
+  category: string;
   source_item_id: string;
   project_id: string;
   name: string;
@@ -1221,20 +1226,59 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
                 .onRef("item.source_item_id", "=", "version.source_item_id")
                 .onRef("item.project_id", "=", "version.project_id"),
             )
-            .select(["version.source_version_id", "item.name"])
-            .where("version.project_id", "=", query.projectId)
-            .where(
+            .innerJoin("business.source_deliveries as delivery", (join) =>
+              join
+                .onRef("delivery.source_delivery_id", "=", "version.source_delivery_id")
+                .onRef("delivery.project_id", "=", "version.project_id"),
+            )
+            .select([
               "version.source_version_id",
-              "in",
-              page.map((item) => item.sourceVersionRef.reference.entityId),
+              "version.version_id",
+              "item.name",
+              "item.category",
+              "version.access_status",
+              "version.spatial_scope_refs",
+              "delivery.occurred_at",
+            ])
+            .where("version.project_id", "=", query.projectId)
+            .where((eb) =>
+              eb.or(
+                page.map((item) =>
+                  eb.and([
+                    eb("version.source_version_id", "=", item.sourceVersionRef.reference.entityId),
+                    eb("version.version_id", "=", item.sourceVersionRef.reference.versionId),
+                  ]),
+                ),
+              ),
             )
             .execute();
-    const names = new Map(sourceNames.map((row) => [row.source_version_id, row.name]));
+    const names = new Map(
+      sourceNames.map((row) => [JSON.stringify([row.source_version_id, row.version_id]), row]),
+    );
     return succeeded({
       kind: "source-catalog",
       items: page.map((item) => {
-        const sourceName = names.get(item.sourceVersionRef.reference.entityId);
-        item = { ...item, ...(sourceName === undefined ? {} : { sourceName }) };
+        const source = names.get(
+          JSON.stringify([
+            item.sourceVersionRef.reference.entityId,
+            item.sourceVersionRef.reference.versionId,
+          ]),
+        );
+        item = {
+          ...item,
+          ...(source === undefined
+            ? {}
+            : {
+                sourceName: source.name,
+                category: source.category,
+                accessStatus: source.access_status,
+                occurredAt: asIso(source.occurred_at),
+                spatialScopeRefs: z
+                  .array(SpatialScopeRefV1Schema)
+                  .max(128)
+                  .parse(source.spatial_scope_refs),
+              }),
+        };
         const summary = cleaning.get(refKey(item.sourceVersionRef));
         return summary === undefined
           ? item
@@ -1610,12 +1654,14 @@ const mapFeature = (feature: {
 });
 
 const mapSegment = (segment: {
+  readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
   readonly sourceSegmentId: string;
   readonly chapterId: string;
   readonly segmentId: string;
   readonly kind: string;
   readonly locator: unknown;
 }): EngineeringReadSourceSegmentV1 => ({
+  spatialScopeRefs: [...segment.spatialScopeRefs],
   sourceSegmentId: segment.sourceSegmentId,
   chapterId: segment.chapterId,
   segmentId: segment.segmentId,

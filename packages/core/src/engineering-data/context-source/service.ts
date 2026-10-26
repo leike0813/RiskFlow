@@ -434,6 +434,17 @@ export type EngineeringWorkspaceReadResultV1 = z.infer<
 >;
 
 /**
+ * 工程业务修订目录的稳定排序位置：登记时间加精确修订身份。
+ * 游标由工程工作区编码，所属 C11 读取只消费该位置继续 keyset 分页。
+ */
+export interface EngineeringRevisionReadPositionV1 {
+  readonly recordedAt: string;
+  /** 稳定修订身份：工程目录为工程标识，空间目录为空间稳定标识。 */
+  readonly entityId: string;
+  readonly versionId: string;
+}
+
+/**
  * 工程工作区修订请求（内部）：sessionToken 只由 HTTP 从安全 Cookie 注入，
  * 业务字段只承载修订载荷，不接受 actor、授权或工程标识。
  */

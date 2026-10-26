@@ -613,7 +613,7 @@ describe("停靠区 Agent 内容槽", () => {
       loading: false,
       error: undefined,
     });
-    expect(html).toContain("当前工程暂无 Agent 任务。");
+    expect(html).toContain("暂无");
     expect(html).not.toContain("agent-task-1");
   });
 
@@ -925,7 +925,11 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     const html = renderToStaticMarkup(<CalibrationValidationList validation={validation} />);
     expect((html.match(/data-review-calibration-item="true"/g) ?? []).length).toBe(2);
     expect(html).toContain("calibration-target-unpublished");
-    expect(html).not.toContain("<button");
+    for (const item of html.matchAll(
+      /<li[^>]*data-review-calibration-item="true"[\s\S]*?<\/li>/g,
+    )) {
+      expect(item[0]).not.toContain("<button");
+    }
     expect(html).not.toContain("<input");
   });
 

@@ -31,8 +31,7 @@ export function EvidenceLink({
       title="查看证据定位"
     >
       <Icon name="doc" size={14} />
-      <span className="evidence-link-id mono">{segmentId}</span>
-      {name && <span className="evidence-link-name">{name}</span>}
+      <span className="evidence-link-name">{name ?? "查看资料证据"}</span>
     </button>
   );
 }

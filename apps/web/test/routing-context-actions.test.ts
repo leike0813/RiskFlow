@@ -33,7 +33,46 @@ import {
   parseAssessmentMatrixSelection,
   parseAssessmentRecordsSelection,
   parseAssessmentStartSelection,
+  triggerFactText,
 } from "../src/pages/assessmentShared.js";
+
+describe("冻结触发事实的可读说明", () => {
+  it.each([
+    ["gte:5", "≥", "5"],
+    ["lt:0.5", "<", "0.5"],
+    ["any-of:2", "任一", "2"],
+    ["all-of:3", "全部", "3"],
+    ["at-least:2", "指定数量", "2"],
+    ["1..5", "超出区间", "5"],
+  ])("保留冻结判据的语义和数值 %s", (thresholdValue, meaning, boundary) => {
+    const text = triggerFactText({ triggerType: "监测指标越限", actualValue: 7, thresholdValue });
+    expect(text.actual).toBe("7");
+    expect(text.threshold).toContain(meaning);
+    expect(text.threshold).toContain(boundary);
+  });
+
+  it("没有同一冻结等级顺序时不从标识猜测等级", () => {
+    const text = triggerFactText({
+      triggerType: "风险等级超过风险可接受阈值",
+      actualValue: "unrelated-level-4",
+      thresholdValue: "2",
+    });
+    expect(text.actual).not.toContain("4");
+    expect(text.threshold).toContain("2");
+  });
+
+  it("只用同一评估记录保存的等级顺序解释触发等级", () => {
+    const text = triggerFactText(
+      {
+        triggerType: "风险等级超过风险可接受阈值",
+        actualValue: "frozen-level",
+        thresholdValue: "2",
+      },
+      { riskLevelId: "frozen-level", riskLevelOrdinal: 3 },
+    );
+    expect(text.actual).toContain("3");
+  });
+});
 import {
   buildResponseWorkspacePath,
   parseLegacyResponseSelection,

@@ -102,6 +102,28 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   expect(new URL(page.url()).pathname).toBe(expectedPath);
 };
 
+const openDetails = async (details) => {
+  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
+    await details.locator("summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+};
+
+const revealIdentifier = async (page, entityId, timeout = 60_000) => {
+  const details = page.locator("details.technical-details").filter({ hasText: entityId }).first();
+  const direct = page.getByText(entityId, { exact: false }).first();
+  await expect
+    .poll(
+      async () => (await details.count()) > 0 || (await direct.isVisible().catch(() => false)),
+      { timeout },
+    )
+    .toBe(true);
+  if ((await details.count()) > 0) {
+    await openDetails(details);
+    await expect(details.getByText(entityId, { exact: false }).first()).toBeVisible();
+  } else await expect(direct).toBeVisible();
+};
+
 /** 浏览器上下文里打真实 HTTP 命令／查询：只有这里才带真实会话 Cookie。 */
 const postBranch = (page, branch, envelope, kind) =>
   page.evaluate(
@@ -507,9 +529,7 @@ test("五类搜索精确穿透：键盘搜索命中各自类型的原版本并�
     );
     // 精确承载真的读出了同一个对象与同一版本，而不是落在目录或最新版本上。
     expect(new URL(page.url()).searchParams.get("version")).toBe(version);
-    await expect(page.getByText(item.entityId, { exact: false }).first()).toBeVisible({
-      timeout: 60_000,
-    });
+    await revealIdentifier(page, item.entityId);
     if (item.kind === "review-task") await page.getByRole("button", { name: "关闭复核" }).click();
   }
 });
@@ -579,7 +599,8 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
   );
 
   // 停靠双页签是同一份待办内容的第二个入口。
-  await page.getByRole("button", { name: "打开停靠区" }).click();
+  const openDock = page.getByRole("button", { name: "打开停靠区" });
+  if (await openDock.isVisible()) await openDock.click();
   await expect(page.locator('[data-dock-tab="todo"]')).toBeVisible();
   await expect(page.locator('[data-dock-tab="agent"]')).toBeVisible();
 });
@@ -632,27 +653,30 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
       .click();
     const content = page.locator("[data-agent-task-content]");
     await expect(content).toBeVisible({ timeout: 60_000 });
-    await expect(content.getByText(proposalEntityId, { exact: false }).first()).toBeVisible({
-      timeout: 60_000,
-    });
-    const displayed = await content
-      .getByText(proposalEntityId, { exact: false })
-      .first()
-      .innerText();
+    const proposalDetails = content
+      .locator("details.technical-details")
+      .filter({ hasText: "提案编号" })
+      .first();
+    await expect(proposalDetails).toHaveCount(1, { timeout: 60_000 });
+    await openDetails(proposalDetails);
+    await expect(proposalDetails).toContainText(proposalEntityId);
+    const displayed = await proposalDetails.innerText();
     // 页面给出的提案版本就是种子里登记的那个版本；后面确认后必须一字不差。
     const proposalVersion = fixture.waitingCommand.proposalRef.reference.versionId;
     expect(displayed).toContain(proposalVersion);
     await content.getByRole("button", { name: "确认执行", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "确认命令" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "确认执行助手提案", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "确认命令" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "确认执行助手提案", exact: true })).toHaveCount(
+      0,
+    );
   } finally {
     page.off("request", onRequest);
   }
   expect(commands, "打开待确认命令不得发出任何写命令").toHaveLength(0);
 
   await page.getByRole("button", { name: "确认执行", exact: true }).click();
-  const confirmation = page.getByRole("dialog", { name: "确认命令" });
+  const confirmation = page.getByRole("dialog", { name: "确认执行助手提案", exact: true });
   await confirmation.getByRole("checkbox").check();
   const submitted = page.waitForResponse((response) =>
     response.url().includes("/commands/agent-task.confirm-command"),
@@ -723,7 +747,7 @@ test("六导航与辅助入口：复核与审计不是一级入口，旧根永�
 
   // 辅助入口：Agent 与系统管理不在六项一级导航里，但仍作为独立入口可达。
   await page.goto(`${server.origin}${withProject("/agent")}`);
-  await expect(page.getByRole("heading", { name: "智能 Agent", level: 1 })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible({
     timeout: 60_000,
   });
 });
@@ -982,11 +1006,20 @@ test("修正候选取上游精确引用进入确认，取消不提交", async ({
     if (request.url().includes("/commands/")) writes.push(request.url());
   });
   await page.locator('[data-review-decision="approve-revised-candidate"] button').click();
-  const dialog = page.getByRole("dialog", { name: "确认命令" });
+  const dialog = page.getByRole("dialog", { name: "修正并通过", exact: true });
+  await expect(dialog).toBeVisible();
+  await openDetails(
+    dialog
+      .locator("details.technical-details")
+      .filter({ hasText: candidate.reference.entityId })
+      .first(),
+  );
   await expect(
-    dialog.getByText(`${candidate.reference.entityId}@${candidate.reference.versionId}`, {
-      exact: true,
-    }),
+    dialog
+      .getByText(`${candidate.reference.entityId}@${candidate.reference.versionId}`, {
+        exact: true,
+      })
+      .first(),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

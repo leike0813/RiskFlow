@@ -18,7 +18,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background: var(--nav-bg);
+  background: rgb(24 24 27 / 28%);
 }
 
 dialog h2 {

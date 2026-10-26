@@ -1,16 +1,14 @@
 /**
- * 智能 Agent 全屏工作台（/agent，design D-01/D-03/D-04/D-05）。
+ * 智能助手全屏工作台（/agent）。
  *
- * 三列沿 v2 的会话与任务 / 当前任务 / 信封与预算分区，事实全部来自共享的 `useAgentTask()`：
- * 与停靠栏、任务详情指向同一个精确任务版本，不另发轮询、也不各自缓存一份列表。
- * 页面不含自由输入区、不含客户端工具执行、不含任何原型问答或样例结果。
+ * 列表、当前任务与处理过程共用 `useAgentTask()` 的精确任务事实，页面不另发轮询、
+ * 不缓存第二份任务列表，也不提供自由输入或客户端工具执行。
  */
 import { useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import AppShell from "../components/AppShell";
-import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { Icon } from "../components/icons";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
 import { AgentTaskContent } from "../agent/AgentTaskContent";
@@ -27,65 +25,13 @@ import {
   TaskStatusChip,
   agentTaskDetailPath,
 } from "../agent/agentShared";
-// Agent 域共享分区样式与停靠栏同源，全应用只保留一份。
 import "../agent/AgentDock.css";
 import "./AgentWorkbenchPage.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
 
-const taskColumns: DataTableColumn[] = [
-  {
-    key: "ref",
-    title: "任务标识",
-    width: 210,
-    render: (row) => (
-      <span className="mono">
-        {(row.ref as { entityId: string }).entityId} ·{" "}
-        {(row.ref as { versionId: string }).versionId}
-      </span>
-    ),
-  },
-  {
-    key: "taskType",
-    title: "任务类型",
-    width: 190,
-    render: (row) => <span>{label(AGENT_TASK_TYPE_LABELS, row.taskType as string)}</span>,
-  },
-  {
-    key: "triggerMode",
-    title: "触发方式",
-    width: 100,
-    render: (row) => <span>{label(AGENT_TRIGGER_MODE_LABELS, row.triggerMode as string)}</span>,
-  },
-  {
-    key: "status",
-    title: "状态",
-    width: 120,
-    render: (row) => <TaskStatusChip status={row.status as string} />,
-  },
-  {
-    key: "frozenInput",
-    title: "冻结输入",
-    render: (row) => {
-      const frozen = row.frozenInputRef as {
-        kind: string;
-        reference: { entityId: string; versionId: string };
-      };
-      return (
-        <span className="mono">
-          {frozen.reference.entityId} · {frozen.reference.versionId}
-        </span>
-      );
-    },
-  },
-  {
-    key: "updatedAt",
-    title: "更新时间",
-    width: 190,
-    render: (row) => <span className="mono">{row.updatedAt as string}</span>,
-  },
-];
+const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 export default function AgentWorkbenchPage() {
   const navigate = useNavigate();
@@ -104,141 +50,149 @@ export default function AgentWorkbenchPage() {
     lastUpdatedAt,
   } = useAgentTask();
   const projectId = selector.projectId;
+  const tasks = list?.items ?? [];
 
-  // 首次进入工作台且尚未选择任务时，把当前任务列表页的第一条设为共享选择：
-  // 选择来自服务端返回的精确引用，不在前端另造身份。
+  // 首次进入工作台且尚未选择任务时，把当前任务列表页的第一条设为共享选择。
   useEffect(() => {
     if (taskRef !== undefined) return;
-    const first = list?.items[0];
+    const first = tasks[0];
     if (first !== undefined) openTask(first.agentTaskRef);
-  }, [list, openTask, taskRef]);
+  }, [openTask, taskRef, tasks]);
 
-  const rows = (list?.items ?? []).map((item) => ({
-    ref: item.agentTaskRef.reference,
-    taskType: item.agentTaskRef.taskType,
-    triggerMode: item.agentTaskRef.triggerMode,
-    status: item.status,
-    frozenInputRef: item.frozenInputRef,
-    updatedAt: item.updatedAt,
-    agentTaskRef: item.agentTaskRef,
-  }));
-
-  const selectTask = (row: Record<string, unknown>) => {
-    const selected = row.agentTaskRef as AgentTaskRefView;
+  const selectTask = (selected: AgentTaskRefView) => {
     openTask(selected);
     navigate(projectPath(agentTaskDetailPath(selected)));
   };
 
   return (
-    <AppShell
-      activeNav={null}
-      agentContext={
-        projectId === null
-          ? []
-          : [projectId, ...(taskRef === undefined ? [] : [taskRef.reference.entityId])]
-      }
-    >
+    <>
       <div className="page awb-page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">智能 Agent</h1>
-            <p className="page-subtitle">
-              当前工程的 Agent 任务、预算台账、工具行动与确定性校验，全部取自服务端真实事实
-            </p>
+            <h1 className="page-title">智能助手工作台</h1>
+            <p className="page-subtitle">查看当前工程的助手任务、处理过程与正式结果。</p>
           </div>
           <button type="button" className="agd-refresh" onClick={refreshNow} disabled={loading}>
             {loading ? "刷新中…" : "立即刷新"}
           </button>
         </header>
 
-        <div className="awb-grid">
-          <div className="awb-col awb-col--wide">
-            <AgentCard
-              title="会话与任务"
-              extra={
-                <span className="ag-muted">
-                  {list === undefined ? "" : `${list.items.length} 项`}
-                  {list?.nextCursor === undefined ? null : (
-                    <button
-                      type="button"
-                      onClick={continueList}
-                      disabled={loading}
-                      data-agent-list-continue="true"
-                    >
-                      继续读取任务
-                    </button>
-                  )}
-                </span>
-              }
-            >
-              {list === undefined ? (
-                <AgentEmpty>
-                  {error !== undefined
-                    ? `读取任务列表失败（${error}）。`
-                    : "正在读取当前工程的 Agent 任务…"}
-                </AgentEmpty>
-              ) : rows.length === 0 ? (
-                <AgentEmpty>当前工程暂无 Agent 任务。</AgentEmpty>
-              ) : (
-                <DataTable columns={taskColumns} rows={rows} onRowClick={selectTask} />
-              )}
-              <p className="ag-note">
-                内嵌必经任务固定为五类：数据清洗与部分可用判断、非结构化知识编制、识别检索审阅与有界补搜、
-                处置建议组合排序、偏差超限后的校准建议候选。行点击按精确身份打开任务详情。
-              </p>
-            </AgentCard>
-
-            {/* 四段事实与停靠栏、任务详情是同一份正文组件，不各自复制一套读取。 */}
-            <AgentTaskContent
-              detail={detail}
-              detailHref={
-                taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef))
-              }
-            />
-          </div>
-
-          <div className="awb-col awb-col--side">
-            {taskRef === undefined || detail === undefined ? (
-              <AgentCard title="当前任务">
-                <AgentEmpty>
-                  {taskRef === undefined
-                    ? "尚未选择任务。"
-                    : error !== undefined
-                      ? `读取任务详情失败（${error}）。`
-                      : "正在读取任务详情…"}
-                </AgentEmpty>
-              </AgentCard>
+        <div className="awb-sections">
+          <AgentCard
+            title="任务记录"
+            extra={
+              <span className="ag-muted">
+                {list === undefined ? "" : `${tasks.length} 项`}
+                {list?.nextCursor === undefined ? null : (
+                  <button
+                    type="button"
+                    onClick={continueList}
+                    disabled={loading}
+                    data-agent-list-continue="true"
+                  >
+                    继续读取任务
+                  </button>
+                )}
+              </span>
+            }
+          >
+            {list === undefined ? (
+              <AgentEmpty>
+                {error !== undefined
+                  ? `暂时无法读取助手任务（${error}），请稍后重试。`
+                  : "正在读取当前工程的助手任务…"}
+              </AgentEmpty>
+            ) : tasks.length === 0 ? (
+              <AgentEmpty>当前工程暂无助手任务。</AgentEmpty>
             ) : (
-              <AgentCard title="当前任务">
+              <ul className="awb-task-list">
+                {tasks.map((item) => {
+                  const itemRef = item.agentTaskRef;
+                  return (
+                    <li
+                      className="awb-task-item"
+                      key={`${itemRef.reference.entityId}:${itemRef.reference.versionId}`}
+                    >
+                      <button
+                        type="button"
+                        className="awb-task-open"
+                        onClick={() => selectTask(itemRef)}
+                      >
+                        <span className="awb-task-title">
+                          {label(AGENT_TASK_TYPE_LABELS, itemRef.taskType)}
+                        </span>
+                        <span className="awb-task-meta">
+                          {label(AGENT_TRIGGER_MODE_LABELS, itemRef.triggerMode)} · 创建于{" "}
+                          {timeLabel(item.createdAt)}
+                        </span>
+                      </button>
+                      <div className="awb-task-state">
+                        <TaskStatusChip status={item.status} />
+                        <span className="awb-task-meta">更新于 {timeLabel(item.updatedAt)}</span>
+                      </div>
+                      <TechnicalDetails
+                        items={[
+                          {
+                            label: "任务",
+                            value: `${itemRef.reference.entityId} · ${itemRef.reference.versionId}`,
+                          },
+                          {
+                            label: "冻结输入",
+                            value: `${item.frozenInputRef.kind} ${item.frozenInputRef.reference.entityId} · ${item.frozenInputRef.reference.versionId}`,
+                          },
+                        ]}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="ag-note">
+              任务按业务类型与时间排列。选择一条记录，查看处理步骤、规则校验与正式结果。
+            </p>
+          </AgentCard>
+
+          <AgentCard title="当前任务">
+            {taskRef === undefined || detail === undefined ? (
+              <AgentEmpty>
+                {taskRef === undefined
+                  ? "从上方选择一条任务记录。"
+                  : error !== undefined
+                    ? `暂时无法读取任务详情（${error}），请稍后重试。`
+                    : "正在读取任务详情…"}
+              </AgentEmpty>
+            ) : (
+              <>
                 <div className="awb-task-head">
-                  <span className="mono">
-                    {taskRef.reference.entityId} · {taskRef.reference.versionId}
+                  <span className="awb-task-title">
+                    {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}
                   </span>
                   <TaskStatusChip status={detail.summary.status} />
                 </div>
                 <AgentFields>
-                  <AgentField label="任务类型">
-                    {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}
-                  </AgentField>
-                  <AgentField label="触发方式">
+                  <AgentField label="发起方式">
                     {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)}
                   </AgentField>
-                  <AgentField label="发起者">
-                    <span className="mono">{detail.summary.initiatorActorId}</span>
-                  </AgentField>
-                  <AgentField label="上游工作流运行">
-                    <span className="mono">
-                      {detail.summary.parentRunRef.reference.entityId} ·{" "}
-                      {detail.summary.parentRunRef.reference.versionId}
-                    </span>
-                  </AgentField>
-                  <AgentField label="冻结输入">
-                    <span className="mono">
-                      {detail.summary.frozenInputRef.reference.entityId} ·{" "}
-                      {detail.summary.frozenInputRef.reference.versionId}
-                    </span>
-                  </AgentField>
+                  <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
+                  <AgentField label="最近更新">{timeLabel(detail.summary.updatedAt)}</AgentField>
                 </AgentFields>
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "任务",
+                      value: `${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
+                    },
+                    { label: "发起账号", value: detail.summary.initiatorActorId },
+                    {
+                      label: "上游任务",
+                      value: `${detail.summary.parentRunRef.reference.entityId} · ${detail.summary.parentRunRef.reference.versionId}`,
+                    },
+                    {
+                      label: "冻结输入",
+                      value: `${detail.summary.frozenInputRef.reference.entityId} · ${detail.summary.frozenInputRef.reference.versionId}`,
+                    },
+                  ]}
+                />
                 <div className="ag-btn-row">
                   <Link
                     className="ag-btn ag-btn--primary"
@@ -248,48 +202,48 @@ export default function AgentWorkbenchPage() {
                     <Icon name="arrowRight" size={13} />
                   </Link>
                 </div>
-              </AgentCard>
+              </>
             )}
-          </div>
+          </AgentCard>
 
-          <div className="awb-col awb-col--side">
-            <AgentCard title="任务动作可用性">
-              {detail === undefined ? (
-                <AgentEmpty>选择任务后呈现服务端判定的动作可用性。</AgentEmpty>
+          <AgentTaskContent
+            detail={detail}
+            detailHref={
+              taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef))
+            }
+          />
+
+          <AgentCard title="可执行操作">
+            {detail === undefined ? (
+              <AgentEmpty>选择任务后查看当前账号可执行的操作。</AgentEmpty>
+            ) : (
+              <AgentActionAvailabilityList actions={detail.actions} />
+            )}
+            <div className="awb-launch">
+              {taskRef === undefined || projectId === null || launchContext === undefined ? (
+                <AgentEmpty>选择任务后查看是否可以发起交互任务。</AgentEmpty>
               ) : (
-                <AgentActionAvailabilityList actions={detail.actions} />
+                <AgentLaunchPanel
+                  projectId={projectId}
+                  taskRef={taskRef}
+                  launchContext={launchContext}
+                  onStarted={refreshNow}
+                />
               )}
-              <div className="awb-launch">
-                {taskRef === undefined || projectId === null || launchContext === undefined ? (
-                  <AgentEmpty>选择任务后按已登记定义判断是否可启动交互任务。</AgentEmpty>
-                ) : (
-                  <AgentLaunchPanel
-                    projectId={projectId}
-                    taskRef={taskRef}
-                    launchContext={launchContext}
-                    onStarted={refreshNow}
-                  />
-                )}
-              </div>
-            </AgentCard>
+            </div>
+          </AgentCard>
 
-            <AgentCard title="读取状态">
-              <AgentFields>
-                <AgentField label="最近刷新">
-                  <span className="mono">{lastUpdatedAt ?? "尚未刷新"}</span>
-                </AgentField>
-                <AgentField label="工程">
-                  <span className="mono">{projectId ?? "尚未选择工程"}</span>
-                </AgentField>
-              </AgentFields>
-              <p className="ag-note">
-                停靠栏、工作台与任务详情共用同一份任务事实，刷新单在途且按固定节拍进行；
-                切换工程或注销立即清除任务、提案与证据。
-              </p>
-            </AgentCard>
-          </div>
+          <AgentCard title="读取状态">
+            <AgentFields>
+              <AgentField label="最近刷新">
+                {lastUpdatedAt === undefined ? "尚未刷新" : timeLabel(lastUpdatedAt)}
+              </AgentField>
+            </AgentFields>
+            <p className="ag-note">切换工程后会重新读取当前工程的助手任务与模型用量。</p>
+            <TechnicalDetails items={[{ label: "工程编号", value: projectId ?? "尚未选择工程" }]} />
+          </AgentCard>
         </div>
       </div>
-    </AppShell>
+    </>
   );
 }

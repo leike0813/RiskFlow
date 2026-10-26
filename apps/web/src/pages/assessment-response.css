@@ -31,11 +31,11 @@
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--card-radius);
-  padding: 14px 16px;
+  padding: var(--space-2);
 }
 
 .ar-card + .ar-card {
-  margin-top: 14px;
+  margin-top: var(--space-3);
 }
 
 .ar-card-title {
@@ -63,10 +63,10 @@
 
 .ar-field-row {
   display: grid;
-  grid-template-columns: 148px 1fr;
-  gap: 12px;
-  font-size: 13px;
-  line-height: 20px;
+  grid-template-columns: minmax(6rem, 120px) minmax(0, 1fr);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .ar-field-row dt {
@@ -145,17 +145,16 @@
 .ar-stage-bar {
   list-style: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .ar-stage-bar li {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
   min-width: 96px;
 }
 
@@ -171,4 +170,108 @@
 .ar-stage-bar .ar-stage-state {
   font-size: 11px;
   color: var(--text-2);
+}
+
+/* 处置任务八环：紧凑纵向叙事，选中环在节点下展开关系与正文。 */
+.wrt-timeline {
+  list-style: none;
+}
+
+.wrt-step {
+  display: grid;
+  grid-template-columns: 2rem 0.75rem minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+
+.wrt-step-index {
+  padding-top: 2px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
+}
+
+.wrt-step-rail {
+  position: relative;
+}
+
+.wrt-step-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transform: translateX(-50%);
+}
+
+.wrt-step:last-child .wrt-step-rail::before {
+  bottom: auto;
+  height: 16px;
+}
+
+.wrt-step-rail::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--card);
+  transform: translateX(-50%);
+}
+
+.wrt-step--active .wrt-step-rail::after {
+  border-color: var(--blue);
+  background: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.wrt-step-main {
+  min-width: 0;
+  padding-bottom: var(--space-3);
+}
+
+.wrt-step--active .wrt-step-main {
+  padding-bottom: var(--space-5);
+}
+
+.wrt-step-button {
+  padding: 0;
+  text-align: left;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.wrt-step-button:hover,
+.wrt-step--active .wrt-step-button {
+  color: var(--blue);
+}
+
+.wrt-step-content {
+  min-width: 0;
+  margin-top: var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--blue-soft);
+}
+
+.wrt-step-content .ar-ref-list {
+  margin-top: var(--space-2);
+}
+
+.wrt-step-content .ar-ref-list li {
+  padding: 0;
+  border: 0;
+}
+
+.wrt-step-content .wrt-record-chip--active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
 }

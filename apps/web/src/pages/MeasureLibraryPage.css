@@ -1,7 +1,7 @@
 .kms-measure {
   display: inline-flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .kms-measure-name {
@@ -10,13 +10,13 @@
 }
 
 .kms-measure-id {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-2);
 }
 
 .kms-empty {
-  padding: 24px 0;
+  padding: var(--space-5) 0;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: center;
 }

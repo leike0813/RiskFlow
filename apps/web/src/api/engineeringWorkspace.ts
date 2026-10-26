@@ -11,6 +11,19 @@ import {
   type SpatialBusinessRevisionV1,
 } from "@riskflow/contracts/engineering-workspace";
 import { clientError, postRaw, unwrapQueryResult } from "./client.js";
+import { MemberProjectPageV1Schema } from "@riskflow/contracts/ports";
+
+export const readMemberProjects = async (cursor?: string, signal?: AbortSignal) => {
+  const response = await fetch(
+    `/api/v1/session/projects${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
+    { credentials: "same-origin", ...(signal === undefined ? {} : { signal }) },
+  );
+  if (!response.ok)
+    throw clientError(response.status === 401 ? "AUTHENTICATION_REQUIRED" : "TERMINAL_FAILURE");
+  const parsed = MemberProjectPageV1Schema.safeParse(await response.json());
+  if (!parsed.success) throw clientError("TERMINAL_FAILURE");
+  return parsed.data;
+};
 
 export interface KindRefView {
   readonly kind: string;
@@ -187,6 +200,39 @@ export const readEngineeringWorkspaceCleaningExclusions = async (
   );
   if (result.kind !== "cleaning-exclusions") throw drift();
   return result;
+};
+export const listEngineeringWorkspaceProjectRevisions = async (
+  projectId: string,
+  signal?: AbortSignal,
+  options: PageOptions = {},
+): Promise<WorkspacePageView<ProjectBusinessRevisionView>> => {
+  const result = await workspaceQuery(
+    projectId,
+    { kind: "project-revisions", pageSize: 50, ...options },
+    signal,
+  );
+  if (result.kind !== "project-revisions") throw drift();
+  return {
+    ...result,
+    items: result.items.map((item) => ({ ...item, recordedAt: item.systemTime.recordedAt })),
+  };
+};
+export const listEngineeringWorkspaceSpatialRevisions = async (
+  projectId: string,
+  projectRevisionRef: KindRefView,
+  signal?: AbortSignal,
+  options: PageOptions = {},
+): Promise<WorkspacePageView<SpatialBusinessRevisionView>> => {
+  const result = await workspaceQuery(
+    projectId,
+    { kind: "spatial-revisions", projectRevisionRef, pageSize: 50, ...options },
+    signal,
+  );
+  if (result.kind !== "spatial-revisions") throw drift();
+  return {
+    ...result,
+    items: result.items.map((item) => ({ ...item, recordedAt: item.systemTime.recordedAt })),
+  };
 };
 export const readEngineeringWorkspaceConversionFailure = async (
   projectId: string,

@@ -1531,6 +1531,7 @@ export const createDeploymentFoundationV1 = async ({
       hmacKey: Buffer.from(hmac.trim(), "base64"),
       keyVersion: config.auth.keyVersion,
       registeredTaskReader,
+      projectNameReader: (projectIds) => contextSource.readProjectNames(projectIds),
     });
     closers.push(() => localAccess.close());
     const deploymentAuthorization =
@@ -1625,6 +1626,7 @@ export const createDeploymentFoundationV1 = async ({
       artifactStore,
       dataCleaningStore,
       readArtifactManifest: localArtifactStore.readManifest,
+      listFeedbackArtifacts: localArtifactStore.listFeedbackArtifacts,
       referenceGuard: localArtifactStore.referenceGuard,
       monitoringStore,
       contextSource,
@@ -2323,6 +2325,7 @@ export const createDeploymentApiV1 = async (input) => {
       monitoringStore: foundation.monitoringStore,
       ...identification.api,
       applicableRuleSetAssembly: scoring.assembly,
+      assessmentConfiguration: scoring.configuration,
       riskAssessment: assessment.api.riskAssessment,
       riskAssessmentRead: assessment.readers.riskAssessment,
       workflow: host.riskFlow.api.workflow,

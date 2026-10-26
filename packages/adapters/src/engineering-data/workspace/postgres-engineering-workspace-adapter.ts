@@ -15,6 +15,7 @@ import {
   type MonitoringSeriesCatalogItemV1,
   type MonitoringSeriesRefV1,
   type MonitoringSnapshotCatalogItemV1,
+  type ProjectRevisionRefV1,
   type RouteDecisionRefV1,
   type SourceVersionRefV1,
   type SourceSegmentSetRefV1,
@@ -43,6 +44,7 @@ import {
 import type {
   ContextSourceResultV1,
   EngineeringContextRevisionCommandV1,
+  EngineeringRevisionReadPositionV1,
   EngineeringWorkspacePortV1,
   EngineeringWorkspaceReadRequestV1,
   EngineeringWorkspaceReadResultV1,
@@ -83,6 +85,18 @@ export interface WorkspaceContextSourceReaderV1 {
     projectId: string,
     scopeId: string,
   ): Promise<SpatialBusinessRevisionV1 | undefined>;
+  listProjectRevisions(input: {
+    readonly projectId: string;
+    readonly limit: number;
+    readonly after?: EngineeringRevisionReadPositionV1;
+  }): Promise<readonly ProjectBusinessRevisionV1[]>;
+  listSpatialRevisions(input: {
+    readonly projectId: string;
+    readonly projectRevisionRef: ProjectRevisionRefV1;
+    readonly visibility: WorkspaceVisibilityV1;
+    readonly limit: number;
+    readonly after?: EngineeringRevisionReadPositionV1;
+  }): Promise<readonly SpatialBusinessRevisionV1[]>;
   readSourceVersion(
     projectId: string,
     sourceVersionRef: SourceVersionRefV1,
@@ -278,6 +292,9 @@ const branchFor = (payload: {
   readonly subject?: WorkspaceSubjectV1;
 }): ModuleBranchV1 => {
   if (payload.kind === "context") return "engineering-data.context-read";
+  if (payload.kind === "project-revisions" || payload.kind === "spatial-revisions") {
+    return "engineering-data.context-read";
+  }
   if (payload.kind === "resolve-monitoring" || payload.kind === "monitoring-snapshots") {
     return "engineering-data.monitoring-catalog";
   }
@@ -295,10 +312,21 @@ const positionSchema = z.strictObject({
   versionId: IdentifierSchema,
   stage: EngineeringWorkspaceIngestionStageV1Schema,
 });
+const revisionPositionSchema = z.strictObject({
+  recordedAt: IsoDateTimeSchema,
+  entityId: IdentifierSchema,
+  versionId: IdentifierSchema,
+});
 const cursorSchema = z.strictObject({
-  kind: z.enum(["ingestion", "monitoring-snapshots", "cleaning-exclusions"]),
+  kind: z.enum([
+    "ingestion",
+    "monitoring-snapshots",
+    "cleaning-exclusions",
+    "project-revisions",
+    "spatial-revisions",
+  ]),
   projectId: IdentifierSchema,
-  subject: EngineeringWorkspaceReadSubjectV1Schema,
+  subject: EngineeringWorkspaceReadSubjectV1Schema.optional(),
   position: positionSchema.optional(),
   resultRef: z
     .strictObject({
@@ -307,6 +335,13 @@ const cursorSchema = z.strictObject({
     })
     .optional(),
   decisionId: IdentifierSchema.optional(),
+  revision: revisionPositionSchema.optional(),
+  projectRevisionRef: z
+    .strictObject({
+      kind: z.literal("project-revision"),
+      reference: z.strictObject({ entityId: IdentifierSchema, versionId: IdentifierSchema }),
+    })
+    .optional(),
 });
 type WorkspaceCursor = z.infer<typeof cursorSchema>;
 const sameReference = (left: WorkspaceSubjectV1, right: WorkspaceSubjectV1): boolean =>
@@ -324,13 +359,48 @@ const cursorFor = (request: EngineeringWorkspaceReadRequestV1): WorkspaceCursor 
   } catch {
     throw new WorkspaceTargetDeniedError("invalid workspace cursor");
   }
+  if (decoded.kind !== payload.kind || decoded.projectId !== request.projectId) {
+    throw new WorkspaceTargetDeniedError("workspace cursor target mismatch");
+  }
+  if (payload.kind === "project-revisions") {
+    if (
+      decoded.revision === undefined ||
+      decoded.subject !== undefined ||
+      decoded.position !== undefined ||
+      decoded.resultRef !== undefined ||
+      decoded.decisionId !== undefined ||
+      decoded.projectRevisionRef !== undefined
+    ) {
+      throw new WorkspaceTargetDeniedError("workspace cursor mismatch");
+    }
+    return decoded;
+  }
+  if (payload.kind === "spatial-revisions") {
+    if (
+      decoded.revision === undefined ||
+      decoded.subject !== undefined ||
+      decoded.position !== undefined ||
+      decoded.resultRef !== undefined ||
+      decoded.decisionId !== undefined ||
+      decoded.projectRevisionRef?.reference.entityId !==
+        payload.projectRevisionRef.reference.entityId ||
+      decoded.projectRevisionRef.reference.versionId !==
+        payload.projectRevisionRef.reference.versionId
+    ) {
+      throw new WorkspaceTargetDeniedError("workspace cursor mismatch");
+    }
+    return decoded;
+  }
   const subject =
-    payload.kind === "monitoring-snapshots" ? payload.monitoringSeriesRef : payload.subject;
-  if (
-    decoded.kind !== payload.kind ||
-    decoded.projectId !== request.projectId ||
-    !sameReference(decoded.subject, subject)
-  ) {
+    payload.kind === "monitoring-snapshots"
+      ? payload.monitoringSeriesRef
+      : payload.kind === "ingestion" || payload.kind === "cleaning-exclusions"
+        ? payload.subject
+        : undefined;
+  if (subject === undefined || decoded.subject === undefined) {
+    throw new WorkspaceTargetDeniedError("workspace cursor target mismatch");
+  }
+  if (!sameReference(decoded.subject, subject)) {
     throw new WorkspaceTargetDeniedError("workspace cursor target mismatch");
   }
   if (payload.kind === "cleaning-exclusions") {
@@ -480,6 +550,10 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
           return await this.#readMonitoringSnapshots(valid, decision);
         case "cleaning-exclusions":
           return await this.#readCleaningExclusions(valid, decision);
+        case "project-revisions":
+          return await this.#readProjectRevisions(valid);
+        case "spatial-revisions":
+          return await this.#readSpatialRevisions(valid, decision);
         case "conversion-failure":
           return await this.#readConversionFailure(valid, decision);
       }
@@ -550,6 +624,104 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
       projectId: request.projectId,
       project: project ?? null,
       spatial: spatial ?? null,
+    });
+  }
+
+  /**
+   * 工程业务修订目录（design D-10）。
+   *
+   * 只列本工程已登记修订；按登记时间与精确修订身份 keyset 分页，最多多读一行判断续页。
+   */
+  async #readProjectRevisions(
+    request: EngineeringWorkspaceReadRequestV1,
+  ): Promise<EngineeringWorkspaceReadResultV1> {
+    const payload = request.payload;
+    if (payload.kind !== "project-revisions") {
+      return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
+    }
+    const limit = pageSizeOf(payload.pageSize);
+    const after = cursorFor(request)?.revision;
+    const items = await this.#contextSource.listProjectRevisions({
+      projectId: request.projectId,
+      limit: limit + 1,
+      ...(after === undefined ? {} : { after }),
+    });
+    const page = items.slice(0, limit);
+    const last = page.at(-1);
+    return succeeded({
+      kind: "project-revisions",
+      items: page,
+      ...(items.length > limit && last !== undefined
+        ? {
+            nextCursor: encodeCursor({
+              kind: "project-revisions",
+              projectId: request.projectId,
+              revision: {
+                recordedAt: last.systemTime.recordedAt,
+                entityId: last.projectRevisionRef.reference.entityId,
+                versionId: last.projectRevisionRef.reference.versionId,
+              },
+            }),
+          }
+        : {}),
+    });
+  }
+
+  /**
+   * 精确工程修订的空间业务修订目录（design D-10）。
+   *
+   * 目录固定该工程修订；授权空间过滤与既有工作区查询同一口径，在 SQL 分页前完成。
+   */
+  async #readSpatialRevisions(
+    request: EngineeringWorkspaceReadRequestV1,
+    decision: AuthorizationDecisionV1,
+  ): Promise<EngineeringWorkspaceReadResultV1> {
+    const payload = request.payload;
+    if (payload.kind !== "spatial-revisions") {
+      return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
+    }
+    if (payload.projectRevisionRef.reference.entityId !== request.projectId) {
+      throw new WorkspaceTargetDeniedError("workspace project reference mismatch");
+    }
+    const projectRevision = await this.#contextSource.readProjectRevision(
+      request.projectId,
+      payload.projectRevisionRef.reference.versionId,
+    );
+    if (projectRevision === undefined) {
+      throw new WorkspaceTargetDeniedError("workspace revision unavailable");
+    }
+    const limit = pageSizeOf(payload.pageSize);
+    const after = cursorFor(request)?.revision;
+    const visibility = await this.#access.workspaceVisibility(
+      decision.context,
+      "engineering-data.context-read",
+    );
+    const items = await this.#contextSource.listSpatialRevisions({
+      projectId: request.projectId,
+      projectRevisionRef: payload.projectRevisionRef,
+      visibility,
+      limit: limit + 1,
+      ...(after === undefined ? {} : { after }),
+    });
+    const page = items.slice(0, limit);
+    const last = page.at(-1);
+    return succeeded({
+      kind: "spatial-revisions",
+      items: page,
+      ...(items.length > limit && last !== undefined
+        ? {
+            nextCursor: encodeCursor({
+              kind: "spatial-revisions",
+              projectId: request.projectId,
+              revision: {
+                recordedAt: last.systemTime.recordedAt,
+                entityId: last.spatialScopeRef.reference.entityId,
+                versionId: last.spatialScopeRef.reference.versionId,
+              },
+              projectRevisionRef: payload.projectRevisionRef,
+            }),
+          }
+        : {}),
     });
   }
 

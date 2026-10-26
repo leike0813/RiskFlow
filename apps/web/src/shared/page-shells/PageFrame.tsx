@@ -162,7 +162,7 @@ export const PageFrame = <T,>({
   } else if (state.kind === "forbidden") {
     body = (
       <p data-page-state="forbidden">
-        <span>无权访问</span> <code>{state.requiredCapability}</code>
+        <span>无法查看该内容，请确认访问范围或返回列表。</span>
       </p>
     );
   } else if (state.kind === "unavailable") {

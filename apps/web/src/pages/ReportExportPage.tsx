@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import {
@@ -26,6 +25,11 @@ import { knowledgeTabs, readReferenceTriple } from "./knowledgeShared";
 import { availabilityFromBusiness } from "../shared/actions";
 import { asContractReference } from "../api/operations";
 import "./ReportExportPage.css";
+
+const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
+
+const refValue = (ref: KindRef): string =>
+  `${ref.kind} ${ref.reference.entityId} · ${ref.reference.versionId}`;
 
 /**
  * 导出范围由 C31 登记的 queryResultRef 固定：三键成套、无重复且必须是 query-result。
@@ -251,43 +255,43 @@ function ReportExportContent() {
 
   const historyColumns: DataTableColumn[] = [
     {
-      key: "exportArtifactRef",
-      title: "导出工件",
-      width: 280,
+      key: "recordedAt",
+      title: "报告",
+      width: 200,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
         return (
           <span className="rv-cell-stack">
-            <span className="mono">{item.exportArtifactRef.reference.entityId}</span>
-            <VersionTag>{item.exportArtifactRef.reference.versionId}</VersionTag>
+            <span>{timeLabel(item.recordedAt)}</span>
+            <span className="rv-muted">历史报告</span>
           </span>
         );
       },
     },
     {
       key: "sourceRef",
-      title: "来源引用",
+      title: "来源",
+      width: 180,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
-        return (
-          <span className="rv-cell-stack">
-            <span className="mono">{item.sourceRef.reference.entityId}</span>
-            <span className="au-note-inline">
-              {item.sourceRef.kind} · {item.sourceRef.reference.versionId}
-            </span>
-          </span>
-        );
+        return <span>任务结果 · {timeLabel(item.recordedAt)}</span>;
       },
     },
     {
-      key: "recordedAt",
-      title: "登记时间",
-      width: 200,
-      render: (row) => (
-        <span className="mono">
-          {String((row as unknown as ReportHistoryItemView).recordedAt).replace("T", " ")}
-        </span>
-      ),
+      key: "technical",
+      title: "核对",
+      width: 260,
+      render: (row) => {
+        const item = row as unknown as ReportHistoryItemView;
+        return (
+          <TechnicalDetails
+            items={[
+              { label: "报告编号", value: refValue(item.exportArtifactRef) },
+              { label: "来源", value: refValue(item.sourceRef) },
+            ]}
+          />
+        );
+      },
     },
     {
       key: "download",
@@ -303,7 +307,7 @@ function ReportExportContent() {
             disabled={busy}
             onClick={() => void download(item.exportArtifactRef)}
           >
-            {busy ? "下载中…" : "下载 JSON"}
+            {busy ? "下载中…" : "下载报告"}
           </button>
         );
       },
@@ -311,15 +315,12 @@ function ReportExportContent() {
   ];
 
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">报告导出</h1>
-            <p className="page-subtitle">选择已登记的来源与策略，确认生成报告后下载 JSON 工件。</p>
+            <p className="page-subtitle">选择已登记的报告来源与范围，确认后生成并下载完整报告。</p>
           </div>
         </header>
 
@@ -328,28 +329,26 @@ function ReportExportContent() {
         <PageStateView
           state={state}
           title="报告导出"
-          emptyMessage="当前工程暂无已登记的导出策略"
-          forbiddenHint="当前角色不具备报告导出面的读取权限"
+          emptyMessage="当前工程暂无已登记的报告策略"
+          forbiddenHint="当前账号无权查看报告导出"
           onRetry={retry}
         >
           {(data) => (
             <div className="au-stack">
-              <section className="au-card" aria-label="导出策略">
-                <h3>导出策略</h3>
+              <section className="au-card" aria-label="报告策略">
+                <h3>报告范围策略</h3>
                 {data.policies.length === 0 ? (
-                  <div className="rv-muted">
-                    服务端未配置报告导出策略，本轮不提供任何导出；不展示示例策略，也不代填默认策略。
-                  </div>
+                  <div className="rv-muted">当前工程没有可用的报告策略，暂时不能生成报告。</div>
                 ) : (
                   <>
                     <table className="au-table">
-                      <caption className="au-caption">已登记导出策略</caption>
+                      <caption className="au-caption">可选报告策略</caption>
                       <thead>
                         <tr>
-                          <th scope="col">策略引用</th>
-                          <th scope="col">查询类型</th>
-                          <th scope="col">章节</th>
-                          <th scope="col">页 / 条 / 字节上限</th>
+                          <th scope="col">报告策略</th>
+                          <th scope="col">报告内容</th>
+                          <th scope="col">上限</th>
+                          <th scope="col">核对</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -369,21 +368,33 @@ function ReportExportContent() {
                                     setPreviewState({ kind: "idle" });
                                   }}
                                 />{" "}
-                                <span className="mono">{item.policyRef.entityId}</span>{" "}
-                                <VersionTag>{item.policyRef.versionId}</VersionTag>
+                                <span>第 {index + 1} 项</span>
                               </label>
                             </td>
-                            <td className="mono">{item.queryTypes.join("、") || "—"}</td>
-                            <td>{item.sections.join("、") || "—"}</td>
-                            <td className="mono">
-                              {item.maxPages} / {item.maxItems} / {item.maxBytes}
+                            <td>{item.sections.join("、") || "按策略配置"}</td>
+                            <td>
+                              {item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
+                            </td>
+                            <td>
+                              <TechnicalDetails
+                                items={[
+                                  {
+                                    label: "策略",
+                                    value: `${item.policyRef.entityId} · ${item.policyRef.versionId}`,
+                                  },
+                                  {
+                                    label: "内容类型",
+                                    value: item.queryTypes.join("、") || "—",
+                                  },
+                                ]}
+                              />
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                     <p className="au-note">
-                      上限为技术资源上限，不含评分、矩阵或阈值规则；章节只能取自已配置策略。
+                      报告按所选范围与上限生成；超出上限时不会生成不完整内容。
                     </p>
                   </>
                 )}
@@ -394,20 +405,16 @@ function ReportExportContent() {
                 {historyItems.length === 0 && sourceRef === undefined ? (
                   <div className="rv-muted">
                     可从<Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
-                    选择报告来源；导出历史的读取状态见下方。
+                    选择报告来源；历史报告的读取状态见下方。
                   </div>
                 ) : (
                   <>
                     <p className="au-note">
-                      来源必须是已登记的查询结果引用：可从导出历史选择，或由总览任务记录带入。
+                      来源取自已完成的任务结果，可从历史报告选择，或由总览任务记录带入。
                     </p>
                     <div className="au-actions">
-                      {sourceRef !== undefined && (
-                        <span className="mono">
-                          当前来源 {sourceRef.reference.entityId}@{sourceRef.reference.versionId}
-                        </span>
-                      )}
-                      {historyItems.map((item) => (
+                      {sourceRef !== undefined && <span>已选定报告来源。</span>}
+                      {historyItems.map((item, index) => (
                         <button
                           key={`${item.exportArtifactRef.reference.entityId}@${item.exportArtifactRef.reference.versionId}`}
                           type="button"
@@ -420,12 +427,15 @@ function ReportExportContent() {
                             setSearchParams(next);
                           }}
                         >
-                          <span className="mono">
-                            {item.sourceRef.kind} {item.sourceRef.reference.entityId}
-                          </span>
+                          选择第 {index + 1} 份历史报告来源
                         </button>
                       ))}
                     </div>
+                    {sourceRef === undefined ? null : (
+                      <TechnicalDetails
+                        items={[{ label: "报告来源", value: refValue(sourceRef) }]}
+                      />
+                    )}
                   </>
                 )}
               </section>
@@ -433,11 +443,11 @@ function ReportExportContent() {
               <section className="au-card" aria-label="生成报告">
                 <h3>生成报告</h3>
                 {activeSource === undefined || policy === undefined ? (
-                  <div className="rv-muted">选定来源与导出策略后，报告生成才可发起。</div>
+                  <div className="rv-muted">选定报告来源与范围策略后，报告生成才可发起。</div>
                 ) : (
                   <>
                     <p className="au-note">
-                      生成会按已登记来源与策略写出完整报告工件，并留下审计记录；确认前不发生任何生成。
+                      生成会按所选来源与策略写出完整报告，并登记审计记录；确认前不会生成。
                     </p>
                     <ConfirmButton
                       label="生成报告"
@@ -469,8 +479,13 @@ function ReportExportContent() {
                             policy.policyRef,
                           ],
                           expectedFacts: ["projection-export:v1"],
-                          externalEffects: ["按已登记来源与策略生成完整报告工件并登记审计记录"],
+                          externalEffects: ["按所选来源与策略生成完整报告并登记审计记录"],
                           impact: "standard",
+                          summary: {
+                            action: "生成报告",
+                            target: "当前报告来源",
+                            impact: "按已选来源与范围策略生成完整报告，并登记本次操作。",
+                          },
                           commandId: request.envelope.queryId,
                           idempotencyKey: request.envelope.queryId,
                           request,
@@ -501,11 +516,11 @@ function ReportExportContent() {
                       }}
                     />
                     {generated !== undefined && (
-                      <p className="au-note">
-                        已生成工件{" "}
-                        <span className="mono">
-                          {generated.reference.entityId}@{generated.reference.versionId}
-                        </span>
+                      <>
+                        <p className="au-note">报告已生成。</p>
+                        <TechnicalDetails
+                          items={[{ label: "报告编号", value: refValue(generated) }]}
+                        />
                         <button
                           type="button"
                           className="au-btn"
@@ -514,39 +529,30 @@ function ReportExportContent() {
                         >
                           下载新生成报告
                         </button>
-                      </p>
+                      </>
                     )}
                     {generateFailure !== null && (
-                      <p className="rv-fail">
-                        报告生成失败（{generateFailure}），可重试同一冻结请求。
-                      </p>
+                      <>
+                        <p className="rv-fail">报告生成失败，可按原来源与策略重试。</p>
+                        <TechnicalDetails items={[{ label: "失败原因", value: generateFailure }]} />
+                      </>
                     )}
                   </>
                 )}
               </section>
 
-              <section className="au-card" aria-label="导出范围预览">
-                <h3>导出范围预览</h3>
+              <section className="au-card" aria-label="报告范围预览">
+                <h3>报告范围预览</h3>
                 {activeSource === undefined ? (
                   <div className="rv-muted">
                     请从报告历史或<Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
                     选择报告来源。
                   </div>
                 ) : policy === undefined ? (
-                  <div className="rv-muted">未选定导出策略，范围预览不可发起。</div>
+                  <div className="rv-muted">选择报告策略后，才能预览报告范围。</div>
                 ) : (
                   <>
-                    <p className="au-note">
-                      范围来源{" "}
-                      <span className="mono">
-                        {activeSource.kind} {activeSource.reference.entityId} ·{" "}
-                        {activeSource.reference.versionId}
-                      </span>{" "}
-                      · 策略{" "}
-                      <span className="mono">
-                        {policy.policyRef.entityId} · {policy.policyRef.versionId}
-                      </span>
-                    </p>
+                    <p className="au-note">报告范围来自当前选定的来源与策略。</p>
                     <div className="au-actions">
                       <button
                         type="button"
@@ -554,7 +560,7 @@ function ReportExportContent() {
                         onClick={() => void preview()}
                         disabled={previewState.kind === "loading"}
                       >
-                        {previewState.kind === "loading" ? "预览中…" : "预览已登记范围"}
+                        {previewState.kind === "loading" ? "预览中…" : "预览报告范围"}
                       </button>
                       {previewState.kind === "ready" && previewState.nextCursor !== undefined && (
                         <button
@@ -562,79 +568,78 @@ function ReportExportContent() {
                           className="au-btn"
                           onClick={() => void preview(previewState.nextCursor)}
                         >
-                          预览下一页
+                          预览更多内容
                         </button>
                       )}
                     </div>
                     {previewState.kind === "ready" && (
                       <dl className="rv-field-grid">
                         <div className="rv-field">
-                          <dt>来源引用</dt>
-                          <dd className="mono">
-                            {previewState.source.kind} {previewState.source.reference.entityId}
-                          </dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>查询类型</dt>
-                          <dd className="mono">{previewState.queryType}</dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>工程修订与空间范围</dt>
-                          <dd className="mono">
-                            {previewState.scope.projectRevisionRef.reference.entityId}@
-                            {previewState.scope.projectRevisionRef.reference.versionId}
-                            {previewState.scope.spatialScopeRefs.map((ref) => (
-                              <div key={`${ref.reference.entityId}@${ref.reference.versionId}`}>
-                                {ref.reference.entityId}@{ref.reference.versionId}
-                              </div>
-                            ))}
-                          </dd>
+                          <dt>报告来源</dt>
+                          <dd>已登记的任务结果</dd>
                         </div>
                         <div className="rv-field">
                           <dt>登记时点</dt>
-                          <dd>{previewState.scope.asOfRecordedAt}</dd>
+                          <dd>{timeLabel(previewState.scope.asOfRecordedAt)}</dd>
                         </div>
                         <div className="rv-field">
                           <dt>本页条目数</dt>
                           <dd className="mono">{previewState.itemCount}</dd>
                         </div>
                         <div className="rv-field">
-                          <dt>后续页</dt>
+                          <dt>更多内容</dt>
                           <dd
                             className={
                               previewState.nextCursor === undefined ? "rv-muted" : undefined
                             }
                           >
-                            {previewState.nextCursor === undefined
-                              ? "已读尽登记范围"
-                              : "可继续读取下一页"}
+                            {previewState.nextCursor === undefined ? "已显示全部" : "可继续查看"}
                           </dd>
                         </div>
                       </dl>
                     )}
-                    {previewState.kind === "error" && (
-                      <p className="rv-fail">范围预览失败（{previewState.code}）。</p>
+                    {previewState.kind === "ready" && (
+                      <TechnicalDetails
+                        items={[
+                          { label: "报告来源", value: refValue(previewState.source) },
+                          {
+                            label: "报告策略",
+                            value: `${policy.policyRef.entityId} · ${policy.policyRef.versionId}`,
+                          },
+                          { label: "内容类型", value: previewState.queryType },
+                          {
+                            label: "工程状态版本",
+                            value: `${previewState.scope.projectRevisionRef.reference.entityId} · ${previewState.scope.projectRevisionRef.reference.versionId}`,
+                          },
+                          ...previewState.scope.spatialScopeRefs.map((ref, index) => ({
+                            label: `空间范围 ${index + 1}`,
+                            value: refValue(ref),
+                          })),
+                        ]}
+                      />
                     )}
-                    <p className="au-note">
-                      预览只呈现登记范围与条目数；缺席项按原样保留，页面不重读领域正文，也不重新计算
-                      P/C。
-                    </p>
+                    {previewState.kind === "error" && (
+                      <p className="rv-fail">
+                        报告范围暂时无法预览，请稍后重试（{previewState.code}）。
+                      </p>
+                    )}
+                    <p className="au-note">预览只核对报告范围与条目数，不替代正式报告。</p>
                   </>
                 )}
               </section>
 
-              <section className="au-card" aria-label="导出历史与下载">
-                <h3>导出历史与下载</h3>
+              <section className="au-card" aria-label="历史报告">
+                <h3>历史报告</h3>
                 <PageStateView
                   state={historyQuery.state}
-                  title="导出历史"
-                  emptyMessage="当前工程暂无已登记的导出工件"
+                  title="历史报告"
+                  emptyMessage="当前工程暂无历史报告"
                   onRetry={historyQuery.retry}
                 >
                   {(page) => (
                     <>
                       {page.items.length === 0 ? (
-                        <div className="rv-muted">当前工程暂无已登记的导出工件。</div>
+                        <div className="rv-muted">当前工程暂无历史报告。</div>
                       ) : (
                         <DataTable
                           columns={historyColumns}
@@ -647,7 +652,7 @@ function ReportExportContent() {
                           className="au-btn"
                           onClick={() => setHistoryCursor(page.nextCursor)}
                         >
-                          继续下一页
+                          显示更多
                         </button>
                       )}
                     </>
@@ -659,28 +664,25 @@ function ReportExportContent() {
                     {downloaded.byteLength} 字节，文件名由服务端给定）
                   </p>
                 )}
-                {downloadFailure !== null && (
-                  <p className="rv-fail">导出工件读取失败（{downloadFailure}），可重试下载。</p>
-                )}
+                {downloadFailure !== null && <p className="rv-fail">报告读取失败，可重试下载。</p>}
                 <p className="au-note">
-                  下载为服务端已登记 JSON
-                  工件的原样落地，缺席事实保留在正文中；页面不提供浏览器打印或重新生成。
+                  下载内容来自服务端已登记的报告，内容与生成时一致；来源、合成样本标记与待甲方复核资格原样保留。
                 </p>
               </section>
 
-              <section className="au-card" aria-label="报告内容边界">
-                <h3>报告内容边界</h3>
+              <section className="au-card" aria-label="报告内容说明">
+                <h3>报告内容说明</h3>
                 <ul className="au-list">
-                  <li>导出正文只包含服务端登记的投影条目与引用，不含页面推导的风险统计。</li>
-                  <li>章节范围以策略配置为准；未登记章节不补写、不折叠为空标题。</li>
-                  <li>每条缺席事实按原样保留，便于第三方据工件重放导出时点。</li>
+                  <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
+                  <li>报告范围以策略配置为准；未登记内容保持空缺。</li>
+                  <li>每条缺席事实按原样保留，便于按报告生成时点复核。</li>
                 </ul>
-                <StatusTag tone="neutral">JSON</StatusTag>
+                <StatusTag tone="neutral">正式报告</StatusTag>
               </section>
             </div>
           )}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

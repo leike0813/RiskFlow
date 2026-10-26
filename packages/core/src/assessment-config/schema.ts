@@ -144,6 +144,7 @@ export type AssessmentIndicatorValueKindV1 = z.infer<typeof AssessmentIndicatorV
 
 const indicatorBase = {
   indicatorId: IdentifierSchema,
+  name: configurationText.optional(),
   indicatorType: RiskAssessmentIndicatorTypeSchema,
   group: QuantitativeIndicatorGroupSchema,
   applicabilityConditions,

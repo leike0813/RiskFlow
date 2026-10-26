@@ -1,0 +1,475 @@
+{
+  "source": "合成样本，待甲方复核",
+  "results": [
+    {
+      "key": "overview",
+      "path": "/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "本工程风险态势",
+      "state": [],
+      "headings": [
+        "态势分布",
+        "评估等级分布",
+        "工序风险记录分布",
+        "监测曲线",
+        "变化时间线",
+        "待办摘要",
+        "待复核",
+        "未确认预警",
+        "开放处置任务",
+        "资料与监测接入",
+        "资料接入",
+        "监测接入",
+        "历史运行",
+        "识别运行",
+        "评估与处置链运行"
+      ],
+      "screenshot": "overview.png",
+      "sections": [
+        "overview-scroll-1.png",
+        "overview-scroll-2.png",
+        "overview-scroll-3.png",
+        "overview-scroll-4.png",
+        "overview-scroll-5.png",
+        "overview-scroll-6.png",
+        "overview-scroll-7.png",
+        "overview-scroll-8.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "engineering",
+      "path": "/projects?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "C32 验收工程",
+      "state": [],
+      "headings": [
+        "工程口径",
+        "工程业务版本",
+        "空间与适用性",
+        "获准成员",
+        "资料概况",
+        "监测概况",
+        "知识版本"
+      ],
+      "screenshot": "engineering.png",
+      "sections": [
+        "engineering-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "documentList",
+      "path": "/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "资料目录",
+      "state": [],
+      "headings": [
+        "资料清单",
+        "接入任务"
+      ],
+      "screenshot": "documentList.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "documentDetail",
+      "path": "/projects/documents/s_8c79d2bf12558fa45b039bb369a6eaf2?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "C32 验收资料 A",
+      "state": [
+        "forbidden"
+      ],
+      "headings": [
+        "资料信息",
+        "资料目录与分段",
+        "接入事实",
+        "关联对象"
+      ],
+      "screenshot": "documentDetail.png",
+      "sections": [
+        "documentDetail-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "monitoringList",
+      "path": "/projects/monitoring?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "监测数据",
+      "state": [],
+      "headings": [
+        "监测序列"
+      ],
+      "screenshot": "monitoringList.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "monitoringDetail",
+      "path": "/projects/monitoring/demo-c32-series-settlement?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "地表沉降监测点",
+      "state": [],
+      "headings": [
+        "当前知识阈值",
+        "快照目录",
+        "监测曲线（2030-01-01 ~ 2030-01-01）",
+        "快照证据定位",
+        "批次与快照登记事实"
+      ],
+      "screenshot": "monitoringDetail.png",
+      "sections": [
+        "monitoringDetail-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "idRunList",
+      "path": "/identification?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "识别任务",
+      "state": [],
+      "headings": [
+        "识别任务"
+      ],
+      "screenshot": "idRunList.png",
+      "sections": [
+        "idRunList-scroll-1.png",
+        "idRunList-scroll-2.png",
+        "idRunList-scroll-3.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "idRunDetail",
+      "path": "/identification/runs/workflow-run%3Ademo-c32-project%3Acompleted?version=60f9446983098292c0f5858fb7aba63f62e14eab19d6a0874111f2978b41899c&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "识别任务详情",
+      "state": [],
+      "headings": [
+        "阶段推进",
+        "工序覆盖",
+        "验收结果",
+        "相关任务",
+        "本次结果"
+      ],
+      "screenshot": "idRunDetail.png",
+      "sections": [
+        "idRunDetail-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "riskRecordList",
+      "path": "/identification/records?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "风险记录",
+      "state": [],
+      "headings": [
+        "风险记录"
+      ],
+      "screenshot": "riskRecordList.png",
+      "sections": [
+        "riskRecordList-scroll-1.png",
+        "riskRecordList-scroll-2.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "riskRecordDetail",
+      "path": "/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "过挖导致地表沉降超限",
+      "state": [],
+      "headings": [
+        "为什么是这个等级",
+        "风险记录",
+        "相关预警",
+        "相关处置任务",
+        "记录操作",
+        "关联对象",
+        "记录信息"
+      ],
+      "screenshot": "riskRecordDetail.png",
+      "sections": [
+        "riskRecordDetail-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "graph",
+      "path": "/identification/graph?subject=risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto&version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "工序风险关联图谱",
+      "state": [],
+      "headings": [
+        "选择风险记录",
+        "关联关系"
+      ],
+      "screenshot": "graph.png",
+      "sections": [
+        "graph-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "processModel",
+      "path": "/identification/process-model?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "工序模型",
+      "state": [],
+      "headings": [
+        "工序节点",
+        "装备部件与构件",
+        "依赖关系"
+      ],
+      "screenshot": "processModel.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "pendingAssessment",
+      "path": "/assessment?tab=pending&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "待评估风险",
+      "state": [],
+      "headings": [
+        "待评估队列",
+        "候选口径"
+      ],
+      "screenshot": "pendingAssessment.png",
+      "sections": [
+        "pendingAssessment-scroll-1.png",
+        "pendingAssessment-scroll-2.png",
+        "pendingAssessment-scroll-3.png",
+        "pendingAssessment-scroll-4.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "assessmentList",
+      "path": "/assessment/records?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "评估记录",
+      "state": [],
+      "headings": [
+        "评估记录"
+      ],
+      "screenshot": "assessmentList.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "assessmentDetail",
+      "path": "/assessment/records/risk-assessment-record-c894843e6ddbb040a2dffe7eff238fb5f6f05099721354279a8dd2e089e06f5b?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "过挖导致地表沉降超限",
+      "state": [],
+      "headings": [
+        "过挖导致地表沉降超限 · 评估结论",
+        "适用条件",
+        "落点与矩阵",
+        "风险矩阵",
+        "发生可能性 P",
+        "后果严重性 C",
+        "指标取值与贡献",
+        "触发事实",
+        "记录证据",
+        "追溯与重放"
+      ],
+      "screenshot": "assessmentDetail.png",
+      "sections": [
+        "assessmentDetail-scroll-1.png",
+        "assessmentDetail-scroll-2.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "assessmentMatrix",
+      "path": "/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "风险矩阵",
+      "state": [],
+      "headings": [
+        "风险矩阵",
+        "发生可能性 P",
+        "后果严重性 C"
+      ],
+      "screenshot": "assessmentMatrix.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "warningCenter",
+      "path": "/warnings?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "预警中心",
+      "state": [],
+      "headings": [
+        "预警列表"
+      ],
+      "screenshot": "warningCenter.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "warningDetail",
+      "path": "/warnings/413b410a-5faf-4f88-b835-cb9e6c57cd27?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "过挖导致地表沉降超限",
+      "state": [],
+      "headings": [
+        "过挖导致地表沉降超限",
+        "触发指标",
+        "冻结阈值与触发事实",
+        "通知登记",
+        "追溯与重放"
+      ],
+      "screenshot": "warningDetail.png",
+      "sections": [
+        "warningDetail-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "responseTaskList",
+      "path": "/warnings/tasks?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "处置任务",
+      "state": [],
+      "headings": [
+        "处置任务"
+      ],
+      "screenshot": "responseTaskList.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "responseTaskDetail",
+      "path": "/warnings/tasks/3a1cdad9-7417-4474-b777-96959e176eaf?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "过挖导致地表沉降超限",
+      "state": [],
+      "headings": [
+        "过挖导致地表沉降超限",
+        "处置闭环",
+        "过挖导致地表沉降超限",
+        "触发指标",
+        "冻结阈值与触发事实",
+        "通知登记",
+        "追溯与重放"
+      ],
+      "screenshot": "responseTaskDetail.png",
+      "sections": [
+        "responseTaskDetail-scroll-1.png",
+        "responseTaskDetail-scroll-2.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "mechanism",
+      "path": "/knowledge/mechanisms?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "风险源清单",
+      "state": [
+        "forbidden"
+      ],
+      "headings": [
+        "机理条目",
+        "机理条目·所选版本",
+        "地表沉降超限",
+        "关联对象"
+      ],
+      "screenshot": "mechanism.png",
+      "sections": [
+        "mechanism-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "ruleSet",
+      "path": "/knowledge/rules?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "评分规则",
+      "state": [
+        "forbidden"
+      ],
+      "headings": [
+        "结构化评分规则",
+        "结构化评分规则·所选版本",
+        "关联对象"
+      ],
+      "screenshot": "ruleSet.png",
+      "sections": [
+        "ruleSet-scroll-1.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "indicatorSystem",
+      "path": "/knowledge/indicators?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "指标体系与量化标准",
+      "state": [],
+      "headings": [
+        "指标体系",
+        "指标体系·所选版本",
+        "字段映射",
+        "字段映射·所选版本",
+        "权重",
+        "权重·所选版本",
+        "可能性权重",
+        "后果权重",
+        "评分策略",
+        "评分策略·所选版本",
+        "风险可接受阈值",
+        "风险可接受阈值·所选版本",
+        "监测预警阈值",
+        "监测预警阈值·所选版本",
+        "联合触发规则",
+        "联合触发规则·所选版本"
+      ],
+      "screenshot": "indicatorSystem.png",
+      "sections": [
+        "indicatorSystem-scroll-1.png",
+        "indicatorSystem-scroll-2.png",
+        "indicatorSystem-scroll-3.png",
+        "indicatorSystem-scroll-4.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "measure",
+      "path": "/knowledge/measures?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "措施库",
+      "state": [
+        "forbidden"
+      ],
+      "headings": [
+        "措施库",
+        "措施库·所选版本",
+        "措施项",
+        "关联对象"
+      ],
+      "screenshot": "measure.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "governanceMatrix",
+      "path": "/knowledge/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "风险矩阵",
+      "state": [
+        "forbidden"
+      ],
+      "headings": [
+        "风险矩阵",
+        "风险矩阵·所选版本",
+        "分级图例",
+        "关联对象"
+      ],
+      "screenshot": "governanceMatrix.png",
+      "sections": [],
+      "visualReview": "pending"
+    },
+    {
+      "key": "auditLog",
+      "path": "/review-audit/audit?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+      "heading": "版本与操作审计",
+      "state": [],
+      "headings": [
+        "筛选与操作",
+        "活动记录"
+      ],
+      "screenshot": "auditLog.png",
+      "sections": [
+        "auditLog-scroll-1.png",
+        "auditLog-scroll-2.png"
+      ],
+      "visualReview": "pending"
+    },
+    {
+      "key": "__shortcuts",
+      "screenshot": "__shortcuts.png",
+      "visualReview": "pending"
+    }
+  ]
+}

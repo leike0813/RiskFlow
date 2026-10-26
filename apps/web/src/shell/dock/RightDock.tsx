@@ -148,7 +148,12 @@ export const RightDock = ({
         </button>
       ) : (
         <div id="dock-panel" className="dock-panel">
-          <h2 ref={panelHeadingRef} tabIndex={-1} id="dock-panel-heading">
+          <h2
+            className="visually-hidden"
+            ref={panelHeadingRef}
+            tabIndex={-1}
+            id="dock-panel-heading"
+          >
             待办与助手工作停靠区
           </h2>
           {capabilityFailure === undefined ? null : (

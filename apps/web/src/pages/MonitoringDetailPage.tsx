@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
@@ -8,6 +7,7 @@ import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { TrendLine } from "../charts/TrendLine";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -74,28 +74,22 @@ const seriesColumns: DataTableColumn[] = [
   { key: "monitoringIndicator", title: "监测指标" },
   {
     key: "monitoringSeriesRef",
-    title: "序列标识",
-    width: 240,
+    title: "当前版本",
+    width: 140,
     render: (row) => {
       const ref = seriesRefOf(row);
-      return ref === null ? (
-        "—"
-      ) : (
-        <span className="mono">
-          {ref.reference.entityId}@{ref.reference.versionId}
-        </span>
-      );
+      return ref === null ? "—" : <VersionTag>{ref.reference.versionId}</VersionTag>;
     },
   },
   { key: "canonicalUnit", title: "单位", width: 90 },
   { key: "batchCount", title: "批次数", width: 90, align: "right" },
   {
     key: "latestSnapshotRef",
-    title: "最新快照",
+    title: "可用监测数据",
     width: 140,
     render: (row) =>
       row.latestSnapshotRef === undefined ? (
-        <StatusTag tone="neutral">无快照</StatusTag>
+        <StatusTag tone="neutral">尚无可用数据</StatusTag>
       ) : (
         <StatusTag tone="success">已冻结</StatusTag>
       ),
@@ -104,14 +98,15 @@ const seriesColumns: DataTableColumn[] = [
 
 const batchColumns: DataTableColumn[] = [
   {
-    key: "monitoringBatchRef",
-    title: "批次标识",
+    key: "window",
+    title: "数据时间窗",
     render: (row) => {
-      // 行由本页从已解码批次项映射而来；列回调只拿到 Record，这里按其构造约定取精确标识。
-      const batchRef = row.monitoringBatchRef as {
-        readonly reference: { readonly entityId: string };
-      };
-      return <span className="mono">{batchRef.reference.entityId}</span>;
+      const window = row.window as { from: string; to: string };
+      return (
+        <span>
+          {window.from.slice(0, 10)} → {window.to.slice(0, 10)}
+        </span>
+      );
     },
   },
   {
@@ -119,18 +114,6 @@ const batchColumns: DataTableColumn[] = [
     title: "批次关系",
     width: 110,
     render: (row) => RELATION_LABEL[row.relation as string] ?? String(row.relation),
-  },
-  {
-    key: "window",
-    title: "时间窗",
-    render: (row) => {
-      const window = row.window as { from: string; to: string };
-      return (
-        <span className="mono">
-          {window.from.slice(0, 10)} ~ {window.to.slice(0, 10)}
-        </span>
-      );
-    },
   },
   { key: "sampleCount", title: "样本量", width: 90, align: "right" },
   { key: "occurredAt", title: "登记时间", width: 170 },
@@ -323,16 +306,21 @@ export default function MonitoringDetailPage() {
     return <p className="pjmon-note">正在读取当前知识阈值…</p>;
   };
 
+  const loadedDetail = detail.state.kind === "ready" ? detail.state.value : null;
+
   return (
-    <AppShell
-      activeNav="project"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">{seriesId === undefined ? "监测数据" : "监测序列详情"}</h1>
-            <p className="page-subtitle">监测序列、批次与冻结快照的统计事实</p>
+            <h1 className="page-title">
+              {loadedDetail?.monitoringObject ?? (seriesId === undefined ? "监测数据" : "监测序列")}
+            </h1>
+            <p className="page-subtitle">
+              {loadedDetail === null
+                ? "本工程监测对象、监测指标与已冻结数据"
+                : `${loadedDetail.monitoringIndicator} · 单位 ${loadedDetail.canonicalUnit}`}
+            </p>
           </div>
         </header>
 
@@ -347,47 +335,59 @@ export default function MonitoringDetailPage() {
           >
             {(page) =>
               page === null ? null : (
-                <Card
-                  title="监测序列"
-                  extra={
-                    <span className="page-subtitle">
-                      共 {page.totalCount} 条 · 当前页 {page.items.length} 条
-                    </span>
-                  }
-                >
-                  {page.items.length === 0 ? (
-                    <div className="pjmon-empty">当前页无登记监测序列</div>
-                  ) : (
-                    <DataTable
-                      columns={seriesColumns}
-                      rows={page.items.map((item) => ({ ...item }))}
-                      onRowClick={(row) => {
-                        const ref = seriesRefOf(row);
-                        if (ref === null) return;
-                        navigate(
-                          projectPath(
-                            `/projects/monitoring/${encodeURIComponent(
-                              ref.reference.entityId,
-                            )}?version=${encodeURIComponent(ref.reference.versionId)}`,
-                          ),
-                        );
-                      }}
+                <>
+                  <div className="pjmon-kpis">
+                    <KpiCard label="监测序列" value={page.totalCount} unit="条" />
+                    <KpiCard label="本页列出" value={page.items.length} unit="条" />
+                    <KpiCard
+                      label="已有冻结数据"
+                      value={
+                        page.items.filter((item) => item.latestSnapshotRef !== undefined).length
+                      }
+                      unit="条（本页）"
                     />
-                  )}
-                  {page.nextCursor !== undefined && (
-                    <div className="pjmon-more">
-                      <button
-                        type="button"
-                        className="pjmon-action"
-                        onClick={() => {
-                          setListPaging({ key: listKey, cursor: page.nextCursor! });
+                  </div>
+                  <Card title="监测序列">
+                    {page.items.length === 0 ? (
+                      <div className="pjmon-empty">当前页无登记监测序列</div>
+                    ) : (
+                      <DataTable
+                        columns={seriesColumns}
+                        rows={page.items.map((item) => ({ ...item }))}
+                        onRowClick={(row) => {
+                          const ref = seriesRefOf(row);
+                          if (ref === null) return;
+                          navigate(
+                            projectPath(
+                              `/projects/monitoring/${encodeURIComponent(
+                                ref.reference.entityId,
+                              )}?version=${encodeURIComponent(ref.reference.versionId)}`,
+                            ),
+                          );
                         }}
-                      >
-                        继续读取后续页
-                      </button>
-                    </div>
-                  )}
-                </Card>
+                      />
+                    )}
+                    {page.nextCursor !== undefined && (
+                      <div className="pjmon-more">
+                        <button
+                          type="button"
+                          className="pjmon-action"
+                          onClick={() => {
+                            setListPaging({ key: listKey, cursor: page.nextCursor! });
+                          }}
+                        >
+                          下一批监测序列
+                        </button>
+                      </div>
+                    )}
+                    <TechnicalDetails
+                      items={page.items.map((item) => ({
+                        label: `${item.monitoringObject} · ${item.monitoringIndicator}`,
+                        value: `${item.monitoringSeriesRef.reference.entityId}@${item.monitoringSeriesRef.reference.versionId}`,
+                      }))}
+                    />
+                  </Card>
+                </>
               )
             }
           </PageStateView>
@@ -400,7 +400,7 @@ export default function MonitoringDetailPage() {
           >
             {() => (
               <Card title="监测序列详情">
-                <div className="pjmon-empty">正在解析该序列的当前可见版本…</div>
+                <div className="pjmon-empty">正在读取监测序列…</div>
               </Card>
             )}
           </PageStateView>
@@ -419,11 +419,10 @@ export default function MonitoringDetailPage() {
               ) : (
                 <>
                   <div className="pjmon-head">
-                    <h2 className="pjmon-title">{facts.monitoringObject}</h2>
-                    <span className="page-subtitle">
-                      {facts.monitoringIndicator} · 单位 {facts.canonicalUnit} · 版本{" "}
-                      <span className="mono">{facts.monitoringSeriesRef.reference.versionId}</span>
-                    </span>
+                    <span>{facts.monitoringIndicator}</span>
+                    <span>单位 {facts.canonicalUnit}</span>
+                    <span>共 {facts.batches.length} 个批次</span>
+                    <VersionTag>版本 {facts.monitoringSeriesRef.reference.versionId}</VersionTag>
                   </div>
 
                   <Card title="当前知识阈值">{renderThreshold()}</Card>
@@ -479,15 +478,14 @@ export default function MonitoringDetailPage() {
                                         setSearchParams(next, { replace: true });
                                       }}
                                     >
-                                      <span className="mono">
-                                        {entry.monitoringSnapshotRef.reference.entityId}@
-                                        {entry.monitoringSnapshotRef.reference.versionId}
+                                      <span>
+                                        监测截止 {entry.cutoff.slice(0, 19).replace("T", " ")}
                                       </span>
-                                      <span>{entry.cutoff.slice(0, 19).replace("T", " ")}</span>
                                       <span>
                                         {AVAILABILITY_LABEL[entry.availability] ??
                                           entry.availability}
                                       </span>
+                                      <span>覆盖 {(entry.coverageRatio * 100).toFixed(1)}%</span>
                                     </button>
                                   </li>
                                 );
@@ -518,8 +516,7 @@ export default function MonitoringDetailPage() {
                   {snapshotMismatch ? (
                     <Card title="监测快照">
                       <div className="pjmon-empty">
-                        快照参数必须成套给出（snapshot 与
-                        snapshotVersion）；当前不成套，未读取任何快照，也不回落到「未选择」状态。
+                        未能确定要查看的监测截止点，请返回快照目录重新选择。
                       </div>
                     </Card>
                   ) : snapshotId === null ? (
@@ -528,7 +525,7 @@ export default function MonitoringDetailPage() {
                     snapshots.state.value.items.length > 0 ? (
                       <Card title="监测快照">
                         <div className="pjmon-empty">
-                          尚未选择快照；选定后按该版本读取冻结统计，不擅自改成最新。
+                          尚未选择监测截止点；选定后查看该时点的冻结统计。
                         </div>
                       </Card>
                     ) : null
@@ -548,7 +545,7 @@ export default function MonitoringDetailPage() {
                         ) : !selected.matched ? (
                           <Card title="监测快照">
                             <div className="pjmon-empty">
-                              所选快照不属于该序列版本（参数错配）；已拒绝呈现，不回落其它对象或最新快照。
+                              所选监测截止点不属于该序列版本，已停止呈现。
                             </div>
                           </Card>
                         ) : (
@@ -568,7 +565,7 @@ export default function MonitoringDetailPage() {
                               <>
                                 <div className="pjmon-chart-row">
                                   <Card
-                                    title={`快照对齐点序列（${value.window.from.slice(0, 10)} ~ ${value.window.to.slice(0, 10)}）`}
+                                    title={`监测曲线（${value.window.from.slice(0, 10)} ~ ${value.window.to.slice(0, 10)}）`}
                                     extra={
                                       <VersionTag>
                                         快照 {value.monitoringSnapshotRef.reference.versionId}
@@ -580,7 +577,7 @@ export default function MonitoringDetailPage() {
                                     ) : (
                                       <TrendLine
                                         points={value.alignedPoints.map((point) => ({
-                                          date: point.sampledAt.slice(5, 16).replace("T", " "),
+                                          date: point.sampledAt.slice(5, 19).replace("T", " "),
                                           value: point.value ?? Number.NaN,
                                         }))}
                                         height={220}
@@ -613,7 +610,7 @@ export default function MonitoringDetailPage() {
                                         value={
                                           feature.status === "available" &&
                                           feature.value !== undefined
-                                            ? feature.value
+                                            ? Number(feature.value.toPrecision(6))
                                             : "—"
                                         }
                                         unit={feature.unit ?? ""}
@@ -626,6 +623,19 @@ export default function MonitoringDetailPage() {
                                     );
                                   })}
                                 </div>
+
+                                <TechnicalDetails
+                                  items={Object.entries(value.features).flatMap(([key, feature]) =>
+                                    feature.value === undefined
+                                      ? []
+                                      : [
+                                          {
+                                            label: `${FEATURE_LABEL[key] ?? "监测特征"}原值`,
+                                            value: String(feature.value),
+                                          },
+                                        ],
+                                  )}
+                                />
 
                                 {value.availabilityReasons.length > 0 && (
                                   <p className="pjmon-note">
@@ -689,6 +699,22 @@ export default function MonitoringDetailPage() {
                         </button>
                       </div>
                     )}
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "监测序列",
+                          value: `${facts.monitoringSeriesRef.reference.entityId}@${facts.monitoringSeriesRef.reference.versionId}`,
+                        },
+                        ...facts.batches.map((batch) => ({
+                          label: `批次 · ${batch.window.from.slice(0, 10)}`,
+                          value: `${batch.monitoringBatchRef.reference.entityId}@${batch.monitoringBatchRef.reference.versionId}`,
+                        })),
+                        ...facts.snapshots.map((entry) => ({
+                          label: `快照 · ${entry.cutoff.slice(0, 10)}`,
+                          value: `${entry.monitoringSnapshotRef.reference.entityId}@${entry.monitoringSnapshotRef.reference.versionId}`,
+                        })),
+                      ]}
+                    />
                   </Card>
                 </>
               )
@@ -696,6 +722,6 @@ export default function MonitoringDetailPage() {
           </PageStateView>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -68,6 +68,8 @@ export type CommandConfirmationPlanV1<TRequest> = Readonly<{
   targets: readonly ContractReferenceV1[];
   inputVersions: readonly { entityId: string; versionId: string }[];
   expectedFacts: readonly string[];
+  /** 仅用于确认呈现，不参与请求或幂等身份。 */
+  summary?: Readonly<{ action: string; target: string; project?: string; impact?: string }>;
   externalEffects: readonly string[];
   impact: "standard" | "high";
   commandId: string;

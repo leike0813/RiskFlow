@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { RUN_STATUS_LABEL } from "./identificationShared";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
@@ -28,6 +29,7 @@ import {
 } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
+  ASSESSMENT_STAGE_LABELS,
   assessmentTabs,
   parseAssessmentRunSelection,
 } from "./assessmentShared";
@@ -164,10 +166,7 @@ export default function AssessmentRunPage() {
           : resolveState;
 
   return (
-    <AppShell
-      activeNav="assessment"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -204,7 +203,9 @@ export default function AssessmentRunPage() {
                       <VersionRefText reference={value.runRef.reference} />
                     </FieldRow>
                     <FieldRow label="状态">
-                      <StatusTag tone={stateTone(value.status)}>{value.status}</StatusTag>
+                      <StatusTag tone={stateTone(value.status)}>
+                        {RUN_STATUS_LABEL[value.status] ?? "状态未登记"}
+                      </StatusTag>
                     </FieldRow>
                     {value.waitingRef?.missingKinds !== undefined && (
                       <FieldRow label="待准备">
@@ -225,16 +226,16 @@ export default function AssessmentRunPage() {
                       </FieldRow>
                     )}
                     <FieldRow label="入口模式">
-                      <span className="mono">{value.entryMode}</span>
+                      <span>{value.entryMode === "reassess" ? "重新评估" : "初次评估"}</span>
                     </FieldRow>
                     <FieldRow label="当前阶段">
-                      <span className="mono">{value.stage}</span>
+                      <span>{ASSESSMENT_STAGE_LABELS[value.stage] ?? "阶段未登记"}</span>
                     </FieldRow>
                     <FieldRow label="图版本">
                       <VersionRefText reference={value.graphVersion} />
                     </FieldRow>
                     <FieldRow label="发起主体">
-                      <span className="mono">{value.actorRef}</span>
+                      <TechnicalDetails items={[{ label: "发起主体", value: value.actorRef }]} />
                     </FieldRow>
                     <FieldRow label="登记时间">
                       <span className="mono">{value.startedAt}</span>
@@ -259,9 +260,21 @@ export default function AssessmentRunPage() {
                     <ol className="ar-stage-bar">
                       {value.stages.map((stage) => (
                         <li key={stage.stageCode}>
-                          <span className="ar-stage-id mono">{stage.stageCode}</span>
-                          <span className="ar-stage-name">{stage.stageCode}</span>
-                          <span className="ar-stage-state">{stage.state}</span>
+                          <span className="ar-stage-name">
+                            {ASSESSMENT_STAGE_LABELS[stage.stageCode] ?? "阶段未登记"}
+                          </span>
+                          <span className="ar-stage-state">
+                            {RUN_STATUS_LABEL[stage.state] ??
+                              (
+                                {
+                                  recorded: "已登记",
+                                  ready: "已就绪",
+                                  waiting: "等待处理",
+                                  succeeded: "已完成",
+                                } as Record<string, string>
+                              )[stage.state] ??
+                              "状态待核对"}
+                          </span>
                         </li>
                       ))}
                     </ol>
@@ -271,7 +284,7 @@ export default function AssessmentRunPage() {
                 {value.assessmentRunRefs.length > 0 && (
                   <Card title="评估子运行" style={{ marginTop: 16 }}>
                     <ul className="ar-ref-list">
-                      {value.assessmentRunRefs.map((ref) => (
+                      {value.assessmentRunRefs.map((ref, index) => (
                         <li key={ref.reference.entityId}>
                           <button
                             type="button"
@@ -287,16 +300,16 @@ export default function AssessmentRunPage() {
                               setSearchParams(next);
                             }}
                           >
-                            {ref.reference.entityId}
+                            评估过程 {index + 1}
                           </button>
                         </li>
                       ))}
                     </ul>
                     {value.selectedAssessmentRunRef !== undefined && (
-                      <p className="ar-note">
+                      <div className="ar-note">
                         当前选中：
                         <VersionRefText reference={value.selectedAssessmentRunRef.reference} />
-                      </p>
+                      </div>
                     )}
                   </Card>
                 )}
@@ -327,8 +340,12 @@ export default function AssessmentRunPage() {
                       <ul className="ar-ref-list">
                         {value.reviewTaskRefs.map((ref) => (
                           <li key={ref.reference.entityId}>
-                            <Link className="mono" to={projectPath(`/review`)}>
-                              {ref.reference.entityId}
+                            <Link
+                              to={projectPath(
+                                `/review-audit/tasks/${encodeURIComponent(ref.reference.entityId)}?version=${encodeURIComponent(ref.reference.versionId)}`,
+                              )}
+                            >
+                              查看复核任务
                             </Link>
                           </li>
                         ))}
@@ -395,6 +412,6 @@ export default function AssessmentRunPage() {
           }
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -12,33 +12,28 @@ import "./ops.css";
 
 export default function BackupPage() {
   return (
-    <OpsPage title="备份与恢复" subtitle="备份与恢复能力尚未接入">
-      <p className="op-context">备份策略 0 项 · 恢复点 0 项 · 执行入口未接入</p>
+    <OpsPage title="备份与恢复" subtitle="备份与恢复功能暂未提供">
+      <p className="op-context">暂无可查看的备份策略或恢复点</p>
 
       <Card title="备份策略" style={{ marginBottom: 16 }}>
         <dl className="op-field-grid">
           <Field label="策略版本">
-            <span className="op-muted">未接入：当前部署没有备份策略登记。</span>
+            <span className="op-muted">未提供备份策略。</span>
           </Field>
           <Field label="覆盖范围">
-            <span className="op-muted">未接入</span>
+            <span className="op-muted">未提供</span>
           </Field>
           <Field label="频率与保留">
-            <span className="op-muted">未接入</span>
+            <span className="op-muted">未提供</span>
           </Field>
           <Field label="发布审计">
-            <span className="op-muted">未接入</span>
+            <span className="op-muted">未提供</span>
           </Field>
         </dl>
       </Card>
 
       <Card title="恢复点">
-        <p className="op-muted">
-          恢复点、校验、幂等、执行与系统审计尚未接入，因此本页没有可列出的恢复点，也不提供恢复入口。
-        </p>
-        <p className="op-note">
-          在该能力正式接入并获得授权之前，本页不会对系统产生任何写入或执行副作用。
-        </p>
+        <p className="op-muted">当前没有可列出的恢复点，也没有可执行的恢复操作。</p>
       </Card>
 
       <p className="op-note">

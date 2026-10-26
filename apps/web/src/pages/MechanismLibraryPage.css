@@ -1,60 +1,59 @@
-.kme-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 560px;
-  gap: 16px;
-  align-items: start;
+/* 风险源清单：每个风险事件按业务字段纵向排列，原始引用沉底。 */
+.kme-item {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
 }
 
-/* 原生 200% 缩放后 CSS 视口只有外窗口的一半：两列改为单列，
-   宽表在自身区域局部滚动，不被挤成零宽。 */
-@media (max-width: 1100px) {
-  .kme-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.kme-item:first-of-type {
+  margin-top: var(--space-2);
 }
 
-.kme-ellipsis {
-  display: inline-block;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
+.kme-item-title {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .kme-detail-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 24px;
+  display: flex;
+  flex-direction: column;
 }
 
-.kme-field--full {
-  grid-column: 1 / -1;
+.kme-field {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .kme-field-label {
-  font-size: 12px;
   color: var(--text-2);
-  margin-bottom: 4px;
+  font-size: var(--text-sm);
+  line-height: var(--text-md-lh);
 }
 
 .kme-field-value {
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .kme-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .kme-tag {
-  font-size: 12px;
-  line-height: 18px;
-  padding: 1px 8px;
-  border-radius: 4px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--bluegray-soft);
   color: var(--text);
   white-space: nowrap;
@@ -64,36 +63,5 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-}
-
-.kme-filters {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.kme-filter {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: 15px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text-2);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.kme-filter--active,
-.kme-filter--active:hover {
-  background: var(--blue);
-  border-color: var(--blue);
-  color: #fff;
-}
-
-.kme-empty {
-  padding: 16px 0;
-  color: var(--text-2);
-  font-size: 13px;
-  text-align: center;
+  gap: var(--space-1);
 }

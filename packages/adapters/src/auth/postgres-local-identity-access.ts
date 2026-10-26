@@ -92,6 +92,7 @@ import {
   AuthorizationContextV1Schema,
   ModuleCapabilityV1Schema,
   ProjectAccessPresentationV1Schema,
+  MemberProjectPageV1Schema,
   type ProjectAccessPresentationV1,
   type AuthorizationContextV1,
   type AgentTaskRefV1,
@@ -160,6 +161,13 @@ const LOGIN_FAILURE_LIMIT = 5;
 type AccessTransaction = Transaction<AccessPostgresDatabase>;
 
 export interface LocalIdentityAccessConfig extends PostgresConnectionConfig {
+  readonly projectNameReader?: (projectIds: readonly string[]) => Promise<
+    readonly {
+      projectId: string;
+      name?: string;
+      projectRevisionRef?: import("@riskflow/contracts/ports").ProjectRevisionRefV1;
+    }[]
+  >;
   readonly registeredTaskReader?: (
     taskRef: AgentTaskRefV1,
   ) => Promise<AgentTaskSnapshotV1 | undefined>;
@@ -1119,6 +1127,7 @@ export const createPostgresLocalIdentityAccess = (
     now: configuredClock,
     randomBytes,
     registeredTaskReader,
+    projectNameReader,
     ...connection
   } = config;
   if (
@@ -4230,6 +4239,60 @@ export const createPostgresLocalIdentityAccess = (
    * 权限被撤销后旧工程不再返回任何能力，前端拿到的只是当前角色级入口资格。
    */
   const projectAccessPresentation: ProjectAccessPresentationPortV1 = {
+    list: async (request) => {
+      const parsed = ProjectAccessPresentationRequestV1Schema.omit({ projectId: true })
+        .extend({ cursor: IdentifierSchema.optional() })
+        .safeParse(request);
+      if (!parsed.success)
+        throw makeAccessError("ACCESS_CONTRACT_INVALID", "member-projects.read", clock);
+      try {
+        return await db.transaction().execute(async (transaction) => {
+          const tx = transaction as unknown as AccessDb;
+          const identity = await authenticateSession(
+            tx,
+            parsed.data.sessionToken,
+            "member-projects.read",
+          );
+          const rows = (
+            await sql<{ project_id: string }>`
+            SELECT membership.project_id
+              FROM business.project_memberships membership
+              JOIN business.project_membership_revisions revision ON revision.revision_id = membership.current_revision_id
+              JOIN business.access_projects project ON project.project_id = membership.project_id
+             WHERE membership.account_id = ${identity.account.account_id}
+               AND revision.account_id = membership.account_id
+               AND revision.project_id = membership.project_id
+               AND revision.membership_id = membership.membership_id
+               AND revision.status = 'active' AND project.status = 'active'
+               AND membership.project_id > ${parsed.data.cursor ?? ""}
+             ORDER BY membership.project_id LIMIT 51
+          `.execute(tx)
+          ).rows;
+          const page = rows.slice(0, 50);
+          const names =
+            projectNameReader === undefined
+              ? []
+              : await projectNameReader(page.map((row) => row.project_id));
+          const byId = new Map(names.map((item) => [item.projectId, item]));
+          await touchSession(tx, identity);
+          await appendSecurityAudit(
+            tx,
+            securityAudit("member-projects.read", "success", "ACCESS_PRESENTED", nowDate(clock), {
+              subject_ref: identity.account.account_id,
+              request_ref: parsed.data.requestId,
+              policy_ref: jsonValue(ACCESS_POLICY_REF_V1),
+            }),
+          );
+          return MemberProjectPageV1Schema.parse({
+            schemaVersion: "1",
+            items: page.map((row) => ({ ...byId.get(row.project_id), projectId: row.project_id })),
+            ...(rows.length > 50 ? { nextCursor: page.at(-1)!.project_id } : {}),
+          });
+        });
+      } catch (error) {
+        throw asAccessError(error, "member-projects.read", clock);
+      }
+    },
     read: async (
       request: ProjectAccessPresentationRequestV1,
     ): Promise<ProjectAccessPresentationV1> => {

@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
-import { VersionTag } from "../components/VersionTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import { listIdentificationRuns, type IdentificationRunListPageView } from "../api/operations";
 import {
   IDENTIFICATION_ROUTE_TITLES,
@@ -25,25 +24,20 @@ const statusOptions = [
 
 const columns: DataTableColumn[] = [
   {
-    key: "stage",
-    title: "当前阶段",
-    width: 240,
+    key: "task",
+    title: "识别任务",
+    width: 280,
     render: (row) => {
-      const stage = row.stage as string;
-      const label = STAGE_LABEL[stage] ?? stage;
+      const reason = row.triggerReason as string | undefined;
       return (
-        <span>
-          <span className="mono">{stage}</span>
-          <span className="runs-dim"> · {label}</span>
+        <span className="runs-task">
+          <span className="runs-task-title">{reason ?? "识别任务"}</span>
+          <span className="runs-dim">
+            {(row.startedAt as string).slice(0, 16).replace("T", " ")}
+          </span>
         </span>
       );
     },
-  },
-  {
-    key: "startedAt",
-    title: "启动时间",
-    width: 200,
-    render: (row) => <span className="mono">{row.startedAt as string}</span>,
   },
   {
     key: "status",
@@ -52,37 +46,28 @@ const columns: DataTableColumn[] = [
     render: (row) => <RunStatusTag status={row.status as string} />,
   },
   {
+    key: "stage",
+    title: "当前阶段",
+    width: 200,
+    render: (row) => {
+      const stage = row.stage as string;
+      return <span>{STAGE_LABEL[stage] ?? "阶段名称未登记"}</span>;
+    },
+  },
+  {
     key: "counts",
-    title: "验收 / 待复核 / 拒收",
-    width: 140,
-    align: "center",
+    title: "验收结果",
+    width: 210,
     render: (row) => (
-      <span className="mono">
-        {`${row.acceptedCount as number} / ${row.pendingReviewCount as number} / ${row.rejectedCount as number}`}
+      <span className="runs-dim">
+        {`验收 ${row.acceptedCount as number} · 待复核 ${row.pendingReviewCount as number} · 拒收 ${row.rejectedCount as number}`}
       </span>
     ),
-  },
-  { key: "startedBy", title: "启动者", width: 130 },
-  {
-    key: "runRef",
-    title: "运行标识",
-    width: 260,
-    render: (row) => {
-      const reference = (row.runRef as { reference: { entityId: string; versionId: string } })
-        .reference;
-      return (
-        <span className="runs-ref">
-          <span className="mono">{reference.entityId}</span>
-          <VersionTag>{reference.versionId}</VersionTag>
-        </span>
-      );
-    },
   },
 ];
 
 export default function IdentificationRunsPage() {
   const navigate = useNavigate();
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState("");
@@ -104,15 +89,12 @@ export default function IdentificationRunsPage() {
   const resetPaging = () => setCursor(undefined);
 
   return (
-    <AppShell
-      activeNav="identification"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">{IDENTIFICATION_ROUTE_TITLES["/identification"]}</h1>
-            <p className="page-subtitle">当前工程的风险识别任务</p>
+            <p className="page-subtitle">按启动时间倒序查看当前工程的风险识别任务</p>
           </div>
         </header>
         <SectionTabs items={identificationTabs} />
@@ -187,10 +169,24 @@ export default function IdentificationRunsPage() {
                   下一页
                 </button>
               </div>
+              <TechnicalDetails
+                items={page.items.flatMap((item, index) => {
+                  const reference = item.runRef.reference;
+                  return [
+                    {
+                      label: `识别任务 ${index + 1}`,
+                      value: `${reference.entityId}@${reference.versionId}`,
+                    },
+                    { label: `阶段 ${index + 1}`, value: item.stage },
+                    { label: `启动时间 ${index + 1}`, value: item.startedAt },
+                    { label: `启动账号 ${index + 1}`, value: item.startedBy },
+                  ];
+                })}
+              />
             </Card>
           )}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

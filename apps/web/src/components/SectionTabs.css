@@ -1,13 +1,14 @@
 .section-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .section-tab {
-  padding: 8px 14px;
-  font-size: 14px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
   color: var(--text-2);
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;

@@ -1,13 +1,22 @@
+import { useState } from "react";
+import { AgentContextNote } from "../agent/AgentContextNote";
 import { useNavigate } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { IngestionFacts } from "./project/IngestionFacts";
+import {
+  DocumentCoverage,
+  DOCUMENT_DELIVERY_LABEL,
+  documentCategory,
+  documentTime,
+} from "./documentShared";
 import {
   listSourceCatalog,
   type CleaningAvailability,
@@ -39,15 +48,27 @@ const CLEANING_LABEL: Record<CleaningAvailability, string> = {
 
 const columns: DataTableColumn[] = [
   {
-    key: "sourceName",
-    title: "资料名称",
-    render: (row) => (row.sourceName as string | undefined) ?? (row.sourceId as string),
+    key: "accessStatus",
+    title: "访问状态",
+    render: (row) => (row.accessStatus === "ready" ? "可访问" : "未登记"),
   },
   {
-    key: "sourceId",
-    title: "资料标识",
-    width: 180,
-    render: (row) => <span className="mono">{row.sourceId as string}</span>,
+    key: "category",
+    title: "类别",
+    render: (row) => documentCategory(row.category as string | undefined),
+  },
+  {
+    key: "sourceName",
+    title: "资料名称",
+    render: (row) => (
+      <div>
+        <div>{(row.sourceName as string | undefined) ?? "资料名称未登记"}</div>
+        <div className="pjdl-subline">
+          {(row.sourceOrganization as string | undefined) ?? "来源单位未登记"}
+          {row.formedAt === undefined ? "" : ` · ${row.formedAt as string}`}
+        </div>
+      </div>
+    ),
   },
   {
     key: "documentType",
@@ -56,22 +77,29 @@ const columns: DataTableColumn[] = [
     render: (row) => (row.documentType as string | undefined) ?? "—",
   },
   {
-    key: "formedAt",
-    title: "形成时间",
-    width: 150,
-    render: (row) => (row.formedAt as string | undefined) ?? "—",
-  },
-  {
-    key: "sourceOrganization",
-    title: "来源单位",
-    width: 160,
-    render: (row) => (row.sourceOrganization as string | undefined) ?? "—",
-  },
-  {
     key: "externalVersion",
     title: "版本",
     width: 120,
     render: (row) => <VersionTag>{(row.externalVersion as string | undefined) ?? "—"}</VersionTag>,
+  },
+  {
+    key: "deliveryKind",
+    title: "交付方式",
+    render: (row) => DOCUMENT_DELIVERY_LABEL[String(row.deliveryKind)] ?? "未登记",
+  },
+  {
+    key: "occurredAt",
+    title: "交付时间",
+    render: (row) => documentTime(row.occurredAt as string | undefined),
+  },
+  {
+    key: "spatialScopeRefs",
+    title: "覆盖区段",
+    render: (row) => (
+      <DocumentCoverage
+        refs={row.spatialScopeRefs as SourceCatalogPageView["items"][number]["spatialScopeRefs"]}
+      />
+    ),
   },
   {
     key: "parseStatus",
@@ -103,19 +131,23 @@ const columns: DataTableColumn[] = [
 ];
 
 export default function DocumentListPage() {
-  const navigate = useNavigate();
   const { selector } = useEngineering();
+  return <DocumentListContent key={JSON.stringify(selector)} />;
+}
+
+function DocumentListContent() {
+  const navigate = useNavigate();
   const projectPath = useProjectPath();
+  const [cursor, setCursor] = useState<string | undefined>();
+  const [sourceKey, setSourceKey] = useState("");
   const { state, retry } = usePageQuery<SourceCatalogPageView>(
-    (projectId, signal) => listSourceCatalog(projectId, {}, signal),
-    [],
+    (projectId, signal) =>
+      listSourceCatalog(projectId, cursor === undefined ? {} : { cursor }, signal),
+    [cursor],
   );
 
   return (
-    <AppShell
-      activeNav="project"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -125,6 +157,7 @@ export default function DocumentListPage() {
         </header>
 
         <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
+        <AgentContextNote />
 
         <PageStateView
           state={state}
@@ -149,7 +182,7 @@ export default function DocumentListPage() {
                   unit="份（本页）"
                 />
               </div>
-              <Card title="工程资料版本列表">
+              <Card title="资料清单">
                 <DataTable
                   columns={columns}
                   rows={page.items.map((item) => ({ ...item }))}
@@ -165,13 +198,52 @@ export default function DocumentListPage() {
                   }
                 />
                 {page.nextCursor !== undefined && (
-                  <div className="pjdl-more">结果按游标分页，更多条目请经目录查询继续翻页</div>
+                  <div className="pjdl-pager">
+                    <span>本页 {page.items.length} 份</span>
+                    <button
+                      type="button"
+                      className="pjdl-more"
+                      onClick={() => setCursor(page.nextCursor)}
+                    >
+                      下一批资料
+                    </button>
+                  </div>
                 )}
+                <TechnicalDetails
+                  items={page.items.map((item) => ({
+                    label: item.sourceName ?? "资料",
+                    value: `${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`,
+                  }))}
+                />
+              </Card>
+              <Card title="接入任务">
+                <label>
+                  资料
+                  <select
+                    value={sourceKey}
+                    onChange={(event) => setSourceKey(event.currentTarget.value)}
+                  >
+                    <option value="">选择资料查看接入过程</option>
+                    {page.items.map((item) => (
+                      <option
+                        key={JSON.stringify(item.sourceVersionRef)}
+                        value={JSON.stringify(item.sourceVersionRef)}
+                      >
+                        {item.sourceName ?? "名称未登记"} · {item.externalVersion ?? "版本未登记"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {page.items
+                  .filter((item) => JSON.stringify(item.sourceVersionRef) === sourceKey)
+                  .map((item) => (
+                    <IngestionFacts key={sourceKey} subject={item.sourceVersionRef} />
+                  ))}
               </Card>
             </>
           )}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

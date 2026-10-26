@@ -3515,6 +3515,55 @@ describe("C19 applicable-rule-set assembly route", () => {
 });
 
 describe("CH-2 当前工程入口能力呈现路由", () => {
+  it("当前成员工程目录沿安全会话且仅接受有界游标", async () => {
+    const calls: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      ports: {
+        projectAccessPresentation: {
+          read: async () => ({
+            schemaVersion: "1",
+            projectId: "project-a",
+            capabilities: [],
+            authorizationPolicyRef: { entityId: "policy", versionId: "1" },
+          }),
+          list: async (request) => {
+            calls.push(request);
+            return {
+              schemaVersion: "1",
+              items: [{ projectId: "project-a", name: "合成工程" }],
+              nextCursor: "project-a",
+            };
+          },
+        },
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      idGenerator: () => "request-id",
+    });
+    const noSession = await app.inject({ method: "GET", url: "/api/v1/session/projects" });
+    expect(noSession.statusCode).toBe(401);
+    expect(calls).toHaveLength(0);
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/session/projects?cursor=prior",
+      headers: { cookie: `${HTTP_COOKIE_NAME_V1}=session-token` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json().items).toEqual([{ projectId: "project-a", name: "合成工程" }]);
+    expect(calls).toEqual([
+      expect.objectContaining({ cursor: "prior", sessionToken: "session-token" }),
+    ]);
+    const forged = await app.inject({
+      method: "GET",
+      url: "/api/v1/session/projects?actorId=other",
+      headers: { cookie: `${HTTP_COOKIE_NAME_V1}=session-token` },
+    });
+    expect(forged.statusCode).toBe(400);
+    expect(calls).toHaveLength(1);
+    await app.close();
+  });
   const presentation = (capabilities: string[] = ["review-todo.read"]) => ({
     schemaVersion: "1" as const,
     projectId: "project-a",

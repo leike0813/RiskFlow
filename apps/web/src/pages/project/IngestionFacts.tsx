@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Card } from "../../components/Card";
 import { PageStateView } from "../../components/PageStateView";
 import { StatusTag } from "../../components/StatusTag";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { useEngineering, usePageQuery } from "../../api/engineering";
 import {
   readEngineeringWorkspaceCleaningExclusions,
@@ -108,14 +109,16 @@ function StageDetail({
         <StatusTag tone={succeeded ? "success" : "failed"}>
           {succeeded ? "转换完成" : "转换失败"}
         </StatusTag>
-        <span className="mono pjwf-fact-ref">{refText(item.conversionRef)}</span>
+        <TechnicalDetails items={[{ label: "转换", value: refText(item.conversionRef) }]} />
         <span>
           资料段 {item.statistics.sourceSegmentCount} · 页 {item.statistics.pageCount} · 表{" "}
           {item.statistics.tableCount} · {item.statistics.durationMs} ms
           {item.statistics.limitCode === undefined ? "" : ` · 限制 ${item.statistics.limitCode}`}
         </span>
         {item.sourceSegmentSetRef !== undefined && (
-          <span className="mono pjwf-fact-ref">段集合 {refText(item.sourceSegmentSetRef)}</span>
+          <TechnicalDetails
+            items={[{ label: "资料段集合", value: refText(item.sourceSegmentSetRef) }]}
+          />
         )}
         {!succeeded && <ConversionFailureNote conversionRef={item.conversionRef} />}
       </div>
@@ -124,7 +127,9 @@ function StageDetail({
   if (item.stage === "segments") {
     return (
       <div className="pjwf-stage">
-        <span className="mono pjwf-fact-ref">{refText(item.sourceSegmentSetRef)}</span>
+        <TechnicalDetails
+          items={[{ label: "资料段集合", value: refText(item.sourceSegmentSetRef) }]}
+        />
         <span>{item.segmentCount} 段</span>
       </div>
     );
@@ -133,7 +138,7 @@ function StageDetail({
     return (
       <div className="pjwf-stage">
         <span>已登记的识别准备</span>
-        <span className="mono pjwf-fact-ref">{refText(item.preparationRef)}</span>
+        <TechnicalDetails items={[{ label: "识别准备", value: refText(item.preparationRef) }]} />
       </div>
     );
   }
@@ -154,11 +159,13 @@ function StageDetail({
         <span>
           保留 {item.retainedCount}/{item.totalCount}（{(item.retainedRatio * 100).toFixed(0)}%）
         </span>
-        <span className="mono pjwf-fact-ref">结果 {refText(item.resultRef)}</span>
-        <span className="mono pjwf-fact-ref">
-          策略 {item.policyRef.entityId}@{item.policyRef.versionId}
-        </span>
-        {item.reasonCodes.length > 0 && <span>原因码 {item.reasonCodes.join("、")}</span>}
+        <TechnicalDetails
+          items={[
+            { label: "清洗结果", value: refText(item.resultRef) },
+            { label: "清洗策略", value: `${item.policyRef.entityId}@${item.policyRef.versionId}` },
+            ...item.reasonCodes.map((code) => ({ label: "原因码", value: code })),
+          ]}
+        />
         <ExclusionPanel resultRef={item.resultRef} subject={subject} />
       </div>
     );
@@ -175,7 +182,9 @@ function StageDetail({
           </span>{" "}
           · 样本量 {item.batch.sampleCount}
         </span>
-        <span className="mono pjwf-fact-ref">{refText(item.batch.monitoringBatchRef)}</span>
+        <TechnicalDetails
+          items={[{ label: "监测批次", value: refText(item.batch.monitoringBatchRef) }]}
+        />
       </div>
     );
   }
@@ -186,7 +195,9 @@ function StageDetail({
         可用性 {AVAILABILITY_LABEL[snapshot.availability] ?? snapshot.availability} · 覆盖率{" "}
         {(snapshot.coverageRatio * 100).toFixed(1)}%
       </span>
-      <span className="mono pjwf-fact-ref">{refText(snapshot.monitoringSnapshotRef)}</span>
+      <TechnicalDetails
+        items={[{ label: "监测快照", value: refText(snapshot.monitoringSnapshotRef) }]}
+      />
       <span className="mono">{snapshot.cutoff.slice(0, 19).replace("T", " ")}</span>
     </div>
   );
@@ -297,9 +308,7 @@ export function IngestionFacts({ subject }: IngestionFactsPropsV1) {
 
   return (
     <Card title="接入事实">
-      <p className="pjwf-note">
-        来源 <span className="mono">{refText(subject)}</span>
-      </p>
+      <TechnicalDetails items={[{ label: "来源", value: refText(subject) }]} />
       <PageStateView
         state={facts.state}
         title="接入处理关系"

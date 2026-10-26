@@ -71,6 +71,7 @@ import {
   IDENTIFICATION_KNOWLEDGE_PACKAGE_PURPOSE_V1,
 } from "../identification-knowledge/purposes.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresAssessmentConfigurationAdapter } from "../assessment-config/index.js";
 
 /**
  * 定义类型 → 该类正文工件允许的用途码集合。
@@ -574,6 +575,7 @@ export interface PostgresKnowledgeGovernanceReadAdapterOptionsV1 {
    * 不复用历史上下文绕过当前来源授权。
    */
   readonly authorizeDownstream?: KnowledgeGovernanceDownstreamAuthorizerV1;
+  readonly readIndicatorSystemForConfiguration?: PostgresAssessmentConfigurationAdapter["readIndicatorSystemForConfiguration"];
 }
 
 export type KnowledgeGovernanceDownstreamAuthorizerV1 = (request: {
@@ -622,6 +624,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
   readonly #artifactStore: ArtifactStoreV1;
   readonly #readManifest: ArtifactManifestReaderV1;
   readonly #authorizeDownstream: KnowledgeGovernanceDownstreamAuthorizerV1 | undefined;
+  readonly #readIndicatorSystemForConfiguration: PostgresKnowledgeGovernanceReadAdapterOptionsV1["readIndicatorSystemForConfiguration"];
 
   constructor(options: PostgresKnowledgeGovernanceReadAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<GovernanceReadDatabase>;
@@ -629,6 +632,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     this.#artifactStore = options.artifactStore;
     this.#readManifest = options.readManifest;
     this.#authorizeDownstream = options.authorizeDownstream;
+    this.#readIndicatorSystemForConfiguration = options.readIndicatorSystemForConfiguration;
   }
 
   async read(query: KnowledgeGovernanceReadQueryV1): Promise<KnowledgeGovernanceReadResultV1> {
@@ -1004,10 +1008,29 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         }
         case "structured-scoring-rule": {
           const parsed = StructuredScoringRuleDocumentV1Schema.parse(value);
+          let indicators;
+          try {
+            indicators = await this.#readIndicatorSystemForConfiguration?.({
+              projectId: query.projectId,
+              requestId: `${query.queryId}:indicator-system`,
+              projectRevisionRef: parsed.projectRevisionRef,
+              configurationSetRef: parsed.configurationSetRef,
+              authorization: await this.#bodyReadAuthorization(query, candidateArtifactRef),
+            });
+          } catch (error) {
+            const failure = classifyArtifactReadError(error);
+            if (failure.kind !== "denied") return failure;
+          }
+          const names = new Map(
+            indicators?.content.indicators.map((item) => [item.indicatorId, item.name]),
+          );
           return succeeded({
             definitionType: "structured-scoring-rule",
             members: parsed.members.map((member) => ({
               rule: StructuredScoringRuleSchema.parse(member.rule),
+              ...(names.get(member.rule.indicatorItem) === undefined
+                ? {}
+                : { indicatorName: names.get(member.rule.indicatorItem) }),
               binding: {
                 sourceVersionRef: member.binding.sourceVersionRef,
                 evidenceReferences: member.binding.evidenceReferences,
@@ -1071,6 +1094,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
             indicators: parsed.content.indicators.map((indicator) => {
               const base = {
                 indicatorId: indicator.indicatorId,
+                ...(indicator.name === undefined ? {} : { name: indicator.name }),
                 indicatorType: indicator.indicatorType,
                 group: indicator.group,
                 applicabilityConditions: indicator.applicabilityConditions,

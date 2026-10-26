@@ -36,12 +36,14 @@ import {
 import type {
   AuthorizationContextV1,
   AuthorizationContextRefV1,
+  ContentArtifactRefV1,
   ContractReferenceV1,
   AuditTrailRefV1,
 } from "@riskflow/contracts/ports";
 import {
   AuthorizationContextV1Schema,
   AuthorizationContextRefV1Schema,
+  ContentArtifactRefV1Schema,
 } from "@riskflow/contracts/ports";
 import { VersionReferenceSchema } from "@riskflow/contracts/common";
 import type { JsonValue } from "@riskflow/core/persistence";
@@ -346,6 +348,117 @@ export const assertArtifactAccess = (
     throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.authorization");
   }
 };
+
+const FEEDBACK_ARTIFACT_PURPOSE_CODE = "warning-response.feedback-artifact";
+const FEEDBACK_ARTIFACT_PAGE_SIZE = 50;
+
+type FeedbackArtifactAuthorizationAnchorV1 = {
+  readonly projectId: string;
+  readonly grantedCapabilities: readonly string[];
+  readonly spatialScopeRefs: readonly string[];
+  readonly sourceAccessGrantRefs: readonly string[];
+};
+
+const feedbackArtifactAuthorizationAnchor = (
+  authorization: AuthorizationContextV1,
+): FeedbackArtifactAuthorizationAnchorV1 => ({
+  projectId: authorization.projectId,
+  grantedCapabilities: [...new Set(authorization.grantedCapabilities)].sort(),
+  spatialScopeRefs: [...new Set(authorization.spatialScopeRefs.map(refKey))].sort(),
+  sourceAccessGrantRefs: [...new Set(authorization.sourceAccessGrantRefs.map(refKey))].sort(),
+});
+
+type FeedbackArtifactCursorV1 = FeedbackArtifactAuthorizationAnchorV1 & {
+  readonly schemaVersion: "1";
+  readonly artifactId: string;
+  readonly versionId: string;
+};
+
+const FEEDBACK_ARTIFACT_CURSOR_KEYS_V1 = [
+  "schemaVersion",
+  "projectId",
+  "grantedCapabilities",
+  "spatialScopeRefs",
+  "sourceAccessGrantRefs",
+  "artifactId",
+  "versionId",
+] as const;
+
+const encodeFeedbackArtifactCursor = (cursor: FeedbackArtifactCursorV1): string =>
+  Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+
+const decodeFeedbackArtifactCursor = (cursor: string): FeedbackArtifactCursorV1 => {
+  const bytes = Buffer.from(cursor, "base64url");
+  if (bytes.toString("base64url") !== cursor) {
+    throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.cursor");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.cursor");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.cursor");
+  }
+  const value = parsed as Record<string, unknown>;
+  if (
+    Object.keys(value).length !== FEEDBACK_ARTIFACT_CURSOR_KEYS_V1.length ||
+    Object.keys(value).some(
+      (key) => !(FEEDBACK_ARTIFACT_CURSOR_KEYS_V1 as readonly string[]).includes(key),
+    )
+  ) {
+    throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.cursor");
+  }
+  const stringList = (item: unknown): item is string[] =>
+    Array.isArray(item) && item.every((entry) => typeof entry === "string");
+  if (
+    value.schemaVersion !== "1" ||
+    typeof value.projectId !== "string" ||
+    value.projectId.length === 0 ||
+    !stringList(value.grantedCapabilities) ||
+    !stringList(value.spatialScopeRefs) ||
+    !stringList(value.sourceAccessGrantRefs) ||
+    typeof value.artifactId !== "string" ||
+    value.artifactId.length === 0 ||
+    typeof value.versionId !== "string" ||
+    !/^sha256:[0-9a-f]{64}$/u.test(value.versionId)
+  ) {
+    throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.cursor");
+  }
+  return {
+    schemaVersion: "1",
+    projectId: value.projectId,
+    grantedCapabilities: value.grantedCapabilities,
+    spatialScopeRefs: value.spatialScopeRefs,
+    sourceAccessGrantRefs: value.sourceAccessGrantRefs,
+    artifactId: value.artifactId,
+    versionId: value.versionId,
+  };
+};
+
+const sameStringList = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((value, index) => value === right[index]);
+
+const sameFeedbackArtifactAuthorization = (
+  left: FeedbackArtifactAuthorizationAnchorV1,
+  right: FeedbackArtifactAuthorizationAnchorV1,
+): boolean =>
+  left.projectId === right.projectId &&
+  sameStringList(left.grantedCapabilities, right.grantedCapabilities) &&
+  sameStringList(left.spatialScopeRefs, right.spatialScopeRefs) &&
+  sameStringList(left.sourceAccessGrantRefs, right.sourceAccessGrantRefs);
+
+export interface FeedbackArtifactCatalogItemV1 {
+  readonly artifactRef: ContentArtifactRefV1;
+  readonly recordedAt: string;
+  readonly mediaType: string;
+}
+
+export interface FeedbackArtifactCatalogPageV1 {
+  readonly items: readonly FeedbackArtifactCatalogItemV1[];
+  readonly nextCursor?: string;
+}
 
 export interface ArtifactManifestSnapshotReaderV1 {
   readManifest(artifactRef: ArtifactRefV1): Promise<ArtifactManifestV1 | undefined>;
@@ -979,6 +1092,91 @@ export class PostgresArtifactRegistry {
       } catch (error) {
         throw readError(error, "registry.list");
       }
+    }
+  }
+
+  async listFeedbackArtifacts(input: {
+    readonly authorization: AuthorizationContextV1;
+    readonly cursor?: string;
+  }): Promise<FeedbackArtifactCatalogPageV1> {
+    const parsedAuthorization = AuthorizationContextV1Schema.safeParse(input.authorization);
+    if (!parsedAuthorization.success) {
+      throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.authorization");
+    }
+    const authorization = parsedAuthorization.data;
+    if (!authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")) {
+      throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.feedback-catalog.authorization");
+    }
+    const cursor =
+      input.cursor === undefined ? undefined : decodeFeedbackArtifactCursor(input.cursor);
+    const anchor = feedbackArtifactAuthorizationAnchor(authorization);
+    if (cursor !== undefined && !sameFeedbackArtifactAuthorization(anchor, cursor)) {
+      throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.feedback-catalog.cursor");
+    }
+    const after = cursor ?? { artifactId: "", versionId: "" };
+    try {
+      const result = await sql<{
+        artifact_id: string;
+        version_id: string;
+        media_type: string;
+        recorded_at: Date | string;
+      }>`
+        SELECT manifest.artifact_id, manifest.version_id, manifest.media_type, manifest.recorded_at
+        FROM business.artifact_manifests AS manifest
+        WHERE manifest.project_id = ${authorization.projectId}
+          AND manifest.artifact_kind = 'content'
+          AND manifest.purpose_code = ${FEEDBACK_ARTIFACT_PURPOSE_CODE}
+          AND NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(manifest.spatial_scope_refs) AS required_scope
+            WHERE NOT EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(${JSON.stringify(authorization.spatialScopeRefs)}::jsonb) AS granted_scope
+              WHERE granted_scope->>'kind' = required_scope->>'kind'
+                AND granted_scope->'reference'->>'entityId' = required_scope->'reference'->>'entityId'
+            )
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(manifest.source_access_grant_refs) AS required_grant
+            WHERE NOT EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(${JSON.stringify(authorization.sourceAccessGrantRefs)}::jsonb) AS granted_grant
+              WHERE granted_grant->>'kind' = required_grant->>'kind'
+                AND granted_grant->'reference'->>'entityId' = required_grant->'reference'->>'entityId'
+            )
+          )
+          AND (manifest.artifact_id COLLATE "C", manifest.version_id COLLATE "C")
+            > (${after.artifactId}, ${after.versionId})
+        ORDER BY manifest.artifact_id COLLATE "C", manifest.version_id COLLATE "C"
+        LIMIT ${FEEDBACK_ARTIFACT_PAGE_SIZE + 1}
+      `.execute(this.#db);
+      const pageRows = result.rows.slice(0, FEEDBACK_ARTIFACT_PAGE_SIZE);
+      const items: FeedbackArtifactCatalogItemV1[] = pageRows.map((row) => ({
+        artifactRef: parseJson(
+          ContentArtifactRefV1Schema,
+          {
+            kind: "content-artifact",
+            reference: { entityId: row.artifact_id, versionId: row.version_id },
+          },
+          "registry.feedback-catalog.reference",
+        ),
+        recordedAt: asIso(row.recorded_at),
+        mediaType: row.media_type,
+      }));
+      const last = pageRows.at(-1);
+      const nextCursor =
+        result.rows.length > FEEDBACK_ARTIFACT_PAGE_SIZE && last !== undefined
+          ? encodeFeedbackArtifactCursor({
+              ...anchor,
+              schemaVersion: "1",
+              artifactId: last.artifact_id,
+              versionId: last.version_id,
+            })
+          : undefined;
+      return { items, ...(nextCursor === undefined ? {} : { nextCursor }) };
+    } catch (error) {
+      throw readError(error, "registry.feedback-catalog");
     }
   }
 

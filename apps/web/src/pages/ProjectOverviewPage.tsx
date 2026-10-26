@@ -1,19 +1,33 @@
-import { useMemo, type ReactNode } from "react";
-import AppShell from "../components/AppShell";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+
 import { Card } from "../components/Card";
+import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
-import { useEngineering, usePageQuery } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import {
+  listEngineeringWorkspaceProjectRevisions,
+  listEngineeringWorkspaceSpatialRevisions,
+  listWorkspaceMemberships,
+  readEngineeringWorkspaceContext,
+  type KindRefView,
+  type ProjectBusinessRevisionView,
+  type SpatialBusinessRevisionView,
+  type WorkspaceMembershipView,
+} from "../api/engineeringWorkspace";
 import {
   listMonitoringSeries,
   listSourceCatalog,
   readCurrentReleaseSet,
+  type EngineeringContextView,
   type MonitoringSeriesPageView,
   type SourceCatalogPageView,
 } from "../api/operations";
+import { WorkspacePageMore, useWorkspaceDirectory } from "./project/ProjectMembershipForm";
 import { PROJECT_NAVIGATION_ITEMS_V1 } from "./project/projectNavigation";
 import "./ProjectOverviewPage.css";
 
@@ -38,67 +52,226 @@ const DEFINITION_TYPE_LABEL: Record<string, string> = {
   "applicable-rule-set": "适用规则集",
   "risk-matrix": "风险矩阵",
   "measure-library": "措施库",
+  "indicator-system": "指标体系",
+  "indicator-field-mapping": "字段映射",
+  "weight-set": "权重",
+  "scoring-strategy": "评分策略",
+  "risk-acceptance-threshold": "风险可接受阈值",
+  "monitoring-warning-threshold": "监测预警阈值",
+  "joint-trigger-policy": "联合触发规则",
 };
 
+const LIFECYCLE_LABEL: Record<string, string> = {
+  preparing: "筹备中",
+  active: "在建",
+  ended: "已完工",
+  archived: "已归档",
+};
+
+const SPATIAL_STATUS_LABEL: Record<string, string> = {
+  active: "有效",
+  inactive: "已停用",
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  "system-administrator": "系统管理员",
+  "project-risk-manager": "工程风险负责人",
+  reviewer: "复核人",
+  "field-responder": "现场处置人",
+  "business-viewer": "业务查看人",
+};
+
+const timeLabel = (value: string): string => value.slice(0, 19).replace("T", " ");
+
+const applicabilityLabel = (
+  overrides: SpatialBusinessRevisionView["applicabilityOverrides"],
+): string => {
+  const parts = [
+    overrides.constructionMethod,
+    overrides.stratumCondition,
+    overrides.engineeringStage,
+  ].filter((value): value is string => value !== undefined);
+  return parts.length === 0 ? "未登记" : parts.join(" / ");
+};
+
+const chainageLabel = (chainage: SpatialBusinessRevisionView["chainage"]): string =>
+  chainage === undefined ? "未登记" : `${chainage.start}–${chainage.end}`;
+
+const revisionVersion = (revision: ProjectBusinessRevisionView): string =>
+  revision.projectRevisionRef.reference.versionId;
+
+const revisionReference = (revision: ProjectBusinessRevisionView): string =>
+  `${revision.projectRevisionRef.reference.entityId}@${revision.projectRevisionRef.reference.versionId}`;
+
+const spatialScopesTechnical = (
+  context: EngineeringContextView,
+): { label: string; value: string }[] =>
+  context.spatialScopes.map((node) => ({
+    label: `空间区段 · ${node.name}`,
+    value: `${node.spatialScopeRef.reference.entityId}@${node.spatialScopeRef.reference.versionId}`,
+  }));
+
 export default function ProjectOverviewPage() {
-  const { selector, state: engineering, reload } = useEngineering();
+  const { state: engineering, reload, selector } = useEngineering();
+  const projectPath = useProjectPath();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const projectId = selector.projectId;
+  const historicalRevisionId = selector.revisionId;
+
+  const projectRevisionRef =
+    projectId !== null && historicalRevisionId !== null
+      ? ({
+          kind: "project-revision",
+          reference: { entityId: projectId, versionId: historicalRevisionId },
+        } satisfies KindRefView)
+      : undefined;
+
+  const project = usePageQuery(
+    (id, signal) =>
+      readEngineeringWorkspaceContext(
+        id,
+        projectRevisionRef === undefined ? {} : { projectRevisionRef },
+        signal,
+      ),
+    [projectRevisionRef?.reference.versionId],
+  );
+  const projectName =
+    project.state.kind === "ready" ? project.state.value.project?.name : undefined;
   // 上下文、资料、监测与知识版本分别取数：任一来源拒权或失败都不抹掉其它区域。
   const sources = usePageQuery<SourceCatalogPageView>(
-    (projectId, signal) => listSourceCatalog(projectId, {}, signal),
+    (id, signal) => listSourceCatalog(id, {}, signal),
     [],
   );
   const monitoring = usePageQuery<MonitoringSeriesPageView>(
-    (projectId, signal) => listMonitoringSeries(projectId, {}, signal),
+    (id, signal) => listMonitoringSeries(id, {}, signal),
     [],
   );
   const releases = usePageQuery<readonly ReleaseSetFacts[]>(
-    async (projectId, signal) =>
-      (await readCurrentReleaseSet(projectId, signal)).map((member) => ({
+    async (id, signal) =>
+      (await readCurrentReleaseSet(id, signal)).map((member) => ({
         definitionType: member.definitionType,
         releaseId: member.releaseRef.reference.entityId,
         releaseVersionId: member.releaseRef.reference.versionId,
       })),
     [],
   );
+  const versions = useWorkspaceDirectory<ProjectBusinessRevisionView>(
+    (id, signal, cursor) =>
+      listEngineeringWorkspaceProjectRevisions(id, signal, cursor === undefined ? {} : { cursor }),
+    [],
+  );
+
+  const settledProject = project.state.kind === "ready" ? project.state.value.project : null;
+  const settledRevisionRef = settledProject?.projectRevisionRef;
+  const spatial = useWorkspaceDirectory<SpatialBusinessRevisionView>(
+    (id, signal, cursor) =>
+      settledRevisionRef === undefined
+        ? Promise.resolve({ items: [] })
+        : listEngineeringWorkspaceSpatialRevisions(
+            id,
+            settledRevisionRef,
+            signal,
+            cursor === undefined ? {} : { cursor },
+          ),
+    [settledRevisionRef?.reference.versionId],
+  );
+  const members = useWorkspaceDirectory<WorkspaceMembershipView>(
+    (id, signal, cursor) =>
+      listWorkspaceMemberships(id, signal, cursor === undefined ? {} : { cursor }),
+    [],
+  );
 
   const context = engineering.kind === "ready" ? engineering.value : null;
-  const spatialTree = useMemo(() => {
-    if (context === null) return [];
-    const byParent = new Map<string | null, typeof context.spatialScopes>();
-    for (const node of context.spatialScopes) {
-      const parent = node.parentSpatialScopeRef?.reference.entityId ?? null;
-      const list = byParent.get(parent) ?? [];
-      list.push(node);
-      byParent.set(parent, list);
-    }
-    const render = (parent: string | null, depth: number): ReactNode[] =>
-      (byParent.get(parent) ?? []).flatMap((node) => [
-        <li key={node.spatialScopeRef.reference.entityId}>
-          <span className="pjov-tree-order mono">{depth + 1}</span>
-          {node.name}
-          {node.worksiteLocation !== undefined && (
-            <span className="pjov-tree-tag">{node.worksiteLocation}</span>
-          )}
-          {(byParent.get(node.spatialScopeRef.reference.entityId) ?? []).length > 0 && (
-            <ul className="pjov-tree-children">
-              {render(node.spatialScopeRef.reference.entityId, depth + 1)}
-            </ul>
-          )}
-        </li>,
-      ]);
-    return render(null, 0);
-  }, [context]);
+  const currentRevisionId = context?.currentProjectRevisionRef?.reference.versionId;
+  // 成员授权与当前公开空间都按精确修订引用匹配；历史区段不借用当前名称。
+  const scopeNames = new Map(
+    (context?.spatialScopes ?? []).map((node) => [
+      `${node.spatialScopeRef.reference.entityId}@${node.spatialScopeRef.reference.versionId}`,
+      node.name,
+    ]),
+  );
+  const selectedApplicability = settledProject?.applicabilityMetadata;
+  const missingApplicability = APPLICABILITY_DIMENSIONS.filter((dimension) => {
+    const value = selectedApplicability?.[dimension.key];
+    return typeof value !== "string" || value.trim() === "";
+  });
+  const technicalSpatialScopes = context === null ? [] : spatialScopesTechnical(context);
+
+  const selectRevision = (revision: ProjectBusinessRevisionView): void => {
+    if (projectId === null) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("project", projectId);
+    next.set("revision", revisionReference(revision));
+    navigate({ pathname: "/projects", search: `?${next.toString()}` });
+  };
+  const backToCurrent = (): void => {
+    if (projectId === null) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("project", projectId);
+    next.delete("revision");
+    navigate({ pathname: "/projects", search: `?${next.toString()}` });
+  };
+
+  const revisionColumns: DataTableColumn[] = [
+    { key: "name", title: "工程名称", render: (row) => String(row.name) },
+    { key: "lifecycle", title: "生命周期", width: 100, render: (row) => String(row.lifecycle) },
+    {
+      key: "effectiveFrom",
+      title: "生效自",
+      width: 160,
+      render: (row) => String(row.effectiveFrom),
+    },
+    {
+      key: "recordedAt",
+      title: "登记时间",
+      width: 170,
+      render: (row) => <span className="mono">{String(row.recordedAt)}</span>,
+    },
+    {
+      key: "action",
+      title: "选择",
+      width: 120,
+      render: (row) =>
+        row.isCurrent ? (
+          <StatusTag tone="success">当前</StatusTag>
+        ) : (
+          <button
+            type="button"
+            className="pjov-link"
+            onClick={() => selectRevision(row.revision as ProjectBusinessRevisionView)}
+          >
+            查看该版本
+          </button>
+        ),
+    },
+  ];
+  const spatialColumns: DataTableColumn[] = [
+    { key: "name", title: "空间区段", render: (row) => String(row.name) },
+    { key: "parent", title: "上级区段", width: 150, render: (row) => String(row.parent) },
+    {
+      key: "chainage",
+      title: "里程",
+      width: 150,
+      render: (row) => <span className="mono">{String(row.chainage)}</span>,
+    },
+    { key: "status", title: "状态", width: 90, render: (row) => String(row.status) },
+    { key: "applicability", title: "适用性", render: (row) => String(row.applicability) },
+  ];
+  const memberColumns: DataTableColumn[] = [
+    { key: "displayName", title: "成员", render: (row) => String(row.displayName) },
+    { key: "roles", title: "预设角色", width: 220, render: (row) => String(row.roles) },
+    { key: "scopes", title: "授权区段", width: 220, render: (row) => String(row.scopes) },
+    { key: "status", title: "状态", width: 90, render: (row) => String(row.status) },
+  ];
 
   return (
-    <AppShell
-      activeNav="project"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">工程概览</h1>
-            <p className="page-subtitle">工程身份、适用性元数据、空间区段与发布集合版本引用</p>
+            <h1 className="page-title">{projectName ?? "工程概览"}</h1>
+            <p className="page-subtitle">工程概况、版本、空间区段与获准成员</p>
           </div>
           {context !== null && (
             <StatusTag tone={context.contextStatus === "active" ? "success" : "review"}>
@@ -111,9 +284,7 @@ export default function ProjectOverviewPage() {
 
         {engineering.kind === "idle" && (
           <Card title="工程概览">
-            <div className="pjov-guide">
-              尚未选择工程。请通过顶栏「选择工程」输入工程标识后查看。
-            </div>
+            <div className="pjov-guide">尚未选择工程。请从顶栏工程菜单选择工程。</div>
           </Card>
         )}
         {engineering.kind === "loading" && (
@@ -137,92 +308,51 @@ export default function ProjectOverviewPage() {
           </Card>
         )}
 
+        {historicalRevisionId !== null && (
+          <div className="pjov-banner" role="status">
+            正在查看历史修订 {historicalRevisionId}；本页只读，不回退当前修订。
+            <button type="button" className="pjov-link" onClick={backToCurrent}>
+              回到当前修订
+            </button>
+          </div>
+        )}
+
         {context !== null && (
           <>
             <div className="pjov-kpis">
               <KpiCard
-                label="适用性缺失维度"
-                value={context.missingApplicabilityDimensions.length}
+                label="登记资料"
+                value={sources.state.kind === "ready" ? sources.state.value.totalCount : "—"}
+                unit="份"
+              />
+              <KpiCard
+                label="监测序列"
+                value={monitoring.state.kind === "ready" ? monitoring.state.value.totalCount : "—"}
+                unit="条"
+              />
+              <KpiCard
+                label="知识版本"
+                value={releases.state.kind === "ready" ? releases.state.value.length : "—"}
                 unit="项"
+              />
+              <KpiCard
+                label="适用性缺失维度"
+                value={missingApplicability.length}
+                unit="项"
+                tone={missingApplicability.length > 0 ? "risk" : "default"}
               />
             </div>
 
-            <Card title="资料概况">
-              <PageStateView
-                state={sources.state}
-                title="资料目录"
-                emptyMessage="当前工程尚无登记资料"
-                onRetry={sources.retry}
-              >
-                {(page) => (
-                  <p className="pjov-guide">
-                    登记资料 {page.totalCount} 份；本页列出 {page.items.length} 份。
-                  </p>
-                )}
-              </PageStateView>
-            </Card>
-
-            <Card title="监测概况">
-              <PageStateView
-                state={monitoring.state}
-                title="监测目录"
-                emptyMessage="当前工程尚无登记监测序列"
-                onRetry={monitoring.retry}
-              >
-                {(page) => (
-                  <p className="pjov-guide">
-                    监测序列 {page.totalCount} 条；本页列出 {page.items.length} 条。
-                  </p>
-                )}
-              </PageStateView>
-            </Card>
-
-            <Card title="知识版本">
-              <PageStateView
-                state={releases.state}
-                title="知识版本目录"
-                emptyMessage="当前工程尚无发布的知识版本"
-                onRetry={releases.retry}
-              >
-                {(value) => (
-                  <p className="pjov-guide">
-                    发布集合 {value.length} 项；无知识治理权限时此处单独显示，不影响其它区域。
-                  </p>
-                )}
-              </PageStateView>
-            </Card>
-
-            <div className="pjov-grid">
-              <Card title="工程身份信息">
-                <dl className="pjov-meta">
-                  <div className="pjov-meta-row">
-                    <dt>工程标识</dt>
-                    <dd className="mono">{context.projectId}</dd>
-                  </div>
-                  <div className="pjov-meta-row">
-                    <dt>当前工程修订</dt>
-                    <dd className="mono">
-                      {context.currentProjectRevisionRef === undefined
-                        ? "尚未冻结修订"
-                        : `${context.currentProjectRevisionRef.reference.entityId}@${context.currentProjectRevisionRef.reference.versionId}`}
-                    </dd>
-                  </div>
-                </dl>
-
+            <div className="pjov-stack">
+              <Card title="工程口径">
                 <div className="pjov-block-label">适用性元数据（三个必含维度）</div>
                 <div className="pjov-dims">
                   {APPLICABILITY_DIMENSIONS.map((dimension) => {
-                    const missing = context.missingApplicabilityDimensions.includes(
-                      dimension.label,
-                    );
-                    const value =
-                      context.applicabilityMetadata === undefined
-                        ? undefined
-                        : context.applicabilityMetadata[dimension.key];
+                    const value = selectedApplicability?.[dimension.key];
                     return (
                       <div key={dimension.key} className="pjov-dim">
                         <span className="pjov-dim-label">{dimension.label}</span>
-                        {missing || typeof value !== "string" ? (
+                        {typeof value !== "string" || value.trim() === "" ? (
                           <span className="pjov-dim-value pjov-dim-missing">缺失</span>
                         ) : (
                           <span className="pjov-dim-value">{value}</span>
@@ -233,49 +363,218 @@ export default function ProjectOverviewPage() {
                 </div>
               </Card>
 
-              <div className="pjov-side">
-                <Card title="空间区段树">
-                  {spatialTree.length === 0 ? (
-                    <div className="pjov-guide">当前工程尚无空间区段登记</div>
-                  ) : (
-                    <ul className="pjov-tree">{spatialTree}</ul>
+              <Card title="工程业务版本">
+                <PageStateView
+                  state={versions.state}
+                  title="工程版本目录"
+                  emptyMessage="当前工程尚无业务修订"
+                  onRetry={versions.retry}
+                >
+                  {(items) => (
+                    <DataTable
+                      columns={revisionColumns}
+                      rows={items.map((revision) => ({
+                        name: revision.name,
+                        lifecycle: LIFECYCLE_LABEL[revision.lifecycle] ?? revision.lifecycle,
+                        effectiveFrom: timeLabel(revision.effectivePeriod.validFrom),
+                        recordedAt: timeLabel(revision.recordedAt),
+                        isCurrent: revisionVersion(revision) === currentRevisionId,
+                        revision,
+                      }))}
+                    />
                   )}
-                </Card>
+                </PageStateView>
+                <WorkspacePageMore
+                  nextCursor={versions.nextCursor}
+                  loading={versions.loadingMore}
+                  error={versions.moreError}
+                  label="加载更多版本"
+                  onLoad={versions.loadMore}
+                />
+              </Card>
 
+              <Card title="空间与适用性">
+                <div className="pjov-block-label">
+                  所选工程版本
+                  {settledRevisionRef === undefined
+                    ? null
+                    : ` ${settledRevisionRef.reference.versionId}`}
+                </div>
+                <p className="pjov-guide">区段工序归属未登记。</p>
+                <PageStateView
+                  state={spatial.state}
+                  title="空间业务修订"
+                  emptyMessage="该工程修订尚无有权空间区段"
+                  onRetry={spatial.retry}
+                >
+                  {(items) => {
+                    const pageNames = new Map(
+                      items.map((item) => [
+                        `${item.spatialScopeRef.reference.entityId}@${item.spatialScopeRef.reference.versionId}`,
+                        item.name,
+                      ]),
+                    );
+                    return (
+                      <DataTable
+                        columns={spatialColumns}
+                        rows={items.map((revision) => ({
+                          name: revision.name,
+                          parent:
+                            revision.parentScopeRef === undefined
+                              ? "—"
+                              : (pageNames.get(
+                                  `${revision.parentScopeRef.reference.entityId}@${revision.parentScopeRef.reference.versionId}`,
+                                ) ?? "名称未登记"),
+                          chainage: chainageLabel(revision.chainage),
+                          status: SPATIAL_STATUS_LABEL[revision.status] ?? revision.status,
+                          applicability: applicabilityLabel(revision.applicabilityOverrides),
+                        }))}
+                      />
+                    );
+                  }}
+                </PageStateView>
+                <WorkspacePageMore
+                  nextCursor={spatial.nextCursor}
+                  loading={spatial.loadingMore}
+                  error={spatial.moreError}
+                  label="加载更多区段"
+                  onLoad={spatial.loadMore}
+                />
+              </Card>
+
+              <Card
+                title="获准成员"
+                extra={<Link to={projectPath("/projects/members")}>成员维护</Link>}
+              >
+                <PageStateView
+                  state={members.state}
+                  title="工程成员目录"
+                  emptyMessage="当前工程尚无成员"
+                  onRetry={members.retry}
+                >
+                  {(items) => (
+                    <DataTable
+                      columns={memberColumns}
+                      rows={items.map((member) => ({
+                        displayName: member.displayName,
+                        roles: member.roles.map((role) => ROLE_LABEL[role] ?? role).join("、"),
+                        scopes:
+                          member.spatialScopeRefs.length === 0
+                            ? "工程级"
+                            : member.spatialScopeRefs
+                                .map(
+                                  (ref) =>
+                                    scopeNames.get(
+                                      `${ref.reference.entityId}@${ref.reference.versionId}`,
+                                    ) ?? "名称未登记",
+                                )
+                                .join("、"),
+                        status: member.status === "active" ? "有效" : "已移除",
+                      }))}
+                    />
+                  )}
+                </PageStateView>
+                <WorkspacePageMore
+                  nextCursor={members.nextCursor}
+                  loading={members.loadingMore}
+                  error={members.moreError}
+                  label="加载更多成员"
+                  onLoad={members.loadMore}
+                />
+              </Card>
+
+              <Card title="资料概况">
+                <PageStateView
+                  state={sources.state}
+                  title="资料目录"
+                  emptyMessage="当前工程尚无登记资料"
+                  onRetry={sources.retry}
+                >
+                  {(page) => (
+                    <p className="pjov-guide">
+                      已登记 {page.totalCount} 份资料，本页列出 {page.items.length} 份。
+                    </p>
+                  )}
+                </PageStateView>
+              </Card>
+
+              <Card title="监测概况">
+                <PageStateView
+                  state={monitoring.state}
+                  title="监测目录"
+                  emptyMessage="当前工程尚无登记监测序列"
+                  onRetry={monitoring.retry}
+                >
+                  {(page) => (
+                    <p className="pjov-guide">
+                      已登记 {page.totalCount} 条监测序列，本页列出 {page.items.length} 条。
+                    </p>
+                  )}
+                </PageStateView>
+              </Card>
+
+              <Card title="知识版本">
                 <PageStateView
                   state={releases.state}
-                  title="发布集合版本引用"
+                  title="知识版本"
                   emptyMessage="当前工程尚无已发布知识版本"
                   onRetry={releases.retry}
                 >
-                  {(value) => (
-                    <Card title="发布集合版本引用">
-                      {value.length === 0 ? (
-                        <div className="pjov-guide">当前工程尚无已发布知识版本</div>
-                      ) : (
-                        <ul className="pjov-sets">
-                          {value.map((member) => (
-                            <li key={member.definitionType} className="pjov-set">
-                              <div className="pjov-set-main">
-                                <span className="pjov-set-name">
-                                  {DEFINITION_TYPE_LABEL[member.definitionType] ??
-                                    member.definitionType}
-                                </span>
-                                <span className="pjov-set-id mono">{member.releaseId}</span>
-                              </div>
-                              <VersionTag>{member.releaseVersionId}</VersionTag>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </Card>
-                  )}
+                  {(value) =>
+                    value.length === 0 ? (
+                      <div className="pjov-guide">当前工程尚无已发布知识版本</div>
+                    ) : (
+                      <ul className="pjov-sets">
+                        {value.map((member) => (
+                          <li key={member.definitionType} className="pjov-set">
+                            <span className="pjov-set-name">
+                              {DEFINITION_TYPE_LABEL[member.definitionType] ?? "知识对象"}
+                            </span>
+                            <VersionTag>{member.releaseVersionId}</VersionTag>
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  }
                 </PageStateView>
-              </div>
+              </Card>
             </div>
+
+            <TechnicalDetails
+              items={[
+                { label: "工程", value: context.projectId },
+                ...(currentRevisionId === undefined
+                  ? []
+                  : [
+                      {
+                        label: "当前工程修订",
+                        value: `${context.projectId}@${currentRevisionId}`,
+                      },
+                    ]),
+                ...(settledRevisionRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "本页工程修订",
+                        value: `${settledRevisionRef.reference.entityId}@${settledRevisionRef.reference.versionId}`,
+                      },
+                    ]),
+                ...technicalSpatialScopes,
+                ...(releases.state.kind === "ready"
+                  ? releases.state.value
+                      .filter(
+                        (member) => DEFINITION_TYPE_LABEL[member.definitionType] !== undefined,
+                      )
+                      .map((member) => ({
+                        label: DEFINITION_TYPE_LABEL[member.definitionType] ?? "知识版本",
+                        value: `${member.releaseId}@${member.releaseVersionId}`,
+                      }))
+                  : []),
+              ]}
+            />
           </>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

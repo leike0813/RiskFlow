@@ -27,7 +27,7 @@
 
 .wd-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -131,4 +131,114 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 预警详情的纵向事实叙事。 */
+.wd-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.wd-lead {
+  max-width: 72rem;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+}
+
+.wd-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.wd-summary > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.wd-summary > div > span {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  color: var(--text-2);
+}
+
+.wd-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.wd-trigger-list--stacked {
+  grid-template-columns: 1fr;
+}
+
+.wd-trigger-list--stacked .wd-trigger {
+  border-bottom: 1px solid var(--border);
+}
+
+.wd-trigger-list--stacked .wd-trigger:last-child {
+  border-bottom: none;
+}
+
+.wd-fact-list,
+.wd-notification-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.wd-fact-list > li,
+.wd-notification-list > li {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.wd-fact-list > li:first-child,
+.wd-notification-list > li:first-child {
+  padding-top: 0;
+}
+
+.wd-fact-list > li:last-child,
+.wd-notification-list > li:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.wd-fact-head,
+.wd-notification-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.wd-fact-grid,
+.wd-notification-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-6);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  color: var(--text-2);
+}
+
+.wd-gap {
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 900px) {
+  .wd-summary {
+    grid-template-columns: 1fr;
+  }
 }

@@ -451,6 +451,11 @@ export function AgentLaunchPanel({
               },
             ],
             expectedFacts: [`agent-task:${taskRef.reference.entityId}`],
+            summary: {
+              action: "启动交互任务",
+              target: AGENT_TASK_TYPE_LABELS[taskRef.taskType] ?? "助手任务",
+              impact: "按选定输入和资源预算启动任务。",
+            },
             externalEffects: ["按冻结定义启动一次交互 Agent 任务"],
             impact: "standard",
             commandId: request.envelope.commandId,

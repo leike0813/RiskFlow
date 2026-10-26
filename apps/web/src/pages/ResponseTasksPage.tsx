@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readWarningTaskCatalog,
   type WarningTaskCatalogItemView,
@@ -32,7 +31,6 @@ const WARNING_TABS = responseTabs.map((tab) => ({
  * 页面不按预警数量推断任务是否闭环。
  */
 export default function ResponseTasksPage() {
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const [status, setStatus] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
@@ -50,7 +48,7 @@ export default function ResponseTasksPage() {
   const columns: DataTableColumn[] = [
     {
       key: "taskRef",
-      title: "任务标识",
+      title: "处置任务",
       width: 220,
       render: (row) => {
         const ref = tableRow<WarningTaskCatalogItemView>(row).taskRef;
@@ -65,7 +63,8 @@ export default function ResponseTasksPage() {
               }).replace(/^\//, ""),
             )}
           >
-            {ref.reference.entityId}
+            {tableRow<WarningTaskCatalogItemView>(row).riskEventSummary ??
+              `预警处置 · ${tableRow<WarningTaskCatalogItemView>(row).occurredAt}`}
           </Link>
         );
       },
@@ -76,7 +75,11 @@ export default function ResponseTasksPage() {
       width: 110,
       render: (row) => {
         const value = tableRow<WarningTaskCatalogItemView>(row).status;
-        return <StatusTag tone={value === "open" ? "review" : "success"}>{value}</StatusTag>;
+        return (
+          <StatusTag tone={value === "open" ? "review" : "success"}>
+            {value === "open" ? "处置中" : "已关闭"}
+          </StatusTag>
+        );
       },
     },
     {
@@ -84,10 +87,9 @@ export default function ResponseTasksPage() {
       title: "风险输入",
       width: 220,
       render: (row) => {
-        const ref = tableRow<WarningTaskCatalogItemView>(row).riskInput;
         return (
-          <span className="mono">
-            {ref.reference.entityId} · {ref.kind}
+          <span>
+            {tableRow<WarningTaskCatalogItemView>(row).riskEventSummary ?? "风险名称未登记"}
           </span>
         );
       },
@@ -97,8 +99,8 @@ export default function ResponseTasksPage() {
       title: "空间范围",
       width: 190,
       render: (row) => (
-        <span className="mono">
-          {tableRow<WarningTaskCatalogItemView>(row).spatialScopeRef.reference.entityId}
+        <span>
+          {tableRow<WarningTaskCatalogItemView>(row).spatialScopeName ?? "区段名称未登记"}
         </span>
       ),
     },
@@ -122,10 +124,7 @@ export default function ResponseTasksPage() {
   ];
 
   return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -157,7 +156,7 @@ export default function ResponseTasksPage() {
                         setCursor(undefined);
                       }}
                     >
-                      {value === "" ? "全部" : value}
+                      {value === "" ? "全部" : value === "open" ? "处置中" : "已关闭"}
                     </button>
                   ))}
                 </div>
@@ -169,6 +168,6 @@ export default function ResponseTasksPage() {
           )}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

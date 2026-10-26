@@ -3,15 +3,17 @@
    再抄一份色值，也不得引入原型或截图文件作为运行依赖。 */
 :root {
   /* 框架底色 */
-  --nav-bg: #0e2238;
-  --topbar-bg: #15324d;
-  --page-bg: #f3f6fa;
+  --nav-bg: #ffffff;
+  --topbar-bg: #ffffff;
+  --page-bg: #f7f7f8;
   --card: #ffffff;
-  --border: #dce4ee;
+  --border: #e4e4e7;
+  --surface-subtle: #fbfbfc;
+  --text-3: #8b8b93;
 
   /* 文本 */
-  --text: #172b4d;
-  --text-2: #63758a;
+  --text: #18181b;
+  --text-2: #52525b;
 
   /* 工程蓝：唯一强调色。导航、主按钮、运行中状态、主图表 */
   --blue: #2166d1;
@@ -45,33 +47,33 @@
   --error-soft: #fef3f2;
 
   /* 字体 */
-  --font: Inter, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font: Inter, "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
   /* 字号与行高配对刻度（成对使用，不得拆配） */
-  --text-xs: 12px;
-  --text-xs-lh: 18px;
-  --text-sm: 13px;
-  --text-sm-lh: 20px;
-  --text-md: 14px;
-  --text-md-lh: 22px;
-  --text-lg: 16px;
-  --text-lg-lh: 24px;
-  --text-xl: 20px;
-  --text-xl-lh: 28px;
+  --text-xs: 11px;
+  --text-xs-lh: 16px;
+  --text-sm: 12px;
+  --text-sm-lh: 18px;
+  --text-md: 13px;
+  --text-md-lh: 20px;
+  --text-lg: 15px;
+  --text-lg-lh: 22px;
+  --text-xl: 19px;
+  --text-xl-lh: 26px;
   --text-2xl: 24px;
   --text-2xl-lh: 32px;
-  --text-kpi: 34px;
-  --text-kpi-lh: 40px;
+  --text-kpi: 30px;
+  --text-kpi-lh: 34px;
 
   /* 间距刻度 */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
 
   /* 圆角刻度 */
   --radius-sm: 4px;
@@ -80,8 +82,8 @@
   --radius-full: 999px;
 
   /* 卡片 */
-  --card-radius: var(--radius-lg);
-  --card-shadow: 0 2px 8px rgba(18, 45, 72, 0.06);
+  --card-radius: var(--radius-sm);
+  --card-shadow: none;
 
   /* 动效时长与缓动 */
   --dur-fast: 120ms;
@@ -104,7 +106,9 @@
   /* 框架尺寸目标值：供后续壳层 change 消费，本 change 不据此切换现有导航结构 */
   --nav-width: 152px;
   --nav-width-compact: 48px;
-  --topbar-height: 68px;
+  --topbar-height: 32px;
+  --control-height: 26px;
+  --row-height: 28px;
   --dock-width: 22rem;
 
   /* 焦点环 */

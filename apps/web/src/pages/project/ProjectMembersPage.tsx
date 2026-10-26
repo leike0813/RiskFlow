@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-import AppShell from "../../components/AppShell";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
@@ -158,6 +157,19 @@ export default function ProjectMembersPage() {
       spatialScopeRefs: pending.spatialScopeRefs,
       status: pending.status,
     });
+    const member =
+      memberships.state.kind === "ready"
+        ? memberships.state.value.find(
+            (item) => item.membershipRef.entityId === pending.membershipId,
+          )
+        : undefined;
+    const previous =
+      member === undefined
+        ? "当前成员授权"
+        : `角色“${member.roles
+            .map((role) => ROLE_LABEL[role] ?? role)
+            .join("、")}”、空间范围 ${member.spatialScopeRefs.length} 个`;
+    const next = `角色“${pending.roles.map((role) => ROLE_LABEL[role] ?? role).join("、")}”、空间范围 ${pending.spatialScopeRefs.length} 个`;
     return {
       confirmationId: `confirm-${request.commandId}`,
       operationId: "project-workspace-access.execute",
@@ -172,6 +184,13 @@ export default function ProjectMembersPage() {
         "预计结果：新请求立即按新的空间范围与角色决定",
         "副作用：历史身份保留，撤权不删除历史审计",
       ],
+      summary: {
+        action: pending.status === "removed" ? "移除成员访问" : "修订成员访问",
+        target: member?.displayName ?? "工程成员（名称未登记）",
+        impact: `由${previous}调整为${next}，成员状态设为“${
+          pending.status === "removed" ? "已移除" : "有效"
+        }”；后续访问按新授权判定，历史身份与审计保留。`,
+      },
       externalEffects: ["修订工程成员访问"],
       impact: pending.status === "removed" ? "high" : "standard",
       commandId: request.commandId,
@@ -181,10 +200,7 @@ export default function ProjectMembersPage() {
   };
 
   return (
-    <AppShell
-      activeNav="project"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -420,7 +436,7 @@ export default function ProjectMembersPage() {
           </Card>
         </div>
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -512,6 +528,12 @@ function SourceAccessEditor({
         `登记人：${access.registeredByAccountId}（服务端来源登记事实）`,
         "预计结果：下一次读取立即按新范围决定；历史身份与审计保留",
       ],
+      summary: {
+        action: "修订资料访问授权",
+        target:
+          source.sourceName === undefined ? "资料（名称未登记）" : `资料 ${source.sourceName}`,
+        impact: `${visibility === "project-shared" ? "可见范围设为工程内共享" : `可见范围设为指定可见，限 ${allowedAccountIds.length} 个账号`}；空间范围 ${spatialScopeRefs.length} 个。后续读取按新授权判定，历史身份与审计保留。`,
+      },
       externalEffects: ["修订资料访问授权"],
       impact: "high",
       commandId: request.commandId,
@@ -750,6 +772,11 @@ function CreateSpatialScopeForm({
         `父空间：${parent.scopeRef.entityId}`,
         "预计结果：新增独立空间身份，不改变已有空间版本",
       ],
+      summary: {
+        action: "新建授权空间",
+        target: "授权空间（名称未登记）",
+        impact: "挂接到父授权空间（名称未登记）；新增独立空间身份，不改变已有空间版本。",
+      },
       externalEffects: ["新建工程授权空间"],
       impact: "standard",
       commandId: request.commandId,
@@ -875,6 +902,13 @@ function ReviseSpatialScopeForm({
         ...(rootScope || parent === undefined ? [] : [`父空间：${parent.scopeRef.entityId}`]),
         "预计结果：新请求立即按新授权决定；历史版本与审计保留",
       ],
+      summary: {
+        action: status === "inactive" ? "停用授权空间" : "修订授权空间",
+        target: "授权空间（名称未登记）",
+        impact: `状态由“${selected.status === "inactive" ? "已停用" : "进行中"}”调整为“${
+          status === "inactive" ? "已停用" : "进行中"
+        }”${rootScope ? "" : "，父授权空间按本次选择更新"}；新授权对后续请求生效，历史版本与审计保留。`,
+      },
       externalEffects: ["修订工程授权空间"],
       impact: status === "inactive" ? "high" : "standard",
       commandId: request.commandId,

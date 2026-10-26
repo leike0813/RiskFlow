@@ -27,6 +27,7 @@ export interface RiskMatrixLevel {
 export interface RiskMatrixAxis {
   readonly label: string;
   readonly ticks: readonly string[];
+  readonly tickLabels?: readonly string[];
 }
 
 export interface RiskMatrixDefinition {
@@ -231,7 +232,7 @@ export function RiskMatrixVersionChart({
             textAnchor="end"
             className="chart-tick"
           >
-            {tick}
+            {probability.tickLabels?.[p] ?? tick}
           </text>
         ))}
         <text
@@ -251,7 +252,7 @@ export function RiskMatrixVersionChart({
             textAnchor="middle"
             className="chart-tick"
           >
-            {tick}
+            {consequence.tickLabels?.[c] ?? tick}
           </text>
         ))}
         <text

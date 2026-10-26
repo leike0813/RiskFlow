@@ -21,6 +21,7 @@ import {
 } from "./api/engineering.js";
 import { readEngineeringContext } from "./api/operations.js";
 import { readSystemIdentity } from "./api/agentAuditOperations.js";
+import { readMemberProjects } from "./api/engineeringWorkspace.js";
 import { selectorFromSearch } from "./api/context.js";
 import { SessionProvider } from "./api/session.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
@@ -134,6 +135,40 @@ const AppRoot = (): ReactNode => {
   const { pathname, search } = useLocation();
   // 入口初态是 checking：恢复完成前既不跳登录页，也不发任何业务查询。
   const [session, setSession] = useState<SessionStateV1>({ kind: "checking" });
+  const memberSessionKey =
+    session.kind === "authenticated" ? JSON.stringify(session.metadata.sessionRef) : null;
+  const [memberProjectPage, setMemberProjectPage] = useState<{
+    sessionKey: string;
+    page: Awaited<ReturnType<typeof readMemberProjects>>;
+  } | null>(null);
+  const memberProjects =
+    memberProjectPage?.sessionKey === memberSessionKey ? (memberProjectPage?.page ?? null) : null;
+  const [memberProjectFailed, setMemberProjectFailed] = useState(false);
+  const [memberProjectPosition, setMemberProjectPosition] = useState<{
+    sessionKey: string;
+    cursor: string;
+  }>();
+  const memberProjectCursor =
+    memberProjectPosition?.sessionKey === memberSessionKey
+      ? memberProjectPosition?.cursor
+      : undefined;
+  const [memberProjectTick, setMemberProjectTick] = useState(0);
+  useEffect(() => {
+    setMemberProjectPage(null);
+    setMemberProjectFailed(false);
+    if (memberSessionKey === null) return;
+    const controller = new AbortController();
+    void readMemberProjects(memberProjectCursor, controller.signal).then(
+      (page) => {
+        if (!controller.signal.aborted)
+          setMemberProjectPage({ sessionKey: memberSessionKey, page });
+      },
+      () => {
+        if (!controller.signal.aborted) setMemberProjectFailed(true);
+      },
+    );
+    return () => controller.abort();
+  }, [memberSessionKey, memberProjectCursor, memberProjectTick]);
   const [authGuard] = useState(createRequestRevisionGuard);
   const [selection] = useState(() => readProjectSelection(window.location.search));
   const initialProjectId = selection.projectIds[0] ?? null;
@@ -223,7 +258,12 @@ const AppRoot = (): ReactNode => {
       <QualityPage
         client={client}
         projectId={current.projectId}
-        projectRevisionRef={projectRevisionRefFor(selection, current.projectId)}
+        projectRevisionRef={
+          projectRevisionRefFor(selection, current.projectId) ??
+          memberProjects?.items.find((item) => item.projectId === current.projectId)
+            ?.projectRevisionRef ??
+          null
+        }
         spatialScopeRef={current.spatialScopeRef}
       />
     ) : undefined;
@@ -386,10 +426,24 @@ const AppRoot = (): ReactNode => {
                 }
               : undefined
           }
-          projectOptions={selection.projectIds.map((projectId) => ({
-            projectId,
-            label: projectId,
-          }))}
+          projectOptions={
+            memberProjects?.items.map((item) => ({
+              projectId: item.projectId,
+              label: item.name ?? "工程名称未登记",
+            })) ?? []
+          }
+          projectOptionsFailed={memberProjectFailed}
+          projectOptionsMore={
+            memberProjectFailed
+              ? () => setMemberProjectTick((value) => value + 1)
+              : memberProjects?.nextCursor === undefined || memberSessionKey === null
+                ? undefined
+                : () =>
+                    setMemberProjectPosition({
+                      sessionKey: memberSessionKey,
+                      cursor: memberProjects.nextCursor!,
+                    })
+          }
           onLogin={onLogin}
           onChangePassword={onChangePassword}
           onRetrySessionRestore={restoreSession}

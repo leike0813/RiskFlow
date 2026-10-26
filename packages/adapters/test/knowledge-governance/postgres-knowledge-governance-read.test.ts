@@ -11,6 +11,13 @@ import {
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
 import { AccessServiceError } from "@riskflow/core/access";
+import { IndicatorSystemDocumentV1Schema } from "@riskflow/core/assessment-config";
+import { STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1 } from "@riskflow/core/scoring-rules";
+import {
+  makeScoringRule,
+  makeScoringRuleDocument,
+  makeScoringRuleSourceBinding,
+} from "../../../core/test/scoring-rules/fixture.js";
 
 import {
   createPostgresKnowledgeGovernanceReadAdapter,
@@ -255,6 +262,7 @@ const indicatorSystemDocument = {
     indicators: [
       {
         indicatorId: "IND-001",
+        name: "围岩压力",
         indicatorType: "发生可能性评估指标",
         group: "地质与围岩条件",
         applicabilityConditions: [],
@@ -755,6 +763,9 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
     await insertDefinition("def-pm", "process-model");
     await insertRevision("rev-pm-1", "def-pm", "process-model", "art-pm", now);
     await insertRelease("rel-pm-1", "def-pm", "rev-pm-1", "process-model");
+    await insertDefinition("def-rules", "structured-scoring-rule");
+    await insertRevision("rev-rules-1", "def-rules", "structured-scoring-rule", "art-rules", now);
+    await insertRelease("rel-rules-1", "def-rules", "rev-rules-1", "structured-scoring-rule");
     // D6 规范与七类指标配置：各自已发布，按类型单稳定身份
     // 类比案例库沿用 D2 已登记的审中修订：工程内每类定义只登记一次。
     for (const [type, artifactId] of [
@@ -1079,6 +1090,7 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
           indicators: [
             {
               indicatorId: "IND-001",
+              name: "围岩压力",
               valueKind: "numeric",
               canonicalUnit: "MPa",
               quantizationIntervalRef: { entityId: "qi-1", versionId: "1" },
@@ -1281,6 +1293,79 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
       return;
     expect(deactivated.result.deactivatedAt).toBe(now);
   });
+
+  it.each(["named", "historical", "absent", "denied", "technical"] as const)(
+    "评分规则指标名来自精确配置接缝：%s",
+    async (scenario) => {
+      const document = makeScoringRuleDocument({
+        members: [
+          {
+            rule: makeScoringRule({ indicatorItem: "IND-001" }),
+            binding: makeScoringRuleSourceBinding(),
+          },
+        ],
+      });
+      const key = `art-rules@${artifactVersion}`;
+      bodies.set(key, JSON.stringify(document));
+      purposes.set(key, STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1);
+      try {
+        const reader = createPostgresKnowledgeGovernanceReadAdapter({
+          db: fixture.runtime.db,
+          access: fixture.access,
+          artifactStore: stubArtifactStore,
+          readManifest,
+          readIndicatorSystemForConfiguration: async (input) => {
+            expect(input).toMatchObject({
+              projectId,
+              projectRevisionRef: document.projectRevisionRef,
+              configurationSetRef: document.configurationSetRef,
+            });
+            if (scenario === "absent") return undefined;
+            if (scenario === "denied")
+              throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "read.authorization");
+            if (scenario === "technical") throw new Error("storage unavailable");
+            return IndicatorSystemDocumentV1Schema.parse({
+              ...indicatorSystemDocument,
+              content: {
+                indicators: indicatorSystemDocument.content.indicators.map(({ name, ...item }) =>
+                  scenario === "historical" ? item : { ...item, name },
+                ),
+              },
+            });
+          },
+        });
+        const body = await reader.read(
+          queryFor(`q-rule-name-${scenario}`, {
+            operation: "read-definition-release",
+            knowledgeReleaseRef: {
+              kind: "knowledge-release",
+              reference: { entityId: "rel-rules-1", versionId: "1" },
+            },
+          }),
+        );
+        if (scenario === "technical") {
+          expect(body).toMatchObject({ kind: "failed", error: { code: "TRANSIENT_FAILURE" } });
+        } else {
+          expect(body).toMatchObject({
+            kind: "succeeded",
+            result: { body: { definitionType: "structured-scoring-rule" } },
+          });
+          if (
+            body.kind !== "succeeded" ||
+            body.result.kind !== "read-definition-release" ||
+            body.result.body.definitionType !== "structured-scoring-rule"
+          )
+            throw new Error("rule body required");
+          expect(body.result.body.members[0]?.indicatorName).toBe(
+            scenario === "named" ? "围岩压力" : undefined,
+          );
+        }
+      } finally {
+        bodies.delete(key);
+        purposes.delete(key);
+      }
+    },
+  );
 
   it("manifest 缺失与读取失败同形拒绝，用途越界按内容不匹配收口", async () => {
     const matrixRelease = (queryId: string) =>

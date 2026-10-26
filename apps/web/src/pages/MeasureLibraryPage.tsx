@@ -1,13 +1,13 @@
-import AppShell from "../components/AppShell";
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { SectionTabs } from "../components/SectionTabs";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
-import { useEngineering } from "../api/engineering";
 import type { GovernanceBodyView, KindRef, MeasureView } from "../api/operations";
 import {
   GovernanceCatalogSection,
+  GovernanceStats,
   KNOWLEDGE_ROUTE_TITLES_V1,
   knowledgeTabs,
 } from "./knowledgeShared";
@@ -21,13 +21,8 @@ const DIMENSION_LABEL: Record<string, string> = {
 };
 
 export default function MeasureLibraryPage() {
-  const { selector } = useEngineering();
-
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -48,7 +43,7 @@ export default function MeasureLibraryPage() {
           }}
         />
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -61,12 +56,31 @@ function MeasureDetail({
 }) {
   return (
     <>
+      <GovernanceStats
+        items={[
+          { label: "措施项", value: measures.length },
+          {
+            label: "覆盖风险事件",
+            value: new Set(measures.map((item) => item.riskEventCategory)).size,
+          },
+          {
+            label: "处置步骤",
+            value: measures.reduce((sum, item) => sum + item.steps.length, 0),
+          },
+        ]}
+      />
       <Card title="措施项" extra={<VersionTag>{subjectRef.reference.versionId}</VersionTag>}>
         {measures.length === 0 ? (
           <div className="kms-empty">该版本不含措施项</div>
         ) : (
           <DataTable columns={measureColumns} rows={measures.map((m) => ({ ...m }))} />
         )}
+        <TechnicalDetails
+          items={measures.map((item) => ({
+            label: item.riskEventCategory,
+            value: item.measureId,
+          }))}
+        />
       </Card>
       <AssociatedObjects subjectRef={subjectRef} />
     </>
@@ -74,12 +88,6 @@ function MeasureDetail({
 }
 
 const measureColumns: DataTableColumn[] = [
-  {
-    key: "measureId",
-    title: "措施项",
-    width: 150,
-    render: (row) => <span className="mono">{row.measureId as string}</span>,
-  },
   { key: "riskEventCategory", title: "适用风险事件", width: 160 },
   {
     key: "applicabilityConditions",

@@ -1311,6 +1311,23 @@ export type C26RouteDecisionDetailResultV1 =
   | { readonly kind: "failed"; readonly error: { readonly code: string } };
 
 export interface PostgresWarningLifecycleAdapterOptionsV1 {
+  readonly feedbackArtifactCatalog?: (input: {
+    authorization: AuthorizationContextV1;
+    cursor?: string;
+  }) => Promise<{
+    items: readonly {
+      artifactRef: import("@riskflow/contracts/ports").ContentArtifactRefV1;
+      recordedAt: string;
+      mediaType: string;
+    }[];
+    nextCursor?: string;
+  }>;
+  readonly assessmentRead?: import("@riskflow/contracts/ports").RiskAssessmentReadPortV1;
+  readonly recordCatalog?: import("@riskflow/contracts/ports").RiskIdentificationReadPortV1;
+  readonly spatialNameReader?: (
+    projectId: string,
+    refs: readonly SpatialScopeRefV1[],
+  ) => Promise<readonly { reference: SpatialScopeRefV1["reference"]; name: string }[]>;
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
@@ -1354,6 +1371,10 @@ export class PostgresWarningLifecycleAdapter
   readonly #lifecycle: WarningResponseLifecycleReaderV1;
   readonly #calibration: WarningResponseCalibrationReaderV1;
   readonly #now: () => Date;
+  readonly #recordCatalog: PostgresWarningLifecycleAdapterOptionsV1["recordCatalog"];
+  readonly #assessmentRead: PostgresWarningLifecycleAdapterOptionsV1["assessmentRead"];
+  readonly #feedbackArtifactCatalog: PostgresWarningLifecycleAdapterOptionsV1["feedbackArtifactCatalog"];
+  readonly #spatialNameReader: PostgresWarningLifecycleAdapterOptionsV1["spatialNameReader"];
 
   constructor(options: PostgresWarningLifecycleAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<WarningDatabase>;
@@ -1367,6 +1388,10 @@ export class PostgresWarningLifecycleAdapter
     this.#lifecycle = options.lifecycle;
     this.#calibration = options.calibration;
     this.#now = options.now ?? (() => new Date());
+    this.#recordCatalog = options.recordCatalog;
+    this.#assessmentRead = options.assessmentRead;
+    this.#feedbackArtifactCatalog = options.feedbackArtifactCatalog;
+    this.#spatialNameReader = options.spatialNameReader;
   }
 
   // --------------------------------------------------------------- authorization
@@ -2804,6 +2829,29 @@ export class PostgresWarningLifecycleAdapter
     verified: AuthorizationContextV1,
   ): Promise<WarningResponseReadResultV1> {
     switch (command.payload.operation) {
+      case "feedback-artifact-catalog": {
+        if (this.#feedbackArtifactCatalog === undefined)
+          throw new WarningResponseReadFailure(
+            this.#readBlocked(command, "feedback-artifact-catalog-unavailable"),
+          );
+        const invocationId = `${command.queryId}:feedback-artifacts`;
+        const authorization = await this.#authorizeDownstream({
+          branch: "knowledge-modeling.measure-candidates",
+          invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+        });
+        const page = await this.#feedbackArtifactCatalog({
+          authorization,
+          ...(command.payload.cursor === undefined ? {} : { cursor: command.payload.cursor }),
+        });
+        return WarningResponseReadResultV1Schema.parse({
+          kind: "succeeded",
+          result: { kind: "feedback-artifact-catalog", ...page },
+        });
+      }
       case "warning-catalog":
         return this.#readWarningCatalog(c26ReadCommand<"warning-catalog">(command), verified);
       case "task-catalog":
@@ -3406,6 +3454,7 @@ export class PostgresWarningLifecycleAdapter
          WHERE w.project_id = ${command.projectId}
            AND w.spatial_scope_entity_id = ANY(${scopeIds})
            ${command.payload.triggerType === undefined ? sql`` : sql`AND w.trigger_type = ${command.payload.triggerType}`}
+           ${command.payload.riskInput === undefined ? sql`` : sql`AND w.risk_input_kind = ${command.payload.riskInput.kind} AND w.risk_input_entity_id = ${command.payload.riskInput.reference.entityId} AND w.risk_input_version_id = ${command.payload.riskInput.reference.versionId}`}
            ${
              after === undefined
                ? sql``
@@ -3457,6 +3506,60 @@ export class PostgresWarningLifecycleAdapter
         acknowledged: acknowledged.has(row.warning_record_id),
       };
     });
+    if (items.length > 0 && this.#assessmentRead !== undefined) {
+      const invocationId = `${command.queryId}:assessment-names`;
+      try {
+        const authorization = await this.#authorizeDownstream({
+          branch: "risk-assessment.read",
+          invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+        });
+        const read = await this.#assessmentRead.read({
+          kind: "read",
+          queryId: invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          authorization,
+          payload: {
+            operation: "record-catalog",
+            recordRefs: items.map((item) => item.assessmentRecordRef),
+            pageSize: 50,
+          },
+        });
+        if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
+        if (read.kind === "succeeded" && read.result.kind === "record-catalog") {
+          const summaries = new Map(
+            read.result.items.map((item) => [
+              JSON.stringify(item.assessmentRecordRef.reference),
+              item,
+            ]),
+          );
+          for (let index = 0; index < items.length; index += 1) {
+            const item = items[index]!;
+            const summary = summaries.get(JSON.stringify(item.assessmentRecordRef.reference));
+            if (summary === undefined) continue;
+            items[index] = {
+              ...item,
+              ...(summary.riskEventSummary === undefined
+                ? {}
+                : { riskEventSummary: summary.riskEventSummary }),
+              riskLevelOrdinal: summary.matrixPlot.riskLevelOrdinal,
+            };
+          }
+        }
+      } catch (error) {
+        const denied =
+          error instanceof AccessServiceError
+            ? error.details.code === "AUTHORIZATION_DENIED"
+            : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
+        if (!denied) throw error;
+      }
+    }
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -3508,6 +3611,20 @@ export class PostgresWarningLifecycleAdapter
            AND t.spatial_scope_entity_id = ANY(${scopeIds})
            ${command.payload.status === undefined ? sql`` : sql`AND t.status = ${command.payload.status}`}
            ${
+             command.payload.riskInput === undefined
+               ? sql``
+               : sql`AND EXISTS (
+             SELECT 1 FROM business.warning_response_task_warnings l
+             JOIN business.warning_records w ON w.project_id = l.project_id
+               AND w.warning_record_id = l.warning_record_id AND w.version_id = l.warning_record_version_id
+             WHERE l.project_id = t.project_id AND l.task_id = t.task_id
+               AND l.first_included_version_id::numeric <= t.current_version_id::numeric
+               AND w.risk_input_kind = ${command.payload.riskInput.kind}
+               AND w.risk_input_entity_id = ${command.payload.riskInput.reference.entityId}
+               AND w.risk_input_version_id = ${command.payload.riskInput.reference.versionId}
+           )`
+           }
+           ${
              after === undefined
                ? sql``
                : sql`AND (
@@ -3544,6 +3661,68 @@ export class PostgresWarningLifecycleAdapter
         occurredAt: asIso(row.occurred_at),
       };
     });
+    const refs = items.flatMap((item) =>
+      item.riskInput.kind === "standardized-risk-record"
+        ? [{ kind: "standardized-risk-record" as const, reference: item.riskInput.reference }]
+        : [],
+    );
+    let riskNames = new Map<string, string>();
+    if (refs.length > 0 && this.#recordCatalog !== undefined) {
+      const invocationId = `${command.queryId}:risk-names`;
+      try {
+        const authorization = await this.#authorizeDownstream({
+          branch: "risk-identification.record-catalog",
+          invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+        });
+        const read = await this.#recordCatalog.read({
+          kind: "record-catalog",
+          queryId: invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          authorization,
+          payload: { pageSize: 50, recordRefs: refs },
+        });
+        if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
+        if (read.kind === "succeeded" && read.result.kind === "record-catalog")
+          riskNames = new Map(
+            read.result.items.map((item) => [
+              JSON.stringify(item.riskRecordRef.reference),
+              item.riskEventSummary,
+            ]),
+          );
+      } catch (error) {
+        const denied =
+          error instanceof AccessServiceError
+            ? error.details.code === "AUTHORIZATION_DENIED"
+            : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
+        if (!denied) throw error;
+      }
+    }
+    const scopes =
+      (await this.#spatialNameReader?.(
+        command.projectId,
+        items.map((item) => item.spatialScopeRef),
+      )) ?? [];
+    const scopeNames = new Map(scopes.map((item) => [JSON.stringify(item.reference), item.name]));
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index]!;
+      const riskEventSummary =
+        item.riskInput.kind === "standardized-risk-record"
+          ? riskNames.get(JSON.stringify(item.riskInput.reference))
+          : undefined;
+      const spatialScopeName = scopeNames.get(JSON.stringify(item.spatialScopeRef.reference));
+      items[index] = {
+        ...item,
+        ...(riskEventSummary === undefined ? {} : { riskEventSummary }),
+        ...(spatialScopeName === undefined ? {} : { spatialScopeName }),
+      };
+    }
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {

@@ -1,5 +1,5 @@
 /** C36 跨页面真实浏览器验收：生产构建 + 真实 HTTP/授权/投影接缝，不使用 Mock 或跳过断言。 */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { startQualityBrowserServer } from "./server.mjs";
 
@@ -46,6 +46,41 @@ const revisionFor = (projectId: string): string => {
       ? server.projectRevisionRef
       : { entityId: projectId, versionId: server.projectRevisionRef.versionId };
   return `revision=${encodeURIComponent(`${revision.entityId}@${revision.versionId}`)}`;
+};
+
+const openDetails = async (details: Locator): Promise<void> => {
+  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
+    await details.locator("summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+};
+
+const openProjectContext = async (page: Page) => {
+  const menu = page.locator(".app-engineering-menu");
+  await openDetails(menu);
+  return menu.locator('div[aria-label="工程上下文"] select').first();
+};
+
+const selectProject = async (page: Page): Promise<void> => {
+  const selector = await openProjectContext(page);
+  await selector.selectOption(server.projectId);
+  await expect(selector).toHaveValue(server.projectId);
+};
+
+/** 无权工程不进入成员目录，边界用例按原 SPA 上下文切换地址。 */
+const switchProjectInSpa = async (
+  page: Page,
+  pathname: string,
+  projectId: string,
+): Promise<void> => {
+  const search = `project=${encodeURIComponent(projectId)}&${revisionFor(projectId)}`;
+  await page.evaluate(
+    ({ pathname: nextPath, search: nextSearch }) => {
+      window.history.pushState({}, "", `${nextPath}?${nextSearch}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    },
+    { pathname, search },
+  );
 };
 
 const selectionFor = (projectIds: readonly string[]): string =>
@@ -155,9 +190,7 @@ test("真实 Chromium 完成登录、导航、质量查询、刷新与工程切�
   });
 
   await test.step("切换到无权工程后旧内容立即清除", async () => {
-    const selector = page.locator('div[aria-label="工程上下文"] select').first();
-    await expect(selector).toBeEnabled();
-    await selector.selectOption(server.forbiddenProjectId);
+    await switchProjectInSpa(page, "/assessment/quality", server.forbiddenProjectId);
     await expect(page.locator('[data-quality-page="1"]')).toHaveAttribute(
       "data-page-state",
       "forbidden",
@@ -168,8 +201,7 @@ test("真实 Chromium 完成登录、导航、质量查询、刷新与工程切�
   });
 
   await test.step("资料撤权后工程级摘要仍可见但定位引用不再披露", async () => {
-    const selector = page.locator('div[aria-label="工程上下文"] select').first();
-    await selector.selectOption(server.projectId);
+    await selectProject(page);
     await expect(page.locator('[data-quality-page="1"]')).toHaveAttribute(
       "data-page-state",
       "ready",

@@ -120,6 +120,21 @@ const closeConfirmationDialog = async (page) => {
   await expect(dialog).toHaveCount(0);
 };
 
+const openTechnicalDetails = async (root, text) => {
+  const details = root.locator("details.technical-details").filter({ hasText: text }).first();
+  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
+    await details.locator("summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+  return details;
+};
+
+const identificationRunRow = (page, status) =>
+  page.getByRole("table").locator("tbody tr", { hasText: status }).first();
+
+const reviewTaskRow = (queue, taskId) =>
+  queue.locator(`tbody tr:has(a[href*="${encodeURIComponent(taskId)}"])`).first();
+
 test("识别域页面未登录跳转登录页，登录后回到原目标页", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification"));
   await expect(page.getByRole("heading", { name: "识别任务", level: 1 })).toBeVisible();
@@ -129,23 +144,26 @@ test("识别运行列表呈现真实运行事实，行点击进入详情", async
   await login(page, server.operatorLogin, withProject("/identification"));
   await expect(page.getByText("识别任务", { exact: true }).first()).toBeVisible();
   // 三条播种运行：完成 / 等待复核 / 可重试失败，触发原因缺省如实呈现「—」。
-  await expect(page.getByText(ids().completedRunId)).toBeVisible();
-  await expect(page.getByText(ids().waitingRunId)).toBeVisible();
-  await expect(page.getByText(ids().failedRunId)).toBeVisible();
-  await expect(page.getByRole("table").getByText("已完成", { exact: true })).toBeVisible();
-  await expect(page.getByRole("table").getByText("等待复核", { exact: true })).toBeVisible();
-  await expect(page.getByRole("table").getByText("可重试失败", { exact: true })).toBeVisible();
-  await expect(page.getByText("I9 · 结果汇总")).toBeVisible();
-  await expect(page.getByText("I5 · 结构修复与校验")).toBeVisible();
-  await expect(page.getByText("I3 · 检索与 Agent 审阅")).toBeVisible();
-  await expect(page.getByText("2 / 0 / 1")).toBeVisible();
-  await expect(page.getByText("0 / 1 / 0")).toBeVisible();
+  const completedRow = identificationRunRow(page, "已完成");
+  await expect(completedRow).toBeVisible();
+  await expect(identificationRunRow(page, "等待复核")).toBeVisible();
+  await expect(identificationRunRow(page, "可重试失败")).toBeVisible();
+  await expect(page.getByRole("table").getByText("结果汇总", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table").getByText("结构修复与校验", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("table").getByText("检索与 Agent 审阅", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("验收 2 · 待复核 0 · 拒收 1", { exact: true })).toBeVisible();
+  await expect(page.getByText("验收 0 · 待复核 1 · 拒收 0", { exact: true })).toBeVisible();
   // 当前页之外没有后续运行：分页控件如实禁用，不显示虚构总页数。
   await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "返回首屏" })).toBeDisabled();
 
-  await page.getByText(ids().completedRunId).click();
+  await completedRow.click();
   await page.waitForURL(new RegExp(`/identification/runs/`));
+  expect(new URL(page.url()).pathname).toBe(
+    `/identification/runs/${encodeURIComponent(ids().completedRunId)}`,
+  );
   // 详情链接携精确运行版本：刷新读回同一状态快照。
   await expect(page).toHaveURL((url) => url.searchParams.get("version") !== null);
   await expect(page.getByRole("heading", { name: "识别任务详情", level: 1 })).toBeVisible();
@@ -157,23 +175,36 @@ test("完成态运行详情呈现阶段、覆盖、合并组与结果汇总，�
     server.operatorLogin,
     withProject(`/identification/runs/${encodeURIComponent(ids().completedRunId)}`),
   );
-  await expect(page.getByText("识别运行阶段（I0–I9）")).toBeVisible();
-  await expect(page.getByText("工序工作项覆盖")).toBeVisible();
-  await expect(page.getByText("PN-EXPAND-02").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "阶段推进", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "工序覆盖", exact: true })).toBeVisible();
+  await expect(page.getByText("变径空间扩挖", { exact: true }).first()).toBeVisible();
   // 合并组与验收路由：自动验收 + 人工复核验收 + 拒收。
-  await expect(page.getByText("合并组与验收路由")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "验收结果", exact: true })).toBeVisible();
   await expect(page.getByText("自动验收", { exact: true })).toBeVisible();
   await expect(page.getByText("人工复核验收", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("已拒收", { exact: true })).toBeVisible();
   // 关联任务与复核队列入口。
-  await expect(page.getByText("关联 Agent 与复核任务")).toBeVisible();
-  await expect(page.getByText("retrieval-review").first()).toBeVisible();
+  await expect(page.getByText("相关任务", { exact: true })).toBeVisible();
+  await expect(page.getByText("识别检索审阅与有界补搜")).toBeVisible();
   await expect(page.getByRole("link", { name: "前往复核队列" })).toBeVisible();
   // 结果汇总：验收 2 · 待复核 0 · 拒收 1，验收记录可深链。
   await expect(page.getByText(/验收 2 · 待复核 0 · 拒收 1/)).toBeVisible();
-  await page.getByRole("link", { name: ids().recordAutoId }).click();
+  const recordLink = page
+    .locator(`a[href*="${encodeURIComponent(ids().recordAutoId)}"]`)
+    .filter({ hasText: "查看已入库风险记录" })
+    .first();
+  await expect(recordLink).toBeVisible();
+  await recordLink.click();
   await page.waitForURL(new RegExp(`/identification/records/`));
-  await expect(page.getByRole("heading", { name: "风险记录详情", level: 1 })).toBeVisible();
+  await expect(
+    page.locator("main .page").getByRole("heading", {
+      name: "过挖导致地表沉降超限",
+      level: 1,
+    }),
+  ).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(
+    `/identification/records/${encodeURIComponent(ids().recordAutoId)}`,
+  );
 });
 
 test("识别任务详情：精确版本固定快照，无版本地址跟踪最新状态", async ({ page }) => {
@@ -186,18 +217,22 @@ test("识别任务详情：精确版本固定快照，无版本地址跟踪最�
     `${runPath}?version=${encodeURIComponent(version)}&project=${server.projectId}`,
   );
   await expect(page.getByRole("heading", { name: "识别任务详情", level: 1 })).toBeVisible();
-  await expect(page.getByText("识别运行阶段（I0–I9）")).toBeVisible();
+  const stageCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "阶段推进", exact: true }) });
+  await expect(stageCard).toBeVisible();
   // 头部来自读结果：启动者与启动时间真实呈现。
-  await expect(page.getByText("启动者")).toBeVisible();
+  const stageDetails = await openTechnicalDetails(stageCard, "启动者");
+  await expect(stageDetails).toContainText("启动者");
   await expect(page.getByText("启动时间")).toBeVisible();
-  await expect(page.getByRole("link", { name: "查看该运行的最新进展" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "查看该识别任务的最新进展" })).toBeVisible();
 
   // 无版本地址：沿裸身份读最新获权状态，地址不写回版本使监控冻在首帧。
   await gotoSpa(
     page,
     withProject(`/identification/runs/${encodeURIComponent(ids().completedRunId)}`),
   );
-  await expect(page.getByText("识别运行阶段（I0–I9）")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "阶段推进", exact: true })).toBeVisible();
   await expect(page).toHaveURL((url) => url.searchParams.get("version") === null);
 });
 
@@ -208,52 +243,67 @@ test("等待与失败运行详情如实呈现暂停与可重试失败", async ({
     withProject(`/identification/runs/${encodeURIComponent(ids().waitingRunId)}`),
   );
   await expect(page.getByText("当前等待")).toBeVisible();
-  await expect(page.getByText("运行暂停，等待人工复核")).toBeVisible();
-  await expect(page.getByText(ids().pendingTask.reference.entityId).first()).toBeVisible();
+  await expect(page.getByText("该识别任务暂停，等待人工复核")).toBeVisible();
+  const reviewLink = page.getByRole("link", { name: "查看复核任务", exact: true });
+  await expect(reviewLink).toBeVisible();
+  const reviewHref = await reviewLink.getAttribute("href");
+  expect(reviewHref).not.toBeNull();
+  expect(new URL(reviewHref, page.url()).pathname).toBe(
+    `/review-audit/tasks/${encodeURIComponent(ids().pendingTask.reference.entityId)}`,
+  );
   await expect(page.getByText("前往复核队列")).toBeVisible();
 
   await gotoSpa(page, withProject(`/identification/runs/${encodeURIComponent(ids().failedRunId)}`));
   await expect(
-    page.getByText(/阶段\s*I3\s*失败，错误码\s*RETRYABLE_INFRASTRUCTURE_FAILURE，可重试/),
+    page.getByText(
+      /当前阶段未完成：检索与 Agent 审阅，错误码 RETRYABLE_INFRASTRUCTURE_FAILURE，可重试/,
+    ),
   ).toBeVisible();
 });
 
 test("风险记录列表支持工序节点与验收方式筛选，行点击进入详情", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification/records"));
-  await expect(page.getByText(ids().recordAutoId)).toBeVisible();
-  await expect(page.getByText(ids().recordReviewId)).toHaveCount(0);
+  const automaticRisk = page.getByRole("table").getByText("过挖导致地表沉降超限", { exact: true });
+  await expect(automaticRisk).toBeVisible();
+  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
   await expect(page.getByText("0.80")).toBeVisible();
   await expect(page.getByText("0.50")).toHaveCount(0);
   await expect(page.getByText("现行", { exact: true }).first()).toBeVisible();
 
   // 工序节点筛选只提供已读到的目录结果里的节点选项，不要求手输技术标识。
   const nodeFilter = page.getByLabel("按工序节点筛选");
-  await expect(nodeFilter.locator("option")).toHaveText(["全部工序节点", "PN-EXPAND-02"]);
+  await expect(nodeFilter.locator("option")).toHaveCount(2);
+  await expect(nodeFilter.locator('option[value="PN-EXPAND-02"]')).toHaveText("变径空间扩挖");
   await nodeFilter.selectOption("PN-EXPAND-02");
-  await expect(page.getByText(ids().recordAutoId)).toBeVisible();
-  await expect(page.getByText(ids().recordReviewId)).toHaveCount(0);
+  await expect(automaticRisk).toBeVisible();
+  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
 
   await nodeFilter.selectOption("");
   await page.getByLabel("按验收方式筛选").selectOption("automatic");
-  await expect(page.getByText(ids().recordAutoId)).toBeVisible();
-  await expect(page.getByText(ids().recordReviewId)).toHaveCount(0);
+  await expect(automaticRisk).toBeVisible();
+  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
 
   await page.getByLabel("按验收方式筛选").selectOption("review");
-  await expect(page.getByText(ids().recordAutoId)).toHaveCount(0);
-  await expect(page.getByText(ids().recordReviewId)).toHaveCount(0);
+  await expect(automaticRisk).toHaveCount(0);
+  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
   await page.getByLabel("按验收方式筛选").selectOption("");
   // 当前页之外没有更多可见记录：分页控件如实禁用，不显示虚构总页数。
   // 真实续页往返由 native-zoom 取证在 56 条记录的服务上完成。
   await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "返回首屏" })).toBeDisabled();
 
-  await page.getByText(ids().recordAutoId).click();
+  await automaticRisk.click();
   await page.waitForURL(
     new RegExp(`/identification/records/${encodeURIComponent(ids().recordAutoId)}`),
   );
   // 详情地址写回唯一登记版本：刷新读回同一精确版本。
   await expect(page).toHaveURL((url) => url.searchParams.get("version") !== null);
-  await expect(page.getByText("标准化风险记录", { exact: true })).toBeVisible();
+  await expect(
+    page.locator("main .page").getByRole("heading", {
+      name: "过挖导致地表沉降超限",
+      level: 1,
+    }),
+  ).toBeVisible();
 });
 
 test("风险记录详情呈现契约字段与真实定位，受限来源记录失败关闭", async ({ page }) => {
@@ -263,24 +313,39 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
     withProject(`/identification/records/${encodeURIComponent(ids().recordAutoId)}`),
   );
   // 记录七字段与信封事实。
-  await expect(page.getByText("工序节点标识")).toBeVisible();
-  await expect(page.getByText("PN-EXPAND-02").first()).toBeVisible();
-  await expect(page.getByText("过挖导致地表沉降超限")).toBeVisible();
-  await expect(page.getByText("土仓压力不足")).toBeVisible();
-  await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
+  await expect(
+    page.locator(".rdp-fields").getByText("工序节点", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("变径空间扩挖").first()).toBeVisible();
+  await expect(
+    page.locator(".rdp-fields").getByText("过挖导致地表沉降超限", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".rdp-fields").getByText("土仓压力不足", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("综合置信度", { exact: true })).toBeVisible();
   await expect(page.getByText("自动路由决定")).toBeVisible();
-  await expect(page.getByRole("link", { name: ids().completedRunId })).toBeVisible();
+  const runLink = page.getByRole("link", { name: "查看本次识别任务", exact: true });
+  await expect(runLink).toHaveAttribute(
+    "href",
+    new RegExp(`/identification/runs/${encodeURIComponent(ids().completedRunId)}`),
+  );
   await expect(page.getByRole("link", { name: "查看端到端追溯链" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "相关预警", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "相关处置任务", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "记录操作", exact: true })).toBeVisible();
+
+  const recordDetails = await openTechnicalDetails(page.locator("main .page"), "记录号");
+  await expect(recordDetails).toContainText(ids().recordAutoId);
+  await expect(recordDetails).toContainText("PN-EXPAND-02");
+  await expect(recordDetails).toContainText("MEC-VDS-017");
 
   // 共享资料 A 段：真实 evidence-access 定位（章节路径 + 资料版本 + 资料详情深链）。
-  await page
-    .getByRole("button", {
-      name: new RegExp(`${server.sourceAVersionEntityId}-chapter_1-segment_1`),
-    })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "查看资料证据", exact: true }).first().click();
   await expect(page.locator(".evidence-drawer-title")).toBeVisible();
+  await expect(page.locator(".evidence-drawer")).toContainText(
+    `${server.sourceAVersionEntityId}-chapter_1-segment_1`,
+  );
   await expect(page.locator(".evidence-drawer").getByText("验收章节")).toBeVisible();
   await expect(
     page.locator(".evidence-drawer").getByText(`${server.sourceAVersionEntityId} · 1`),
@@ -294,7 +359,7 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   await expect(page.getByRole("heading", { name: "端到端追溯链" })).toBeVisible();
   await expect(page.locator(".et-node", { hasText: "资料段标识" })).toBeVisible();
   await page.getByRole("tab", { name: "记录正文" }).click();
-  await expect(page.getByRole("heading", { name: "风险记录详情", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "过挖导致地表沉降超限", level: 1 })).toBeVisible();
 
   // B 资料没有当前授权：详情直接读取失败闭合，派生记录正文与证据按钮都不得披露。
   const deniedRead = page.waitForResponse(
@@ -337,13 +402,7 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   expect(denied.status).toBe(404);
   expect(denied.body.code).toBe("NOT_FOUND");
   await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
-  await expect(
-    page
-      .getByRole("button", {
-        name: new RegExp(`${server.sourceBVersionEntityId}-chapter_1-segment_1`),
-      })
-      .first(),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看资料证据", exact: true })).toHaveCount(0);
 });
 
 test("风险与追溯的机理链接固定原发布条目，不受当前发布或目录故障影响", async ({ page }) => {
@@ -383,7 +442,7 @@ test("风险与追溯的机理链接固定原发布条目，不受当前发布�
   });
   for (const tab of ["details", "trace"]) {
     await gotoSpa(page, `${base}&version=1&tab=${tab}`);
-    const link = page.getByRole("link", { name: "MEC-VDS-017", exact: true });
+    const link = page.getByRole("link", { name: "查看风险机理条目 1", exact: true }).first();
     await expect(link).toBeVisible();
     await link.click();
     await expect(page).toHaveURL(
@@ -447,25 +506,31 @@ test("风险版本切换清除旧正文，迟到响应不能覆盖当前版本",
 test("关联图无主体时呈现引导与真实主体选择；带主体时呈现可证明关联边", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await login(page, server.operatorLogin, withProject("/identification/graph"));
-  await expect(page.getByText(/请在上方选择一条风险记录作为关联图主体/)).toBeVisible();
+  await expect(page.getByText(/请在上方选择一条风险记录/)).toBeVisible();
   // 主体选择来自有界目录的真实选项：受限 B 不进入选项，图谱不再内嵌第二份记录列表。
-  const subjectSelect = page.getByLabel("选择关联图主体");
+  const subjectSelect = page.getByLabel("选择风险记录");
   await expect(subjectSelect.locator("option")).toHaveText([
-    "未选择主体",
-    `过挖导致地表沉降超限（${ids().recordAutoId}）`,
+    "未选择风险记录",
+    "过挖导致地表沉降超限",
   ]);
   await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
 
   await subjectSelect.selectOption(ids().recordAutoId);
   await page.waitForURL(new RegExp(`/identification/graph\\?.*subject=`));
   // 投影复验正向闭合：主体提示与可证明关联边的节点列表真实呈现。
-  const graphHint = page.locator(".graph-hint", { hasText: "的可证明关联边" });
+  const graphHint = page.locator(".graph-hint", { hasText: "过挖导致地表沉降超限" }).first();
   await expect(graphHint).toBeVisible();
-  await expect(graphHint.locator(".mono")).toHaveText(ids().recordAutoId);
+  const graphCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "关联关系", exact: true }) });
+  const graphDetails = await openTechnicalDetails(graphCard, "过挖导致地表沉降超限");
+  await expect(graphDetails).toContainText(ids().recordAutoId);
+  await expect(graphDetails).toContainText(`risk-assessment-record:${ids().completedRunId}:1`);
+  await expect(graphDetails).toContainText(`calibration-suggestion:${ids().completedRunId}:1`);
   const nodeLinks = page.locator(".graph-node-links");
-  await expect(nodeLinks).toContainText(`risk-assessment-record:${ids().completedRunId}:1`);
-  await expect(nodeLinks).toContainText(`calibration-suggestion:${ids().completedRunId}:1`);
-  const canvas = page.locator(".page canvas").first();
+  await expect(nodeLinks).toContainText("过挖导致地表沉降超限");
+  await expect(nodeLinks.getByRole("link", { name: "查看风险记录" })).toBeVisible();
+  const canvas = page.locator("main .page canvas").first();
   await expect(canvas).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   const expectStableGraph = async () => {
@@ -514,7 +579,7 @@ test("关联图无主体时呈现引导与真实主体选择；带主体时呈�
   await expectStableGraph();
   // 图谱不再内嵌第二份风险记录列表：只有正式关联图与节点/边浏览。
   await expect(page.getByText("按工序分组的风险记录")).toHaveCount(0);
-  await nodeLinks.getByRole("link", { name: ids().recordAutoId, exact: true }).click();
+  await nodeLinks.getByRole("link", { name: "查看风险记录", exact: true }).click();
   await expect(page).toHaveURL(
     (url) =>
       decodeURIComponent(url.pathname) === `/identification/records/${ids().recordAutoId}` &&
@@ -526,14 +591,16 @@ test("复核队列呈现真实任务、过期禁决定与筛选空态", async ({
   await login(page, server.operatorLogin, todoEntry());
   const queue = reviewQueue(page);
   await expect(queue).toBeVisible();
-  await expect(queue.getByText("复核任务", { exact: true })).toBeVisible();
-  await expect(queue.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
+  await expect(queue.getByRole("heading", { name: "复核任务", exact: true })).toBeVisible();
+  const queueDetails = await openTechnicalDetails(queue, "复核任务 1");
+  await expect(queueDetails).toContainText(ids().pendingTask.reference.entityId);
+  await expect(queueDetails).toContainText(ids().staleTask.reference.entityId);
   await expect(queue.getByText("识别候选复核").first()).toBeVisible();
   // 触发原因缺省呈现「—」，不伪造。
   await expect(queue.getByText("—").first()).toBeVisible();
 
   // 过期任务：按钮禁用并提示目标版本已被取代。
-  const staleRow = queue.locator("tr", { hasText: ids().staleTask.reference.entityId });
+  const staleRow = reviewTaskRow(queue, ids().staleTask.reference.entityId);
   await expect(staleRow.getByText("已过期")).toBeVisible();
   await expect(staleRow.getByRole("button", { name: "通过" })).toBeDisabled();
   await expect(staleRow.getByRole("button", { name: "拒绝" })).toBeDisabled();
@@ -551,30 +618,40 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   test.setTimeout(180_000);
   await login(page, server.operatorLogin, todoEntry());
   const queue = reviewQueue(page);
-  await expect(queue.getByText(ids().pendingTask.reference.entityId)).toBeVisible();
+  await expect(reviewTaskRow(queue, ids().pendingTask.reference.entityId)).toBeVisible();
 
   // 通过：确认对话框如实呈现作用域、命令身份与预计事实。
   // 同时拦截并原样留存命令信封，供下方同幂等键重放（逐字节一致才构成服务端重放）。
   let approveRequestBody = "";
+  let approveRequests = 0;
   await page.route("**/commands/review-audit.decide-review", async (route) => {
+    approveRequests += 1;
     approveRequestBody = route.request().postData() ?? "";
     await route.continue();
   });
-  const pendingRow = queue.locator("tr", { hasText: ids().pendingTask.reference.entityId });
+  const pendingRow = reviewTaskRow(queue, ids().pendingTask.reference.entityId);
+  await pendingRow.getByRole("button", { name: "通过" }).click();
+  const cancelledDialog = page.getByRole("dialog");
+  await expect(cancelledDialog).toBeVisible();
+  await cancelledDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(cancelledDialog).toHaveCount(0);
+  expect(approveRequests).toBe(0);
+
   await pendingRow.getByRole("button", { name: "通过" }).click();
   const approveDialog = page.getByRole("dialog");
   await expect(approveDialog).toBeVisible();
-  await expect(approveDialog.getByRole("heading", { name: "确认命令" })).toBeVisible();
+  // summary 文案仍在收口；行为测试只依赖确认框结构与技术详情中的冻结命令身份。
+  await expect(approveDialog.getByRole("heading", { level: 2 })).toBeVisible();
+  const approveDetails = await openTechnicalDetails(approveDialog, "命令标识");
   // 摘要逐项来自冻结计划：作用域如实是当前工程，决定命令、命令标识与预计事实都指向这条复核任务。
-  const summaryRow = (label) => approveDialog.locator(`dl > div:has(> dt:text-is("${label}"))`);
+  const summaryRow = (label) => approveDetails.locator(`dl > div:has(> dt:text-is("${label}"))`);
   const summaryValue = (label) => summaryRow(label).locator("dd");
   await expect(summaryValue("作用域")).toHaveText(server.projectId);
   await expect(summaryValue("命令")).toHaveText("review-audit.decide-review");
-  await expect(summaryValue("命令标识")).toContainText(
-    `decide-${ids().pendingTask.reference.entityId}-`,
-  );
-  // 幂等键与命令标识同值：同一次确认只产生一个幂等身份，重放键才不会另起一条命令。
-  await expect(summaryValue("幂等键")).toHaveText(await summaryValue("命令标识").innerText());
+  const commandId = await summaryValue("命令标识").innerText();
+  expect(commandId).toContain(`decide-${ids().pendingTask.reference.entityId}-`);
+  // 幂等键由请求信封携带，不在确认框中作为用户字段展示。
+  await expect(approveDialog.getByText("幂等键", { exact: true })).toHaveCount(0);
   await expect(approveDialog.locator("section[aria-label='预计事实']")).toContainText(
     `review-decision:${ids().pendingTask.reference.entityId}`,
   );
@@ -582,9 +659,8 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   // 决定成立的证据是队列登记项与幂等重放，不是对话框文案：
   // 成功态对话框会随本次命令带来的上下文修订刷新而自行失效。
   await closeConfirmationDialog(page);
-  const approveOutcome = queue.locator(".rq-outcomes li", {
-    hasText: ids().pendingTask.reference.entityId,
-  });
+  const successfulOutcomes = queue.locator(".rq-outcomes li").filter({ hasText: /已登记（决定/ });
+  const approveOutcome = successfulOutcomes.first();
   await expect(approveOutcome.getByText(/已登记（决定 /)).toBeVisible();
   const outcomeText = (await approveOutcome.textContent()) ?? "";
   const decisionRefId = /决定 ([^）]+)）/.exec(outcomeText)?.[1];
@@ -594,11 +670,14 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await page.waitForURL(
     new RegExp(`/identification/runs/${encodeURIComponent(ids().waitingRunId)}`),
   );
-  await expect(page.getByText("运行暂停，等待人工复核")).toBeVisible();
+  await expect(page.getByText("该识别任务暂停，等待人工复核")).toBeVisible();
   await page.goBack();
-  await expect(queue.getByText("复核任务", { exact: true })).toBeVisible();
+  await expect(queue.getByRole("heading", { name: "复核任务", exact: true })).toBeVisible();
   await page.unroute("**/commands/review-audit.decide-review");
   expect(approveRequestBody.length).toBeGreaterThan(0);
+  const sentCommand = JSON.parse(approveRequestBody);
+  expect(sentCommand.commandId).toBe(commandId);
+  expect(sentCommand.idempotencyKey).toBe(commandId);
 
   // 重复提交同一幂等键（逐字节同一信封）：服务端重放同一决定，不产生新业务事实。
   const replay = await page.evaluate(
@@ -619,7 +698,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   expect(replay.body.result.reviewDecisionRef.reference.entityId).toBe(decisionRefId);
 
   // 拒绝：freshTask（stale 系列的现行版本）。
-  const freshRow = queue.locator("tr", { hasText: ids().freshTask.reference.entityId });
+  const freshRow = reviewTaskRow(queue, ids().freshTask.reference.entityId);
   await freshRow.getByRole("button", { name: "拒绝" }).click();
   const rejectDialog = page.getByRole("dialog");
   await expect(rejectDialog).toBeVisible();
@@ -627,13 +706,14 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await expect(rejectDialog.getByLabel("我已确认高影响操作")).toHaveCount(0);
   await rejectDialog.getByRole("button", { name: "确认提交" }).click();
   await closeConfirmationDialog(page);
-  await expect(
-    queue
-      .locator(".rq-outcomes li", { hasText: ids().freshTask.reference.entityId })
-      .getByText(/已登记（决定 /),
-  ).toBeVisible();
+  await expect(successfulOutcomes.first()).toContainText("拒绝");
+  await expect(successfulOutcomes.first().getByText(/已登记（决定 /)).toBeVisible();
 
   // 批量通过：勾选两个可决定任务，逐项原样通过。
+  const decidedStatuses = queue.getByRole("table").getByText("已决定", { exact: true });
+  const actionableRows = queue.getByRole("table").locator('tbody input[type="checkbox"]');
+  const decidedBeforeBatch = await decidedStatuses.count();
+  const actionableBeforeBatch = await actionableRows.count();
   for (const task of ids().batchTasks) {
     await page.getByLabel(`选择 ${task.reference.entityId}`).check();
   }
@@ -641,6 +721,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   const batchDialog = page.getByRole("dialog");
   await expect(batchDialog).toBeVisible();
   // 目标对象逐项如实列出两条被选中的复核任务，不合并成计数文案。
+  await openTechnicalDetails(batchDialog, "目标引用");
   await expect(batchDialog.locator("section[aria-label='目标对象'] li")).toHaveCount(2);
   for (const task of ids().batchTasks) {
     await expect(batchDialog.locator("section[aria-label='预计事实']")).toContainText(
@@ -668,26 +749,21 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   expect(batchAttempts).toHaveLength(3);
   expect(batchAttempts[2]).toBe(batchAttempts[1]);
   await page.unroute(branchPath);
-  for (const task of ids().batchTasks) {
-    await expect(
-      queue
-        .locator(".rq-outcomes li", { hasText: task.reference.entityId })
-        .getByText(/已登记（决定 /),
-    ).toBeVisible();
-  }
+  expect(await successfulOutcomes.count()).toBeGreaterThanOrEqual(2);
+  await expect(successfulOutcomes.first()).toContainText("已登记（决定 ");
+  await expect(successfulOutcomes.nth(1)).toContainText("已登记（决定 ");
   // 已决定任务不再呈现操作按钮；队列如实刷新为已决定。
-  for (const task of ids().batchTasks) {
-    const row = queue.locator("tr", { hasText: task.reference.entityId });
-    await expect(row.getByText("已决定")).toBeVisible();
-    await expect(row.getByRole("button", { name: "通过" })).toHaveCount(0);
-  }
+  await expect.poll(() => decidedStatuses.count()).toBe(decidedBeforeBatch + 2);
+  await expect.poll(() => actionableRows.count()).toBe(actionableBeforeBatch - 2);
+  const decidedRows = queue.getByRole("table").getByRole("row").filter({ hasText: "已决定" });
+  expect(await decidedRows.locator("button").count()).toBe(0);
 });
 
 test("viewer 可读复核队列但决定失败闭合", async ({ page }) => {
   await login(page, server.viewerLogin, todoEntry());
   const queue = reviewQueue(page);
-  await expect(queue.getByText(ids().viewerTask.reference.entityId)).toBeVisible();
-  const row = queue.locator("tr", { hasText: ids().viewerTask.reference.entityId });
+  const row = reviewTaskRow(queue, ids().viewerTask.reference.entityId);
+  await expect(row).toBeVisible();
   await row.getByRole("button", { name: "通过" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "确认提交" }).click();
@@ -697,11 +773,7 @@ test("viewer 可读复核队列但决定失败闭合", async ({ page }) => {
   await expect(failure).toContainText("不可重试");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(
-    queue
-      .locator(".rq-outcomes li", { hasText: ids().viewerTask.reference.entityId })
-      .getByText(/失败（NOT_FOUND）/),
-  ).toBeVisible();
+  await expect(queue.locator(".rq-outcomes li", { hasText: /失败（NOT_FOUND）/ })).toBeVisible();
 });
 
 test("responder 无复核队列读取权限，但识别运行列表可读（降级按分支粒度）", async ({ page }) => {
@@ -709,7 +781,7 @@ test("responder 无复核队列读取权限，但识别运行列表可读（降�
   await expect(reviewQueue(page).getByText("当前角色不具备复核队列的读取权限")).toBeVisible();
   // responder 仍具备识别只读分支：识别运行列表正常呈现。
   await gotoSpa(page, withProject("/identification"));
-  await expect(page.getByText(ids().completedRunId)).toBeVisible();
+  await expect(identificationRunRow(page, "已完成")).toBeVisible();
 });
 
 /**
@@ -753,24 +825,30 @@ test("旧证据追溯地址：无主体到风险列表；带主体解析到精�
   await expect(page).toHaveURL((url) => url.searchParams.get("version") !== null);
   // trace-chain 投影正向闭合（D7）：1–5 号节点（资料段→工序→机理→记录→评估记录）呈现
   // 真实引用；trace-chain 归档语义只返回主体相邻边，6–8 号节点按投影缺席事实如实呈现。
-  const intro = page.locator(".et-intro", { hasText: "为主体串联固定追溯链" });
+  const intro = page.locator(".et-intro", { hasText: "按资料证据、工序、风险、评估与处置" });
   await expect(intro).toBeVisible();
-  await expect(intro.locator(".mono")).toHaveText(ids().recordAutoId);
-  await expect(
-    page.locator(".et-node", { hasText: "资料段标识" }).locator(".evidence-link-id"),
-  ).toContainText("chapter_1-segment_1");
-  await expect(page.locator(".et-node", { hasText: "工序节点" })).toContainText("PN-EXPAND-02");
-  await expect(page.locator(".et-node", { hasText: "风险机理条目" })).toContainText("MEC-VDS-017");
+  const traceCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "端到端追溯链", exact: true }) });
+  const traceDetails = await openTechnicalDetails(traceCard, "风险记录");
+  await expect(traceDetails).toContainText(ids().recordAutoId);
+  await expect(traceDetails).toContainText("chapter_1-segment_1");
+  await expect(traceDetails).toContainText("PN-EXPAND-02");
+  await expect(traceDetails).toContainText("MEC-VDS-017");
+  const evidenceButton = page
+    .locator(".et-node", { hasText: "资料段标识" })
+    .getByRole("button", { name: "查看资料证据", exact: true });
+  await expect(evidenceButton).toBeVisible();
+  await evidenceButton.click();
+  await expect(page.locator(".evidence-drawer")).toContainText("chapter_1-segment_1");
+  await page.getByRole("button", { name: "关闭证据抽屉" }).click();
   const recordNode = page.locator(".et-node", { hasText: "标准化风险记录" });
-  await expect(recordNode).toContainText(ids().recordAutoId);
   await expect(recordNode).toContainText("过挖导致地表沉降超限");
-  await expect(page.locator(".et-node", { hasText: "风险评估记录" })).toContainText(
-    `risk-assessment-record:${ids().completedRunId}:1`,
-  );
+  await expect(traceDetails).toContainText(`risk-assessment-record:${ids().completedRunId}:1`);
   for (const kind of ["预警信息", "处置建议", "偏差/校准"]) {
     await expect(page.locator(".et-node--absent", { hasText: kind })).toHaveCount(1);
   }
-  await expect(page.getByText("投影暂无该环节事实")).toHaveCount(3);
+  await expect(page.getByText("暂无该环节事实")).toHaveCount(3);
 });
 
 test("旧追溯入口的非法身份和错版保持同形拒绝", async ({ page }) => {
@@ -791,19 +869,31 @@ test("旧追溯入口的非法身份和错版保持同形拒绝", async ({ page 
 test("运行记录页：识别运行组与评估处置链运行组均呈现真实运行", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/review/runs"));
   await expect(page.getByText("识别运行", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("link", { name: ids().completedRunId })).toBeVisible();
-  await expect(page.getByRole("link", { name: ids().waitingRunId })).toBeVisible();
+  await expect(
+    page.locator(`a[href*="/identification/runs/${encodeURIComponent(ids().completedRunId)}"]`),
+  ).toBeVisible();
+  await expect(
+    page.locator(`a[href*="/identification/runs/${encodeURIComponent(ids().waitingRunId)}"]`),
+  ).toBeVisible();
   // risk-overview 投影正向闭合：链运行组呈现所播种运行的 run-summary 行。
   await expect(page.getByText("评估与处置链运行").first()).toBeVisible();
-  const chainRow = page.locator("tr", { hasText: ids().chainRunId });
+  const chainRow = page
+    .locator("tr")
+    .filter({ has: page.locator(`a[href*="${encodeURIComponent(ids().chainRunId)}"]`) })
+    .first();
   await expect(chainRow).toBeVisible();
   await expect(chainRow.getByText("已完成", { exact: true })).toBeVisible();
-  await expect(chainRow.getByText(ids().completedRunId)).toBeVisible();
+  const chainCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "评估与处置链运行", exact: true }) });
+  const chainDetails = await openTechnicalDetails(chainCard, "链运行");
+  await expect(chainDetails).toContainText(ids().chainRunId);
+  await expect(chainDetails).toContainText(ids().completedRunId);
 });
 
 test("四态骨架：loading 与 error（重试恢复）在真实接缝下可观察", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification"));
-  await expect(page.getByText(ids().completedRunId)).toBeVisible();
+  await expect(identificationRunRow(page, "已完成")).toBeVisible();
 
   // loading：延迟 run-list 应答，骨架可见且数据随后真实到达。
   await page.route("**/queries/risk-identification.run-list", async (route) => {
@@ -811,20 +901,21 @@ test("四态骨架：loading 与 error（重试恢复）在真实接缝下可观
     await route.continue();
   });
   await gotoSpa(page, withProject("/identification/records"));
-  await expect(page.getByText(ids().recordAutoId)).toBeVisible();
+  await expect(page.getByText("过挖导致地表沉降超限", { exact: true })).toBeVisible();
   await gotoSpa(page, withProject("/identification"));
   await expect(page.locator('[data-page-state="loading"]')).toBeVisible();
-  await expect(page.getByText(ids().completedRunId)).toBeVisible();
+  await expect(identificationRunRow(page, "已完成")).toBeVisible();
   await page.unroute("**/queries/risk-identification.run-list");
 
   // error：中止查询 → 结构化错误码 + 重试；解除后重试恢复真实数据。
   await page.route("**/queries/risk-identification.run-list", (route) => route.abort());
   await gotoSpa(page, withProject("/identification/records"));
   await gotoSpa(page, withProject("/identification"));
-  await expect(page.getByText("内容加载失败（TRANSIENT_FAILURE）")).toBeVisible();
+  const errorState = page.locator('[data-page-state="error"]');
+  await expect(errorState).toBeVisible();
   await page.unroute("**/queries/risk-identification.run-list");
-  await page.getByRole("button", { name: "重试" }).click();
-  await expect(page.getByText(ids().completedRunId)).toBeVisible();
+  await errorState.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(identificationRunRow(page, "已完成")).toBeVisible();
 });
 
 test("慢于刷新间隔的识别监控单在途推进，精确历史仍固定", async ({ page }) => {
@@ -832,7 +923,12 @@ test("慢于刷新间隔的识别监控单在途推进，精确历史仍固定",
   const initial = monitor.runRef.reference;
   const path = withProject(`/identification/runs/${encodeURIComponent(initial.entityId)}`);
   await login(page, server.operatorLogin, path);
-  await expect(page.getByText(initial.versionId, { exact: true })).toBeVisible();
+  const monitorCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "阶段推进", exact: true }) });
+  await expect(monitorCard).toBeVisible();
+  const monitorDetails = await openTechnicalDetails(monitorCard, "识别任务");
+  await expect(monitorDetails).toContainText(`@${initial.versionId}`);
   const started = Promise.withResolvers();
   let inFlight = 0;
   let maximum = 0;
@@ -853,13 +949,14 @@ test("慢于刷新间隔的识别监控单在途推进，精确历史仍固定",
   });
   await started.promise;
   const completed = await monitor.complete();
-  await expect(page.getByText(completed.reference.versionId, { exact: true })).toBeVisible({
+  await expect(monitorDetails).toContainText(`@${completed.reference.versionId}`, {
     timeout: 30_000,
   });
   expect(maximum).toBe(1);
   await expect(page.getByText("已完成", { exact: true }).first()).toBeVisible();
   await gotoSpa(page, `${path}&version=${encodeURIComponent(initial.versionId)}`);
-  await expect(page.getByText(initial.versionId, { exact: true })).toBeVisible();
+  await openTechnicalDetails(monitorCard, "识别任务");
+  await expect(monitorDetails).toContainText(`@${initial.versionId}`);
   await expect(page.getByText("运行中", { exact: true }).first()).toBeVisible();
 });
 
@@ -884,7 +981,9 @@ test("同主体超过50条真实链边完整分页，后页失败不展示残缺
           : `/identification/graph?project=${fixture.projectId}&subject=${encodeURIComponent(recordId)}&version=1`;
       await gotoSpa(page, path);
       await expect(page.locator('[data-page-state="error"]')).toBeVisible();
-      await expect(page.locator(surface === "trace" ? ".et-chain" : ".page canvas")).toHaveCount(0);
+      await expect(
+        page.locator(surface === "trace" ? ".et-chain" : "main .page canvas"),
+      ).toHaveCount(0);
       expect(pages[0].limit).toBe(50);
       expect(pages.some((payload) => payload.cursor !== undefined)).toBe(true);
       failContinuation = false;
@@ -892,12 +991,20 @@ test("同主体超过50条真实链边完整分页，后页失败不展示残缺
       await page.getByRole("button", { name: "重试", exact: true }).click();
       if (surface === "trace") {
         await expect(page.locator(".et-chain")).toBeVisible();
-        await expect(page.locator(".et-node", { hasText: "风险评估记录" })).toContainText(
+        const traceCard = page
+          .locator("section.card")
+          .filter({ has: page.getByRole("heading", { name: "端到端追溯链", exact: true }) });
+        const traceDetails = await openTechnicalDetails(traceCard, "评估记录");
+        await expect(traceDetails).toContainText(
           `risk-assessment-record:${fixture.identification.completedRunId}:`,
         );
       } else {
-        await expect(page.locator(".page canvas")).toBeVisible();
-        await expect(page.locator(".graph-node-links")).toContainText(
+        await expect(page.locator("main .page canvas")).toBeVisible();
+        const graphCard = page
+          .locator("section.card")
+          .filter({ has: page.getByRole("heading", { name: "关联关系", exact: true }) });
+        const graphDetails = await openTechnicalDetails(graphCard, "过挖导致地表沉降超限");
+        await expect(graphDetails).toContainText(
           `risk-assessment-record:${fixture.identification.completedRunId}:60`,
         );
       }

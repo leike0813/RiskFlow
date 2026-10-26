@@ -1196,6 +1196,62 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     );
     expect(catalog).toMatchObject({ kind: "succeeded", result: { kind: "warning-catalog" } });
     if (catalog.kind !== "succeeded" || catalog.result.kind !== "warning-catalog") return;
+    const row = (
+      await sql<{
+        risk_input_kind: "standardized-risk-record";
+        risk_input_entity_id: string;
+        risk_input_version_id: string;
+      }>`
+      SELECT risk_input_kind, risk_input_entity_id, risk_input_version_id FROM business.warning_records
+      WHERE project_id = ${state.c25.projectId} AND warning_record_id = ${allRefs[0]!.reference.entityId}
+    `.execute(state.db)
+    ).rows[0]!;
+    const riskInput = {
+      kind: row.risk_input_kind,
+      reference: { entityId: row.risk_input_entity_id, versionId: row.risk_input_version_id },
+    };
+    for (const operation of ["warning-catalog", "task-catalog"] as const) {
+      const matched = await state.adapter.read(
+        await readQuery(state, {
+          queryId: `c26-read-risk-${operation}`,
+          payload: { operation, riskInput, pageSize: 1 },
+        }),
+      );
+      expect(matched.kind).toBe("succeeded");
+      if (matched.kind !== "succeeded" || !("items" in matched.result))
+        throw new Error("expected catalog");
+      expect(matched.result.items.length).toBe(1);
+      const wrongVersion = await state.adapter.read(
+        await readQuery(state, {
+          queryId: `c26-read-risk-version-${operation}`,
+          payload: {
+            operation,
+            riskInput: {
+              ...riskInput,
+              reference: { ...riskInput.reference, versionId: "absent-version" },
+            },
+          },
+        }),
+      );
+      expect(wrongVersion).toMatchObject({ kind: "succeeded", result: { items: [] } });
+      if (matched.result.nextCursor !== undefined) {
+        const changed = await state.adapter.read(
+          await readQuery(state, {
+            queryId: `c26-read-risk-cursor-${operation}`,
+            payload: {
+              operation,
+              pageSize: 1,
+              cursor: matched.result.nextCursor,
+              riskInput: {
+                ...riskInput,
+                reference: { ...riskInput.reference, versionId: "absent-version" },
+              },
+            },
+          }),
+        );
+        expect(changed).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+      }
+    }
     const mine = catalog.result.items.filter(
       (item) =>
         item.assessmentRecordRef.reference.entityId ===

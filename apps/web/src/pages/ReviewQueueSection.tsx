@@ -11,7 +11,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   asContractReference,
@@ -23,12 +23,12 @@ import { safeHttpErrorOf } from "../quality/QualityPage";
 import {
   REVIEW_STATUS_LABEL,
   REVIEW_STATUS_TONE,
-  REVIEW_TYPE_LABEL,
   reviewDecisionOptions,
   prepareReviewTaskDecision,
   sendReviewTaskDecision,
   type ReviewDecisionOption,
 } from "./ReviewDetailPage";
+import { REVIEW_TYPE_LABEL } from "./identificationShared";
 import "./ReviewQueueSection.css";
 
 /**
@@ -48,9 +48,6 @@ const taskEntityId = (item: ReviewQueueItemView) =>
 
 const taskVersionId = (item: ReviewQueueItemView) =>
   item.reviewTaskRef.reviewTaskRef.reference.versionId;
-
-const targetLabel = (item: ReviewQueueItemView) =>
-  `${item.reviewTaskRef.targetRef.kind} · ${item.reviewTaskRef.targetRef.reference.entityId}`;
 
 interface DecisionOutcome {
   readonly entityId: string;
@@ -205,46 +202,17 @@ export default function ReviewQueueSection() {
     },
     {
       key: "task",
-      title: "任务标识",
-      width: 200,
+      title: "复核任务",
+      width: 280,
       render: (row) => {
         const item = row as unknown as ReviewQueueItemView;
         return (
           <span className="rq-target">
-            <Link
-              className="mono"
-              to={projectPath(
-                `/review-audit/tasks/${encodeURIComponent(taskEntityId(item))}?version=${encodeURIComponent(taskVersionId(item))}`,
-              )}
-            >
-              {taskEntityId(item)}
-            </Link>
-            <VersionTag>{taskVersionId(item)}</VersionTag>
-          </span>
-        );
-      },
-    },
-    {
-      key: "reviewType",
-      title: "类型",
-      width: 130,
-      render: (row) => {
-        const reviewType = (row as unknown as ReviewQueueItemView).reviewTaskRef.reviewType;
-        return <span>{REVIEW_TYPE_LABEL[reviewType] ?? reviewType}</span>;
-      },
-    },
-    {
-      key: "target",
-      title: "复核对象",
-      render: (row) => {
-        const item = row as unknown as ReviewQueueItemView;
-        return (
-          <div className="rq-target">
-            <span className="mono">{targetLabel(item)}</span>
-            <span className="rq-target-id mono">
-              {item.reviewTaskRef.targetRef.reference.versionId}
+            <span className="rq-task-title">
+              {REVIEW_TYPE_LABEL[item.reviewTaskRef.reviewType] ?? "复核类型未登记"}
             </span>
-          </div>
+            <span className="rq-target-id">{item.submittedAt}</span>
+          </span>
         );
       },
     },
@@ -260,14 +228,6 @@ export default function ReviewQueueSection() {
           <span>{reason}</span>
         );
       },
-    },
-    {
-      key: "submittedAt",
-      title: "提交时间",
-      width: 200,
-      render: (row) => (
-        <span className="mono">{(row as unknown as ReviewQueueItemView).submittedAt}</span>
-      ),
     },
     {
       key: "status",
@@ -578,6 +538,11 @@ export default function ReviewQueueSection() {
                         externalEffects: ["所选决定逐项写入复核审计且不可撤销"],
                         // 批量复核是既有高影响动作：默认焦点落在取消，提交需额外确认。
                         impact: "high",
+                        summary: {
+                          action: "批量通过所选复核任务",
+                          target: `${selectedItems.length} 项复核任务`,
+                          impact: "逐项写入复核审计且不可撤销",
+                        },
                         commandId: first.envelope.commandId,
                         idempotencyKey: first.envelope.idempotencyKey,
                         request: batchRequests,
@@ -654,6 +619,23 @@ export default function ReviewQueueSection() {
               ) : (
                 <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
               )}
+              <TechnicalDetails
+                items={page.items.flatMap((item, index) => [
+                  {
+                    label: `复核任务 ${index + 1}`,
+                    value: `${taskEntityId(item)}@${taskVersionId(item)}`,
+                  },
+                  {
+                    label: `复核对象 ${index + 1}`,
+                    value: `${item.reviewTaskRef.targetRef.reference.entityId}@${item.reviewTaskRef.targetRef.reference.versionId}`,
+                  },
+                  {
+                    label: `等待中的识别任务 ${index + 1}`,
+                    value: item.reviewTaskRef.waitingRunRef.reference.entityId,
+                  },
+                  { label: `复核类型 ${index + 1}`, value: item.reviewType },
+                ])}
+              />
               {page.nextCursor !== undefined && (
                 <button
                   type="button"

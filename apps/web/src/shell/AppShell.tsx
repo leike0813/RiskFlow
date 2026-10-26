@@ -14,6 +14,8 @@ import { focusMainHeading } from "../shared/focus.js";
 import { useEngineeringOptional } from "../api/engineering.js";
 import { readAssessmentSourceSelection } from "../api/client.js";
 import { selectorFromSearch } from "../api/context.js";
+import { listSourceCatalog, type SourceCatalogPageView } from "../api/operations.js";
+import { Icon, type IconName } from "../components/icons.js";
 import type { WebContextActionV1, WebContextV1 } from "../app/state.js";
 import { routePathFor, type WebRouteRegistryV1, type WebRouteResolutionV1 } from "../app/routes.js";
 import {
@@ -67,6 +69,8 @@ export type AppShellPropsV1 = Readonly<{
   /** 入口能力读取的技术故障：保留已获准位置并给出重试，不解释为零事项。 */
   capabilityFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
   projectOptions?: readonly WebProjectOptionV1[] | undefined;
+  projectOptionsMore?: (() => void) | undefined;
+  projectOptionsFailed?: boolean | undefined;
   spatialScopeOptions?: readonly WebSpatialScopeOptionV1[] | undefined;
   processNodeOptions?: readonly WebProcessNodeOptionV1[] | undefined;
   onNavigate?: ((routeId: string) => void) | undefined;
@@ -198,6 +202,28 @@ const AssessmentSourcePicker = ({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [cursor, setCursor] = useState<string | undefined>();
+  const [page, setPage] = useState<SourceCatalogPageView | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!editing || projectId === null) return;
+    const controller = new AbortController();
+    setPage(null);
+    setFailed(false);
+    void listSourceCatalog(
+      projectId,
+      cursor === undefined ? {} : { cursor },
+      controller.signal,
+    ).then(
+      (value) => {
+        if (!controller.signal.aborted) setPage(value);
+      },
+      () => {
+        if (!controller.signal.aborted) setFailed(true);
+      },
+    );
+    return () => controller.abort();
+  }, [editing, projectId, cursor]);
   useEffect(() => {
     setEditing(false);
     setInvalid(false);
@@ -214,6 +240,7 @@ const AssessmentSourcePicker = ({
         className="context-apply"
         onClick={() => {
           setDraft(selection === null ? "" : JSON.stringify(selection.refs));
+          setCursor(undefined);
           setEditing(true);
         }}
       >
@@ -254,20 +281,55 @@ const AssessmentSourcePicker = ({
         setInvalid(false);
       }}
     >
-      <input
-        aria-label="资料来源版本"
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        placeholder='[{"entityId":"资料版本标识","versionId":"版本"}]'
-        aria-invalid={invalid}
-      />
+      <fieldset aria-label="资料来源版本">
+        <legend>选择用于评估的资料版本</legend>
+        {failed ? (
+          <p role="alert">资料目录暂时无法读取，请关闭后重试</p>
+        ) : page === null ? (
+          <p role="status">正在读取资料…</p>
+        ) : page.items.length === 0 ? (
+          <p>当前没有可选择的资料版本</p>
+        ) : (
+          page.items.map((item) => {
+            const ref = item.sourceVersionRef.reference;
+            const selected =
+              draft === "" ? [] : (JSON.parse(draft) as { entityId: string; versionId: string }[]);
+            const checked = selected.some(
+              (value) => value.entityId === ref.entityId && value.versionId === ref.versionId,
+            );
+            return (
+              <label key={`${ref.entityId}:${ref.versionId}`}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => {
+                    const next = checked
+                      ? selected.filter(
+                          (value) =>
+                            value.entityId !== ref.entityId || value.versionId !== ref.versionId,
+                        )
+                      : [...selected, ref];
+                    setDraft(next.length === 0 ? "" : JSON.stringify(next));
+                  }}
+                />
+                {item.sourceName ?? "资料名称未登记"} · {item.externalVersion ?? "已登记版本"}
+              </label>
+            );
+          })
+        )}
+        {page?.nextCursor === undefined ? null : (
+          <button type="button" onClick={() => setCursor(page.nextCursor)}>
+            下一页资料
+          </button>
+        )}
+      </fieldset>
       <button type="submit" className="context-apply">
         应用来源
       </button>
       <button type="button" className="context-apply" onClick={() => setEditing(false)}>
         取消
       </button>
-      {invalid && <span role="alert">请填写 1～256 个完整来源版本引用</span>}
+      {invalid && <span role="alert">请选择有效的资料版本后应用</span>}
     </form>
   );
 };
@@ -275,12 +337,20 @@ const AssessmentSourcePicker = ({
 const ContextSelectors = ({
   context,
   projectOptions,
+  projectOptionsMore,
+  projectOptionsFailed,
   spatialScopeOptions,
   processNodeOptions,
   onContextChange,
 }: Pick<
   AppShellPropsV1,
-  "context" | "projectOptions" | "spatialScopeOptions" | "processNodeOptions" | "onContextChange"
+  | "context"
+  | "projectOptions"
+  | "projectOptionsMore"
+  | "projectOptionsFailed"
+  | "spatialScopeOptions"
+  | "processNodeOptions"
+  | "onContextChange"
 >): ReactNode => {
   const onProjectChange = (event: ChangeEvent<HTMLSelectElement>): void =>
     onContextChange?.({ type: "project-selected", projectId: event.currentTarget.value || null });
@@ -297,7 +367,6 @@ const ContextSelectors = ({
       type: "process-node-selected",
       processNodeId: event.currentTarget.value || null,
     });
-  const [projectIdDraft, setProjectIdDraft] = useState("");
   // 工程 context-read 的真实结果由门禁注入；外壳据此说明当前工程可不可读，
   // 不从每条业务读的失败反推，也不因无权而谎称工程存在或不存在。
   const engineering = useEngineeringOptional();
@@ -315,16 +384,11 @@ const ContextSelectors = ({
     context.projectId === null ||
     projectOptions?.some((option) => option.projectId === context.projectId) === true
       ? projectOptions
-      : [{ projectId: context.projectId, label: context.projectId }, ...(projectOptions ?? [])];
+      : [{ projectId: context.projectId, label: "当前工程" }, ...(projectOptions ?? [])];
   const spatialValue =
     context.spatialScopeRef === null
       ? ""
       : `${context.spatialScopeRef.reference.entityId}:${context.spatialScopeRef.reference.versionId}`;
-  const applyProjectId = (projectId: string): void => {
-    const trimmed = projectId.trim();
-    if (trimmed === "") return;
-    onContextChange?.({ type: "project-selected", projectId: trimmed });
-  };
 
   return (
     <div className="context-bar" aria-label="工程上下文">
@@ -339,32 +403,17 @@ const ContextSelectors = ({
           */}
           {(visibleProjects ?? []).map((option) => (
             <option key={option.projectId} value={option.projectId}>
-              {option.label}
+              {option.label === option.projectId ? "工程名称未登记" : option.label}
             </option>
           ))}
         </select>
       </label>
-      {/*
-        工程目录没有只读分支（授权按工程收敛，服务端不提供全量枚举），
-        下拉只能选「当前 URL 已带入」的工程。这里提供按标识直接进入工程的入口，
-        否则用户无法从空上下文进入任何工程；权限仍由每次业务读在服务端判定。
-      */}
-      <label>
-        工程标识
-        <input
-          name="projectId"
-          value={projectIdDraft}
-          onChange={(event) => setProjectIdDraft(event.currentTarget.value)}
-          autoComplete="off"
-        />
-      </label>
-      <button
-        type="button"
-        className="context-apply"
-        onClick={() => applyProjectId(projectIdDraft)}
-      >
-        确定
-      </button>
+      {projectOptionsMore === undefined ? null : (
+        <button type="button" onClick={projectOptionsMore}>
+          {projectOptionsFailed ? "重试工程列表" : "更多工程"}
+        </button>
+      )}
+      {projectOptionsFailed ? <span role="status">工程列表暂时无法读取</span> : null}
       <label>
         空间区段
         <select
@@ -422,6 +471,7 @@ const NavigationItem = ({
   onNavigate?: ((routeId: string) => void) | undefined;
 }): ReactNode => {
   const path = routePathFor(item.routeId, registry) ?? item.path;
+  const icon: IconName = item.id === "projects" ? "project" : item.id;
   // C37 D-17：会话自省不返回能力清单，客户端无从判断。`unknown` 不能渲染成
   // 永久的「权限检查中」——那是界面在说一件永远不成立的话。能力未知时保持可点击，
   // 真正的无权由每条业务读在服务端判定并以 forbidden 状态呈现。
@@ -436,10 +486,11 @@ const NavigationItem = ({
           data-navigation-state={permission}
           aria-describedby={`${item.id}-navigation-reason`}
         >
-          {item.label}
+          <Icon name={icon} size={16} />
+          <span className="app-nav-label">{item.label}</span>
         </span>
         <span id={`${item.id}-navigation-reason`} className="visually-hidden">
-          需要能力 {item.requiredCapability}
+          当前账号无法进入{item.label}
         </span>
       </>
     );
@@ -448,9 +499,11 @@ const NavigationItem = ({
       href={path}
       aria-current={active ? "page" : undefined}
       data-navigation={item.id}
+      aria-label={item.label}
       onClick={(event) => navigateClick(event, item.routeId, onNavigate)}
     >
-      {item.label}
+      <Icon name={icon} size={16} />
+      <span className="app-nav-label">{item.label}</span>
     </a>
   );
 };
@@ -465,6 +518,8 @@ export const AppShell = ({
   capabilities,
   capabilityFailure,
   projectOptions,
+  projectOptionsMore,
+  projectOptionsFailed,
   spatialScopeOptions,
   processNodeOptions,
   onNavigate,
@@ -486,8 +541,20 @@ export const AppShell = ({
   // CH-2 D-02：左栏在 152px 与 48px 间由用户显式切换，只在组件短生命周期内保存开合，
   // 不持久化也不影响导航条目本身——折叠不卸载导航、不丢焦点。
   const [navCompact, setNavCompact] = useState(false);
-  const [dockPanel, setDockPanel] = useState<DockPanelV1>(initialDockPanel ?? "closed");
+  const [dockPanel, setDockPanel] = useState<DockPanelV1>(initialDockPanel ?? "todo");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsRef = useRef<HTMLDialogElement | null>(null);
+  const shortcutsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const navigationPrefix = useRef(0);
+  useEffect(() => {
+    const dialog = shortcutsRef.current;
+    if (shortcutsOpen && dialog !== null && !dialog.open) dialog.showModal();
+    else if (!shortcutsOpen && dialog?.open) {
+      dialog.close();
+      shortcutsTriggerRef.current?.focus();
+    }
+  }, [shortcutsOpen]);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const logoutClick = (): void => {
     if (onLogout === undefined || logoutPending) return;
@@ -507,6 +574,35 @@ export const AppShell = ({
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (document.querySelector("dialog:modal") !== null) return;
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+        event.preventDefault();
+        setNavCompact((value) => !value);
+        return;
+      }
+      const typing =
+        event.target instanceof Element &&
+        event.target.closest("input, textarea, select, [contenteditable=true]") !== null;
+      if (!typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === "?") {
+          event.preventDefault();
+          setShortcutsOpen(true);
+          return;
+        }
+        if (event.key.toLowerCase() === "g") {
+          navigationPrefix.current = Date.now();
+          return;
+        }
+        const item =
+          Date.now() - navigationPrefix.current < 1000
+            ? WEB_NAVIGATION_V1[Number(event.key) - 1]
+            : undefined;
+        navigationPrefix.current = 0;
+        if (item !== undefined && navigationPermission(item, capabilities) !== "denied") {
+          event.preventDefault();
+          onNavigate?.(item.routeId);
+          return;
+        }
+      }
       if (
         !isSearchShortcutV1({
           key: event.key,
@@ -521,7 +617,7 @@ export const AppShell = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [capabilities, onNavigate]);
   // 工程切换后旧结果不属于当前工程：面板收起，结果随卸载清空。
   useEffect(() => {
     setSearchOpen(false);
@@ -572,6 +668,8 @@ export const AppShell = ({
               ref={searchTriggerRef}
               type="button"
               data-search-trigger="true"
+              className="app-omnibox"
+              aria-label="搜索"
               aria-expanded={searchOpen}
               aria-controls={searchOpen ? "app-search-panel" : undefined}
               onClick={() => {
@@ -579,52 +677,76 @@ export const AppShell = ({
                 else setSearchOpen(true);
               }}
             >
-              搜索
+              <span>搜索风险、资料、任务，或输入命令…</span>
+              <kbd>Ctrl K</kbd>
             </button>
             {searchOpen ? (
               <SearchPanel projectId={context.projectId} onClose={closeSearch} />
             ) : null}
           </div>
-          <span>风险管理</span>
-          {systemAdministrator !== true ? null : administratorEntries.length === 0 ? (
-            <span data-user-role="administrator">系统管理员</span>
-          ) : (
-            <nav className="app-header-menu" aria-label="系统管理">
-              {administratorEntries.map((entry) => (
-                <a
-                  key={entry.routeId}
-                  className="app-header-link"
-                  data-user-role="administrator"
-                  data-administrator-route={entry.routeId}
-                  href={entry.path}
-                  onClick={(event) => navigateClick(event, entry.routeId, onNavigate)}
-                >
-                  {entry.label}
-                </a>
-              ))}
-            </nav>
-          )}
-          <button type="button" disabled aria-disabled="true">
-            通知
-          </button>
-          {onLogout === undefined || sessionAuthenticated !== true ? null : (
-            <>
+          <details className="app-engineering-menu">
+            <summary>
+              {projectOptions?.find((option) => option.projectId === context.projectId)?.label ??
+                "工程上下文"}
+            </summary>
+            <ContextSelectors
+              context={context}
+              projectOptions={projectOptions}
+              projectOptionsMore={projectOptionsMore}
+              projectOptionsFailed={projectOptionsFailed}
+              spatialScopeOptions={spatialScopeOptions}
+              processNodeOptions={processNodeOptions}
+              onContextChange={onContextChange}
+            />
+          </details>
+          <details className="app-user-menu">
+            <summary>用户</summary>
+            <div className="app-user-popover">
               <button
+                ref={shortcutsTriggerRef}
                 type="button"
-                onClick={logoutClick}
-                // 注销进行中不允许重复提交：重复点击会产生并发注销。
-                disabled={logoutPending}
-                aria-busy={logoutPending}
+                onClick={() => setShortcutsOpen(true)}
               >
-                登出
+                快捷键
               </button>
-              {logoutFailed ? (
-                <button type="button" onClick={logoutClick} disabled={logoutPending}>
-                  重试登出
-                </button>
-              ) : null}
-            </>
-          )}
+              {systemAdministrator !== true ? null : administratorEntries.length === 0 ? (
+                <span data-user-role="administrator">系统管理员</span>
+              ) : (
+                <nav className="app-header-menu" aria-label="系统管理">
+                  {administratorEntries.map((entry) => (
+                    <a
+                      key={entry.routeId}
+                      className="app-header-link"
+                      data-user-role="administrator"
+                      data-administrator-route={entry.routeId}
+                      href={entry.path}
+                      onClick={(event) => navigateClick(event, entry.routeId, onNavigate)}
+                    >
+                      {entry.label}
+                    </a>
+                  ))}
+                </nav>
+              )}
+              {onLogout === undefined || sessionAuthenticated !== true ? null : (
+                <>
+                  <button
+                    type="button"
+                    onClick={logoutClick}
+                    // 注销进行中不允许重复提交：重复点击会产生并发注销。
+                    disabled={logoutPending}
+                    aria-busy={logoutPending}
+                  >
+                    登出
+                  </button>
+                  {logoutFailed ? (
+                    <button type="button" onClick={logoutClick} disabled={logoutPending}>
+                      重试登出
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </details>
         </div>
       </header>
       <nav className="app-nav" aria-label="业务导航">
@@ -633,9 +755,11 @@ export const AppShell = ({
           className="app-nav-toggle"
           aria-expanded={!navCompact}
           aria-controls="app-nav-list"
+          aria-label={navCompact ? "展开导航" : "收起导航"}
           onClick={() => setNavCompact((current) => !current)}
         >
-          {navCompact ? "展开导航" : "收起导航"}
+          <Icon name="overview" size={16} />
+          <span className="app-nav-label">{navCompact ? "展开导航" : "收起导航"}</span>
         </button>
         <ul id="app-nav-list">
           {WEB_NAVIGATION_V1.map((item) => (
@@ -657,16 +781,9 @@ export const AppShell = ({
           可读标题文本。若外壳再出一个 h1，同页会出现两个一级标题，既破坏文档大纲，
           也让按 level=1 定位标题的验收变得不唯一。
         */}
-        <p id="main-heading" className="app-main-title" tabIndex={-1}>
+        <p id="main-heading" className="visually-hidden" tabIndex={-1}>
           {title}
         </p>
-        <ContextSelectors
-          context={context}
-          projectOptions={projectOptions}
-          spatialScopeOptions={spatialScopeOptions}
-          processNodeOptions={processNodeOptions}
-          onContextChange={onContextChange}
-        />
         <p className="visually-hidden" role="status" aria-live="polite">
           {title}
         </p>
@@ -697,6 +814,29 @@ export const AppShell = ({
         }
         agentContribution={agentContribution}
       />
+      <dialog
+        ref={shortcutsRef}
+        className="shortcut-help"
+        aria-labelledby="shortcut-help-title"
+        onCancel={() => setShortcutsOpen(false)}
+      >
+        <h2 id="shortcut-help-title">键盘快捷键</h2>
+        <dl>
+          <dt>Ctrl / ⌘ K</dt>
+          <dd>打开搜索</dd>
+          <dt>Ctrl / ⌘ \\</dt>
+          <dd>展开或收起导航</dd>
+          <dt>g，然后 1–6</dt>
+          <dd>切换六个业务导航</dd>
+          <dt>?</dt>
+          <dd>查看快捷键</dd>
+          <dt>Esc</dt>
+          <dd>关闭面板，返回原控件</dd>
+        </dl>
+        <button type="button" onClick={() => setShortcutsOpen(false)}>
+          关闭
+        </button>
+      </dialog>
     </div>
   );
 };

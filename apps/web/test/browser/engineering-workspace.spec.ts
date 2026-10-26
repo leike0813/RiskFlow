@@ -45,11 +45,13 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
 };
 
 const selectProject = async (page) => {
-  await page.getByLabel("工程标识").fill(server.projectId);
-  await page.getByRole("button", { name: "确定", exact: true }).click();
-  await expect(page.locator('div[aria-label="工程上下文"] select').first()).toHaveValue(
-    server.projectId,
-  );
+  const menu = page.locator(".app-engineering-menu");
+  if (!(await menu.evaluate((node) => node.hasAttribute("open")))) {
+    await menu.locator("summary").click();
+  }
+  const selector = menu.locator('div[aria-label="工程上下文"] select').first();
+  await selector.selectOption(server.projectId);
+  await expect(selector).toHaveValue(server.projectId);
 };
 
 /** 事实单元格：页面为关键业务值标注稳定 data-fact，测试按语义取值而非整页文本。 */
@@ -188,12 +190,17 @@ const seedOffPageScopes = async (page, count) => {
 test("工程概览按上下文、资料、监测与知识版本分别取数", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
   await selectProject(page);
-  const content = page.locator("[data-page-section]");
-  await expect(content.getByText("工程身份信息")).toBeVisible();
+  const content = page.locator("main .page");
+  const projectName = (await page.locator(".app-engineering-menu > summary").innerText()).trim();
+  await expect(content.getByRole("heading", { name: projectName, level: 1 })).toBeVisible();
+  await expect(content.getByText("工程口径")).toBeVisible();
   // 四个来源区域各自呈现：任一来源拒权或失败都不抹掉其它区域。
   await expect(content.getByText("资料概况")).toBeVisible();
   await expect(content.getByText("监测概况")).toBeVisible();
-  await expect(content.getByText("知识版本")).toBeVisible();
+  await expect(content.getByRole("heading", { name: "知识版本", exact: true })).toBeVisible();
+  await expect(content.getByRole("heading", { name: "工程业务版本", exact: true })).toBeVisible();
+  await expect(content.getByRole("heading", { name: "空间与适用性", exact: true })).toBeVisible();
+  await expect(content.getByRole("heading", { name: "获准成员", exact: true })).toBeVisible();
   await expect(page.getByText("变径盾构法").first()).toBeVisible();
 });
 
@@ -608,8 +615,10 @@ test("接入任务呈现已登记来源的解析与清洗事实", async ({ page 
   await expect(conversionStage).toHaveCount(1);
   await expect(cleaningStage).toHaveCount(1);
   // 阶段呈现真实登记的转换/清洗引用，而不是页面文案猜测。
-  await expect(conversionStage.locator(".pjwf-fact-ref").first()).toContainText("@");
-  await expect(cleaningStage.locator(".pjwf-fact-ref").first()).toContainText("@");
+  await conversionStage.locator("details").first().locator("summary").click();
+  await cleaningStage.locator("details").first().locator("summary").click();
+  await expect(conversionStage.locator(".technical-details").first()).toContainText("@");
+  await expect(cleaningStage.locator(".technical-details").first()).toContainText("@");
 });
 
 test("监测详情按精确序列读取并提供快照选择", async ({ page }) => {
@@ -619,7 +628,7 @@ test("监测详情按精确序列读取并提供快照选择", async ({ page }) 
     `/projects/monitoring/${encodeURIComponent(server.seriesEntityId)}?project=${server.projectId}`,
   );
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "监测序列详情", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "地表沉降监测点", level: 1 })).toBeVisible();
   // 无版本旧地址由所属目录窄解析后写回精确版本，刷新仍重建同一目标。
   await expect(page).toHaveURL(/version=/, { timeout: 30_000 });
   await expect(page.getByText("监测快照")).toBeVisible();

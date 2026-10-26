@@ -89,6 +89,7 @@ const readThemesFromDocument = (): DesignSystemThemes | null => {
         lineHeight:
           Number.parseFloat(token("--text-md-lh")) / Number.parseFloat(token("--text-md")),
         borderRadius: Number.parseFloat(token("--radius-md")),
+        controlHeight: Number.parseFloat(token("--control-height")),
       },
     },
     chart,

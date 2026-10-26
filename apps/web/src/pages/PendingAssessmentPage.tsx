@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readPendingRiskCatalog,
@@ -28,7 +28,7 @@ import "./assessment-response.css";
  * 页面不按列表长度猜状态，也不推断风险是否"已评估"。
  */
 export default function PendingAssessmentPage() {
-  const { selector, context } = useEngineering();
+  const { context, state: engineering } = useEngineering();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const [riskInputKind, setRiskInputKind] = useState<"risk-record" | "external-risk-event">(
@@ -69,7 +69,7 @@ export default function PendingAssessmentPage() {
   const columns: DataTableColumn[] = [
     {
       key: "riskInput",
-      title: "风险输入",
+      title: "待评估风险",
       width: 280,
       render: (row) => {
         const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
@@ -83,9 +83,11 @@ export default function PendingAssessmentPage() {
                   `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
               )}
             >
-              {riskInput.reference.entityId}
+              {tableRow<PendingRiskItemView>(row).riskEventSummary ?? "风险名称未登记"}
             </Link>
-            <span className="ar-note">{riskInput.kind}</span>
+            <span className="ar-note">
+              {riskInput.kind === "standardized-risk-record" ? "识别风险" : "外部风险事件"}
+            </span>
           </div>
         );
       },
@@ -96,11 +98,29 @@ export default function PendingAssessmentPage() {
       width: 200,
       render: (row) => (
         <ul className="ar-ref-list">
-          {tableRow<PendingRiskItemView>(row).spatialScopeRefs.map((ref) => (
-            <li key={ref.reference.entityId} className="mono">
-              {ref.reference.entityId}
-            </li>
-          ))}
+          {tableRow<PendingRiskItemView>(row).spatialScopeRefs.map((ref) => {
+            const node =
+              engineering.kind === "ready"
+                ? engineering.value.spatialScopes.find(
+                    (scope) =>
+                      scope.spatialScopeRef.reference.entityId === ref.reference.entityId &&
+                      scope.spatialScopeRef.reference.versionId === ref.reference.versionId,
+                  )
+                : undefined;
+            return (
+              <li key={ref.reference.entityId}>
+                {node?.name ?? "空间名称未登记"}
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "空间范围",
+                      value: `${ref.reference.entityId}@${ref.reference.versionId}`,
+                    },
+                  ]}
+                />
+              </li>
+            );
+          })}
         </ul>
       ),
     },
@@ -140,7 +160,7 @@ export default function PendingAssessmentPage() {
               `assessment/records/${ref.reference.entityId}?version=${ref.reference.versionId}`,
             )}
           >
-            {ref.reference.entityId}
+            查看最近评估
           </Link>
         );
       },
@@ -168,10 +188,7 @@ export default function PendingAssessmentPage() {
   ];
 
   return (
-    <AppShell
-      activeNav="assessment"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -241,6 +258,6 @@ export default function PendingAssessmentPage() {
           </Card>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

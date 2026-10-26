@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { postQuery } from "../src/api/client.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 
@@ -62,6 +63,46 @@ const sessionMetadata = {
 };
 
 describe("C10 C09 HTTP 与 OpenAPI 边界", () => {
+  it("反馈资料目录只继承当前工程声明的来源，其他预警目录不扩大范围", async () => {
+    const reference = { entityId: "source-1", versionId: "v1" };
+    const search = new URLSearchParams({
+      project: "p1",
+      assessmentSources: JSON.stringify({ projectId: "p1", revisionId: null, refs: [reference] }),
+    }).toString();
+    vi.stubGlobal("window", { location: { search: `?${search}` } });
+    const envelopes: { requestedSourceVersionRefs: unknown[] }[] = [];
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      envelopes.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ kind: "succeeded", result: {} }), {
+        headers: { "content-type": "application/json" },
+      });
+    });
+    try {
+      await postQuery({
+        projectId: "p1",
+        branch: "warning-response.read",
+        payload: { operation: "feedback-artifact-catalog" },
+      });
+      await postQuery({
+        projectId: "p1",
+        branch: "warning-response.read",
+        payload: { operation: "task-catalog" },
+      });
+      await postQuery({
+        projectId: "p2",
+        branch: "warning-response.read",
+        payload: { operation: "feedback-artifact-catalog" },
+      });
+      expect(envelopes.map((item) => item.requestedSourceVersionRefs)).toEqual([
+        [{ kind: "source-version", reference }],
+        [],
+        [],
+      ]);
+    } finally {
+      fetcher.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
   it("管理命令重试发送完全相同的冻结信封，包括 issuedAt", async () => {
     const bodies: unknown[] = [];
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {

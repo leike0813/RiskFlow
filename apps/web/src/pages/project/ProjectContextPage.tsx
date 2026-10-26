@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import AppShell from "../../components/AppShell";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { PageStateView } from "../../components/PageStateView";
@@ -101,7 +100,7 @@ export default function ProjectContextPage() {
     scope.invalid || scopeVersion.invalid || (scopeVersion.value !== null && scope.value === null);
 
   return (
-    <AppShell activeNav="project" agentContext={projectId === null ? [] : [projectId]}>
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -135,7 +134,7 @@ export default function ProjectContextPage() {
           />
         )}
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -374,6 +373,11 @@ function ProjectRevisionForm({
         "适用范围：施工方法、地层条件与工序阶段三项逐项给出",
         "预计结果：新版本用于后续业务，历史引用保留",
       ],
+      summary: {
+        action: "追加工程业务修订",
+        target: `工程 ${name.trim()}`,
+        impact: `生命周期设为${LIFECYCLE_LABEL[lifecycle] ?? lifecycle}；新修订用于后续业务，历史引用保留。`,
+      },
       externalEffects: ["追加工程业务修订"],
       impact: "standard",
       commandId: request.commandId,
@@ -793,6 +797,12 @@ function SpatialRevision({
         `区段状态：${SPATIAL_STATUS_LABEL[status] ?? status}`,
         "预计结果：新版本用于后续业务，历史引用保留",
       ],
+      summary: {
+        action: "追加空间区段业务修订",
+        target: `空间区段 ${name.trim()}`,
+        project: projectCurrent.name,
+        impact: `状态设为${SPATIAL_STATUS_LABEL[status] ?? status}；新修订用于后续业务，历史引用保留。`,
+      },
       externalEffects: ["追加空间区段业务修订"],
       impact: "standard",
       commandId: request.commandId,

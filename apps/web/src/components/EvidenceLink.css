@@ -9,7 +9,7 @@
   text-align: left;
 }
 
-.evidence-link:hover .evidence-link-id {
+.evidence-link:hover .evidence-link-name {
   text-decoration: underline;
 }
 
@@ -18,5 +18,5 @@
 }
 
 .evidence-link-name {
-  color: var(--text-2);
+  color: var(--blue);
 }

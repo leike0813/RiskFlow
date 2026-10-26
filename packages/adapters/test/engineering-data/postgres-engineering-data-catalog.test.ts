@@ -923,6 +923,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
       chapterId: "chapter_1",
       segmentId: "segment_1",
       kind: "chapter",
+      spatialScopeRefs: [spatialScopeRef],
     });
 
     const monitoringResult = await catalog.read({
@@ -1081,6 +1082,10 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     // database-snapshot 登记：交付方式与连接定义引用逐字取自 descriptor。
     const snapshot = byRef(snapshotSourceVersionRef.reference.entityId);
     expect(snapshot?.deliveryKind).toBe("database-snapshot");
+    expect(snapshot?.category).toBe("monitoring-snapshot");
+    expect(snapshot?.accessStatus).toBe("ready");
+    expect(snapshot?.occurredAt).toBe(now);
+    expect(snapshot?.spatialScopeRefs?.length).toBeGreaterThan(0);
     expect(snapshot?.connectionDefinitionRef).toEqual(connectionDefinitionRef);
 
     // file-upload 登记本身不持有连接定义引用：缺席即未登记，不用空值冒充。

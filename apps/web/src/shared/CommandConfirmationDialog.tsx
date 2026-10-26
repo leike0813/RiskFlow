@@ -4,14 +4,11 @@ import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 
 import type { SafeHttpErrorV1 } from "../api/errors.js";
 import { shouldCloseOnEscape, focusElement } from "./focus.js";
-import {
-  permissionLabel,
-  type WebActionAvailabilityV1,
-  type WebActionPermissionV1,
-} from "./actions.js";
+import { type WebActionAvailabilityV1, type WebActionPermissionV1 } from "./actions.js";
 import type { CommandConfirmationPlanV1, ConfirmationStateV1 } from "./confirmation.js";
 import { safeErrorFields } from "./page-shells/PageFrame.js";
 import "./CommandConfirmationDialog.css";
+import { TechnicalDetails } from "../components/TechnicalDetails.js";
 
 export type CommandConfirmationDialogPropsV1<TRequest> = Readonly<{
   state: ConfirmationStateV1<TRequest>;
@@ -38,7 +35,6 @@ const SafeError = ({ error }: { error: SafeHttpErrorV1 }): ReactNode => (
 export const CommandConfirmationDialog = <TRequest,>({
   state,
   availability,
-  requiredPermission,
   openerRef,
   onAcknowledge,
   onConfirm,
@@ -85,9 +81,9 @@ export const CommandConfirmationDialog = <TRequest,>({
     if (event.key !== "Tab" || dialogRef.current === null) return;
     const focusable = Array.from(
       dialogRef.current.querySelectorAll<HTMLElement>(
-        "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        "button:not([disabled]), input:not([disabled]), summary, [tabindex]:not([tabindex='-1'])",
       ),
-    );
+    ).filter((element) => element.getClientRects().length > 0);
     if (focusable.length < 1) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -110,65 +106,79 @@ export const CommandConfirmationDialog = <TRequest,>({
         else onCancel();
       }}
     >
-      <h2 id="confirmation-title">确认命令</h2>
+      <h2 id="confirmation-title">{plan?.summary?.action ?? "确认操作"}</h2>
       {plan === undefined ? null : (
         <div className="confirmation-summary">
-          <dl>
-            <div>
-              <dt>作用域</dt>
-              {/* 系统管理命令没有工程上下文，如实呈现而不伪造工程。 */}
-              <dd>{plan.scope.kind === "project" ? plan.scope.projectId : "系统管理"}</dd>
-            </div>
-            <div>
-              <dt>命令</dt>
-              <dd>{plan.operationId}</dd>
-            </div>
-            <div>
-              <dt>命令标识</dt>
-              <dd>{plan.commandId}</dd>
-            </div>
-            <div>
-              <dt>幂等键</dt>
-              <dd>{plan.idempotencyKey}</dd>
-            </div>
-          </dl>
-          <section aria-label="目标对象">
-            <h3>目标对象</h3>
-            <ul>
-              {plan.targets.map((target) => (
-                <li key={referenceLabel(target)}>{referenceLabel(target)}</li>
-              ))}
-            </ul>
-          </section>
-          <section aria-label="输入版本">
-            <h3>精确输入版本</h3>
-            <ul>
-              {plan.inputVersions.map((version) => (
-                <li key={`${version.entityId}:${version.versionId}`}>
-                  {version.entityId}@{version.versionId}
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section aria-label="预计事实">
-            <h3>预计生成的事实</h3>
-            <ul>
-              {plan.expectedFacts.map((fact) => (
-                <li key={fact}>{fact}</li>
-              ))}
-            </ul>
-          </section>
+          {plan.summary === undefined ? null : (
+            <p>
+              {plan.summary.target}
+              {plan.summary.project === undefined ? "" : ` · ${plan.summary.project}`}
+            </p>
+          )}
+          {plan.summary?.impact === undefined ? null : <p>{plan.summary.impact}</p>}
+          <TechnicalDetails
+            items={[
+              { label: "操作记录", value: plan.commandId },
+              ...plan.targets.map((target) => ({
+                label: "目标引用",
+                value: referenceLabel(target),
+              })),
+              ...plan.inputVersions.map((version) => ({
+                label: "输入版本",
+                value: `${version.entityId}@${version.versionId}`,
+              })),
+            ]}
+          >
+            <dl>
+              <div>
+                <dt>作用域</dt>
+                {/* 系统管理命令没有工程上下文，如实呈现而不伪造工程。 */}
+                <dd>{plan.scope.kind === "project" ? plan.scope.projectId : "系统管理"}</dd>
+              </div>
+              <div>
+                <dt>命令</dt>
+                <dd>{plan.operationId}</dd>
+              </div>
+              <div>
+                <dt>命令标识</dt>
+                <dd>{plan.commandId}</dd>
+              </div>
+            </dl>
+            <section aria-label="目标对象">
+              <h3>目标对象</h3>
+              <ul>
+                {plan.targets.map((target) => (
+                  <li key={referenceLabel(target)}>{referenceLabel(target)}</li>
+                ))}
+              </ul>
+            </section>
+            <section aria-label="输入版本">
+              <h3>精确输入版本</h3>
+              <ul>
+                {plan.inputVersions.map((version) => (
+                  <li key={`${version.entityId}:${version.versionId}`}>
+                    {version.entityId}@{version.versionId}
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section aria-label="预计事实">
+              <h3>预计生成的事实</h3>
+              <ul>
+                {plan.expectedFacts.map((fact) => (
+                  <li key={fact}>{fact}</li>
+                ))}
+              </ul>
+            </section>
+          </TechnicalDetails>
           <section aria-label="外部副作用">
-            <h3>外部副作用</h3>
+            <h3>操作影响</h3>
             <ul>
               {plan.externalEffects.map((effect) => (
                 <li key={effect}>{effect}</li>
               ))}
             </ul>
           </section>
-          <p>
-            所需权限：<code>{permissionLabel(requiredPermission)}</code>
-          </p>
           {plan.impact === "high" && state.kind === "reviewing" ? (
             <label>
               <input

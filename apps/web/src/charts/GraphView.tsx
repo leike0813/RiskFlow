@@ -32,7 +32,7 @@ export const GRAPH_CATEGORY_STYLES = (theme: ChartTheme): Record<string, NodeSty
   装备构件: { color: theme.border, textColor: theme.text },
 });
 
-/** 工序风险关联图谱视图（echarts graph，力导向布局） */
+/** 按业务类别固定列布局；节点与关系多时在图内滚动，布局不随刷新漂移。 */
 export function GraphView({
   nodes,
   edges,
@@ -45,19 +45,47 @@ export function GraphView({
   const theme = useChartTheme();
   const styles = GRAPH_CATEGORY_STYLES(theme);
   const fallbackStyle: NodeStyle = { color: theme.border, textColor: theme.text };
+  const order = [
+    "资料证据",
+    "工序",
+    "机理",
+    "风险事件",
+    "评估记录",
+    "预警信息",
+    "处置建议",
+    "偏差记录",
+    "校准建议",
+  ];
+  const rank = (category: string) =>
+    order.indexOf(category) < 0 ? order.length : order.indexOf(category);
+  const categories = [...new Set(nodes.map((node) => node.category))].sort(
+    (left, right) => rank(left) - rank(right),
+  );
+  const positions = new Map<string, { x: number; y: number }>();
+  let rowCount = 0;
+  for (const [column, category] of categories.entries()) {
+    const entries = nodes.filter((node) => node.category === category);
+    rowCount = Math.max(rowCount, entries.length);
+    entries.forEach((node, row) =>
+      positions.set(node.id, { x: column * 220 + 90, y: row * 72 + 36 }),
+    );
+  }
+  const graphHeight = Math.max(height, rowCount * 72 + 40);
+  const graphWidth = Math.max(640, categories.length * 220);
 
   const option: EChartsCoreOption = {
     tooltip: { trigger: "item" },
     series: [
       {
         type: "graph",
-        layout: "force",
+        layout: "none",
         roam: true,
-        force: { repulsion: 320, edgeLength: [80, 140], gravity: 0.08 },
         label: {
           show: true,
           position: "inside",
           fontSize: 11,
+          width: 140,
+          overflow: "break",
           formatter: "{b}",
         },
         edgeLabel: {
@@ -73,14 +101,16 @@ export function GraphView({
           return {
             id: n.id,
             name: n.name,
-            symbolSize: n.category === "工序" ? 64 : 52,
+            ...positions.get(n.id),
+            symbol: "roundRect",
+            symbolSize: [160, 42],
             itemStyle: {
-              color: st.color,
+              color: theme.neutralSoft,
               // 边框是可选视觉细节：缺省时只给填充色，不写 undefined 字段。
-              ...(st.borderColor === undefined ? {} : { borderColor: st.borderColor }),
-              ...(st.borderWidth === undefined ? {} : { borderWidth: st.borderWidth }),
+              borderColor: st.borderColor ?? theme.border,
+              borderWidth: st.borderWidth ?? 1,
             },
-            label: { color: st.textColor },
+            label: { color: theme.text },
           };
         }),
         links: edges.map((e) => ({
@@ -95,7 +125,8 @@ export function GraphView({
   const ref = useChart(option, [
     JSON.stringify(nodes),
     JSON.stringify(edges),
-    height,
+    graphHeight,
+    graphWidth,
     theme.primary,
     theme.review,
     theme.neutralSoft,
@@ -103,5 +134,14 @@ export function GraphView({
     theme.textSecondary,
     theme.border,
   ]);
-  return <div ref={ref} style={{ height, width: "100%" }} />;
+  return (
+    <div style={{ overflow: "auto", maxWidth: "100%", maxHeight: height }}>
+      <div
+        ref={ref}
+        style={{ height: graphHeight, width: graphWidth }}
+        role="img"
+        aria-label="按业务对象类别分列的关联关系"
+      />
+    </div>
+  );
 }

@@ -14,6 +14,7 @@ import { PostgresIdentificationPreparationKnowledgeReader } from "../../../packa
 import { DeploymentAuthorizationError } from "../../../packages/adapters/dist/auth/index.js";
 import { createDeploymentAcceptanceRouteReaderV1 } from "../../../packages/adapters/dist/deployment/index.js";
 import { createPostgresRiskIdentificationReadAdapter } from "../../../packages/adapters/dist/identification/read/index.js";
+import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
 import { ArtifactStoreError } from "../../../packages/core/dist/artifacts/index.js";
 import {
   acceptanceRouteSetRefFor,
@@ -427,10 +428,19 @@ export const createDeploymentIdentificationV1 = (options) => {
   const contextInput = deferredPort("C21←C24 contextInputReader", ["readExact"]);
   const workPlan = deferredPort("C22←C24 workPlanReader", ["readExact"]);
 
+  const knowledgeGovernanceRead = createPostgresKnowledgeGovernanceReadAdapter({
+    db,
+    access,
+    artifactStore,
+    readManifest: required(foundation.readArtifactManifest, "foundation.readArtifactManifest"),
+    authorizeDownstream: graphAuthorization.authorizeDownstream,
+  });
   const riskIdentificationRead = createPostgresRiskIdentificationReadAdapter({
     db,
     artifactStore,
     authorization: access,
+    knowledgeGovernanceRead,
+    authorizeKnowledgeRead: graphAuthorization.authorizeDownstream,
   });
 
   const cleaning = createPostgresDataCleaningComposition({

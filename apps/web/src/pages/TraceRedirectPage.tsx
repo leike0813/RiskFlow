@@ -2,7 +2,6 @@ import { clientError } from "../api/client";
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { RiskIdentificationRecordReadPayloadV1Schema } from "@riskflow/contracts/ports";
-import AppShell from "../components/AppShell";
 import { PageStateView } from "../components/PageStateView";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readRiskRecord } from "../api/operations";
@@ -67,7 +66,7 @@ export default function TraceRedirectPage() {
   }, [state, navigate, projectPath, subject]);
 
   return (
-    <AppShell activeNav="review" agentContext={subject === "" ? [] : [subject]}>
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -85,6 +84,6 @@ export default function TraceRedirectPage() {
           {() => null}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

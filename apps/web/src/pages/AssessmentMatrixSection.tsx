@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageStateView } from "../components/PageStateView";
+import { RiskBadge } from "../components/RiskBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readAssessmentRecordCatalog,
@@ -45,14 +47,16 @@ const definitionOf = (
       probability: {
         label: "发生可能性 P",
         ticks: matrix.possibilityBands.map((band) => band.bandId),
+        tickLabels: matrix.possibilityBands.map((_, index) => `第${index + 1}档`),
       },
       consequence: {
         label: "后果严重度 C",
         ticks: matrix.consequenceBands.map((band) => band.bandId),
+        tickLabels: matrix.consequenceBands.map((_, index) => `第${index + 1}档`),
       },
       levels: levels.map((level) => ({
         key: level.levelId,
-        label: level.levelId + "（序 " + level.ordinal + "）",
+        label: `第 ${level.ordinal} 级`,
         // 配色只由发布登记的顺序决定；不在界面重算分带或等级。
         ordinal: level.ordinal,
       })),
@@ -308,7 +312,7 @@ export default function AssessmentMatrixSection({
               const built = group.release === null ? null : definitionOf(group.release);
               return (
                 <div key={group.key} style={index === 0 ? undefined : { marginTop: 16 }}>
-                  <FieldCard title={"风险矩阵 · " + (built?.matrixId ?? group.releaseRef.entityId)}>
+                  <FieldCard title="风险矩阵">
                     {group.release === null ? (
                       <>
                         <p className="ar-note">
@@ -328,6 +332,28 @@ export default function AssessmentMatrixSection({
                           emptyMessage="该矩阵版本下本页暂无落点"
                           plots={group.plots}
                         />
+                        {group.release.body.definitionType === "risk-matrix" ? (
+                          <div className="ov-source-row">
+                            {(
+                              [
+                                ["发生可能性 P", group.release.body.matrix.possibilityBands],
+                                ["后果严重性 C", group.release.body.matrix.consequenceBands],
+                              ] as const
+                            ).map(([axis, bands]) => (
+                              <div key={axis}>
+                                <h3>{axis}</h3>
+                                <ul className="ar-ref-list">
+                                  {bands.map((band, index) => (
+                                    <li key={band.bandId}>
+                                      第{index + 1}档 [{band.lower}, {band.upper}
+                                      {index === bands.length - 1 ? "]" : ")"}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                         <dl style={{ marginTop: 12 }}>
                           <FieldRow label="矩阵发布">
                             <VersionRefText reference={group.release.releaseRef.reference} />
@@ -373,20 +399,30 @@ export default function AssessmentMatrixSection({
                                         record.assessmentRecordRef.reference.versionId,
                                     )}
                                   >
-                                    {record.assessmentRecordRef.reference.entityId}
+                                    {record.riskEventSummary ??
+                                      `评估 · ${record.occurredAt.slice(0, 19).replace("T", " ")}`}
                                   </Link>
                                 </td>
                                 <td className="mono">
-                                  {record.matrixPlot.riskMatrixRef.entityId} ·{" "}
                                   {record.matrixPlot.riskMatrixRef.versionId}
                                 </td>
                                 <td className="mono">
-                                  {record.matrixPlot.possibilityBandId} ×{" "}
-                                  {record.matrixPlot.consequenceBandId}
+                                  P {record.likelihoodScore} · C {record.consequenceScore}
                                 </td>
                                 <td className="mono">
-                                  {record.matrixPlot.riskLevelId}（序{" "}
-                                  {record.matrixPlot.riskLevelOrdinal}）
+                                  <RiskBadge
+                                    levelId={record.matrixPlot.riskLevelId}
+                                    ordinal={record.matrixPlot.riskLevelOrdinal}
+                                    displayName={`第 ${record.matrixPlot.riskLevelOrdinal} 级`}
+                                  />
+                                  <TechnicalDetails
+                                    items={[
+                                      {
+                                        label: "矩阵分带",
+                                        value: `${record.matrixPlot.possibilityBandId} × ${record.matrixPlot.consequenceBandId}`,
+                                      },
+                                    ]}
+                                  />
                                 </td>
                               </tr>
                             ))}

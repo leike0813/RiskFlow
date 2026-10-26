@@ -1,22 +1,29 @@
 .rr-empty {
-  padding: 24px 0;
+  padding: var(--space-5) 0;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: center;
 }
 
 .rr-note {
-  margin-top: 12px;
-  font-size: 12px;
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
   color: var(--text-2);
+}
+
+.rr-subline {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
 .rr-node {
   display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 8px 16px;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .rr-node dt {

@@ -277,7 +277,9 @@ export const postQuery = async (input: {
     requestedSpatialScopeRefs: [],
     requestedSourceVersionRefs: [
       ...(input.sourceVersionRefs ??
-        (input.branch === "risk-assessment.read"
+        (input.branch === "risk-assessment.read" ||
+        (input.branch === "warning-response.read" &&
+          input.payload.operation === "feedback-artifact-catalog")
           ? selectedAssessmentSources(input.projectId)
           : [])),
     ],

@@ -12,12 +12,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px 0;
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
 }
 
 .card-title {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   font-weight: 600;
   color: var(--text);
 }
@@ -31,11 +35,11 @@
 }
 
 .card-body {
-  padding: 16px 20px 20px;
+  padding: var(--space-4);
   flex: 1;
   min-height: 0;
 }
 
 .card-header + .card-body {
-  padding-top: 12px;
+  padding-top: var(--space-2);
 }

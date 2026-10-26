@@ -19,6 +19,7 @@ import {
 import {
   ProjectionQueryV1Schema,
   ProjectAccessPresentationV1Schema,
+  MemberProjectPageV1Schema,
   SourceOriginalQueryV1Schema,
   RunSubscriptionRequestV1Schema,
   WorkflowRunRefV1Schema,
@@ -941,7 +942,8 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
     (candidate) =>
       candidate.activationPortKeys !== undefined &&
       candidate.kind !== "source-original" &&
-      candidate.kind !== "project-access",
+      candidate.kind !== "project-access" &&
+      candidate.kind !== "member-projects",
   )) {
     const handler = (request: FastifyRequest, reply: FastifyReply) =>
       runSystem({
@@ -961,6 +963,32 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
   // 端口未注入时本路由不注册，调用方按统一未找到收口，不会得到假空能力。
   const accessPresentation = ports.projectAccessPresentation;
   if (accessPresentation !== undefined) {
+    if (accessPresentation.list !== undefined)
+      app.get("/api/v1/session/projects", async (request, reply) => {
+        const requestId = requestIdFor(request, generateId);
+        const now = requestNow(clock);
+        reply.header("cache-control", "no-store");
+        const token = cookieToken(request);
+        const sessionError = sessionFailure(reply, token, requestId, now);
+        if (sessionError !== undefined) return sessionError;
+        try {
+          const query = z
+            .strictObject({ cursor: IdentifierSchema.optional() })
+            .parse(request.query);
+          const result = await accessPresentation.list!({
+            requestId,
+            requestedAt: asIso(now),
+            sessionToken: token as string,
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+          });
+          return reply
+            .code(200)
+            .type(HTTP_JSON_MEDIA_TYPE_V1)
+            .send(MemberProjectPageV1Schema.parse(result));
+        } catch (error) {
+          return responseFailure(reply, mapHttpError({ error, requestId, now }));
+        }
+      });
     app.get("/api/v1/projects/:projectId/access", async (request, reply) => {
       const requestId = requestIdFor(request, generateId);
       const now = requestNow(clock);

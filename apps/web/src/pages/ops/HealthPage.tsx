@@ -7,6 +7,7 @@
  */
 import { Card } from "../../components/Card";
 import { StatusTag } from "../../components/StatusTag";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import {
   readSystemHealth,
   readSystemIdentity,
@@ -14,6 +15,7 @@ import {
 } from "../../api/agentAuditOperations";
 import {
   HEALTH_STATUS_LABEL,
+  HEALTH_REASON_LABEL,
   STATUS_TONE,
   SystemReadView,
   OpsPage,
@@ -35,7 +37,7 @@ export default function HealthPage() {
   );
 
   return (
-    <OpsPage title="运行与设施健康" subtitle="当前部署登记的安全组件状态与稳定原因码">
+    <OpsPage title="运行与设施健康" subtitle="当前部署的组件状态与说明">
       <SystemReadView
         state={identity.state}
         title="系统管理身份"
@@ -63,36 +65,49 @@ export default function HealthPage() {
                     {view.components.length === 0 ? (
                       <p className="op-muted">当前部署未提供组件健康状态。</p>
                     ) : (
-                      <div className="op-table-wrap">
-                        <table className="op-table">
-                          <thead>
-                            <tr>
-                              <th scope="col">组件标识</th>
-                              <th scope="col">状态</th>
-                              <th scope="col">原因码</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {view.components.map((component) => (
-                              <tr key={component.componentId}>
-                                <td className="mono">{component.componentId}</td>
-                                <td>
-                                  <StatusTag tone={STATUS_TONE[component.status] ?? "neutral"}>
-                                    {HEALTH_STATUS_LABEL[component.status] ?? component.status}
-                                  </StatusTag>
-                                </td>
-                                <td className="mono">
-                                  {component.reasonCode === undefined ? "—" : component.reasonCode}
-                                </td>
+                      <>
+                        <div className="op-table-wrap">
+                          <table className="op-table">
+                            <thead>
+                              <tr>
+                                <th scope="col">组件</th>
+                                <th scope="col">状态</th>
+                                <th scope="col">说明</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody>
+                              {view.components.map((component) => (
+                                <tr key={component.componentId}>
+                                  <td>运行组件</td>
+                                  <td>
+                                    <StatusTag tone={STATUS_TONE[component.status] ?? "neutral"}>
+                                      {HEALTH_STATUS_LABEL[component.status] ?? component.status}
+                                    </StatusTag>
+                                  </td>
+                                  <td>
+                                    {component.reasonCode === undefined
+                                      ? "—"
+                                      : (HEALTH_REASON_LABEL[component.reasonCode] ??
+                                        component.reasonCode)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <TechnicalDetails
+                          items={view.components.flatMap((component, index) => [
+                            {
+                              label: `组件 ${index + 1}`,
+                              value: component.componentId,
+                            },
+                            ...(component.reasonCode === undefined
+                              ? []
+                              : [{ label: `原因码 ${index + 1}`, value: component.reasonCode }]),
+                          ])}
+                        />
+                      </>
                     )}
-                    <p className="op-note">
-                      本区只呈现服务端登记的组件标识、状态与原因码；连接地址、文件路径与队列正文不在此披露。
-                    </p>
                   </Card>
                 </>
               )}

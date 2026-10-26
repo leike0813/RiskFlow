@@ -12,6 +12,7 @@ import type { ReactElement } from "react";
 import { Link } from "react-router-dom";
 
 import { DataTable, type DataTableColumn } from "../components/DataTable";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import {
   clientError,
@@ -32,31 +33,34 @@ import {
   AGENT_ACTION_STATUS_LABELS,
   AGENT_CANDIDATE_DISPOSITION_LABELS,
   AGENT_REJECTION_CLASS_LABELS,
-  AgentBudgetCompare,
   AgentCard,
   AgentEmpty,
   AgentField,
   AgentFields,
-  AgentProposalPanel,
-  KindRefText,
-  VersionRefText,
 } from "./agentShared";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
 
-/** 引用单元格：类别与精确版本一起呈现，只留 entityId 会丢掉「哪类工件」。 */
-const RefCell = ({ value }: { readonly value: unknown }) => <KindRefText {...(value as KindRef)} />;
+const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
+
+const versionValue = (value: { readonly entityId: string; readonly versionId: string }): string =>
+  `${value.entityId} · ${value.versionId}`;
+
+const kindRefValue = (value: KindRef): string => `${value.kind} ${versionValue(value.reference)}`;
 
 const actionColumns: DataTableColumn[] = [
-  { key: "sequence", title: "序号", width: 64, align: "right" },
   {
-    key: "actionId",
-    title: "行动标识",
+    key: "sequence",
+    title: "处理步骤",
     width: 190,
-    render: (row) => <span className="mono">{row.actionId as string}</span>,
+    render: (row) => (
+      <span className="rv-cell-stack">
+        <span>第 {row.sequence as number} 步</span>
+        <span className="rv-muted">{timeLabel(row.recordedAt as string)}</span>
+      </span>
+    ),
   },
-  { key: "actionType", title: "行动类型", width: 150 },
   {
     key: "status",
     title: "状态",
@@ -64,112 +68,127 @@ const actionColumns: DataTableColumn[] = [
     render: (row) => <span>{label(AGENT_ACTION_STATUS_LABELS, row.status as string)}</span>,
   },
   {
-    key: "intentArtifactRef",
-    title: "行动输入引用",
-    render: (row) => <RefCell value={row.intentArtifactRef} />,
-  },
-  {
-    key: "resultRef",
-    title: "行动结果",
-    render: (row) => (row.resultRef === undefined ? "—" : <RefCell value={row.resultRef} />),
-  },
-  { key: "inputTokens", title: "输入 Token", width: 100, align: "right" },
-  { key: "outputTokens", title: "输出 Token", width: 100, align: "right" },
-  {
-    key: "errorCode",
-    title: "错误码",
-    width: 130,
-    render: (row) => <span className="mono">{(row.errorCode as string | undefined) ?? "—"}</span>,
-  },
-  {
-    key: "recordedAt",
-    title: "记录时间",
-    width: 190,
-    render: (row) => <span className="mono">{row.recordedAt as string}</span>,
-  },
-];
-
-const candidateColumns: DataTableColumn[] = [
-  {
-    key: "candidateVersion",
-    title: "候选版本",
-    width: 90,
-    align: "right",
-    // 行级标记挂在版本单元格上：DataTable 不暴露行属性，浏览器验收据此选中候选行。
+    key: "usage",
+    title: "模型用量",
+    width: 160,
     render: (row) => (
-      <span
-        className="mono"
-        data-agent-candidate="true"
-        data-agent-candidate-version={String(row.candidateVersion)}
-      >
-        {row.candidateVersion as number}
+      <span className="rv-muted">
+        输入 {row.inputTokens as number} · 输出 {row.outputTokens as number}
       </span>
     ),
   },
-  { key: "parentCandidateVersion", title: "父候选版本", width: 100, align: "right" },
   {
-    key: "candidateArtifactRef",
-    title: "候选工件",
-    render: (row) => <RefCell value={row.candidateArtifactRef} />,
+    key: "technical",
+    title: "核对",
+    width: 220,
+    render: (row) => (
+      <TechnicalDetails
+        items={[
+          { label: "行动编号", value: String(row.actionId) },
+          { label: "行动类型", value: String(row.actionType) },
+          { label: "行动输入", value: kindRefValue(row.intentArtifactRef as KindRef) },
+          ...(row.resultRef === undefined
+            ? []
+            : [{ label: "行动结果", value: kindRefValue(row.resultRef as KindRef) }]),
+          ...(row.errorCode === undefined
+            ? []
+            : [{ label: "处理说明", value: String(row.errorCode) }]),
+        ]}
+      />
+    ),
   },
+];
+
+const candidateColumns = (onSelect: (version: number) => void): DataTableColumn[] => [
   {
-    key: "incrementArtifactRef",
-    title: "增量工件",
-    render: (row) => <RefCell value={row.incrementArtifactRef} />,
+    key: "candidateVersion",
+    title: "建议",
+    width: 150,
+    // 行级标记挂在版本单元格上：DataTable 不暴露行属性，浏览器验收据此选中候选行。
+    render: (row) => (
+      <span
+        className="rv-cell-stack"
+        data-agent-candidate="true"
+        data-agent-candidate-version={String(row.candidateVersion)}
+      >
+        <span>第 {row.candidateVersion as number} 版</span>
+        <span className="rv-muted">{timeLabel(row.createdAt as string)}</span>
+      </span>
+    ),
   },
   {
     key: "disposition",
-    title: "处置",
+    title: "处理结果",
     width: 100,
     render: (row) => (
       <span>{label(AGENT_CANDIDATE_DISPOSITION_LABELS, row.disposition as string)}</span>
     ),
   },
   {
-    key: "createdAt",
-    title: "生成时间",
-    width: 190,
-    render: (row) => <span className="mono">{row.createdAt as string}</span>,
+    key: "technical",
+    title: "核对",
+    width: 240,
+    render: (row) => (
+      <div>
+        <button
+          type="button"
+          className="ag-page-btn"
+          onClick={() => onSelect(row.candidateVersion as number)}
+        >
+          查看校验
+        </button>
+        <TechnicalDetails
+          items={[
+            { label: "建议", value: kindRefValue(row.candidateArtifactRef as KindRef) },
+            { label: "处理内容", value: kindRefValue(row.incrementArtifactRef as KindRef) },
+            { label: "来源版本", value: `第 ${row.parentCandidateVersion as number} 版` },
+          ]}
+        />
+      </div>
+    ),
   },
 ];
 
 const validationColumns: DataTableColumn[] = [
   {
-    key: "checkId",
-    title: "校验项",
-    width: 200,
-    render: (row) => (
-      <span className="mono" data-agent-validation="true">
-        {row.checkId as string}
-      </span>
-    ),
-  },
-  {
     key: "disposition",
-    title: "处置",
-    width: 100,
+    title: "校验结果",
+    width: 120,
     render: (row) => (
-      <span className={`ag-chip ag-chip--${row.disposition === "accepted" ? "pass" : "fail"}`}>
+      <span
+        className={`ag-chip ag-chip--${row.disposition === "accepted" ? "pass" : "fail"}`}
+        data-agent-validation="true"
+      >
         {row.disposition === "accepted" ? "接受" : "拒绝"}
       </span>
     ),
   },
   {
     key: "rejectionClass",
-    title: "拒绝类别",
-    width: 110,
+    title: "说明",
+    width: 160,
     render: (row) => (
-      <span>{label(AGENT_REJECTION_CLASS_LABELS, (row.rejectionClass as string) ?? "")}</span>
+      <span>
+        {label(AGENT_REJECTION_CLASS_LABELS, (row.rejectionClass as string) ?? "") || "—"}
+      </span>
     ),
   },
   {
-    key: "reasonCode",
-    title: "原因码",
-    render: (row) => <span className="mono">{row.reasonCode as string}</span>,
+    key: "technical",
+    title: "核对",
+    width: 220,
+    render: (row) => (
+      <TechnicalDetails
+        items={[
+          { label: "校验项", value: String(row.checkId) },
+          { label: "校验说明", value: String(row.reasonCode) },
+        ]}
+      />
+    ),
   },
 ];
 
-/** 页失败只在本段呈现：已读项、游标与任务正文都不抹掉。 */
+/** 页失败只在本段呈现：已显示内容与任务正文都不抹掉。 */
 function SegmentFailure({
   segmentId,
   failure,
@@ -180,13 +199,13 @@ function SegmentFailure({
   if (failure === undefined) return null;
   return (
     <p className="ag-note" data-agent-segment-failure={segmentId}>
-      <span className="ag-chip ag-chip--fail">本段读取失败</span>{" "}
-      <span className="mono">{failure.code}</span>，已读事实保留。
+      <span className="ag-chip ag-chip--fail">这部分暂时无法读取</span> 已显示内容保留，可稍后重试（
+      {failure.code}）。
     </p>
   );
 }
 
-/** 每段自己的显式「继续」：读的是该段游标给出的下一页，不共用别人的游标。 */
+/** 每段自己的显式「显示更多」：只读取该部分由服务端给出的下一页。 */
 function SegmentPaging({
   segmentId,
   page,
@@ -198,7 +217,7 @@ function SegmentPaging({
 }): ReactElement {
   return (
     <div className="ag-paging">
-      <span className="ag-muted">已读取 {page.items.length} 项</span>
+      <span className="ag-muted">已显示 {page.items.length} 项</span>
       <button
         type="button"
         className="ag-page-btn"
@@ -206,7 +225,7 @@ function SegmentPaging({
         onClick={onContinue}
         disabled={page.loading || page.nextCursor === undefined}
       >
-        {page.loading ? "读取中…" : "继续"}
+        {page.loading ? "读取中…" : "显示更多"}
       </button>
     </div>
   );
@@ -244,18 +263,19 @@ export function AgentTaskContent({
   if (detail === undefined) {
     return (
       <div className="agent-task-content" data-agent-task-content="true">
-        <AgentCard title="任务事实">
+        <AgentCard title="任务信息">
           <AgentEmpty>
-            {failure === undefined
-              ? "尚未读取到精确任务事实。"
-              : `读取任务详情失败（${failure.code}）。`}
+            {failure === undefined ? "正在读取任务信息…" : "暂时无法读取任务详情，请稍后重试。"}
           </AgentEmpty>
-          {failure?.diagnosticRef === undefined ? null : (
-            <AgentFields>
-              <AgentField label="诊断编号">
-                <RefCell value={failure.diagnosticRef} />
-              </AgentField>
-            </AgentFields>
+          {failure === undefined ? null : (
+            <TechnicalDetails
+              items={[
+                { label: "失败原因", value: failure.code },
+                ...(failure.diagnosticRef === undefined
+                  ? []
+                  : [{ label: "诊断编号", value: kindRefValue(failure.diagnosticRef) }]),
+              ]}
+            />
           )}
           {onRetry === undefined ? null : (
             <div className="ag-btn-row">
@@ -274,18 +294,92 @@ export function AgentTaskContent({
   const confirmationAvailability = detail.actions.find(
     (action) => action.branch === "agent-task.confirm-command",
   )?.availability;
+  const usageRows = [
+    {
+      label: "模型调用",
+      used: budget.ledger.used.modelInvocations,
+      reserved: budget.ledger.reserved.modelInvocations,
+      limit: budget.policy.maxModelInvocations,
+    },
+    {
+      label: "输入用量",
+      used: budget.ledger.used.inputTokens,
+      reserved: budget.ledger.reserved.inputTokens,
+      limit: budget.policy.maxInputTokens,
+    },
+    {
+      label: "输出用量",
+      used: budget.ledger.used.outputTokens,
+      reserved: budget.ledger.reserved.outputTokens,
+      limit: budget.policy.maxOutputTokens,
+    },
+    {
+      label: "上下文用量",
+      used: budget.ledger.used.contextTokens,
+      reserved: budget.ledger.reserved.contextTokens,
+      limit: budget.policy.maxContextTokens,
+    },
+    {
+      label: "工具调用",
+      used: budget.ledger.used.toolInvocations,
+      reserved: budget.ledger.reserved.toolInvocations,
+      limit: budget.policy.maxToolInvocations,
+    },
+    {
+      label: "输入数据",
+      used: budget.ledger.used.inputBytes,
+      reserved: budget.ledger.reserved.inputBytes,
+      limit: budget.policy.maxInputBytes,
+    },
+    {
+      label: "输出数据",
+      used: budget.ledger.used.outputBytes,
+      reserved: budget.ledger.reserved.outputBytes,
+      limit: budget.policy.maxOutputBytes,
+    },
+    {
+      label: "建议数量",
+      used: budget.ledger.used.candidates,
+      reserved: budget.ledger.reserved.candidates,
+      limit: budget.policy.maxCandidates,
+    },
+    {
+      label: "对象数",
+      used: budget.ledger.used.objects,
+      reserved: budget.ledger.reserved.objects,
+      limit: budget.policy.maxObjects,
+    },
+    {
+      label: "补充检索",
+      used: budget.ledger.used.supplementarySearches,
+      reserved: budget.ledger.reserved.supplementarySearches,
+      limit: budget.policy.maxSupplementarySearches,
+    },
+    {
+      label: "修正次数",
+      used: budget.ledger.used.corrections,
+      reserved: budget.ledger.reserved.corrections,
+      limit: budget.policy.maxCorrections,
+    },
+    {
+      label: "瞬时重试",
+      used: budget.ledger.used.transientRetries,
+      reserved: budget.ledger.reserved.transientRetries,
+      limit: budget.policy.maxTransientRetries,
+    },
+  ];
 
   return (
     <div className="agent-task-content" data-agent-task-content="true">
-      <AgentCard title="工具行动" extra={<span className="ag-muted">服务端已登记的安全行动</span>}>
+      <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
         <section
           className="agent-segment"
           data-agent-segment="actions"
-          aria-label="安全工具行动"
+          aria-label="已登记处理步骤"
           aria-busy={actionPage.loading}
         >
           {actionPage.items.length === 0 ? (
-            <AgentEmpty>该任务当前没有已登记的工具行动。</AgentEmpty>
+            <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
           ) : (
             <DataTable
               columns={actionColumns}
@@ -294,29 +388,28 @@ export function AgentTaskContent({
           )}
           <SegmentFailure segmentId="actions" failure={actionPage.failure} />
           <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />
-          <div className="ag-refs">
-            <VersionRefText label="工具策略" reference={ref.toolPolicyRef} />
-          </div>
+          <TechnicalDetails
+            items={[{ label: "工具策略", value: versionValue(ref.toolPolicyRef) }]}
+          />
         </section>
       </AgentCard>
 
-      <AgentCard title="Agent 增量与确定性校验">
+      <AgentCard title="处理建议与规则校验">
         <section
           className="agent-segment"
           data-agent-segment="candidates"
-          aria-label="候选版本"
+          aria-label="处理建议"
           aria-busy={candidatePage.loading}
         >
           {candidatePage.items.length === 0 ? (
-            <AgentEmpty>该任务尚未产出增量候选。</AgentEmpty>
+            <AgentEmpty>本次任务尚未产出处理建议。</AgentEmpty>
           ) : (
             <>
               <DataTable
-                columns={candidateColumns}
+                columns={candidateColumns(selectCandidateVersion)}
                 rows={candidatePage.items.map((item) => ({ ...item }))}
-                onRowClick={(row) => selectCandidateVersion(row.candidateVersion as number)}
               />
-              <p className="ag-note">点击候选行读取该候选版本的逐项确定性校验。</p>
+              <p className="ag-note">选择一条建议，查看它通过或未通过的规则校验。</p>
             </>
           )}
           <SegmentFailure segmentId="candidates" failure={candidatePage.failure} />
@@ -335,8 +428,8 @@ export function AgentTaskContent({
           <header className="ag-subsection-head">
             <h4 className="ag-subsection-title">
               {validationPage.candidateVersion === undefined
-                ? "逐项确定性校验"
-                : `候选 ${validationPage.candidateVersion} 的逐项确定性校验`}
+                ? "规则校验明细"
+                : `第 ${validationPage.candidateVersion} 版建议的规则校验明细`}
             </h4>
             {validationPage.candidateVersion === undefined ? null : (
               <button
@@ -349,9 +442,9 @@ export function AgentTaskContent({
             )}
           </header>
           {validationPage.candidateVersion === undefined ? (
-            <AgentEmpty>选择候选版本后读取该候选的逐项确定性校验。</AgentEmpty>
+            <AgentEmpty>选择一条建议后查看它的规则校验明细。</AgentEmpty>
           ) : validationPage.items.length === 0 ? (
-            <AgentEmpty>该候选没有登记校验项。</AgentEmpty>
+            <AgentEmpty>该建议没有登记校验项。</AgentEmpty>
           ) : (
             <DataTable
               columns={validationColumns}
@@ -367,45 +460,104 @@ export function AgentTaskContent({
         </section>
       </AgentCard>
 
-      <AgentCard title="资源消耗" extra={<span className="ag-muted">原策略上限 / 原台账用量</span>}>
-        <section className="agent-segment" data-agent-segment="budget" aria-label="预算上限与台账">
-          <AgentBudgetCompare budget={budget} />
-          <div className="ag-refs">
-            <VersionRefText label="预算策略" reference={ref.budgetPolicyRef} />
+      <AgentCard title="模型用量" extra={<span className="ag-muted">上限 / 已用 / 已预留</span>}>
+        <section className="agent-segment" data-agent-segment="budget" aria-label="模型用量">
+          <div className="ag-table-wrap">
+            <table className="ag-table">
+              <thead>
+                <tr>
+                  <th>用量项</th>
+                  <th>上限</th>
+                  <th>已用</th>
+                  <th>已预留</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usageRows.map((row) => (
+                  <tr key={row.label}>
+                    <td>{row.label}</td>
+                    <td className="mono">{row.limit ?? "不限"}</td>
+                    <td className="mono">{row.used}</td>
+                    <td className="mono">{row.reserved}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td>当前并发</td>
+                  <td className="mono">{budget.policy.maxConcurrentActions}</td>
+                  <td className="mono">{budget.ledger.currentConcurrency}</td>
+                  <td className="mono">—</td>
+                </tr>
+                <tr>
+                  <td>已用时长</td>
+                  <td className="mono">{budget.policy.maxWallClockMs} 毫秒</td>
+                  <td className="mono">{budget.ledger.activeWallClockMs} 毫秒</td>
+                  <td className="mono">—</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
+          <p className="ag-note">
+            用量上限在任务创建时固定，由系统强制执行；任务用满上限即结束，页面不提供放宽入口。
+          </p>
+          <TechnicalDetails
+            items={[
+              { label: "用量策略", value: versionValue(ref.budgetPolicyRef) },
+              {
+                label: "用量台账",
+                value: `第 ${budget.ledger.ledgerVersion} 版 · ${timeLabel(budget.ledger.changedAt)}`,
+              },
+            ]}
+          />
         </section>
       </AgentCard>
 
-      <AgentCard title="结果、安全失败与提案">
-        <section className="agent-segment" data-agent-segment="result" aria-label="正式结果与提案">
+      <AgentCard title="处理结果">
+        <section className="agent-segment" data-agent-segment="result" aria-label="处理结果">
           {safeError !== undefined ? (
             <AgentFields>
-              <AgentField label="错误码">
-                <span className="mono">{safeError.code}</span>
-              </AgentField>
-              <AgentField label="错误类别">
-                <span className="mono">{safeError.category}</span>
-              </AgentField>
               <AgentField label="是否可重试">
                 {safeError.retryable ? "可重试" : "不可重试"}
               </AgentField>
-              <AgentField label="失败阶段">
-                <span className="mono">{safeError.stage}</span>
-              </AgentField>
-              <AgentField label="发生时间">
-                <span className="mono">{safeError.occurredAt}</span>
-              </AgentField>
+              <AgentField label="发生时间">{timeLabel(safeError.occurredAt)}</AgentField>
             </AgentFields>
           ) : resultRef !== undefined ? (
-            <AgentFields>
-              <AgentField label="正式结果引用">
-                <RefCell value={resultRef} />
-              </AgentField>
-            </AgentFields>
+            <p className="ag-note">已生成正式结果。</p>
           ) : (
-            <AgentEmpty>当前任务尚未产生失败或正式结果引用。</AgentEmpty>
+            <AgentEmpty>本次任务尚未产生处理结果。</AgentEmpty>
           )}
-          <AgentProposalPanel proposal={currentProposal} />
+          {safeError === undefined ? null : (
+            <TechnicalDetails
+              items={[
+                { label: "失败原因", value: safeError.code },
+                { label: "失败类别", value: safeError.category },
+                { label: "失败阶段", value: safeError.stage },
+              ]}
+            />
+          )}
+          {resultRef === undefined ? null : (
+            <TechnicalDetails items={[{ label: "正式结果", value: kindRefValue(resultRef) }]} />
+          )}
+          {currentProposal === undefined ? null : (
+            <AgentFields>
+              <AgentField label="预期效果">{currentProposal.expectedEffect}</AgentField>
+              <AgentField label="提出时间">{timeLabel(currentProposal.proposedAt)}</AgentField>
+            </AgentFields>
+          )}
+          {currentProposal === undefined ? null : (
+            <TechnicalDetails
+              items={[
+                {
+                  label: "提案编号",
+                  value: kindRefValue(currentProposal.commandProposalRef),
+                },
+                { label: "目标对象", value: kindRefValue(currentProposal.targetRef) },
+                {
+                  label: "目标版本",
+                  value: versionValue(currentProposal.expectedTargetVersion),
+                },
+              ]}
+            />
+          )}
           {currentProposal === undefined ? null : (
             <div className="ag-btn-row" data-agent-proposal-decisions="true">
               {(
@@ -458,6 +610,15 @@ export function AgentTaskContent({
                       externalEffects:
                         confirmation === "confirmed" ? currentProposal.externalEffects : [],
                       impact: confirmation === "confirmed" ? "high" : "standard",
+                      summary: {
+                        action: confirmation === "confirmed" ? "确认执行助手提案" : "拒绝助手提案",
+                        target: kindRefValue(currentProposal.targetRef),
+                        impact:
+                          confirmation === "confirmed"
+                            ? currentProposal.externalEffects.join("；") ||
+                              currentProposal.expectedEffect
+                            : "拒绝后不产生任何正式结果",
+                      },
                       commandId: request.envelope.commandId,
                       idempotencyKey: request.envelope.idempotencyKey,
                       request,
@@ -484,12 +645,12 @@ export function AgentTaskContent({
           {detailHref === undefined ? null : (
             <div className="ag-btn-row">
               <Link className="ag-btn" to={detailHref}>
-                查看精确任务与提案
+                查看任务详情
               </Link>
             </div>
           )}
           <p className="ag-note">
-            失败正文与模型输出留在受保护工件里；正文只呈现结构化安全错误与可审计引用。
+            失败详情与模型输出留在受保护工件里；此处只呈现结构化失败说明与可核对引用。
           </p>
         </section>
       </AgentCard>

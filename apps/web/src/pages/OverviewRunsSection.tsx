@@ -12,7 +12,7 @@ import { ProjectRevisionRefV1Schema, type ProjectRevisionRefV1 } from "@riskflow
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
-import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   listIdentificationRuns,
@@ -23,7 +23,7 @@ import {
   type RiskOverviewRunPageView,
   type RunSummaryItemView,
 } from "../api/operations";
-import { NextPageButton, VersionRefText, tableRow } from "./assessmentResponseShared";
+import { NextPageButton, tableRow } from "./assessmentResponseShared";
 import { RunStatusTag, STAGE_LABEL } from "./identificationShared";
 
 /** 识别运行表：行可跳识别运行详情；触发原因仅在服务端返回登记事实时呈现。 */
@@ -42,28 +42,24 @@ function IdentificationRunsSection() {
 
   const columns: DataTableColumn[] = [
     {
-      key: "runRef",
-      title: "运行标识",
-      width: 210,
+      key: "task",
+      title: "识别运行",
+      width: 230,
       render: (row) => {
         const item = tableRow<IdentificationRunListItemView>(row);
         return (
-          <Link
-            to={projectPath(
-              `/identification/runs/${encodeURIComponent(item.runRef.reference.entityId)}`,
-            )}
-            className="mono"
-          >
-            {item.runRef.reference.entityId}
-          </Link>
+          <div>
+            <Link
+              to={projectPath(
+                `/identification/runs/${encodeURIComponent(item.runRef.reference.entityId)}`,
+              )}
+            >
+              识别运行
+            </Link>
+            <div className="rr-dim">{item.startedAt.slice(0, 16).replace("T", " ")}</div>
+          </div>
         );
       },
-    },
-    {
-      key: "type",
-      title: "类型",
-      width: 80,
-      render: () => <StatusTag tone="neutral">识别</StatusTag>,
     },
     {
       key: "status",
@@ -79,22 +75,22 @@ function IdentificationRunsSection() {
       width: 190,
       render: (row) => {
         const { stage } = tableRow<IdentificationRunListItemView>(row);
-        const label = STAGE_LABEL[stage];
-        return (
-          <span>
-            <span className="mono">{stage}</span>
-            {label !== undefined && <span className="rr-dim"> · {label}</span>}
-          </span>
-        );
+        return <span>{STAGE_LABEL[stage] ?? "阶段名称未登记"}</span>;
       },
     },
-    { key: "startedBy", title: "启动者", width: 130 },
     {
-      key: "startedAt",
-      title: "启动时间",
-      width: 200,
+      key: "startedBy",
+      title: "启动者",
+      width: 130,
       render: (row) => (
-        <span className="mono">{tableRow<IdentificationRunListItemView>(row).startedAt}</span>
+        <div>
+          <span>已登记账号</span>
+          <TechnicalDetails
+            items={[
+              { label: "启动者", value: tableRow<IdentificationRunListItemView>(row).startedBy },
+            ]}
+          />
+        </div>
       ),
     },
     {
@@ -120,14 +116,23 @@ function IdentificationRunsSection() {
       onRetry={retry}
     >
       {(page) => (
-        <Card
-          title="识别运行"
-          extra={<span>来源：risk-identification.run-list · 行点击进入详情</span>}
-        >
+        <Card title="识别运行">
           {page.items.length === 0 ? (
             <div className="rr-dim">当前工程暂无识别运行</div>
           ) : (
-            <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+            <>
+              <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+              <TechnicalDetails
+                items={page.items.flatMap((item, index) => [
+                  {
+                    label: `识别运行 ${index + 1}`,
+                    value: `${item.runRef.reference.entityId} · ${item.runRef.reference.versionId}`,
+                  },
+                  { label: `阶段代码 ${index + 1}`, value: item.stage },
+                  { label: `启动时间 ${index + 1}`, value: item.startedAt },
+                ])}
+              />
+            </>
           )}
           <NextPageButton
             nextCursor={page.nextCursor}
@@ -245,9 +250,7 @@ function ChainRunsSection({
   if (blocked === "unlocatable") {
     return (
       <Card title="评估与处置链运行">
-        <div className="rr-dim">
-          地址中的工程修订无法定位到当前工程，请检查链接中的 revision 参数。
-        </div>
+        <div className="rr-dim">地址中的工程版本无法定位，请返回总览后重新进入。</div>
       </Card>
     );
   }
@@ -273,28 +276,24 @@ function ChainRunsSection({
 
   const columns: DataTableColumn[] = [
     {
-      key: "workflowRunRef",
-      title: "运行标识",
-      width: 210,
+      key: "task",
+      title: "链运行",
+      width: 260,
       render: (row) => {
         const { entityId, versionId } = tableRow<RunSummaryItemView>(row).workflowRunRef.reference;
         return (
-          <Link
-            className="mono"
-            to={projectPath(
-              `/assessment/runs/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`,
-            )}
-          >
-            {entityId}
-          </Link>
+          <div>
+            <Link
+              to={projectPath(
+                `/assessment/runs/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`,
+              )}
+            >
+              评估与处置链运行
+            </Link>
+            <div className="rr-dim">时间未登记</div>
+          </div>
         );
       },
-    },
-    {
-      key: "type",
-      title: "类型",
-      width: 80,
-      render: () => <StatusTag tone="neutral">链运行</StatusTag>,
     },
     {
       key: "status",
@@ -302,45 +301,46 @@ function ChainRunsSection({
       width: 110,
       render: (row) => <RunStatusTag status={tableRow<RunSummaryItemView>(row).status} />,
     },
-    {
-      key: "entryIdentity",
-      title: "入口身份",
-      render: (row) => (
-        // 入口身份是精确版本引用：实体与版本都呈现，迁移不得丢掉版本维度。
-        <VersionRefText reference={tableRow<RunSummaryItemView>(row).entryIdentity} />
-      ),
-    },
-    {
-      key: "parentRunRef",
-      title: "父运行",
-      width: 210,
-      render: (row) => {
-        const { parentRunRef } = tableRow<RunSummaryItemView>(row);
-        return parentRunRef === undefined ? (
-          <span className="rr-dim">—</span>
-        ) : (
-          <span className="mono">{parentRunRef.reference.entityId}</span>
-        );
-      },
-    },
   ];
 
   return (
     <PageStateView
       state={state}
       title="评估与处置链运行"
-      emptyMessage="当前工程修订暂无链运行投影"
-      forbiddenHint="暂无可证明的链运行摘要，或当前角色不具备投影读取权限"
+      emptyMessage="当前工程修订暂无链运行记录"
+      forbiddenHint="暂无可证明的链运行摘要，或当前角色不具备读取权限"
       onRetry={retry}
     >
       {(result) => (
-        <Card title="评估与处置链运行" extra={<span>来源：risk-overview 投影 · 只读</span>}>
+        <Card title="评估与处置链运行">
           {result.kind === "no-revision" ? (
             <div className="rr-dim">工程修订尚未就绪，链运行摘要暂不可用</div>
           ) : result.page.items.length === 0 ? (
-            <div className="rr-dim">当前工程修订暂无链运行投影</div>
+            <div className="rr-dim">当前工程修订暂无链运行记录</div>
           ) : (
-            <DataTable columns={columns} rows={result.page.items.map((item) => ({ ...item }))} />
+            <>
+              <DataTable columns={columns} rows={result.page.items.map((item) => ({ ...item }))} />
+              <TechnicalDetails
+                items={result.page.items.flatMap((item, index) => [
+                  {
+                    label: `链运行 ${index + 1}`,
+                    value: `${item.workflowRunRef.reference.entityId} · ${item.workflowRunRef.reference.versionId}`,
+                  },
+                  {
+                    label: `入口身份 ${index + 1}`,
+                    value: `${item.entryIdentity.entityId} · ${item.entryIdentity.versionId}`,
+                  },
+                  ...(item.parentRunRef === undefined
+                    ? []
+                    : [
+                        {
+                          label: `父运行 ${index + 1}`,
+                          value: `${item.parentRunRef.reference.entityId} · ${item.parentRunRef.reference.versionId}`,
+                        },
+                      ]),
+                ])}
+              />
+            </>
           )}
           <NextPageButton
             nextCursor={result.kind === "page" ? result.page.nextCursor : undefined}
@@ -354,10 +354,7 @@ function ChainRunsSection({
             }}
           />
           {result.kind === "page" && (
-            <p className="ar-note">
-              投影结果引用：
-              <VersionRefText reference={result.page.queryResultRef.reference} />{" "}
-              {/* 报告来源由已登记的查询结果引用给出：用户不手拼技术身份。 */}
+            <div className="ar-note">
               <Link
                 className="ar-note"
                 to={projectPath(
@@ -366,7 +363,15 @@ function ChainRunsSection({
               >
                 导出报告
               </Link>
-            </p>
+              <TechnicalDetails
+                items={[
+                  {
+                    label: "查询结果",
+                    value: `${result.page.queryResultRef.reference.entityId} · ${result.page.queryResultRef.reference.versionId}`,
+                  },
+                ]}
+              />
+            </div>
           )}
         </Card>
       )}

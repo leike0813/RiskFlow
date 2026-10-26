@@ -428,6 +428,10 @@ export const createDeploymentApiPortsV1 = (options) => {
     artifactStore: options.artifactStore,
     // 精确登记工件的 manifest 读取接缝（design D-06）：治理读按登记用途一次选择正文。
     readManifest: options.readManifest,
+    readIndicatorSystemForConfiguration:
+      options.assessmentConfiguration?.readIndicatorSystemForConfiguration.bind(
+        options.assessmentConfiguration,
+      ),
     ...(options.knowledgeGovernanceReadAuthorizer === undefined
       ? {}
       : { authorizeDownstream: options.knowledgeGovernanceReadAuthorizer }),

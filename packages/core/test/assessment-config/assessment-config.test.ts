@@ -118,6 +118,24 @@ describe("strict configuration document parsing", () => {
   const measureLibrary = assessmentConfigurationDocumentOf(set, "measure-library");
   const deviationPolicy = assessmentConfigurationDocumentOf(set, "deviation-policy");
 
+  it.each([undefined, "  地表沉降  "])("保留可选指标名称：%s", (name) => {
+    const document = parseAssessmentConfigurationDocument(
+      {
+        ...indicatorSystem,
+        content: {
+          indicators: indicatorSystem.content.indicators.map((indicator) => ({
+            ...indicator,
+            ...(name === undefined ? {} : { name }),
+          })),
+        },
+      },
+      targetRef,
+    );
+    if (document.definitionType !== "indicator-system")
+      throw new Error("expected indicator system");
+    expect(document.content.indicators[0]?.name).toBe(name?.trim());
+  });
+
   it.each([
     ["unknown envelope field", { ...weightSet, formula: "score * 2" }],
     [

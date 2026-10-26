@@ -7,8 +7,7 @@
  * 系统读不依赖工程上下文：这些路由在 EngineeringGate 之外，没有 ?project=
  * 也照常读取；只有明确带工程的已登记来源读才由页面自己决定是否停在 idle。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import AppShell from "../../components/AppShell";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { PageStateView } from "../../components/PageStateView";
 import { SectionTabs } from "../../components/SectionTabs";
 import { C09HttpError } from "../../api/client";
@@ -86,8 +85,7 @@ const OPS_TABS = [
 ];
 
 /**
- * 系统页外框：与业务页同一 AppShell，但 activeNav 恒为 null——
- * 系统管理不是第八项一级业务导航，只从顶栏账号区辅助入口进入。
+ * 系统页只保留页面内容；导航与上下文由唯一的生产壳层提供。
  */
 export function OpsPage({
   title,
@@ -99,7 +97,7 @@ export function OpsPage({
   readonly children: ReactNode;
 }) {
   return (
-    <AppShell activeNav={null}>
+    <Fragment>
       <div className="page">
         <header className="page-header">
           <div>
@@ -110,7 +108,7 @@ export function OpsPage({
         <SectionTabs items={OPS_TABS} />
         {children}
       </div>
-    </AppShell>
+    </Fragment>
   );
 }
 
@@ -229,6 +227,13 @@ export const HEALTH_STATUS_LABEL: Record<string, string> = {
   unavailable: "不可用",
   degraded: "降级",
   unknown: "未知",
+};
+
+export const HEALTH_REASON_LABEL: Record<string, string> = {
+  PROBE_NOT_CONFIGURED: "未配置运行检查",
+  PROBE_FAILED: "运行检查失败",
+  PROBE_TIMED_OUT: "运行检查超时",
+  MODEL_DEPLOYMENT_NOT_CONFIGURED: "模型部署尚未配置",
 };
 
 export const SOURCE_PARSE_STATUS_LABEL: Record<string, string> = {

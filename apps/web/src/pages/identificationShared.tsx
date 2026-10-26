@@ -17,7 +17,7 @@ export const IDENTIFICATION_ROUTE_TITLES = {
   "/identification/runs/:runId": "识别任务详情",
   "/identification/records": "风险记录",
   "/identification/records/:recordId": "风险记录详情",
-  "/identification/graph": "关联图谱",
+  "/identification/graph": "工序风险关联图谱",
   "/identification/process-model": "工序模型",
 } as const satisfies Record<string, string>;
 
@@ -79,6 +79,21 @@ export const ACCEPTANCE_KIND_LABEL: Record<string, string> = {
   automatic: "自动验收",
   review: "人工复核验收",
 };
+
+/** 复核类型中文呈现（契约 ReviewTypeV1 五值，UI 不扩张取值）。 */
+export const REVIEW_TYPE_LABEL: Record<string, string> = {
+  "identification-group": "识别候选复核",
+  "knowledge-revision": "知识草案复核",
+  "rule-conflict": "规则冲突复核",
+  "response-candidate": "处置建议复核",
+  "calibration-suggestion": "校准建议复核",
+};
+
+/**
+ * 工序节点业务名称只在所属读面登记后呈现；名称缺失时明确说未登记，
+ * 不以节点编号冒充名称，也不猜测。
+ */
+export const processNodeLabel = (name?: string): string => name?.trim() || "名称未登记";
 
 export const MERGE_GROUP_STATUS_LABEL: Record<string, string> = {
   accepted: "已验收",

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
@@ -15,15 +15,17 @@ import {
   locateWarningResponseRecord,
   prepareWarningTaskClosure,
   readWarningDecision,
+  readRiskRecord,
   readWarningResponseResolve,
   readWarningTask,
   readWarningTaskRelations,
   sendWarningTaskClosure,
   type KindRef,
+  type RiskRecordDetailView,
   type WarningResponseResolveView,
   type WarningTaskView,
 } from "../api/operations";
-import { FieldRow, VersionRefText } from "./assessmentResponseShared";
+import { FieldRow } from "./assessmentResponseShared";
 import ResponseRecommendationSection from "./ResponseRecommendationSection";
 import ResponseForecastSection from "./ResponseForecastSection";
 import ResponseExecutionSection from "./ResponseExecutionSection";
@@ -41,6 +43,24 @@ import {
   type ResponseRelationKind,
 } from "./responseShared";
 import "./assessment-response.css";
+
+const TASK_STATUS_LABEL: Readonly<Record<string, string>> = {
+  open: "持续归集",
+  closed: "已停止归集",
+};
+
+const DECISION_LABEL: Readonly<Record<string, string>> = {
+  adopted: "已采纳",
+  declined: "已拒绝",
+};
+
+type ResponseEightRingStep = (typeof RESPONSE_EIGHT_RING_STEPS)[number];
+
+const relationOfStep = (step: ResponseEightRingStep): ResponseRelationKind =>
+  step === "deviation" ? "feedback" : step;
+
+const stepLabel = (step: ResponseEightRingStep): string =>
+  step === "deviation" ? "偏差" : RESPONSE_RELATION_LABELS[step];
 
 /**
  * 处置任务工作区（design D-01、D-06、D-07、D-08）。
@@ -93,6 +113,21 @@ export default function WarningTaskPage() {
     ],
   );
 
+  const loadedTask = task.state.kind === "ready" ? task.state.value : undefined;
+  const riskRecord = usePageQuery<RiskRecordDetailView | null>(
+    (projectId, signal) =>
+      loadedTask?.riskInput.kind === "standardized-risk-record"
+        ? readRiskRecord(projectId, { riskRecordRef: loadedTask.riskInput }, signal)
+        : Promise.resolve(null),
+    [
+      loadedTask?.riskInput.kind,
+      loadedTask?.riskInput.reference.entityId,
+      loadedTask?.riskInput.reference.versionId,
+    ],
+  );
+  const riskEvent =
+    riskRecord.state.kind === "ready" ? riskRecord.state.value?.record.riskEvent : undefined;
+
   const resolve = usePageQuery<WarningResponseResolveView>(
     (projectId, signal) =>
       invalidSelection || taskId === undefined
@@ -129,6 +164,19 @@ export default function WarningTaskPage() {
 
   const activeTab: ResponseRelationKind =
     selection.tab.kind === "selected" ? selection.tab.value : RESPONSE_RELATION_KINDS[0];
+
+  const stepContext = JSON.stringify([
+    taskId,
+    selection.version.kind === "selected" ? selection.version.value : "",
+    activeTab,
+  ]);
+  const [stepState, setStepState] = useState<{
+    readonly context: string;
+    readonly step: ResponseEightRingStep;
+  }>();
+  // 偏差与反馈共用 feedback 关系；页内保留最后点开的环，URL 仍只表达正式关系。
+  const activeStep: ResponseEightRingStep =
+    stepState?.context === stepContext ? stepState.step : activeTab;
 
   const relations = usePageQuery(
     (projectId, signal) =>
@@ -204,6 +252,19 @@ export default function WarningTaskPage() {
     setSearchParams(next, { replace: false });
   };
 
+  const selectStep = (step: ResponseEightRingStep): void => {
+    const relation = relationOfStep(step);
+    setStepState({
+      context: JSON.stringify([
+        taskId,
+        selection.version.kind === "selected" ? selection.version.value : "",
+        relation,
+      ]),
+      step,
+    });
+    selectTab(relation);
+  };
+
   const selectRecord = (ref: KindRef): void => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", activeTab);
@@ -237,6 +298,11 @@ export default function WarningTaskPage() {
         },
       ],
       expectedFacts: ["warning-response-task-closure:v1"],
+      summary: {
+        action: "关闭处置任务",
+        target: "当前处置任务",
+        impact: "关闭后停止归集后续预警；风险状态及既有记录保留。",
+      },
       externalEffects: ["停止该处置任务后续预警归集；不表示风险解除，不取消既有运行"],
       impact: "high",
       commandId: request.envelope.commandId,
@@ -246,15 +312,12 @@ export default function WarningTaskPage() {
   };
 
   return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">处置任务</h1>
-            <p className="page-subtitle">任务登记事实、七类处置关系与选定记录正文</p>
+            <h1 className="page-title">{riskEvent ?? "处置任务"}</h1>
+            <p className="page-subtitle">处置任务 · 预警、建议、执行与反馈</p>
           </div>
           <nav className="wc-filter" aria-label="处置域二级入口">
             {[
@@ -281,49 +344,38 @@ export default function WarningTaskPage() {
               onRetry={task.retry}
             >
               {(value) => (
-                <Card title="任务登记">
-                  <dl>
-                    <FieldRow label="任务引用">
-                      <VersionRefText reference={value.taskRef.reference} />
-                    </FieldRow>
-                    <FieldRow label="状态">
+                <Card title={riskEvent ?? "任务概览"}>
+                  <p className="ar-note">
+                    {value.status === "open"
+                      ? "该任务正在接收后续预警归集。"
+                      : "该任务已停止接收后续预警归集；此状态不表示风险解除，既有事实仍保留。"}
+                  </p>
+                  <dl style={{ marginTop: 12 }}>
+                    <FieldRow label="任务状态">
                       <StatusTag tone={value.status === "open" ? "review" : "success"}>
-                        {value.status}
+                        {TASK_STATUS_LABEL[value.status] ?? "状态已登记"}
                       </StatusTag>
                     </FieldRow>
-                    <FieldRow label="风险输入">
-                      <VersionRefText
-                        label={value.riskInput.kind}
-                        reference={value.riskInput.reference}
-                      />
+                    <FieldRow label="风险主体">
+                      {value.riskInput.kind === "external-risk-event"
+                        ? "外部风险事件"
+                        : (riskEvent ??
+                          (riskRecord.state.kind === "error"
+                            ? "风险名称暂不可读"
+                            : "正在读取风险名称"))}
                     </FieldRow>
-                    <FieldRow label="空间范围">
-                      <VersionRefText reference={value.spatialScopeRef.reference} />
-                    </FieldRow>
-                    <FieldRow label="登记时间">
-                      <span className="mono">{value.occurredAt}</span>
-                    </FieldRow>
+                    <FieldRow label="开立时间">{value.occurredAt.replace("T", " ")}</FieldRow>
                     {value.closure === undefined ? null : (
-                      <FieldRow label="关闭事实">
-                        <dl>
-                          <FieldRow label="前驱版本">
-                            <VersionRefText reference={value.closure.previousTaskRef.reference} />
-                          </FieldRow>
-                          <FieldRow label="关闭原因">
-                            <span className="mono">{value.closure.reasonCode}</span>
-                          </FieldRow>
-                          <FieldRow label="操作者">
-                            <span className="mono">{value.closure.actorId}</span>
-                          </FieldRow>
-                          <FieldRow label="发生时间">
-                            <span className="mono">{value.closure.occurredAt}</span>
-                          </FieldRow>
-                        </dl>
-                      </FieldRow>
+                      <>
+                        <FieldRow label="关闭时间">
+                          {value.closure.occurredAt.replace("T", " ")}
+                        </FieldRow>
+                        <FieldRow label="关闭原因">已登记关闭原因</FieldRow>
+                      </>
                     )}
                   </dl>
                   {value.closure === undefined ? (
-                    <p className="ar-note">
+                    <p className="ar-note" style={{ marginTop: 12 }}>
                       关闭只终止该任务后续预警归集，不代表风险解除，也不取消既有运行。
                     </p>
                   ) : null}
@@ -378,106 +430,172 @@ export default function WarningTaskPage() {
                           setSearchParams(next, { replace: true });
                         }}
                       />
-                      <p className="ar-note">
-                        关闭是高影响操作：确认后追加新的 closed 版本，当前版本随后失效。
-                      </p>
                     </div>
                   ) : null}
+                  <TechnicalDetails
+                    items={[
+                      {
+                        label: "处置任务",
+                        value: `${value.taskRef.reference.entityId} · ${value.taskRef.reference.versionId}`,
+                      },
+                      {
+                        label: "风险输入",
+                        value: `${value.riskInput.reference.entityId} · ${value.riskInput.reference.versionId}`,
+                      },
+                      {
+                        label: "空间范围",
+                        value: `${value.spatialScopeRef.reference.entityId} · ${value.spatialScopeRef.reference.versionId}`,
+                      },
+                      ...(value.closure === undefined
+                        ? []
+                        : [
+                            {
+                              label: "关闭前任务版本",
+                              value: `${value.closure.previousTaskRef.reference.entityId} · ${value.closure.previousTaskRef.reference.versionId}`,
+                            },
+                            { label: "关闭原因码", value: value.closure.reasonCode },
+                            { label: "关闭操作者", value: value.closure.actorId },
+                            {
+                              label: "关闭审计",
+                              value: `${value.closure.auditTrailRef.reference.entityId} · ${value.closure.auditTrailRef.reference.versionId}`,
+                            },
+                          ]),
+                    ]}
+                  />
                 </Card>
               )}
             </PageStateView>
 
             {taskRef === null ? null : (
-              <>
-                <Card title="处置事实" style={{ marginTop: 16 }}>
-                  <div className="wc-filter" role="group" aria-label="八环事实">
-                    <span className="wc-filter-label">事实链</span>
-                    {RESPONSE_EIGHT_RING_STEPS.map((step) => (
-                      <button
-                        key={step}
-                        type="button"
-                        className={`wc-chip${activeTab === (step === "deviation" ? "feedback" : step) ? " wc-chip--active" : ""}`}
-                        onClick={() => selectTab(step === "deviation" ? "feedback" : step)}
-                      >
-                        {step === "deviation" ? "偏差" : RESPONSE_RELATION_LABELS[step]}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="ar-note">
-                    八环是可缺席的事实组织，不是必须顺序完成的状态机，也不表达进度。
-                  </p>
-                  <PageStateView
-                    state={relations.state}
-                    title="处置关系"
-                    emptyMessage="该类关系当前没有已登记引用"
-                    onRetry={relations.retry}
-                  >
-                    {(page) => (
-                      <>
-                        <ul className="ar-ref-list">
-                          {page.relations.refs.map((ref) => (
-                            <li
-                              key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}
-                            >
-                              <button
-                                type="button"
-                                className="ar-chip mono"
-                                onClick={() => selectRecord(ref)}
-                              >
-                                {ref.reference.entityId}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                        {page.nextCursor === undefined ? null : (
-                          <div className="ar-next-page">
+              <Card title="处置闭环" style={{ marginTop: 16 }}>
+                <div role="group" aria-label="八环事实">
+                  <ol className="wrt-timeline">
+                    {RESPONSE_EIGHT_RING_STEPS.map((step, index) => {
+                      const label = stepLabel(step);
+                      const selected = step === activeStep;
+                      return (
+                        <li key={step} className={`wrt-step${selected ? " wrt-step--active" : ""}`}>
+                          <span className="wrt-step-index" aria-hidden="true">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                          <span className="wrt-step-rail" aria-hidden="true" />
+                          <div className="wrt-step-main">
                             <button
                               type="button"
-                              className="ar-chip"
-                              onClick={() => {
-                                if (page.nextCursor !== undefined)
-                                  setCursorState({ key: relationContext, value: page.nextCursor });
-                              }}
+                              className="wrt-step-button"
+                              aria-expanded={selected}
+                              onClick={() => selectStep(step)}
                             >
-                              续页（{RESPONSE_RELATION_LABELS[activeTab]}）
+                              {label}
                             </button>
+                            {selected ? (
+                              <div className="wrt-step-content" id={`wrt-step-${step}`}>
+                                <PageStateView
+                                  state={relations.state}
+                                  title={`${label}关系`}
+                                  emptyMessage="本环节暂无已登记事实。"
+                                  onRetry={relations.retry}
+                                >
+                                  {(page) => (
+                                    <>
+                                      {page.relations.refs.length === 0 ? (
+                                        <p className="ar-note">本环节暂无已登记事实。</p>
+                                      ) : (
+                                        <>
+                                          <ul className="ar-ref-list">
+                                            {page.relations.refs.map((ref, recordIndex) => {
+                                              const recordSelected =
+                                                selectedRecordRef !== null &&
+                                                selectedRecordRef.kind === ref.kind &&
+                                                selectedRecordRef.reference.entityId ===
+                                                  ref.reference.entityId &&
+                                                selectedRecordRef.reference.versionId ===
+                                                  ref.reference.versionId;
+                                              return (
+                                                <li
+                                                  key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}
+                                                >
+                                                  <button
+                                                    type="button"
+                                                    className={`ar-chip${recordSelected ? " wrt-record-chip--active" : ""}`}
+                                                    aria-current={
+                                                      recordSelected ? "true" : undefined
+                                                    }
+                                                    onClick={() => selectRecord(ref)}
+                                                  >
+                                                    {label} {recordIndex + 1}
+                                                  </button>
+                                                </li>
+                                              );
+                                            })}
+                                          </ul>
+                                          <TechnicalDetails
+                                            items={page.relations.refs.map((ref, recordIndex) => ({
+                                              label: `${label} ${recordIndex + 1}`,
+                                              value: `${ref.reference.entityId} · ${ref.reference.versionId}`,
+                                            }))}
+                                          />
+                                        </>
+                                      )}
+                                      {page.nextCursor === undefined ? null : (
+                                        <div className="ar-next-page">
+                                          <button
+                                            type="button"
+                                            className="ar-chip"
+                                            onClick={() => {
+                                              if (page.nextCursor !== undefined)
+                                                setCursorState({
+                                                  key: relationContext,
+                                                  value: page.nextCursor,
+                                                });
+                                            }}
+                                          >
+                                            续页（{label}）
+                                          </button>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+                                </PageStateView>
+                                {selectedRecordRef === null && activeTab === "execution" ? (
+                                  <ResponseExecutionSection context={{ taskRef }} />
+                                ) : selectedRecordRef === null ? (
+                                  relations.state.kind === "ready" &&
+                                  relations.state.value.relations.refs.length > 0 ? (
+                                    <p className="ar-note">选择一条记录查看正文。</p>
+                                  ) : null
+                                ) : (
+                                  <PageStateView
+                                    state={located.state}
+                                    title={`${label}正文`}
+                                    emptyMessage="该记录暂无登记事实"
+                                    onRetry={located.retry}
+                                  >
+                                    {() => (
+                                      <div className="ar-scroll">
+                                        <ResponseRecordBody
+                                          relation={activeTab}
+                                          recordRef={selectedRecordRef}
+                                          taskRef={taskRef}
+                                        />
+                                      </div>
+                                    )}
+                                  </PageStateView>
+                                )}
+                              </div>
+                            ) : null}
                           </div>
-                        )}
-                      </>
-                    )}
-                  </PageStateView>
-                </Card>
-
-                <Card title="选定记录" style={{ marginTop: 16 }}>
-                  {selectedRecordRef === null && activeTab === "execution" ? (
-                    <ResponseExecutionSection context={{ taskRef }} />
-                  ) : selectedRecordRef === null ? (
-                    <p className="ar-note">从上方关系中选择一条记录查看其正文。</p>
-                  ) : (
-                    <PageStateView
-                      state={located.state}
-                      title="记录正文"
-                      emptyMessage="该记录暂无登记事实"
-                      onRetry={located.retry}
-                    >
-                      {() => (
-                        <div className="ar-scroll">
-                          <ResponseRecordBody
-                            relation={activeTab}
-                            recordRef={selectedRecordRef}
-                            taskRef={taskRef}
-                          />
-                        </div>
-                      )}
-                    </PageStateView>
-                  )}
-                </Card>
-              </>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              </Card>
             )}
           </>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -525,30 +643,50 @@ function ResponseDecisionBody({ recordRef }: { readonly recordRef: KindRef }) {
     <PageStateView state={decision.state} title="人工决定" onRetry={decision.retry}>
       {(value) => (
         <Card title="人工决定">
+          <p className="ar-note">
+            本决定只登记对正式处置建议的人工采纳或拒绝；现场执行与效果预测仍是独立事实。
+          </p>
           <dl>
-            <FieldRow label="决定引用">
-              <VersionRefText reference={value.routeDecisionRef.reference} />
-            </FieldRow>
-            <FieldRow label="决定">
+            <FieldRow label="决定结论">
               <StatusTag tone={value.state === "adopted" ? "success" : "review"}>
-                {value.state}
+                {DECISION_LABEL[value.state] ?? "人工决定已登记"}
               </StatusTag>
             </FieldRow>
-            <FieldRow label="操作者">{value.decidedByActorId}</FieldRow>
-            <FieldRow label="发生时间">{value.decidedAt}</FieldRow>
-            <FieldRow label="原因码">{value.reasonCode}</FieldRow>
-            <FieldRow label="正式建议">
-              <VersionRefText reference={value.recommendationRef.reference} />
+            <FieldRow label="决定时间">{value.decidedAt.replace("T", " ")}</FieldRow>
+            <FieldRow label="后续路径">
+              {value.state === "adopted"
+                ? value.forecastRunRef === undefined
+                  ? "已采纳，尚未登记预测运行"
+                  : "已采纳，并已建立真实预测运行"
+                : "已拒绝，不产生效果预测"}
             </FieldRow>
-            <FieldRow label="所属任务">
-              <VersionRefText reference={value.taskRef.reference} />
-            </FieldRow>
-            {value.forecastRunRef === undefined ? null : (
-              <FieldRow label="预测运行">
-                <VersionRefText reference={value.forecastRunRef.reference} />
-              </FieldRow>
-            )}
           </dl>
+          <TechnicalDetails
+            items={[
+              {
+                label: "人工决定",
+                value: `${value.routeDecisionRef.reference.entityId} · ${value.routeDecisionRef.reference.versionId}`,
+              },
+              { label: "决定操作者", value: value.decidedByActorId },
+              { label: "原因码", value: value.reasonCode },
+              {
+                label: "正式建议",
+                value: `${value.recommendationRef.reference.entityId} · ${value.recommendationRef.reference.versionId}`,
+              },
+              {
+                label: "所属任务",
+                value: `${value.taskRef.reference.entityId} · ${value.taskRef.reference.versionId}`,
+              },
+              ...(value.forecastRunRef === undefined
+                ? []
+                : [
+                    {
+                      label: "预测运行",
+                      value: `${value.forecastRunRef.reference.entityId} · ${value.forecastRunRef.reference.versionId}`,
+                    },
+                  ]),
+            ]}
+          />
         </Card>
       )}
     </PageStateView>

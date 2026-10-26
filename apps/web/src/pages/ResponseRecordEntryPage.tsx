@@ -1,9 +1,8 @@
 import { useEffect, useMemo, type ReactElement } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
-import { useEngineering, usePageQuery } from "../api/engineering";
+import { usePageQuery } from "../api/engineering";
 import {
   locateWarningResponseRecord,
   readWarningResponseResolve,
@@ -35,7 +34,6 @@ import "./assessment-response.css";
 export default function ResponseRecordEntryPage() {
   const params = useParams<Record<string, string | undefined>>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { selector } = useEngineering();
   const navigate = useNavigate();
 
   const legacy = useMemo(
@@ -159,10 +157,7 @@ export default function ResponseRecordEntryPage() {
 
   if (legacy.kind === "invalid") {
     return (
-      <AppShell
-        activeNav="warnings"
-        agentContext={selector.projectId === null ? [] : [selector.projectId]}
-      >
+      <>
         <div className="page">
           <header className="page-header">
             <div>
@@ -174,17 +169,14 @@ export default function ResponseRecordEntryPage() {
             <p className="ar-note">该地址的记录选择缺项、重复或互相矛盾，不能定位到具体记录。</p>
           </Card>
         </div>
-      </AppShell>
+      </>
     );
   }
 
   const relation: ResponseRelationKind = legacy.kind === "record" ? legacy.relation : "execution";
 
   return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -246,7 +238,7 @@ export default function ResponseRecordEntryPage() {
           </Card>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }
 

@@ -35,12 +35,15 @@ import type { AtomicCommandV1, AtomicCommitV1 } from "@riskflow/core/persistence
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import {
   AuthorizationContextV1Schema,
+  KnowledgeGovernanceReadResultV1Schema,
   RiskIdentificationReadQueryV1Schema,
   RiskDashboardRiskRecordsSourceRequestV1Schema,
   type AgentTaskRefV1,
   type AuthorizationContextV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
+  type KnowledgeGovernanceReadPortV1,
+  type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
   type ModuleCapabilityV1,
   type ReviewTaskRefV1,
@@ -401,14 +404,18 @@ const startReadFixture = async (): Promise<ReadTestFixture> => {
   }
 };
 
-const inputSnapshot = () =>
+const inputSnapshot = (processModelVersionId = "v1") =>
   IdentificationInputSnapshotV1Schema.parse({
     schemaVersion: "1",
     preparationSnapshotRef: refOf(
       "identification-preparation-snapshot",
       "identification-preparation-snapshot:c33",
     ),
-    processModelReleaseRef: refOf("process-model-release", "process-model-c33"),
+    processModelReleaseRef: refOf(
+      "process-model-release",
+      "process-model-c33",
+      processModelVersionId,
+    ),
     riskMechanismReleaseRef: refOf("risk-mechanism-release", "risk-mechanism-c33"),
     retrievalEvidenceBaseReleaseRef: refOf(
       "retrieval-evidence-base-release",
@@ -813,6 +820,131 @@ const readQuery = <K extends RiskIdentificationReadQueryV1["kind"]>(
   }) as RiskIdentificationReadQueryV1;
 };
 
+const governanceEvidence = [
+  {
+    locator: { sourceSegmentId: "segment-process-model" },
+    sourceVersion: { entityId: "source-version-c33", versionId: "v1" },
+  },
+] as const;
+
+/** 与正式 C32 `read-definition-release` DTO 同形；Schema 负责阻止夹具漂移。 */
+const governanceReleaseResult = (release: KnowledgeReleaseRefV1, processKind: string) =>
+  KnowledgeGovernanceReadResultV1Schema.parse({
+    kind: "succeeded",
+    result: {
+      kind: "read-definition-release",
+      releaseRef: { kind: "knowledge-release", reference: release.reference },
+      definitionRef: refOf("knowledge-definition", "process-model-c33"),
+      definitionType: "process-model",
+      revisionRef: refOf(
+        "knowledge-revision",
+        `process-model-revision:${release.reference.versionId}`,
+      ),
+      effectiveFrom: TIMESTAMP,
+      evidenceReferences: [...governanceEvidence],
+      body: {
+        definitionType: "process-model",
+        nodes: [
+          {
+            nodeId: "node-1",
+            processKind,
+            inputs: ["input-1"],
+            outputs: ["output-1"],
+            equipmentRefs: ["小盾构"],
+            structuralComponentRefs: [],
+            stateParameters: ["土仓/泥水压力"],
+            monitoringIndicators: ["地表沉降"],
+            applicability: {
+              constructionMethod: ["variable-diameter-shield"],
+              stratumCondition: ["soft-soil"],
+              engineeringStage: ["expansion-preparation"],
+            },
+            evidence: [...governanceEvidence],
+          },
+        ],
+        dependencyEdges: [],
+      },
+    },
+  });
+
+const createGovernanceReadProbe = (
+  options: {
+    readonly processKindFor?: (versionId: string) => string;
+    readonly delayMs?: number;
+    readonly failure?: "TRANSIENT_FAILURE" | "TERMINAL_FAILURE";
+  } = {},
+) => {
+  const requestedReleaseKeys: string[] = [];
+  let active = 0;
+  let observedMaxInFlight = 0;
+  const port: KnowledgeGovernanceReadPortV1 = {
+    async read(query) {
+      if (query.payload.operation !== "read-definition-release") {
+        throw new TypeError("governance probe only reads releases");
+      }
+      const release = query.payload.knowledgeReleaseRef;
+      requestedReleaseKeys.push(`${release.reference.entityId}@${release.reference.versionId}`);
+      active += 1;
+      observedMaxInFlight = Math.max(observedMaxInFlight, active);
+      try {
+        if (options.delayMs !== undefined) {
+          await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+        }
+        if (options.failure !== undefined) {
+          const terminal = options.failure === "TERMINAL_FAILURE";
+          return KnowledgeGovernanceReadResultV1Schema.parse({
+            kind: "failed",
+            error: {
+              code: options.failure,
+              category: "technical",
+              retryable: !terminal,
+              stageCode: "knowledge-governance.read",
+              occurredAt: TIMESTAMP,
+              causalRunId: query.queryId,
+              diagnosticRef: refOf("diagnostic-artifact", "process-node-name-read"),
+              ...(terminal ? {} : { attempt: 1, retryPolicyRef: plainRef("policy-retry") }),
+            },
+          });
+        }
+        return governanceReleaseResult(
+          release,
+          options.processKindFor?.(release.reference.versionId) ?? "变径空间扩挖",
+        );
+      } finally {
+        active -= 1;
+      }
+    },
+  };
+  return {
+    port,
+    requestedReleaseKeys,
+    maxInFlight: () => observedMaxInFlight,
+  };
+};
+
+const createNamedReader = (
+  fixture: ReadTestFixture,
+  governance: ReturnType<typeof createGovernanceReadProbe>,
+  knowledgeReadAllowed = true,
+): PostgresRiskIdentificationReadAdapter =>
+  new PostgresRiskIdentificationReadAdapter({
+    db: fixture.runtime.db,
+    artifactStore: fixture.artifactStore,
+    authorization: fixture.access.port,
+    knowledgeGovernanceRead: governance.port,
+    authorizeKnowledgeRead: async (request) =>
+      knowledgeReadAllowed
+        ? fixture.access.issue({
+            invocationId: request.invocationId,
+            branch: request.branch,
+            capability: "knowledge-modeling.read",
+            projectId: request.projectId,
+            actorId: request.actorId,
+          }).authorization
+        : undefined,
+    now: () => new Date(TIMESTAMP),
+  });
+
 const runStateBody = (input: {
   readonly runId: string;
   readonly runVersionId: string;
@@ -907,6 +1039,7 @@ const seedCompletedRun = async (
   input: {
     readonly suffix: string;
     readonly validAt: string;
+    readonly processModelVersionId?: string;
     readonly candidateSetVersions?: readonly string[];
     readonly emptyFinalSources?: boolean;
   },
@@ -966,7 +1099,7 @@ const seedCompletedRun = async (
         projectId: PROJECT_ID,
         workPlanRef,
         inputSnapshotRef,
-        inputSnapshot: inputSnapshot(),
+        inputSnapshot: inputSnapshot(input.processModelVersionId),
         workItems: [
           {
             schemaVersion: "1",
@@ -2047,6 +2180,22 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     ]);
     expect(page2.result.nextCursor).toBeUndefined();
 
+    const exact = await f.reader.read(
+      readQuery(f, "record-catalog", { recordRefs: [record1.ref], pageSize: 1 }),
+    );
+    expect(exact).toMatchObject({
+      kind: "succeeded",
+      result: { items: [{ riskRecordRef: record1.ref }] },
+    });
+    const wrongVersion = await f.reader.read(
+      readQuery(f, "record-catalog", {
+        recordRefs: [
+          { ...record1.ref, reference: { ...record1.ref.reference, versionId: "missing-version" } },
+        ],
+      }),
+    );
+    expect(wrongVersion).toMatchObject({ kind: "succeeded", result: { items: [] } });
+
     const byNode = await f.reader.read(readQuery(f, "record-catalog", { processNodeId: "node-2" }));
     if (byNode.kind !== "succeeded") throw new TypeError("record-catalog node filter failed");
     expect(byNode.result.items.map((item) => item.riskRecordRef)).toEqual([record3.ref]);
@@ -2081,6 +2230,142 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       record2.ref.reference.entityId,
       record1.ref.reference.entityId,
     ]);
+  });
+
+  it("工序名称只按运行冻结的模型发布解析，并投影到运行、目录与记录详情", async () => {
+    const f = requireFixture();
+    const seeded = await seedCompletedRun(f, {
+      suffix: "process-name-frozen",
+      validAt: "2030-01-01T00:06:00.000Z",
+      processModelVersionId: "frozen-v1",
+    });
+    const governance = createGovernanceReadProbe({
+      processKindFor: (versionId) => (versionId === "frozen-v1" ? "变径空间扩挖" : "缩径转换"),
+    });
+    const reader = createNamedReader(f, governance);
+
+    const runRead = await reader.read(readQuery(f, "run-read", { runRef: seeded.runRef }));
+    if (runRead.kind !== "succeeded") throw new TypeError(JSON.stringify(runRead));
+    expect(runRead.result.workItemCoverage).toMatchObject([
+      {
+        processNodeId: "node-1",
+        processNodeName: "变径空间扩挖",
+      },
+    ]);
+    expect(
+      await reader.read(readQuery(f, "record-read", { riskRecordRef: seeded.recordRef })),
+    ).toMatchObject({
+      kind: "succeeded",
+      result: { processNodeName: "变径空间扩挖" },
+    });
+    expect(
+      await reader.read(
+        readQuery(f, "record-catalog", { recordRefs: [seeded.recordRef], pageSize: 1 }),
+      ),
+    ).toMatchObject({
+      kind: "succeeded",
+      result: { items: [{ processNodeName: "变径空间扩挖" }] },
+    });
+    expect(governance.requestedReleaseKeys).toEqual([
+      "process-model-c33@frozen-v1",
+      "process-model-c33@frozen-v1",
+      "process-model-c33@frozen-v1",
+    ]);
+  });
+
+  it("目录按冻结模型去重治理读取，并将并发限制在四以内", async () => {
+    const f = requireFixture();
+    const versionToName = {
+      "shared-v1": "变径空间扩挖",
+      "bounded-v1": "扩径准备",
+      "bounded-v2": "刀盘扩径",
+      "bounded-v3": "盾体扩径",
+      "bounded-v4": "缩径转换",
+    } as const;
+    const cases = [
+      { suffix: "process-name-shared-a", version: "shared-v1" },
+      { suffix: "process-name-shared-b", version: "shared-v1" },
+      { suffix: "process-name-bounded-1", version: "bounded-v1" },
+      { suffix: "process-name-bounded-2", version: "bounded-v2" },
+      { suffix: "process-name-bounded-3", version: "bounded-v3" },
+      { suffix: "process-name-bounded-4", version: "bounded-v4" },
+    ] as const;
+    const seeded: SeededRunV1[] = [];
+    for (const [index, spec] of cases.entries()) {
+      seeded.push(
+        await seedCompletedRun(f, {
+          suffix: spec.suffix,
+          validAt: `2030-01-01T00:07:0${index + 1}.000Z`,
+          processModelVersionId: spec.version,
+        }),
+      );
+    }
+    const governance = createGovernanceReadProbe({
+      delayMs: 20,
+      processKindFor: (versionId) =>
+        versionToName[versionId as keyof typeof versionToName] ?? "变径空间扩挖",
+    });
+    const reader = createNamedReader(f, governance);
+    const catalog = await reader.read(
+      readQuery(f, "record-catalog", {
+        recordRefs: seeded.map((run) => run.recordRef),
+        pageSize: 50,
+      }),
+    );
+    if (catalog.kind !== "succeeded") throw new TypeError(JSON.stringify(catalog));
+    const namesByRecord = new Map(
+      catalog.result.items.map((item) => [
+        item.riskRecordRef.reference.entityId,
+        item.processNodeName,
+      ]),
+    );
+    for (const [index, run] of seeded.entries()) {
+      expect(namesByRecord.get(run.recordRef.reference.entityId)).toBe(
+        versionToName[cases[index]!.version],
+      );
+    }
+    expect(
+      governance.requestedReleaseKeys.filter((key) => key === "process-model-c33@shared-v1"),
+    ).toHaveLength(1);
+    expect(new Set(governance.requestedReleaseKeys).size).toBe(5);
+    expect(governance.maxInFlight()).toBeGreaterThan(1);
+    expect(governance.maxInFlight()).toBeLessThanOrEqual(4);
+  });
+
+  it("无治理读取权限时保留记录主体且不返回工序名称", async () => {
+    const f = requireFixture();
+    const seeded = await seedCompletedRun(f, {
+      suffix: "process-name-denied",
+      validAt: "2030-01-01T00:08:00.000Z",
+      processModelVersionId: "denied-v1",
+    });
+    const governance = createGovernanceReadProbe();
+    const reader = createNamedReader(f, governance, false);
+    const result = await reader.read(
+      readQuery(f, "record-read", { riskRecordRef: seeded.recordRef }),
+    );
+    if (result.kind !== "succeeded") throw new TypeError("record-read failed");
+    expect(result.result.record.riskEvent).toBe("risk-event-process-name-denied");
+    expect(result.result).not.toHaveProperty("processNodeName");
+    expect(governance.requestedReleaseKeys).toEqual([]);
+  });
+
+  it("治理读取的终止技术故障不被吞成无名称成功", async () => {
+    const f = requireFixture();
+    const seeded = await seedCompletedRun(f, {
+      suffix: "process-name-terminal",
+      validAt: "2030-01-01T00:09:00.000Z",
+      processModelVersionId: "terminal-v1",
+    });
+    const governance = createGovernanceReadProbe({ failure: "TERMINAL_FAILURE" });
+    const reader = createNamedReader(f, governance);
+    expect(
+      await reader.read(readQuery(f, "record-read", { riskRecordRef: seeded.recordRef })),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "TERMINAL_FAILURE", category: "technical", retryable: false },
+    });
+    expect(governance.requestedReleaseKeys).toEqual(["process-model-c33@terminal-v1"]);
   });
 
   it("record-read 返回精确版本的识别侧正文与验收决定引用", async () => {

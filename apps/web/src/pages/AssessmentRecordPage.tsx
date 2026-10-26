@@ -1,29 +1,77 @@
 import { useEffect, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
-import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import { RiskBadge } from "../components/RiskBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import {
   readAssessmentRecord,
   readAssessmentResolve,
+  readRiskRecord,
   type AssessmentRecordView,
   type AssessmentResolveView,
+  type RiskRecordDetailView,
 } from "../api/operations";
-import { ContractRefText, FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
+import { FieldRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
   assessmentTabs,
   parseAssessmentRecordSelection,
+  triggerFactText,
 } from "./assessmentShared";
 import AssessmentMatrixSection from "./AssessmentMatrixSection";
 import "./assessment-response.css";
+import "./AssessmentRecordPage.css";
 
 /** 矩阵区在同页的定位锚点：`tab=matrix` 时定位到这里。 */
 const MATRIX_ANCHOR_ID = "assessment-record-matrix";
+
+const ENTRY_MODE_LABEL: Readonly<Record<string, string>> = {
+  assess: "首次评估",
+  reassess: "重新评估",
+  "historical-backfill": "历史补录",
+};
+
+const AGGREGATION_LABEL: Readonly<Record<string, string>> = {
+  "weighted-average": "加权平均",
+  maximum: "取最大值",
+};
+
+const REASSESSMENT_REASON_LABEL: Readonly<Record<string, string>> = {
+  "monitoring-snapshot": "监测快照变化",
+  "applicability-metadata": "适用性条件变化",
+  "applicable-rule-set": "适用规则集变化",
+  "weight-strategy": "权重或聚合策略变化",
+  "risk-matrix": "风险矩阵变化",
+};
+
+const CONFIGURATION_LABEL: Readonly<Record<string, string>> = {
+  indicatorSystemRef: "指标体系",
+  indicatorFieldMappingRef: "指标字段映射",
+  weightSetRef: "权重集",
+  scoringStrategyRef: "评分策略",
+  riskAcceptanceThresholdRef: "风险可接受阈值",
+  monitoringWarningThresholdRef: "监测预警阈值",
+  jointTriggerPolicyRef: "联合触发策略",
+};
+
+const changedInputLabel = (kind: string): string =>
+  kind === "monitoring-sample"
+    ? "监测数据"
+    : kind === "document-segment"
+      ? "资料段"
+      : kind === "monitoring-series"
+        ? "监测序列"
+        : "已登记变化对象";
+
+const scalarText = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : "结构化取值已登记";
 
 /**
  * P-RA-05 评估记录详情（design D-02、D-05、D-06）。
@@ -35,7 +83,6 @@ const MATRIX_ANCHOR_ID = "assessment-record-matrix";
 export default function AssessmentRecordPage() {
   const { recordId } = useParams<{ recordId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const selection = useMemo(() => parseAssessmentRecordSelection(searchParams), [searchParams]);
   const versionSelection = selection.version.kind;
@@ -77,6 +124,22 @@ export default function AssessmentRecordPage() {
     [recordId, version],
   );
 
+  const loadedRecord = record.state.kind === "ready" ? record.state.value : null;
+  const riskRecordId =
+    loadedRecord?.record.kind === "standardized-risk-record"
+      ? loadedRecord.record.riskRecordId
+      : null;
+  // 风险名称读取保持独立：标题失败只影响主体说明，不回滚已经获准的评估正文。
+  const riskRecord = usePageQuery<RiskRecordDetailView | null>(
+    (projectId, signal) =>
+      riskRecordId === null
+        ? Promise.resolve(null)
+        : readRiskRecord(projectId, { riskRecordId }, signal),
+    [riskRecordId, loadedRecord?.assessmentRecordRef.reference.versionId],
+  );
+  const riskEvent =
+    riskRecord.state.kind === "ready" ? riskRecord.state.value?.record.riskEvent : undefined;
+
   // 裸记录的解析失败（无权/不存在/传输错误）交给同一七态呈现并保留 retry；
   // 解析成功但拿不到记录引用时是安全不可用，而不是永远停在「正在解析」。
   const resolveState = resolve.state;
@@ -109,17 +172,14 @@ export default function AssessmentRecordPage() {
   }, [tab, record.state]);
 
   return (
-    <AppShell
-      activeNav="assessment"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">
-              {ASSESSMENT_ROUTE_TITLES["/assessment/records/:recordId"]}
+              {riskEvent ?? ASSESSMENT_ROUTE_TITLES["/assessment/records/:recordId"]}
             </h1>
-            <p className="page-subtitle">冻结评分依据、轴贡献与矩阵落点</p>
+            <p className="page-subtitle">评估记录 · 冻结评分依据、轴贡献与矩阵落点</p>
           </div>
         </header>
         <SectionTabs items={assessmentTabs} />
@@ -137,190 +197,126 @@ export default function AssessmentRecordPage() {
               </Card>
             ) : (
               <>
-                <Card title="推导摘要">
-                  <dl>
-                    <FieldRow label="发生可能性 P">
-                      <span className="mono">
-                        {value.axes.possibility.score}（策略 {value.axes.possibility.strategy}）
-                      </span>
+                <Card title={riskEvent === undefined ? "评估结论" : `${riskEvent} · 评估结论`}>
+                  <div className="ard-verdict" aria-label="评分与风险等级">
+                    <div className="ard-metric">
+                      <span>发生可能性 P</span>
+                      <strong>{value.axes.possibility.score}</strong>
+                      <small>
+                        {AGGREGATION_LABEL[value.axes.possibility.strategy] ?? "评分策略已登记"}
+                      </small>
+                    </div>
+                    <div className="ard-metric">
+                      <span>后果严重性 C</span>
+                      <strong>{value.axes.consequence.score}</strong>
+                      <small>
+                        {AGGREGATION_LABEL[value.axes.consequence.strategy] ?? "评分策略已登记"}
+                      </small>
+                    </div>
+                    <div className="ard-metric">
+                      <span>风险等级</span>
+                      <RiskBadge
+                        levelId={value.matrixPlot.riskLevelId}
+                        ordinal={value.matrixPlot.riskLevelOrdinal}
+                        displayName={`第 ${value.matrixPlot.riskLevelOrdinal} 级`}
+                      />
+                    </div>
+                  </div>
+                  <dl className="ard-fields">
+                    <FieldRow label="评估入口">
+                      {ENTRY_MODE_LABEL[value.entryMode] ?? "已登记评估入口"}
                     </FieldRow>
-                    <FieldRow label="后果严重性 C">
-                      <span className="mono">
-                        {value.axes.consequence.score}（策略 {value.axes.consequence.strategy}）
-                      </span>
+                    <FieldRow label="评估时间">
+                      {value.record.audit.recordedAt.replace("T", " ")}
                     </FieldRow>
-                    <FieldRow label="矩阵落点">
-                      <span className="mono">
-                        {value.matrixPlot.possibilityBandId} × {value.matrixPlot.consequenceBandId}
-                      </span>
+                    <FieldRow label="风险主体">
+                      {value.record.kind === "external-risk-event"
+                        ? "外部风险事件"
+                        : (riskEvent ??
+                          (riskRecord.state.kind === "error"
+                            ? "风险名称暂不可用，以下冻结评估事实仍可读。"
+                            : "正在读取风险名称"))}
                     </FieldRow>
-                    <FieldRow label="风险等级">
-                      <StatusTag tone="neutral">
-                        {value.matrixPlot.riskLevelId}（序 {value.matrixPlot.riskLevelOrdinal}）
-                      </StatusTag>
-                    </FieldRow>
-                    <FieldRow label="冻结矩阵">
-                      <VersionRefText reference={value.matrixPlot.riskMatrixRef} />
-                    </FieldRow>
-                  </dl>
-                </Card>
-
-                <Card title="记录登记" style={{ marginTop: 16 }}>
-                  <dl>
-                    <FieldRow label="记录引用">
-                      <VersionRefText reference={value.assessmentRecordRef.reference} />
-                    </FieldRow>
-                    <FieldRow label="入口模式">
-                      <span className="mono">{value.entryMode}</span>
-                    </FieldRow>
-                    <FieldRow label="风险输入">
-                      <span className="mono">
-                        {value.record.kind === "standardized-risk-record"
-                          ? value.record.riskRecordId
-                          : value.record.externalRiskEventId}
-                        {" · "}
-                        {value.record.kind}
-                      </span>
-                    </FieldRow>
-                    <FieldRow label="准备快照">
-                      <VersionRefText reference={value.preparationSnapshotRef.reference} />
-                    </FieldRow>
-                    <FieldRow label="输入快照">
-                      <VersionRefText reference={value.inputSnapshotRef.reference} />
-                    </FieldRow>
-                    {value.previousAssessmentRecordRef !== undefined && (
-                      <FieldRow label="前驱记录">
+                    {value.reassessmentReason === undefined ? null : (
+                      <FieldRow label="重评原因">
+                        {REASSESSMENT_REASON_LABEL[value.reassessmentReason] ?? "重评原因已登记"}
+                      </FieldRow>
+                    )}
+                    {value.record.audit.reason === undefined ? null : (
+                      <FieldRow label="记录说明">{value.record.audit.reason}</FieldRow>
+                    )}
+                    {value.previousAssessmentRecordRef === undefined ? null : (
+                      <FieldRow label="前次评估">
                         <Link
-                          className="mono"
                           to={projectPath(
                             `assessment/records/${value.previousAssessmentRecordRef.reference.entityId}?version=${value.previousAssessmentRecordRef.reference.versionId}`,
                           )}
                         >
-                          {value.previousAssessmentRecordRef.reference.entityId}
+                          查看前次评估记录
                         </Link>
                       </FieldRow>
                     )}
-                    {value.reassessmentReason !== undefined && (
-                      <FieldRow label="重评原因">
-                        <span className="mono">{value.reassessmentReason}</span>
-                      </FieldRow>
-                    )}
-                    <FieldRow label="变化引用">
+                    <FieldRow label="入口变化">
                       {value.changedInputRefs.length === 0 ? (
-                        <span className="ar-note">非重评入口，无变化引用集合</span>
+                        <span className="ar-note">本次入口未登记变化引用。</span>
                       ) : (
-                        <ul className="ar-ref-list">
-                          {value.changedInputRefs.map((ref) => (
-                            <li
-                              key={`${ref.kind}-${"reference" in ref ? ref.reference.entityId : ref.eventId}`}
-                            >
-                              <ContractRefText label={ref.kind} reference={ref} />
+                        <ul className="ard-plain-list">
+                          {value.changedInputRefs.map((ref, index) => (
+                            <li key={`${ref.kind}-${index}`}>
+                              {changedInputLabel(ref.kind)} {index + 1}
                             </li>
                           ))}
                         </ul>
                       )}
                     </FieldRow>
-                    <FieldRow label="审计轨迹">
-                      <VersionRefText reference={value.auditTrailRef.reference} />
-                    </FieldRow>
                   </dl>
                 </Card>
 
-                <Card title="适用性与冻结版本" style={{ marginTop: 16 }}>
-                  <dl>
-                    <FieldRow label="施工方法">
-                      <span className="mono">{value.applicability.constructionMethod}</span>
-                    </FieldRow>
-                    <FieldRow label="地层条件">
-                      <span className="mono">{value.applicability.stratumCondition}</span>
-                    </FieldRow>
-                    <FieldRow label="工程阶段">
-                      <span className="mono">{value.applicability.engineeringStage}</span>
-                    </FieldRow>
-                    <FieldRow label="适用规则集">
-                      <VersionRefText reference={value.record.applicableRuleSetVersion} />
-                    </FieldRow>
-                    <FieldRow label="权重版本">
-                      <VersionRefText reference={value.record.weightVersion} />
-                    </FieldRow>
-                    <FieldRow label="风险矩阵版本">
-                      <VersionRefText reference={value.record.riskMatrixVersion} />
-                    </FieldRow>
-                    {Object.entries(value.configurationRefs).map(([key, ref]) => (
-                      <FieldRow key={key} label={key}>
-                        <VersionRefText reference={ref} />
-                      </FieldRow>
-                    ))}
+                <Card title="适用条件" style={{ marginTop: 16 }}>
+                  <dl className="ard-applicability">
+                    <FieldRow label="施工方法">{value.applicability.constructionMethod}</FieldRow>
+                    <FieldRow label="地层条件">{value.applicability.stratumCondition}</FieldRow>
+                    <FieldRow label="工程阶段">{value.applicability.engineeringStage}</FieldRow>
                   </dl>
                 </Card>
 
-                <div className="ar-two-col" style={{ marginTop: 16 }}>
-                  <FieldCard title="可能性轴">
-                    <dl>
-                      <FieldRow label="策略">
-                        <span className="mono">{value.axes.possibility.strategy}</span>
-                      </FieldRow>
-                      <FieldRow label="原始分">
-                        <span className="mono">{value.axes.possibility.score}</span>
-                      </FieldRow>
-                      <FieldRow label="公开分">
-                        <span className="mono">
-                          {value.axes.possibility.publicScore.toFixed(4)}
-                        </span>
-                      </FieldRow>
-                      {value.axes.possibility.weightSetRef !== undefined && (
-                        <FieldRow label="权重集">
-                          <VersionRefText reference={value.axes.possibility.weightSetRef} />
-                        </FieldRow>
-                      )}
-                    </dl>
-                  </FieldCard>
-
-                  <FieldCard title="后果轴">
-                    <dl>
-                      <FieldRow label="策略">
-                        <span className="mono">{value.axes.consequence.strategy}</span>
-                      </FieldRow>
-                      <FieldRow label="原始分">
-                        <span className="mono">{value.axes.consequence.score}</span>
-                      </FieldRow>
-                      <FieldRow label="公开分">
-                        <span className="mono">
-                          {value.axes.consequence.publicScore.toFixed(4)}
-                        </span>
-                      </FieldRow>
-                      {value.axes.consequence.weightSetRef !== undefined && (
-                        <FieldRow label="权重集">
-                          <VersionRefText reference={value.axes.consequence.weightSetRef} />
-                        </FieldRow>
-                      )}
-                    </dl>
-                  </FieldCard>
-                </div>
+                <section id={MATRIX_ANCHOR_ID} style={{ marginTop: 16 }}>
+                  <h2 className="ar-card-title">落点与矩阵</h2>
+                  <AssessmentMatrixSection
+                    target={{
+                      kind: "record",
+                      releaseRef: value.matrixPlot.riskMatrixRef,
+                      plots: [
+                        {
+                          possibilityBandId: value.matrixPlot.possibilityBandId,
+                          consequenceBandId: value.matrixPlot.consequenceBandId,
+                        },
+                      ],
+                    }}
+                  />
+                </section>
 
                 <Card title="指标取值与贡献" style={{ marginTop: 16 }}>
                   <div
                     className="ar-table-scroll"
                     role="region"
-                    aria-label="指标取值与贡献表"
+                    aria-label="指标取值与贡献"
                     tabIndex={0}
                   >
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>指标</th>
-                          <th>实际值</th>
-                          <th>标准化</th>
-                          <th>规则</th>
-                          <th>等级</th>
+                          <th>评估项</th>
+                          <th>实测取值</th>
+                          <th>规范化取值</th>
                           <th>基础分</th>
-                          <th>可能性加权分</th>
-                          <th>后果加权分</th>
-                          <th>取值来源与证据</th>
+                          <th>P 贡献</th>
+                          <th>C 贡献</th>
+                          <th>证据定位</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {value.indicators.map((indicator) => {
+                        {value.indicators.map((indicator, index) => {
                           const possibility = value.axes.possibility.contributions.find(
                             (item) => item.indicatorId === indicator.indicatorId,
                           );
@@ -329,46 +325,25 @@ export default function AssessmentRecordPage() {
                           );
                           return (
                             <tr key={indicator.indicatorId}>
-                              <td className="mono">{indicator.indicatorId}</td>
-                              <td className="mono">{JSON.stringify(indicator.actualValue)}</td>
-                              <td className="mono">
+                              <td>
+                                {indicator.name ?? "名称未登记"}
+                                <small> · 第 {index + 1} 项</small>
+                              </td>
+                              <td>{scalarText(indicator.actualValue)}</td>
+                              <td>
                                 {indicator.canonicalValue}
                                 {indicator.canonicalUnit === undefined
                                   ? ""
                                   : ` ${indicator.canonicalUnit}`}
                               </td>
-                              <td className="mono">
-                                {indicator.ruleId} · {indicator.ruleVersion.entityId}/
-                                {indicator.ruleVersion.versionId}
-                              </td>
-                              <td className="mono">{indicator.grade}</td>
-                              <td className="mono">{indicator.baseScore}</td>
-                              <td className="mono">
-                                {possibility === undefined ? "—" : possibility.weightedScore}
-                                {possibility?.basisPoints === undefined
-                                  ? ""
-                                  : `（${possibility.basisPoints} bp）`}
-                              </td>
-                              <td className="mono">
-                                {consequence === undefined ? "—" : consequence.weightedScore}
-                                {consequence?.basisPoints === undefined
-                                  ? ""
-                                  : `（${consequence.basisPoints} bp）`}
-                              </td>
+                              <td>{indicator.baseScore}</td>
+                              <td>{possibility === undefined ? "—" : possibility.weightedScore}</td>
+                              <td>{consequence === undefined ? "—" : consequence.weightedScore}</td>
                               <td>
-                                {indicator.sourceReferences.length === 0 &&
-                                indicator.evidenceReferences.length === 0 ? (
-                                  <span className="ar-note">无来源登记</span>
+                                {indicator.evidenceReferences.length === 0 ? (
+                                  <span className="ar-note">无证据定位</span>
                                 ) : (
                                   <ul className="ar-ref-list">
-                                    {indicator.sourceReferences.map((ref) => (
-                                      <li key={`${ref.kind}-${ref.reference.entityId}`}>
-                                        <VersionRefText
-                                          label={ref.kind}
-                                          reference={ref.reference}
-                                        />
-                                      </li>
-                                    ))}
                                     {indicator.evidenceReferences.map((ref) => (
                                       <li key={ref.sourceSegmentId}>
                                         <EvidenceLink
@@ -405,10 +380,10 @@ export default function AssessmentRecordPage() {
                         <thead>
                           <tr>
                             <th>触发类型</th>
-                            <th>指标项</th>
+                            <th>记录触发值</th>
                             <th>阈值</th>
                             <th>联合规则</th>
-                            <th>证据条目</th>
+                            <th>证据定位</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -417,23 +392,26 @@ export default function AssessmentRecordPage() {
                               <td>
                                 <StatusTag tone="review">{fact.triggerType}</StatusTag>
                               </td>
-                              <td className="mono">{fact.indicatorItem}</td>
-                              <td className="mono">
-                                {fact.thresholdId === undefined
-                                  ? "—"
-                                  : `${fact.thresholdId}=${fact.thresholdValue ?? ""}`}
+                              <td>{triggerFactText(fact, value.matrixPlot).actual}</td>
+                              <td>
+                                {triggerFactText(fact, value.matrixPlot).threshold}
+                                <TechnicalDetails
+                                  items={[
+                                    { label: "触发值", value: scalarText(fact.actualValue) },
+                                    { label: "阈值", value: fact.thresholdValue ?? "未登记" },
+                                  ]}
+                                />
                               </td>
-                              <td className="mono">{fact.jointRuleId ?? "—"}</td>
-                              <td className="mono">{fact.evidenceReferences.length}</td>
+                              <td>
+                                {fact.jointRuleId === undefined ? "无联合规则" : "已命中联合规则"}
+                              </td>
+                              <td>{fact.evidenceReferences.length} 条</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   )}
-                  <p className="ar-note">
-                    阈值解释取该记录冻结的触发事实，不引用当前监测预警阈值配置。
-                  </p>
                 </Card>
 
                 <Card title="记录证据" style={{ marginTop: 16 }}>
@@ -454,26 +432,130 @@ export default function AssessmentRecordPage() {
                   )}
                 </Card>
 
-                <section id={MATRIX_ANCHOR_ID} style={{ marginTop: 16 }}>
-                  <h2 className="ar-card-title">该记录冻结的矩阵</h2>
-                  <AssessmentMatrixSection
-                    target={{
-                      kind: "record",
-                      releaseRef: value.matrixPlot.riskMatrixRef,
-                      plots: [
+                <Card title="追溯与重放" style={{ marginTop: 16 }}>
+                  <TechnicalDetails
+                    items={[
+                      {
+                        label: "评估记录",
+                        value: `${value.assessmentRecordRef.reference.entityId} · ${value.assessmentRecordRef.reference.versionId}`,
+                      },
+                      {
+                        label: "风险输入",
+                        value:
+                          value.record.kind === "standardized-risk-record"
+                            ? value.record.riskRecordId
+                            : value.record.externalRiskEventId,
+                      },
+                      {
+                        label: "准备快照",
+                        value: `${value.preparationSnapshotRef.reference.entityId} · ${value.preparationSnapshotRef.reference.versionId}`,
+                      },
+                      {
+                        label: "输入快照",
+                        value: `${value.inputSnapshotRef.reference.entityId} · ${value.inputSnapshotRef.reference.versionId}`,
+                      },
+                      {
+                        label: "审计轨迹",
+                        value: `${value.auditTrailRef.reference.entityId} · ${value.auditTrailRef.reference.versionId}`,
+                      },
+                      {
+                        label: "适用规则集",
+                        value: `${value.record.applicableRuleSetVersion.entityId} · ${value.record.applicableRuleSetVersion.versionId}`,
+                      },
+                      {
+                        label: "权重版本",
+                        value: `${value.record.weightVersion.entityId} · ${value.record.weightVersion.versionId}`,
+                      },
+                      {
+                        label: "风险矩阵版本",
+                        value: `${value.record.riskMatrixVersion.entityId} · ${value.record.riskMatrixVersion.versionId}`,
+                      },
+                      ...Object.entries(value.configurationRefs).map(([key, ref]) => ({
+                        label: CONFIGURATION_LABEL[key] ?? "评估配置",
+                        value: `${ref.entityId} · ${ref.versionId}`,
+                      })),
+                      {
+                        label: "矩阵落点分带",
+                        value: `${value.matrixPlot.possibilityBandId} × ${value.matrixPlot.consequenceBandId}`,
+                      },
+                      {
+                        label: "P 聚合策略",
+                        value: value.axes.possibility.strategy,
+                      },
+                      {
+                        label: "C 聚合策略",
+                        value: value.axes.consequence.strategy,
+                      },
+                      ...(value.axes.possibility.weightSetRef === undefined
+                        ? []
+                        : [
+                            {
+                              label: "P 权重集",
+                              value: `${value.axes.possibility.weightSetRef.entityId} · ${value.axes.possibility.weightSetRef.versionId}`,
+                            },
+                          ]),
+                      ...(value.axes.consequence.weightSetRef === undefined
+                        ? []
+                        : [
+                            {
+                              label: "C 权重集",
+                              value: `${value.axes.consequence.weightSetRef.entityId} · ${value.axes.consequence.weightSetRef.versionId}`,
+                            },
+                          ]),
+                      ...(value.previousAssessmentRecordRef === undefined
+                        ? []
+                        : [
+                            {
+                              label: "前次评估",
+                              value: `${value.previousAssessmentRecordRef.reference.entityId} · ${value.previousAssessmentRecordRef.reference.versionId}`,
+                            },
+                          ]),
+                      ...value.changedInputRefs.map((ref, index) => ({
+                        label: `入口变化 ${index + 1}`,
+                        value:
+                          "reference" in ref
+                            ? `${ref.kind} · ${ref.reference.entityId} · ${ref.reference.versionId}`
+                            : `${ref.kind} · ${ref.eventId} · v${ref.eventVersion}`,
+                      })),
+                      ...value.indicators.flatMap((indicator, index) => [
                         {
-                          possibilityBandId: value.matrixPlot.possibilityBandId,
-                          consequenceBandId: value.matrixPlot.consequenceBandId,
+                          label: `指标 ${index + 1}`,
+                          value: `${indicator.indicatorId} · ${indicator.ruleId} · ${indicator.ruleVersion.entityId} · ${indicator.ruleVersion.versionId}`,
                         },
-                      ],
-                    }}
+                        {
+                          label: `指标 ${index + 1} 评分等级`,
+                          value: indicator.grade,
+                        },
+                        ...(indicator.sourceReferences.length === 0
+                          ? []
+                          : [
+                              {
+                                label: `指标 ${index + 1} 来源引用`,
+                                value: indicator.sourceReferences
+                                  .map(
+                                    (ref) =>
+                                      `${ref.kind}:${ref.reference.entityId}@${ref.reference.versionId}`,
+                                  )
+                                  .join("、"),
+                              },
+                            ]),
+                      ]),
+                      ...value.triggerFacts.map((fact, index) => ({
+                        label: `触发事实 ${index + 1}`,
+                        value: [
+                          fact.indicatorItem,
+                          ...(fact.thresholdId === undefined ? [] : [fact.thresholdId]),
+                          ...(fact.jointRuleId === undefined ? [] : [fact.jointRuleId]),
+                        ].join(" · "),
+                      })),
+                    ]}
                   />
-                </section>
+                </Card>
               </>
             )
           }
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

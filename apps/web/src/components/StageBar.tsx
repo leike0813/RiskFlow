@@ -8,7 +8,7 @@ export interface StageItem {
   status: "done" | "current" | "pending" | "failed";
 }
 
-/** 横向阶段条（如 RI-S1–RI-S6）：done 绿色对勾，current 工程蓝 */
+/** 按业务阶段纵向阅读；技术阶段码由所属页面辅助详情承载。 */
 export function StageBar({ stages }: { stages: StageItem[] }) {
   return (
     <ol className="stage-bar">
@@ -24,7 +24,6 @@ export function StageBar({ stages }: { stages: StageItem[] }) {
             )}
           </span>
           <span className="stage-text">
-            <span className="stage-id mono">{s.id}</span>
             <span className="stage-label">{s.label}</span>
             {s.hint && <span className="stage-hint">{s.hint}</span>}
           </span>

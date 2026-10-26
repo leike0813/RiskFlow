@@ -75,10 +75,10 @@ export function TrendLine({
                 silent: true,
                 symbol: "circle",
                 symbolSize: 8,
-                itemStyle: { color: theme.riskBoundary },
+                itemStyle: { color: exceeded ? theme.riskBoundary : theme.primary },
                 label: {
                   position: "top",
-                  color: theme.riskBoundary,
+                  color: exceeded ? theme.riskBoundary : theme.primary,
                   fontWeight: 600,
                   fontSize: 12,
                   formatter: `${last.value}${exceeded ? " · 已越限" : ""}`,

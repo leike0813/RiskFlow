@@ -12,7 +12,7 @@
  */
 import { useSearchParams } from "react-router-dom";
 import { Card } from "../../components/Card";
-import { VersionTag } from "../../components/VersionTag";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import {
   listMonitoringSeries,
   listSourceCatalog,
@@ -24,6 +24,7 @@ import {
   SOURCE_PARSE_STATUS_LABEL,
   SystemReadView,
   OpsPage,
+  formatDateTime,
   useSystemRead,
 } from "./opsShared";
 import "./ops.css";
@@ -46,13 +47,11 @@ export default function DataSourcesPage() {
   );
 
   return (
-    <OpsPage title="数据源与适配器连接" subtitle="工程内已登记来源与当前部署提供的连接定义">
-      <p className="op-context">
-        {[
-          "接入通路语义：实时多源监测数据 → 指标实际取值",
-          projectId === null ? "未选择工程" : `当前工程 ${projectId}`,
-        ].join(" · ")}
-      </p>
+    <OpsPage title="数据源与适配器连接" subtitle="工程内已登记资料、监测系列与连接状态">
+      <p className="op-context">{projectId === null ? "未选择工程" : "已选择工程"}</p>
+      {projectId === null ? null : (
+        <TechnicalDetails items={[{ label: "当前工程", value: projectId }]} />
+      )}
 
       {projectId === null ? (
         <Card title="已登记资料与监测系列" style={{ marginBottom: 16 }}>
@@ -75,25 +74,22 @@ export default function DataSourcesPage() {
                   <table className="op-table">
                     <thead>
                       <tr>
-                        <th scope="col">资料标识</th>
-                        <th scope="col">版本</th>
+                        <th scope="col">资料</th>
                         <th scope="col">文档类型</th>
                         <th scope="col">形成时间</th>
                         <th scope="col">来源单位</th>
                         <th scope="col">解析状态</th>
                         <th scope="col">清洗可用性</th>
-                        <th scope="col">资料段集</th>
                       </tr>
                     </thead>
                     <tbody>
                       {items.map((item) => (
                         <tr key={item.sourceVersionRef.reference.entityId}>
-                          <td className="mono">{item.sourceId}</td>
-                          <td>
-                            <VersionTag>{item.sourceVersionRef.reference.versionId}</VersionTag>
-                          </td>
+                          <td>{item.sourceName ?? item.documentType ?? "资料"}</td>
                           <td>{item.documentType ?? "—"}</td>
-                          <td className="mono">{item.formedAt ?? "—"}</td>
+                          <td>
+                            {item.formedAt === undefined ? "—" : formatDateTime(item.formedAt)}
+                          </td>
                           <td>{item.sourceOrganization ?? "—"}</td>
                           <td>{SOURCE_PARSE_STATUS_LABEL[item.parseStatus] ?? item.parseStatus}</td>
                           <td>
@@ -102,19 +98,27 @@ export default function DataSourcesPage() {
                               : (CLEANING_AVAILABILITY_LABEL[item.cleaningAvailability] ??
                                 item.cleaningAvailability)}
                           </td>
-                          <td className="mono">
-                            {item.sourceSegmentSetRef === undefined
-                              ? "—"
-                              : item.sourceSegmentSetRef.reference.entityId}
-                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <p className="op-note">
-                  本区只呈现资料版本标识与解析/清洗登记事实，不含资料正文、模型正文或思维链。
-                </p>
+                <TechnicalDetails
+                  items={items.flatMap((item, index) => [
+                    {
+                      label: `资料 ${index + 1}`,
+                      value: `${item.sourceId} · ${item.sourceVersionRef.reference.versionId}`,
+                    },
+                    ...(item.sourceSegmentSetRef === undefined
+                      ? []
+                      : [
+                          {
+                            label: `资料段集 ${index + 1}`,
+                            value: `${item.sourceSegmentSetRef.reference.entityId} · ${item.sourceSegmentSetRef.reference.versionId}`,
+                          },
+                        ]),
+                  ])}
+                />
               </Card>
             )}
           </SystemReadView>
@@ -132,34 +136,44 @@ export default function DataSourcesPage() {
                   <table className="op-table">
                     <thead>
                       <tr>
-                        <th scope="col">系列引用</th>
                         <th scope="col">监测指标</th>
                         <th scope="col">监测对象</th>
                         <th scope="col">标准单位</th>
-                        <th scope="col">空间范围</th>
                         <th scope="col">批次数</th>
-                        <th scope="col">最新快照</th>
                       </tr>
                     </thead>
                     <tbody>
                       {items.map((item) => (
                         <tr key={item.monitoringSeriesRef.reference.entityId}>
-                          <td className="mono">{item.monitoringSeriesRef.reference.entityId}</td>
                           <td>{item.monitoringIndicator}</td>
                           <td>{item.monitoringObject}</td>
-                          <td className="mono">{item.canonicalUnit}</td>
-                          <td className="mono">{item.spatialScopeRef.reference.entityId}</td>
-                          <td className="mono">{item.batchCount}</td>
-                          <td className="mono">
-                            {item.latestSnapshotRef === undefined
-                              ? "—"
-                              : item.latestSnapshotRef.reference.entityId}
-                          </td>
+                          <td>{item.canonicalUnit}</td>
+                          <td>{item.batchCount}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                <TechnicalDetails
+                  items={items.flatMap((item, index) => [
+                    {
+                      label: `监测系列 ${index + 1}`,
+                      value: `${item.monitoringSeriesRef.reference.entityId} · ${item.monitoringSeriesRef.reference.versionId}`,
+                    },
+                    {
+                      label: `空间范围 ${index + 1}`,
+                      value: `${item.spatialScopeRef.reference.entityId} · ${item.spatialScopeRef.reference.versionId}`,
+                    },
+                    ...(item.latestSnapshotRef === undefined
+                      ? []
+                      : [
+                          {
+                            label: `最新快照 ${index + 1}`,
+                            value: `${item.latestSnapshotRef.reference.entityId} · ${item.latestSnapshotRef.reference.versionId}`,
+                          },
+                        ]),
+                  ])}
+                />
               </Card>
             )}
           </SystemReadView>
@@ -167,13 +181,7 @@ export default function DataSourcesPage() {
       )}
 
       <Card title="连接定义">
-        <p className="op-muted">
-          当前部署没有提供连接定义事实：资料与监测系列的登记读取只返回版本引用、解析与清洗状态，
-          未返回交付通道或连接定义引用，因此本页不呈现连接状态，也不提供连接检查或停用入口。
-        </p>
-        <p className="op-note">
-          连接生命周期与连接秘密不在本轮接入范围；一旦部署提供已登记的连接定义引用，此处才显示对应事实。
-        </p>
+        <p className="op-muted">当前没有可查看的连接定义，也没有可执行的连接操作。</p>
       </Card>
     </OpsPage>
   );

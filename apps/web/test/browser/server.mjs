@@ -351,6 +351,7 @@ export const startQualityBrowserServer = async () => {
       ...roleConfig("riskflow_app_login"),
       hmacKey: HMAC_KEY,
       keyVersion: KEY_VERSION,
+      projectNameReader: (projectIds) => contextSource.readProjectNames(projectIds),
     });
     closeables.push(() => access.close());
     const adminLogin = await access.login({

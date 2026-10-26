@@ -23,7 +23,10 @@ import {
 } from "@riskflow/contracts/ports";
 import { RiskAssessmentRecordSchema } from "@riskflow/contracts/records";
 
-import { c25ReleaseRef } from "../../../core/test/risk-assessment/fixture.js";
+import {
+  c25ConfigurationDocuments,
+  c25ReleaseRef,
+} from "../../../core/test/risk-assessment/fixture.js";
 import { C25_FIXTURE_RISK_RECORD_REF } from "../../../core/test/risk-assessment/fixture.js";
 
 import { startRiskAssessmentEngineFixture, type RiskAssessmentEngineFixtureV1 } from "./fixture.js";
@@ -72,7 +75,25 @@ describe("C25 PostgreSQL risk assessment engine", () => {
   let fixture: RiskAssessmentEngineFixtureV1;
 
   beforeAll(async () => {
-    fixture = await startRiskAssessmentEngineFixture();
+    const documents = c25ConfigurationDocuments();
+    const indicatorSystem = documents["indicator-system"];
+    if (indicatorSystem.definitionType !== "indicator-system")
+      throw new Error("expected indicator system");
+    fixture = await startRiskAssessmentEngineFixture({
+      configurationDocuments: {
+        ...documents,
+        "indicator-system": {
+          ...indicatorSystem,
+          content: {
+            indicators: indicatorSystem.content.indicators.map((indicator) =>
+              indicator.indicatorId === "indicator-consequence-1"
+                ? { ...indicator, name: "地表沉降" }
+                : indicator,
+            ),
+          },
+        },
+      },
+    });
   }, 300_000);
 
   afterAll(async () => {
@@ -2429,6 +2450,34 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         assessed.assessmentRecordRef.reference.entityId,
     );
     expect(item).toBeDefined();
+    const exactCatalog = await fixture.engine.read(
+      await entryReadQuery({
+        queryId: "ui-exact-assessment",
+        payload: { operation: "record-catalog", recordRefs: [assessed.assessmentRecordRef] },
+      }),
+    );
+    expect(exactCatalog).toMatchObject({
+      kind: "succeeded",
+      result: { items: [{ assessmentRecordRef: assessed.assessmentRecordRef }] },
+    });
+    const missingCatalog = await fixture.engine.read(
+      await entryReadQuery({
+        queryId: "ui-missing-assessment-version",
+        payload: {
+          operation: "record-catalog",
+          recordRefs: [
+            {
+              ...assessed.assessmentRecordRef,
+              reference: {
+                ...assessed.assessmentRecordRef.reference,
+                versionId: "missing-version",
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(missingCatalog).toMatchObject({ kind: "succeeded", result: { items: [] } });
     // 风险输入的精确版本只登记在准备快照上：目录条目必须原样带出，不得补空版本。
     expect(item!.riskInput).toEqual(C25_FIXTURE_RISK_RECORD_REF);
     expect(item!.entryMode).toBe("assess");
@@ -2535,6 +2584,12 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       "weightSetRef",
     ]);
     expect(view.indicators.length).toBeGreaterThan(0);
+    expect(
+      view.indicators.find((item) => item.indicatorId === "indicator-consequence-1")?.name,
+    ).toBe("地表沉降");
+    expect(
+      view.indicators.find((item) => item.indicatorId === "indicator-possibility-1")?.name,
+    ).toBeUndefined();
     for (const explanation of view.indicators) {
       expect(explanation.ruleId).toMatch(/^/u);
       expect(explanation.grade.length).toBeGreaterThan(0);
@@ -3213,6 +3268,15 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       fixture.projectId,
     );
     expect(result.data.recordedAssessmentCount).toBe(storedRecords);
+    expect(result.data.scoreCounts?.reduce((sum, entry) => sum + entry.count, 0)).toBe(
+      storedRecords,
+    );
+    expect(
+      result.data.scoreCounts?.every(
+        (entry) =>
+          Number.isFinite(entry.likelihoodScore) && Number.isFinite(entry.consequenceScore),
+      ),
+    ).toBe(true);
     // 同一等级在两个冻结矩阵下各成一组：矩阵精确版本参与分组键，不按等级名合并。
     expect(
       result.data.matrixLevelCounts.filter((entry) =>
@@ -3416,6 +3480,25 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         },
       });
       expect(RiskDashboardAssessmentsSourceResultV1Schema.parse(result)).toEqual(result);
+      await pool.query(
+        "UPDATE business.assessment_input_snapshots SET snapshot_payload = jsonb_set(snapshot_payload, '{riskMatrixRef}', $2::jsonb) WHERE project_id = $1 AND input_snapshot_id LIKE 'dashboard-overflow-input-%'",
+        [
+          fixture.projectId,
+          JSON.stringify({ entityId: "dashboard-score-only-matrix", versionId: "1" }),
+        ],
+      );
+      await pool.query(
+        "UPDATE business.risk_assessment_records SET likelihood_score_canonical = substring(record_id from '[0-9]+$') WHERE project_id = $1 AND record_id LIKE 'dashboard-overflow-record-%'",
+        [fixture.projectId],
+      );
+      expect(
+        await fixture.engine.readDashboard(
+          await dashboardRequest({ queryId: "c25-dashboard-score-overflow" }),
+        ),
+      ).toMatchObject({
+        kind: "failed",
+        error: { code: "BUSINESS_BLOCKED", blockerKind: "dashboard-group-limit" },
+      });
     } finally {
       await pool.query(
         "DELETE FROM business.risk_assessment_records WHERE project_id = $1 AND record_id LIKE 'dashboard-overflow-record-%'",

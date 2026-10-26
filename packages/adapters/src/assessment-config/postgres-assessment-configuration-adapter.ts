@@ -34,6 +34,7 @@ import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
   ASSESSMENT_CONFIGURATION_MAX_ARTIFACT_BYTES_V1,
   AssessmentConfigurationDocumentV1Schema,
+  IndicatorSystemDocumentV1Schema,
   assessmentConfigurationDocumentDigest,
 } from "@riskflow/core/assessment-config";
 import {
@@ -54,8 +55,9 @@ import {
   type KnowledgeRevisionRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
+  type ProjectRevisionRefV1,
 } from "@riskflow/contracts/ports";
-import { IdentifierSchema } from "@riskflow/contracts/common";
+import { IdentifierSchema, type VersionReference } from "@riskflow/contracts/common";
 
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
@@ -419,6 +421,42 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
         return undefined;
       throw error;
     }
+  }
+
+  /** 同一精确配置集合仅有一种已发布内容时解析指标名，不按发布时间选版。 */
+  async readIndicatorSystemForConfiguration(input: {
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly projectRevisionRef: ProjectRevisionRefV1;
+    readonly configurationSetRef: VersionReference;
+    readonly authorization: AuthorizationContextV1;
+  }) {
+    if (
+      input.authorization.projectId !== input.projectId ||
+      !input.authorization.grantedCapabilities.includes("knowledge-modeling.read")
+    )
+      return undefined;
+    const { rows } = await sql<{ content_digest: string; release_id: string; version_id: string }>`
+      SELECT DISTINCT ON (metadata.content_digest)
+        metadata.content_digest, release.release_id, release.version_id
+      FROM business.assessment_config_revision_metadata AS metadata
+      JOIN business.knowledge_releases AS release
+        ON release.revision_id = metadata.revision_id
+        AND release.revision_version_id = metadata.version_id
+        AND release.project_id = metadata.project_id
+      WHERE metadata.project_id = ${input.projectId}
+        AND metadata.definition_type = 'indicator-system'
+        AND metadata.project_revision_ref = ${jsonbValue(input.projectRevisionRef)}::jsonb
+        AND metadata.configuration_set_ref = ${jsonbValue(input.configurationSetRef)}::jsonb
+      ORDER BY metadata.content_digest, release.release_id, release.version_id
+      LIMIT 2`.execute(this.#db);
+    if (rows.length !== 1) return undefined;
+    const member = rows[0]!;
+    const result = await this.readPublishedConfigurationMember({
+      ...input,
+      releaseRef: { entityId: member.release_id, versionId: member.version_id },
+    });
+    return result === undefined ? undefined : IndicatorSystemDocumentV1Schema.parse(result.body);
   }
 
   async appendPreparedRevision(

@@ -447,6 +447,7 @@ export const startBusinessBrowserServer = async ({
       ...roleConfig("riskflow_app_login"),
       hmacKey: HMAC_KEY,
       keyVersion: KEY_VERSION,
+      projectNameReader: (projectIds) => registry.readProjectNames(projectIds),
     });
     closeables.push(() => access.close());
     const adminLogin = await access.login({
@@ -3733,10 +3734,19 @@ export const startBusinessBrowserServer = async ({
     //
     // C34 八条只读分支只用到 recordCatalog/entryContext/entriesRead/runRead 四个接缝，
     // 其余接缝属于评估执行（写）路径，本装配不提供，也不会为读面伪造结果。
+    const riskIdentificationGovernanceRead = createPostgresKnowledgeGovernanceReadAdapter({
+      db: appRuntime.db,
+      access,
+      artifactStore,
+      readManifest: artifactStore.readManifest,
+      authorizeDownstream,
+    });
     const identificationRead = createPostgresRiskIdentificationReadAdapter({
       db: appRuntime.db,
       artifactStore,
       authorization: access,
+      knowledgeGovernanceRead: riskIdentificationGovernanceRead,
+      authorizeKnowledgeRead: authorizeDownstream,
     });
 
     const assessmentEngine = createPostgresRiskAssessmentEngine({
@@ -5269,6 +5279,10 @@ export const startBusinessBrowserServer = async ({
     // C41 决定读此时才可用：正式建议的未决判定只认它的真实决定。
     recommendationRouteDecisionsRef.current = humanDecisionFeedback;
     const warningLifecycle = createPostgresWarningLifecycleAdapter({
+      feedbackArtifactCatalog: artifactStore.listFeedbackArtifacts,
+      assessmentRead: assessmentEngine,
+      recordCatalog: identificationRead,
+      spatialNameReader: (projectId, refs) => registry.readSpatialNames(projectId, refs),
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -5786,6 +5800,10 @@ export const startBusinessBrowserServer = async ({
           db: appRuntime.db,
           access,
           artifactStore,
+          readIndicatorSystemForConfiguration:
+            assessmentConfiguration.readIndicatorSystemForConfiguration.bind(
+              assessmentConfiguration,
+            ),
           // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
           readManifest: artifactStore.readManifest,
           // 定义正文按用途另签（design D-06）：页面列表上下文不带来源授权。

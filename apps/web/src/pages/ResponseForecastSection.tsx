@@ -84,7 +84,7 @@ export default function ResponseForecastSection({
                         onNavigate(path);
                       }}
                     >
-                      {value.recommendationRef.reference.entityId}
+                      查看本次处置建议
                     </Link>
                   )}
                 </FieldRow>

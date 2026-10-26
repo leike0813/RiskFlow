@@ -203,18 +203,18 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
     if (decided.kind !== "succeeded") {
       throw new Error(`review decision failed for ${input.definitionType}`);
     }
-    const published = await fixture!.governance.govern(
-      publishFor(
+    const published = await fixture!.governance.govern({
+      ...publishFor(
         input.projectId,
         authorization,
         revisionRef,
         decided.result.reviewDecisionRef,
         input.effectiveFrom ?? PUBLISH_AT,
       ),
-    );
-    expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
+      issuedAt: input.issuedAt ?? PUBLISH_AT,
+    });
     if (published.kind !== "succeeded" || published.result.kind !== "release") {
-      throw new Error(`publish failed for ${input.definitionType}`);
+      throw new Error(`publish failed for ${input.definitionType}: ${JSON.stringify(published)}`);
     }
     return {
       definitionType: input.definitionType,
@@ -772,6 +772,75 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
         authorization,
       }),
     ).toBeUndefined();
+  });
+
+  it("reads indicator names only from a unique published content identity in the exact configuration", async () => {
+    const projectId = "assessment-indicator-name-read";
+    const set = makeAssessmentConfigurationFixtureSet();
+    const original = set.documents["indicator-system"];
+    if (original.definitionType !== "indicator-system")
+      throw new Error("indicator fixture required");
+    const document = {
+      ...original,
+      content: {
+        indicators: original.content.indicators.map((item) => ({ ...item, name: "登记指标名称" })),
+      },
+    };
+    const first = await importAndPublish({
+      projectId,
+      definitionType: "indicator-system",
+      document,
+    });
+    const input = {
+      projectId,
+      requestId: nextId("indicator-name-read"),
+      projectRevisionRef: set.projectRevisionRef,
+      configurationSetRef: set.configurationSetRef,
+      authorization: readFor(projectId),
+    };
+    expect(await fixture!.configuration.readIndicatorSystemForConfiguration(input)).toEqual(
+      document,
+    );
+    for (const override of [
+      { projectId: `${projectId}-other` },
+      {
+        projectRevisionRef: {
+          ...set.projectRevisionRef,
+          reference: { ...set.projectRevisionRef.reference, versionId: "missing" },
+        },
+      },
+      { configurationSetRef: { ...set.configurationSetRef, versionId: "missing" } },
+      { authorization: contextFor(projectId, "reader-denied", ["engineering-data.read"]) },
+    ]) {
+      expect(
+        await fixture!.configuration.readIndicatorSystemForConfiguration({ ...input, ...override }),
+      ).toBeUndefined();
+    }
+    const duplicate = await importAndPublish({
+      projectId,
+      definitionType: "indicator-system",
+      document,
+      baseReleaseRef: first.releaseRef,
+      issuedAt: LATER_AT,
+      effectiveFrom: LATER_AT,
+    });
+    expect(await fixture!.configuration.readIndicatorSystemForConfiguration(input)).toEqual(
+      document,
+    );
+    await importAndPublish({
+      projectId,
+      definitionType: "indicator-system",
+      document: original,
+      baseReleaseRef: duplicate.releaseRef,
+      issuedAt: AFTER_LATER_AT,
+      effectiveFrom: AFTER_LATER_AT,
+    });
+    expect(await fixture!.configuration.readIndicatorSystemForConfiguration(input)).toBeUndefined();
+    const historical = await fixture!.configuration.readPublishedConfigurationMember({
+      ...input,
+      releaseRef: first.releaseRef.reference,
+    });
+    expect(historical?.body).toEqual(document);
   });
 
   it("keeps the frozen set stable across rollback and reports missing members", async () => {

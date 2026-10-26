@@ -85,6 +85,9 @@ export interface LocalIdentityAccessV1 {
  */
 export interface ProjectAccessPresentationPortV1 {
   read(request: ProjectAccessPresentationRequestV1): Promise<ProjectAccessPresentationV1>;
+  list?(
+    request: Omit<ProjectAccessPresentationRequestV1, "projectId"> & { readonly cursor?: string },
+  ): Promise<import("@riskflow/contracts/ports").MemberProjectPageV1>;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Card } from "./Card";
+import { TechnicalDetails } from "./TechnicalDetails";
 import type { PageState } from "../api/engineering";
 import "./PageStateView.css";
 
@@ -11,8 +12,8 @@ export function PageStateView<T>({
   state,
   title,
   emptyMessage,
-  idleMessage = "尚未选择工程。请通过顶栏「选择工程」输入工程标识后查看。",
-  forbiddenHint = "当前角色不具备查看该内容的权限",
+  idleMessage = "尚未选择工程，请先选择工程后查看。",
+  forbiddenHint = "无法查看该内容，请确认访问范围或返回列表。",
   onRetry,
   children,
 }: {
@@ -37,11 +38,9 @@ export function PageStateView<T>({
           <>
             <span>所需数据当前不可用</span>
             {state.reasons.length > 0 && (
-              <ul className="psv-reasons">
-                {state.reasons.map((reason) => (
-                  <li key={reason.code}>{reason.code}</li>
-                ))}
-              </ul>
+              <TechnicalDetails
+                items={state.reasons.map((reason) => ({ label: "不可用原因", value: reason.code }))}
+              />
             )}
             {onRetry !== undefined && (
               <button type="button" className="psv-retry" onClick={onRetry}>
@@ -52,7 +51,13 @@ export function PageStateView<T>({
         )}
         {state.kind === "error" && (
           <>
-            <span>内容加载失败（{state.error.code}）</span>
+            <span>内容加载失败，请重试。</span>
+            <TechnicalDetails
+              items={[
+                { label: "错误码", value: state.error.code },
+                { label: "请求号", value: state.error.requestId },
+              ]}
+            />
             {onRetry !== undefined && (
               <button type="button" className="psv-retry" onClick={onRetry}>
                 重试

@@ -4,7 +4,7 @@ import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readTraceChainLinks,
@@ -94,33 +94,20 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
           detailPath?: string,
         ): Pick<ChainNode, "absent" | "content"> =>
           ref === undefined
-            ? { absent: "投影暂无该环节事实" }
+            ? { absent: "暂无该环节事实" }
             : {
                 content: (
                   <>
                     <div className="et-head">
                       <span className="et-kind">{kind}</span>
                       {detailPath === undefined ? (
-                        <>
-                          <span className="et-id mono">{ref.reference.entityId}</span>
-                          <VersionTag>{ref.reference.versionId}</VersionTag>
-                        </>
+                        <span className="et-name">该环节已登记</span>
                       ) : (
-                        <>
-                          <Link className="et-id mono et-jump" to={detailPath}>
-                            {ref.reference.entityId}
-                          </Link>
-                          <VersionTag>{ref.reference.versionId}</VersionTag>
-                        </>
+                        <Link className="et-name et-jump" to={detailPath}>
+                          查看该评估记录详情
+                        </Link>
                       )}
                     </div>
-                    {detailPath === undefined ? (
-                      <div className="et-name">该对象详情页属处置域，当前仅呈现标识</div>
-                    ) : (
-                      <Link className="et-name et-jump" to={detailPath}>
-                        查看该评估记录详情
-                      </Link>
-                    )}
                   </>
                 ),
               };
@@ -141,7 +128,8 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
                       <span key={segmentId} className="et-evidence">
                         {sourceVersionRef === undefined ? (
                           <span className="mono">
-                            {segmentId}（来源版本不可证明，仅呈现定位摘要）
+                            资料来源暂不可读
+                            <TechnicalDetails items={[{ label: "资料段", value: segmentId }]} />
                           </span>
                         ) : (
                           <EvidenceLink
@@ -164,7 +152,7 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
               <>
                 <div className="et-head">
                   <span className="et-kind">工序节点</span>
-                  <span className="et-id mono">{detail.record.processNodeId}</span>
+                  <span className="et-name">{detail.processNodeName ?? "工序名称未登记"}</span>
                 </div>
                 <Link
                   className="et-name et-jump"
@@ -187,26 +175,19 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
                 <div className="et-head">
                   <span className="et-kind">风险机理条目</span>
                   {mechanismContext.kind === "ready" ? (
-                    detail.riskMechanismEntryIds.map((entryId) => (
+                    detail.riskMechanismEntryIds.map((entryId, index) => (
                       <Link
                         key={entryId}
-                        className="et-id mono et-jump"
+                        className="et-name et-jump"
                         to={projectPath(mechanismEntryPath(mechanismContext.releaseRef, entryId))}
                       >
-                        {entryId}
+                        {`查看风险机理条目 ${index + 1}`}
                       </Link>
                     ))
                   ) : (
-                    <>
-                      {detail.riskMechanismEntryIds.map((entryId) => (
-                        <span key={entryId} className="et-id mono">
-                          {entryId}
-                        </span>
-                      ))}
-                      <span className="et-id mono">
-                        {`机理版本暂不可用（${mechanismContext.error.code}）`}
-                      </span>
-                    </>
+                    <span className="et-name">
+                      {`风险机理条目暂不可用（${mechanismContext.error.code}）`}
+                    </span>
                   )}
                 </div>
                 {mechanismContext.kind === "unavailable" &&
@@ -226,10 +207,16 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
               <>
                 <div className="et-head">
                   <span className="et-kind">标准化风险记录</span>
-                  <span className="et-id mono">{recordEntityId}</span>
-                  <VersionTag>{recordRef.reference.versionId}</VersionTag>
+                  <span className="et-name">{detail.record.riskEvent}</span>
                 </div>
-                <div className="et-name">{detail.record.riskEvent}</div>
+                <Link
+                  className="et-name et-jump"
+                  to={projectPath(
+                    `/identification/records/${encodeURIComponent(recordEntityId)}?version=${encodeURIComponent(recordRef.reference.versionId)}`,
+                  )}
+                >
+                  查看风险记录正文
+                </Link>
               </>
             ),
           },
@@ -254,7 +241,7 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
             order: 8,
             kind: "偏差/校准",
             ...(deviationRef === undefined && calibrationRef === undefined
-              ? { absent: "投影暂无该环节事实" }
+              ? { absent: "暂无该环节事实" }
               : {
                   content: (
                     <>
@@ -263,14 +250,10 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
                       </div>
                       <div className="et-name">
                         {deviationRef !== undefined && (
-                          <span className="mono et-evidence">
-                            偏差 {deviationRef.reference.entityId}
-                          </span>
+                          <span className="et-evidence">已产生偏差记录</span>
                         )}
                         {calibrationRef !== undefined && (
-                          <span className="mono et-evidence">
-                            校准 {calibrationRef.reference.entityId}
-                          </span>
+                          <span className="et-evidence">已形成校准建议</span>
                         )}
                       </div>
                     </>
@@ -282,9 +265,8 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
         return (
           <Card title="端到端追溯链">
             <div className="et-intro">
-              该链以 <span className="mono">{recordEntityId}</span>{" "}
-              为主体串联固定追溯链：上游节点事实来自记录读取，下游环节来自 trace-chain
-              投影的可证明链边；投影未返回的环节按缺席如实呈现。资料段节点可就地打开证据定位。
+              按资料证据、工序、风险、评估与处置的顺序核对这条风险记录的来源和去向。
+              资料段可打开证据定位，已有下游结果可直接进入。
             </div>
             <div className="et-intro">
               <Link
@@ -318,6 +300,64 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
                 </div>
               ))}
             </div>
+            <TechnicalDetails
+              items={[
+                {
+                  label: "风险记录",
+                  value: `${recordEntityId}@${recordRef.reference.versionId}`,
+                },
+                { label: "工序节点", value: detail.record.processNodeId },
+                ...detail.riskMechanismEntryIds.map((entryId, index) => ({
+                  label: `风险机理条目 ${index + 1}`,
+                  value: entryId,
+                })),
+                ...detail.sourceSegmentIds.map((segmentId, index) => ({
+                  label: `资料段 ${index + 1}`,
+                  value: segmentId,
+                })),
+                ...(assessmentRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "评估记录",
+                        value: `${assessmentRef.reference.entityId}@${assessmentRef.reference.versionId}`,
+                      },
+                    ]),
+                ...(warningRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "预警信息",
+                        value: `${warningRef.reference.entityId}@${warningRef.reference.versionId}`,
+                      },
+                    ]),
+                ...(recommendationRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "处置建议",
+                        value: `${recommendationRef.reference.entityId}@${recommendationRef.reference.versionId}`,
+                      },
+                    ]),
+                ...(deviationRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "偏差记录",
+                        value: `${deviationRef.reference.entityId}@${deviationRef.reference.versionId}`,
+                      },
+                    ]),
+                ...(calibrationRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "校准建议",
+                        value: `${calibrationRef.reference.entityId}@${calibrationRef.reference.versionId}`,
+                      },
+                    ]),
+                { label: "审计引用", value: detail.auditTrailRef.reference.entityId },
+              ]}
+            />
           </Card>
         );
       }}

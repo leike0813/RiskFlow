@@ -1,15 +1,17 @@
 import { Link } from "react-router-dom";
 import { Card } from "./Card";
 import { PageStateView } from "./PageStateView";
+import { TechnicalDetails } from "./TechnicalDetails";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readTraceChain, type KindRef } from "../api/operations";
 import "./AssociatedObjects.css";
 
-/** 已知关联对象种类的深链目标；未识别种类只呈现标识，不编造链接。 */
-const DEEP_LINKS: Record<string, (entityId: string) => string> = {
-  "standardized-risk-record": () => "/identification/records",
-  "risk-assessment-record": () => "/assessment/records",
-  "warning-record": () => "/warnings",
+/** 已登记引用保留精确身份；未知类型只展示辅助引用。 */
+const OBJECTS: Record<string, { label: string; path: string }> = {
+  "standardized-risk-record": { label: "风险记录", path: "/identification/records" },
+  "risk-assessment-record": { label: "评估记录", path: "/assessment/records" },
+  "warning-record": { label: "预警记录", path: "/warnings" },
+  "warning-response-task": { label: "处置任务", path: "/warnings/tasks" },
 };
 
 interface TraceLinkItem {
@@ -51,7 +53,7 @@ export function AssociatedObjects({ subjectRef }: { subjectRef: KindRef }) {
       state={state}
       title="关联对象"
       emptyMessage="暂无关联对象"
-      forbiddenHint="当前角色不具备追溯投影的读取权限"
+      forbiddenHint="无法查看关联内容，请确认访问范围或返回列表。"
       onRetry={retry}
     >
       {(page) => {
@@ -71,24 +73,32 @@ export function AssociatedObjects({ subjectRef }: { subjectRef: KindRef }) {
                 {links.map((link, index) => {
                   const target =
                     link.fromRef.kind === subjectRef.kind &&
-                    link.fromRef.reference.entityId === subjectRef.reference.entityId
+                    link.fromRef.reference.entityId === subjectRef.reference.entityId &&
+                    link.fromRef.reference.versionId === subjectRef.reference.versionId
                       ? link.toRef
                       : link.fromRef;
-                  const deepLink = DEEP_LINKS[target.kind];
-                  const label = `${target.kind} · ${target.reference.entityId}`;
+                  const object = OBJECTS[target.kind];
                   return (
                     <li key={index} className="ao-item">
-                      <span className="ao-relation">{link.relation}</span>
-                      {deepLink === undefined ? (
-                        <span className="mono">{label}</span>
+                      {object === undefined ? (
+                        <span>已登记关联对象</span>
                       ) : (
                         <Link
-                          className="mono"
-                          to={projectPath(deepLink(target.reference.entityId))}
+                          to={projectPath(
+                            `${object.path}/${encodeURIComponent(target.reference.entityId)}?version=${encodeURIComponent(target.reference.versionId)}`,
+                          )}
                         >
-                          {label}
+                          查看{object.label}
                         </Link>
                       )}
+                      <TechnicalDetails
+                        items={[
+                          { label: "对象类型", value: target.kind },
+                          { label: "对象编号", value: target.reference.entityId },
+                          { label: "版本", value: target.reference.versionId },
+                          { label: "关系", value: link.relation },
+                        ]}
+                      />
                     </li>
                   );
                 })}

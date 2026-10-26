@@ -1018,6 +1018,10 @@ export const createDeploymentAssessmentV1 = (options) => {
   });
 
   const warning = createPostgresWarningLifecycleAdapter({
+    feedbackArtifactCatalog: foundation.listFeedbackArtifacts,
+    assessmentRead: riskAssessment,
+    recordCatalog: identificationRead,
+    spatialNameReader: (projectId, refs) => engineeringData.readSpatialNames(projectId, refs),
     db,
     transactionUnit,
     access,

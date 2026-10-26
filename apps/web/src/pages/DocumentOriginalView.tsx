@@ -10,6 +10,7 @@ import {
 } from "@riskflow/contracts/ports";
 import { readSourceOriginalBytes, sourceOriginalPath, submitQuery } from "../api/client.js";
 import { useEngineering } from "../api/engineering.js";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { KindRef } from "../api/operations.js";
 import "./DocumentOriginalView.css";
 
@@ -217,8 +218,10 @@ export function DocumentOriginalView({ sourceVersionRef }: { readonly sourceVers
             </dd>
           </dl>
           <dl>
-            <dt>登记者</dt>
-            <dd>{info.registeredBy}</dd>
+            <dt>登记账号</dt>
+            <dd>
+              <TechnicalDetails items={[{ label: "登记账号", value: info.registeredBy }]} />
+            </dd>
             <dt>登记时间</dt>
             <dd>{info.registeredAt}</dd>
             <dt>来源</dt>

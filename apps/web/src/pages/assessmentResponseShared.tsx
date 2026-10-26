@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { actionAvailability, type ReadActionView } from "../api/operations";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 
 /**
  * 表格边界取行：DataTable 的行类型是弱记录，解码后的条目已由 operations 校验过形状，
@@ -24,12 +25,11 @@ export function VersionRefText({
   reference: { readonly entityId: string; readonly versionId: string };
 }) {
   return (
-    <span className="ar-ref">
-      {label === undefined ? null : <span className="ar-ref-kind">{label}</span>}
-      <span className="mono">
-        {reference.entityId} · {reference.versionId}
-      </span>
-    </span>
+    <TechnicalDetails
+      items={[
+        { label: label ?? "版本引用", value: `${reference.entityId} · ${reference.versionId}` },
+      ]}
+    />
   );
 }
 
@@ -50,12 +50,11 @@ export function ContractRefText({
     );
   }
   return (
-    <span className="ar-ref">
-      {label === undefined ? null : <span className="ar-ref-kind">{label}</span>}
-      <span className="mono">
-        {reference.eventId} · v{reference.eventVersion}
-      </span>
-    </span>
+    <TechnicalDetails
+      items={[
+        { label: label ?? "事件记录", value: `${reference.eventId} · v${reference.eventVersion}` },
+      ]}
+    />
   );
 }
 
@@ -69,7 +68,7 @@ export function RefLink({
 }) {
   return (
     <Link className="mono" to={to(reference)}>
-      {reference.entityId}
+      查看记录
     </Link>
   );
 }

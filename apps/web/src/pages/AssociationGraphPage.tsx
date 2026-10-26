@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { GraphLegend } from "../components/GraphLegend";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { GraphView } from "../charts/GraphView";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
@@ -26,14 +26,28 @@ const KIND_CATEGORY: Record<string, string> = {
   "response-recommendation": "处置建议",
   "deviation-record": "偏差记录",
   "calibration-suggestion": "校准建议",
-  "workflow-run": "运行",
+  "workflow-run": "识别任务",
   "stage-result": "阶段结果",
   "source-version": "资料证据",
 };
 
+/** 追溯关系的中文阅读名；未登记的关系代码保留在辅助详情。 */
+const RELATION_LABEL: Record<string, string> = {
+  "risk-assessment": "形成评估",
+  "assessment-warning": "触发预警",
+  "warning-recommendation": "形成处置建议",
+  "feedback-deviation": "产生偏差",
+  "deviation-calibration": "形成校准建议",
+};
+
 type GraphResult =
   | { readonly kind: "no-subject" }
-  | { readonly kind: "graph"; readonly subject: KindRef; readonly links: TraceLinkItemView[] };
+  | {
+      readonly kind: "graph";
+      readonly subject: KindRef;
+      readonly subjectName: string;
+      readonly links: TraceLinkItemView[];
+    };
 
 const refNodeId = (ref: KindRef) =>
   JSON.stringify([ref.kind, ref.reference.entityId, ref.reference.versionId]);
@@ -63,7 +77,12 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
               signal,
             );
       const links = await readAssociationGraphLinks(projectId, detail.riskRecordRef, signal);
-      return { kind: "graph", subject: detail.riskRecordRef, links };
+      return {
+        kind: "graph",
+        subject: detail.riskRecordRef,
+        subjectName: detail.record.riskEvent,
+        links,
+      };
     },
     [subject, version],
   );
@@ -72,15 +91,15 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
     <PageStateView
       state={state}
       title={IDENTIFICATION_ROUTE_TITLES["/identification/graph"]}
-      emptyMessage="暂无可证明的关联边"
-      forbiddenHint="暂无可证明的关联边，或当前角色不具备投影读取权限"
+      emptyMessage="该风险记录暂无关联关系"
+      forbiddenHint="无法查看该风险记录的关联关系，请确认访问范围或返回风险记录列表"
       onRetry={retry}
     >
       {(result) => {
         if (result.kind === "no-subject") {
           return (
             <Card title={IDENTIFICATION_ROUTE_TITLES["/identification/graph"]}>
-              <p className="graph-hint">请在上方选择一条风险记录作为关联图主体。</p>
+              <p className="graph-hint">请在上方选择一条风险记录，查看它与其他业务对象的关系。</p>
             </Card>
           );
         }
@@ -89,14 +108,23 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
           { id: string; name: string; category: string; ref: KindRef }
         >();
         const edges: { source: string; target: string; label?: string }[] = [];
+        const categoryOrdinals = new Map<string, number>();
         for (const link of result.links) {
           for (const ref of [link.fromRef, link.toRef]) {
             const id = refNodeId(ref);
             if (!nodeById.has(id)) {
+              const category = KIND_CATEGORY[ref.kind] ?? "其他";
+              const ordinal = (categoryOrdinals.get(category) ?? 0) + 1;
+              categoryOrdinals.set(category, ordinal);
               nodeById.set(id, {
                 id,
-                name: ref.reference.entityId,
-                category: KIND_CATEGORY[ref.kind] ?? "其他",
+                name:
+                  ref.kind === result.subject.kind &&
+                  ref.reference.entityId === result.subject.reference.entityId &&
+                  ref.reference.versionId === result.subject.reference.versionId
+                    ? result.subjectName
+                    : `${category} ${ordinal}`,
+                category,
                 ref,
               });
             }
@@ -104,19 +132,15 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
           edges.push({
             source: refNodeId(link.fromRef),
             target: refNodeId(link.toRef),
-            label: link.relation,
+            label: RELATION_LABEL[link.relation] ?? "已登记关系",
           });
         }
         const nodes = [...nodeById.values()];
         const categories = [...new Set(nodes.map((node) => node.category))];
         return (
-          <Card
-            title={IDENTIFICATION_ROUTE_TITLES["/identification/graph"]}
-            extra={<GraphLegend categories={categories} />}
-          >
+          <Card title="关联关系" extra={<GraphLegend categories={categories} />}>
             <p className="graph-hint">
-              主体 <span className="mono">{result.subject.reference.entityId}</span>{" "}
-              的可证明关联边；节点可拖动、滚轮缩放。边与节点全部来自投影返回的链边，未证明的不呈现。
+              {result.subjectName}：查看资料证据、工序、评估与处置之间的关系。可拖动节点、滚轮缩放。
             </p>
             <GraphView nodes={nodes} edges={edges} height={480} />
             <ul className="graph-node-links">
@@ -128,18 +152,28 @@ function GraphSection({ subject, version }: { subject: string | null; version: s
                     : undefined;
                 return (
                   <li key={node.id}>
-                    <span className="graph-node-kind">{node.category}</span>
+                    <span className="graph-node-kind">{node.name}</span>
                     {deepLink === undefined ? (
-                      <span className="mono">{entityId}</span>
+                      <span className="graph-hint">{node.category}</span>
                     ) : (
-                      <Link className="mono" to={projectPath(deepLink)}>
-                        {entityId}
-                      </Link>
+                      <Link to={projectPath(deepLink)}>查看风险记录</Link>
                     )}
                   </li>
                 );
               })}
             </ul>
+            <TechnicalDetails
+              items={[
+                ...nodes.map((node) => ({
+                  label: node.name,
+                  value: `${node.ref.reference.entityId}@${node.ref.reference.versionId}`,
+                })),
+                ...result.links.map((link, index) => ({
+                  label: `关系 ${index + 1}`,
+                  value: `${link.fromRef.reference.entityId} --${link.relation}--> ${link.toRef.reference.entityId}`,
+                })),
+              ]}
+            />
             <div className="graph-hint">
               <Link to={projectPath("/identification/records")}>前往风险记录列表</Link>
             </div>
@@ -167,14 +201,14 @@ function SubjectSelector({ subject }: { subject: string | null }) {
   return (
     <PageStateView
       state={state}
-      title="关联主体"
+      title="风险记录"
       emptyMessage="当前工程暂无风险记录"
-      forbiddenHint="当前角色不具备风险记录的读取权限"
+      forbiddenHint="无法查看风险记录，请确认访问范围"
       onRetry={retry}
     >
       {(page) => (
         <Card
-          title="关联主体"
+          title="选择风险记录"
           extra={
             <span>
               本页 {page.items.length} 条
@@ -216,19 +250,25 @@ function SubjectSelector({ subject }: { subject: string | null }) {
                   ),
                 );
               }}
-              aria-label="选择关联图主体"
+              aria-label="选择风险记录"
             >
-              <option value="">未选择主体</option>
+              <option value="">未选择风险记录</option>
               {page.items.map((item) => (
                 <option
                   key={item.riskRecordRef.reference.entityId}
                   value={item.riskRecordRef.reference.entityId}
                 >
-                  {item.riskEventSummary}（{item.riskRecordRef.reference.entityId}）
+                  {item.riskEventSummary}
                 </option>
               ))}
             </select>
           )}
+          <TechnicalDetails
+            items={page.items.map((item, index) => ({
+              label: `风险记录 ${index + 1}`,
+              value: `${item.riskRecordRef.reference.entityId}@${item.riskRecordRef.reference.versionId}`,
+            }))}
+          />
           <div className="graph-hint">
             <Link to={projectPath("/identification/records")}>前往风险记录列表</Link>
           </div>
@@ -244,15 +284,12 @@ export default function AssociationGraphPage() {
   const version = searchParams.get("version");
 
   return (
-    <AppShell
-      activeNav="identification"
-      agentContext={subject === null ? ["工序风险关联图谱"] : ["工序风险关联图谱", subject]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">{IDENTIFICATION_ROUTE_TITLES["/identification/graph"]}</h1>
-            <p className="page-subtitle">以风险记录为主体呈现投影可证明的关联边</p>
+            <p className="page-subtitle">从资料证据、工序与风险记录追踪评估和处置结果</p>
           </div>
         </header>
         <SectionTabs items={identificationTabs} />
@@ -262,6 +299,6 @@ export default function AssociationGraphPage() {
           <GraphSection subject={subject} version={version} />
         </div>
       </div>
-    </AppShell>
+    </>
   );
 }

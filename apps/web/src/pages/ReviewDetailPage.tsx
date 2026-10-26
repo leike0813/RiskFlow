@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
@@ -22,14 +21,7 @@ import {
 import { readReviewTaskDetail, type ReviewTaskDetailView } from "../api/agentAuditOperations";
 import "./ReviewDetailPage.css";
 
-/** 复核类型中文呈现（契约 ReviewTypeV1 五值，UI 不扩张取值）。 */
-export const REVIEW_TYPE_LABEL: Record<string, string> = {
-  "identification-group": "识别候选复核",
-  "knowledge-revision": "知识草案复核",
-  "rule-conflict": "规则冲突复核",
-  "response-candidate": "处置建议复核",
-  "calibration-suggestion": "校准建议复核",
-};
+import { REVIEW_TYPE_LABEL } from "./identificationShared";
 
 export const REVIEW_STATUS_LABEL: Record<string, string> = {
   pending: "待决定",
@@ -265,6 +257,11 @@ export function ReviewDecisionPanel({
       expectedFacts: ["review-task:v1"],
       externalEffects: [`${option.label}：决定写入审计日志且不可撤销，等待中的运行据此恢复或改道`],
       impact: "standard",
+      summary: {
+        action: option.label,
+        target: REVIEW_TYPE_LABEL[detail.reviewType] ?? "复核任务",
+        impact: "决定写入审计且不可撤销，等待中的识别任务据此恢复或改道",
+      },
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
       request,
@@ -334,15 +331,30 @@ export function ReviewDecisionPanel({
                 checked={candidateIndex === index}
                 onChange={() => setCandidateIndex(index)}
               />
-              <span className="mono">{candidate.entityId}</span>
+              <span>{`修正候选 ${index + 1}`}</span>
               <span className="rv-muted">
                 {candidate.versionId === undefined
-                  ? "详情只给出候选标识，未给出身份版本，不能据此构造精确决定"
-                  : candidate.versionId}
+                  ? "该候选缺少精确版本，不能据此构造决定"
+                  : "已登记精确版本"}
               </span>
             </label>
           ))}
         </fieldset>
+      )}
+      {candidateOptions.length > 0 && (
+        <TechnicalDetails
+          items={candidateOptions.flatMap((candidate, index) => [
+            { label: `修正候选 ${index + 1}`, value: candidate.entityId },
+            ...(candidate.versionId === undefined
+              ? []
+              : [
+                  {
+                    label: `修正候选 ${index + 1} 版本`,
+                    value: candidate.versionId,
+                  },
+                ]),
+          ])}
+        />
       )}
     </>
   );
@@ -350,6 +362,8 @@ export function ReviewDecisionPanel({
 
 /** 复核任务详情的只读区块：身份、目标、动作可用性与已登记决定，全部来自复核详情读。 */
 export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
+  const projectPath = useProjectPath();
+  const waitingRunRef = detail.reviewTaskRef.waitingRunRef;
   return (
     <Card
       title="复核任务"
@@ -361,37 +375,25 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
     >
       <dl className="rv-field-grid" data-review-facts="true">
         <div className="rv-field">
-          <dt>任务标识</dt>
-          <dd className="mono">{detail.reviewTaskRef.reference.entityId}</dd>
-        </div>
-        <div className="rv-field">
-          <dt>任务身份版本</dt>
-          <dd>
-            <VersionTag>{detail.reviewTaskRef.reference.versionId}</VersionTag>
-          </dd>
-        </div>
-        <div className="rv-field">
           <dt>复核类型</dt>
           <dd>{REVIEW_TYPE_LABEL[detail.reviewType] ?? detail.reviewType}</dd>
         </div>
         <div className="rv-field">
-          <dt>复核对象</dt>
-          <dd className="mono">
-            {detail.targetRef.kind} · {detail.targetRef.reference.entityId}
-          </dd>
-        </div>
-        <div className="rv-field">
-          <dt>目标版本</dt>
+          <dt>等待中的识别任务</dt>
           <dd>
-            <VersionTag>{detail.targetRef.reference.versionId}</VersionTag>
-          </dd>
-        </div>
-        <div className="rv-field">
-          <dt>等待运行</dt>
-          <dd className={detail.reviewTaskRef.waitingRunRef === undefined ? "rv-muted" : "mono"}>
-            {detail.reviewTaskRef.waitingRunRef === undefined
-              ? "详情未返回等待运行引用"
-              : `${detail.reviewTaskRef.waitingRunRef.kind} · ${detail.reviewTaskRef.waitingRunRef.reference.entityId}`}
+            {waitingRunRef === undefined ? (
+              <span className="rv-muted">未登记</span>
+            ) : (
+              <Link
+                to={projectPath(
+                  `/identification/runs/${encodeURIComponent(
+                    waitingRunRef.reference.entityId,
+                  )}?version=${encodeURIComponent(waitingRunRef.reference.versionId)}`,
+                )}
+              >
+                查看等待中的识别任务
+              </Link>
+            )}
           </dd>
         </div>
         <div className="rv-field">
@@ -415,6 +417,27 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
           </dd>
         </div>
       </dl>
+      <TechnicalDetails
+        items={[
+          {
+            label: "复核任务",
+            value: `${detail.reviewTaskRef.reference.entityId}@${detail.reviewTaskRef.reference.versionId}`,
+          },
+          {
+            label: "复核对象",
+            value: `${detail.targetRef.reference.entityId}@${detail.targetRef.reference.versionId}`,
+          },
+          { label: "对象类型", value: detail.targetRef.kind },
+          ...(waitingRunRef === undefined
+            ? []
+            : [
+                {
+                  label: "等待中的识别任务",
+                  value: `${waitingRunRef.reference.entityId}@${waitingRunRef.reference.versionId}`,
+                },
+              ]),
+        ]}
+      />
     </Card>
   );
 }
@@ -427,54 +450,51 @@ export function ReviewDecisionRecordCard({ detail }: { readonly detail: ReviewTa
         {detail.decision === undefined ? (
           <div className="rv-muted">该复核任务尚无决定记录。</div>
         ) : (
-          <dl className="rv-field-grid">
-            <div className="rv-field">
-              <dt>决定引用</dt>
-              <dd className="mono">{detail.decision.reviewDecisionRef.reference.entityId}</dd>
-            </div>
-            <div className="rv-field">
-              <dt>决定形态</dt>
-              <dd className="mono">
-                {String(detail.decision.decision.kind)} ·{" "}
-                {String(detail.decision.decision.reviewType)}
-              </dd>
-            </div>
-            <div className="rv-field">
-              <dt>原因码</dt>
-              <dd className="mono">{detail.decision.reasonCode}</dd>
-            </div>
-            <div className="rv-field">
-              <dt>决定人</dt>
-              <dd>{detail.decision.actorRef}</dd>
-            </div>
-            <div className="rv-field">
-              <dt>决定时间</dt>
-              <dd className="mono">{detail.decision.decidedAt}</dd>
-            </div>
-            {detail.decision.decision.revisedCandidateRef !== undefined && (
+          <>
+            <dl className="rv-field-grid">
               <div className="rv-field">
-                <dt>所选候选</dt>
-                <dd className="mono">
-                  {String(
-                    (
-                      detail.decision.decision.revisedCandidateRef as {
-                        reference?: { entityId?: string; versionId?: string };
-                      }
-                    ).reference?.entityId,
-                  )}{" "}
-                  <VersionTag>
-                    {String(
-                      (
-                        detail.decision.decision.revisedCandidateRef as {
-                          reference?: { entityId?: string; versionId?: string };
-                        }
-                      ).reference?.versionId,
-                    )}
-                  </VersionTag>
+                <dt>决定结果</dt>
+                <dd>
+                  {reviewDecisionOptions(detail.reviewType).find(
+                    (option) => option.kind === String(detail.decision?.decision.kind),
+                  )?.label ?? "已登记决定"}
                 </dd>
               </div>
-            )}
-          </dl>
+              <div className="rv-field">
+                <dt>决定人</dt>
+                <dd>{detail.decision.actorRef}</dd>
+              </div>
+              <div className="rv-field">
+                <dt>决定时间</dt>
+                <dd>{detail.decision.decidedAt}</dd>
+              </div>
+              {detail.decision.decision.revisedCandidateRef !== undefined && (
+                <div className="rv-field">
+                  <dt>所选候选</dt>
+                  <dd>已选择精确版本的修正候选</dd>
+                </div>
+              )}
+            </dl>
+            <TechnicalDetails
+              items={[
+                {
+                  label: "决定引用",
+                  value: detail.decision.reviewDecisionRef.reference.entityId,
+                },
+                { label: "决定形态", value: String(detail.decision.decision.kind) },
+                { label: "复核类型", value: String(detail.decision.decision.reviewType) },
+                { label: "原因码", value: detail.decision.reasonCode },
+                ...(detail.decision.decision.revisedCandidateRef === undefined
+                  ? []
+                  : [
+                      {
+                        label: "所选候选",
+                        value: JSON.stringify(detail.decision.decision.revisedCandidateRef),
+                      },
+                    ]),
+              ]}
+            />
+          </>
         )}
       </div>
     </Card>
@@ -496,37 +516,26 @@ export function IdentificationCandidateSection({
         data-review-candidates="true"
         data-review-candidates-state={detail.revisedCandidateRefs.length === 0 ? "empty" : "ready"}
       >
-        <dl className="rv-field-grid">
-          <div className="rv-field">
-            <dt>复核对象</dt>
-            <dd className="mono">
-              {detail.targetRef.kind} · {detail.targetRef.reference.entityId}
-            </dd>
-          </div>
-          <div className="rv-field">
-            <dt>对象版本</dt>
-            <dd>
-              <VersionTag>{detail.targetRef.reference.versionId}</VersionTag>
-            </dd>
-          </div>
-        </dl>
         {detail.revisedCandidateRefs.length === 0 ? (
           <p className="rv-muted">当前没有可用的修正候选。</p>
         ) : (
           <ul className="rv-candidate-refs">
-            {detail.revisedCandidateRefs.map((candidateRef) => (
+            {detail.revisedCandidateRefs.map((candidateRef, index) => (
               <li
                 key={`${candidateRef.kind}:${candidateRef.reference.entityId}:${candidateRef.reference.versionId}`}
                 data-identification-candidate={candidateRef.reference.entityId}
               >
-                <span className="mono">
-                  {candidateRef.kind} · {candidateRef.reference.entityId}
-                </span>{" "}
-                <VersionTag>{candidateRef.reference.versionId}</VersionTag>
+                修正候选 {index + 1}
               </li>
             ))}
           </ul>
         )}
+        <TechnicalDetails
+          items={detail.revisedCandidateRefs.map((candidateRef, index) => ({
+            label: `修正候选 ${index + 1}`,
+            value: `${candidateRef.reference.entityId}@${candidateRef.reference.versionId}`,
+          }))}
+        />
       </div>
     </Card>
   );
@@ -550,9 +559,7 @@ export function CalibrationValidationList({
         </div>
         <div className="rv-field">
           <dt>校验策略</dt>
-          <dd>
-            <VersionTag>{validation.validationPolicyRef.versionId}</VersionTag>
-          </dd>
+          <dd>已登记确定性校验策略</dd>
         </div>
       </dl>
       {validation.operations.length === 0 ? (
@@ -579,6 +586,9 @@ export function CalibrationValidationList({
       <p className="rv-muted" data-review-calibration-decision="whole-suggestion">
         逐项校验只读；人工决定只作用于整个建议，不提供逐项接受、也不直接改配置。
       </p>
+      <TechnicalDetails
+        items={[{ label: "校验策略", value: validation.validationPolicyRef.versionId }]}
+      />
     </div>
   );
 }
@@ -774,14 +784,7 @@ export default function ReviewDetailPage() {
   const locatedOnPage = state.kind === "ready" ? state.value.detail : undefined;
 
   return (
-    <AppShell
-      activeNav="review"
-      agentContext={
-        selector.projectId === null
-          ? []
-          : [selector.projectId, taskId ?? ""].filter((tag) => tag.length > 0)
-      }
-    >
+    <>
       <div
         className="page"
         data-review-detail="true"
@@ -791,7 +794,7 @@ export default function ReviewDetailPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">复核详情</h1>
-            <p className="page-subtitle">按实体标识与身份版本定位的复核任务、决定与后续精确引用</p>
+            <p className="page-subtitle">核对复核任务、决定依据与后续引用</p>
           </div>
         </header>
 
@@ -818,10 +821,7 @@ export default function ReviewDetailPage() {
             if (result.kind === "missing-identity") {
               return (
                 <Card title="复核详情">
-                  <div className="rv-muted">
-                    缺少复核任务的身份版本。请从复核队列点击任务进入，并在地址栏携带
-                    <span className="mono"> ?version=&lt;身份版本&gt;</span>。
-                  </div>
+                  <div className="rv-muted">无法定位这条复核任务，请返回复核队列重新选择。</div>
                   <Link className="rv-back" to={projectPath("/review")}>
                     返回复核队列
                   </Link>
@@ -852,6 +852,6 @@ export default function ReviewDetailPage() {
           }}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

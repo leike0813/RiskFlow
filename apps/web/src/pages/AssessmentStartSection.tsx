@@ -8,6 +8,7 @@ import {
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -47,14 +48,48 @@ import "./assessment-response.css";
 /** 变化引用总量上限：结构化选项与粘贴共用同一份边界。 */
 const CHANGED_INPUT_MAX = 64;
 
+/** 业务类型文案：目录只给领域种类时，页面按种类给出可读类型，原始种类留在辅助详情。 */
+const RISK_KIND_LABEL: Readonly<Record<string, string>> = {
+  "risk-record": "识别风险记录",
+  "standardized-risk-record": "标准化风险记录",
+  "external-risk-event": "外部风险事件",
+};
+
+const CHANGE_KIND_LABEL: Readonly<Record<string, string>> = {
+  "source-version": "资料版本",
+  "monitoring-snapshot": "监测快照",
+  "applicability-metadata-snapshot": "适用性元数据快照",
+  "risk-assessment-record": "评估记录",
+  "standardized-risk-record": "标准化风险记录",
+  "external-risk-event": "外部风险事件",
+};
+
+const riskKindLabel = (kind: string): string => RISK_KIND_LABEL[kind] ?? "业务风险输入";
+
+const changeKindLabel = (kind: string): string => CHANGE_KIND_LABEL[kind] ?? "业务引用";
+
+const assessmentStateLabel = (value: string): string =>
+  value === "assessed" ? "已评估" : value === "unassessed" ? "待评估" : value;
+
+const entryModeLabel = (value: string): string =>
+  value === "assess" ? "初评" : value === "reassess" ? "重评" : value;
+
+/** 登记时间按已保存的 ISO 文本呈现到分钟，不改写为本地推断时间。 */
+const displayRegisteredAt = (value: string): string =>
+  value.length >= 16 ? value.slice(0, 16).replace("T", " ") : value;
+
+const referenceText = (reference: { readonly entityId: string; readonly versionId: string }) =>
+  `${reference.entityId} · ${reference.versionId}`;
+
 /** 命令身份候选：控件不支持 `crypto.randomUUID` 时退回时间戳随机串。 */
 const newCommandId = (): string =>
   globalThis.crypto?.randomUUID !== undefined
     ? globalThis.crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-/** 引用去重键：同实体不同版本不合并。 */
-const referenceKey = (reference: ContractReferenceV1): string => JSON.stringify(reference);
+/** 引用去重键：同实体不同版本不合并；目录条目的种类引用与契约引用共用。 */
+const referenceKey = (reference: ContractReferenceV1 | KindRef): string =>
+  JSON.stringify(reference);
 
 /** 把目录里的种类引用转成契约引用：不在契约联合内的引用不进入变化集合。 */
 const asChangeReference = (reference: KindRef): ContractReferenceV1 | null => {
@@ -114,20 +149,29 @@ const snapshotLabel = (snapshot: {
 }): string =>
   `${snapshot.cutoff}（${snapshot.availability}，覆盖 ${(snapshot.coverageRatio * 100).toFixed(0)}%）`;
 
+/** 已选监测输入保留对象、指标与截止点：画面不需要回读标识才能说清选了什么。 */
+interface MonitoringSelectionView {
+  readonly seriesRef: KindRef;
+  readonly monitoringObject: string;
+  readonly monitoringIndicator: string;
+  readonly snapshotRef: KindRef;
+  readonly cutoff: string;
+}
+
 /**
  * 监测目录：先读序列页，进入某序列再读该序列的快照页。
  * 每序列显式选一个快照，页面不自动选最新快照，也没有目录权时只限制该可选区。
  */
 function MonitoringDirectory({
-  snapshots,
+  selections,
   onSelect,
   seriesCursor,
   onSeriesCursor,
   snapshotCursor,
   onSnapshotCursor,
 }: {
-  readonly snapshots: Readonly<Record<string, KindRef>>;
-  readonly onSelect: (seriesRef: KindRef, snapshotRef: KindRef | null) => void;
+  readonly selections: Readonly<Record<string, MonitoringSelectionView>>;
+  readonly onSelect: (seriesRef: KindRef, selection: MonitoringSelectionView | null) => void;
   readonly seriesCursor: string | undefined;
   readonly onSeriesCursor: (cursor: string | undefined) => void;
   readonly snapshotCursor: string | undefined;
@@ -184,6 +228,14 @@ function MonitoringDirectory({
                     >
                       {item.monitoringObject} · {item.monitoringIndicator}
                     </button>
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "监测序列",
+                          value: referenceText(item.monitoringSeriesRef.reference),
+                        },
+                      ]}
+                    />
                   </li>
                 ))}
               </ul>
@@ -217,8 +269,8 @@ function MonitoringDirectory({
                   <ul className="ar-ref-list">
                     {page.snapshots.map((snapshot) => {
                       const selected =
-                        snapshots[activeSeries.reference.entityId]?.reference.entityId ===
-                        snapshot.monitoringSnapshotRef.reference.entityId;
+                        selections[activeSeries.reference.entityId]?.snapshotRef.reference
+                          .entityId === snapshot.monitoringSnapshotRef.reference.entityId;
                       return (
                         <li
                           key={snapshot.monitoringSnapshotRef.reference.entityId}
@@ -232,17 +284,28 @@ function MonitoringDirectory({
                             onClick={() =>
                               onSelect(
                                 activeSeries,
-                                selected ? null : snapshot.monitoringSnapshotRef,
+                                selected
+                                  ? null
+                                  : {
+                                      seriesRef: activeSeries,
+                                      monitoringObject: page.monitoringObject,
+                                      monitoringIndicator: page.monitoringIndicator,
+                                      snapshotRef: snapshot.monitoringSnapshotRef,
+                                      cutoff: snapshot.cutoff,
+                                    },
                               )
                             }
                           >
                             {snapshotLabel(snapshot)}
                           </button>
-                          <span className="ar-note mono">
-                            {" "}
-                            {snapshot.monitoringSnapshotRef.reference.entityId} ·{" "}
-                            {snapshot.monitoringSnapshotRef.reference.versionId}
-                          </span>
+                          <TechnicalDetails
+                            items={[
+                              {
+                                label: "监测快照",
+                                value: referenceText(snapshot.monitoringSnapshotRef.reference),
+                              },
+                            ]}
+                          />
                         </li>
                       );
                     })}
@@ -296,8 +359,11 @@ function ReleaseSetOptions({
                   className={`ar-chip${active ? " ar-chip--active" : ""}`}
                   onClick={() => onToggle(reference)}
                 >
-                  {member.definitionType} · {member.releaseRef.reference.entityId}
+                  {member.definitionType}
                 </button>
+                <TechnicalDetails
+                  items={[{ label: "发布版本", value: referenceText(member.releaseRef.reference) }]}
+                />
               </li>
             );
           })}
@@ -312,10 +378,12 @@ function HistoryChangedOptions({
   riskInput,
   onToggle,
   selected,
+  summaryFor,
 }: {
   readonly riskInput: KindRef;
   readonly onToggle: (reference: ContractReferenceV1) => void;
   readonly selected: readonly ContractReferenceV1[];
+  readonly summaryFor: (reference: ContractReferenceV1) => string | null;
 }) {
   const history = usePageQuery<ReassessmentHistoryView>(
     (projectId, signal) => readReassessmentHistory(projectId, { riskInput }, signal),
@@ -341,8 +409,20 @@ function HistoryChangedOptions({
                     className={`ar-chip${active ? " ar-chip--active" : ""}`}
                     onClick={() => onToggle(reference)}
                   >
-                    {reference.kind}
+                    {summaryFor(reference) ?? changeKindLabel(reference.kind)}
+                    {`（${displayRegisteredAt(item.occurredAt)} 重评）`}
                   </button>
+                  <TechnicalDetails
+                    items={[
+                      {
+                        label: "变化引用",
+                        value:
+                          "reference" in reference
+                            ? referenceText(reference.reference)
+                            : `${reference.eventId} · v${reference.eventVersion}`,
+                      },
+                    ]}
+                  />
                 </li>
               );
             }),
@@ -365,6 +445,7 @@ function ChangedInputPicker({
   monitoringSnapshots,
   applicability,
   riskInput,
+  summaryFor,
 }: {
   readonly changedRefs: readonly ContractReferenceV1[];
   readonly pasteError: string | null;
@@ -373,6 +454,7 @@ function ChangedInputPicker({
   readonly monitoringSnapshots: readonly KindRef[];
   readonly applicability: KindRef | null;
   readonly riskInput: KindRef | null;
+  readonly summaryFor: (reference: ContractReferenceV1) => string | null;
 }) {
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -393,11 +475,19 @@ function ChangedInputPicker({
           <li className="ar-note">尚未选择变化引用。</li>
         ) : (
           changedRefs.map((reference) => (
-            <li key={referenceKey(reference)} className="mono">
-              {reference.kind}
-              {"reference" in reference
-                ? ` · ${reference.reference.entityId} · ${reference.reference.versionId}`
-                : ` · ${reference.eventId}`}
+            <li key={referenceKey(reference)}>
+              {summaryFor(reference) ?? changeKindLabel(reference.kind)}
+              <TechnicalDetails
+                items={[
+                  {
+                    label: "变化引用",
+                    value:
+                      "reference" in reference
+                        ? referenceText(reference.reference)
+                        : `${reference.eventId} · v${reference.eventVersion}`,
+                  },
+                ]}
+              />
               <button type="button" className="ar-chip" onClick={() => onToggle(reference)}>
                 移除
               </button>
@@ -420,10 +510,7 @@ function ChangedInputPicker({
                     className={`ar-chip${active ? " ar-chip--active" : ""}`}
                     onClick={() => onToggle(reference)}
                   >
-                    {reference.kind}
-                    {"reference" in reference
-                      ? ` · ${reference.reference.entityId}`
-                      : ` · ${reference.eventId}`}
+                    {summaryFor(reference) ?? changeKindLabel(reference.kind)}
                   </button>
                 </li>
               );
@@ -459,6 +546,7 @@ function ChangedInputPicker({
               riskInput={riskInput}
               onToggle={onToggle}
               selected={changedRefs}
+              summaryFor={summaryFor}
             />
           )}
         </>
@@ -502,7 +590,9 @@ export default function AssessmentStartSection() {
   const [monitoringSnapshotCursor, setMonitoringSnapshotCursor] = useState<string | undefined>(
     undefined,
   );
-  const [monitoringSnapshots, setMonitoringSnapshots] = useState<Record<string, KindRef>>({});
+  const [monitoringSelections, setMonitoringSelections] = useState<
+    Record<string, MonitoringSelectionView>
+  >({});
   const [changedRefs, setChangedRefs] = useState<readonly ContractReferenceV1[]>([]);
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [reason, setReason] = useState<WorkflowReassessmentReasonV1>("monitoring-snapshot");
@@ -563,7 +653,7 @@ export default function AssessmentStartSection() {
     setPredecessorCursor(undefined);
     setMonitoringSeriesCursor(undefined);
     setMonitoringSnapshotCursor(undefined);
-    setMonitoringSnapshots({});
+    setMonitoringSelections({});
     setChangedRefs([]);
   }, [invalidSelection, scope, context.state, updateSelection]);
 
@@ -655,7 +745,22 @@ export default function AssessmentStartSection() {
       ? actionAvailability(entry.state.value.actions, actionBranch)
       : null;
 
-  const monitoringSnapshotRefs = Object.values(monitoringSnapshots);
+  const monitoringSnapshotRefs = Object.values(monitoringSelections).map(
+    (selection) => selection.snapshotRef,
+  );
+  const changeSummary = (reference: ContractReferenceV1): string | null => {
+    const key = referenceKey(reference);
+    const selection = Object.values(monitoringSelections).find(
+      (item) => referenceKey(item.snapshotRef) === key,
+    );
+    if (selection !== undefined) {
+      return `${selection.monitoringObject} · ${selection.monitoringIndicator} · ${displayRegisteredAt(selection.cutoff)}`;
+    }
+    if (applicability !== null && referenceKey(applicability) === key) {
+      return "当前适用性元数据快照";
+    }
+    return null;
+  };
   const changedComplete = changedRefs.length >= 1 && changedRefs.length <= CHANGED_INPUT_MAX;
   const missing =
     scope === null ||
@@ -706,7 +811,7 @@ export default function AssessmentStartSection() {
     setPredecessorCursor(undefined);
     setMonitoringSeriesCursor(undefined);
     setMonitoringSnapshotCursor(undefined);
-    setMonitoringSnapshots({});
+    setMonitoringSelections({});
     setChangedRefs([]);
   };
 
@@ -823,8 +928,17 @@ export default function AssessmentStartSection() {
                                 })
                               }
                             >
-                              {item.snapshotRef.reference.entityId}
+                              {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
+                              · {item.metadata.engineeringStage}
                             </button>
+                            <TechnicalDetails
+                              items={[
+                                {
+                                  label: "适用性快照",
+                                  value: referenceText(item.snapshotRef.reference),
+                                },
+                              ]}
+                            />
                           </li>
                         ))}
                       </ul>
@@ -851,6 +965,7 @@ export default function AssessmentStartSection() {
                         部署未注入合格的运行策略（{value.runPolicy.reasonCode}），当前不能启动运行。
                       </p>
                     )}
+                    <p className="ar-note">启动时冻结运行编排图与重试策略的精确版本。</p>
                   </FieldCard>
                 </div>
               )
@@ -859,10 +974,12 @@ export default function AssessmentStartSection() {
 
           <Card title="风险输入" style={{ marginTop: 16 }}>
             {selection.riskInputHint !== null && (
-              <p className="ar-note">
-                旧链接只给出风险输入标识 <span className="mono">{selection.riskInputHint}</span>
-                ：请从下方候选中选择对应风险及版本。
-              </p>
+              <div className="ar-note">
+                旧链接只给出风险输入标识，请从下方候选按名称、类型与状态选择对应风险及版本。
+                <TechnicalDetails
+                  items={[{ label: "旧链接风险输入", value: selection.riskInputHint }]}
+                />
+              </div>
             )}
             <div className="wc-filter" role="group" aria-label="风险输入来源">
               <span className="wc-filter-label">风险来源</span>
@@ -915,8 +1032,29 @@ export default function AssessmentStartSection() {
                               });
                             }}
                           >
-                            {item.riskInput.reference.entityId}
+                            {item.riskEventSummary ?? "风险名称未登记"}
                           </button>
+                          <span className="ar-note">
+                            {" "}
+                            {riskKindLabel(item.riskInput.kind)} ·{" "}
+                            {assessmentStateLabel(item.assessmentState)}
+                          </span>
+                          <TechnicalDetails
+                            items={[
+                              {
+                                label: "风险输入",
+                                value: referenceText(item.riskInput.reference),
+                              },
+                              ...(item.lastAssessmentRecordRef === undefined
+                                ? []
+                                : [
+                                    {
+                                      label: "最近评估记录",
+                                      value: referenceText(item.lastAssessmentRecordRef.reference),
+                                    },
+                                  ]),
+                            ]}
+                          />
                         </li>
                       ))}
                     </ul>
@@ -965,13 +1103,13 @@ export default function AssessmentStartSection() {
                 <label className="ar-form-field">
                   前驱评估记录
                   <select
-                    value={previousRecord?.reference.entityId ?? ""}
+                    value={previousRecord === null ? "" : JSON.stringify(previousRecord)}
                     onChange={(event) => {
                       const found =
                         predecessors.state.kind === "ready" && predecessors.state.value !== null
                           ? predecessors.state.value.items.find(
                               (item) =>
-                                item.assessmentRecordRef.reference.entityId === event.target.value,
+                                JSON.stringify(item.assessmentRecordRef) === event.target.value,
                             )?.assessmentRecordRef
                           : undefined;
                       updateSelection({ ...assessmentRefUpdate("previous", found ?? null) });
@@ -984,13 +1122,21 @@ export default function AssessmentStartSection() {
                     ).map((item) => (
                       <option
                         key={item.assessmentRecordRef.reference.entityId}
-                        value={item.assessmentRecordRef.reference.entityId}
+                        value={JSON.stringify(item.assessmentRecordRef)}
                       >
-                        {item.assessmentRecordRef.reference.entityId}（{item.entryMode}）
+                        {item.riskEventSummary ?? "风险名称未登记"} ·{" "}
+                        {entryModeLabel(item.entryMode)} · {displayRegisteredAt(item.occurredAt)}
                       </option>
                     ))}
                   </select>
                 </label>
+                {previousRecord !== null && (
+                  <TechnicalDetails
+                    items={[
+                      { label: "前驱评估记录", value: referenceText(previousRecord.reference) },
+                    ]}
+                  />
+                )}
                 {predecessors.state.kind === "ready" && predecessors.state.value !== null && (
                   <NextPageButton
                     nextCursor={predecessors.state.value.nextCursor}
@@ -1024,6 +1170,7 @@ export default function AssessmentStartSection() {
                   monitoringSnapshots={monitoringSnapshotRefs}
                   applicability={applicability}
                   riskInput={riskInput}
+                  summaryFor={changeSummary}
                 />
                 <p className="ar-note">请选择前驱评估记录，并注明本次重评的原因和变化依据。</p>
               </>
@@ -1041,12 +1188,12 @@ export default function AssessmentStartSection() {
             {monitoringOpen && (
               <MonitoringDirectory
                 key={JSON.stringify(scope)}
-                snapshots={monitoringSnapshots}
-                onSelect={(seriesRef, snapshotRef) =>
-                  setMonitoringSnapshots((current) => {
+                selections={monitoringSelections}
+                onSelect={(seriesRef, selection) =>
+                  setMonitoringSelections((current) => {
                     const next = { ...current };
-                    if (snapshotRef === null) delete next[seriesRef.reference.entityId];
-                    else next[seriesRef.reference.entityId] = snapshotRef;
+                    if (selection === null) delete next[seriesRef.reference.entityId];
+                    else next[seriesRef.reference.entityId] = selection;
                     return next;
                   })
                 }
@@ -1060,9 +1207,18 @@ export default function AssessmentStartSection() {
               <p className="ar-note">尚未选择监测快照。</p>
             ) : (
               <ul className="ar-ref-list">
-                {monitoringSnapshotRefs.map((ref) => (
-                  <li key={ref.reference.entityId}>
-                    <VersionRefText label={ref.kind} reference={ref.reference} />
+                {Object.values(monitoringSelections).map((selection) => (
+                  <li key={selection.seriesRef.reference.entityId}>
+                    {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
+                    {displayRegisteredAt(selection.cutoff)}
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "监测快照",
+                          value: referenceText(selection.snapshotRef.reference),
+                        },
+                      ]}
+                    />
                   </li>
                 ))}
               </ul>
@@ -1155,6 +1311,11 @@ export default function AssessmentStartSection() {
                       ? "workflow-reassessment:v1"
                       : "workflow-assessment:v1",
                   ],
+                  summary: {
+                    action: entryMode === "reassess" ? "启动重新评估" : "启动风险评估",
+                    target: "已选择的风险及评估依据",
+                    impact: "保存本次评估依据，评分和风险等级由系统按正式规则计算。",
+                  },
                   externalEffects: ["登记一次有限评估运行；评估依据在运行内冻结"],
                   impact: "standard",
                   commandId: request.envelope.commandId,

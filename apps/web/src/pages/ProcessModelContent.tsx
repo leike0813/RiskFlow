@@ -3,9 +3,9 @@ import { PROCESS_NODE_VALUES } from "@riskflow/contracts/vocabulary";
 
 import { Card } from "../components/Card";
 import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { EvidenceLink } from "../components/EvidenceLink";
-import { Icon } from "../components/icons";
 import { useProjectPath } from "../api/engineering";
 import type { KindRef, ProcessModelEdgeView, ProcessModelNodeView } from "../api/operations";
 
@@ -35,17 +35,13 @@ export function ProcessModelContent({
   const projectPath = useProjectPath();
   const versionLabel = subjectRef.kind === "knowledge-revision" ? "修订" : "发布";
   const { entityId, versionId } = subjectRef.reference;
-  const versionText = `工序模型${versionLabel} ${entityId}@${versionId}`;
   const coveredKinds = new Set(nodes.map((node) => node.processKind));
   const missingKinds = PROCESS_NODE_VALUES.filter((kind) => !coveredKinds.has(kind));
   const equipment = [...new Set(nodes.flatMap((node) => node.equipmentRefs))];
   const structural = [...new Set(nodes.flatMap((node) => node.structuralComponentRefs))];
-  const edgeGroups = new Map<string, ProcessModelEdgeView[]>();
-  for (const edge of dependencyEdges) {
-    const list = edgeGroups.get(edge.relationType) ?? [];
-    list.push(edge);
-    edgeGroups.set(edge.relationType, list);
-  }
+  const nodeName = (id: string): string =>
+    nodes.find((node) => node.nodeId === id)?.processKind ?? "工序名称未登记";
+  const requiredCovered = PROCESS_NODE_VALUES.filter((kind) => coveredKinds.has(kind)).length;
   // 节点定位：指定节点不存在即如实说明无法定位，不自动改选首个节点。
   const located = nodeId === null ? undefined : nodes.find((node) => node.nodeId === nodeId);
   const nodeMissing = nodeId !== null && located === undefined;
@@ -53,81 +49,99 @@ export function ProcessModelContent({
   return (
     <>
       <div className="pm-header-tags">
-        <VersionTag>{versionText}</VersionTag>
+        <span>工序模型{versionLabel}</span>
+        <VersionTag>{versionId}</VersionTag>
         {explicit && <StatusTag tone="neutral">所选历史{versionLabel}</StatusTag>}
         {deactivatedAt !== undefined && <StatusTag tone="failed">已停用</StatusTag>}
       </div>
 
+      <dl className="pm-stats">
+        <div className="pm-stat">
+          <dt>工序节点</dt>
+          <dd>{nodes.length}</dd>
+        </div>
+        <div className="pm-stat">
+          <dt>必含工序覆盖</dt>
+          <dd>{`${requiredCovered}/${PROCESS_NODE_VALUES.length}`}</dd>
+        </div>
+        <div className="pm-stat">
+          <dt>节点间依赖</dt>
+          <dd>{dependencyEdges.length}</dd>
+        </div>
+        <div className="pm-stat">
+          <dt>装备与构件</dt>
+          <dd>{`${equipment.length} / ${structural.length}`}</dd>
+        </div>
+      </dl>
+
       {nodeMissing && (
         <Card title="节点定位">
-          <div className="pm-empty">
-            所选{versionLabel}版本中没有节点 <span className="mono">{nodeId}</span>，无法定位。
-          </div>
+          <div className="pm-empty">所选{versionLabel}版本中没有该工序节点，无法定位。</div>
         </Card>
       )}
 
       <Card
-        title="工序节点流程"
+        title="工序节点"
         extra={
           <span>
-            必含工序覆盖：
-            {missingKinds.length === 0 ? "全部覆盖" : `缺 ${missingKinds.join("、")}`}
+            必含工序{missingKinds.length === 0 ? "全部覆盖" : `缺 ${missingKinds.join("、")}`}
           </span>
         }
       >
-        <div className="pm-flow">
-          {nodes.map((node, index) => (
-            <div
-              key={node.nodeId}
-              className={`pm-flow-item${located?.nodeId === node.nodeId ? " pm-flow-item--current" : ""}`}
-            >
-              {index > 0 && (
-                <span className="pm-arrow">
-                  <Icon name="arrowRight" size={18} />
-                </span>
-              )}
-              <div className="pm-node">
-                <div className="pm-node-head">
-                  <span className="pm-node-order">{index + 1}</span>
-                  <span className="pm-node-name">{node.processKind}</span>
-                </div>
-                <div className="pm-node-io mono">{node.nodeId}</div>
-                <div className="pm-node-io">输入：{node.inputs.join("、")}</div>
-                <div className="pm-node-io">输出：{node.outputs.join("、")}</div>
-                <div className="pm-node-io">装备：{node.equipmentRefs.join("、") || "无登记"}</div>
-                <div className="pm-node-io">
-                  构件：{node.structuralComponentRefs.join("、") || "无登记"}
-                </div>
-                <div className="pm-node-params">
-                  {node.stateParameters.map((parameter) => (
-                    <span key={parameter} className="pm-chip">
-                      {parameter}
-                    </span>
-                  ))}
-                </div>
-                <div className="pm-node-params">
-                  {node.monitoringIndicators.map((indicator) => (
-                    <span key={indicator} className="pm-chip pm-chip--monitor">
-                      {indicator}
-                    </span>
-                  ))}
-                </div>
-                <div className="pm-node-evidence">
-                  {node.evidence.map((reference) => (
-                    <EvidenceLink
-                      key={reference.sourceSegmentId}
-                      segmentId={reference.sourceSegmentId}
-                      sourceVersionRef={reference.sourceVersionRef}
-                      referencedBy={node.nodeId}
-                    />
-                  ))}
-                </div>
-                <Link className="pm-node-jump" to={projectPath(linkPath(node.nodeId))}>
-                  定位该节点
-                </Link>
-              </div>
-            </div>
-          ))}
+        <div className="pm-table-host">
+          <table className="data-table pm-table">
+            <thead>
+              <tr>
+                <th>工序节点</th>
+                <th>输入</th>
+                <th>输出</th>
+                <th>装备与构件</th>
+                <th>状态参数</th>
+                <th>监测量测</th>
+                <th>证据</th>
+              </tr>
+            </thead>
+            <tbody>
+              {nodes.map((node, index) => (
+                <tr
+                  key={node.nodeId}
+                  className={located?.nodeId === node.nodeId ? "pm-row--current" : undefined}
+                >
+                  <td>
+                    <div className="pm-node-name">
+                      <span className="pm-node-order">{index + 1}</span>
+                      {node.processKind}
+                    </div>
+                    <Link className="pm-node-jump" to={projectPath(linkPath(node.nodeId))}>
+                      定位该节点
+                    </Link>
+                  </td>
+                  <td>{node.inputs.join("、") || "无登记"}</td>
+                  <td>{node.outputs.join("、") || "无登记"}</td>
+                  <td>
+                    {node.equipmentRefs.join("、") || "无装备登记"}
+                    {node.structuralComponentRefs.length > 0
+                      ? ` · ${node.structuralComponentRefs.join("、")}`
+                      : ""}
+                  </td>
+                  <td>{node.stateParameters.join("、") || "无登记"}</td>
+                  <td>{node.monitoringIndicators.join("、") || "无登记"}</td>
+                  <td>
+                    <div className="pm-node-evidence">
+                      {node.evidence.map((reference) => (
+                        <EvidenceLink
+                          key={reference.sourceSegmentId}
+                          segmentId={reference.sourceSegmentId}
+                          sourceVersionRef={reference.sourceVersionRef}
+                          referencedBy={node.processKind}
+                        />
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </Card>
 
@@ -154,22 +168,38 @@ export function ProcessModelContent({
         </Card>
 
         <Card title="依赖关系">
-          {edgeGroups.size === 0 ? (
+          {dependencyEdges.length === 0 ? (
             <div className="pm-empty">该模型未登记依赖边</div>
           ) : (
-            <ul className="pm-deps">
-              {[...edgeGroups.entries()].map(([relationType, edges]) => (
-                <li key={relationType} className="pm-dep">
-                  <span className="pm-dep-name">{relationType}</span>
-                  <span className="pm-dep-desc">
-                    {edges.map((edge) => `${edge.fromNodeId} → ${edge.toNodeId}`).join("；")}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>上游工序</th>
+                  <th>依赖类型</th>
+                  <th>下游工序</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dependencyEdges.map((edge) => (
+                  <tr key={edge.edgeId}>
+                    <td>{nodeName(edge.fromNodeId)}</td>
+                    <td>{edge.relationType}</td>
+                    <td>{nodeName(edge.toNodeId)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </Card>
       </div>
+
+      <TechnicalDetails
+        items={[
+          { label: "工序模型", value: `${entityId}@${versionId}` },
+          ...nodes.map((node) => ({ label: node.processKind, value: node.nodeId })),
+          ...(nodeId === null ? [] : [{ label: "定位参数", value: nodeId }]),
+        ]}
+      />
     </>
   );
 }

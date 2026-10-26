@@ -66,7 +66,10 @@ const authorization = (
     readonly scopes?: readonly ReturnType<typeof scope>[];
     readonly grants?: readonly ReturnType<typeof grant>[];
     readonly capabilities?: readonly (
-      "engineering-data.read" | "engineering-data.write" | "engineering-data.freeze"
+      | "engineering-data.read"
+      | "engineering-data.write"
+      | "engineering-data.freeze"
+      | "knowledge-modeling.retrieve"
     )[];
     readonly policy?: { entityId: string; versionId: string };
   } = {},
@@ -979,6 +982,169 @@ describe("content-addressed artifact store", () => {
     } finally {
       await handle.close();
     }
+  }, 120_000);
+
+  it("lists only registered feedback artifacts visible to the current authorization", async () => {
+    const feedbackProjectId = "project-feedback-catalog";
+    const feedbackAuthorization = authorization("actor-feedback-catalog", {
+      project: feedbackProjectId,
+      capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+    });
+    const visible = await fixture.store.put(
+      putCommand("feedback-visible", {
+        artifactId: "feedback-visible",
+        purposeCode: "warning-response.feedback-artifact",
+        authorization: feedbackAuthorization,
+      }),
+      textChunks("visible feedback"),
+    );
+    await fixture.store.put(
+      putCommand("feedback-other-purpose", {
+        artifactId: "feedback-other-purpose",
+        authorization: feedbackAuthorization,
+      }),
+      textChunks("other purpose"),
+    );
+    const scopeAuthorization = authorization("actor-feedback-scope", {
+      project: feedbackProjectId,
+      scopes: [scope("private")],
+      capabilities: ["engineering-data.write"],
+    });
+    await fixture.store.put(
+      putCommand("feedback-private-scope", {
+        artifactId: "feedback-private-scope",
+        purposeCode: "warning-response.feedback-artifact",
+        authorization: scopeAuthorization,
+      }),
+      textChunks("private scope"),
+    );
+    const grantAuthorization = authorization("actor-feedback-grant", {
+      project: feedbackProjectId,
+      grants: [grant("private")],
+      capabilities: ["engineering-data.write"],
+    });
+    await fixture.store.put(
+      putCommand("feedback-private-grant", {
+        artifactId: "feedback-private-grant",
+        purposeCode: "warning-response.feedback-artifact",
+        authorization: grantAuthorization,
+      }),
+      textChunks("private grant"),
+    );
+    const otherProjectAuthorization = authorization("actor-feedback-other-project", {
+      project: "project-feedback-other",
+      capabilities: ["engineering-data.write"],
+    });
+    await fixture.store.put(
+      putCommand("feedback-other-project", {
+        artifactId: "feedback-other-project",
+        purposeCode: "warning-response.feedback-artifact",
+        authorization: otherProjectAuthorization,
+      }),
+      textChunks("other project"),
+    );
+
+    const page = await fixture.registry.listFeedbackArtifacts({
+      authorization: feedbackAuthorization,
+    });
+    expect(page.items).toEqual([
+      {
+        artifactRef: visible.artifactRef,
+        recordedAt: ARTIFACT_TEST_TIMESTAMP,
+        mediaType: "text/plain",
+      },
+    ]);
+    expect(page.nextCursor).toBeUndefined();
+    await expectArtifactError(
+      fixture.registry.listFeedbackArtifacts({
+        authorization: authorization("actor-feedback-no-retrieve", {
+          project: feedbackProjectId,
+          capabilities: ["engineering-data.read"],
+        }),
+      }),
+      "ARTIFACT_ACCESS_DENIED",
+    );
+  }, 120_000);
+
+  it("keyset-pages feedback artifacts and rejects cursors from another authorization", async () => {
+    const feedbackProjectId = "project-feedback-catalog-pages";
+    const feedbackAuthorization = authorization("actor-feedback-pages", {
+      project: feedbackProjectId,
+      capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+    });
+    const artifactIds: string[] = [];
+    for (let index = 0; index < 51; index += 1) {
+      const artifactId = "feedback-page-" + String(index).padStart(2, "0");
+      artifactIds.push(artifactId);
+      await fixture.store.put(
+        putCommand("feedback-page-put-" + String(index), {
+          artifactId,
+          purposeCode: "warning-response.feedback-artifact",
+          authorization: feedbackAuthorization,
+        }),
+        textChunks("feedback page " + String(index)),
+      );
+    }
+
+    const first = await fixture.registry.listFeedbackArtifacts({
+      authorization: feedbackAuthorization,
+    });
+    expect(first.items.map((item) => item.artifactRef.reference.entityId)).toEqual(
+      artifactIds.slice(0, 50),
+    );
+    expect(first.items.every((item) => item.artifactRef.kind === "content-artifact")).toBe(true);
+    expect(first.items.every((item) => item.recordedAt === ARTIFACT_TEST_TIMESTAMP)).toBe(true);
+    const cursor = first.nextCursor;
+    expect(cursor).toEqual(expect.any(String));
+
+    const second = await fixture.registry.listFeedbackArtifacts({
+      authorization: feedbackAuthorization,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    expect(second.items.map((item) => item.artifactRef.reference.entityId)).toEqual(
+      artifactIds.slice(50),
+    );
+    expect(second.nextCursor).toBeUndefined();
+
+    await expectArtifactError(
+      fixture.registry.listFeedbackArtifacts({
+        authorization: authorization("actor-feedback-other-project", {
+          project: "project-feedback-other",
+          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+        }),
+        ...(cursor === undefined ? {} : { cursor }),
+      }),
+      "ARTIFACT_ACCESS_DENIED",
+    );
+    await expectArtifactError(
+      fixture.registry.listFeedbackArtifacts({
+        authorization: authorization("actor-feedback-other-scope", {
+          project: feedbackProjectId,
+          scopes: [scope("all")],
+          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+        }),
+        ...(cursor === undefined ? {} : { cursor }),
+      }),
+      "ARTIFACT_ACCESS_DENIED",
+    );
+    await expectArtifactError(
+      fixture.registry.listFeedbackArtifacts({
+        authorization: authorization("actor-feedback-other-grant", {
+          project: feedbackProjectId,
+          grants: [grant("all")],
+          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+        }),
+        ...(cursor === undefined ? {} : { cursor }),
+      }),
+      "ARTIFACT_ACCESS_DENIED",
+    );
+    await expectArtifactError(
+      fixture.registry.listFeedbackArtifacts({
+        authorization: feedbackAuthorization,
+        cursor: "not-a-cursor",
+      }),
+      "ARTIFACT_INPUT_INVALID",
+    );
   }, 120_000);
 
   it("closes quarantines after real SIGKILLs at maintenance boundaries", async () => {

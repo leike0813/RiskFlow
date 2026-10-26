@@ -97,8 +97,38 @@ const closeConfirmationDialog = async (page) => {
 const localDateTimeNow = (page) =>
   page.evaluate(() => {
     const now = new Date();
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    const input = document.createElement("input");
+    input.type = "datetime-local";
+    input.step = "0.001";
+    input.value = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 23);
+    return input.value;
   });
+
+const revealReference = async (page, id) => {
+  const details = page.locator("main details.technical-details").filter({ hasText: id }).first();
+  await expect(details).toHaveCount(1);
+  if (!(await details.evaluate((element) => element.hasAttribute("open"))))
+    await details.locator("summary").click();
+  await expect(details).toContainText(id);
+};
+
+const selectExecutionEvidence = async (page) => {
+  const picker = page.getByRole("group", { name: "执行证据", exact: true });
+  const select = picker.locator("select");
+  const option = select.locator("option").filter({ hasText: /C32 验收资料 A/ });
+  await expect(option).toHaveCount(1);
+  await select.selectOption((await option.getAttribute("value")) ?? "");
+  const segment = picker.locator("ul.ar-ref-list input[type='checkbox']").first();
+  await expect(segment).toBeVisible();
+  await segment.check();
+};
+
+const selectFeedbackArtifact = (page) =>
+  page
+    .getByRole("combobox", { name: "反馈资料", exact: true })
+    .selectOption(JSON.stringify(server.feedbackArtifactRef));
 
 test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反馈并批准出未发布校准草案", async ({
   page,
@@ -154,6 +184,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     }
   }
   expect(warning).toBeTruthy();
+  const taskWorkspacePath = `/warnings/tasks/${encodeURIComponent(warning.taskRef.reference.entityId)}`;
   const task = await call("warning-response.read", {
     operation: "task-read",
     warningResponseTaskRef: warning.taskRef,
@@ -216,14 +247,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     .selectOption(JSON.stringify(recommendationRef));
   await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await page.getByLabel("执行证据完整引用").fill(
-    JSON.stringify([
-      {
-        locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
-        sourceVersion: server.sourceA.sourceVersionRef.reference,
-      },
-    ]),
-  );
+  await selectExecutionEvidence(page);
   await page.getByRole("button", { name: "登记执行", exact: true }).click();
   const executionResponse = page
     .waitForResponse((response) =>
@@ -242,7 +266,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     .toBe(executionRef.reference.versionId);
 
   // ---- 经真实 UI 登记反馈：执行/工件/快照/实际评估记录全部是精确引用 ----
-  await page.getByLabel("反馈工件完整引用").fill(JSON.stringify(server.feedbackArtifactRef));
+  await selectFeedbackArtifact(page);
   await page
     .getByRole("combobox", { name: "处置后监测序列", exact: true })
     .selectOption({ label: "地表沉降监测点 · 地表沉降" });
@@ -265,14 +289,13 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(feedback.status, JSON.stringify(feedback.body)).toBe(200);
   const feedbackRef = feedback.body.result.feedbackRef;
   // 反馈有任务归属：登记后落在规范地址的反馈页签，标题与正文都由统一工作区提供。
-  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
+  await expect(page.locator("h1.page-title")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(taskWorkspacePath);
   await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("feedback");
   await expect
     .poll(() => new URL(page.url()).searchParams.get("recordId"))
     .toBe(feedbackRef.reference.entityId);
-  await expect(
-    page.getByText(server.feedbackArtifactRef.reference.entityId, { exact: false }),
-  ).toBeVisible();
+  await revealReference(page, server.feedbackArtifactRef.reference.entityId);
 
   // UI 登记的执行与反馈落在同一条处置任务上：关系读回真实成立，不靠页面文案判断。
   expect((await relations("execution")).map((ref) => ref.reference.entityId)).toContain(
@@ -311,10 +334,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       },
     ),
   );
-  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
-  await expect
-    .poll(() => new URL(page.url()).pathname)
-    .toBe(`/warnings/tasks/${warning.taskRef.reference.entityId}`);
+  await expect(page.locator("h1.page-title")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(taskWorkspacePath);
   const workspace = new URL(page.url());
   // 规范地址的工程参数由页面自行收口；这里保留地址以便刷新后重新进入同一选择。
   const workspaceAddress = `${workspace.pathname}${workspace.search}`;
@@ -369,7 +390,8 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const reviewDecisionRef = approved.body.result.reviewDecisionRef;
   // 刷新动作授权：replace 后的地址不带工程参数，按规范地址重新进入同一选择。
   await openWithLogin(page, withProject(workspaceAddress));
-  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
+  await expect(page.locator("h1.page-title")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(taskWorkspacePath);
   await page
     .getByRole("combobox", { name: "已有整体决定", exact: true })
     .selectOption(JSON.stringify(reviewDecisionRef));
@@ -384,9 +406,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(draftStatus, JSON.stringify(draftBody)).toBe(200);
   expect(draftBody.result.knowledgeRevisionRef).toBeTruthy();
   await closeConfirmationDialog(page);
-  await expect(
-    page.getByText(draftBody.result.knowledgeRevisionRef.reference.entityId, { exact: false }),
-  ).toBeVisible();
+  await revealReference(page, draftBody.result.knowledgeRevisionRef.reference.entityId);
   const reread = await call("warning-response.read", {
     operation: "calibration-read",
     calibrationSuggestionRef,

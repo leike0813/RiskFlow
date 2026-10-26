@@ -8,16 +8,18 @@
 }
 
 .rdp-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-items: start;
 }
 
-.rdp-record-id {
-  font-size: 13px;
-  color: var(--text);
-  font-weight: 600;
+.rdp-assessments {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.rdp-assessments table {
+  min-width: 620px;
 }
 
 .rdp-fields {

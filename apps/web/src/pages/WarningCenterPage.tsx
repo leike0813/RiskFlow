@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { KpiCard } from "../components/KpiCard";
@@ -9,7 +8,7 @@ import { SectionTabs } from "../components/SectionTabs";
 import { buildResponseWorkspacePath, responseTabs } from "./responseShared";
 import { RiskBadge } from "../components/RiskBadge";
 import { StatusTag } from "../components/StatusTag";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readWarningCatalog,
   readWarningResponseOverview,
@@ -17,6 +16,7 @@ import {
   type WarningCatalogView,
 } from "../api/operations";
 import "./WarningCenterPage.css";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 
 /** 表格行是弱类型记录：引用字段统一由此读出，形状漂移已在解码层挡住。 */
 const referenceOf = (value: unknown): { entityId: string; versionId: string } =>
@@ -29,7 +29,6 @@ const referenceOf = (value: unknown): { entityId: string; versionId: string } =>
  * KPI 取 C26 的独立概览，不用列表长度在页面上推算统计口径。
  */
 export default function WarningCenterPage() {
-  const { selector } = useEngineering();
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [triggerType, setTriggerType] = useState("");
@@ -54,7 +53,7 @@ export default function WarningCenterPage() {
   const columns: DataTableColumn[] = [
     {
       key: "warningRecordRef",
-      title: "预警标识",
+      title: "预警事项",
       width: 260,
       render: (row) => {
         const reference = referenceOf(row.warningRecordRef);
@@ -64,9 +63,10 @@ export default function WarningCenterPage() {
               className="mono"
               to={projectPath(`warnings/${reference.entityId}?version=${reference.versionId}`)}
             >
-              {reference.entityId}
+              {typeof row.riskEventSummary === "string"
+                ? row.riskEventSummary
+                : `${String(row.triggerType)} · ${String(row.occurredAt).slice(0, 19).replace("T", " ")}`}
             </Link>
-            <RiskBadge levelId={String(row.warningLevel)} />
           </div>
         );
       },
@@ -75,7 +75,20 @@ export default function WarningCenterPage() {
       key: "warningLevel",
       title: "预警等级",
       width: 110,
-      render: (row) => <StatusTag tone="neutral">{String(row.warningLevel)}</StatusTag>,
+      render: (row) => (
+        <>
+          {typeof row.riskLevelOrdinal === "number" ? (
+            <RiskBadge
+              levelId={String(row.warningLevel)}
+              ordinal={row.riskLevelOrdinal}
+              displayName={`第 ${row.riskLevelOrdinal} 级`}
+            />
+          ) : (
+            <StatusTag tone="neutral">等级说明未登记</StatusTag>
+          )}
+          <TechnicalDetails items={[{ label: "预警等级", value: String(row.warningLevel) }]} />
+        </>
+      ),
     },
     {
       key: "triggerType",
@@ -116,7 +129,7 @@ export default function WarningCenterPage() {
               }).replace(/^\//, ""),
             )}
           >
-            {reference.entityId}
+            查看处置任务
           </Link>
         );
       },
@@ -129,10 +142,7 @@ export default function WarningCenterPage() {
       : [];
 
   return (
-    <AppShell
-      activeNav="warnings"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -149,11 +159,7 @@ export default function WarningCenterPage() {
               <>
                 <KpiCard label="生效预警" value={value.warningCount} unit="项" />
                 <KpiCard label="开放任务" value={value.openTaskCount} unit="项" />
-                <KpiCard
-                  label="最高等级"
-                  value={value.levelCounts[0]?.warningLevel ?? "—"}
-                  tag={`共 ${value.levelCounts.length} 个等级`}
-                />
+                <KpiCard label="预警等级种类" value={value.levelCounts.length} unit="类" />
                 <KpiCard label="统计时点" value={value.asOf.slice(0, 10)} tag="已登记口径" />
               </>
             )}
@@ -217,6 +223,6 @@ export default function WarningCenterPage() {
           )}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -1,0 +1,1963 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>批准原型与生产界面集中审阅</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17211d;
+        --muted: #5f6964;
+        --line: #d9ddd7;
+        --paper: #f4f2ec;
+        --surface: #fffefa;
+        --sidebar: #14231e;
+        --sidebar-muted: #aebdb6;
+        --accent: #0f766e;
+        --warning: #8a4b08;
+        --warning-soft: #fff1d8;
+        --shadow: 0 18px 42px rgba(30, 40, 35, 0.08);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        min-width: 20rem;
+        background: var(--paper);
+      }
+
+      body {
+        min-height: 100vh;
+        margin: 0;
+        color: var(--ink);
+        background:
+          linear-gradient(90deg, rgba(15, 118, 110, 0.035) 1px, transparent 1px) 0 0 / 2.5rem 2.5rem,
+          var(--paper);
+        font-family:
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+        line-height: 1.6;
+      }
+
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.18em;
+      }
+
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #53b9ad;
+        outline-offset: 3px;
+      }
+
+      code {
+        font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+        font-size: 0.83em;
+        overflow-wrap: anywhere;
+      }
+
+      .skip-link {
+        position: fixed;
+        z-index: 20;
+        top: 0.75rem;
+        left: 0.75rem;
+        padding: 0.65rem 0.9rem;
+        border-radius: 0.5rem;
+        color: #fff;
+        background: var(--ink);
+        transform: translateY(-180%);
+      }
+
+      .skip-link:focus {
+        transform: translateY(0);
+      }
+
+      .app {
+        display: grid;
+        grid-template-columns: 19rem minmax(0, 1fr);
+        min-height: 100vh;
+      }
+
+      .sidebar {
+        position: sticky;
+        top: 0;
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        padding: 1.5rem 1rem 1.25rem;
+        overflow: hidden;
+        color: #f4faf7;
+        background: var(--sidebar);
+        border-right: 1px solid #283b34;
+      }
+
+      .brand {
+        padding: 0 0.55rem;
+      }
+
+      .eyebrow {
+        margin: 0 0 0.35rem;
+        color: var(--sidebar-muted);
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+      }
+
+      .brand h1 {
+        margin: 0;
+        font-family: Georgia, "Songti SC", serif;
+        font-size: 1.55rem;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+
+      .brand-note {
+        margin: 0.7rem 0 0;
+        color: var(--sidebar-muted);
+        font-size: 0.82rem;
+      }
+
+      .nav-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 1.5rem 0.55rem 0.55rem;
+        color: var(--sidebar-muted);
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+
+      .nav-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 2.1rem;
+        padding: 0.08rem 0.45rem;
+        border: 1px solid #3a5047;
+        border-radius: 999px;
+        color: #dff8f0;
+      }
+
+      .nav {
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-color: #4c685c transparent;
+        scrollbar-width: thin;
+      }
+
+      .nav-list {
+        display: grid;
+        gap: 0.25rem;
+        margin: 0;
+        padding: 0 0.15rem 1rem;
+        list-style: none;
+      }
+
+      .nav-button {
+        display: grid;
+        grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+        gap: 0.55rem;
+        align-items: center;
+        width: 100%;
+        padding: 0.62rem 0.65rem;
+        border: 1px solid transparent;
+        border-radius: 0.65rem;
+        color: #dce9e3;
+        background: transparent;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .nav-button:hover {
+        background: #1c3029;
+      }
+
+      .nav-button[aria-current="page"] {
+        border-color: #3b6b5f;
+        color: #fff;
+        background: #25443a;
+        box-shadow: inset 3px 0 0 #70d5c4;
+      }
+
+      .nav-index {
+        color: #8eaaa0;
+        font-size: 0.7rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .nav-label {
+        min-width: 0;
+        font-size: 0.88rem;
+        font-weight: 650;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+      }
+
+      .nav-key {
+        display: block;
+        margin-top: 0.1rem;
+        color: #91aaa0;
+        font-family: "SFMono-Regular", Consolas, monospace;
+        font-size: 0.67rem;
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+
+      .nav-state {
+        width: 0.42rem;
+        height: 0.42rem;
+        border-radius: 50%;
+        background: #f5bd67;
+        box-shadow: 0 0 0 3px rgba(245, 189, 103, 0.12);
+      }
+
+      .sidebar-footer {
+        margin-top: auto;
+        padding: 1rem 0.55rem 0;
+        border-top: 1px solid #2d443b;
+        color: var(--sidebar-muted);
+        font-size: 0.74rem;
+      }
+
+      .sidebar-footer strong {
+        color: #f5d18d;
+      }
+
+      .main {
+        min-width: 0;
+        width: 100%;
+        max-width: 112rem;
+        margin: 0 auto;
+        padding: clamp(1.25rem, 2.4vw, 2.7rem);
+      }
+
+      .notice {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(16rem, 0.75fr);
+        gap: 0 1.5rem;
+        padding: 1.15rem 1.3rem;
+        border: 1px solid #ebd4a6;
+        border-left: 5px solid #c77b1c;
+        border-radius: 0.8rem;
+        background: #fff9ed;
+        box-shadow: var(--shadow);
+      }
+
+      .notice-kicker {
+        margin: 0 0 0.25rem;
+        color: var(--warning);
+        font-size: 0.7rem;
+        font-weight: 800;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+      }
+
+      .notice h2 {
+        margin: 0;
+        font-size: 1.08rem;
+      }
+
+      .notice-copy {
+        margin: 0.32rem 0 0;
+        color: #584934;
+        font-size: 0.86rem;
+      }
+
+      .notice-side {
+        display: grid;
+        align-content: center;
+        gap: 0.4rem;
+        padding-left: 1.2rem;
+        border-left: 1px solid #ead7b3;
+        font-size: 0.82rem;
+      }
+
+      .notice-side strong {
+        color: var(--warning);
+      }
+
+      .pending-badge {
+        display: inline-flex;
+        align-items: center;
+        width: fit-content;
+        padding: 0.15rem 0.55rem;
+        border: 1px solid #e4c98e;
+        border-radius: 999px;
+        color: var(--warning);
+        background: var(--warning-soft);
+        font-size: 0.74rem;
+        font-weight: 750;
+        white-space: nowrap;
+      }
+
+      .data-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem 1.25rem;
+        margin: 1rem 0 0;
+        padding: 0.6rem 0;
+        color: var(--muted);
+        font-size: 0.78rem;
+      }
+
+      .data-strip strong {
+        color: var(--ink);
+      }
+
+      .coverage-warning {
+        flex-basis: 100%;
+        margin: 0;
+        padding: 0.55rem 0.7rem;
+        border: 1px solid #e3c18b;
+        border-radius: 0.45rem;
+        color: var(--warning);
+        background: #fff5e2;
+      }
+
+      .page-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 1rem 1.5rem;
+        align-items: end;
+        margin-top: 1.6rem;
+        padding-bottom: 1.1rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .entry-step {
+        margin: 0 0 0.45rem;
+        color: var(--muted);
+        font-size: 0.76rem;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.04em;
+      }
+
+      .page-head h2 {
+        margin: 0;
+        font-family: Georgia, "Songti SC", serif;
+        font-size: clamp(1.8rem, 3vw, 3rem);
+        font-weight: 600;
+        line-height: 1.18;
+      }
+
+      .entry-key {
+        margin: 0.48rem 0 0;
+        color: var(--muted);
+        font-size: 0.78rem;
+      }
+
+      .entry-key code {
+        color: var(--accent);
+      }
+
+      .page-head-status {
+        display: grid;
+        justify-items: end;
+        gap: 0.35rem;
+      }
+
+      .page-head-status small {
+        color: var(--muted);
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(18rem, 0.8fr);
+        gap: 0;
+        margin: 1rem 0 0;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 0.75rem;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .meta-item {
+        min-width: 0;
+        padding: 0.9rem 1rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .meta-item:nth-child(3n) {
+        border-right: 0;
+      }
+
+      .meta-item + .meta-item {
+        border-left: 1px solid var(--line);
+      }
+
+      .meta-item:nth-child(n + 4) {
+        border-bottom: 0;
+      }
+
+      .meta-item.route-item {
+        grid-column: 1 / -1;
+      }
+
+      .meta-label {
+        display: block;
+        margin-bottom: 0.25rem;
+        color: var(--muted);
+        font-size: 0.7rem;
+        font-weight: 750;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+
+      .meta-value {
+        margin: 0;
+        font-size: 0.92rem;
+        font-weight: 650;
+        overflow-wrap: anywhere;
+      }
+
+      .route-value {
+        color: #33433d;
+        font-size: 0.77rem;
+        font-weight: 500;
+      }
+
+      .state-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        align-items: center;
+      }
+
+      .state-chip {
+        padding: 0.1rem 0.45rem;
+        border: 1px solid #ddabab;
+        border-radius: 0.35rem;
+        color: #8c2929;
+        background: #fff0f0;
+        font-family: "SFMono-Regular", Consolas, monospace;
+        font-size: 0.76rem;
+      }
+
+      .state-empty {
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+
+      .comparison {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+        align-items: start;
+        margin-top: 1rem;
+      }
+
+      .viewer {
+        min-width: 0;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 0.8rem;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .viewer-head {
+        padding: 1rem 1.1rem 0.85rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .viewer-label {
+        display: flex;
+        gap: 0.6rem;
+        align-items: center;
+        margin-bottom: 0.35rem;
+        color: var(--muted);
+        font-size: 0.69rem;
+        font-weight: 800;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+      }
+
+      .viewer-label::before {
+        content: "";
+        display: block;
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 2px;
+        background: var(--accent);
+      }
+
+      .viewer.production .viewer-label::before {
+        background: #a55c2a;
+      }
+
+      .viewer-head h3 {
+        margin: 0;
+        font-size: 1rem;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      .file-name {
+        display: block;
+        margin-top: 0.3rem;
+        color: var(--muted);
+        font-size: 0.74rem;
+      }
+
+      .pane-sections {
+        display: grid;
+        gap: 0.35rem;
+        max-height: 11.5rem;
+        margin: 0.8rem 0 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+        scrollbar-width: thin;
+      }
+
+      .pane-sections li {
+        position: relative;
+        padding-left: 0.85rem;
+        color: #45524c;
+        font-size: 0.76rem;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      .pane-sections li::before {
+        content: "";
+        position: absolute;
+        top: 0.55em;
+        left: 0;
+        width: 0.3rem;
+        height: 0.3rem;
+        border-radius: 50%;
+        background: #8aa89d;
+      }
+
+      .pane-sections li.pane-empty {
+        color: var(--muted);
+      }
+
+      .pane-sections li.pane-empty::before {
+        background: #c8b795;
+      }
+
+      .image-help {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        align-items: center;
+        padding: 0.48rem 0.8rem;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        background: #f8f7f2;
+        font-size: 0.7rem;
+      }
+
+      .image-viewport {
+        height: clamp(26rem, 64vh, 54rem);
+        overflow: auto;
+        overscroll-behavior: contain;
+        background:
+          linear-gradient(45deg, #ecece7 25%, transparent 25%) 0 0 / 1rem 1rem,
+          linear-gradient(45deg, transparent 75%, #ecece7 75%) 0 0 / 1rem 1rem,
+          linear-gradient(45deg, transparent 75%, #ecece7 75%) 0.5rem -0.5rem / 1rem 1rem,
+          linear-gradient(45deg, #ecece7 25%, transparent 25%) -0.5rem 0.5rem / 1rem 1rem,
+          #f5f5f0;
+        scrollbar-color: #a7ada7 #eeece5;
+        scrollbar-width: thin;
+      }
+
+      .image-viewport a {
+        display: block;
+        width: max-content;
+      }
+
+      .image-viewport img {
+        display: block;
+        width: auto;
+        max-width: none;
+        height: auto;
+      }
+
+      .scroll-shots {
+        margin-top: 1rem;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 0.8rem;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .scroll-shots summary {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        align-items: center;
+        padding: 0.95rem 1.1rem;
+        color: var(--ink);
+        background: #f9f8f3;
+        font-weight: 700;
+        cursor: pointer;
+        list-style-position: inside;
+      }
+
+      .scroll-shots summary span:last-child {
+        color: var(--muted);
+        font-size: 0.76rem;
+        font-weight: 500;
+      }
+
+      .scroll-list {
+        display: grid;
+        gap: 0.9rem;
+        padding: 0.9rem;
+        border-top: 1px solid var(--line);
+      }
+
+      .scroll-shot {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 0.65rem;
+        background: #fff;
+      }
+
+      .scroll-shot-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        align-items: baseline;
+        padding: 0.65rem 0.8rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .scroll-shot-head h4 {
+        margin: 0;
+        font-size: 0.82rem;
+      }
+
+      .scroll-shot-head code {
+        color: var(--muted);
+        font-size: 0.7rem;
+      }
+
+      .scroll-viewport {
+        height: clamp(24rem, 58vh, 48rem);
+        overflow: auto;
+        overscroll-behavior: contain;
+        background: #f0efe9;
+        scrollbar-color: #a7ada7 #eeece5;
+        scrollbar-width: thin;
+      }
+
+      .scroll-viewport a {
+        display: block;
+        width: max-content;
+      }
+
+      .scroll-viewport img {
+        display: block;
+        width: auto;
+        max-width: none;
+        height: auto;
+      }
+
+      .no-shots {
+        margin: 0;
+        padding: 1rem;
+        color: var(--muted);
+        font-size: 0.82rem;
+      }
+
+      .page-footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-top: 1.4rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 0.76rem;
+      }
+
+      .page-footer p {
+        margin: 0;
+      }
+
+      .no-script {
+        margin: 1rem 0;
+        padding: 1rem;
+        border: 1px solid #e1bb80;
+        color: #714307;
+        background: #fff6e6;
+      }
+
+      @media (max-width: 74rem) {
+        .app {
+          grid-template-columns: 17rem minmax(0, 1fr);
+        }
+
+        .notice {
+          grid-template-columns: 1fr;
+        }
+
+        .notice-side {
+          margin-top: 0.8rem;
+          padding: 0.8rem 0 0;
+          border-top: 1px solid #ead7b3;
+          border-left: 0;
+        }
+
+        .comparison {
+          grid-template-columns: 1fr;
+        }
+
+        .meta-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+
+        .meta-item:nth-child(3n) {
+          border-right: 1px solid var(--line);
+        }
+
+        .meta-item:nth-child(2n) {
+          border-right: 0;
+        }
+
+        .meta-item:nth-child(n + 3) {
+          border-top: 1px solid var(--line);
+        }
+
+        .meta-item:nth-child(n + 4) {
+          border-bottom: 1px solid var(--line);
+        }
+
+        .meta-item:last-child {
+          border-bottom: 0;
+        }
+      }
+
+      @media (max-width: 52rem) {
+        .app {
+          display: block;
+        }
+
+        .sidebar {
+          position: relative;
+          height: auto;
+          max-height: 32rem;
+          border-right: 0;
+        }
+
+        .nav {
+          max-height: 18rem;
+        }
+
+        .sidebar-footer {
+          margin-top: 0.7rem;
+          padding-bottom: 0.2rem;
+        }
+
+        .main {
+          padding: 1rem;
+        }
+
+        .page-head {
+          grid-template-columns: 1fr;
+          align-items: start;
+        }
+
+        .page-head-status {
+          justify-items: start;
+        }
+
+        .meta-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .meta-item,
+        .meta-item + .meta-item,
+        .meta-item:nth-child(2n),
+        .meta-item:nth-child(n + 3),
+        .meta-item:nth-child(n + 4) {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+          border-left: 0;
+        }
+
+        .meta-item:last-child {
+          border-bottom: 0;
+        }
+
+        .image-viewport {
+          height: 60vh;
+        }
+
+        .page-footer {
+          display: block;
+        }
+
+        .page-footer p + p {
+          margin-top: 0.35rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#review-content">跳到审阅内容</a>
+    <div class="app">
+      <aside class="sidebar" aria-label="入口目录">
+        <div class="brand">
+          <p class="eyebrow">RiskFlow / UI review</p>
+          <h1>批准原型 × 生产</h1>
+          <p class="brand-note">全站入口集中对照，逐页保留原始截图尺寸。</p>
+        </div>
+        <div class="nav-heading">
+          <span>入口目录</span>
+          <span class="nav-count" id="nav-count">0</span>
+        </div>
+        <nav class="nav" id="entry-nav" aria-label="选择审阅入口"></nav>
+        <div class="sidebar-footer">
+          本轮状态：<strong>待人工核对</strong><br />
+          业务验收暂停，最终结论以对照记录为准。
+        </div>
+      </aside>
+
+      <main class="main" id="review-content">
+        <section class="notice" aria-labelledby="notice-title">
+          <div>
+            <p class="notice-kicker">审阅边界</p>
+            <h2 id="notice-title"><span id="sample-source">合成样本，待甲方复核</span></h2>
+            <p class="notice-copy">
+              数据来自隔离测试库。截图与运行通过不代表视觉通过；本页不生成通过结论。
+            </p>
+          </div>
+          <div class="notice-side">
+            <span>本轮状态 <span class="pending-badge">待人工核对</span></span>
+            <span>业务验收暂停。</span>
+            <a href="../page-comparison.md">查看逐页对照与最终结论（page-comparison.md）</a>
+          </div>
+        </section>
+
+        <div class="data-strip" aria-live="polite">
+          <span>清单覆盖 <strong id="coverage-count">0 / 0</strong></span>
+          <span>原型截图 <strong>相对路径</strong></span>
+          <span>生产续页 <strong>按需展开</strong></span>
+          <p class="coverage-warning" id="coverage-warning" hidden></p>
+        </div>
+
+        <header class="page-head">
+          <div>
+            <p class="entry-step" id="entry-step">入口 00 / 00</p>
+            <h2 id="entry-title" tabindex="-1">载入中</h2>
+            <p class="entry-key">key: <code id="entry-key">—</code></p>
+          </div>
+          <div class="page-head-status">
+            <span class="pending-badge">待人工核对</span>
+            <small>当前页不记录审阅结果</small>
+          </div>
+        </header>
+
+        <section class="meta-grid" aria-label="入口元数据">
+          <div class="meta-item">
+            <span class="meta-label">原型 heading</span>
+            <p class="meta-value" id="prototype-heading">—</p>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">生产 heading</span>
+            <p class="meta-value" id="production-heading">—</p>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">生产 state</span>
+            <div class="state-list" id="production-state"></div>
+          </div>
+          <div class="meta-item route-item">
+            <span class="meta-label">生产路由</span>
+            <p class="meta-value route-value"><code id="production-route">—</code></p>
+          </div>
+        </section>
+
+        <section class="comparison" aria-label="原型与生产截图对照">
+          <article class="viewer">
+            <header class="viewer-head">
+              <div class="viewer-label">批准原型</div>
+              <h3 id="prototype-view-heading">—</h3>
+              <span class="file-name"><code id="prototype-file">—</code></span>
+              <ul class="pane-sections" id="prototype-sections"></ul>
+            </header>
+            <div class="image-help">
+              <span>原尺寸显示 · 容器内双向滚动</span>
+              <span>点击图片在新标签查看</span>
+            </div>
+            <div class="image-viewport" id="prototype-viewport">
+              <a id="prototype-open" href="#" target="_blank" rel="noopener noreferrer">
+                <img id="prototype-image" alt="" loading="lazy" decoding="async" />
+              </a>
+            </div>
+          </article>
+
+          <article class="viewer production">
+            <header class="viewer-head">
+              <div class="viewer-label">当前生产</div>
+              <h3 id="production-view-heading">—</h3>
+              <span class="file-name"><code id="production-file">—</code></span>
+              <ul class="pane-sections" id="production-headings"></ul>
+            </header>
+            <div class="image-help">
+              <span>原尺寸显示 · 容器内双向滚动</span>
+              <span>点击图片在新标签查看</span>
+            </div>
+            <div class="image-viewport" id="production-viewport">
+              <a id="production-open" href="#" target="_blank" rel="noopener noreferrer">
+                <img id="production-image" alt="" loading="lazy" decoding="async" />
+              </a>
+            </div>
+          </article>
+        </section>
+
+        <details class="scroll-shots" id="scroll-shots" hidden>
+          <summary>
+            <span>按需展开生产滚动截图</span>
+            <span id="scroll-count">0 张</span>
+          </summary>
+          <div class="scroll-list" id="scroll-list"></div>
+        </details>
+
+        <footer class="page-footer">
+          <p>合成样本，待甲方复核。业务验收暂停，状态暂为“待人工核对”。</p>
+          <p><a href="../page-comparison.md">最终结论：page-comparison.md</a></p>
+        </footer>
+      </main>
+    </div>
+
+    <noscript>
+      <p class="no-script">本页需要浏览器执行内嵌脚本才能生成入口目录与截图对照。</p>
+    </noscript>
+
+    <script id="review-metadata" type="application/json">
+      {
+        "prototypes": [
+          {
+            "key": "overview",
+            "heading": "本工程风险态势",
+            "sections": [
+              "态势分布按最新评估口径；未评估单列中性项",
+              "变化时间线最近 6 条业务事件",
+              "待办摘要9 项等你处理"
+            ]
+          },
+          {
+            "key": "engineering",
+            "heading": "站隧一体化标（变径盾构试验区段）",
+            "sections": [
+              "工程口径",
+              "空间区段与工序节点",
+              "工程成员与资料授权",
+              "工程事件按发生时间"
+            ]
+          },
+          {
+            "key": "documentList",
+            "heading": "资料目录",
+            "sections": [
+              "资料清单点击行进入详情",
+              "接入任务资料与监测批次的入库过程"
+            ]
+          },
+          {
+            "key": "documentDetail",
+            "heading": "变径空间扩挖与支护专项施工方案",
+            "sections": [
+              "资料信息",
+              "资料段4 段 · 引用证据都指到具体段",
+              "解析与入库资料从交付到可引用的过程",
+              "被引用下游对象与资料段的追溯关系"
+            ]
+          },
+          {
+            "key": "monitoringList",
+            "heading": "监测序列",
+            "sections": [
+              "序列清单点击行进入详情",
+              "评估用到的量化指标标有单位的项由监测数据直接供给"
+            ]
+          },
+          {
+            "key": "monitoringDetail",
+            "heading": "变径空间扩挖段地表",
+            "sections": [
+              "监测曲线越限区间铺风险色；刻度按数据与阈值自适应",
+              "序列口径",
+              "逐期读数",
+              "趋势特征由本序列样本计算，随算法版本标注",
+              "接入批次",
+              "数据来源本序列每个读数都能回到资料的具体时段",
+              "处理过程"
+            ]
+          },
+          {
+            "key": "idRunList",
+            "heading": "识别任务",
+            "sections": [
+              "识别任务",
+              "待人工前置条件"
+            ]
+          },
+          {
+            "key": "idRunDetail",
+            "heading": "识别任务详情",
+            "sections": [
+              "阶段推进",
+              "识别依据版本",
+              "验收路由与入库结果"
+            ]
+          },
+          {
+            "key": "riskRecordList",
+            "heading": "风险记录",
+            "sections": [
+              "按工序节点与验收方式筛选变径空间扩挖复核后验收入库自动验收入库"
+            ]
+          },
+          {
+            "key": "riskRecordDetail",
+            "heading": "变径空间扩挖引发过挖与地表沉降超限",
+            "sections": [
+              "为什么是这个等级",
+              "关联预警与处置任务",
+              "记录信息"
+            ]
+          },
+          {
+            "key": "graph",
+            "heading": "工序风险关联图谱",
+            "sections": [
+              "关系图",
+              "图例"
+            ]
+          },
+          {
+            "key": "processModel",
+            "heading": "工序模型",
+            "sections": [
+              "工序节点",
+              "本工程在用工序节点",
+              "节点依赖",
+              "模型版本"
+            ]
+          },
+          {
+            "key": "pendingAssessment",
+            "heading": "待评估风险",
+            "sections": [
+              "队列共 4 条 · 展开任一行可就地发起评估",
+              "快捷键"
+            ]
+          },
+          {
+            "key": "assessmentList",
+            "heading": "评估记录",
+            "sections": [
+              "按评估依据版本筛选依据版本是评估当时的不可变快照，改版不影响历史记录",
+              "RISK-2026-0012 次评估 · 最新 ASSESS-2026-002",
+              "RISK-2026-0021 次评估 · 最新 ASSESS-2026-003",
+              "RISK-2026-0031 次评估 · 最新 ASSESS-2026-004",
+              "快捷键"
+            ]
+          },
+          {
+            "key": "assessmentDetail",
+            "heading": "变径空间扩挖引发过挖与地表沉降超限 · 评估记录I 级（重大）",
+            "sections": [
+              "等级是怎么来的",
+              "落点与矩阵矩阵 RM-5X5-VDS · v2026.06；维度与等级均由配置给出",
+              "发生可能性 P 的逐指标取值",
+              "后果严重度 C 的逐指标取值",
+              "适用规则与版本",
+              "触发指标",
+              "证据与记录",
+              "快捷键"
+            ]
+          },
+          {
+            "key": "assessmentMatrix",
+            "heading": "本工程的风险落在矩阵哪里",
+            "sections": [
+              "落点分布行 = 发生可能性 P（底行为最低档），列 = 后果严重度 C；占用格标注最新一条记录的风险输入",
+              "逐条落点",
+              "快捷键"
+            ]
+          },
+          {
+            "key": "warningCenter",
+            "heading": "预警中心",
+            "sections": [
+              "预警记录触发类型口径：风险等级超过风险可接受阈值 · 监测指标越限 · 趋势/加速度/异常评分越限 · 多指标联合规则命中",
+              "预警等级口径"
+            ]
+          },
+          {
+            "key": "warningDetail",
+            "heading": "变径空间扩挖引发过挖与地表沉降超限",
+            "sections": [
+              "触发事实",
+              "触发指标与越限方向",
+              "通知送达",
+              "确认记录与处置进程"
+            ]
+          },
+          {
+            "key": "responseTaskList",
+            "heading": "处置任务",
+            "sections": [
+              "按风险输入归集",
+              "任务状态口径"
+            ]
+          },
+          {
+            "key": "responseTaskDetail",
+            "heading": "变径空间扩挖 I 级风险处置任务",
+            "sections": [
+              "本页的语义红线",
+              "处置闭环",
+              "任务进程"
+            ]
+          },
+          {
+            "key": "mechanism",
+            "heading": "风险源清单",
+            "sections": [
+              "清单",
+              "过挖与地表沉降草稿证据要求：地质资料、专项施工方案、监测摘要各至少一段",
+              "掌子面稳定性失效审核中证据要求：专项施工方案与监测摘要各至少一段",
+              "支护结构失效已发布证据要求：专项施工方案与支护变形监测摘要",
+              "渗流突涌已发布证据要求：水文地质资料与地下水位监测摘要"
+            ]
+          },
+          {
+            "key": "ruleSet",
+            "heading": "评分规则",
+            "sections": [
+              "变径空间扩挖适用规则集已发布",
+              "规则集版本过程",
+              "成员规则",
+              "评分档到等级的对应"
+            ]
+          },
+          {
+            "key": "indicatorSystem",
+            "heading": "指标体系与量化标准",
+            "sections": [
+              "变径扩挖段评估指标体系",
+              "指标与量化标准指标名与量化标准均为甲方原词",
+              "权重集v2026.09",
+              "指标体系版本过程"
+            ]
+          },
+          {
+            "key": "measure",
+            "heading": "措施库",
+            "sections": [
+              "过挖与地表沉降、渗流类风险事件",
+              "掌子面稳定性、过挖与地表沉降类风险事件",
+              "支护结构失效、装配连接失效类风险事件",
+              "渗流突涌类风险事件",
+              "全部风险事件",
+              "注浆调整审核中",
+              "参数控制已发布",
+              "支护加固已发布",
+              "排水降水已发布",
+              "监测加密已发布",
+              "应急封堵已发布"
+            ]
+          },
+          {
+            "key": "governanceMatrix",
+            "heading": "风险矩阵治理",
+            "sections": [
+              "变径扩挖段 P/C 风险矩阵"
+            ]
+          },
+          {
+            "key": "auditLog",
+            "heading": "审计日志",
+            "sections": [
+              "分类",
+              "审计条目",
+              "时间线"
+            ]
+          },
+          {
+            "key": "__shortcuts",
+            "heading": "快捷键",
+            "sections": [
+              "提示"
+            ]
+          }
+        ],
+        "production": {
+          "source": "合成样本，待甲方复核",
+          "results": [
+            {
+              "key": "overview",
+              "path": "/overview?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "本工程风险态势",
+              "state": [],
+              "headings": [
+                "态势分布",
+                "评估等级分布",
+                "工序风险记录分布",
+                "监测曲线",
+                "变化时间线",
+                "待办摘要",
+                "待复核",
+                "未确认预警",
+                "开放处置任务",
+                "资料与监测接入",
+                "资料接入",
+                "监测接入",
+                "历史运行",
+                "识别运行",
+                "评估与处置链运行"
+              ],
+              "screenshot": "overview.png",
+              "sections": [
+                "overview-scroll-1.png",
+                "overview-scroll-2.png",
+                "overview-scroll-3.png",
+                "overview-scroll-4.png",
+                "overview-scroll-5.png",
+                "overview-scroll-6.png",
+                "overview-scroll-7.png",
+                "overview-scroll-8.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "engineering",
+              "path": "/projects?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "C32 验收工程",
+              "state": [],
+              "headings": [
+                "工程口径",
+                "工程业务版本",
+                "空间与适用性",
+                "获准成员",
+                "资料概况",
+                "监测概况",
+                "知识版本"
+              ],
+              "screenshot": "engineering.png",
+              "sections": [
+                "engineering-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "documentList",
+              "path": "/projects/documents?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "资料目录",
+              "state": [],
+              "headings": [
+                "资料清单",
+                "接入任务"
+              ],
+              "screenshot": "documentList.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "documentDetail",
+              "path": "/projects/documents/s_8c79d2bf12558fa45b039bb369a6eaf2?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "C32 验收资料 A",
+              "state": [
+                "forbidden"
+              ],
+              "headings": [
+                "资料信息",
+                "资料目录与分段",
+                "接入事实",
+                "关联对象"
+              ],
+              "screenshot": "documentDetail.png",
+              "sections": [
+                "documentDetail-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "monitoringList",
+              "path": "/projects/monitoring?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "监测数据",
+              "state": [],
+              "headings": [
+                "监测序列"
+              ],
+              "screenshot": "monitoringList.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "monitoringDetail",
+              "path": "/projects/monitoring/demo-c32-series-settlement?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "地表沉降监测点",
+              "state": [],
+              "headings": [
+                "当前知识阈值",
+                "快照目录",
+                "监测曲线（2030-01-01 ~ 2030-01-01）",
+                "快照证据定位",
+                "批次与快照登记事实"
+              ],
+              "screenshot": "monitoringDetail.png",
+              "sections": [
+                "monitoringDetail-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "idRunList",
+              "path": "/identification?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "识别任务",
+              "state": [],
+              "headings": [
+                "识别任务"
+              ],
+              "screenshot": "idRunList.png",
+              "sections": [
+                "idRunList-scroll-1.png",
+                "idRunList-scroll-2.png",
+                "idRunList-scroll-3.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "idRunDetail",
+              "path": "/identification/runs/workflow-run%3Ademo-c32-project%3Acompleted?version=60f9446983098292c0f5858fb7aba63f62e14eab19d6a0874111f2978b41899c&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "识别任务详情",
+              "state": [],
+              "headings": [
+                "阶段推进",
+                "工序覆盖",
+                "验收结果",
+                "相关任务",
+                "本次结果"
+              ],
+              "screenshot": "idRunDetail.png",
+              "sections": [
+                "idRunDetail-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "riskRecordList",
+              "path": "/identification/records?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "风险记录",
+              "state": [],
+              "headings": [
+                "风险记录"
+              ],
+              "screenshot": "riskRecordList.png",
+              "sections": [
+                "riskRecordList-scroll-1.png",
+                "riskRecordList-scroll-2.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "riskRecordDetail",
+              "path": "/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "过挖导致地表沉降超限",
+              "state": [],
+              "headings": [
+                "为什么是这个等级",
+                "风险记录",
+                "相关预警",
+                "相关处置任务",
+                "记录操作",
+                "关联对象",
+                "记录信息"
+              ],
+              "screenshot": "riskRecordDetail.png",
+              "sections": [
+                "riskRecordDetail-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "graph",
+              "path": "/identification/graph?subject=risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto&version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "工序风险关联图谱",
+              "state": [],
+              "headings": [
+                "选择风险记录",
+                "关联关系"
+              ],
+              "screenshot": "graph.png",
+              "sections": [
+                "graph-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "processModel",
+              "path": "/identification/process-model?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "工序模型",
+              "state": [],
+              "headings": [
+                "工序节点",
+                "装备部件与构件",
+                "依赖关系"
+              ],
+              "screenshot": "processModel.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "pendingAssessment",
+              "path": "/assessment?tab=pending&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "待评估风险",
+              "state": [],
+              "headings": [
+                "待评估队列",
+                "候选口径"
+              ],
+              "screenshot": "pendingAssessment.png",
+              "sections": [
+                "pendingAssessment-scroll-1.png",
+                "pendingAssessment-scroll-2.png",
+                "pendingAssessment-scroll-3.png",
+                "pendingAssessment-scroll-4.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "assessmentList",
+              "path": "/assessment/records?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "评估记录",
+              "state": [],
+              "headings": [
+                "评估记录"
+              ],
+              "screenshot": "assessmentList.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "assessmentDetail",
+              "path": "/assessment/records/risk-assessment-record-c894843e6ddbb040a2dffe7eff238fb5f6f05099721354279a8dd2e089e06f5b?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "过挖导致地表沉降超限",
+              "state": [],
+              "headings": [
+                "过挖导致地表沉降超限 · 评估结论",
+                "适用条件",
+                "落点与矩阵",
+                "风险矩阵",
+                "发生可能性 P",
+                "后果严重性 C",
+                "指标取值与贡献",
+                "触发事实",
+                "记录证据",
+                "追溯与重放"
+              ],
+              "screenshot": "assessmentDetail.png",
+              "sections": [
+                "assessmentDetail-scroll-1.png",
+                "assessmentDetail-scroll-2.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "assessmentMatrix",
+              "path": "/assessment/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "风险矩阵",
+              "state": [],
+              "headings": [
+                "风险矩阵",
+                "发生可能性 P",
+                "后果严重性 C"
+              ],
+              "screenshot": "assessmentMatrix.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "warningCenter",
+              "path": "/warnings?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "预警中心",
+              "state": [],
+              "headings": [
+                "预警列表"
+              ],
+              "screenshot": "warningCenter.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "warningDetail",
+              "path": "/warnings/413b410a-5faf-4f88-b835-cb9e6c57cd27?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "过挖导致地表沉降超限",
+              "state": [],
+              "headings": [
+                "过挖导致地表沉降超限",
+                "触发指标",
+                "冻结阈值与触发事实",
+                "通知登记",
+                "追溯与重放"
+              ],
+              "screenshot": "warningDetail.png",
+              "sections": [
+                "warningDetail-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "responseTaskList",
+              "path": "/warnings/tasks?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "处置任务",
+              "state": [],
+              "headings": [
+                "处置任务"
+              ],
+              "screenshot": "responseTaskList.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "responseTaskDetail",
+              "path": "/warnings/tasks/3a1cdad9-7417-4474-b777-96959e176eaf?version=1&project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "过挖导致地表沉降超限",
+              "state": [],
+              "headings": [
+                "过挖导致地表沉降超限",
+                "处置闭环",
+                "过挖导致地表沉降超限",
+                "触发指标",
+                "冻结阈值与触发事实",
+                "通知登记",
+                "追溯与重放"
+              ],
+              "screenshot": "responseTaskDetail.png",
+              "sections": [
+                "responseTaskDetail-scroll-1.png",
+                "responseTaskDetail-scroll-2.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "mechanism",
+              "path": "/knowledge/mechanisms?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "风险源清单",
+              "state": [
+                "forbidden"
+              ],
+              "headings": [
+                "机理条目",
+                "机理条目·所选版本",
+                "地表沉降超限",
+                "关联对象"
+              ],
+              "screenshot": "mechanism.png",
+              "sections": [
+                "mechanism-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "ruleSet",
+              "path": "/knowledge/rules?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "评分规则",
+              "state": [
+                "forbidden"
+              ],
+              "headings": [
+                "结构化评分规则",
+                "结构化评分规则·所选版本",
+                "关联对象"
+              ],
+              "screenshot": "ruleSet.png",
+              "sections": [
+                "ruleSet-scroll-1.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "indicatorSystem",
+              "path": "/knowledge/indicators?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "指标体系与量化标准",
+              "state": [],
+              "headings": [
+                "指标体系",
+                "指标体系·所选版本",
+                "字段映射",
+                "字段映射·所选版本",
+                "权重",
+                "权重·所选版本",
+                "可能性权重",
+                "后果权重",
+                "评分策略",
+                "评分策略·所选版本",
+                "风险可接受阈值",
+                "风险可接受阈值·所选版本",
+                "监测预警阈值",
+                "监测预警阈值·所选版本",
+                "联合触发规则",
+                "联合触发规则·所选版本"
+              ],
+              "screenshot": "indicatorSystem.png",
+              "sections": [
+                "indicatorSystem-scroll-1.png",
+                "indicatorSystem-scroll-2.png",
+                "indicatorSystem-scroll-3.png",
+                "indicatorSystem-scroll-4.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "measure",
+              "path": "/knowledge/measures?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "措施库",
+              "state": [
+                "forbidden"
+              ],
+              "headings": [
+                "措施库",
+                "措施库·所选版本",
+                "措施项",
+                "关联对象"
+              ],
+              "screenshot": "measure.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "governanceMatrix",
+              "path": "/knowledge/matrix?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "风险矩阵",
+              "state": [
+                "forbidden"
+              ],
+              "headings": [
+                "风险矩阵",
+                "风险矩阵·所选版本",
+                "分级图例",
+                "关联对象"
+              ],
+              "screenshot": "governanceMatrix.png",
+              "sections": [],
+              "visualReview": "pending"
+            },
+            {
+              "key": "auditLog",
+              "path": "/review-audit/audit?project=demo-c32-project&assessmentSources=%7B%22projectId%22%3A%22demo-c32-project%22%2C%22revisionId%22%3Anull%2C%22refs%22%3A%5B%7B%22entityId%22%3A%22s_8c79d2bf12558fa45b039bb369a6eaf2%22%2C%22versionId%22%3A%221%22%7D%2C%7B%22entityId%22%3A%22s_9a4f0e0c0545731e69422cc73319f96e%22%2C%22versionId%22%3A%221%22%7D%5D%7D",
+              "heading": "版本与操作审计",
+              "state": [],
+              "headings": [
+                "筛选与操作",
+                "活动记录"
+              ],
+              "screenshot": "auditLog.png",
+              "sections": [
+                "auditLog-scroll-1.png",
+                "auditLog-scroll-2.png"
+              ],
+              "visualReview": "pending"
+            },
+            {
+              "key": "__shortcuts",
+              "screenshot": "__shortcuts.png",
+              "visualReview": "pending"
+            }
+          ]
+        }
+      }
+    </script>
+    <script>
+      (function () {
+        "use strict";
+
+        var EXPECTED_ENTRIES = 27;
+        var metadata;
+        try {
+          metadata = JSON.parse(document.getElementById("review-metadata").textContent);
+        } catch (error) {
+          document.getElementById("entry-title").textContent = "审阅元数据无法读取";
+          document.getElementById("coverage-warning").hidden = false;
+          document.getElementById("coverage-warning").textContent = "内嵌 JSON 解析失败。";
+          return;
+        }
+
+        var prototypes = Array.isArray(metadata.prototypes) ? metadata.prototypes : [];
+        var production =
+          metadata.production && Array.isArray(metadata.production.results)
+            ? metadata.production
+            : { source: "", results: [] };
+        var prototypeByKey = new Map();
+        var productionByKey = new Map();
+        var nav = document.getElementById("entry-nav");
+        var currentKey = "";
+        var currentSections = [];
+
+        prototypes.forEach(function (entry) {
+          if (entry && entry.key) prototypeByKey.set(entry.key, entry);
+        });
+        production.results.forEach(function (entry) {
+          if (entry && entry.key) productionByKey.set(entry.key, entry);
+        });
+
+        function text(value, fallback) {
+          return typeof value === "string" && value.length > 0 ? value : fallback || "未提供";
+        }
+
+        function setText(id, value) {
+          document.getElementById(id).textContent = value;
+        }
+
+        function createElement(tag, className, value) {
+          var element = document.createElement(tag);
+          if (className) element.className = className;
+          if (value !== undefined) element.textContent = value;
+          return element;
+        }
+
+        function renderList(containerId, values, emptyText) {
+          var container = document.getElementById(containerId);
+          container.replaceChildren();
+          if (!Array.isArray(values) || values.length === 0) {
+            container.appendChild(createElement("li", "pane-empty", emptyText));
+            return;
+          }
+          values.forEach(function (value) {
+            container.appendChild(createElement("li", "", String(value)));
+          });
+        }
+
+        function renderProductionState(values) {
+          var container = document.getElementById("production-state");
+          container.replaceChildren();
+          if (!Array.isArray(values) || values.length === 0) {
+            container.appendChild(createElement("span", "state-empty", "[] · 未记录 state 值"));
+            return;
+          }
+          values.forEach(function (value) {
+            container.appendChild(createElement("span", "state-chip", String(value)));
+          });
+        }
+
+        function buildScrollSection(file, index, total) {
+          var shot = createElement("section", "scroll-shot");
+          var head = createElement("div", "scroll-shot-head");
+          var title = createElement(
+            "h4",
+            "",
+            "生产续页 " + String(index + 1) + " / " + String(total),
+          );
+          head.appendChild(title);
+          head.appendChild(createElement("code", "", file));
+
+          var viewport = createElement("div", "scroll-viewport");
+          var link = createElement("a");
+          link.href = file;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.setAttribute("aria-label", "在新标签打开 " + file);
+          var image = document.createElement("img");
+          image.src = file;
+          image.alt = "生产滚动截图 " + String(index + 1) + "：" + currentKey;
+          image.loading = "lazy";
+          image.decoding = "async";
+          link.appendChild(image);
+          viewport.appendChild(link);
+          shot.appendChild(head);
+          shot.appendChild(viewport);
+          return shot;
+        }
+
+        function renderScrollShots() {
+          var list = document.getElementById("scroll-list");
+          list.replaceChildren();
+          if (currentSections.length === 0) {
+            list.appendChild(createElement("p", "no-shots", "本入口没有生产滚动截图。"));
+            return;
+          }
+          currentSections.forEach(function (file, index) {
+            list.appendChild(buildScrollSection(file, index, currentSections.length));
+          });
+        }
+
+        var scrolls = document.getElementById("scroll-shots");
+        scrolls.addEventListener("toggle", function () {
+          if (!scrolls.open) return;
+          if (scrolls.dataset.renderedFor === currentKey) return;
+          renderScrollShots();
+          scrolls.dataset.renderedFor = currentKey;
+        });
+
+        function selectEntry(key, shouldFocus) {
+          var prototypeEntry = prototypeByKey.get(key);
+          if (!prototypeEntry) return;
+
+          currentKey = key;
+          var productionEntry = productionByKey.get(key) || {};
+          var prototypeHeading = text(prototypeEntry.heading, key);
+          var productionHeading = text(productionEntry.heading, "清单未单独提供 heading");
+          var route = text(productionEntry.path, "未提供独立路由");
+          var prototypeFile = "prototype/" + key + ".png";
+          var productionFile = text(productionEntry.screenshot, key + ".png");
+          var index = prototypes.findIndex(function (entry) {
+            return entry && entry.key === key;
+          });
+
+          document.querySelectorAll(".nav-button").forEach(function (button) {
+            if (button.dataset.key === key) {
+              button.setAttribute("aria-current", "page");
+            } else {
+              button.removeAttribute("aria-current");
+            }
+          });
+
+          setText(
+            "entry-step",
+            "入口 " + String(index + 1).padStart(2, "0") + " / " + String(prototypes.length),
+          );
+          setText("entry-title", prototypeHeading);
+          setText("entry-key", key);
+          setText("prototype-heading", prototypeHeading);
+          setText("production-heading", productionHeading);
+          setText("production-route", route);
+          setText("prototype-view-heading", prototypeHeading);
+          setText("production-view-heading", productionHeading);
+          setText("prototype-file", prototypeFile);
+          setText("production-file", productionFile);
+          document.title = prototypeHeading + " · 原型与生产集中审阅";
+
+          renderList("prototype-sections", prototypeEntry.sections, "清单未提供原型区块");
+          renderList("production-headings", productionEntry.headings, "清单未单独提供生产 heading");
+          renderProductionState(productionEntry.state);
+
+          var prototypeImage = document.getElementById("prototype-image");
+          prototypeImage.src = prototypeFile;
+          prototypeImage.alt = "批准原型：" + prototypeHeading;
+
+          var productionImage = document.getElementById("production-image");
+          productionImage.src = productionFile;
+          productionImage.alt = "当前生产：" + productionHeading;
+
+          document.getElementById("prototype-open").href = prototypeFile;
+          document.getElementById("production-open").href = productionFile;
+
+          document.getElementById("prototype-viewport").scrollTo(0, 0);
+          document.getElementById("production-viewport").scrollTo(0, 0);
+
+          currentSections = Array.isArray(productionEntry.sections)
+            ? productionEntry.sections.filter(function (file) {
+                return typeof file === "string" && file.length > 0;
+              })
+            : [];
+          scrolls.open = false;
+          scrolls.hidden = currentSections.length === 0;
+          scrolls.dataset.renderedFor = "";
+          document.getElementById("scroll-list").replaceChildren();
+          setText("scroll-count", currentSections.length + " 张 · 展开后载入");
+
+          if (shouldFocus) {
+            document.getElementById("entry-title").focus({ preventScroll: true });
+          }
+        }
+
+        function buildNavigation() {
+          var list = createElement("ol", "nav-list");
+          prototypes.forEach(function (entry, index) {
+            var listItem = document.createElement("li");
+            var button = createElement("button", "nav-button");
+            button.type = "button";
+            button.dataset.key = entry.key;
+            button.setAttribute(
+              "aria-label",
+              "第 " + String(index + 1) + " 项：" + text(entry.heading, entry.key),
+            );
+            button.appendChild(
+              createElement("span", "nav-index", String(index + 1).padStart(2, "0")),
+            );
+
+            var label = createElement("span", "nav-label", text(entry.heading, entry.key));
+            label.appendChild(createElement("span", "nav-key", entry.key));
+            button.appendChild(label);
+            button.appendChild(createElement("span", "nav-state"));
+
+            button.addEventListener("click", function () {
+              selectEntry(entry.key, true);
+            });
+            listItem.appendChild(button);
+            list.appendChild(listItem);
+          });
+          nav.replaceChildren(list);
+          nav.setAttribute("aria-label", "选择审阅入口，共 " + prototypes.length + " 项");
+        }
+
+        buildNavigation();
+        setText("nav-count", String(prototypes.length));
+        setText("coverage-count", String(prototypes.length) + " / " + String(EXPECTED_ENTRIES));
+
+        var prototypeKeys = prototypes.map(function (entry) {
+          return entry.key;
+        });
+        var productionKeys = production.results.map(function (entry) {
+          return entry.key;
+        });
+        var missingProduction = prototypeKeys.filter(function (key) {
+          return !productionByKey.has(key);
+        });
+        var unexpectedProduction = productionKeys.filter(function (key) {
+          return !prototypeByKey.has(key);
+        });
+        var coverageProblems = [];
+        if (prototypes.length !== EXPECTED_ENTRIES) {
+          coverageProblems.push(
+            "原型清单应为 " + EXPECTED_ENTRIES + " 项，实际为 " + prototypes.length + " 项",
+          );
+        }
+        if (production.results.length !== EXPECTED_ENTRIES) {
+          coverageProblems.push(
+            "生产清单应为 " + EXPECTED_ENTRIES + " 项，实际为 " + production.results.length + " 项",
+          );
+        }
+        if (missingProduction.length > 0) {
+          coverageProblems.push("生产清单缺少：" + missingProduction.join(", "));
+        }
+        if (unexpectedProduction.length > 0) {
+          coverageProblems.push("生产清单多出：" + unexpectedProduction.join(", "));
+        }
+        if (new Set(prototypeKeys).size !== prototypes.length) {
+          coverageProblems.push("原型清单存在重复 key");
+        }
+
+        var warning = document.getElementById("coverage-warning");
+        if (coverageProblems.length > 0) {
+          warning.hidden = false;
+          warning.textContent = "清单覆盖异常：" + coverageProblems.join("；");
+        }
+
+        if (production.source) {
+          document.getElementById("sample-source").textContent = production.source;
+        }
+
+        if (prototypes.length > 0) {
+          selectEntry(prototypes[0].key, false);
+        }
+      })();
+    </script>
+  </body>
+</html>

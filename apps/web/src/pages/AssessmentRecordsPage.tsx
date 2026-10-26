@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
-import { StatusTag } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { RiskBadge } from "../components/RiskBadge";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readAssessmentRecordCatalog,
@@ -131,12 +131,12 @@ export default function AssessmentRecordsPage() {
         const ref = tableRow<AssessmentRecordCatalogItemView>(row).assessmentRecordRef;
         return (
           <Link
-            className="mono"
             to={projectPath(
               `assessment/records/${ref.reference.entityId}?version=${ref.reference.versionId}`,
             )}
           >
-            {ref.reference.entityId}
+            {tableRow<AssessmentRecordCatalogItemView>(row).riskEventSummary ??
+              `风险评估 · ${tableRow<AssessmentRecordCatalogItemView>(row).occurredAt}`}
           </Link>
         );
       },
@@ -153,7 +153,8 @@ export default function AssessmentRecordsPage() {
             className="ar-chip"
             onClick={() => updateSelection({ ...assessmentRiskInputUpdate(ref) })}
           >
-            {ref.reference.entityId} · {ref.kind}
+            {tableRow<AssessmentRecordCatalogItemView>(row).riskEventSummary ??
+              "查看该风险的评估历史"}
           </button>
         );
       },
@@ -163,7 +164,11 @@ export default function AssessmentRecordsPage() {
       title: "入口模式",
       width: 130,
       render: (row) => (
-        <span className="mono">{tableRow<AssessmentRecordCatalogItemView>(row).entryMode}</span>
+        <span>
+          {tableRow<AssessmentRecordCatalogItemView>(row).entryMode === "reassess"
+            ? "重新评估"
+            : "首次评估"}
+        </span>
       ),
     },
     {
@@ -180,7 +185,7 @@ export default function AssessmentRecordsPage() {
               `assessment/records/${ref.reference.entityId}?version=${ref.reference.versionId}`,
             )}
           >
-            {ref.reference.entityId}
+            查看前次评估
           </Link>
         );
       },
@@ -204,9 +209,11 @@ export default function AssessmentRecordsPage() {
       title: "风险状态",
       width: 110,
       render: (row) => (
-        <StatusTag tone="neutral">
-          {tableRow<AssessmentRecordCatalogItemView>(row).riskState}
-        </StatusTag>
+        <RiskBadge
+          levelId={tableRow<AssessmentRecordCatalogItemView>(row).matrixPlot.riskLevelId}
+          ordinal={tableRow<AssessmentRecordCatalogItemView>(row).matrixPlot.riskLevelOrdinal}
+          displayName={`第 ${tableRow<AssessmentRecordCatalogItemView>(row).matrixPlot.riskLevelOrdinal} 级`}
+        />
       ),
     },
     {
@@ -216,14 +223,16 @@ export default function AssessmentRecordsPage() {
       render: (row) => {
         const plot = tableRow<AssessmentRecordCatalogItemView>(row).matrixPlot;
         return (
-          <span className="ar-note">
-            <span className="mono">
-              {plot.riskMatrixRef.entityId} · {plot.riskMatrixRef.versionId}
-            </span>
-            <br />
-            {plot.possibilityBandId} × {plot.consequenceBandId} → {plot.riskLevelId}（序{" "}
-            {plot.riskLevelOrdinal}）
-          </span>
+          <TechnicalDetails
+            items={[
+              {
+                label: "矩阵版本",
+                value: `${plot.riskMatrixRef.entityId}@${plot.riskMatrixRef.versionId}`,
+              },
+              { label: "落点", value: `${plot.possibilityBandId} × ${plot.consequenceBandId}` },
+              { label: "等级", value: plot.riskLevelId },
+            ]}
+          />
         );
       },
     },
@@ -254,10 +263,7 @@ export default function AssessmentRecordsPage() {
   };
 
   return (
-    <AppShell
-      activeNav="assessment"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -288,10 +294,15 @@ export default function AssessmentRecordsPage() {
 
         {riskInput !== null && (
           <p className="ar-note">
-            当前风险输入：
-            <span className="mono">
-              {riskInput.reference.entityId} · {riskInput.reference.versionId} · {riskInput.kind}
-            </span>
+            当前风险输入： 已限定到所选风险版本
+            <TechnicalDetails
+              items={[
+                {
+                  label: "风险输入",
+                  value: `${riskInput.reference.entityId}@${riskInput.reference.versionId} · ${riskInput.kind}`,
+                },
+              ]}
+            />
             <button
               type="button"
               className="ar-chip"
@@ -325,7 +336,16 @@ export default function AssessmentRecordsPage() {
                       setRecordCursor(undefined);
                     }}
                   >
-                    {value === "" ? "全部" : value}
+                    {
+                      (
+                        {
+                          "": "全部",
+                          assess: "首次评估",
+                          reassess: "重新评估",
+                          "historical-backfill": "历史补录",
+                        } as Record<string, string>
+                      )[value]
+                    }
                   </button>
                 ))}
               </div>
@@ -343,8 +363,9 @@ export default function AssessmentRecordsPage() {
                     {groups(page.items).map((group) => (
                       <div key={group.key}>
                         <p className="ar-note">
-                          风险输入分组：<span className="mono">{group.key}</span>（本页{" "}
-                          {group.items.length} 条）
+                          {group.items[0]?.riskEventSummary ?? "风险名称未登记"}（本页{" "}
+                          {group.items.length} 次评估）
+                          <TechnicalDetails items={[{ label: "风险输入", value: group.key }]} />
                         </p>
                         <DataTable
                           columns={recordColumns}
@@ -409,7 +430,7 @@ export default function AssessmentRecordsPage() {
                                       `assessment/records/${item.assessmentRecordRef.reference.entityId}?version=${item.assessmentRecordRef.reference.versionId}`,
                                     )}
                                   >
-                                    {item.assessmentRecordRef.reference.entityId}
+                                    查看本次重评
                                   </Link>
                                 </td>
                                 <td className="mono">
@@ -421,7 +442,7 @@ export default function AssessmentRecordsPage() {
                                         `assessment/records/${encodeURIComponent(item.previousAssessmentRecordRef.reference.entityId)}?version=${encodeURIComponent(item.previousAssessmentRecordRef.reference.versionId)}`,
                                       )}
                                     >
-                                      {item.previousAssessmentRecordRef.reference.entityId}
+                                      查看前次评估
                                     </Link>
                                   )}
                                 </td>
@@ -461,6 +482,6 @@ export default function AssessmentRecordsPage() {
           </Card>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

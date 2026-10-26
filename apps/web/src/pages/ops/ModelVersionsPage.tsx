@@ -10,7 +10,8 @@
  */
 import { useState } from "react";
 import { Card } from "../../components/Card";
-import { VersionTag } from "../../components/VersionTag";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
+import { AGENT_TASK_TYPE_LABELS } from "../../agent/agentShared";
 import {
   readSystemIdentity,
   readSystemModelVersions,
@@ -36,9 +37,10 @@ export default function ModelVersionsPage() {
     [authorized],
   );
   const [selectedTaskType, setSelectedTaskType] = useState<string | null>(null);
+  const taskTypeLabel = (taskType: string): string => AGENT_TASK_TYPE_LABELS[taskType] ?? taskType;
 
   return (
-    <OpsPage title="模型与提示模板版本" subtitle="当前部署与任务注册定义中的安全版本引用">
+    <OpsPage title="模型与提示模板版本" subtitle="当前部署使用的模型与提示模板登记信息">
       <SystemReadView
         state={identity.state}
         title="系统管理身份"
@@ -59,9 +61,7 @@ export default function ModelVersionsPage() {
                   list.find((item) => item.taskType === selectedTaskType) ?? list[0] ?? null;
                 return (
                   <>
-                    <p className="op-context">
-                      {[`任务类型 ${list.length} 项`, "版本引用为不可变快照语义"].join(" · ")}
-                    </p>
+                    <p className="op-context">{`任务类型 ${list.length} 项`}</p>
                     {list.length === 0 ? (
                       <Card title="模型版本">
                         <p className="op-muted">当前部署未登记模型版本元数据。</p>
@@ -84,9 +84,17 @@ export default function ModelVersionsPage() {
                                   }
                                   onClick={() => setSelectedTaskType(item.taskType)}
                                 >
-                                  <span className="op-object-name">{item.taskType}</span>
+                                  <span className="op-object-name">
+                                    {taskTypeLabel(item.taskType)}
+                                  </span>
                                   <span className="op-object-meta">
-                                    <span className="mono">{item.modelVersionRef.versionId}</span>
+                                    <span>
+                                      {item.supportedTriggerModes.length === 0
+                                        ? "支持模式未登记"
+                                        : item.supportedTriggerModes
+                                            .map((mode) => TRIGGER_MODE_LABEL[mode] ?? mode)
+                                            .join("、")}
+                                    </span>
                                   </span>
                                 </button>
                               </li>
@@ -96,26 +104,10 @@ export default function ModelVersionsPage() {
                         <div>
                           {selected === null ? null : (
                             <>
-                              <Card title={selected.taskType}>
+                              <Card title={taskTypeLabel(selected.taskType)}>
                                 <dl className="op-field-grid">
                                   <Field label="任务类型">
-                                    <span className="mono">{selected.taskType}</span>
-                                  </Field>
-                                  <Field label="部署引用">
-                                    <span className="mono">{selected.deploymentRef.entityId}</span>{" "}
-                                    <VersionTag>{selected.deploymentRef.versionId}</VersionTag>
-                                  </Field>
-                                  <Field label="模型版本引用">
-                                    <span className="mono">
-                                      {selected.modelVersionRef.entityId}
-                                    </span>{" "}
-                                    <VersionTag>{selected.modelVersionRef.versionId}</VersionTag>
-                                  </Field>
-                                  <Field label="提示模板引用">
-                                    <span className="mono">
-                                      {selected.promptTemplateRef.entityId}
-                                    </span>{" "}
-                                    <VersionTag>{selected.promptTemplateRef.versionId}</VersionTag>
+                                    <span>{taskTypeLabel(selected.taskType)}</span>
                                   </Field>
                                   <Field label="支持模式">
                                     {selected.supportedTriggerModes.length === 0
@@ -125,10 +117,42 @@ export default function ModelVersionsPage() {
                                           .join("、")}
                                   </Field>
                                 </dl>
-                                <p className="op-note">
-                                  本页只显示实际部署与引用；服务地址、模型别名、权重路径与提示正文不在此披露，
-                                  版本切换由部署配置决定。
-                                </p>
+                                <TechnicalDetails
+                                  items={[
+                                    {
+                                      label: "任务类型",
+                                      value: selected.taskType,
+                                    },
+                                    {
+                                      label: "部署",
+                                      value: `${selected.deploymentRef.entityId} · ${selected.deploymentRef.versionId}`,
+                                    },
+                                    {
+                                      label: "模型版本",
+                                      value: `${selected.modelVersionRef.entityId} · ${selected.modelVersionRef.versionId}`,
+                                    },
+                                    {
+                                      label: "提示模板",
+                                      value: `${selected.promptTemplateRef.entityId} · ${selected.promptTemplateRef.versionId}`,
+                                    },
+                                    {
+                                      label: "工具策略",
+                                      value: `${selected.toolPolicyRef.entityId} · ${selected.toolPolicyRef.versionId}`,
+                                    },
+                                    {
+                                      label: "预算策略",
+                                      value: `${selected.budgetPolicyRef.entityId} · ${selected.budgetPolicyRef.versionId}`,
+                                    },
+                                    ...(selected.serverBuildRef === undefined
+                                      ? []
+                                      : [
+                                          {
+                                            label: "服务构建",
+                                            value: `${selected.serverBuildRef.entityId} · ${selected.serverBuildRef.versionId}`,
+                                          },
+                                        ]),
+                                  ]}
+                                />
                               </Card>
                             </>
                           )}

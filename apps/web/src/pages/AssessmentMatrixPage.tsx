@@ -1,9 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readAssessmentRecord, type AssessmentRecordView } from "../api/operations";
 import { FieldCard } from "./assessmentResponseShared";
 import {
@@ -21,7 +20,6 @@ import "./assessment-response.css";
  * 没有引用时保留原当前页矩阵分组与合法空网格。记录与风险输入同时给出即不可定位。
  */
 export default function AssessmentMatrixPage() {
-  const { selector } = useEngineering();
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
@@ -88,10 +86,7 @@ export default function AssessmentMatrixPage() {
   }, [matrix, riskInput]);
 
   return (
-    <AppShell
-      activeNav="assessment"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -128,6 +123,6 @@ export default function AssessmentMatrixPage() {
           <AssessmentMatrixSection target={target} />
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

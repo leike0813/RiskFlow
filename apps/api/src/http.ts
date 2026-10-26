@@ -166,6 +166,7 @@ import {
   type StartWorkflowRunCommandV1,
   type TraceQueryV1,
   ProjectAccessPresentationV1Schema,
+  MemberProjectPageV1Schema,
   type WarningResponsePortV1,
   type WarningResponseRecordCommandV1,
   type WorkflowPortV1,
@@ -1850,6 +1851,7 @@ export type HttpSystemRouteKindV1 =
   | "administration-commands"
   | "operations-queries"
   | "project-access"
+  | "member-projects"
   | "engineering-workspace-commands"
   | "engineering-workspace-queries"
   | "project-workspace-access-queries"
@@ -1974,6 +1976,15 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
   }),
   Object.freeze({
     method: "GET" as const,
+    path: "/api/v1/session/projects",
+    kind: "member-projects" as const,
+    resultSchema: MemberProjectPageV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["projectAccessPresentation"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
     path: "/api/v1/openapi.json",
     kind: "openapi" as const,
     requiresSession: false,
@@ -2035,6 +2046,7 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
  */
 export const isSystemRouteActive = (entry: HttpSystemRouteEntryV1, ports: ApiPortsV1): boolean => {
   if (entry.kind === "sse") return ports.projection !== undefined;
+  if (entry.kind === "member-projects") return ports.projectAccessPresentation?.list !== undefined;
   if (entry.activationPortKeys === undefined) return true;
   return entry.activationPortKeys.every((portKey) => ports[portKey] !== undefined);
 };
@@ -2088,6 +2100,13 @@ const operationFor = (entry: HttpRouteEntryV1 | HttpSystemRouteEntryV1): OpenApi
   const systemKind = "kind" in entry ? entry.kind : undefined;
   const isSse = systemKind === "sse";
   const parameters = pathParameters(entry.path);
+  if (systemKind === "member-projects")
+    parameters.push({
+      name: "cursor",
+      in: "query",
+      required: false,
+      schema: { type: "string", minLength: 1 },
+    });
   if (systemKind === "source-original")
     parameters.push({
       name: "disposition",

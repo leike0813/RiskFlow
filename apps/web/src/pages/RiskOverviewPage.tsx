@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AgentContextNote } from "../agent/AgentContextNote";
 
 import type {
   ModuleErrorV1,
@@ -16,17 +17,24 @@ import type {
   RiskDashboardWarningsDataV1,
 } from "@riskflow/contracts/ports";
 
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
+import { KpiCard } from "../components/KpiCard";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { PageStateView } from "../components/PageStateView";
 import { Timeline, type TimelineItem } from "../components/Timeline";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readRiskDashboard } from "../api/operations";
 import { PageRegions, type PageRegionV1 } from "../shared/page-shells/index.js";
 import { TodoPanel } from "../shell/dock/TodoPanel.js";
-import { AssessmentLevelDonut, ProcessDistributionBars } from "./RiskOverviewCharts";
+import {
+  AssessmentMatrixSummary,
+  OverviewMonitoringChart,
+  ProcessDistributionBars,
+} from "./RiskOverviewCharts";
 import { OverviewRunsSection } from "./OverviewRunsSection";
 import ReviewQueueSection from "./ReviewQueueSection";
+import { REVIEW_TYPE_LABEL } from "./identificationShared";
+import { SOURCE_PARSE_STATUS_LABEL, CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import "./RiskOverviewPage.css";
 import "./assessment-response.css";
 
@@ -60,13 +68,13 @@ function SourceCard<T>({
         ? "工程级口径"
         : summary.scope.spatialScopeRef === undefined
           ? "授权空间合计"
-          : `空间 ${summary.scope.spatialScopeRef.reference.entityId}`;
+          : "所选空间";
   return (
     <Card title={title} extra={<span className="ov-source-scope">{note ?? scopeText}</span>}>
       {summary.kind === "ready" ? (
         <>
           {children(summary.data, summary.asOf)}
-          <p className="ov-asof mono">asOf {summary.asOf.slice(0, 19).replace("T", " ")}</p>
+          <p className="ov-asof mono">统计时点 {summary.asOf.slice(0, 19).replace("T", " ")}</p>
         </>
       ) : (
         <div className="ov-source-failed" data-source-state="failed" role="alert">
@@ -85,20 +93,33 @@ interface MatrixGroupV1 {
   readonly entityId: string;
   readonly versionId: string;
   readonly levels: readonly RiskDashboardMatrixLevelCountV1[];
+  readonly scoreCounts: NonNullable<RiskDashboardAssessmentsDataV1["scoreCounts"]>;
 }
 
 /** 按冻结矩阵精确版本分组；不同矩阵的同名等级不混画。 */
 const matrixGroupsFor = (data: RiskDashboardAssessmentsDataV1): MatrixGroupV1[] => {
   const groups = new Map<string, MatrixGroupV1>();
-  for (const entry of data.matrixLevelCounts) {
-    const { entityId, versionId } = entry.riskMatrixRef;
-    const key = `${entityId}@${versionId}`;
+  const ensure = (ref: { readonly entityId: string; readonly versionId: string }) => {
+    const key = `${ref.entityId}@${ref.versionId}`;
     const group = groups.get(key);
-    if (group === undefined) {
-      groups.set(key, { key, entityId, versionId, levels: [entry] });
-    } else {
-      groups.set(key, { ...group, levels: [...group.levels, entry] });
-    }
+    if (group !== undefined) return { key, group };
+    const created: MatrixGroupV1 = {
+      key,
+      entityId: ref.entityId,
+      versionId: ref.versionId,
+      levels: [],
+      scoreCounts: [],
+    };
+    groups.set(key, created);
+    return { key, group: created };
+  };
+  for (const entry of data.matrixLevelCounts) {
+    const { key, group } = ensure(entry.riskMatrixRef);
+    groups.set(key, { ...group, levels: [...group.levels, entry] });
+  }
+  for (const entry of data.scoreCounts ?? []) {
+    const { key, group } = ensure(entry.riskMatrixRef);
+    groups.set(key, { ...group, scoreCounts: [...group.scoreCounts, entry] });
   }
   return [...groups.values()].sort(
     (left, right) =>
@@ -210,9 +231,14 @@ export default function RiskOverviewPage() {
       title: (
         <>
           <Link to={eventLink(event)}>{TIMELINE_SOURCE_LABEL[event.source]}</Link>
-          <span className="mono ov-event-ref">
-            {event.subjectRef.reference.entityId} · {event.subjectRef.reference.versionId}
-          </span>
+          <TechnicalDetails
+            items={[
+              {
+                label: "记录",
+                value: `${event.subjectRef.reference.entityId}@${event.subjectRef.reference.versionId}`,
+              },
+            ]}
+          />
         </>
       ),
     }));
@@ -227,9 +253,9 @@ export default function RiskOverviewPage() {
       }
     };
 
-    return [
+    const regions: readonly PageRegionV1<null>[] = [
       {
-        descriptor: { key: "assessment-levels", kind: "chart", variant: "donut" },
+        descriptor: { key: "assessment-levels", kind: "detail" },
         content: (
           <SourceCard title="评估等级分布" summary={summaries.assessments} retry={retryPage}>
             {(data: RiskDashboardAssessmentsDataV1) => {
@@ -247,20 +273,35 @@ export default function RiskOverviewPage() {
                         >
                           {groups.map((group) => (
                             <option key={group.key} value={group.key}>
-                              {group.entityId}@{group.versionId}
+                              矩阵版本 {group.versionId}
                             </option>
                           ))}
                         </select>
                       </label>
                     </div>
                   )}
-                  <AssessmentLevelDonut
+                  <AssessmentMatrixSummary
+                    matrixRef={
+                      selected === undefined
+                        ? undefined
+                        : { entityId: selected.entityId, versionId: selected.versionId }
+                    }
                     levels={
                       selected === undefined
                         ? []
                         : selected.levels.map((level) => ({
                             levelId: level.riskLevelId,
                             count: level.count,
+                          }))
+                    }
+                    scoreCounts={
+                      selected === undefined
+                        ? undefined
+                        : selected.scoreCounts.map((entry) => ({
+                            likelihoodScore: entry.likelihoodScore,
+                            consequenceScore: entry.consequenceScore,
+                            riskLevelId: entry.riskLevelId,
+                            count: entry.count,
                           }))
                     }
                   />
@@ -287,7 +328,7 @@ export default function RiskOverviewPage() {
                   }))}
                 />
                 <p className="ov-note">
-                  已入库风险记录版本 {data.recordedVersionCount} 条；工序按 processNodeId 统计。
+                  已入库风险记录版本 {data.recordedVersionCount} 条，按所属工序统计。
                 </p>
               </>
             )}
@@ -347,7 +388,7 @@ export default function RiskOverviewPage() {
           <div className="ov-source-grid">
             <SourceCard
               title="待复核"
-              note="工程级口径 · 含 stale pending"
+              note="全工程 · 含已过期待复核"
               summary={summaries.reviews}
               retry={retryPage}
             >
@@ -357,7 +398,7 @@ export default function RiskOverviewPage() {
                   <ul className="ov-status-list">
                     {data.reviewTypeCounts.map((entry) => (
                       <li key={entry.reviewType}>
-                        <span className="mono">{entry.reviewType}</span>
+                        <span>{REVIEW_TYPE_LABEL[entry.reviewType] ?? "复核类型未登记"}</span>
                         <span className="mono">{entry.count}</span>
                       </li>
                     ))}
@@ -385,7 +426,9 @@ export default function RiskOverviewPage() {
                   <ul className="ov-status-list">
                     {data.unacknowledgedLevelCounts.map((entry) => (
                       <li key={entry.warningLevel}>
-                        <span className="mono">{entry.warningLevel}</span>
+                        <TechnicalDetails
+                          items={[{ label: "预警等级", value: entry.warningLevel }]}
+                        />
                         <span className="mono">{entry.count}</span>
                       </li>
                     ))}
@@ -397,7 +440,9 @@ export default function RiskOverviewPage() {
                   <ul className="ov-status-list" aria-label="全部预警等级分布">
                     {data.warningLevelCounts.map((entry) => (
                       <li key={entry.warningLevel}>
-                        <span className="mono">{entry.warningLevel}</span>
+                        <TechnicalDetails
+                          items={[{ label: "预警等级", value: entry.warningLevel }]}
+                        />
                         <span className="mono">{entry.count}</span>
                       </li>
                     ))}
@@ -442,7 +487,9 @@ export default function RiskOverviewPage() {
                   <ul className="ov-status-list" aria-label="解析状态">
                     {data.parseStatusCounts.map((entry) => (
                       <li key={entry.parseStatus}>
-                        <span className="mono">{entry.parseStatus}</span>
+                        <span>
+                          {SOURCE_PARSE_STATUS_LABEL[entry.parseStatus] ?? "解析状态未登记"}
+                        </span>
                         <span className="mono">{entry.count}</span>
                       </li>
                     ))}
@@ -458,8 +505,9 @@ export default function RiskOverviewPage() {
                       >
                         <span className="mono">
                           {entry.status.kind === "not-registered"
-                            ? "not-registered"
-                            : entry.status.availability}
+                            ? "尚未清洗"
+                            : (CLEANING_AVAILABILITY_LABEL[entry.status.availability] ??
+                              "清洗状态未登记")}
                         </span>
                         <span className="mono">{entry.count}</span>
                       </li>
@@ -487,17 +535,46 @@ export default function RiskOverviewPage() {
         ),
       },
     ];
+    return [
+      {
+        descriptor: { key: "situation", kind: "detail" },
+        content: (
+          <section aria-label="态势分布">
+            <h2 className="ov-section-title">态势分布</h2>
+            {regions[0]!.content as ReactNode}
+            {regions[1]!.content as ReactNode}
+            <OverviewMonitoringChart scopeKey={pageKey} />
+          </section>
+        ),
+      },
+      regions[2]!,
+      {
+        descriptor: { key: "todo-summary", kind: "detail" },
+        content: (
+          <section aria-label="待办摘要">
+            <h2 className="ov-section-title">待办摘要</h2>
+            {regions[3]!.content as ReactNode}
+          </section>
+        ),
+      },
+      {
+        descriptor: { key: "input-summary", kind: "detail" },
+        content: (
+          <section aria-label="资料与监测接入">
+            <h2 className="ov-section-title">资料与监测接入</h2>
+            {regions[4]!.content as ReactNode}
+          </section>
+        ),
+      },
+    ];
   };
 
   return (
-    <AppShell
-      activeNav="overview"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page ov-page">
         <header className="page-header ov-header">
           <div>
-            <h1 className="page-title">风险态势总览</h1>
+            <h1 className="page-title">本工程风险态势</h1>
             <p className="page-subtitle">按已入库记录统计的风险、评估、预警与接入态势</p>
           </div>
           <div className="ov-header-actions">
@@ -524,13 +601,52 @@ export default function RiskOverviewPage() {
           </div>
         </header>
 
+        <AgentContextNote />
         <PageStateView
           state={dashboard.state}
           title="风险态势"
           emptyMessage="当前工程暂无仪表盘统计"
           onRetry={dashboard.retry}
         >
-          {(value) => <PageRegions regions={regionsFor(value)} value={null} />}
+          {(value) => (
+            <>
+              <div className="ov-stats">
+                <KpiCard
+                  label="风险记录版本"
+                  value={
+                    value.summaries.riskRecords.kind === "ready"
+                      ? value.summaries.riskRecords.data.recordedVersionCount
+                      : "—"
+                  }
+                />
+                <KpiCard
+                  label="已登记评估版本"
+                  value={
+                    value.summaries.assessments.kind === "ready"
+                      ? value.summaries.assessments.data.recordedAssessmentCount
+                      : "—"
+                  }
+                />
+                <KpiCard
+                  label="未确认预警"
+                  value={
+                    value.summaries.warnings.kind === "ready"
+                      ? value.summaries.warnings.data.unacknowledgedWarningCount
+                      : "—"
+                  }
+                />
+                <KpiCard
+                  label="待复核"
+                  value={
+                    value.summaries.reviews.kind === "ready"
+                      ? value.summaries.reviews.data.pendingCount
+                      : "—"
+                  }
+                />
+              </div>
+              <PageRegions regions={regionsFor(value)} value={null} />
+            </>
+          )}
         </PageStateView>
 
         {/*
@@ -556,6 +672,6 @@ export default function RiskOverviewPage() {
         </h2>
         <OverviewRunsSection />
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -1,14 +1,14 @@
 import { clientError } from "../api/client";
 import { useEffect } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StageBar, type StageItem } from "../components/StageBar";
 import { StatusTag } from "../components/StatusTag";
-import { VersionTag } from "../components/VersionTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readIdentificationRun, type IdentificationRunDetailView } from "../api/operations";
 import {
@@ -17,6 +17,7 @@ import {
   identificationTabs,
   MERGE_GROUP_STATUS_LABEL,
   MERGE_GROUP_STATUS_TONE,
+  REVIEW_TYPE_LABEL,
   RunStatusTag,
   STAGE_LABEL,
   TERMINAL_RUN_STATUSES,
@@ -29,19 +30,17 @@ const POLL_INTERVAL_MS = 5000;
 
 const workItemColumns: DataTableColumn[] = [
   {
-    key: "processNodeId",
+    key: "processNode",
     title: "工序节点",
-    width: 160,
-    render: (row) => <span className="mono">{row.processNodeId as string}</span>,
+    width: 180,
+    render: (row) => (
+      <span>{typeof row.processNodeName === "string" ? row.processNodeName : "名称未登记"}</span>
+    ),
   },
   {
-    key: "workItemRef",
-    title: "工作项标识",
-    render: (row) => (
-      <span className="mono">
-        {(row.workItemRef as { reference: { entityId: string } }).reference.entityId}
-      </span>
-    ),
+    key: "displayIndex",
+    title: "工作项",
+    render: (row) => <span>{`第 ${row.displayIndex as number} 项`}</span>,
   },
   {
     key: "status",
@@ -53,13 +52,9 @@ const workItemColumns: DataTableColumn[] = [
 
 const mergeGroupColumns: DataTableColumn[] = [
   {
-    key: "groupRef",
-    title: "合并组标识",
-    render: (row) => (
-      <span className="mono">
-        {(row.groupRef as { reference: { entityId: string } }).reference.entityId}
-      </span>
-    ),
+    key: "displayIndex",
+    title: "合并结果",
+    render: (row) => <span>{`第 ${row.displayIndex as number} 组`}</span>,
   },
   {
     key: "status",
@@ -116,6 +111,7 @@ export default function IdentificationRunPage() {
 
   // 实时跟踪只用于无版本地址：精确快照不轮询，终态与隐藏页停止，前台恢复后继续。
   const status = state.kind === "ready" ? state.value.status : null;
+  const readyDetail = state.kind === "ready" ? state.value : undefined;
   useEffect(() => {
     if (version !== null) return;
     if (status === null || TERMINAL_RUN_STATUSES.includes(status)) return;
@@ -131,7 +127,7 @@ export default function IdentificationRunPage() {
   }, [version, status, retry]);
 
   return (
-    <AppShell activeNav="identification" agentContext={runId === undefined ? [] : [runId]}>
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -139,14 +135,16 @@ export default function IdentificationRunPage() {
               {IDENTIFICATION_ROUTE_TITLES["/identification/runs/:runId"]}
             </h1>
             <p className="page-subtitle">
-              运行 <span className="mono">{runId ?? ""}</span>
+              {readyDetail === undefined
+                ? "查看识别任务的时间、阶段与结果"
+                : `识别任务 · ${readyDetail.startedAt.slice(0, 16).replace("T", " ")}`}
             </p>
           </div>
           {state.kind === "ready" && (
             <div className="idrun-header-tags">
               <RunStatusTag status={state.value.status} />
               <StatusTag tone="neutral">
-                {state.value.stage} · {STAGE_LABEL[state.value.stage] ?? ""}
+                {STAGE_LABEL[state.value.stage] ?? "阶段名称未登记"}
               </StatusTag>
             </div>
           )}
@@ -157,7 +155,7 @@ export default function IdentificationRunPage() {
           state={state}
           title={IDENTIFICATION_ROUTE_TITLES["/identification/runs/:runId"]}
           emptyMessage="未找到该识别任务"
-          forbiddenHint="当前角色不具备查看识别任务的权限，或该运行不存在"
+          forbiddenHint="无法查看该识别任务，请确认访问范围或返回识别任务列表"
           onRetry={retry}
         >
           {(detail) => {
@@ -185,24 +183,30 @@ export default function IdentificationRunPage() {
                   <Card title="当前等待">
                     <div className="idrun-waiting">
                       {detail.waitingRef.kind === "review"
-                        ? "运行暂停，等待人工复核"
-                        : `运行暂停，等待 ${detail.waitingRef.kind}`}
-                      {detail.waitingRef.ref !== undefined && (
-                        <span className="mono idrun-dim">
-                          {detail.waitingRef.ref.reference.entityId}
-                        </span>
-                      )}
+                        ? "该识别任务暂停，等待人工复核"
+                        : "该识别任务暂停，等待后续处理"}
                     </div>
+                    {detail.waitingRef.ref !== undefined && (
+                      <TechnicalDetails
+                        items={[
+                          {
+                            label: "等待对象",
+                            value: `${detail.waitingRef.ref.reference.entityId}@${detail.waitingRef.ref.reference.versionId}`,
+                          },
+                        ]}
+                      />
+                    )}
                   </Card>
                 )}
 
-                <Card title="识别运行阶段（I0–I9）">
+                <Card title="阶段推进">
                   <div className="idrun-stage">
                     <StageBar stages={stageItems} />
                   </div>
                   {failedEntry !== undefined && (
                     <div className="idrun-failure">
-                      阶段 <span className="mono">{failedEntry.stage}</span> 失败
+                      当前阶段未完成：
+                      {STAGE_LABEL[failedEntry.stage] ?? "阶段名称未登记"}
                       {failedEntry.failureCode !== undefined && (
                         <>
                           ，错误码 <span className="mono">{failedEntry.failureCode}</span>
@@ -210,22 +214,14 @@ export default function IdentificationRunPage() {
                       )}
                       {failedEntry.retryable !== undefined &&
                         `，${failedEntry.retryable ? "可重试" : "不可重试"}`}
-                      。失败由运行编排按既有策略处理，本页不提供跳过、换模型或扩预算入口。
+                      。
                     </div>
                   )}
 
                   <dl className="idrun-fields idrun-meta">
                     <div className="idrun-field">
-                      <dt>启动者</dt>
-                      <dd className="mono">{detail.startedBy}</dd>
-                    </div>
-                    <div className="idrun-field">
                       <dt>启动时间</dt>
                       <dd className="mono">{detail.startedAt}</dd>
-                    </div>
-                    <div className="idrun-field">
-                      <dt>运行版本</dt>
-                      <dd className="mono">{detail.runRef.reference.versionId}</dd>
                     </div>
                   </dl>
                   {version !== null && (
@@ -233,51 +229,101 @@ export default function IdentificationRunPage() {
                       <Link
                         to={projectPath(`/identification/runs/${encodeURIComponent(runId ?? "")}`)}
                       >
-                        查看该运行的最新进展
+                        查看该识别任务的最新进展
                       </Link>
                     </div>
                   )}
+                  <TechnicalDetails
+                    items={[
+                      { label: "启动者", value: detail.startedBy },
+                      {
+                        label: "识别任务",
+                        value: `${detail.runRef.reference.entityId}@${detail.runRef.reference.versionId}`,
+                      },
+                      { label: "当前阶段", value: detail.stage },
+                      ...detail.stageEntries.map((entry) => ({
+                        label: `阶段 ${entry.stage}`,
+                        value: entry.failureCode ?? entry.status,
+                      })),
+                    ]}
+                  />
                 </Card>
 
-                <Card title="工序工作项覆盖">
+                <Card title="工序覆盖">
                   {detail.workItemCoverage.length === 0 ? (
-                    <div className="idrun-dim">该运行尚无工作计划登记</div>
+                    <div className="idrun-dim">该识别任务尚无工作计划登记</div>
                   ) : (
-                    <DataTable
-                      columns={workItemColumns}
-                      rows={detail.workItemCoverage.map((item) => ({ ...item }))}
-                    />
+                    <>
+                      <DataTable
+                        columns={workItemColumns}
+                        rows={detail.workItemCoverage.map((item, index) => ({
+                          ...item,
+                          displayIndex: index + 1,
+                        }))}
+                      />
+                      <TechnicalDetails
+                        items={detail.workItemCoverage.flatMap((item, index) => [
+                          { label: `工序节点 ${index + 1}`, value: item.processNodeId },
+                          {
+                            label: `工作项 ${index + 1}`,
+                            value: `${item.workItemRef.reference.entityId}@${item.workItemRef.reference.versionId}`,
+                          },
+                        ])}
+                      />
+                    </>
                   )}
                 </Card>
 
-                <Card title="合并组与验收路由">
+                <Card title="验收结果">
                   {detail.mergeGroups.length === 0 ? (
-                    <div className="idrun-dim">该运行尚无合并组登记</div>
+                    <div className="idrun-dim">该识别任务尚无合并结果登记</div>
                   ) : (
-                    <DataTable
-                      columns={mergeGroupColumns}
-                      rows={detail.mergeGroups.map((group) => ({ ...group }))}
-                    />
+                    <>
+                      <DataTable
+                        columns={mergeGroupColumns}
+                        rows={detail.mergeGroups.map((group, index) => ({
+                          ...group,
+                          displayIndex: index + 1,
+                        }))}
+                      />
+                      <TechnicalDetails
+                        items={detail.mergeGroups.map((group, index) => ({
+                          label: `合并结果 ${index + 1}`,
+                          value: `${group.groupRef.reference.entityId}@${group.groupRef.reference.versionId}`,
+                        }))}
+                      />
+                    </>
                   )}
                 </Card>
 
-                <Card title="关联 Agent 与复核任务">
+                <Card title="相关任务">
                   {detail.agentTaskRefs.length === 0 && detail.reviewTaskRefs.length === 0 ? (
-                    <div className="idrun-dim">该运行未登记关联任务</div>
+                    <div className="idrun-dim">该识别任务未登记相关任务</div>
                   ) : (
                     <div className="idrun-refs">
                       {detail.agentTaskRefs.map((ref) => (
                         <div key={ref.agentTaskRef.reference.entityId} className="idrun-ref-row">
-                          <StatusTag tone="neutral">Agent</StatusTag>
-                          <span className="mono">{ref.agentTaskRef.reference.entityId}</span>
-                          <span className="idrun-dim">{ref.taskType}</span>
+                          <StatusTag tone="neutral">智能助手</StatusTag>
+                          <span>
+                            {AGENT_TASK_TYPE_LABELS[ref.taskType] ?? "智能助手任务类型未登记"}
+                          </span>
                         </div>
                       ))}
                       {detail.reviewTaskRefs.map((ref) => (
                         <div key={ref.reviewTaskRef.reference.entityId} className="idrun-ref-row">
                           <StatusTag tone="review">复核</StatusTag>
-                          <span className="mono">{ref.reviewTaskRef.reference.entityId}</span>
-                          <span className="idrun-dim">{ref.reviewType}</span>
+                          <span>{REVIEW_TYPE_LABEL[ref.reviewType] ?? "复核类型未登记"}</span>
+                          <Link
+                            to={projectPath(
+                              `/review-audit/tasks/${encodeURIComponent(
+                                ref.reviewTaskRef.reference.entityId,
+                              )}?version=${encodeURIComponent(
+                                ref.reviewTaskRef.reference.versionId,
+                              )}`,
+                            )}
+                          >
+                            查看复核任务
+                          </Link>
                         </div>
                       ))}
                     </div>
@@ -287,9 +333,21 @@ export default function IdentificationRunPage() {
                       <Link to={projectPath("/review-audit")}>前往复核队列</Link>
                     </div>
                   )}
+                  <TechnicalDetails
+                    items={[
+                      ...detail.agentTaskRefs.map((ref, index) => ({
+                        label: `智能助手任务 ${index + 1}`,
+                        value: `${ref.agentTaskRef.reference.entityId}@${ref.agentTaskRef.reference.versionId} · ${ref.taskType} · ${ref.triggerMode}`,
+                      })),
+                      ...detail.reviewTaskRefs.map((ref, index) => ({
+                        label: `复核任务 ${index + 1}`,
+                        value: `${ref.reviewTaskRef.reference.entityId}@${ref.reviewTaskRef.reference.versionId} · ${ref.reviewType}`,
+                      })),
+                    ]}
+                  />
                 </Card>
 
-                <Card title="结果汇总">
+                <Card title="本次结果">
                   <dl className="idrun-fields">
                     <div className="idrun-field">
                       <dt>工作项</dt>
@@ -311,7 +369,7 @@ export default function IdentificationRunPage() {
                   </dl>
                   {detail.acceptedRiskRecordRefs.length > 0 && (
                     <div className="idrun-refs">
-                      {detail.acceptedRiskRecordRefs.map((ref) => (
+                      {detail.acceptedRiskRecordRefs.map((ref, index) => (
                         <div key={ref.reference.entityId} className="idrun-ref-row">
                           <StatusTag tone="success">验收</StatusTag>
                           <Link
@@ -320,43 +378,55 @@ export default function IdentificationRunPage() {
                                 ref.reference.entityId,
                               )}?version=${encodeURIComponent(ref.reference.versionId)}`,
                             )}
-                            className="mono"
                           >
-                            {ref.reference.entityId}
+                            {`查看已入库风险记录 ${index + 1}`}
                           </Link>
-                          <VersionTag>{ref.reference.versionId}</VersionTag>
                         </div>
                       ))}
                     </div>
                   )}
                   {detail.pendingReviewGroupRefs.length > 0 && (
                     <div className="idrun-refs">
-                      {detail.pendingReviewGroupRefs.map((ref) => (
+                      {detail.pendingReviewGroupRefs.map((ref, index) => (
                         <div key={ref.reference.entityId} className="idrun-ref-row">
                           <StatusTag tone="review">待复核组</StatusTag>
-                          <span className="mono">{ref.reference.entityId}</span>
-                          <VersionTag>{ref.reference.versionId}</VersionTag>
+                          <span>{`待复核合并结果 ${index + 1}`}</span>
                         </div>
                       ))}
                     </div>
                   )}
                   {detail.rejectedGroupRefs.length > 0 && (
                     <div className="idrun-refs">
-                      {detail.rejectedGroupRefs.map((ref) => (
+                      {detail.rejectedGroupRefs.map((ref, index) => (
                         <div key={ref.reference.entityId} className="idrun-ref-row">
                           <StatusTag tone="failed">拒收组</StatusTag>
-                          <span className="mono">{ref.reference.entityId}</span>
-                          <VersionTag>{ref.reference.versionId}</VersionTag>
+                          <span>{`已拒收合并结果 ${index + 1}`}</span>
                         </div>
                       ))}
                     </div>
                   )}
+                  <TechnicalDetails
+                    items={[
+                      ...detail.acceptedRiskRecordRefs.map((ref, index) => ({
+                        label: `已入库风险记录 ${index + 1}`,
+                        value: `${ref.reference.entityId}@${ref.reference.versionId}`,
+                      })),
+                      ...detail.pendingReviewGroupRefs.map((ref, index) => ({
+                        label: `待复核合并结果 ${index + 1}`,
+                        value: `${ref.reference.entityId}@${ref.reference.versionId}`,
+                      })),
+                      ...detail.rejectedGroupRefs.map((ref, index) => ({
+                        label: `已拒收合并结果 ${index + 1}`,
+                        value: `${ref.reference.entityId}@${ref.reference.versionId}`,
+                      })),
+                    ]}
+                  />
                 </Card>
               </>
             );
           }}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

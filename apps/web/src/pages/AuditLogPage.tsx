@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import { IsoDateTimeSchema } from "@riskflow/contracts/common";
@@ -42,6 +42,20 @@ const RESULT_TONE: Record<string, StatusTone> = {
   superseded: "neutral",
   succeeded: "success",
 };
+
+const RESULT_LABEL: Record<string, string> = {
+  success: "成功",
+  succeeded: "成功",
+  rejected: "已拒绝",
+  denied: "未获授权",
+  superseded: "已被替代",
+  failed: "失败",
+};
+
+const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
+
+const refValue = (ref: KindRef): string =>
+  `${ref.kind} ${ref.reference.entityId} · ${ref.reference.versionId}`;
 
 interface ActivityFeed {
   /** 已取得的页按游标顺序保留：新活动到来不改动既有行的位置。 */
@@ -205,14 +219,14 @@ function AuditLogContent() {
     {
       key: "occurredAt",
       title: "发生时间",
-      width: 190,
-      render: (row) => <span className="mono">{String(row.occurredAt).replace("T", " ")}</span>,
+      width: 170,
+      render: (row) => <span>{timeLabel(String(row.occurredAt))}</span>,
     },
     {
-      key: "recordedAt",
-      title: "记录时间",
-      width: 190,
-      render: (row) => <span className="mono">{String(row.recordedAt).replace("T", " ")}</span>,
+      key: "activityCode",
+      title: "活动",
+      width: 220,
+      render: (row) => ACTIVITY_CODE_LABEL[String(row.activityCode)] ?? String(row.activityCode),
     },
     {
       key: "sourceType",
@@ -225,109 +239,88 @@ function AuditLogContent() {
       ),
     },
     {
-      key: "activityCode",
-      title: "活动",
-      width: 180,
-      render: (row) => (
-        <span className="rv-cell-stack">
-          <span>{ACTIVITY_CODE_LABEL[String(row.activityCode)] ?? String(row.activityCode)}</span>
-          <span className="rv-muted mono">{String(row.activityCode)}</span>
-        </span>
-      ),
-    },
-    {
-      key: "actionCode",
-      title: "已登记动作码",
-      width: 180,
-      render: (row) =>
-        row.actionCode === undefined ? (
-          <span className="rv-muted">—</span>
-        ) : (
-          <span className="mono">{String(row.actionCode)}</span>
-        ),
-    },
-    {
       key: "actorRef",
       title: "操作者",
-      width: 150,
+      width: 160,
       render: (row) =>
         row.actorRef === undefined ? (
-          <span className="rv-muted">—</span>
+          <span className="rv-muted">未登记</span>
         ) : (
-          <span>{String(row.actorRef)}</span>
+          <>
+            <span>已登记操作账号</span>
+            <TechnicalDetails items={[{ label: "操作账号", value: String(row.actorRef) }]} />
+          </>
         ),
     },
     {
       key: "result",
       title: "结果",
-      width: 220,
+      width: 140,
       render: (row) => {
         const resultCode = row.resultCode === undefined ? undefined : String(row.resultCode);
-        const reasonCode = row.reasonCode === undefined ? undefined : String(row.reasonCode);
-        if (resultCode === undefined && reasonCode === undefined)
-          return <span className="rv-muted">—</span>;
+        if (resultCode === undefined) return <span className="rv-muted">—</span>;
         return (
-          <span className="rv-cell-stack">
-            {resultCode !== undefined && (
-              <StatusTag tone={RESULT_TONE[resultCode] ?? "neutral"}>{resultCode}</StatusTag>
-            )}
-            {reasonCode !== undefined && <span className="rv-muted mono">{reasonCode}</span>}
-          </span>
+          <StatusTag tone={RESULT_TONE[resultCode] ?? "neutral"}>
+            {RESULT_LABEL[resultCode] ?? "已登记结果"}
+          </StatusTag>
         );
       },
     },
     {
-      key: "persistedAt",
-      title: "持久化时间",
-      width: 190,
-      render: (row) => <span className="mono">{String(row.persistedAt).replace("T", " ")}</span>,
-    },
-    {
-      key: "subject",
-      title: "精确主体",
-      width: 240,
+      key: "technical",
+      title: "核对",
+      width: 260,
       render: (row) => {
-        const subject = row.subjectRef as
-          { kind: string; reference: { entityId: string; versionId: string } } | undefined;
-        if (subject === undefined) return <span className="rv-muted">—</span>;
+        const subject = row.subjectRef as KindRef | undefined;
+        const target = row.targetRef as KindRef | undefined;
+        const reviewTask = row.reviewTaskRef as KindRef | undefined;
+        const reviewDecision = row.reviewDecisionRef as KindRef | undefined;
+        const waitingRun = row.waitingRunRef as KindRef | undefined;
         return (
-          <span className="rv-cell-stack">
-            <span className="mono">{subject.kind}</span>
-            <span className="rv-muted mono">{subject.reference.entityId}</span>
-            <span className="rv-muted mono">{subject.reference.versionId}</span>
-          </span>
+          <TechnicalDetails
+            items={[
+              { label: "活动编号", value: String(row.activityId) },
+              { label: "活动码", value: String(row.activityCode) },
+              ...(row.resultCode === undefined
+                ? []
+                : [{ label: "结果码", value: String(row.resultCode) }]),
+              ...(row.actionCode === undefined
+                ? []
+                : [{ label: "已登记动作", value: String(row.actionCode) }]),
+              ...(subject === undefined ? [] : [{ label: "主体", value: refValue(subject) }]),
+              ...(target === undefined ? [] : [{ label: "目标", value: refValue(target) }]),
+              ...(reviewTask === undefined
+                ? []
+                : [{ label: "复核任务", value: refValue(reviewTask) }]),
+              ...(reviewDecision === undefined
+                ? []
+                : [{ label: "复核决定", value: refValue(reviewDecision) }]),
+              ...(waitingRun === undefined
+                ? []
+                : [{ label: "等待任务", value: refValue(waitingRun) }]),
+              ...(row.commandId === undefined
+                ? []
+                : [{ label: "命令", value: String(row.commandId) }]),
+              ...(row.reasonCode === undefined
+                ? []
+                : [{ label: "安全原因", value: String(row.reasonCode) }]),
+              { label: "记录时间", value: timeLabel(String(row.recordedAt)) },
+              { label: "写入时间", value: timeLabel(String(row.persistedAt)) },
+            ]}
+          />
         );
       },
-    },
-    {
-      key: "commandId",
-      title: "已登记命令",
-      width: 180,
-      render: (row) =>
-        row.commandId === undefined ? (
-          <span className="rv-muted">—</span>
-        ) : (
-          <span className="mono">{String(row.commandId)}</span>
-        ),
-    },
-    {
-      key: "activityId",
-      title: "活动标识",
-      render: (row) => <span className="rv-muted mono">{String(row.activityId)}</span>,
     },
   ];
 
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">版本与操作审计</h1>
             <p className="page-subtitle">
-              复核请求、决定、被拒绝的决定与授权校验按游标分页倒序呈现；证据以定位码与已登记标识符呈现
+              按发生时间倒序查看复核、决定与授权活动，保留真实来源、行为和时间。
             </p>
           </div>
         </header>
@@ -365,7 +358,7 @@ function AuditLogContent() {
               }}
             >
               <label>
-                记录时间上界（ISO 8601）
+                记录时间不晚于
                 <input
                   name="asOfRecordedAt"
                   defaultValue={times[0] ?? ""}
@@ -373,27 +366,30 @@ function AuditLogContent() {
                 />
               </label>
               <button type="submit" className="rv-btn">
-                应用记录时点
+                应用截止时间
               </button>
             </form>
             <div className="rv-chip-note">
               {subjectRef === undefined
-                ? "未指定精确主题：呈现当前权限范围内的工程级活动"
+                ? "当前显示本工程全部可查看活动。"
                 : subjectRef === "invalid"
-                  ? "精确主题参数不完整、重复或为空：本页拒绝该选择，不回落工程级活动"
-                  : `主题 ${subjectRef.kind} ${subjectRef.reference.entityId}`}
+                  ? "所选查看对象信息不完整，请返回重新选择。"
+                  : "当前只显示所选对象的活动。"}
             </div>
+            {subjectRef === undefined || subjectRef === "invalid" ? null : (
+              <TechnicalDetails items={[{ label: "查看对象", value: refValue(subjectRef) }]} />
+            )}
             <button type="button" className="rv-btn" onClick={refresh}>
-              刷新首屏
+              刷新
             </button>
           </div>
         </Card>
 
         <PageStateView
           state={state}
-          title="审计活动"
-          emptyMessage="当前筛选下没有审计活动"
-          forbiddenHint="当前角色不具备审计活动读取权限"
+          title="活动记录"
+          emptyMessage="当前筛选下没有活动记录"
+          forbiddenHint="当前账号无权查看审计活动"
           onRetry={refresh}
         >
           {(feed) => {
@@ -405,24 +401,21 @@ function AuditLogContent() {
             const firstPageAsOf = feed.pages[0]?.asOfRecordedAt;
             return (
               <>
-                <Card title="审计活动" extra={<span>已加载 {rows.length} 条</span>}>
+                <Card title="活动记录" extra={<span>已显示 {rows.length} 条</span>}>
                   <p className="rv-muted">
-                    首屏读时点 {firstPageAsOf ?? "—"}
-                    {firstPageAsOf === undefined
-                      ? ""
-                      : "：续页只追加、不重排，新活动到达不会改变已呈现行的位置。"}
+                    本次查看截止时间 {firstPageAsOf === undefined ? "—" : timeLabel(firstPageAsOf)}
                   </p>
                   {rows.length === 0 ? (
-                    <div className="rv-muted">当前筛选下没有审计活动。</div>
+                    <div className="rv-muted">当前筛选下没有活动记录。</div>
                   ) : (
                     <DataTable columns={columns} rows={rows} />
                   )}
                   {moreFailure !== null && (
-                    <p className="rv-fail">续页失败（{moreFailure}），可重试加载更早一页。</p>
+                    <p className="rv-fail">更早的活动读取失败，可重试加载。</p>
                   )}
                   <div className="rv-actions">
                     {merged.nextCursor === undefined ? (
-                      <span className="rv-muted">已读尽当前可证明的活动页。</span>
+                      <span className="rv-muted">已显示全部活动。</span>
                     ) : (
                       <button
                         type="button"
@@ -436,13 +429,13 @@ function AuditLogContent() {
                   </div>
                 </Card>
                 <p className="rv-muted">
-                  证据仍以定位码与已登记引用呈现：页面不导出审计载荷正文，也不重算分值或风险统计。
+                  审计条目按发生时间倒序显示且不可修改；编号、命令与安全原因可在条目中展开核对。
                 </p>
               </>
             );
           }}
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import AppShell from "../../components/AppShell";
 import { Card } from "../../components/Card";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { PageStateView } from "../../components/PageStateView";
@@ -34,12 +33,6 @@ const documentColumns: DataTableColumn[] = [
     render: (row) => String(row.name),
   },
   {
-    key: "id",
-    title: "资料标识",
-    width: 220,
-    render: (row) => <span className="mono">{String(row.id)}</span>,
-  },
-  {
     key: "version",
     title: "版本",
     width: 120,
@@ -58,12 +51,6 @@ const seriesColumns: DataTableColumn[] = [
     title: "监测指标",
     width: 160,
     render: (row) => String(row.indicator),
-  },
-  {
-    key: "id",
-    title: "序列标识",
-    width: 220,
-    render: (row) => <span className="mono">{String(row.id)}</span>,
   },
   {
     key: "version",
@@ -171,7 +158,7 @@ export default function IngestionPage() {
   };
 
   return (
-    <AppShell activeNav="project" agentContext={projectId === null ? [] : [projectId]}>
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -368,6 +355,6 @@ export default function IngestionPage() {
           )}
         </div>
       </div>
-    </AppShell>
+    </>
   );
 }

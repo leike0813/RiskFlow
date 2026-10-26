@@ -341,4 +341,88 @@ describe("C11/C12 工程工作区窄读适配器", () => {
     if (denied.kind !== "failed") return;
     expect(denied.error.code).toBe("AUTHORIZATION_DENIED");
   });
+
+  it("工程与空间业务修订目录按精确版本分页，历史工程修订不借用当前区段", async () => {
+    const readRevisions = async (payload: Record<string, unknown>) =>
+      workspace.read({
+        queryId: `workspace-revisions-${Math.random().toString(36).slice(2)}`,
+        requestedAt: now,
+        sessionToken: managerSessionToken,
+        projectId,
+        payload,
+      });
+
+    const all = await readRevisions({ kind: "project-revisions", pageSize: 50 });
+    expect(all.kind).toBe("succeeded");
+    if (all.kind !== "succeeded" || all.result.kind !== "project-revisions") return;
+    expect(all.result.items.length).toBeGreaterThanOrEqual(2);
+    const historical = all.result.items.find(
+      (item) => item.projectRevisionRef.reference.versionId === "1",
+    );
+    const current = all.result.items.find(
+      (item) => item.projectRevisionRef.reference.versionId !== "1",
+    );
+    if (historical === undefined || current === undefined)
+      throw new Error("revision fixture missing");
+
+    // 最大页只多读一行：pageSize=1 时给出续页游标，第二页不重复第一页。
+    const firstPage = await readRevisions({ kind: "project-revisions", pageSize: 1 });
+    if (firstPage.kind !== "succeeded" || firstPage.result.kind !== "project-revisions") return;
+    expect(firstPage.result.items).toHaveLength(1);
+    expect(firstPage.result.nextCursor).toBeDefined();
+    const secondPage = await readRevisions({
+      kind: "project-revisions",
+      pageSize: 1,
+      cursor: firstPage.result.nextCursor,
+    });
+    if (secondPage.kind !== "succeeded" || secondPage.result.kind !== "project-revisions") return;
+    expect(secondPage.result.items[0]?.projectRevisionRef).not.toEqual(
+      firstPage.result.items[0]?.projectRevisionRef,
+    );
+
+    // 空间目录固定该工程修订：当前修订有区段，历史修订尚无区段。
+    const currentSpatial = await readRevisions({
+      kind: "spatial-revisions",
+      projectRevisionRef: current.projectRevisionRef,
+      pageSize: 50,
+    });
+    if (currentSpatial.kind !== "succeeded" || currentSpatial.result.kind !== "spatial-revisions")
+      return;
+    expect(currentSpatial.result.items.length).toBeGreaterThan(0);
+    expect(
+      currentSpatial.result.items.every(
+        (item) =>
+          item.projectRevisionRef.reference.versionId ===
+          current.projectRevisionRef.reference.versionId,
+      ),
+    ).toBe(true);
+
+    const historicalSpatial = await readRevisions({
+      kind: "spatial-revisions",
+      projectRevisionRef: historical.projectRevisionRef,
+      pageSize: 50,
+    });
+    expect(historicalSpatial).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "spatial-revisions", items: [] },
+    });
+
+    // 其它工程修订与跨操作游标都按安全边界拒绝，不区分存在性。
+    expect(
+      await readRevisions({
+        kind: "spatial-revisions",
+        projectRevisionRef: {
+          kind: "project-revision",
+          reference: { entityId: "another-project", versionId: "1" },
+        },
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(
+      await readRevisions({
+        kind: "spatial-revisions",
+        projectRevisionRef: current.projectRevisionRef,
+        cursor: firstPage.result.nextCursor,
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+  });
 });

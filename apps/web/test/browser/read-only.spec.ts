@@ -1,5 +1,5 @@
 /**
- * C32 demo 只读链路真实浏览器验收：登录 → 工程选择 → 工程概览 → 资料目录/详情 →
+ * C32 demo 只读链路真实浏览器验收：登录 → 工程选择 → 工程业务页 → 资料目录/详情 →
  * 监测详情 → 知识治理四页 → 证据脱敏两态 → 检索深链 → 权限降级。
  * 服务由 server.mjs 以真实 PostgreSQL/迁移/会话/工件接缝启动；任何一步失败都计为失败。
  */
@@ -76,19 +76,60 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   expect(settled(currentPath())).toBe(true);
 };
 
+const openDetails = async (details) => {
+  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
+    await details.locator("summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+};
+
+const openUserMenu = async (page) => {
+  const menu = page.locator(".app-user-menu");
+  await openDetails(menu);
+  await expect(menu.getByRole("button", { name: "登出", exact: true })).toBeVisible();
+  return menu;
+};
+
+const revealIdentifier = async (root, entityId, timeout = 60_000) => {
+  const details = root.locator("details.technical-details").filter({ hasText: entityId }).first();
+  const direct = root.getByText(entityId, { exact: false }).first();
+  await expect
+    .poll(
+      async () => (await details.count()) > 0 || (await direct.isVisible().catch(() => false)),
+      { timeout },
+    )
+    .toBe(true);
+  if ((await details.count()) > 0) await openDetails(details);
+  await expect(direct).toBeVisible();
+};
+
 const selectProject = async (page) => {
-  // C37 D-17：工程选择由 Web 宿主的上下文栏统一持有。服务端没有工程全量枚举分支，
-  // 因此宿主除下拉外还提供按标识直接进入工程的入口；这里驱动该真实控件。
-  await page.getByLabel("工程标识").fill(server.projectId);
-  await page.getByRole("button", { name: "确定", exact: true }).click();
-  await expect(page.locator('div[aria-label="工程上下文"] select').first()).toHaveValue(
-    server.projectId,
-  );
+  // 工程上下文默认收在顶栏详情里；从当前成员目录选择已获授权的工程。
+  const menu = page.locator(".app-engineering-menu");
+  await openDetails(menu);
+  const selector = menu.locator('div[aria-label="工程上下文"] select').first();
+  await selector.selectOption(server.projectId);
+  await expect(selector).toHaveValue(server.projectId);
+  if (await menu.evaluate((node) => node.hasAttribute("open"))) {
+    await menu.locator("summary").click();
+  }
+  await expect(menu).not.toHaveAttribute("open", "");
+};
+
+const expectProjectOverview = async (page) => {
+  const projectMenu = page.locator(".app-engineering-menu > summary");
+  await expect(projectMenu).not.toHaveText("工程上下文");
+  const projectName = (await projectMenu.innerText()).trim();
+  await expect(page.getByRole("heading", { name: projectName, level: 1 })).toBeVisible();
+  await expect(
+    page.locator("main .page").getByRole("heading", { name: "工程口径", exact: true }),
+  ).toBeVisible();
+  return projectName;
 };
 
 test("未登录跳转登录页，登录后回到原目标页", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+  await expectProjectOverview(page);
   expect(new URL(page.url()).protocol).toBe("https:");
   const cookie = (await page.context().cookies()).find((item) => item.name === HTTP_COOKIE_NAME_V1);
   expect(cookie).toMatchObject({ secure: true, httpOnly: true, sameSite: "Strict", path: "/" });
@@ -96,7 +137,7 @@ test("未登录跳转登录页，登录后回到原目标页", async ({ page }) 
   const session = await page.request.get(`${server.origin}/api/v1/session`);
   expect(session.status()).toBe(200);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+  await expectProjectOverview(page);
 });
 
 test("工程概览呈现真实上下文、适用性三维与发布集合", async ({ page }) => {
@@ -104,32 +145,31 @@ test("工程概览呈现真实上下文、适用性三维与发布集合", async
   await selectProject(page);
   // 页面事实与外壳 chrome 都要出现在同一工程上；断言限定在页面内容区，
   // 否则会先命中上下文栏里同名的 <option>。
-  const content = page.locator("[data-page-section]");
-  await expect(content.getByText("工程身份信息")).toBeVisible();
-  await expect(content.getByText(server.projectId).first()).toBeVisible();
+  const content = page.locator("main .page");
+  await expectProjectOverview(page);
+  await revealIdentifier(content, server.projectId);
   await expect(page.getByText("变径盾构法")).toBeVisible();
   await expect(page.getByText("富水软弱地层")).toBeVisible();
   await expect(page.getByText("变径空间扩挖").first()).toBeVisible();
-  await expect(page.getByText("站隧一体化试验区段")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "发布集合版本引用" })).toBeVisible();
+  await expect(page.getByText("站隧一体化试验区段").first()).toBeVisible();
+  await expect(content.getByRole("heading", { name: "知识版本", exact: true })).toBeVisible();
   await expect(page.getByText("风险矩阵").first()).toBeVisible();
 });
 
 test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
-  await expect(
-    page.getByText(server.sourceAVersionEntityId, { exact: false }).first(),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  const sourceRow = page
+    .locator(".data-table-host tbody tr", { hasText: "C32 验收资料 A" })
+    .first();
+  await expect(sourceRow).toBeVisible();
+  await revealIdentifier(page, server.sourceAVersionEntityId);
   // 无写操作入口
   await expect(page.getByRole("button", { name: "登记资料" })).toHaveCount(0);
 
-  await page.getByText(server.sourceAVersionEntityId, { exact: false }).first().click();
+  await sourceRow.click();
   await page.waitForURL(/\/projects\/documents\//);
-  await expect(page.getByRole("tab", { name: "原件", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await page.locator(".pjdd-original > summary").click();
   await expect(page.getByRole("link", { name: "下载原件" })).toBeVisible();
   const original = await page.getByRole("link", { name: "下载原件" }).getAttribute("href");
   const authorized = await page.evaluate(async (href) => {
@@ -146,25 +186,25 @@ test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async
   } finally {
     await anonymousContext.dispose();
   }
-  await page.getByRole("tab", { name: "解析与清洗" }).click();
-  await expect(page.getByText("资料元数据")).toBeVisible();
-  await expect(page.getByText("章节结构与资料段")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料信息", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录与分段", exact: true })).toBeVisible();
 
   await page
-    .getByRole("button", {
-      name: new RegExp(`${server.sourceAVersionEntityId}-chapter_1-segment_1`),
-    })
+    .locator(".pjdd-segments")
+    .getByRole("button", { name: "验收章节", exact: true })
     .first()
     .click();
   await expect(page.locator(".evidence-drawer-title")).toBeVisible();
-  await expect(page.getByText("验收章节")).toBeVisible();
+  await expect(
+    page.locator(".evidence-drawer").getByText("验收章节", { exact: true }),
+  ).toBeVisible();
 });
 
 test("监测序列详情呈现冻结快照统计与批次事实", async ({ page }) => {
   // 该序列登记了两个真实批次（两个快照各一批），批次标识由服务端生成；按详情读面返回的
   // 精确批次引用核对表格与统计，既不假设只有一批，也不删掉任何一批。
   await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
-  await expect(page.getByText("监测序列", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
   const detailResponse = page.waitForResponse((response) => {
     if (!response.url().endsWith("/queries/engineering-data.monitoring-catalog")) return false;
     const payload = response.request().postDataJSON().payload;
@@ -173,7 +213,11 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
       payload.monitoringSeriesRef?.reference?.versionId === server.seriesVersionId
     );
   });
-  await page.getByText("地表沉降监测点").click();
+  const seriesRow = page
+    .locator(".data-table-host tbody tr", { hasText: "地表沉降监测点" })
+    .first();
+  await expect(seriesRow).toBeVisible();
+  await seriesRow.click();
   await page.waitForURL(new RegExp(`/projects/monitoring/${server.seriesEntityId}`));
   // CH-4：快照必须由用户选定；未选定时不擅自改成最新。
   await expect(page.getByRole("heading", { name: "快照目录", exact: true })).toBeVisible();
@@ -181,7 +225,7 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
   await expect(snapshotChoice).toBeVisible();
   await snapshotChoice.click();
   await expect(page).toHaveURL(/snapshot=/);
-  await expect(page.getByText("短期斜率")).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
   await expect(page.getByText("批次与快照登记事实")).toBeVisible();
 
   const batches = (await (await detailResponse).json()).result.batches;
@@ -196,41 +240,53 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
     .filter({ has: page.getByRole("heading", { name: "批次与快照登记事实" }) });
   const batchRows = batchCard.locator("tbody tr.ant-table-row");
   await expect(batchRows).toHaveCount(batches.length);
+  const batchDetails = batchCard.locator("details.technical-details").first();
+  await openDetails(batchDetails);
+  for (const batch of batches) {
+    await expect(batchDetails).toContainText(
+      `${batch.monitoringBatchRef.reference.entityId}@${batch.monitoringBatchRef.reference.versionId}`,
+    );
+  }
   expect(
-    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[0].textContent)),
-  ).toEqual(batches.map((batch) => batch.monitoringBatchRef.reference.entityId));
+    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[0].textContent?.trim())),
+  ).toEqual(
+    batches.map((batch) => `${batch.window.from.slice(0, 10)} → ${batch.window.to.slice(0, 10)}`),
+  );
   expect(
-    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[1].textContent)),
+    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[1].textContent?.trim())),
   ).toEqual(batches.map((batch) => relationLabel[batch.relation] ?? batch.relation));
   expect(
-    await batchRows.evaluateAll((rows) => rows.map((row) => Number(row.children[3].textContent))),
+    await batchRows.evaluateAll((rows) => rows.map((row) => Number(row.children[2].textContent))),
   ).toEqual(batches.map((batch) => batch.sampleCount));
   expect(
-    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[4].textContent)),
+    await batchRows.evaluateAll((rows) => rows.map((row) => row.children[3].textContent?.trim())),
   ).toEqual(batches.map((batch) => batch.occurredAt));
 });
 
 test("知识治理四页呈现真实发布事实且无写入口", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
+  await revealIdentifier(page, "MEC-VDS-017");
   await expect(page.getByRole("button", { name: "新建机理条目" })).toHaveCount(0);
 
   await page.getByRole("link", { name: "评分规则" }).click();
   await page.waitForURL(/\/knowledge\/rules/);
+  await expect(page.getByRole("heading", { name: "评分规则", level: 1 })).toBeVisible();
   await expect(page.getByText("适用规则集", { exact: false }).first()).toBeVisible();
   // 规则来自 C19 真实编制并发布的那份，标识是 C18 指标派生出来的，不再是早期播种夹具里的
   // `RULE-SETTLE-001`——那个标识在源码里没有任何登记来源。
-  await expect(page.getByText("RULE-demo-indicator-settlement").first()).toBeVisible();
+  await revealIdentifier(page, "RULE-demo-indicator-settlement");
 
   await page.getByRole("link", { name: "风险矩阵" }).click();
   await page.waitForURL(/\/knowledge\/matrix/);
-  await expect(page.getByText("demo-c32-matrix")).toBeVisible();
-  await expect(page.getByText("2026.06")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "风险矩阵", level: 1 })).toBeVisible();
+  await revealIdentifier(page, "demo-c32-matrix");
+  await expect(page.getByText(/矩阵版本 2026\.06/)).toBeVisible();
 
   await page.getByRole("link", { name: "措施库" }).click();
   await page.waitForURL(/\/knowledge\/measures/);
   // 措施同样取 C18 真实发布的那条；断言步骤的关键语义，不锁死整段文案。
-  await expect(page.getByText("demo-measure-settlement").first()).toBeVisible();
+  await revealIdentifier(page, "demo-measure-settlement");
   await expect(page.getByText(/降低推进速率.*同步注浆/)).toBeVisible();
 });
 
@@ -249,14 +305,16 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
     "类比工程案例库",
     "检索结果",
   ]) {
-    await expect(page.getByRole("link", { name: label, exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: label, exact: true }).first()).toBeVisible();
   }
   // 概览只列服务端登记的当前发布，不加载全工程正文。
-  await expect(page.getByText("risk-mechanism").first()).toBeVisible();
+  await expect(
+    page.locator(".gov-release").filter({ hasText: "风险源清单" }).first(),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: /新建|新增|发布|送审/ })).toHaveCount(0);
 
   // 指标体系与量化标准：七类配置各自成区，真实已发布配置呈现量化实体与版本。
-  await page.getByRole("link", { name: "指标体系与量化标准", exact: true }).click();
+  await page.getByRole("link", { name: "指标体系与量化标准", exact: true }).first().click();
   await page.waitForURL(/\/knowledge\/indicators/);
   for (const label of [
     "指标体系",
@@ -269,30 +327,34 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   ]) {
     await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
   }
-  await expect(page.getByText("demo-indicator-settlement").first()).toBeVisible();
+  await revealIdentifier(page, "demo-indicator-settlement");
   // 量化区间引用保留领域身份：不换成名称，也不换当前版本。
   await expect(page.getByText(/无已登记关联的量化区间正文/).first()).toBeVisible();
 
   // 两库通过真实 C17 提交、复核和发布；读取合成正文及来源，不以空态代替正文验收。
   await page.goto(`${server.origin}/knowledge/standards?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "规范标准库", level: 1 })).toBeVisible();
-  await expect(page.getByText("STD-SYN-001", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".gov-entry-title", { hasText: "合成样本·GB-50446（待甲方复核）" }),
+  ).toBeVisible();
+  await revealIdentifier(page, "STD-SYN-001");
   await expect(page.getByText("3.2.1", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: new RegExp(server.c34SourceVersionRef.reference.entityId) }),
+    page.getByRole("button", { name: "查看资料证据", exact: true }).first(),
   ).toBeVisible();
   await page.goto(`${server.origin}/knowledge/cases?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "类比工程案例库", level: 1 })).toBeVisible();
-  await expect(page.getByText("CASE-SYN-001", { exact: true })).toBeVisible();
+  await revealIdentifier(page, "CASE-SYN-001");
   await expect(page.getByText(/土仓压力下降/)).toBeVisible();
   await expect(
-    page.getByRole("button", { name: new RegExp(server.c34SourceVersionRef.reference.entityId) }),
+    page.getByRole("button", { name: "查看资料证据", exact: true }).first(),
   ).toBeVisible();
 
   // 工序模型治理：与识别业务只读视图共享同一份已解析模型内容。
   await page.goto(`${server.origin}/knowledge/process-model?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "工序模型治理", level: 1 })).toBeVisible();
-  await expect(page.getByText("PN-EXPAND-02").first()).toBeVisible();
+  await expect(page.getByText("变径空间扩挖", { exact: true }).first()).toBeVisible();
+  await revealIdentifier(page, "PN-EXPAND-02");
 });
 
 test("工序模型页呈现已发布模型的节点、监测指标与依赖关系", async ({ page }) => {
@@ -302,15 +364,24 @@ test("工序模型页呈现已发布模型的节点、监测指标与依赖关�
     `/identification/process-model?project=${server.projectId}`,
   );
   // 五个必含工序节点按真实发布模型呈现。
+  const nodeRows = page.locator(".pm-table tbody tr");
+  await expect(nodeRows).toHaveCount(5);
+  const nodeKinds = page.locator(".pm-table tbody tr td:first-child");
   for (const kind of ["扩径准备", "变径空间扩挖", "刀盘扩径", "盾体扩径", "缩径转换"]) {
-    await expect(page.getByText(kind, { exact: true })).toBeVisible();
+    await expect(nodeKinds.filter({ hasText: kind })).toHaveCount(1);
   }
-  await expect(page.getByText("PN-EXPAND-02").first()).toBeVisible();
+  await revealIdentifier(page, "PN-EXPAND-02");
   // 节点的业务字段来自发布正文：监测指标与装备构件都真实呈现。
-  await expect(page.getByText("地表沉降").first()).toBeVisible();
-  await expect(page.getByText("扩径模块", { exact: true }).first()).toBeVisible();
+  await expect(nodeRows.getByText("地表沉降").first()).toBeVisible();
+  await expect(page.locator(".pm-chip").getByText("扩径模块", { exact: true })).toBeVisible();
   // 依赖关系直接来自登记的依赖边。
-  await expect(page.getByText("PN-EXPAND-01 → PN-EXPAND-02")).toBeVisible();
+  const dependencies = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "依赖关系", exact: true }) });
+  const firstDependency = dependencies.locator("tbody tr").first();
+  await expect(firstDependency).toContainText("扩径准备");
+  await expect(firstDependency).toContainText("时间先后关系");
+  await expect(firstDependency).toContainText("变径空间扩挖");
 });
 
 test("工序模型：显式发布版本与节点定位不被当前集合替换", async ({ page }) => {
@@ -318,10 +389,15 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
   const base = `/identification/process-model?project=${server.projectId}&release=${encodeURIComponent(release.entityId)}&releaseVersion=${encodeURIComponent(release.versionId)}`;
   await login(page, server.operatorLogin, `${base}&node=PN-EXPAND-03`);
   // 所选发布版本的真实节点呈现：定位到第三个工序节点。
-  await expect(page.getByText("PN-EXPAND-03").first()).toBeVisible();
-  await expect(page.getByText("刀盘扩径", { exact: true })).toBeVisible();
+  await revealIdentifier(page, "PN-EXPAND-03");
+  await expect(
+    page.locator(".pm-table tbody tr td:first-child").filter({ hasText: "刀盘扩径" }),
+  ).toHaveCount(1);
   // 依赖边仍来自该发布版本的登记事实。
-  await expect(page.getByText("PN-EXPAND-01 → PN-EXPAND-02")).toBeVisible();
+  const dependencies = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "依赖关系", exact: true }) });
+  await expect(dependencies.locator("tbody tr").first()).toContainText("扩径准备");
 
   // 节点定位仍固定本发布；当前集合不可用也不能影响精确版本。
   await page.route("**/queries/knowledge-modeling.governance-read", async (route) => {
@@ -338,37 +414,40 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
       url.searchParams.get("releaseVersion") === release.versionId &&
       url.searchParams.get("node") === "PN-EXPAND-01",
   );
-  await expect(page.locator(".pm-node")).toHaveCount(5);
+  await expect(page.locator(".pm-table tbody tr")).toHaveCount(5);
   await page.unroute("**/queries/knowledge-modeling.governance-read");
 
   // 不存在的节点如实说明无法定位，不自动改选首节点。
   await page.goto(`${server.origin}${base}&node=PN-NOT-EXIST`);
-  await expect(page.getByText(/没有节点/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "节点定位", exact: true })).toBeVisible();
+  await expect(page.getByText(/所选发布版本中没有该工序节点/)).toBeVisible();
 });
 
 test("工序模型从缺省选择切到空发布参数时拒绝旧成功态", async ({ page }) => {
   const base = `/identification/process-model?project=${server.projectId}`;
   await login(page, server.operatorLogin, base);
-  await expect(page.locator(".pm-node")).toHaveCount(5);
+  await expect(page.locator(".pm-table tbody tr")).toHaveCount(5);
   await page.evaluate((path) => {
     history.pushState({}, "", path);
     dispatchEvent(new PopStateEvent("popstate"));
   }, `${base}&release=`);
-  await expect(page.locator(".pm-node")).toHaveCount(0);
+  await expect(page.locator(".pm-table tbody tr")).toHaveCount(0);
   await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
 });
 
 test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
   // 机理详情的第二条证据指向受限资料 B：只呈现定位摘要与固定脱敏提示。
-  const restrictedSegment = page.getByRole("button", {
-    name: new RegExp(`${server.sourceBVersionEntityId ?? ""}-chapter_1-segment_1`),
+  const evidenceLinks = page.locator(".kme-evidence-list").getByRole("button", {
+    name: "查看资料证据",
+    exact: true,
   });
+  await expect(evidenceLinks).toHaveCount(2);
   const deniedResponse = page.waitForResponse((response) =>
     response.url().endsWith("/queries/engineering-data.evidence-access"),
   );
-  await restrictedSegment.first().click();
+  await evidenceLinks.nth(1).click();
   await expect(page.locator(".evidence-drawer-title")).toBeVisible();
   const denied = await deniedResponse;
   expect(denied.status()).toBe(404);
@@ -395,12 +474,12 @@ test("检索结果深链呈现关系上下文；viewer 无检索读取权限", a
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
   await login(page, server.operatorLogin, deepLink);
-  await expect(page.getByText("当前工序节点：PN-EXPAND-02")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "当前工序：变径空间扩挖" })).toBeVisible();
   await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
   await expect(page.getByText("MEC-VDS-018")).toBeVisible();
-  // 检索页没有临时检索入口。断言限定在页面内容区：C37 之后工程上下文栏由宿主持有，
-  // 其中「工程标识」输入是外壳 chrome，不是页面提供的检索入口。
-  await expect(page.locator("[data-page-section]").getByRole("textbox")).toHaveCount(0);
+  // 检索页没有临时检索入口。断言限定在页面内容区：工程上下文栏由宿主持有，
+  // 其中的来源选择属于外壳 chrome，不是页面提供的检索入口。
+  await expect(page.locator("main .page").getByRole("textbox")).toHaveCount(0);
 });
 
 test("viewer 无检索读取权限时呈现权限骨架", async ({ page }) => {
@@ -411,20 +490,42 @@ test("viewer 无检索读取权限时呈现权限骨架", async ({ page }) => {
   await expect(page.getByText("无权访问该检索结果，或结果引用不存在")).toBeVisible();
 });
 
+test("风险记录的关联对象保留评估记录精确版本", async ({ page }) => {
+  const recordId = server.identification.recordAutoId;
+  const assessmentId = `risk-assessment-record:${server.identification.completedRunId}:1`;
+  await login(
+    page,
+    server.operatorLogin,
+    `/identification/records/${encodeURIComponent(recordId)}?project=${server.projectId}&version=1`,
+  );
+  const link = page.locator(".ao-list").getByRole("link", { name: "查看评估记录" });
+  await expect(link).toBeVisible();
+  const href = await link.getAttribute("href");
+  const target = new URL(href!, page.url());
+  expect(decodeURIComponent(target.pathname)).toBe(`/assessment/records/${assessmentId}`);
+  expect(target.searchParams.get("version")).toBe("1");
+  await link.click();
+  await expect(page).toHaveURL(
+    (url) =>
+      decodeURIComponent(url.pathname) === `/assessment/records/${assessmentId}` &&
+      url.searchParams.get("version") === "1",
+  );
+});
+
 test("处置角色已获知识读面、可读取机理条目", async ({ page }) => {
   // 本 change 的 task 1.2（design D-06）给 field-responder 补齐了知识治理读取面，
   // 使处置角色能读风险解释与终局结果；原先「处置角色无知识读能力」的预期已随该
   // 授权变更失效。此处按现行授权断言可读，治理写权仍不在该角色上。
   await login(page, server.responderLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
 });
 
 test("viewer 可查看知识治理页但不具备追溯投影权限", async ({ page }) => {
   await login(page, server.viewerLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
+  await revealIdentifier(page, "MEC-VDS-017");
   await expect(page.getByText("关联对象").first()).toBeVisible();
   await expect(
-    page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限/).first(),
+    page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
   ).toBeVisible();
 });
 
@@ -458,11 +559,11 @@ test("启动恢复正式会话：硬刷新保持会话且恢复前不装载业�
     });
     await page.reload();
     await expect(page.locator('[data-session-state="checking"]')).toBeVisible();
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toHaveCount(0);
+    await expect(page.locator("main .page")).toHaveCount(0);
     await expect(page).toHaveURL(`${server.origin}${deepLink}`);
     await page.unroute("**/api/v1/session");
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
-    await expect(page.getByText("工程身份信息")).toBeVisible();
+    await expectProjectOverview(page);
+    await openUserMenu(page);
     await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   });
 });
@@ -479,7 +580,7 @@ test("受限会话恢复后先改密，改密前无业务请求且完成后回�
   await test.step("受限会话被送入改密页并保留回跳目标", async () => {
     await page.waitForURL(/\/change-password\?next=/);
     await expect(page.getByRole("heading", { name: "修改密码", level: 1 })).toBeVisible();
-    await expect(page.getByText("工程概览")).toHaveCount(0);
+    await expect(page.locator("main .page")).toHaveCount(0);
   });
 
   await test.step("刷新后仍在改密页，改密成功后回到原深链", async () => {
@@ -490,7 +591,7 @@ test("受限会话恢复后先改密，改密前无业务请求且完成后回�
     // 改密动作名沿用宿主既有契约「保存」（与 C36 质量验收一致）。
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await page.waitForURL(`${server.origin}${deepLink}`);
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+    await expectProjectOverview(page);
   });
 });
 
@@ -518,7 +619,7 @@ test("恢复故障按可重试失败呈现而不是匿名，重试后恢复真�
   await test.step("重试走真实自省并回到工程概览", async () => {
     await page.unroute("**/api/v1/session");
     await page.getByRole("button", { name: "重试", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+    await expectProjectOverview(page);
   });
 });
 
@@ -561,7 +662,7 @@ test("会话自省严格拒绝畸形响应，真实确认失效的注销进入�
     await expect(page).toHaveURL(`${server.origin}${deepLink}`);
     await page.unroute("**/api/v1/session");
     await page.getByRole("button", { name: "重试", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+    await expectProjectOverview(page);
   }
 
   let firstLogout = true;
@@ -580,9 +681,10 @@ test("会话自省严格拒绝畸形响应，真实确认失效的注销进入�
       body: transientFailureBody(),
     });
   });
-  await page.getByRole("button", { name: "登出", exact: true }).click();
-  await expect(page.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "重试登出", exact: true }).click();
+  const userMenu = await openUserMenu(page);
+  await userMenu.getByRole("button", { name: "登出", exact: true }).click();
+  await expect(userMenu.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
+  await userMenu.getByRole("button", { name: "重试登出", exact: true }).click();
   await page.waitForURL(/\/login\?next=/);
   expect(new URL(page.url()).searchParams.get("next")).toBe(deepLink);
   await page.unroute("**/api/v1/session/logout");
@@ -603,19 +705,21 @@ test("注销失败保持现有会话并可重试，真实注销后才进入匿�
     await fulfillTransient(route);
   });
 
+  const userMenu = await openUserMenu(page);
+
   await test.step("一次 503 保留会话并给出重试入口", async () => {
-    await page.getByRole("button", { name: "登出", exact: true }).click();
-    await expect(page.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toBeVisible();
+    await userMenu.getByRole("button", { name: "登出", exact: true }).click();
+    await expect(userMenu.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
+    await expectProjectOverview(page);
     expect(accountId).toBeNull();
-    await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
+    await expect(userMenu.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   });
 
   await test.step("真实注销成功后进入匿名", async () => {
     await page.unroute("**/api/v1/session/logout");
-    await page.getByRole("button", { name: "重试登出", exact: true }).click();
+    await userMenu.getByRole("button", { name: "重试登出", exact: true }).click();
     await page.waitForURL(/\/login\?next=/);
-    await expect(page.getByRole("heading", { name: "工程概览", level: 1 })).toHaveCount(0);
+    await expect(page.locator("main .page")).toHaveCount(0);
   });
 });
 
@@ -636,6 +740,7 @@ test("注销进行中不重复提交，延迟成功响应只结束一次会话",
   });
 
   try {
+    await openUserMenu(page);
     const logoutButton = page.getByRole("button", { name: "登出", exact: true });
     await logoutButton.click();
     await expect(logoutButton).toBeDisabled();
@@ -667,7 +772,7 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
 
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
 
   const theme = await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement);
@@ -706,7 +811,14 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     const probe = document.createElement("span");
     document.body.appendChild(probe);
     const result = {};
-    for (const name of ["--blue", "--text", "--card", "--focus-ring"]) {
+    for (const name of [
+      "--blue",
+      "--blue-soft",
+      "--text",
+      "--card",
+      "--surface-subtle",
+      "--focus-ring",
+    ]) {
       probe.style.color = `var(${name})`;
       result[name] = getComputedStyle(probe).color;
     }
@@ -715,7 +827,8 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     return result;
   });
   const selectedNav = page.locator('.app-nav a[aria-current="page"]');
-  await expect(selectedNav).toHaveCSS("background-color", colors["--blue"]);
+  await expect(selectedNav).toHaveCSS("background-color", colors["--blue-soft"]);
+  await expect(selectedNav).toHaveCSS("color", colors["--blue"]);
   const selectedTab = page.locator(".section-tab--active");
   await expect(selectedTab).toHaveCSS("color", colors["--blue"]);
   await expect(selectedTab).toHaveCSS("border-bottom-color", colors["--blue"]);
@@ -723,7 +836,7 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
   await expect(cell).toHaveCSS("color", colors["--text"]);
   await expect(page.locator(".data-table-host .ant-table-thead th").first()).toHaveCSS(
     "background-color",
-    colors["--card"],
+    colors["--surface-subtle"],
   );
   await selectedTab.focus();
   await page.keyboard.press("Tab");
@@ -737,35 +850,51 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
   expect(foreign, `外部或非部署 origin 请求：${foreign.join(", ")}`).toEqual([]);
 });
 
+const nextSourceCatalog = (page) =>
+  page
+    .waitForResponse(
+      (response) =>
+        response.url().endsWith("/queries/engineering-data.source-catalog") &&
+        response.ok() &&
+        response.request().postDataJSON().requestedSourceVersionRefs.length === 0,
+    )
+    .then((response) => response.json())
+    .then((body) => body.result);
+
 test("共享表格保留当前页全部行与行身份，且不引入第二套客户端分页", async ({ page }) => {
-  const catalogResponse = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/queries/engineering-data.source-catalog") &&
-      response.ok() &&
-      response.request().postDataJSON().requestedSourceVersionRefs.length === 0,
-  );
+  const catalogRead = nextSourceCatalog(page);
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
 
   const host = page.locator(".data-table-host").first();
   await expect(host).toBeVisible();
   // 分页归原查询所有：组件内不得再出现分页器。
   await expect(page.locator(".ant-pagination")).toHaveCount(0);
 
-  const catalog = (await (await catalogResponse).json()).result;
+  const catalog = await catalogRead;
   const rows = host.locator("tbody tr.ant-table-row");
   await expect(rows).toHaveCount(catalog.items.length);
-  expect(
-    await rows.evaluateAll((nodes) => nodes.map((node) => node.children[1].textContent)),
-  ).toEqual(catalog.items.map((item) => item.sourceId));
+  const catalogDetails = page
+    .locator("details.technical-details")
+    .filter({ hasText: catalog.items[0].sourceVersionRef.reference.entityId })
+    .first();
+  await openDetails(catalogDetails);
+  for (const item of catalog.items) {
+    await expect(catalogDetails).toContainText(item.sourceVersionRef.reference.entityId);
+  }
+  const [nameColumn, typeColumn, versionColumn] = await Promise.all(
+    ["资料名称", "类型", "版本"].map((name) =>
+      host
+        .getByRole("columnheader", { name, exact: true })
+        .evaluate((header) => (header as HTMLTableCellElement).cellIndex),
+    ),
+  );
   for (const [index, item] of catalog.items.entries()) {
     const cells = rows.nth(index).locator("td");
-    await expect(cells.nth(0)).toHaveText(item.sourceName ?? item.sourceId);
-    await expect(cells.nth(2)).toHaveText(item.documentType ?? "—");
-    await expect(cells.nth(3)).toHaveText(item.formedAt ?? "—");
-    await expect(cells.nth(4)).toHaveText(item.sourceOrganization ?? "—");
-    await expect(cells.nth(5)).toHaveText(item.externalVersion ?? "—");
+    await expect(cells.nth(nameColumn)).toContainText(item.sourceName ?? "资料名称未登记");
+    await expect(cells.nth(typeColumn)).toHaveText(item.documentType ?? "—");
+    await expect(cells.nth(versionColumn)).toContainText(item.externalVersion ?? "—");
     await rows.nth(index).focus();
     await page.keyboard.press(index % 2 === 0 ? "Enter" : "Space");
     await expect(page).toHaveURL(
@@ -781,7 +910,7 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
 test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
 
   const clickable = page.locator(".data-table-host tbody tr.data-table-row--clickable").first();
   await expect(clickable).toHaveAttribute("tabindex", "0");
@@ -796,7 +925,7 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
   await page.emulateMedia({ reducedMotion: "reduce" });
   await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByText("监测序列", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const { promise: requestGate, resolve: releaseRequest } = Promise.withResolvers();
   let failedDetail = false;
@@ -834,7 +963,7 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
   const snapshotChoice = page.locator(".pjmon-snapshots button").first();
   await expect(snapshotChoice).toBeVisible();
   await snapshotChoice.click();
-  await expect(page.getByText("短期斜率")).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
   const canvas = page.locator("canvas").first();
   await expect(canvas).toBeVisible();
   expect(
@@ -847,6 +976,18 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
       return painted;
     }),
   ).toBeGreaterThan(50);
+  await expect
+    .poll(async () => {
+      const before = await canvas.evaluate((node) => node.toDataURL());
+      await canvas.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      return before === (await canvas.evaluate((node) => node.toDataURL()));
+    })
+    .toBe(true);
   const stable = await canvas.evaluate(async (node) => {
     const initial = node.toDataURL();
     for (let frame = 0; frame < 24; frame += 1) {
@@ -861,13 +1002,14 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
 });
 
 test("缩小视口时二维表格在自身区域滚动，操作控件不被裁掉", async ({ page }) => {
+  const catalogRead = nextSourceCatalog(page);
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
 
   // 仅模拟较窄 CSS 视口；不作为真实浏览器 200% 缩放证据。
   await page.setViewportSize({ width: 640, height: 360 });
-  await expect(page.getByText("工程资料版本列表")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
 
   const host = page.locator(".data-table-host").first();
   const overflow = await host.evaluate((node) => {
@@ -889,7 +1031,7 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
   expect(overflow.scrollable).toBe(true);
   expect(overflow.moved).toBe(true);
   const row = host.locator("tbody tr.data-table-row--clickable").first();
-  const sourceId = await row.locator("td").nth(1).textContent();
+  const sourceName = (await catalogRead).items[0].sourceName ?? "资料名称未登记";
   await row.focus();
   await expect(row).toBeFocused();
   const visible = await row.evaluate((node) => {
@@ -905,7 +1047,7 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
   expect(visible).toBe(true);
   await page.keyboard.press("Space");
   await expect(page).toHaveURL(/\/projects\/documents\/[^/]+/);
-  await expect(page.getByText(sourceId, { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: sourceName!, level: 1 })).toBeVisible();
 });
 
 test("工程入口能力随路由与前台更新，同代在途合并且故障可重试", async ({ page }) => {
@@ -936,7 +1078,8 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
   await completed;
   failNext = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByRole("button", { name: "打开停靠区" }).click();
+  const openDock = page.getByRole("button", { name: "打开停靠区" });
+  if (await openDock.isVisible()) await openDock.click();
   const failure = page.locator('[data-dock-state="capability-failed"]');
   await expect(failure).toBeVisible();
   await failure.getByRole("button", { name: "重试", exact: true }).click();
@@ -991,13 +1134,13 @@ test("监测精确版本直达直接读该版本，非最新历史快照不被�
   await selectProject(page);
   await catalogResponse;
 
-  await expect(page.getByRole("heading", { name: "监测序列详情", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "地表沉降监测点", level: 1 })).toBeVisible();
   // 元数据取自该精确版本：不再是空名称/空指标/空单位，也不经窄解析拼装。
   await expect(page.getByText("地表沉降监测点")).toBeVisible();
   await expect(page.getByText(/地表沉降 · 单位 mm/)).toBeVisible();
   // 选择的是历史（非最新）快照：标签与统计都按该快照版本呈现。
   await expect(page.getByText(`快照 ${prior.versionId}`, { exact: true })).toBeVisible();
-  await expect(page.getByText("短期斜率")).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(
     (url) =>
       url.searchParams.get("version") === server.seriesVersionId &&
@@ -1015,8 +1158,8 @@ test("快照参数不成套或跨序列错配时保持安全状态", async ({ pa
   const lone = server.priorSettlementSnapshotRef;
   await login(page, server.operatorLogin, monitoringDetailLink({ snapshot: lone.entityId }));
   await selectProject(page);
-  await expect(page.getByText(/快照参数必须成套给出/)).toBeVisible();
-  await expect(page.getByText("短期斜率")).toHaveCount(0);
+  await expect(page.getByText(/未能确定要查看的监测截止点/)).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL((url) => url.searchParams.get("snapshotVersion") === null);
 
   const wrong = server.slurryPressureSnapshotRef;
@@ -1028,7 +1171,7 @@ test("快照参数不成套或跨序列错配时保持安全状态", async ({ pa
   );
   // 另一序列的真实快照不满足所选序列版本：明确拒绝，不回落最新或“未选择”。
   await expect(page.getByText(/不属于该序列版本|所选快照不存在或当前会话无权访问/)).toBeVisible();
-  await expect(page.getByText("短期斜率")).toHaveCount(0);
+  await expect(page.getByText("短期斜率", { exact: true })).toHaveCount(0);
 });
 
 test("当前阈值读取失败不抹掉快照统计与批次登记事实", async ({ page }) => {
@@ -1042,7 +1185,7 @@ test("当前阈值读取失败不抹掉快照统计与批次登记事实", async
     }),
   );
   await selectProject(page);
-  await expect(page.getByText("短期斜率")).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
 
   // 阈值读取走独立读面。用传输失败注入技术故障（客户端会把 fetch 失败归为
   // TRANSIENT_FAILURE），页面必须保留已获准的快照与批次，而不是整页失败。
@@ -1051,7 +1194,7 @@ test("当前阈值读取失败不抹掉快照统计与批次登记事实", async
   );
   await page.reload();
   await expect(page.getByText(/当前知识阈值读取失败/)).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("短期斜率")).toBeVisible();
+  await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
   await expect(page.getByText("批次与快照登记事实")).toBeVisible();
   // 批次登记事实仍然可读；该序列有两个真实批次，不能因为在同一页面上而丢失。
   await expect(page.getByText("原始批次").first()).toBeVisible();
@@ -1160,8 +1303,18 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
     return typeof response.request().postDataJSON().payload?.cursor === "string";
   });
   await page.getByRole("button", { name: "继续读取后续页" }).click();
-  await sourcePage;
-  await expect(page.getByText(server.secondPageSourceId, { exact: false }).first()).toBeVisible();
+  const continuedSources = (await (await sourcePage).json()).result.items;
+  const expectedSource = continuedSources[0];
+  const secondPageSource = page
+    .locator(".data-table-host tbody tr", { hasText: expectedSource.sourceName })
+    .first();
+  await expect(secondPageSource).toBeVisible();
+  await secondPageSource.click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("source") === expectedSource.sourceVersionRef.reference.entityId &&
+      url.searchParams.get("version") === expectedSource.sourceVersionRef.reference.versionId,
+  );
 
   await page.goto(`${server.origin}/projects/monitoring?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
@@ -1169,17 +1322,23 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
     if (!response.url().endsWith("/queries/engineering-data.monitoring-catalog")) return false;
     return typeof response.request().postDataJSON().payload?.cursor === "string";
   });
-  await page.getByRole("button", { name: "继续读取后续页" }).click();
-  await seriesPage;
+  await page.getByRole("button", { name: "下一批监测序列" }).click();
+  const continuedSeries = (await (await seriesPage).json()).result.items;
+  const expectedSeries = continuedSeries[0];
   const secondPageSeries = page
-    .locator(".data-table-host tbody tr", { hasText: server.secondPageSeriesId })
+    .locator(".data-table-host tbody tr", { hasText: expectedSeries.monitoringObject })
     .first();
   await expect(secondPageSeries).toBeVisible();
   // 续页行按真实标识打开精确序列版本；合成序列没有批次/快照，呈现真实空态而不是样例。
   await secondPageSeries.click();
-  await page.waitForURL(new RegExp(`/projects/monitoring/${server.secondPageSeriesId}(\\?|$)`));
+  await page.waitForURL(
+    new RegExp(
+      `/projects/monitoring/${expectedSeries.monitoringSeriesRef.reference.entityId}(\\?|$)`,
+    ),
+  );
   await expect(page).toHaveURL(
-    (url) => url.searchParams.get("version") === server.secondPageSeriesVersionId,
+    (url) =>
+      url.searchParams.get("version") === expectedSeries.monitoringSeriesRef.reference.versionId,
   );
   await expect(page.getByText(/该序列尚无冻结快照/)).toBeVisible();
 });

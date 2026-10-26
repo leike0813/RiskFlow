@@ -11,6 +11,9 @@ import { projectPathWithSelector } from "../../api/context.js";
 import { useEngineeringOptional } from "../../api/engineering.js";
 import { C09HttpError } from "../../api/http.js";
 import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
+import { REVIEW_TYPE_LABEL } from "../../pages/identificationShared";
+import { AGENT_TASK_TYPE_LABELS } from "../../agent/agentShared";
 
 /** 两个语义组：待你复核与待你执行互不相加，也互不冒充完整待办。 */
 export const TODO_GROUPS_V1 = [
@@ -187,11 +190,27 @@ const TodoSourceBlock = ({
                 data-todo-item-ref={item.subjectRef.reference.entityId}
                 data-todo-item-version={item.subjectRef.reference.versionId}
               >
-                <span className="todo-summary">{item.summary}</span>
+                <span className="todo-summary">
+                  {item.source === "reviews"
+                    ? (REVIEW_TYPE_LABEL[item.item.reviewTaskRef.reviewType] ?? "复核任务")
+                    : item.source === "warnings"
+                      ? (item.item.riskEventSummary ?? item.item.triggerType)
+                      : item.source === "commands"
+                        ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
+                        : "待决定处置建议"}
+                </span>
                 <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
                 <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
                   详情
                 </Link>
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "待办引用",
+                      value: `${item.subjectRef.reference.entityId}@${item.subjectRef.reference.versionId}`,
+                    },
+                  ]}
+                />
               </li>
             ))}
           </ul>

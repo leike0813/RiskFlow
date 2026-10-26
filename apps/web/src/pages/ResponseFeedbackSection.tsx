@@ -105,7 +105,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                       `assessment/records/${value.actualAssessmentRecordRef.reference.entityId}?version=${value.actualAssessmentRecordRef.reference.versionId}`,
                     )}
                   >
-                    {value.actualAssessmentRecordRef.reference.entityId}
+                    查看处置后评估
                   </Link>
                 </FieldRow>
                 <FieldRow label="反馈时间">

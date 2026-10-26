@@ -1,0 +1,125 @@
+{
+  "pageErrors": [],
+  "queryFailures": [
+    {
+      "path": "/api/v1/session",
+      "status": 401,
+      "error": {
+        "schemaVersion": "1",
+        "requestId": "4f2ed5aa-2542-4c7f-8d73-2f947397d075",
+        "code": "AUTHENTICATION_REQUIRED",
+        "retryable": false,
+        "occurredAt": "2026-10-26T10:18:49.724Z",
+        "references": []
+      }
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-assessment.read",
+      "status": 200,
+      "kind": "record-catalog",
+      "count": 0
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    },
+    {
+      "path": "/api/v1/projects/demo-c32-project/queries/engineering-data.source-catalog",
+      "status": 200,
+      "kind": "source-catalog",
+      "count": 3
+    }
+  ]
+}

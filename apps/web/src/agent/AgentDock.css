@@ -355,14 +355,25 @@
 .agent-dock-task-ref {
   font-size: 12px;
   line-height: 18px;
+  font-weight: 600;
   color: var(--text);
-  word-break: break-all;
 }
 
 .agent-dock-task-meta {
   font-size: 12px;
   line-height: 18px;
   color: var(--text-2);
+}
+
+.agent-dock-tasks > li > .technical-details {
+  margin-top: 2px;
+  padding-top: 4px;
+}
+
+.ag-table .technical-details {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .agent-dock-footer {

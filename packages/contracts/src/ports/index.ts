@@ -3522,6 +3522,10 @@ export const SourceCatalogDeliveryKindV1Schema = z.enum(SOURCE_CATALOG_DELIVERY_
 export type SourceCatalogDeliveryKindV1 = z.infer<typeof SourceCatalogDeliveryKindV1Schema>;
 
 export const SourceCatalogItemV1Schema = z.strictObject({
+  category: c32ReadText.optional(),
+  accessStatus: z.enum(["pending-access", "ready"]).optional(),
+  occurredAt: IsoDateTimeSchema.optional(),
+  spatialScopeRefs: z.array(SpatialScopeRefV1Schema).max(128).optional(),
   sourceVersionRef: SourceVersionRefV1Schema,
   sourceId: IdentifierSchema,
   sourceName: c32ReadText.optional(),
@@ -3669,6 +3673,7 @@ export const EngineeringReadSegmentLocatorV1Schema = z.discriminatedUnion("kind"
 export type EngineeringReadSegmentLocatorV1 = z.infer<typeof EngineeringReadSegmentLocatorV1Schema>;
 
 export const EngineeringReadSourceSegmentV1Schema = z.strictObject({
+  spatialScopeRefs: z.array(SpatialScopeRefV1Schema).max(128).optional(),
   sourceSegmentId: z.string().regex(/^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$/u),
   chapterId: IdentifierSchema,
   segmentId: IdentifierSchema,
@@ -3827,10 +3832,17 @@ export const EngineeringDataCatalogSuccessV1Schema = z.discriminatedUnion("kind"
 ]);
 export type EngineeringDataCatalogSuccessV1 = z.infer<typeof EngineeringDataCatalogSuccessV1Schema>;
 
-export const EngineeringDataCatalogResultV1Schema = moduleResultSchema(
-  EngineeringDataCatalogSuccessV1Schema,
-);
-export type EngineeringDataCatalogResultV1 = z.infer<typeof EngineeringDataCatalogResultV1Schema>;
+export type EngineeringDataCatalogResultV1 =
+  | { kind: "succeeded"; result: EngineeringDataCatalogSuccessV1 }
+  | { kind: "failed"; error: ModuleErrorV1 };
+/** 保持公开类型有界，避免目录字段在跨包声明中反复展开。 */
+export const EngineeringDataCatalogResultV1Schema: z.ZodType<
+  EngineeringDataCatalogResultV1,
+  unknown
+> = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("succeeded"), result: EngineeringDataCatalogSuccessV1Schema }),
+  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+]);
 
 // ---- knowledge-modeling：治理只读 ----
 
@@ -3924,6 +3936,7 @@ export type GovernanceRiskMechanismEntryV1 = z.infer<typeof GovernanceRiskMechan
 
 export const GovernanceScoringRuleMemberV1Schema = z.strictObject({
   rule: StructuredScoringRuleSchema,
+  indicatorName: z.string().trim().min(1).max(200).optional(),
   binding: z.strictObject({
     sourceVersionRef: SourceVersionRefV1Schema,
     evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(64),
@@ -4038,6 +4051,7 @@ export type GovernanceCaseLibraryEntryV1 = z.infer<typeof GovernanceCaseLibraryE
 
 const governanceIndicatorBase = {
   indicatorId: IdentifierSchema,
+  name: z.string().trim().min(1).max(200).optional(),
   indicatorType: RiskAssessmentIndicatorTypeSchema,
   group: QuantitativeIndicatorGroupSchema,
   applicabilityConditions: governanceApplicabilityConditions,
@@ -4604,6 +4618,7 @@ export type RiskIdentificationRunStageEntryV1 = z.infer<
 >;
 
 export const RiskIdentificationWorkItemCoverageV1Schema = z.strictObject({
+  processNodeName: c32ReadText.optional(),
   workItemRef: IdentificationWorkItemRefV1Schema,
   processNodeId: IdentifierSchema,
   status: WorkflowRunStatusV1Schema,
@@ -4671,6 +4686,7 @@ export const RiskRecordCatalogItemV1Schema = z.strictObject({
   riskRecordRef: StandardizedRiskRecordRefV1Schema,
   processNodeId: IdentifierSchema,
   riskEventSummary: c32ReadText,
+  processNodeName: c32ReadText.optional(),
   compositeConfidence: CompositeConfidenceSchema,
   acceptanceKind: IdentificationAcceptanceKindV1Schema,
   supersededBy: StandardizedRiskRecordRefV1Schema.optional(),
@@ -4693,6 +4709,7 @@ export type RiskRecordCatalogPageV1 = z.infer<typeof RiskRecordCatalogPageV1Sche
 
 /** 记录详情：C01 七字段正文原样只读（含 evidenceLocator 与 modelConfidence），不改写识别事实。 */
 export const RiskRecordReadSuccessV1Schema = z.strictObject({
+  processNodeName: c32ReadText.optional(),
   kind: z.literal("record-read"),
   riskRecordRef: StandardizedRiskRecordRefV1Schema,
   record: StandardizedRiskRecordSchema,
@@ -4756,6 +4773,7 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
     z.strictObject({
       cursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
+      recordRefs: z.array(StandardizedRiskRecordRefV1Schema).min(1).max(50).optional(),
       processNodeId: IdentifierSchema.optional(),
       acceptanceKind: IdentificationAcceptanceKindV1Schema.optional(),
       identificationRunRef: WorkflowRunRefV1Schema.optional(),
@@ -5002,6 +5020,7 @@ export type AssessmentStateV1 = z.infer<typeof AssessmentStateV1Schema>;
 
 export const PendingRiskItemV1Schema = z.strictObject({
   riskInput: RiskInputVersionRefV1Schema,
+  riskEventSummary: c32ReadText.optional(),
   /**
    * 空间范围是集合而非单个引用：标准化风险记录可由跨工序节点的合并组成立，其范围是组内
    * 各工作项已登记范围的并集；外部事件分支恒为单元素集合。
@@ -5069,6 +5088,7 @@ export type AssessmentMatrixPlotV1 = z.infer<typeof AssessmentMatrixPlotV1Schema
 export const AssessmentRecordCatalogItemV1Schema = z.strictObject({
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   riskInput: RiskInputVersionRefV1Schema,
+  riskEventSummary: c32ReadText.optional(),
   entryMode: WorkflowEntryModeV1Schema,
   previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
   occurredAt: IsoDateTimeSchema,
@@ -5098,6 +5118,7 @@ export type ReassessmentHistoryItemV1 = z.infer<typeof ReassessmentHistoryItemV1
 /** 指标解释：实际值来自保存的实际值集，规则/等级/基准分来自同记录的规则引用。 */
 export const AssessmentIndicatorExplanationV1Schema = z.strictObject({
   indicatorId: IdentifierSchema,
+  name: z.string().trim().min(1).max(200).optional(),
   actualValue: ScalarValueSchema,
   canonicalValue: c34ReadText,
   canonicalUnit: c34ReadText.optional(),
@@ -5251,6 +5272,7 @@ const riskAssessmentReadOperationPayloadV1 = z.discriminatedUnion("operation", [
   }),
   z.strictObject({
     operation: z.literal("record-catalog"),
+    recordRefs: z.array(RiskAssessmentRecordRefV1Schema).min(1).max(50).optional(),
     riskInput: RiskInputVersionRefV1Schema.optional(),
     entryMode: WorkflowEntryModeV1Schema.optional(),
     riskMatrixVersion: VersionReferenceSchema.optional(),
@@ -5346,6 +5368,7 @@ export interface RiskAssessmentReadPortV1 {
 // ---- C26：预警处置只读（design D-05） ----
 
 export const WARNING_RESPONSE_READ_OPERATIONS_V1 = [
+  "feedback-artifact-catalog",
   "warning-catalog",
   "task-catalog",
   "overview",
@@ -5396,6 +5419,8 @@ export const WarningAcknowledgementViewV1Schema = z.strictObject({
 export type WarningAcknowledgementViewV1 = z.infer<typeof WarningAcknowledgementViewV1Schema>;
 
 export const WarningCatalogItemV1Schema = z.strictObject({
+  riskEventSummary: c32ReadText.optional(),
+  riskLevelOrdinal: z.number().int().positive().max(32).optional(),
   warningRecordRef: WarningRecordRefV1Schema,
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   taskRef: WarningResponseTaskRefV1Schema,
@@ -5410,6 +5435,8 @@ export const WarningTaskCatalogItemV1Schema = z.strictObject({
   taskRef: WarningResponseTaskRefV1Schema,
   status: WarningResponseTaskStatusV1Schema,
   riskInput: RiskInputVersionRefV1Schema,
+  riskEventSummary: c32ReadText.optional(),
+  spatialScopeName: c32ReadText.optional(),
   spatialScopeRef: SpatialScopeRefV1Schema,
   warningCount: c34NonNegativeInt,
   occurredAt: IsoDateTimeSchema,
@@ -5636,7 +5663,12 @@ export type CalibrationOperationValidationV1 = z.infer<
 
 const warningResponseReadOperationPayloadV1 = z.discriminatedUnion("operation", [
   z.strictObject({
+    operation: z.literal("feedback-artifact-catalog"),
+    cursor: c34ReadCursor.optional(),
+  }),
+  z.strictObject({
     operation: z.literal("warning-catalog"),
+    riskInput: RiskInputVersionRefV1Schema.optional(),
     spatialScopeRef: SpatialScopeRefV1Schema.optional(),
     triggerType: WarningTriggerTypeSchema.optional(),
     pageSize: c34ReadPageSize.optional(),
@@ -5644,6 +5676,7 @@ const warningResponseReadOperationPayloadV1 = z.discriminatedUnion("operation", 
   }),
   z.strictObject({
     operation: z.literal("task-catalog"),
+    riskInput: RiskInputVersionRefV1Schema.optional(),
     spatialScopeRef: SpatialScopeRefV1Schema.optional(),
     status: WarningResponseTaskStatusV1Schema.optional(),
     pageSize: c34ReadPageSize.optional(),
@@ -5733,6 +5766,19 @@ export type WarningResponseReadQueryV1 = z.infer<typeof WarningResponseReadQuery
  * 分组只为控制类型规模，不改变公共形状；顶层仍是同一个 `kind` 判别联合。
  */
 const WarningResponseReadCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("feedback-artifact-catalog"),
+    items: z
+      .array(
+        z.strictObject({
+          artifactRef: ContentArtifactRefV1Schema,
+          recordedAt: IsoDateTimeSchema,
+          mediaType: c32ReadText,
+        }),
+      )
+      .max(50),
+    nextCursor: c34ReadCursor.optional(),
+  }),
   z.strictObject({
     kind: z.literal("warning-catalog"),
     actorId: IdentifierSchema,
@@ -6170,6 +6216,21 @@ export const ProjectAccessPresentationV1Schema = z.strictObject({
 });
 export type ProjectAccessPresentationV1 = z.infer<typeof ProjectAccessPresentationV1Schema>;
 
+export const MemberProjectPageV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  items: z
+    .array(
+      z.strictObject({
+        projectId: IdentifierSchema,
+        name: z.string().trim().min(1).max(500).optional(),
+        projectRevisionRef: ProjectRevisionRefV1Schema.optional(),
+      }),
+    )
+    .max(50),
+  nextCursor: IdentifierSchema.optional(),
+});
+export type MemberProjectPageV1 = z.infer<typeof MemberProjectPageV1Schema>;
+
 /* ========================================================================
  * CH-3：风险总览仪表盘（design D-02、D-05、D-06）
  *
@@ -6329,6 +6390,18 @@ export const RiskDashboardRiskRecordsDataV1Schema = z.strictObject({
 export type RiskDashboardRiskRecordsDataV1 = z.infer<typeof RiskDashboardRiskRecordsDataV1Schema>;
 
 export const RiskDashboardAssessmentsDataV1Schema = z.strictObject({
+  scoreCounts: z
+    .array(
+      z.strictObject({
+        riskMatrixRef: VersionReferenceSchema,
+        likelihoodScore: z.number().finite(),
+        consequenceScore: z.number().finite(),
+        riskLevelId: IdentifierSchema,
+        count: riskDashboardCountV1,
+      }),
+    )
+    .max(RISK_DASHBOARD_GROUP_LIMIT_V1)
+    .optional(),
   /** 已入库的评估记录版本数；初评与重评是两个版本，不合并为同一风险事件。 */
   recordedAssessmentCount: riskDashboardCountV1,
   /** 按冻结矩阵精确版本与等级分组；不同矩阵的同名等级不混算。 */

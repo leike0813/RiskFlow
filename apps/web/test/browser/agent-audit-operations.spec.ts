@@ -41,6 +41,36 @@ test.afterAll(async () => {
  */
 const loginGate = (page) => page.locator('input[name="loginName"]');
 
+const openDetails = async (details) => {
+  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
+    await details.locator("summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+};
+
+const openUserMenu = async (page) => {
+  const menu = page.locator(".app-user-menu");
+  await openDetails(menu);
+  return menu;
+};
+
+const openTechnicalDetails = async (root, text) => {
+  const details = root.locator("details.technical-details").filter({ hasText: text }).first();
+  await expect(details).toHaveCount(1);
+  await openDetails(details);
+  await expect(details).toContainText(text);
+  return details;
+};
+
+const expectBudgetTable = async (page) => {
+  const budget = page.locator('[data-agent-segment="budget"]');
+  for (const header of ["用量项", "上限", "已用", "已预留"]) {
+    await expect(budget.getByRole("columnheader", { name: header })).toBeVisible({
+      timeout: 30_000,
+    });
+  }
+};
+
 const login = async (page, loginName, password, targetPath) => {
   const target = `${server.origin}${targetPath}`;
   await page.goto(target);
@@ -51,7 +81,7 @@ const login = async (page, loginName, password, targetPath) => {
     loginGate(page).waitFor({ state: "visible", timeout: 30_000 }),
     page
       .getByRole("button", { name: "登出", exact: true })
-      .waitFor({ state: "visible", timeout: 30_000 }),
+      .waitFor({ state: "attached", timeout: 30_000 }),
   ]);
   const needsLogin = (await loginGate(page).count()) > 0;
   if (needsLogin) {
@@ -74,9 +104,6 @@ const login = async (page, loginName, password, targetPath) => {
   // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
   // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
   await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
   const expectedPath = new URL(target).pathname;
   const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
   const currentPath = () => new URL(page.url()).pathname;
@@ -85,6 +112,18 @@ const login = async (page, loginName, password, targetPath) => {
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
+  const reviewOverlay = page.locator('dialog[data-review-overlay="true"]');
+  if (await reviewOverlay.isVisible()) {
+    // 复核深链是模态工作区，壳层菜单被模态层按设计隔离；此处以覆盖层确认已进入正式会话页面。
+    await expect(reviewOverlay.getByRole("heading", { name: "精确复核" })).toBeVisible();
+  } else {
+    const userMenu = await openUserMenu(page);
+    await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    if (await userMenu.evaluate((node) => node.hasAttribute("open")))
+      await userMenu.locator("summary").click();
+  }
 };
 
 const loginOperator = (page, targetPath) =>
@@ -150,6 +189,33 @@ const submitQueryRequest = async (page, branch, payload) => {
 
 const audit = () => server.agentAudit;
 
+const reviewQueue = (page) => page.locator('[data-review-queue-section="true"]');
+
+const revealReviewQueueIdentity = async (page, taskId) => {
+  const details = reviewQueue(page).locator("details.technical-details").first();
+  await openDetails(details);
+  await expect(details).toContainText(taskId);
+};
+
+const reviewQueueRowByTask = async (page, taskId) => {
+  const checkbox = page.getByRole("checkbox", { name: `选择 ${taskId}`, exact: true });
+  await expect(checkbox).toBeVisible();
+  return checkbox.locator("xpath=ancestor::tr");
+};
+
+const reviewQueueRowIndex = (row) =>
+  row.evaluate((node) => Array.from(node.parentElement?.children ?? []).indexOf(node));
+
+const revealReviewDetailIdentity = async (page, taskId) => {
+  const detail = page.locator('[data-review-detail="true"]');
+  const details = detail
+    .locator("details.technical-details")
+    .filter({ hasText: "复核任务" })
+    .first();
+  await openDetails(details);
+  await expect(details).toContainText(taskId);
+};
+
 /**
  * 系统管理查询与命令：走真实传输层，带真实会话 cookie、真实 Origin 与真实授权面。
  * 管理面是独立入口（`/api/v1/administration/*`），不挂在工程上下文下。
@@ -193,18 +259,35 @@ test("三条业务窄读对工程成员成立：Agent 任务、复核与审计�
   // 证明读的是同一份审计事实，而不是空壳或占位。
   const activities = await submitQueryRequest(page, "review-audit.read", {
     kind: "activities",
-    pageSize: 25,
+    pageSize: 50,
   });
   expect(activities.status).toBe(200);
   expect(activities.body.kind).toBe("succeeded");
   expect(activities.body.result.kind).toBe("activities");
   expect(activities.body.result.items.length).toBeGreaterThan(0);
-  for (const item of activities.body.result.items) {
+  const activityItems = [...activities.body.result.items];
+  let activityCursor = activities.body.result.nextCursor;
+  const activityAsOfRecordedAt = activities.body.result.asOfRecordedAt;
+  // 固定首屏记录时点后有界续页；报告导出命令可能位于后续页，不能只看首屏 25/50 条。
+  for (let pageIndex = 0; activityCursor !== undefined && pageIndex < 9; pageIndex += 1) {
+    const next = await submitQueryRequest(page, "review-audit.read", {
+      kind: "activities",
+      pageSize: 50,
+      asOfRecordedAt: activityAsOfRecordedAt,
+      cursor: activityCursor,
+    });
+    expect(next.status).toBe(200);
+    expect(next.body.kind).toBe("succeeded");
+    expect(next.body.result.kind).toBe("activities");
+    activityItems.push(...next.body.result.items);
+    activityCursor = next.body.result.nextCursor;
+  }
+  for (const item of activityItems) {
     expect(typeof item.occurredAt).toBe("string");
     expect(typeof item.sourceType).toBe("string");
   }
   expect(
-    activities.body.result.items.some((item) => item.commandId === "demo-c35-report-export"),
+    activityItems.some((item) => item.commandId === "demo-c35-report-export"),
     "刚完成的真实报告导出命令必须出现在审计活动里",
   ).toBe(true);
 
@@ -252,7 +335,9 @@ test("纯系统管理员在三条业务窄读口同形失败，在运维面照�
   // 业务页按无权呈现：顶栏明确本工程无权，业务页不泄露任何队列或任务内容。
   // CH-9：复核队列并入总览待办页签，队列区域自身仍按同一权限事实失败闭合。
   await gotoSpa(page, withProject("/overview", { tab: "todo" }));
-  await expect(page.getByText("无权访问该工程")).toBeVisible();
+  const engineeringMenu = page.locator("details.app-engineering-menu");
+  await openDetails(engineeringMenu);
+  await expect(engineeringMenu.getByText("无权访问该工程")).toBeVisible();
   await expect(
     page
       .locator('[data-review-queue-section="true"]')
@@ -284,12 +369,12 @@ test("任务未在列表页出现时，深链仍直接读取详情，技术故�
   await expect(retry).toBeVisible({ timeout: 30_000 });
   failDetail = false;
   await retry.click();
-  await expect(page.getByText("台账已用")).toBeVisible({ timeout: 30_000 });
+  await expectBudgetTable(page);
 });
 
 test("Agent 任务窄读按精确引用返回真实任务事实", async ({ page }) => {
   await loginOperator(page, withProject("/agent"));
-  await expect(page.getByRole("heading", { name: "智能 Agent", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
 
   // 先用窄读口取回真实的任务信封，再拿这个逐字相同的信封去读详情与行动：断言的是
   // 服务端登记事实本身，页面渲染另由工作台/详情页各自的用例承担。
@@ -357,9 +442,8 @@ test("确认对话框：焦点移入取消、Tab 环绕、Escape 归还焦点，
   // 决定从复核队列行发起（队列已并入总览待办页签；详情页的分支按读面判定的动作清单呈现，
   // 两者都是真实读面）。
   await loginOperator(page, withProject("/overview", { tab: "todo" }));
-  const pendingRow = page
-    .locator('[data-review-queue-section="true"]')
-    .locator("tr", { hasText: audit().reviewTask.entityId });
+  await revealReviewQueueIdentity(page, audit().reviewTask.entityId);
+  const pendingRow = await reviewQueueRowByTask(page, audit().reviewTask.entityId);
   await expect(pendingRow).toBeVisible();
   const trigger = pendingRow.getByRole("button", { name: "通过", exact: true });
   await trigger.click();
@@ -371,7 +455,7 @@ test("确认对话框：焦点移入取消、Tab 环绕、Escape 归还焦点，
   // Tab 环绕：从最后一个可聚焦元素继续 Tab 回到第一个，Shift+Tab 反向同理。
   await dialog.getByRole("button", { name: "确认提交" }).focus();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "取消", exact: true })).toBeFocused();
+  await expect(dialog.locator("details.technical-details > summary").first()).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(dialog.getByRole("button", { name: "确认提交" })).toBeFocused();
 
@@ -400,13 +484,13 @@ test("reviewer 无 Agent 权时仍能打开精确复核和原决定确认", asyn
     const presentation = await (await accessRead).json();
     expect(presentation.capabilities).toContain("review-audit.decide");
     expect(presentation.capabilities).not.toContain("agent-task.read");
-    const row = page
-      .locator('[data-review-queue-section="true"]')
-      .locator("tr", { hasText: audit().reviewTask.entityId });
+    await revealReviewQueueIdentity(page, audit().reviewTask.entityId);
+    const row = await reviewQueueRowByTask(page, audit().reviewTask.entityId);
     await row.getByRole("button", { name: "通过", exact: true }).click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "确认提交" })).toBeEnabled();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "打开停靠区" }).click();
+    const openDock = page.getByRole("button", { name: "打开停靠区" });
+    if (await openDock.isVisible()) await openDock.click();
     await expect(page.getByRole("tab", { name: "Agent", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "关闭停靠区" }).click();
     await row.getByRole("link", { name: "详情", exact: true }).click();
@@ -415,7 +499,7 @@ test("reviewer 无 Agent 权时仍能打开精确复核和原决定确认", asyn
         url.pathname === `/review-audit/tasks/${encodeURIComponent(audit().reviewTask.entityId)}` &&
         url.searchParams.get("version") === audit().reviewTask.versionId,
     );
-    await expect(page.locator("main").getByText(audit().reviewTask.entityId).first()).toBeVisible();
+    await revealReviewDetailIdentity(page, audit().reviewTask.entityId);
     expect(agentReads).toBe(0);
   } finally {
     await server.setViewerMembershipStatus("active");
@@ -440,7 +524,7 @@ test("识别分组复核：按类型呈现分支、不自造候选，决定经�
   const detail = page.locator('[data-review-detail="true"]');
   await expect(detail).toHaveAttribute("data-review-type", "identification-group");
   await expect(page.getByRole("heading", { name: "复核详情", level: 1 })).toBeVisible();
-  await expect(detail.getByText(audit().reviewTask.entityId).first()).toBeVisible();
+  await revealReviewDetailIdentity(page, audit().reviewTask.entityId);
 
   // 「修正并通过」只接受所属模块给出的候选集身份版本。复核详情未返回候选引用时它
   // 按业务不可用呈现，页面不得自造候选，也不得把候选输入框摆在决定之前。
@@ -456,15 +540,17 @@ test("识别分组复核：按类型呈现分支、不自造候选，决定经�
   // 真实提交一次按原样通过：决定经 C07 命令落库，并在总览待办页签的队列区域按精确引用回显。
   await gotoSpa(page, withProject("/overview", { tab: "todo" }));
   const queue = page.locator('[data-review-queue-section="true"]');
-  const row = queue.locator("tr", { hasText: audit().reviewTask.entityId });
+  await revealReviewQueueIdentity(page, audit().reviewTask.entityId);
+  const row = await reviewQueueRowByTask(page, audit().reviewTask.entityId);
   await expect(row).toBeVisible();
+  const rowIndex = await reviewQueueRowIndex(row);
   await row.getByRole("button", { name: "通过", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "确认提交" }).click();
   const outcome = queue.locator(".rq-outcomes li", { hasText: audit().reviewTask.entityId });
   await expect(outcome.getByText(/已登记（决定 review-decision-/)).toBeVisible();
 
   // 决定之后该任务不再是待决：队列行不再给出决定入口。
-  const decidedRow = queue.locator("tr", { hasText: audit().reviewTask.entityId });
+  const decidedRow = queue.locator("tbody tr").nth(rowIndex);
   await expect(decidedRow.getByRole("button", { name: "通过", exact: true })).toHaveCount(0);
 });
 
@@ -488,10 +574,10 @@ test("授权撤销在同一个账号上关闭已成立的读取", async ({ page 
     expect(afterRevoke.status).toBe(404);
     expect(afterRevoke.body.code).toBe("NOT_FOUND");
 
-    // 页面也按同一权限事实失败闭合：点刷新首屏触发重读，读取被授权面关闭后不再呈现旧内容。
-    await page.getByRole("button", { name: "刷新首屏" }).click();
-    await expect(page.getByText("当前角色不具备审计活动读取权限")).toBeVisible();
-    await expect(page.getByText(/已加载 \d+ 条/)).toHaveCount(0);
+    // 页面也按同一权限事实失败闭合：点刷新触发重读，读取被授权面关闭后不再呈现旧内容。
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(page.getByText("当前账号无权查看审计活动")).toBeVisible();
+    await expect(page.getByText(/已显示 \d+ 条/)).toHaveCount(0);
   } finally {
     await server.setViewerMembershipStatus("active");
   }
@@ -550,15 +636,18 @@ test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消",
   });
 
   await loginOperator(page, withProject("/agent"));
-  await expect(page.getByRole("heading", { name: "智能 Agent", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
 
   // 已登记任务必须真正落到界面：列表读到真实事实后按精确身份渲染任务标识与其状态，
   // 而不是永久停在读取中。清空快照曾把代际归零，真实响应永远对不上代次而被丢弃。
-  const registeredRow = page.locator("tr", { hasText: audit().agentTask.entityId });
+  const registeredRow = page
+    .locator(".awb-task-item", { hasText: "数据清洗与部分可用判断" })
+    .first();
   await expect(registeredRow).toBeVisible({ timeout: 30_000 });
   await expect(registeredRow.getByText("已完成")).toBeVisible();
+  await openTechnicalDetails(registeredRow, audit().agentTask.entityId);
   // 共享详情与预算台账同样呈现真实事实；列头取自服务端预算台账，不是前端自造。
-  await expect(page.getByText("台账已用")).toBeVisible({ timeout: 30_000 });
+  await expectBudgetTable(page);
 
   const terminalBaseline = started;
   await page.waitForTimeout(6_000);
@@ -579,7 +668,7 @@ test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消",
   await expect.poll(() => started, { timeout: 30_000 }).toBeGreaterThanOrEqual(heldBaseline + 1);
   expect(inFlight, "切换前必须存在在途读取").toBe(1);
 
-  // 切到没有工程上下文的工程标识：在途读取被中止，本工程的事实立即清空、不再节拍刷新。
+  // 切到不存在的工程上下文：在途读取被中止，本工程的事实立即清空、不再节拍刷新。
   const beforeSwitch = started;
   try {
     await gotoSpa(page, "/agent?project=demo-c35-unknown-project");
@@ -625,7 +714,7 @@ test("Agent 段读取中隐藏后结束 loading，恢复后可重新读取同一
     gate.resolve();
     await expect(section).toHaveAttribute("aria-busy", "false");
     await page.getByRole("button", { name: "立即刷新", exact: true }).click();
-    await expect(section.getByText(actionId, { exact: true })).toBeVisible();
+    await openTechnicalDetails(section, actionId);
   } finally {
     gate.resolve();
     await page.unroute("**/queries/agent-task.read");
@@ -665,25 +754,25 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
   );
   await expect(page.getByRole("heading", { name: "报告导出", level: 1 })).toBeVisible();
   // 已登记的版本化导出策略真实呈现。
-  await expect(
-    page.getByText(audit().reportExportPolicyRef.entityId, { exact: true }),
-  ).toBeVisible();
+  await openTechnicalDetails(
+    page.locator('section[aria-label="报告策略"]'),
+    audit().reportExportPolicyRef.entityId,
+  );
   // 真实登记的导出工件出现在导出历史里，来源引用是同一次 risk-overview 登记。
-  await expect(
-    page.getByText(audit().reportExportArtifactRef.reference.entityId, { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText(audit().reportQueryResultRef.entityId, { exact: true }),
-  ).toBeVisible();
+  const historyDetails = await openTechnicalDetails(
+    page.locator('section[aria-label="历史报告"]'),
+    audit().reportExportArtifactRef.reference.entityId,
+  );
+  await expect(historyDetails).toContainText(audit().reportQueryResultRef.entityId);
 
   // 范围预览按登记引用发起：真实读取服务端登记的查询结果，不扫全工程。
-  await page.getByRole("button", { name: "预览已登记范围" }).click();
-  const preview = page.getByRole("region", { name: "导出范围预览" });
+  await page.getByRole("button", { name: "预览报告范围" }).click();
+  const preview = page.getByRole("region", { name: "报告范围预览" });
   await expect(preview.getByText("本页条目数")).toBeVisible();
-  await expect(preview.getByText("risk-overview")).toBeVisible();
+  await openTechnicalDetails(preview, "risk-overview");
 
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "下载 JSON" }).click();
+  await page.getByRole("button", { name: "下载报告", exact: true }).click();
   const file = await download;
   expect(file.suggestedFilename().length).toBeGreaterThan(0);
   const failure = await file.createReadStream().then(
@@ -730,7 +819,7 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
   //（整页跳转会重建 JS  realm，前一页创建的 URL 记录会随之消失）。
   await gotoSpa(page, withProject("/agent"));
   // 等到目标页真正提交（旧页随之卸载并执行清理），再核对释放计数。
-  await expect(page.getByRole("heading", { name: "智能 Agent", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
   const afterLeave = await page.evaluate(() => window.__objectUrls);
   expect(afterLeave.revoked.length).toBeGreaterThanOrEqual(afterLeave.created.length);
   expect(afterLeave.created.length).toBeGreaterThanOrEqual(1);
@@ -770,13 +859,14 @@ test("报告生成经统一确认：取消零生成命令，确认按冻结查�
   // 取消确认：不发出任何生成命令，也不产生任何生成请求。
   await page.getByRole("button", { name: "生成报告" }).click();
   await expect(dialog).toBeVisible();
+  await dialog.locator("details.technical-details > summary").click();
   // 确认摘要展示冻结身份：作用域、精确输入版本与外部副作用。
   await expect(
     dialog
       .getByRole("region", { name: "目标对象" })
       .getByText(audit().reportQueryResultRef.entityId),
   ).toBeVisible();
-  await expect(dialog.getByText("按已登记来源与策略生成完整报告工件并登记审计记录")).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "操作影响", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(dialog).toHaveCount(0);
   expect(exportBodies).toHaveLength(0);
@@ -805,7 +895,7 @@ test("报告生成经统一确认：取消零生成命令，确认按冻结查�
   expect(envelope.payload.exportPolicyRef.entityId).toBe(audit().reportExportPolicyRef.entityId);
 
   // 生成成功：真实工件引用回到页面。
-  await expect(page.getByText("已生成工件")).toBeVisible();
+  await expect(page.getByRole("button", { name: "下载新生成报告" })).toBeVisible();
 });
 
 test("备份与恢复未接入：路由不存在、页面零恢复请求、零可触发动作", async ({ page }) => {

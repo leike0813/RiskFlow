@@ -198,6 +198,11 @@ export type SourceParseStatus = "registered" | "processing" | "parsed" | "failed
 export type CleaningAvailability = "available" | "partial" | "unavailable";
 
 export interface SourceCatalogItemView {
+  readonly category?: string;
+  readonly accessStatus?: string;
+  readonly occurredAt?: string;
+  readonly deliveryKind?: string;
+  readonly spatialScopeRefs?: readonly KindRef[];
   readonly sourceVersionRef: KindRef;
   readonly sourceId: string;
   readonly sourceName?: string;
@@ -270,6 +275,17 @@ export const listSourceCatalog = async (
       return {
         sourceVersionRef: ref,
         sourceId: asString(record.sourceId),
+        ...(record.category === undefined ? {} : { category: asString(record.category) }),
+        ...(record.accessStatus === undefined
+          ? {}
+          : { accessStatus: asString(record.accessStatus) }),
+        ...(record.occurredAt === undefined ? {} : { occurredAt: asString(record.occurredAt) }),
+        ...(record.deliveryKind === undefined
+          ? {}
+          : { deliveryKind: asString(record.deliveryKind) }),
+        ...(record.spatialScopeRefs === undefined
+          ? {}
+          : { spatialScopeRefs: asArray(record.spatialScopeRefs).map(asKindRef) }),
         ...(record.sourceName === undefined ? {} : { sourceName: asString(record.sourceName) }),
         ...(record.documentType === undefined
           ? {}
@@ -468,6 +484,7 @@ const registerEngineeringQuery = async (
 };
 
 export interface SourceSegmentView {
+  readonly spatialScopeRefs?: readonly KindRef[];
   readonly sourceSegmentId: string;
   readonly chapterId: string;
   readonly segmentId: string;
@@ -500,6 +517,9 @@ const asLocatorHeadingPath = (value: unknown): string[] => {
 const asSegment = (value: unknown): SourceSegmentView => {
   const record = asRecord(value);
   return {
+    ...(record.spatialScopeRefs === undefined
+      ? {}
+      : { spatialScopeRefs: asArray(record.spatialScopeRefs).map(asKindRef) }),
     sourceSegmentId: asString(record.sourceSegmentId),
     chapterId: asString(record.chapterId),
     segmentId: asString(record.segmentId),
@@ -885,6 +905,7 @@ export interface ScoringRuleView {
 
 export interface ScoringRuleMemberView {
   readonly rule: ScoringRuleView;
+  readonly indicatorName?: string;
   readonly sourceVersionRef: VersionRef;
   readonly evidenceReferences: EvidenceReferenceView[];
 }
@@ -960,6 +981,7 @@ export interface CaseLibraryEntryView {
 
 export interface IndicatorView {
   readonly indicatorId: string;
+  readonly name?: string;
   readonly indicatorType: string;
   readonly group: string;
   readonly applicabilityConditions: { readonly dimension: string; readonly values: string[] }[];
@@ -1200,6 +1222,9 @@ const asScoringRuleMember = (value: unknown): ScoringRuleMemberView => {
   const binding = asRecord(record.binding);
   const locator = asRecord(rule.evidenceLocator);
   return {
+    ...(record.indicatorName === undefined
+      ? {}
+      : { indicatorName: asString(record.indicatorName) }),
     rule: {
       ruleId: asString(rule.ruleId),
       indicatorItem: asString(rule.indicatorItem),
@@ -1308,6 +1333,7 @@ const asIndicator = (value: unknown): IndicatorView => {
   const record = asRecord(value);
   return {
     indicatorId: asString(record.indicatorId),
+    ...(record.name === undefined ? {} : { name: asString(record.name) }),
     indicatorType: asString(record.indicatorType),
     group: asString(record.group),
     applicabilityConditions: asConditionList(record.applicabilityConditions),
@@ -1900,6 +1926,7 @@ export interface IdentificationRunStageEntryView {
 }
 
 export interface IdentificationWorkItemCoverageView {
+  readonly processNodeName?: string;
   readonly workItemRef: KindRef;
   readonly processNodeId: string;
   readonly status: string;
@@ -2047,6 +2074,9 @@ export const readIdentificationRun = async (
       return {
         workItemRef: asKindRef(record.workItemRef),
         processNodeId: asString(record.processNodeId),
+        ...(record.processNodeName === undefined
+          ? {}
+          : { processNodeName: asString(record.processNodeName) }),
         status: asString(record.status),
       };
     }),
@@ -2088,6 +2118,7 @@ export const readIdentificationRun = async (
 // ------------------------------------------------------------------ C33 风险记录只读（record-catalog / record-read）
 
 export interface RiskRecordCatalogItemView {
+  readonly processNodeName?: string;
   readonly riskRecordRef: KindRef;
   readonly processNodeId: string;
   readonly riskEventSummary: string;
@@ -2135,6 +2166,9 @@ export const listRiskRecords = async (
         riskRecordRef: asKindRef(record.riskRecordRef),
         processNodeId: asString(record.processNodeId),
         riskEventSummary: asString(record.riskEventSummary),
+        ...(record.processNodeName === undefined
+          ? {}
+          : { processNodeName: asString(record.processNodeName) }),
         compositeConfidence: asCompositeConfidence(record.compositeConfidence),
         acceptanceKind: asString(record.acceptanceKind),
         ...(record.supersededBy === undefined
@@ -2164,6 +2198,7 @@ export interface RiskRecordBodyView {
 }
 
 export interface RiskRecordDetailView {
+  readonly processNodeName?: string;
   readonly riskRecordRef: KindRef;
   readonly record: RiskRecordBodyView;
   readonly riskMechanismEntryIds: string[];
@@ -2214,6 +2249,9 @@ export const readRiskRecord = async (
   const record = asRecord(result.record);
   const locator = asRecord(record.evidenceLocator);
   return {
+    ...(result.processNodeName === undefined
+      ? {}
+      : { processNodeName: asString(result.processNodeName) }),
     riskRecordRef: asKindRef(result.riskRecordRef),
     record: {
       processNodeId: asString(record.processNodeId),
@@ -2664,6 +2702,7 @@ const asMatrixPlot = (value: unknown): RiskMatrixPlotView => {
 };
 
 export interface PendingRiskItemView {
+  readonly riskEventSummary?: string;
   readonly riskInput: KindRef;
   readonly spatialScopeRefs: readonly KindRef[];
   readonly assessmentState: string;
@@ -2674,6 +2713,9 @@ export interface PendingRiskItemView {
 const asPendingRiskItem = (value: unknown): PendingRiskItemView => {
   const record = asRecord(value);
   return {
+    ...(record.riskEventSummary === undefined
+      ? {}
+      : { riskEventSummary: asString(record.riskEventSummary) }),
     riskInput: asKindRef(record.riskInput),
     spatialScopeRefs: asArray(record.spatialScopeRefs).map(asKindRef),
     assessmentState: asString(record.assessmentState),
@@ -2685,6 +2727,7 @@ const asPendingRiskItem = (value: unknown): PendingRiskItemView => {
 };
 
 export interface AssessmentRecordCatalogItemView {
+  readonly riskEventSummary?: string;
   readonly assessmentRecordRef: KindRef;
   readonly riskInput: KindRef;
   readonly entryMode: string;
@@ -2700,6 +2743,9 @@ const asRecordCatalogItem = (value: unknown): AssessmentRecordCatalogItemView =>
   const record = asRecord(value);
   return {
     assessmentRecordRef: asKindRef(record.assessmentRecordRef),
+    ...(record.riskEventSummary === undefined
+      ? {}
+      : { riskEventSummary: asString(record.riskEventSummary) }),
     riskInput: asKindRef(record.riskInput),
     entryMode: asString(record.entryMode),
     ...(record.previousAssessmentRecordRef === undefined
@@ -2726,6 +2772,7 @@ const asReassessmentHistoryItem = (value: unknown): ReassessmentHistoryItemView 
 
 export interface AssessmentIndicatorExplanationView {
   readonly indicatorId: string;
+  readonly name?: string;
   readonly actualValue: unknown;
   readonly canonicalValue: string;
   readonly canonicalUnit?: string;
@@ -2741,6 +2788,7 @@ const asIndicatorExplanation = (value: unknown): AssessmentIndicatorExplanationV
   const record = asRecord(value);
   return {
     indicatorId: asString(record.indicatorId),
+    ...(record.name === undefined ? {} : { name: asString(record.name) }),
     actualValue: record.actualValue,
     canonicalValue: asString(record.canonicalValue),
     ...(record.canonicalUnit === undefined
@@ -3365,7 +3413,42 @@ export const readAssessmentResolve = async (
 
 const C34_WARNING_READ_BRANCH = "warning-response.read" as const;
 
+export const readFeedbackArtifactCatalog = async (
+  projectId: string,
+  cursor?: string,
+  signal?: AbortSignal,
+): Promise<{
+  items: { artifactRef: KindRef; recordedAt: string; mediaType: string }[];
+  nextCursor?: string;
+}> => {
+  const result = asRecord(
+    await submitQuery({
+      projectId,
+      branch: C34_WARNING_READ_BRANCH,
+      payload: {
+        operation: "feedback-artifact-catalog",
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (result.kind !== "feedback-artifact-catalog") throw drift();
+  return {
+    items: asArray(result.items).map((value) => {
+      const item = asRecord(value);
+      return {
+        artifactRef: asKindRef(item.artifactRef),
+        recordedAt: asString(item.recordedAt),
+        mediaType: asString(item.mediaType),
+      };
+    }),
+    ...(result.nextCursor === undefined ? {} : { nextCursor: asString(result.nextCursor) }),
+  };
+};
+
 export interface WarningCatalogItemView {
+  readonly riskEventSummary?: string;
+  readonly riskLevelOrdinal?: number;
   readonly warningRecordRef: KindRef;
   readonly assessmentRecordRef: KindRef;
   readonly taskRef: KindRef;
@@ -3378,6 +3461,12 @@ export interface WarningCatalogItemView {
 const asWarningCatalogItem = (value: unknown): WarningCatalogItemView => {
   const record = asRecord(value);
   return {
+    ...(record.riskEventSummary === undefined
+      ? {}
+      : { riskEventSummary: asString(record.riskEventSummary) }),
+    ...(record.riskLevelOrdinal === undefined
+      ? {}
+      : { riskLevelOrdinal: asNumber(record.riskLevelOrdinal) }),
     warningRecordRef: asKindRef(record.warningRecordRef),
     assessmentRecordRef: asKindRef(record.assessmentRecordRef),
     taskRef: asKindRef(record.taskRef),
@@ -3389,6 +3478,8 @@ const asWarningCatalogItem = (value: unknown): WarningCatalogItemView => {
 };
 
 export interface WarningTaskCatalogItemView {
+  readonly riskEventSummary?: string;
+  readonly spatialScopeName?: string;
   readonly taskRef: KindRef;
   readonly status: string;
   readonly riskInput: KindRef;
@@ -3400,6 +3491,12 @@ export interface WarningTaskCatalogItemView {
 const asTaskCatalogItem = (value: unknown): WarningTaskCatalogItemView => {
   const record = asRecord(value);
   return {
+    ...(record.riskEventSummary === undefined
+      ? {}
+      : { riskEventSummary: asString(record.riskEventSummary) }),
+    ...(record.spatialScopeName === undefined
+      ? {}
+      : { spatialScopeName: asString(record.spatialScopeName) }),
     taskRef: asKindRef(record.taskRef),
     status: asString(record.status),
     riskInput: asKindRef(record.riskInput),
@@ -3421,6 +3518,7 @@ export interface WarningCatalogView {
 export const readWarningCatalog = async (
   projectId: string,
   input: {
+    readonly riskInput?: KindRef;
     readonly spatialScopeRef?: KindRef;
     readonly triggerType?: string;
     readonly pageSize?: number;
@@ -3434,6 +3532,7 @@ export const readWarningCatalog = async (
       branch: C34_WARNING_READ_BRANCH,
       payload: {
         operation: "warning-catalog",
+        ...(input.riskInput === undefined ? {} : { riskInput: input.riskInput }),
         ...(input.spatialScopeRef === undefined ? {} : { spatialScopeRef: input.spatialScopeRef }),
         ...(input.triggerType === undefined ? {} : { triggerType: input.triggerType }),
         ...(input.pageSize === undefined ? {} : { pageSize: input.pageSize }),
@@ -3464,6 +3563,7 @@ export interface WarningTaskCatalogView {
 export const readWarningTaskCatalog = async (
   projectId: string,
   input: {
+    readonly riskInput?: KindRef;
     readonly spatialScopeRef?: KindRef;
     readonly status?: string;
     readonly pageSize?: number;
@@ -3477,6 +3577,7 @@ export const readWarningTaskCatalog = async (
       branch: C34_WARNING_READ_BRANCH,
       payload: {
         operation: "task-catalog",
+        ...(input.riskInput === undefined ? {} : { riskInput: input.riskInput }),
         ...(input.spatialScopeRef === undefined ? {} : { spatialScopeRef: input.spatialScopeRef }),
         ...(input.status === undefined ? {} : { status: input.status }),
         ...(input.pageSize === undefined ? {} : { pageSize: input.pageSize }),

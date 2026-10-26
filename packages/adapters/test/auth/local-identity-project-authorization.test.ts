@@ -3038,6 +3038,21 @@ describe.sequential("local identity and project authorization", () => {
 
     // 字段面严格只有那四项，入口资格不含来源范围、角色或会话凭证。
     const reviewerPresentation = await present(reviewerSession, "project-a");
+    const memberProjects = await access!.projectAccessPresentation.list!({
+      requestId: "ui-member-projects",
+      requestedAt: "2030-01-01T00:00:00.000Z",
+      sessionToken: reviewerSession,
+    });
+    expect(memberProjects.items.map((item) => item.projectId)).toContain("project-a");
+    expect(memberProjects.items).toHaveLength(1);
+    expect(memberProjects).not.toHaveProperty("sessionToken");
+    await expect(
+      access!.projectAccessPresentation.list!({
+        requestId: "ui-member-invalid-session",
+        requestedAt: "2030-01-01T00:00:00.000Z",
+        sessionToken: "invalid",
+      }),
+    ).rejects.toMatchObject({ details: { code: "SESSION_REVOKED" } });
     expect(Object.keys(reviewerPresentation).sort()).toEqual([
       "authorizationPolicyRef",
       "capabilities",
@@ -3099,6 +3114,12 @@ describe.sequential("local identity and project authorization", () => {
     await expect(present(reviewerSession, "project-a")).rejects.toMatchObject({
       details: { code: "AUTHORIZATION_DENIED" },
     });
+    const removedProjects = await access!.projectAccessPresentation.list!({
+      requestId: "ui-member-removed",
+      requestedAt: "2030-01-01T00:00:00.000Z",
+      sessionToken: reviewerSession,
+    });
+    expect(removedProjects.items).toHaveLength(0);
     expect(await auditCount()).toBe(auditBefore);
 
     // 原件读取仍逐次检查来源权限：补齐分支不等于来源可见。

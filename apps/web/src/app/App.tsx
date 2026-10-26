@@ -47,6 +47,8 @@ export type AppPropsV1 = Readonly<{
       }>
     | undefined;
   projectOptions?: AppShellPropsV1["projectOptions"];
+  projectOptionsMore?: AppShellPropsV1["projectOptionsMore"];
+  projectOptionsFailed?: AppShellPropsV1["projectOptionsFailed"];
   spatialScopeOptions?: AppShellPropsV1["spatialScopeOptions"];
   processNodeOptions?: AppShellPropsV1["processNodeOptions"];
   /**
@@ -591,6 +593,8 @@ const AppShellBody = ({
       capabilityFailure={props.capabilityFailure}
       systemAdministrator={props.systemAdministrator}
       projectOptions={props.projectOptions}
+      projectOptionsMore={props.projectOptionsMore}
+      projectOptionsFailed={props.projectOptionsFailed}
       spatialScopeOptions={props.spatialScopeOptions}
       processNodeOptions={props.processNodeOptions}
       onNavigate={navigate}

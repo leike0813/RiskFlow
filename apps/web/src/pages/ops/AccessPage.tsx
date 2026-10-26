@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useSystemConfirmationScope } from "../../components/ConfirmButton";
 import { StatusTag } from "../../components/StatusTag";
-import { VersionTag } from "../../components/VersionTag";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import {
   listSystemAccounts,
   listSystemMemberships,
@@ -68,42 +68,43 @@ const newCommandId = (action: string): string => {
 };
 
 /** 待确认意图：只带目标与版本，口令不在其中。 */
-type Intent =
+type IntentSummary = Readonly<{ action: string; target: string; impact: string }>;
+type Intent = (
   | {
       readonly action: "create-account";
       readonly commandId: string;
       readonly target: string;
       readonly loginName: string;
       readonly displayName: string;
-      readonly summary: readonly string[];
+      readonly expectedFacts: readonly string[];
     }
   | {
       readonly action: "disable-account";
       readonly commandId: string;
       readonly target: string;
       readonly expectedVersion: VersionRef;
-      readonly summary: readonly string[];
+      readonly expectedFacts: readonly string[];
     }
   | {
       readonly action: "reset-password";
       readonly commandId: string;
       readonly target: string;
       readonly expectedVersion: VersionRef;
-      readonly summary: readonly string[];
+      readonly expectedFacts: readonly string[];
     }
   | {
       readonly action: "open-project";
       readonly commandId: string;
       readonly target: string;
       readonly initialRiskManagerAccountId: string;
-      readonly summary: readonly string[];
+      readonly expectedFacts: readonly string[];
     }
   | {
       readonly action: "suspend-project";
       readonly commandId: string;
       readonly target: string;
       readonly expectedVersion: VersionRef;
-      readonly summary: readonly string[];
+      readonly expectedFacts: readonly string[];
     }
   | {
       readonly action: "revise-membership";
@@ -115,11 +116,22 @@ type Intent =
       readonly scopeRefs: readonly KindRef[];
       readonly roles: readonly string[];
       readonly status: string;
-      readonly summary: readonly string[];
-    };
+      readonly expectedFacts: readonly string[];
+    }
+) & { readonly summary: IntentSummary };
 
 const scopeKey = (ref: KindRef): string =>
   `${ref.kind}:${ref.reference.entityId}@${ref.reference.versionId}`;
+
+const accountLabel = (displayName: string, loginName: string): string => {
+  const display = displayName.trim();
+  const login = loginName.trim();
+  return display === ""
+    ? login || "账号（名称未登记）"
+    : login === ""
+      ? display
+      : `${display}（${login}）`;
+};
 
 export default function AccessPage() {
   const identity = useSystemRead((signal) => readSystemIdentity(signal), []);
@@ -260,7 +272,8 @@ export default function AccessPage() {
       scope,
       targets: [],
       inputVersions: [],
-      expectedFacts: current.summary,
+      expectedFacts: current.expectedFacts,
+      summary: current.summary,
       externalEffects: [SYSTEM_ACTION_LABEL[current.action] ?? current.action],
       impact: high ? "high" : "standard",
       commandId: request.commandId,
@@ -286,7 +299,7 @@ export default function AccessPage() {
   const actionHint = (action: string) => (can(action) ? undefined : "当前会话未获准该管理动作");
 
   return (
-    <OpsPage title="账号与工程开通" subtitle="系统管理员的六项真实管理动作，不依赖工程上下文">
+    <OpsPage title="账号与工程开通" subtitle="账号、成员与工程访问管理">
       <SystemReadView
         state={identity.state}
         title="系统管理身份"
@@ -317,10 +330,16 @@ export default function AccessPage() {
                 <Card title="最近一次管理命令结果" style={{ marginBottom: 16 }}>
                   <ul className="op-outcome-list">
                     {outcomes.map((outcome, index) => (
-                      <li key={`${outcome.action}-${index}`} className="op-muted">
-                        {SYSTEM_ACTION_LABEL[outcome.action] ?? outcome.action} ·{" "}
-                        <span className="mono">{outcome.target}</span> → 已登记{" "}
-                        <span className="mono">{outcome.code}</span>
+                      <li key={`${outcome.action}-${index}`}>
+                        <div className="op-muted">
+                          {SYSTEM_ACTION_LABEL[outcome.action] ?? outcome.action} → 已登记
+                        </div>
+                        <TechnicalDetails
+                          items={[
+                            { label: "操作对象", value: outcome.target },
+                            { label: "命令", value: outcome.code },
+                          ]}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -384,7 +403,13 @@ export default function AccessPage() {
                                     target: loginName,
                                     loginName,
                                     displayName,
-                                    summary: [
+                                    summary: {
+                                      action: "创建账号",
+                                      target: `新账号 ${accountLabel(displayName, loginName)}`,
+                                      impact:
+                                        "建立正常状态账号并标记首次改密；口令只在本次请求中提交，不保存或回显。",
+                                    },
+                                    expectedFacts: [
                                       `对象：新账号 ${loginName}`,
                                       `姓名：${displayName}`,
                                       "口令：只随本次请求提交，不在页面留存或回显",
@@ -407,135 +432,155 @@ export default function AccessPage() {
                           {accountList.length === 0 ? (
                             <p className="op-muted">当前没有已登记账号。</p>
                           ) : (
-                            <div className="op-table-wrap">
-                              <table className="op-table">
-                                <thead>
-                                  <tr>
-                                    <th scope="col">账号标识</th>
-                                    <th scope="col">登录名</th>
-                                    <th scope="col">姓名</th>
-                                    <th scope="col">状态</th>
-                                    <th scope="col">首次改密</th>
-                                    <th scope="col">重置口令</th>
-                                    <th scope="col">操作</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {accountList.map((account) => (
-                                    <tr key={account.accountRef.entityId}>
-                                      <td className="mono">
-                                        {account.accountRef.entityId}
-                                        <br />
-                                        <VersionTag>{account.accountRef.versionId}</VersionTag>
-                                      </td>
-                                      <td className="mono">{account.loginName}</td>
-                                      <td>{account.displayName}</td>
-                                      <td>
-                                        <StatusTag tone={STATUS_TONE[account.status] ?? "neutral"}>
-                                          {ACCOUNT_STATUS_LABEL[account.status] ?? account.status}
-                                        </StatusTag>
-                                      </td>
-                                      <td>
-                                        {account.passwordChangeRequired ? "需改密" : "无需改密"}
-                                      </td>
-                                      <td>
-                                        {resetAccountId === account.accountRef.entityId ? (
-                                          <div className="op-form-row">
-                                            <div className="op-form-field">
-                                              <label htmlFor="access-reset-password">
-                                                新口令（{account.loginName}）
-                                              </label>
-                                              <input
-                                                id="access-reset-password"
-                                                type="password"
-                                                autoComplete="new-password"
-                                                value={password}
-                                                onChange={(event) => {
-                                                  setPassword(event.target.value);
-                                                  setPendingIntent(null);
+                            <>
+                              <div className="op-table-wrap">
+                                <table className="op-table">
+                                  <thead>
+                                    <tr>
+                                      <th scope="col">账号</th>
+                                      <th scope="col">状态</th>
+                                      <th scope="col">首次改密</th>
+                                      <th scope="col">重置口令</th>
+                                      <th scope="col">操作</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {accountList.map((account) => (
+                                      <tr key={account.accountRef.entityId}>
+                                        <td>
+                                          <div>{account.displayName}</div>
+                                          <div className="op-muted">{account.loginName}</div>
+                                        </td>
+                                        <td>
+                                          <StatusTag
+                                            tone={STATUS_TONE[account.status] ?? "neutral"}
+                                          >
+                                            {ACCOUNT_STATUS_LABEL[account.status] ?? account.status}
+                                          </StatusTag>
+                                        </td>
+                                        <td>
+                                          {account.passwordChangeRequired ? "需改密" : "无需改密"}
+                                        </td>
+                                        <td>
+                                          {resetAccountId === account.accountRef.entityId ? (
+                                            <div className="op-form-row">
+                                              <div className="op-form-field">
+                                                <label htmlFor="access-reset-password">
+                                                  新口令（{account.loginName}）
+                                                </label>
+                                                <input
+                                                  id="access-reset-password"
+                                                  type="password"
+                                                  autoComplete="new-password"
+                                                  value={password}
+                                                  onChange={(event) => {
+                                                    setPassword(event.target.value);
+                                                    setPendingIntent(null);
+                                                  }}
+                                                />
+                                              </div>
+                                              <button
+                                                type="button"
+                                                className="op-btn"
+                                                disabled={password.length === 0}
+                                                onClick={() => {
+                                                  ask({
+                                                    action: "reset-password",
+                                                    commandId: newCommandId("reset-password"),
+                                                    target: account.accountRef.entityId,
+                                                    expectedVersion: account.accountRef,
+                                                    summary: {
+                                                      action: "重置账号口令",
+                                                      target: `账号 ${accountLabel(account.displayName, account.loginName)}`,
+                                                      impact:
+                                                        "替换口令并标记首次改密；既有会话按原撤销语义失效。",
+                                                    },
+                                                    expectedFacts: [
+                                                      `对象：账号 ${account.loginName}`,
+                                                      `精确标识：${account.accountRef.entityId}`,
+                                                      "口令：只随本次请求提交，不在页面留存或回显",
+                                                      "预计结果：账号口令被替换，并按密码策略标记首次改密",
+                                                      "副作用：该账号既有会话按原撤销语义失效；重复提交同一命令标识不重复生效",
+                                                    ],
+                                                  });
                                                 }}
-                                              />
+                                              >
+                                                确认重置
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="op-btn"
+                                                onClick={() => {
+                                                  setResetAccountId(null);
+                                                  setPassword("");
+                                                }}
+                                              >
+                                                取消
+                                              </button>
                                             </div>
+                                          ) : (
                                             <button
                                               type="button"
                                               className="op-btn"
-                                              disabled={password.length === 0}
+                                              disabled={!can("reset-password")}
+                                              title={actionHint("reset-password")}
                                               onClick={() => {
-                                                ask({
-                                                  action: "reset-password",
-                                                  commandId: newCommandId("reset-password"),
-                                                  target: account.accountRef.entityId,
-                                                  expectedVersion: account.accountRef,
-                                                  summary: [
-                                                    `对象：账号 ${account.loginName}`,
-                                                    `精确标识：${account.accountRef.entityId}`,
-                                                    "口令：只随本次请求提交，不在页面留存或回显",
-                                                    "预计结果：账号口令被替换，并按密码策略标记首次改密",
-                                                    "副作用：该账号既有会话按原撤销语义失效；重复提交同一命令标识不重复生效",
-                                                  ],
-                                                });
-                                              }}
-                                            >
-                                              确认重置
-                                            </button>
-                                            <button
-                                              type="button"
-                                              className="op-btn"
-                                              onClick={() => {
-                                                setResetAccountId(null);
+                                                setResetAccountId(account.accountRef.entityId);
                                                 setPassword("");
                                               }}
                                             >
-                                              取消
+                                              重置口令
                                             </button>
-                                          </div>
-                                        ) : (
+                                          )}
+                                        </td>
+                                        <td>
                                           <button
                                             type="button"
-                                            className="op-btn"
-                                            disabled={!can("reset-password")}
-                                            title={actionHint("reset-password")}
+                                            className="op-btn op-btn-danger"
+                                            disabled={
+                                              !can("disable-account") ||
+                                              account.status === "disabled"
+                                            }
+                                            title={actionHint("disable-account")}
                                             onClick={() => {
-                                              setResetAccountId(account.accountRef.entityId);
-                                              setPassword("");
+                                              ask({
+                                                action: "disable-account",
+                                                commandId: newCommandId("disable-account"),
+                                                target: account.accountRef.entityId,
+                                                expectedVersion: account.accountRef,
+                                                summary: {
+                                                  action: "停用账号",
+                                                  target: `账号 ${accountLabel(account.displayName, account.loginName)}`,
+                                                  impact:
+                                                    "停用后该账号不能再登录或发起会话；既有会话按原撤销语义失效。",
+                                                },
+                                                expectedFacts: [
+                                                  `对象：账号 ${account.loginName}`,
+                                                  `精确标识：${account.accountRef.entityId}`,
+                                                  `当前状态：${ACCOUNT_STATUS_LABEL[account.status] ?? account.status}`,
+                                                  "预计结果：账号停用后不能再登录或发起会话",
+                                                  "副作用：该账号既有会话按原撤销语义失效；重复提交同一命令标识不重复生效",
+                                                ],
+                                              });
                                             }}
                                           >
-                                            重置口令
+                                            停用账号
                                           </button>
-                                        )}
-                                      </td>
-                                      <td>
-                                        <button
-                                          type="button"
-                                          className="op-btn op-btn-danger"
-                                          disabled={
-                                            !can("disable-account") || account.status === "disabled"
-                                          }
-                                          title={actionHint("disable-account")}
-                                          onClick={() => {
-                                            ask({
-                                              action: "disable-account",
-                                              commandId: newCommandId("disable-account"),
-                                              target: account.accountRef.entityId,
-                                              expectedVersion: account.accountRef,
-                                              summary: [
-                                                `对象：账号 ${account.loginName}`,
-                                                `精确标识：${account.accountRef.entityId}`,
-                                                `当前状态：${ACCOUNT_STATUS_LABEL[account.status] ?? account.status}`,
-                                                "预计结果：账号停用后不能再登录或发起会话",
-                                                "副作用：该账号既有会话按原撤销语义失效；重复提交同一命令标识不重复生效",
-                                              ],
-                                            });
-                                          }}
-                                        >
-                                          停用账号
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <TechnicalDetails
+                                items={accountList.flatMap((account, index) => [
+                                  {
+                                    label: `账号 ${index + 1}`,
+                                    value: `${account.accountRef.entityId} · ${account.accountRef.versionId}`,
+                                  },
+                                ])}
+                              />
+                            </>
                           )}
                         </Card>
 
@@ -549,12 +594,25 @@ export default function AccessPage() {
                             disabled={!can("open-project")}
                             disabledHint={actionHint("open-project")}
                             onSubmit={(input) => {
+                              const manager = accountList.find(
+                                (account) =>
+                                  account.accountRef.entityId === input.initialRiskManagerAccountId,
+                              );
                               ask({
                                 action: "open-project",
                                 commandId: newCommandId("open-project"),
                                 target: input.projectId,
                                 initialRiskManagerAccountId: input.initialRiskManagerAccountId,
-                                summary: [
+                                summary: {
+                                  action: "开通工程",
+                                  target: "新工程（名称未登记）",
+                                  impact: `初始工程风险负责人：${
+                                    manager === undefined
+                                      ? "账号（名称未登记）"
+                                      : accountLabel(manager.displayName, manager.loginName)
+                                  }；只建立访问与成员事实，不代为登记业务修订或评估配置。`,
+                                },
+                                expectedFacts: [
                                   `对象：新工程 ${input.projectId}`,
                                   `初始工程风险负责人：${input.initialRiskManagerAccountId}`,
                                   "预计结果：工程访问进入开通状态",
@@ -569,101 +627,105 @@ export default function AccessPage() {
                           {projectList.length === 0 ? (
                             <p className="op-muted">当前没有已登记工程。</p>
                           ) : (
-                            <div className="op-table-wrap">
-                              <table className="op-table">
-                                <thead>
-                                  <tr>
-                                    <th scope="col">工程标识</th>
-                                    <th scope="col">访问状态</th>
-                                    <th scope="col">当前访问修订</th>
-                                    <th scope="col">操作</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {projectList.map((project) => (
-                                    <tr key={project.projectId}>
-                                      <td className="mono">{project.projectId}</td>
-                                      <td>
-                                        <StatusTag tone={STATUS_TONE[project.status] ?? "neutral"}>
-                                          {PROJECT_STATUS_LABEL[project.status] ?? project.status}
-                                        </StatusTag>
-                                      </td>
-                                      <td>
-                                        <span className="mono">
-                                          {project.accessRevisionRef.entityId}
-                                        </span>{" "}
-                                        <VersionTag>
-                                          {project.accessRevisionRef.versionId}
-                                        </VersionTag>
-                                      </td>
-                                      <td>
-                                        <button
-                                          type="button"
-                                          className="op-btn"
-                                          aria-pressed={selectedProjectId === project.projectId}
-                                          onClick={() => {
-                                            setSelectedProjectId(project.projectId);
-                                            setSelectedMembershipKey(null);
-                                          }}
-                                        >
-                                          查看成员
-                                        </button>{" "}
-                                        <button
-                                          type="button"
-                                          className="op-btn op-btn-danger"
-                                          disabled={
-                                            !can("suspend-project") ||
-                                            project.status === "suspended"
-                                          }
-                                          title={actionHint("suspend-project")}
-                                          onClick={() => {
-                                            ask({
-                                              action: "suspend-project",
-                                              commandId: newCommandId("suspend-project"),
-                                              target: project.projectId,
-                                              expectedVersion: project.accessRevisionRef,
-                                              summary: [
-                                                `对象：工程 ${project.projectId}`,
-                                                `当前访问修订：${project.accessRevisionRef.versionId}`,
-                                                "预计结果：工程访问进入暂停状态",
-                                                "副作用：工程内成员后续业务访问按服务端新权限判定；重复提交同一命令标识不重复生效",
-                                              ],
-                                            });
-                                          }}
-                                        >
-                                          暂停工程
-                                        </button>
-                                      </td>
+                            <>
+                              <div className="op-table-wrap">
+                                <table className="op-table">
+                                  <thead>
+                                    <tr>
+                                      <th scope="col">工程</th>
+                                      <th scope="col">访问状态</th>
+                                      <th scope="col">操作</th>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                                  </thead>
+                                  <tbody>
+                                    {projectList.map((project) => (
+                                      <tr key={project.projectId}>
+                                        <td>
+                                          <div>工程</div>
+                                          <div className="op-muted">名称未登记</div>
+                                        </td>
+                                        <td>
+                                          <StatusTag
+                                            tone={STATUS_TONE[project.status] ?? "neutral"}
+                                          >
+                                            {PROJECT_STATUS_LABEL[project.status] ?? project.status}
+                                          </StatusTag>
+                                        </td>
+                                        <td>
+                                          <button
+                                            type="button"
+                                            className="op-btn"
+                                            aria-pressed={selectedProjectId === project.projectId}
+                                            onClick={() => {
+                                              setSelectedProjectId(project.projectId);
+                                              setSelectedMembershipKey(null);
+                                            }}
+                                          >
+                                            查看成员
+                                          </button>{" "}
+                                          <button
+                                            type="button"
+                                            className="op-btn op-btn-danger"
+                                            disabled={
+                                              !can("suspend-project") ||
+                                              project.status === "suspended"
+                                            }
+                                            title={actionHint("suspend-project")}
+                                            onClick={() => {
+                                              ask({
+                                                action: "suspend-project",
+                                                commandId: newCommandId("suspend-project"),
+                                                target: project.projectId,
+                                                expectedVersion: project.accessRevisionRef,
+                                                summary: {
+                                                  action: "暂停工程访问",
+                                                  target: "工程（名称未登记）",
+                                                  impact:
+                                                    "工程访问进入暂停状态；工程内成员后续业务访问按服务端新权限判定。",
+                                                },
+                                                expectedFacts: [
+                                                  `对象：工程 ${project.projectId}`,
+                                                  `当前访问修订：${project.accessRevisionRef.versionId}`,
+                                                  "预计结果：工程访问进入暂停状态",
+                                                  "副作用：工程内成员后续业务访问按服务端新权限判定；重复提交同一命令标识不重复生效",
+                                                ],
+                                              });
+                                            }}
+                                          >
+                                            暂停工程
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <TechnicalDetails
+                                items={projectList.flatMap((project, index) => [
+                                  {
+                                    label: `工程 ${index + 1}`,
+                                    value: `${project.projectId} · 访问修订 ${project.accessRevisionRef.entityId} · ${project.accessRevisionRef.versionId}`,
+                                  },
+                                ])}
+                              />
+                            </>
                           )}
                         </Card>
 
                         <Card title="成员与空间范围">
-                          <div className="op-chips" role="group" aria-label="按工程选择成员目录">
-                            {projectList.map((project) => (
-                              <button
-                                key={project.projectId}
-                                type="button"
-                                className={`op-chip${
-                                  selectedProjectId === project.projectId ? " op-chip-active" : ""
-                                }`}
-                                aria-pressed={selectedProjectId === project.projectId}
-                                onClick={() => {
-                                  setSelectedProjectId(project.projectId);
-                                  setSelectedMembershipKey(null);
-                                }}
-                              >
-                                <span className="mono">{project.projectId}</span>
-                              </button>
-                            ))}
-                          </div>
+                          <p className="op-context">
+                            {selectedProjectId === null
+                              ? "请选择一个工程查看其成员与空间范围。"
+                              : "已选择工程 · 名称未登记"}
+                          </p>
+                          {selectedProjectId === null ? null : (
+                            <TechnicalDetails
+                              items={[{ label: "当前工程", value: selectedProjectId }]}
+                            />
+                          )}
 
                           {selectedProjectId === null ? (
-                            <p className="op-muted">请选择一个工程查看其成员与空间范围。</p>
+                            <p className="op-muted">请在上方工程列表选择“查看成员”。</p>
                           ) : (
                             <SystemReadView
                               state={memberships.state}
@@ -675,76 +737,108 @@ export default function AccessPage() {
                                   {membershipList.length === 0 ? (
                                     <p className="op-muted">该工程当前没有登记成员。</p>
                                   ) : (
-                                    <div className="op-table-wrap">
-                                      <table className="op-table">
-                                        <thead>
-                                          <tr>
-                                            <th scope="col">成员标识</th>
-                                            <th scope="col">账号标识</th>
-                                            <th scope="col">角色</th>
-                                            <th scope="col">空间范围</th>
-                                            <th scope="col">状态</th>
-                                            <th scope="col">操作</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {membershipList.map((membership) => (
-                                            <tr key={membership.membershipRef.entityId}>
-                                              <td className="mono">
-                                                {membership.membershipRef.entityId}
-                                                <br />
-                                                <VersionTag>
-                                                  {membership.membershipRef.versionId}
-                                                </VersionTag>
-                                              </td>
-                                              <td className="mono">
-                                                {membership.accountRef.entityId}
-                                              </td>
-                                              <td>
-                                                {membership.roles
-                                                  .map((role) => PRESET_ROLE_LABEL[role] ?? role)
-                                                  .join("、")}
-                                              </td>
-                                              <td>
-                                                {membership.spatialScopeRefs.length === 0
-                                                  ? "未分配"
-                                                  : membership.spatialScopeRefs
-                                                      .map((ref) => ref.reference.entityId)
-                                                      .join("、")}
-                                              </td>
-                                              <td>
-                                                <StatusTag
-                                                  tone={STATUS_TONE[membership.status] ?? "neutral"}
-                                                >
-                                                  {MEMBERSHIP_STATUS_LABEL[membership.status] ??
-                                                    membership.status}
-                                                </StatusTag>
-                                              </td>
-                                              <td>
-                                                <button
-                                                  type="button"
-                                                  className="op-btn"
-                                                  disabled={!can("revise-membership")}
-                                                  title={actionHint("revise-membership")}
-                                                  onClick={() => {
-                                                    setSelectedMembershipKey(
-                                                      membership.membershipRef.entityId,
-                                                    );
-                                                    setDraftRoles(membership.roles);
-                                                    setDraftScopes(
-                                                      membership.spatialScopeRefs.map(scopeKey),
-                                                    );
-                                                    setDraftStatus(membership.status);
-                                                  }}
-                                                >
-                                                  修订
-                                                </button>
-                                              </td>
+                                    <>
+                                      <div className="op-table-wrap">
+                                        <table className="op-table">
+                                          <thead>
+                                            <tr>
+                                              <th scope="col">成员</th>
+                                              <th scope="col">角色</th>
+                                              <th scope="col">空间范围</th>
+                                              <th scope="col">状态</th>
+                                              <th scope="col">操作</th>
                                             </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
+                                          </thead>
+                                          <tbody>
+                                            {membershipList.map((membership) => {
+                                              const account = accountList.find(
+                                                (item) =>
+                                                  item.accountRef.entityId ===
+                                                  membership.accountRef.entityId,
+                                              );
+                                              return (
+                                                <tr key={membership.membershipRef.entityId}>
+                                                  <td>
+                                                    <div>
+                                                      {account?.displayName ?? "账号名称未登记"}
+                                                    </div>
+                                                    <div className="op-muted">
+                                                      {account?.loginName ?? "登录名未登记"}
+                                                    </div>
+                                                  </td>
+                                                  <td>
+                                                    {membership.roles
+                                                      .map(
+                                                        (role) => PRESET_ROLE_LABEL[role] ?? role,
+                                                      )
+                                                      .join("、")}
+                                                  </td>
+                                                  <td>
+                                                    {membership.spatialScopeRefs.length === 0
+                                                      ? "未分配"
+                                                      : `${membership.spatialScopeRefs.length} 个`}
+                                                  </td>
+                                                  <td>
+                                                    <StatusTag
+                                                      tone={
+                                                        STATUS_TONE[membership.status] ?? "neutral"
+                                                      }
+                                                    >
+                                                      {MEMBERSHIP_STATUS_LABEL[membership.status] ??
+                                                        membership.status}
+                                                    </StatusTag>
+                                                  </td>
+                                                  <td>
+                                                    <button
+                                                      type="button"
+                                                      className="op-btn"
+                                                      disabled={!can("revise-membership")}
+                                                      title={actionHint("revise-membership")}
+                                                      onClick={() => {
+                                                        setSelectedMembershipKey(
+                                                          membership.membershipRef.entityId,
+                                                        );
+                                                        setDraftRoles(membership.roles);
+                                                        setDraftScopes(
+                                                          membership.spatialScopeRefs.map(scopeKey),
+                                                        );
+                                                        setDraftStatus(membership.status);
+                                                      }}
+                                                    >
+                                                      修订
+                                                    </button>
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                      <TechnicalDetails
+                                        items={membershipList.flatMap((membership, index) => [
+                                          {
+                                            label: `成员 ${index + 1}`,
+                                            value: `${membership.membershipRef.entityId} · ${membership.membershipRef.versionId}`,
+                                          },
+                                          {
+                                            label: `成员账号 ${index + 1}`,
+                                            value: `${membership.accountRef.entityId} · ${membership.accountRef.versionId}`,
+                                          },
+                                          {
+                                            label: `成员空间 ${index + 1}`,
+                                            value:
+                                              membership.spatialScopeRefs.length === 0
+                                                ? "未分配"
+                                                : membership.spatialScopeRefs
+                                                    .map(
+                                                      (ref) =>
+                                                        `${ref.reference.entityId} · ${ref.reference.versionId}`,
+                                                    )
+                                                    .join(" · "),
+                                          },
+                                        ])}
+                                      />
+                                    </>
                                   )}
 
                                   <SystemReadView
@@ -757,48 +851,59 @@ export default function AccessPage() {
                                         {scopeList.length === 0 ? (
                                           <p className="op-muted">该工程当前没有登记空间范围。</p>
                                         ) : (
-                                          <div className="op-table-wrap">
-                                            <table className="op-table">
-                                              <thead>
-                                                <tr>
-                                                  <th scope="col">范围标识</th>
-                                                  <th scope="col">范围引用</th>
-                                                  <th scope="col">父范围</th>
-                                                  <th scope="col">状态</th>
-                                                </tr>
-                                              </thead>
-                                              <tbody>
-                                                {scopeList.map((scope) => (
-                                                  <tr key={scope.scopeId}>
-                                                    <td className="mono">{scope.scopeId}</td>
-                                                    <td className="mono">
-                                                      {scope.scopeRef.reference.entityId}
-                                                    </td>
-                                                    <td className="mono">
-                                                      {scope.parentScopeRef === undefined
-                                                        ? "根范围"
-                                                        : scope.parentScopeRef.reference.entityId}
-                                                    </td>
-                                                    <td>
-                                                      <StatusTag
-                                                        tone={
-                                                          STATUS_TONE[scope.status] ?? "neutral"
-                                                        }
-                                                      >
-                                                        {SCOPE_STATUS_LABEL[scope.status] ??
-                                                          scope.status}
-                                                      </StatusTag>
-                                                    </td>
+                                          <>
+                                            <div className="op-table-wrap">
+                                              <table className="op-table">
+                                                <thead>
+                                                  <tr>
+                                                    <th scope="col">空间范围</th>
+                                                    <th scope="col">状态</th>
                                                   </tr>
-                                                ))}
-                                              </tbody>
-                                            </table>
-                                          </div>
+                                                </thead>
+                                                <tbody>
+                                                  {scopeList.map((scope) => (
+                                                    <tr key={scope.scopeId}>
+                                                      <td>
+                                                        <div>空间范围</div>
+                                                        <div className="op-muted">名称未登记</div>
+                                                      </td>
+                                                      <td>
+                                                        <StatusTag
+                                                          tone={
+                                                            STATUS_TONE[scope.status] ?? "neutral"
+                                                          }
+                                                        >
+                                                          {SCOPE_STATUS_LABEL[scope.status] ??
+                                                            scope.status}
+                                                        </StatusTag>
+                                                      </td>
+                                                    </tr>
+                                                  ))}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                            <TechnicalDetails
+                                              items={scopeList.flatMap((scope, index) => [
+                                                {
+                                                  label: `空间范围 ${index + 1}`,
+                                                  value: `${scope.scopeId} · ${scope.scopeRef.reference.entityId} · ${scope.scopeRef.reference.versionId}`,
+                                                },
+                                                ...(scope.parentScopeRef === undefined
+                                                  ? []
+                                                  : [
+                                                      {
+                                                        label: `父范围 ${index + 1}`,
+                                                        value: `${scope.parentScopeRef.reference.entityId} · ${scope.parentScopeRef.reference.versionId}`,
+                                                      },
+                                                    ]),
+                                              ])}
+                                            />
+                                          </>
                                         )}
 
                                         {selectedMembershipKey === null ? null : (
                                           <div className="op-form" style={{ marginTop: 16 }}>
-                                            <h4>修订成员 {selectedMembershipKey}</h4>
+                                            <h4>成员权限修订</h4>
                                             <div className="op-form-field">
                                               <span className="op-muted">角色</span>
                                               <div
@@ -897,6 +1002,20 @@ export default function AccessPage() {
                                                   if (selectedMembership === undefined) return;
                                                   const targetAccountId =
                                                     selectedMembership.accountRef.entityId;
+                                                  const targetAccount =
+                                                    accounts.state.kind === "ready"
+                                                      ? accounts.state.value.find(
+                                                          (item) =>
+                                                            item.accountRef.entityId ===
+                                                            targetAccountId,
+                                                        )
+                                                      : undefined;
+                                                  const previousRoles = selectedMembership.roles
+                                                    .map((role) => PRESET_ROLE_LABEL[role] ?? role)
+                                                    .join("、");
+                                                  const nextRoles = draftRoles
+                                                    .map((role) => PRESET_ROLE_LABEL[role] ?? role)
+                                                    .join("、");
                                                   ask({
                                                     action: "revise-membership",
                                                     commandId: newCommandId("revise-membership"),
@@ -914,7 +1033,21 @@ export default function AccessPage() {
                                                       .map((scope) => scope.scopeRef),
                                                     roles: draftRoles,
                                                     status: draftStatus,
-                                                    summary: [
+                                                    summary: {
+                                                      action:
+                                                        draftStatus === "removed"
+                                                          ? "移除成员访问"
+                                                          : "修订成员访问",
+                                                      target: accountLabel(
+                                                        targetAccount?.displayName ?? "",
+                                                        targetAccount?.loginName ?? "",
+                                                      ),
+                                                      impact: `角色由“${previousRoles}”调整为“${nextRoles}”；空间范围由 ${selectedMembership.spatialScopeRefs.length} 个调整为 ${draftScopes.length} 个；状态设为“${
+                                                        MEMBERSHIP_STATUS_LABEL[draftStatus] ??
+                                                        draftStatus
+                                                      }”。后续访问按新授权判定，历史审计保留。`,
+                                                    },
+                                                    expectedFacts: [
                                                       `工程：${selectedProjectId}`,
                                                       `成员：${selectedMembershipKey}`,
                                                       `账号：${targetAccountId}`,

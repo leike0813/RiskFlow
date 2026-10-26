@@ -1,10 +1,9 @@
 import { useSearchParams } from "react-router-dom";
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { SectionTabs } from "../components/SectionTabs";
 import { PageStateView } from "../components/PageStateView";
 import { clientError } from "../api/client";
-import { useEngineering, usePageQuery } from "../api/engineering";
+import { usePageQuery } from "../api/engineering";
 import {
   readCurrentReleaseSet,
   readKnowledgeRelease,
@@ -21,7 +20,6 @@ interface ProcessModelFacts {
 }
 
 export default function ProcessModelPage() {
-  const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
   const releases = searchParams.getAll("release");
   const releaseVersions = searchParams.getAll("releaseVersion");
@@ -58,10 +56,7 @@ export default function ProcessModelPage() {
   );
 
   return (
-    <AppShell
-      activeNav="identification"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
@@ -106,6 +101,6 @@ export default function ProcessModelPage() {
           }
         </PageStateView>
       </div>
-    </AppShell>
+    </>
   );
 }

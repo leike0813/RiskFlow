@@ -248,6 +248,18 @@ export const EngineeringWorkspaceReadPayloadV1Schema = z.discriminatedUnion("kin
     pageSize: workspacePageSize.optional(),
   }),
   z.strictObject({
+    kind: z.literal("project-revisions"),
+    cursor: workspaceCursor.optional(),
+    pageSize: workspacePageSize.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("spatial-revisions"),
+    /** 空间目录固定读取该精确工程修订下的登记区段。 */
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    cursor: workspaceCursor.optional(),
+    pageSize: workspacePageSize.optional(),
+  }),
+  z.strictObject({
     kind: z.literal("conversion-failure"),
     conversionRef: StructuredDocumentConversionRefV1Schema,
   }),
@@ -388,6 +400,16 @@ export const EngineeringWorkspaceReadSuccessV1Schema = z.discriminatedUnion("kin
     items: z
       .array(EngineeringWorkspaceCleaningExclusionV1Schema)
       .max(ENGINEERING_WORKSPACE_PAGE_SIZE_MAX_V1),
+    nextCursor: workspaceCursor.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("project-revisions"),
+    items: z.array(ProjectBusinessRevisionV1Schema).max(ENGINEERING_WORKSPACE_PAGE_SIZE_MAX_V1),
+    nextCursor: workspaceCursor.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("spatial-revisions"),
+    items: z.array(SpatialBusinessRevisionV1Schema).max(ENGINEERING_WORKSPACE_PAGE_SIZE_MAX_V1),
     nextCursor: workspaceCursor.optional(),
   }),
   z.strictObject({

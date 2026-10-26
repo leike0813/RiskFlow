@@ -1,32 +1,80 @@
-/* 智能 Agent 全屏工作台（/agent）与任务详情（/agent/tasks/:taskId）。
-   布局沿 v2 P-AG-02/P-AG-03 的分区与视觉层级，改为按真实数据长度滚动，不再固定取景高度。 */
+/* 智能助手工作台（/agent）与任务详情：紧凑纵向排列，内容按真实数据长度滚动。 */
 
 .awb-page {
   display: flex;
   flex-direction: column;
 }
 
-.awb-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.awb-col {
-  min-width: 0;
+.awb-sections {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
-.awb-col--side {
-  grid-column: 2;
+.awb-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.awb-col--wide {
+.awb-task-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.awb-task-item:last-child {
+  border-bottom: 0;
+}
+
+.awb-task-open {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.awb-task-open:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.awb-task-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.awb-task-meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+
+.awb-task-state {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.awb-task-item > .technical-details {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  padding-top: 4px;
 }
 
 .awb-task-head {
@@ -37,7 +85,6 @@
   margin-bottom: 10px;
   font-size: 14px;
   font-weight: 600;
-  word-break: break-all;
 }
 
 .awb-launch {
@@ -82,10 +129,10 @@
 }
 
 .agd-sections {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-items: start;
+  min-width: 0;
 }
 
 .agd-refs {

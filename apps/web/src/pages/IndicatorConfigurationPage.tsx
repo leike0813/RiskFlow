@@ -1,17 +1,48 @@
-import AppShell from "../components/AppShell";
 import { Card } from "../components/Card";
 import { SectionTabs } from "../components/SectionTabs";
-import { VersionTag } from "../components/VersionTag";
-import { useEngineering } from "../api/engineering";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { AxisScoringStrategyView, GovernanceBodyView } from "../api/operations";
 import {
   GovernanceCatalogSection,
+  GovernanceStats,
   INDICATOR_CONFIGURATION_LABELS_V1,
   INDICATOR_CONFIGURATION_TYPES_V1,
   KNOWLEDGE_ROUTE_TITLES_V1,
   knowledgeTabs,
 } from "./knowledgeShared";
 import "./governance.css";
+
+const ORIGIN_LABEL: Record<string, string> = {
+  "source-field": "资料字段",
+  "monitoring-value": "监测读数",
+  "monitoring-feature": "监测特征",
+};
+
+const METRIC_LABEL: Record<string, string> = {
+  value: "原始读数",
+  "short-term-slope": "短期斜率",
+  acceleration: "加速度",
+  "dominant-frequency": "主频",
+  "anomaly-score": "异常评分",
+};
+
+const COMPARISON_LABEL: Record<string, string> = {
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+};
+
+const JOINT_TRIGGER_LABEL: Record<string, string> = {
+  "all-of": "全部监测阈值同时满足",
+  "any-of": "任一监测阈值满足",
+  "at-least": "至少达到指定数量的监测阈值",
+};
+
+const strategyText = (axis: AxisScoringStrategyView): string =>
+  axis.kind === "weighted-average"
+    ? `加权平均${axis.rounding === undefined ? "" : ` · 保留 ${axis.rounding.decimalScale} 位小数`}`
+    : "取各指标最大分值";
 
 /**
  * 指标体系与量化标准：七类配置各自独立读取与呈现。
@@ -20,18 +51,13 @@ import "./governance.css";
  * 不改名称也不换当前版本。页面只读，不新建发布流程。
  */
 export default function IndicatorConfigurationPage() {
-  const { selector } = useEngineering();
-
   return (
-    <AppShell
-      activeNav="knowledge"
-      agentContext={selector.projectId === null ? [] : [selector.projectId]}
-    >
+    <>
       <div className="page">
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/indicators"]}</h1>
-            <p className="page-subtitle">指标、映射、权重、评分策略与两类阈值的精确版本（只读）</p>
+            <p className="page-subtitle">指标、字段映射、权重、评分策略与两类阈值</p>
           </div>
         </header>
 
@@ -49,25 +75,38 @@ export default function IndicatorConfigurationPage() {
           </div>
         ))}
       </div>
-    </AppShell>
+    </>
   );
 }
 
 /** 七类配置的正文呈现：配置头与各自身份字段都来自所选精确版本。 */
 function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
   switch (body.definitionType) {
-    case "indicator-system":
+    case "indicator-system": {
+      const probability = body.indicators.filter(
+        (item) => item.indicatorType === "发生可能性评估指标",
+      ).length;
+      const consequence = body.indicators.filter(
+        (item) => item.indicatorType === "后果严重性评估指标",
+      ).length;
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
+          <GovernanceStats
+            items={[
+              { label: "指标项", value: body.indicators.length },
+              { label: "指标分组", value: new Set(body.indicators.map((item) => item.group)).size },
+              { label: "可能性指标", value: probability },
+              { label: "严重性指标", value: consequence },
+            ]}
+          />
           <ul className="gov-entry-list">
             {body.indicators.map((indicator) => (
               <li key={indicator.indicatorId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{indicator.indicatorId}</span>
-                  <span>{indicator.indicatorType}</span>
-                  <span>{indicator.group}</span>
-                  <span>{indicator.valueKind}</span>
+                  <span className="gov-entry-title">{indicator.name ?? "名称未登记"}</span>
+                  <span>
+                    {indicator.group} · {indicator.indicatorType}
+                  </span>
                 </div>
                 <div className="gov-field-grid">
                   <div className="gov-field">
@@ -75,11 +114,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                     <div>{indicator.canonicalUnit ?? "不适用"}</div>
                   </div>
                   <div className="gov-field">
-                    <div className="gov-field-label">量化区间引用</div>
-                    <div className="mono">
-                      {indicator.quantizationIntervalRef.entityId}@
-                      {indicator.quantizationIntervalRef.versionId}
-                    </div>
+                    <div className="gov-field-label">量化区间</div>
                     {/* 量化区间没有独立登记正文：保留原引用并如实说明无已登记关联，不提供假跳转。 */}
                     <div className="kme-empty">无已登记关联的量化区间正文</div>
                   </div>
@@ -91,32 +126,52 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
               </li>
             ))}
           </ul>
+          <TechnicalDetails
+            items={body.indicators.flatMap((indicator) => [
+              { label: indicator.group, value: indicator.indicatorId },
+              {
+                label: "量化区间",
+                value: `${indicator.quantizationIntervalRef.entityId}@${indicator.quantizationIntervalRef.versionId}`,
+              },
+            ])}
+          />
         </div>
       );
+    }
     case "indicator-field-mapping":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
+          <GovernanceStats
+            items={[
+              { label: "字段映射", value: body.mappings.length },
+              {
+                label: "需换算单位",
+                value: body.mappings.filter((item) => item.conversion.kind === "affine").length,
+              },
+            ]}
+          />
           <ul className="gov-entry-list">
             {body.mappings.map((mapping) => (
               <li key={mapping.mappingId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{mapping.mappingId}</span>
-                  <span className="mono">→ {mapping.targetIndicatorId}</span>
+                  <span className="gov-entry-title">字段映射</span>
+                  <span className="kme-field-value">目标指标名称未登记</span>
                 </div>
                 <div className="gov-field-grid">
                   <div className="gov-field">
                     <div className="gov-field-label">来源</div>
-                    <div className="mono">{mapping.origin.kind}</div>
+                    <div>{ORIGIN_LABEL[mapping.origin.kind] ?? "其他来源"}</div>
                     {mapping.origin.kind === "source-field" ? (
-                      <div className="mono">
+                      <div>
                         {mapping.origin.documentType ?? "—"} ·{" "}
                         {mapping.origin.fieldPath?.join(" / ") ?? "—"}
                       </div>
                     ) : (
                       <div>
-                        {mapping.origin.monitoringIndicator ?? "—"} ·{" "}
-                        {mapping.origin.parameterCode ?? "—"} · {mapping.origin.metric ?? "—"}
+                        {mapping.origin.monitoringIndicator ?? "—"}
+                        {mapping.origin.metric === undefined
+                          ? ""
+                          : ` · ${METRIC_LABEL[mapping.origin.metric] ?? "监测特征"}`}
                       </div>
                     )}
                   </div>
@@ -128,14 +183,24 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                   </div>
                   <div className="gov-field">
                     <div className="gov-field-label">换算</div>
-                    <div className="mono">
-                      {mapping.conversion.kind}
+                    <div>
                       {mapping.conversion.kind === "affine"
-                        ? ` × ${mapping.conversion.scale ?? "—"} + ${mapping.conversion.offset ?? "—"}`
-                        : ""}
+                        ? `× ${mapping.conversion.scale} + ${mapping.conversion.offset}`
+                        : "单位一致，无需换算"}
                     </div>
                   </div>
                 </div>
+                <TechnicalDetails
+                  items={[
+                    { label: "字段映射", value: mapping.mappingId },
+                    { label: "目标指标", value: mapping.targetIndicatorId },
+                    ...(mapping.origin.kind === "source-field"
+                      ? []
+                      : mapping.origin.parameterCode === undefined
+                        ? []
+                        : [{ label: "参数编码", value: mapping.origin.parameterCode }]),
+                  ]}
+                />
               </li>
             ))}
           </ul>
@@ -144,71 +209,81 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
     case "weight-set":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
-          <div className="gov-field-grid">
-            <div className="gov-field">
-              <div className="gov-field-label">权重集</div>
-              <div>
-                {body.weightSet.weightSetId}@{body.weightSet.weightSetVersion}
-              </div>
-            </div>
-            <div className="gov-field">
-              <div className="gov-field-label">来源</div>
-              <div className="mono">
-                {body.weightSet.sourceRef.entityId}@{body.weightSet.sourceRef.versionId}
-              </div>
-            </div>
-          </div>
+          <GovernanceStats
+            items={[
+              { label: "可能性指标", value: body.weightSet.possibilityWeights.length },
+              { label: "后果指标", value: body.weightSet.consequenceWeights.length },
+            ]}
+          />
           <div className="gov-wide-table">
             <Card title="可能性权重">
-              <ul className="gov-entry-list">
-                {body.weightSet.possibilityWeights.map((weight) => (
-                  <li key={weight.indicatorId} className="gov-entry-item">
-                    <span className="mono">{weight.indicatorId}</span>{" "}
-                    <span>{weight.basisPoints}</span>
-                  </li>
-                ))}
-              </ul>
+              <WeightTable weights={body.weightSet.possibilityWeights} />
             </Card>
             <Card title="后果权重">
-              <ul className="gov-entry-list">
-                {body.weightSet.consequenceWeights.map((weight) => (
-                  <li key={weight.indicatorId} className="gov-entry-item">
-                    <span className="mono">{weight.indicatorId}</span>{" "}
-                    <span>{weight.basisPoints}</span>
-                  </li>
-                ))}
-              </ul>
+              <WeightTable weights={body.weightSet.consequenceWeights} />
             </Card>
           </div>
+          <TechnicalDetails
+            items={[
+              {
+                label: "权重集",
+                value: `${body.weightSet.weightSetId}@${body.weightSet.weightSetVersion}`,
+              },
+              {
+                label: "权重来源",
+                value: `${body.weightSet.sourceRef.entityId}@${body.weightSet.sourceRef.versionId}`,
+              },
+              ...body.weightSet.possibilityWeights.map((weight) => ({
+                label: "可能性权重",
+                value: `${weight.indicatorId} · ${weight.basisPoints}`,
+              })),
+              ...body.weightSet.consequenceWeights.map((weight) => ({
+                label: "后果权重",
+                value: `${weight.indicatorId} · ${weight.basisPoints}`,
+              })),
+            ]}
+          />
         </div>
       );
     case "scoring-strategy":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
           <div className="gov-field-grid">
             <StrategyAxis title="可能性轴" axis={body.strategy.possibility} />
             <StrategyAxis title="后果轴" axis={body.strategy.consequence} />
           </div>
+          <TechnicalDetails
+            items={[
+              ...(body.strategy.possibility.weightSetRef === undefined
+                ? []
+                : [
+                    {
+                      label: "可能性权重集",
+                      value: `${body.strategy.possibility.weightSetRef.entityId}@${body.strategy.possibility.weightSetRef.versionId}`,
+                    },
+                  ]),
+              ...(body.strategy.consequence.weightSetRef === undefined
+                ? []
+                : [
+                    {
+                      label: "后果权重集",
+                      value: `${body.strategy.consequence.weightSetRef.entityId}@${body.strategy.consequence.weightSetRef.versionId}`,
+                    },
+                  ]),
+            ]}
+          />
         </div>
       );
     case "risk-acceptance-threshold":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
-          <div className="gov-field">
-            <div className="gov-field-label">风险矩阵</div>
-            <div className="mono">
-              {body.riskMatrixRef.entityId}@{body.riskMatrixRef.versionId}
-            </div>
-          </div>
+          <GovernanceStats items={[{ label: "可接受阈值", value: body.thresholds.length }]} />
           <ul className="gov-entry-list">
-            {body.thresholds.map((threshold) => (
+            {body.thresholds.map((threshold, index) => (
               <li key={threshold.thresholdId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{threshold.thresholdId}</span>
-                  <span>最高可接受等级 {threshold.maximumAcceptedLevelId}</span>
+                  <span className="gov-entry-title">可接受阈值 {index + 1}</span>
+                  <span>最高可接受等级名称未登记</span>
                 </div>
                 <div className="gov-field-grid">
                   <div className="gov-field">
@@ -216,68 +291,96 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                     <div>{conditionText(threshold.applicabilityConditions)}</div>
                   </div>
                 </div>
+                <TechnicalDetails
+                  items={[{ label: "最高可接受等级", value: threshold.maximumAcceptedLevelId }]}
+                />
               </li>
             ))}
           </ul>
+          <TechnicalDetails
+            items={[
+              {
+                label: "风险矩阵",
+                value: `${body.riskMatrixRef.entityId}@${body.riskMatrixRef.versionId}`,
+              },
+              ...body.thresholds.map((threshold) => ({
+                label: "阈值",
+                value: threshold.thresholdId,
+              })),
+            ]}
+          />
         </div>
       );
     case "monitoring-warning-threshold":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
-          <div className="gov-field">
-            <div className="gov-field-label">风险矩阵</div>
-            <div className="mono">
-              {body.riskMatrixRef.entityId}@{body.riskMatrixRef.versionId}
-            </div>
-          </div>
+          <GovernanceStats items={[{ label: "监测预警阈值", value: body.thresholds.length }]} />
           <ul className="gov-entry-list">
             {body.thresholds.map((threshold) => (
               <li key={threshold.thresholdId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{threshold.thresholdId}</span>
-                  <span>{threshold.monitoringIndicator}</span>
-                  <span className="mono">{threshold.parameterCode}</span>
-                  <span>{threshold.metric}</span>
-                  <span>{threshold.unit}</span>
+                  <span className="gov-entry-title">{threshold.monitoringIndicator}</span>
+                  <span>{METRIC_LABEL[threshold.metric] ?? "监测特征"}</span>
+                  {threshold.unit !== undefined && <span>单位 {threshold.unit}</span>}
                 </div>
                 <div className="gov-field">
                   <div className="gov-field-label">越限判据</div>
-                  <div className="mono">
-                    {threshold.comparison.operator}
+                  <div>
+                    {COMPARISON_LABEL[threshold.comparison.operator] ??
+                      threshold.comparison.operator}{" "}
                     {threshold.comparison.boundary === undefined
                       ? ` [${threshold.comparison.lower ?? "—"}, ${threshold.comparison.upper ?? "—"}]`
                       : ` ${threshold.comparison.boundary}`}
                   </div>
                 </div>
-                <div>预警等级 {threshold.warningLevelId}</div>
+                <div>预警等级名称未登记</div>
+                <TechnicalDetails
+                  items={[{ label: "预警等级", value: threshold.warningLevelId }]}
+                />
               </li>
             ))}
           </ul>
+          <TechnicalDetails
+            items={[
+              {
+                label: "风险矩阵",
+                value: `${body.riskMatrixRef.entityId}@${body.riskMatrixRef.versionId}`,
+              },
+              ...body.thresholds.flatMap((threshold) => [
+                { label: "阈值", value: threshold.thresholdId },
+                { label: "参数编码", value: threshold.parameterCode },
+              ]),
+            ]}
+          />
         </div>
       );
     case "joint-trigger-policy":
       return (
         <div className="gov-section-body">
-          <ConfigurationHeader body={body} />
+          <GovernanceStats items={[{ label: "联合触发规则", value: body.rules.length }]} />
           <ul className="gov-entry-list">
-            {body.rules.map((rule) => (
+            {body.rules.map((rule, index) => (
               <li key={rule.ruleId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{rule.ruleId}</span>
-                  <span className="mono">{rule.operator}</span>
-                  {rule.count !== undefined && <span>命中 {rule.count}</span>}
+                  <span className="gov-entry-title">联合触发规则 {index + 1}</span>
+                  <span>{JOINT_TRIGGER_LABEL[rule.operator] ?? "联合触发"}</span>
+                  {rule.count !== undefined && <span>至少 {rule.count} 项</span>}
                 </div>
                 <div className="gov-field-grid">
-                  <div className="gov-field">
-                    <div className="gov-field-label">监测阈值</div>
-                    <div className="mono">{rule.monitoringThresholdIds.join("、")}</div>
-                  </div>
                   <div className="gov-field">
                     <div className="gov-field-label">适用条件</div>
                     <div>{conditionText(rule.applicabilityConditions)}</div>
                   </div>
                 </div>
+                <TechnicalDetails
+                  items={[
+                    { label: "联合触发规则", value: rule.ruleId },
+                    ...rule.monitoringThresholdIds.map((thresholdId) => ({
+                      label: "关联监测阈值",
+                      value: thresholdId,
+                    })),
+                  ]}
+                />
               </li>
             ))}
           </ul>
@@ -299,18 +402,37 @@ function StrategyAxis({
   return (
     <div className="gov-field">
       <div className="gov-field-label">{title}</div>
-      <div className="mono">{axis.kind}</div>
-      {axis.weightSetRef !== undefined && (
-        <div className="mono">
-          {axis.weightSetRef.entityId}@{axis.weightSetRef.versionId}
-        </div>
-      )}
-      {axis.rounding !== undefined && (
-        <div>
-          取整：{axis.rounding.mode} · {axis.rounding.decimalScale} 位小数
-        </div>
-      )}
+      <div>{strategyText(axis)}</div>
     </div>
+  );
+}
+
+/** 权重表：指标名称未在配置读面登记时，保留指标引用为辅助信息。 */
+function WeightTable({
+  weights,
+}: {
+  readonly weights: readonly { readonly indicatorId: string; readonly basisPoints: number }[];
+}) {
+  return (
+    <table className="data-table">
+      <thead>
+        <tr>
+          <th>指标</th>
+          <th className="gov-num">权重（基点）</th>
+        </tr>
+      </thead>
+      <tbody>
+        {weights.map((weight) => (
+          <tr key={weight.indicatorId}>
+            <td>
+              <div>名称未登记</div>
+              <TechnicalDetails items={[{ label: "指标", value: weight.indicatorId }]} />
+            </td>
+            <td className="gov-num">{weight.basisPoints}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -323,29 +445,4 @@ function conditionText(
     : conditions
         .map((condition) => `${condition.dimension}：${condition.values.join("、")}`)
         .join("；");
-}
-
-/** 配置头：原包所属工程修订与配置兼容集合身份。 */
-function ConfigurationHeader({
-  body,
-}: {
-  readonly body: Extract<GovernanceBodyView, { readonly header: unknown }>;
-}) {
-  return (
-    <div className="gov-field-grid">
-      <div className="gov-field">
-        <div className="gov-field-label">工程修订</div>
-        <VersionTag>
-          {body.header.projectRevisionRef.reference.entityId}@
-          {body.header.projectRevisionRef.reference.versionId}
-        </VersionTag>
-      </div>
-      <div className="gov-field">
-        <div className="gov-field-label">配置集合</div>
-        <VersionTag>
-          {body.header.configurationSetRef.entityId}@{body.header.configurationSetRef.versionId}
-        </VersionTag>
-      </div>
-    </div>
-  );
 }

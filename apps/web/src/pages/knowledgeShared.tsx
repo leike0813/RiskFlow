@@ -5,6 +5,7 @@ import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { clientError } from "../api/client";
 import { useEngineering, usePageQuery } from "../api/engineering";
 import type {
@@ -19,6 +20,7 @@ import {
   readKnowledgeRelease,
   readKnowledgeRevision,
 } from "../api/operations";
+import "./governance.css";
 
 /** 治理域的规范地址与标题：路由、页面与内部链接共用同一份来源。 */
 export const KNOWLEDGE_ROUTE_TITLES_V1 = {
@@ -35,6 +37,28 @@ export const KNOWLEDGE_ROUTE_TITLES_V1 = {
 } as const;
 
 export type KnowledgeRoutePathV1 = keyof typeof KNOWLEDGE_ROUTE_TITLES_V1;
+
+/** 知识对象类型的业务名称；目录与概览共用，不把契约枚举直接展示给用户。 */
+export const DEFINITION_TYPE_LABELS_V1 = {
+  "process-model": "工序模型",
+  "risk-mechanism": "风险源清单",
+  "standard-library": "规范标准库",
+  "case-library": "类比工程案例库",
+  "structured-scoring-rule": "结构化评分规则",
+  "applicable-rule-set": "适用规则集",
+  "risk-matrix": "风险矩阵",
+  "measure-library": "措施库",
+  "indicator-system": "指标体系",
+  "indicator-field-mapping": "字段映射",
+  "weight-set": "权重",
+  "scoring-strategy": "评分策略",
+  "risk-acceptance-threshold": "风险可接受阈值",
+  "monitoring-warning-threshold": "监测预警阈值",
+  "joint-trigger-policy": "联合触发规则",
+} as const;
+
+export const definitionTypeLabel = (definitionType: string): string =>
+  (DEFINITION_TYPE_LABELS_V1 as Readonly<Record<string, string>>)[definitionType] ?? "知识对象";
 
 /** 治理二级入口：九个知识位置，审计与报告不属知识页签。 */
 export const knowledgeTabs = [
@@ -142,6 +166,24 @@ export function LifecycleTag({ status }: { status: string }) {
     <StatusTag tone={LIFECYCLE_TONE[lifecycle] ?? "neutral"}>
       {LIFECYCLE_LABEL[lifecycle] ?? status}
     </StatusTag>
+  );
+}
+
+/** 紧凑统计条：用同一行事实说明当前知识对象的规模。 */
+export function GovernanceStats({
+  items,
+}: {
+  readonly items: readonly { readonly label: string; readonly value: ReactNode }[];
+}) {
+  return (
+    <dl className="gov-stats">
+      {items.map((item) => (
+        <div className="gov-stat" key={item.label}>
+          <dt>{item.label}</dt>
+          <dd>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -501,7 +543,7 @@ function GovernanceCatalogContent({
               ) : (
                 <DataTable
                   columns={[
-                    { key: "definition", title: "定义标识" },
+                    { key: "name", title: "对象类型" },
                     { key: "status", title: "治理状态" },
                     { key: "version", title: "当前版本" },
                     { key: "updatedAt", title: "更新时间" },
@@ -511,11 +553,9 @@ function GovernanceCatalogContent({
                     return {
                       key: item.definitionRef.reference.entityId,
                       definition: item.definitionRef.reference.entityId,
+                      name: definitionTypeLabel(item.definitionType),
                       status: <LifecycleTag status={item.lifecycleStatus} />,
-                      version:
-                        ref === undefined
-                          ? "—"
-                          : `${ref.reference.entityId}@${ref.reference.versionId}`,
+                      version: ref === undefined ? "—" : ref.reference.versionId,
                       updatedAt: item.updatedAt,
                     };
                   })}
@@ -554,20 +594,30 @@ function GovernanceCatalogContent({
         {(value) =>
           value === null ? null : (
             <Card title={`${title}·所选版本`}>
-              <p className="mono">
-                {value.ref.kind === "knowledge-release" ? "发布" : "修订"} ·{" "}
-                {value.ref.reference.entityId}@{value.ref.reference.versionId}
-              </p>
-              {value.ref.kind === "knowledge-release" ? (
-                <LifecycleTag
-                  status={value.deactivatedAt === undefined ? "published" : "deactivated"}
-                />
-              ) : (
-                <LifecycleTag status={value.revisionStatus ?? "—"} />
-              )}
-              {value.effectiveFrom !== undefined && <p>生效时间：{value.effectiveFrom}</p>}
-              {value.deactivatedAt !== undefined && <p>停用时间：{value.deactivatedAt}</p>}
+              <div className="gov-version-bar">
+                <span>
+                  {value.ref.kind === "knowledge-release" ? "已发布版本" : "审核版本"} ·{" "}
+                  {value.ref.reference.versionId}
+                </span>
+                {value.ref.kind === "knowledge-release" ? (
+                  <LifecycleTag
+                    status={value.deactivatedAt === undefined ? "published" : "deactivated"}
+                  />
+                ) : (
+                  <LifecycleTag status={value.revisionStatus ?? "—"} />
+                )}
+                {value.effectiveFrom !== undefined && <span>生效 {value.effectiveFrom}</span>}
+                {value.deactivatedAt !== undefined && <span>停用 {value.deactivatedAt}</span>}
+              </div>
               {renderBody(value.body, value.ref)}
+              <TechnicalDetails
+                items={[
+                  {
+                    label: title,
+                    value: `${value.ref.reference.entityId}@${value.ref.reference.versionId}`,
+                  },
+                ]}
+              />
             </Card>
           )
         }

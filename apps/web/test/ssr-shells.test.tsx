@@ -39,17 +39,26 @@ import { SessionProvider, type SessionContextValue } from "../src/api/session.js
 import AgentWorkbenchPage from "../src/pages/AgentWorkbenchPage.js";
 import AgentTaskDetailPage from "../src/pages/AgentTaskDetailPage.js";
 import {
+  buildReviewDecision,
   CalibrationValidationList,
   CalibrationValidationPanel,
+  IdentificationCandidateSection,
   REVIEW_DECIDE_BRANCH,
   ReviewTaskBody,
+  reviewDecisionOptions,
 } from "../src/pages/ReviewDetailPage.js";
+import { ScoringReviewForm } from "../src/pages/AssessmentScoringReview.js";
+import type {
+  AssessmentScoringReviewView,
+  ScoringContextView,
+} from "../src/api/assessmentScoring.js";
 import type {
   AgentTaskDetailView,
   AgentTaskRefView,
   ReviewTaskDetailView,
 } from "../src/api/agentAuditOperations.js";
 import type { CalibrationView, ReviewTaskRefView } from "../src/api/operations.js";
+import type { ModelOutputResult } from "@riskflow/contracts/records";
 
 const metadata = {
   schemaVersion: "1" as const,
@@ -866,6 +875,52 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     ]);
   });
 
+  it("识别候选正文只读展示模型输出与证据定位", () => {
+    const output: ModelOutputResult = {
+      riskSource: "source-1",
+      riskFactor: "factor-1",
+      riskEvent: "event-1",
+      riskElementRelations: [
+        { sourceElement: "source-1", relation: "triggers", targetElement: "event-1" },
+      ],
+      evidenceLocator: { sourceSegmentId: "segment-1" },
+      modelConfidence: 0.87,
+    };
+    const html = renderToStaticMarkup(
+      <IdentificationCandidateSection
+        detail={{
+          ...reviewDetailOf("identification-group"),
+          reviewCandidates: [
+            {
+              candidateRef: {
+                kind: "content-artifact",
+                reference: { entityId: "candidate-artifact-1", versionId: "v2" },
+              },
+              candidateId: "candidate-1",
+              candidateVersion: 2,
+              nodeId: "node-1",
+              output,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain('data-review-candidate-body-state="ready"');
+    expect(html).toContain('data-identification-candidate-body="candidate-artifact-1"');
+    for (const value of ["source-1", "factor-1", "event-1", "triggers", "segment-1", "0.87"]) {
+      expect(html).toContain(value);
+    }
+    expect(html).not.toContain("data-review-decision=");
+  });
+
+  it("识别候选正文缺省时明确不可得", () => {
+    const html = renderToStaticMarkup(
+      <IdentificationCandidateSection detail={reviewDetailOf("identification-group")} />,
+    );
+    expect(html).toContain('data-review-candidate-body-state="unavailable"');
+    expect(html).not.toContain("data-identification-candidate-body=");
+  });
+
   it("校准逐项校验只读，整体决定仍只有三种", () => {
     const html = renderReviewBody("calibration-suggestion");
     expect(html).toContain('data-review-calibration-validation="true"');
@@ -886,6 +941,185 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     expect(panelOnly).toContain('data-review-calibration-validation="true"');
     expect(panelOnly).not.toContain("<button");
     expect(panelOnly).not.toContain("<input");
+  });
+
+  it("评分复核提供三种决定，修订候选使用内容工件引用", () => {
+    const options = reviewDecisionOptions("assessment-scoring");
+    expect(options.map((option) => option.kind)).toEqual([
+      "approve-candidate",
+      "approve-revised-candidate",
+      "return-for-revision",
+    ]);
+    const revised = options.find((option) => option.kind === "approve-revised-candidate");
+    expect(revised).toBeDefined();
+    expect(
+      buildReviewDecision("assessment-scoring", revised!, {
+        entityId: "revised-scoring-1",
+        versionId: "v2",
+      }),
+    ).toEqual({
+      reviewType: "assessment-scoring",
+      kind: "approve-revised-candidate",
+      revisedCandidateRef: {
+        kind: "content-artifact",
+        reference: { entityId: "revised-scoring-1", versionId: "v2" },
+      },
+    });
+  });
+
+  it("评分复核正文承载评分候选编辑器，决定仍只有评分自身三种分支", () => {
+    const scoringTarget = {
+      kind: "content-artifact",
+      reference: { entityId: "scoring-candidate-1", versionId: "v1" },
+    } as const;
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SessionProvider value={sessionValue}>
+          <EngineeringProvider value={engineeringValue}>
+            <ReviewTaskBody
+              taskRef={{
+                ...reviewTaskRef,
+                reviewType: "assessment-scoring",
+                targetRef: scoringTarget,
+              }}
+              detail={{
+                ...reviewDetailOf("assessment-scoring"),
+                targetRef: scoringTarget,
+                evidenceSnapshotRef: {
+                  kind: "content-artifact",
+                  reference: { entityId: "scoring-context-1", versionId: "v1" },
+                },
+                revisedCandidateRefs: [],
+              }}
+              projectId="project-1"
+              onDecided={() => undefined}
+            />
+          </EngineeringProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-assessment-scoring-review="true"');
+    expect(html).toContain('data-review-facts="true"');
+    const decisions = [...html.matchAll(/data-review-decision="([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(decisions).toEqual([
+      "approve-candidate",
+      "approve-revised-candidate",
+      "return-for-revision",
+    ]);
+  });
+
+  it("评分编辑器呈现原候选、证据正文与档位选择，缺证据指标不给分", () => {
+    const context: ScoringContextView = {
+      indicators: [
+        {
+          indicatorId: "IND-1",
+          name: "围岩变形",
+          valueKind: "numeric",
+          canonicalUnit: "mm",
+          rubric: {
+            instruction: "按监测变形量判断",
+            allowNumericEstimation: true,
+            requireReview: true,
+            evidenceRequirements: ["监测数值"],
+            levels: [
+              { levelId: "L1", description: "轻微", minScore: 20, maxScore: 40 },
+              { levelId: "L2", description: "明显", minScore: 40, maxScore: 60 },
+            ],
+          },
+        },
+        {
+          indicatorId: "IND-2",
+          name: "超前支护",
+          valueKind: "ordinal",
+          rubric: {
+            instruction: "按超前支护记录判断",
+            allowNumericEstimation: false,
+            requireReview: false,
+            evidenceRequirements: ["超前支护记录"],
+            levels: [{ levelId: "L1", description: "到位", minScore: 80, maxScore: 100 }],
+          },
+        },
+      ],
+      evidence: [
+        {
+          evidenceId: "E1",
+          evidenceReference: {
+            locator: { sourceSegmentId: "S1" },
+            sourceVersion: { entityId: "source-1", versionId: "v1" },
+          },
+          text: "监测变形量 12mm",
+        },
+      ],
+    };
+    const review: AssessmentScoringReviewView = {
+      contextRef: { entityId: "context-1", versionId: "v1" },
+      candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      context,
+      candidate: {
+        items: [
+          {
+            indicatorId: "IND-1",
+            status: "scored",
+            levelId: "L2",
+            baseScore: 50,
+            judgedValue: 12,
+            unit: "mm",
+            evidenceReferences: [
+              {
+                locator: { sourceSegmentId: "S1" },
+                sourceVersion: { entityId: "source-1", versionId: "v1" },
+              },
+            ],
+            reason: "监测值落在明显变形区间",
+            issues: [],
+            evidenceRequirementsCovered: [0],
+          },
+          {
+            indicatorId: "IND-2",
+            status: "insufficient-evidence",
+            levelId: "unknown",
+            baseScore: 0,
+            evidenceReferences: [],
+            reason: "缺少超前支护记录",
+            issues: ["insufficient-evidence"],
+            evidenceRequirementsCovered: [],
+          },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SessionProvider value={sessionValue}>
+          <EngineeringProvider value={engineeringValue}>
+            <ScoringReviewForm
+              review={review}
+              availability={{ kind: "allowed" }}
+              onRevised={() => undefined}
+            />
+          </EngineeringProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-scoring-candidate-table="true"');
+    expect(html).toContain('data-scoring-candidate-row="IND-1"');
+    expect(html).toContain("监测变形量 12mm");
+    // 模型未给分时草稿保持空白，复核者可依据冻结资料补充判断。
+    const insufficient = html.match(
+      /<fieldset[^>]*data-scoring-item="IND-2"[\s\S]*?<\/fieldset>/u,
+    )?.[0];
+    expect(insufficient).toBeDefined();
+    expect(insufficient).toContain('<option value="" selected=""');
+    expect(insufficient).toContain('type="number" step="any" value=""');
+    // 证据要求覆盖不自动全选：复核者逐项确认后才算覆盖。
+    const requirements = html.match(
+      /<div[^>]*data-scoring-requirements="true"[\s\S]*?<\/div>/u,
+    )?.[0];
+    expect(requirements).toBeDefined();
+    expect(requirements).not.toContain("checked");
+    // 未改判时不产生修订载荷，直接接受原候选即可。
+    expect(html).toContain("尚未改判任何指标");
   });
 
   it("逐项校验逐条呈现，且不含任何逐项决定控件", () => {

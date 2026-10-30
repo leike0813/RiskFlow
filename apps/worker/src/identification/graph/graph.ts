@@ -656,6 +656,7 @@ const contractInvalid = (input: {
 
 /** 一次业务动作的提交材料：正文只入 C04，登记行与审计同属一个 C03 事务（D-07 第 1 步）。 */
 interface StageCommitV1 {
+  readonly stage: IdentificationStageV1;
   readonly actionSuffix: string;
   readonly commandKind: string;
   readonly bodies: readonly {
@@ -746,7 +747,7 @@ const commitStage = async (
   const primary = rows[0];
   if (primary === undefined) throw new TypeError("stage commit requires at least one row");
   const auditEntryId = `${actionId}:audit`;
-  await ports.transactionUnit.execute(
+  const receipt = await ports.transactionUnit.execute(
     {
       projectId: run.projectId,
       commandKind: commit.commandKind,
@@ -798,6 +799,42 @@ const commitStage = async (
       };
     },
   );
+  if (receipt.replayed) {
+    const registered = (
+      await ports.registrationStore.listRunRows({
+        projectId: run.projectId,
+        runId: run.runRef.reference.entityId,
+        actorId: run.actorId,
+        authorization: run.authorization,
+        requestedAt: run.issuedAt,
+      })
+    ).filter((row) => row.commandId === actionId);
+    for (const [artifactId, proposedRef] of artifactRefs) {
+      const proposed = rows.find(
+        (row) =>
+          row.artifactRef.reference.entityId === proposedRef.reference.entityId &&
+          row.artifactRef.reference.versionId === proposedRef.reference.versionId,
+      );
+      const established =
+        proposed === undefined
+          ? undefined
+          : registered.find(
+              (row) =>
+                row.resultKind === proposed.resultKind &&
+                row.idempotencyKey === proposed.idempotencyKey,
+            );
+      if (established === undefined) {
+        fail(
+          contractInvalid({
+            stage: commit.stage,
+            detailCode: "replayed-stage-body-missing",
+            occurredAt: commit.occurredAt,
+          }),
+        );
+      }
+      artifactRefs.set(artifactId, ContentArtifactRefV1Schema.parse(established.artifactRef));
+    }
+  }
   return artifactRefs;
 };
 
@@ -972,6 +1009,7 @@ const advance = async (input: AdvanceInputV1): Promise<IdentificationGraphStateV
   bodies.push({ artifactId: runStateArtifactId, build: () => cursor.body });
   const actionId = actionIdFor(run, suffix);
   const artifactRefs = await commitStage(ports, run, {
+    stage: input.stage,
     actionSuffix: suffix,
     commandKind: input.commandKind,
     bodies,
@@ -1132,6 +1170,7 @@ const waitFor = async (input: {
   }
   bodies.push({ artifactId: runStateArtifactId, build: () => cursorState.body });
   await commitStage(ports, run, {
+    stage,
     actionSuffix: suffix,
     commandKind: "identification-graph.wait",
     bodies,
@@ -2166,7 +2205,6 @@ const stageI5: StageHandlerV1 = async ({ ports, run, state }) => {
   const remaining = cursor.pendingWorkItemRefs.slice(1);
   const nextStage: IdentificationStageV1 = remaining.length > 0 ? "I3" : "I6";
   if (validated.kind === "failed") {
-    const error = toIdentificationGraphError({ stage: "I5", error: validated.error, occurredAt });
     return await advance({
       ports,
       run,
@@ -2182,14 +2220,8 @@ const stageI5: StageHandlerV1 = async ({ ports, run, state }) => {
         runRef: run.runRef,
         recordedAt: occurredAt,
         stage: "I5",
-        validatedCandidateSetRef: {
-          kind: "validated-candidate-set",
-          reference: {
-            entityId: `identification-invalidated-candidate-set:${run.projectId}:${workItemRef.reference.entityId}`,
-            versionId: sha256CanonicalJson(error),
-          },
-        },
         failedCandidateSetRef: candidateSetRef,
+        failure: validated.error,
         reviewTaskRefs: [],
       }),
       cursorPatch: {
@@ -2443,11 +2475,14 @@ const submitGroupAcceptance = async (input: {
   readonly acceptanceSuffix: string;
   readonly routes: readonly AcceptanceRouteV1[];
   readonly decisionRefs: readonly (RouteDecisionRefV1 | ReviewDecisionRefV1)[];
-}): Promise<{
-  readonly records: readonly StandardizedRiskRecordRefV1[];
-  readonly events: readonly DomainEventRefV1[];
-  readonly skippedGroupRefs: readonly IdentificationGroupRefV1[];
-}> => {
+}): Promise<
+  | {
+      readonly records: readonly StandardizedRiskRecordRefV1[];
+      readonly events: readonly DomainEventRefV1[];
+      readonly skippedGroupRefs: readonly IdentificationGroupRefV1[];
+    }
+  | undefined
+> => {
   if (input.decisionRefs.length === 0) return { records: [], events: [], skippedGroupRefs: [] };
   const accepted = await input.ports.finalizationService.finalize({
     kind: "accept-groups",
@@ -2468,6 +2503,12 @@ const submitGroupAcceptance = async (input: {
       decisionRefs: [...input.decisionRefs],
     },
   });
+  if (
+    accepted.kind === "failed" &&
+    accepted.error.code === "BUSINESS_BLOCKED" &&
+    accepted.error.blockerKind === "review-decision-stale"
+  )
+    return undefined;
   if (accepted.kind !== "succeeded") {
     const upstream = readProperty(accepted, "error");
     if (upstream === undefined) {
@@ -2518,7 +2559,10 @@ const submitGroupAcceptance = async (input: {
  * 动作身份按「已决决定集」内容派生：第二轮验收（新决组）得到新身份与新登记行，已入库组在 C22
  * 侧按决定引用幂等重放为 no-op，不产生重复记录、事件或审计。
  */
-const stageI8: StageHandlerV1 = async ({ ports, run, state }) => {
+const acceptWithCurrentDecisions = async (
+  { ports, run, state }: HandlerInputV1,
+  attemptsRemaining: number,
+): Promise<IdentificationGraphStateV1> => {
   const occurredAt = ports.now().toISOString();
   const cursor = await readStageCursor({ ports, run });
   if (cursor === undefined) {
@@ -2586,6 +2630,18 @@ const stageI8: StageHandlerV1 = async ({ ports, run, state }) => {
     routes,
     decisionRefs,
   });
+  if (submitted === undefined) {
+    if (attemptsRemaining > 1) {
+      return acceptWithCurrentDecisions({ ports, run, state }, attemptsRemaining - 1);
+    }
+    fail(
+      toIdentificationGraphError({
+        stage: "I8",
+        occurredAt,
+        error: { code: "TRANSIENT_FAILURE", retryable: true },
+      }),
+    );
+  }
   const acceptedRiskRecordRefs = [...cursor.acceptedRiskRecordRefs];
   for (const record of submitted.records) {
     if (
@@ -2626,6 +2682,9 @@ const stageI8: StageHandlerV1 = async ({ ports, run, state }) => {
     },
   });
 };
+
+const stageI8: StageHandlerV1 = async (input) =>
+  acceptWithCurrentDecisions(input, await retryBudget(input.ports, input.run, input.state));
 
 /** I9 运行结果身份：由工程、运行与汇总正文确定性派生，重放不产生新身份。 */
 const identificationRunResultRefFor = (input: {
@@ -2864,6 +2923,7 @@ const recordNodeFailure = async (input: {
   });
   const actionId = actionIdFor(run, suffix);
   await commitStage(ports, run, {
+    stage,
     actionSuffix: suffix,
     commandKind: "identification-graph.failure",
     bodies: [{ artifactId: runStateArtifactId, build: () => cursorState.body }],

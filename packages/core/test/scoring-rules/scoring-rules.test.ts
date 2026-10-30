@@ -72,6 +72,17 @@ const baseInput = () => ({
   compatibilityRef: { entityId: "compatibility-fixture", versionId: "1" },
 });
 
+const judgmentRubric = (instruction = "根据现场渗漏迹象判断风险程度") => ({
+  instruction,
+  allowNumericEstimation: true,
+  requireReview: false,
+  evidenceRequirements: ["渗漏位置", "渗漏速率"],
+  levels: [
+    { levelId: "controlled", description: "轻微渗水且可控制", minScore: 1, maxScore: 1 },
+    { levelId: "severe", description: "明显涌水或带砂", minScore: 4, maxScore: 5 },
+  ],
+});
+
 const releaseFor = (ruleId: string): KnowledgeReleaseRefV1 => ({
   kind: "knowledge-release",
   reference: { entityId: `release-${ruleId}`, versionId: "1" },
@@ -280,6 +291,25 @@ describe("C19 结构化评分规则与适用规则集", () => {
         }).success,
       ).toBe(false);
     });
+
+    it("配置包接受只有判断准则的指标规则", () => {
+      const rubricRule = makeScoringRule({
+        scoringThresholds: [],
+        gradeIntervals: [],
+        judgmentRubric: judgmentRubric(),
+      });
+      const pkg = ScoringRuleConfigurationPackageV1Schema.parse({
+        ...packageValue(),
+        members: [{ rule: rubricRule, binding: { sourceVersionRef, evidenceReferences } }],
+      });
+      expect(() =>
+        validateScoringRuleConfigurationPackage({
+          package: pkg,
+          policy: makeScoringRulesFixturePolicy(),
+          indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+        }),
+      ).not.toThrow();
+    });
   });
 
   describe("真实规范夹具（GB 50911-2013）", () => {
@@ -409,6 +439,49 @@ describe("C19 结构化评分规则与适用规则集", () => {
         "rule-ground-settlement",
       ]);
       expect(structuredScoringRuleDocumentDigest(document)).toMatch(/^[0-9a-f]{64}$/u);
+    });
+
+    it("判断准则随候选修订保留并参与规则版本", () => {
+      const rubric = judgmentRubric();
+      const candidate = (rule: ReturnType<typeof makeScoringRule>) =>
+        makeScoringRuleCandidate({
+          operations: [
+            {
+              kind: "add-rule",
+              ruleId: rule.ruleId,
+              rule,
+              sourceVersionRef: REAL_STANDARD_SOURCE_VERSION,
+              evidenceReferences: makeScoringRuleSourceBinding().evidenceReferences,
+            },
+          ],
+        });
+      const objective = validateScoringRuleOperations({
+        ...baseInput(),
+        candidate: candidate(makeScoringRule()),
+      }).acceptedMembers[0]!;
+      const judged = validateScoringRuleOperations({
+        ...baseInput(),
+        candidate: candidate(makeScoringRule({ judgmentRubric: rubric })),
+      }).acceptedMembers[0]!;
+
+      expect(judged.rule.judgmentRubric).toEqual(rubric);
+      expect(judged.rule.ruleVersion).not.toEqual(objective.rule.ruleVersion);
+
+      const rubricOnly = validateScoringRuleOperations({
+        ...baseInput(),
+        candidate: candidate(
+          makeScoringRule({
+            scoringThresholds: [],
+            gradeIntervals: [],
+            judgmentRubric: rubric,
+          }),
+        ),
+      }).acceptedMembers[0]!;
+      expect(rubricOnly.rule).toMatchObject({
+        scoringThresholds: [],
+        gradeIntervals: [],
+        judgmentRubric: rubric,
+      });
     });
 
     it("不完整或悬空规则被拒绝并给出稳定原因码", () => {
@@ -690,6 +763,23 @@ describe("C19 结构化评分规则与适用规则集", () => {
         reasonCode: "scoring-value-type-mismatch",
       });
     });
+
+    it("只有判断准则的规则不产生确定性评分，明确映射仍走唯一求值器", () => {
+      const rubric = judgmentRubric();
+      const rubricOnly = makeScoringRule({
+        scoringThresholds: [],
+        gradeIntervals: [],
+        judgmentRubric: rubric,
+      });
+      expect(evaluateScoringRule(rubricOnly, 3).kind).toBe("rejected");
+
+      const mapped = makeScoringRule({ judgmentRubric: rubric });
+      expect(evaluateScoringRule(mapped, 15)).toMatchObject({
+        kind: "evaluated",
+        score: 1,
+        grade: "gb50911-monitoring-grade-1",
+      });
+    });
   });
 
   describe("三维适用性", () => {
@@ -729,6 +819,39 @@ describe("C19 结构化评分规则与适用规则集", () => {
       expect(decision.decision).toBe("included");
       expect(decision.matchedDimensions).toEqual(["施工工法数据", "地层条件数据", "工程阶段数据"]);
       expect(applicableRuleSetDocumentDigest(document)).toMatch(/^[0-9a-f]{64}$/u);
+    });
+
+    it("只有判断准则的规则可按三维适用性组装", () => {
+      const document = assembleApplicableRuleSet({
+        projectRevisionRef: SCORING_RULES_FIXTURE_PROJECT_REVISION,
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot",
+          reference: { entityId: "applicability-snapshot", versionId: "1" },
+        },
+        applicability: {
+          constructionMethod: "盾构法",
+          stratumCondition: "软土地层",
+          engineeringStage: "盾构掘进",
+        },
+        configurationSetRef: SCORING_RULES_FIXTURE_CONFIGURATION_SET_REF,
+        compatibilityRef: { entityId: "compatibility-fixture", versionId: "1" },
+        policy: makeScoringRulesFixturePolicy(),
+        requiredAt: "2030-01-01T00:00:00.000Z",
+        candidates: [
+          candidateFor(
+            "rule-rubric-only",
+            makeScoringRule({
+              ruleId: "rule-rubric-only",
+              scoringThresholds: [],
+              gradeIntervals: [],
+              judgmentRubric: judgmentRubric(),
+            }),
+          ),
+        ],
+        relations: [],
+      });
+      expect(document.includedMembers).toHaveLength(1);
+      expect(document.decisions[0]!.reasonCode).toBe("three-dimensional-match");
     });
 
     it("不适用规则全部筛除并给出维度或例外原因", () => {
@@ -828,6 +951,81 @@ describe("C19 结构化评分规则与适用规则集", () => {
   });
 
   describe("冲突", () => {
+    it("判断准则参与冲突判断，相同阈值与区间不掩盖准则差异", () => {
+      const rule = makeScoringRule({ judgmentRubric: judgmentRubric() });
+      const snapshot = detectRuleRelations({
+        policyRef: { entityId: "rule-conflict-priority", versionId: "1" },
+        candidateContentDigest: "a".repeat(64),
+        candidates: [
+          {
+            rule: {
+              ...rule,
+              ruleId: "rule-judged-a",
+              ruleVersion: { entityId: "rule-judged-a", versionId: "1" },
+            },
+            sourceVersionRef: REAL_STANDARD_SOURCE_VERSION,
+          },
+          {
+            rule: {
+              ...rule,
+              ruleId: "rule-judged-b",
+              ruleVersion: { entityId: "rule-judged-b", versionId: "1" },
+              judgmentRubric: judgmentRubric("已有明确数值映射时可以辅助判断"),
+            },
+            sourceVersionRef: SECOND_STANDARD_SOURCE_VERSION,
+          },
+        ],
+      });
+
+      expect(snapshot.relations).not.toHaveLength(0);
+      expect(snapshot.relations.every((relation) => relation.relationKind === "conflict")).toBe(
+        true,
+      );
+    });
+
+    it("只有判断准则的等价与差异规则分别形成重叠和冲突", () => {
+      const detect = (
+        leftRubric: ReturnType<typeof judgmentRubric>,
+        rightRubric: ReturnType<typeof judgmentRubric>,
+      ) => {
+        const rule = makeScoringRule({
+          scoringThresholds: [],
+          gradeIntervals: [],
+          judgmentRubric: leftRubric,
+        });
+        return detectRuleRelations({
+          policyRef: { entityId: "rule-conflict-priority", versionId: "1" },
+          candidateContentDigest: "b".repeat(64),
+          candidates: [
+            {
+              rule: {
+                ...rule,
+                ruleId: "rule-rubric-a",
+                ruleVersion: { entityId: "rule-rubric-a", versionId: "1" },
+              },
+              sourceVersionRef: REAL_STANDARD_SOURCE_VERSION,
+            },
+            {
+              rule: {
+                ...rule,
+                ruleId: "rule-rubric-b",
+                ruleVersion: { entityId: "rule-rubric-b", versionId: "1" },
+                judgmentRubric: rightRubric,
+              },
+              sourceVersionRef: SECOND_STANDARD_SOURCE_VERSION,
+            },
+          ],
+        });
+      };
+
+      expect(detect(judgmentRubric(), judgmentRubric()).relations[0]?.relationKind).toBe("overlap");
+      expect(
+        detect(judgmentRubric(), judgmentRubric("根据监测趋势与现场巡查综合判断")).relations.every(
+          (relation) => relation.relationKind === "conflict",
+        ),
+      ).toBe(true);
+    });
+
     it("同规则候选替换明确基线时保留候选，不由来源或版本标识排序决定", () => {
       const baseline = {
         rule: {

@@ -303,6 +303,19 @@ export const ASSESSMENT_RUNTIME_POLICY_SET_V1_FIELDS = [
 
 export const IndicatorValueSourceV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
+    kind: z.literal("agent-judgment"),
+    candidateRef: ContentArtifactRefV1Schema,
+    acceptedScoringRef: ContentArtifactRefV1Schema,
+    agentTaskId: IdentifierSchema,
+    levelId: IdentifierSchema,
+    baseScore: z.number().finite(),
+    reason: z.string().min(1).max(4000),
+    reviewDecisionRef: z
+      .strictObject({ kind: z.literal("review-decision"), reference: VersionReferenceSchema })
+      .optional(),
+    estimated: z.boolean(),
+  }),
+  z.strictObject({
     kind: z.literal("risk-input"),
     riskInput: RiskInputVersionRefV1Schema,
     documentType: IdentifierSchema,
@@ -346,13 +359,13 @@ export const IndicatorActualValueV1Schema = z.strictObject({
   valueKind: AssessmentIndicatorValueKindV1Schema,
   mappingId: IdentifierSchema,
   source: IndicatorValueSourceV1Schema,
-  rawValue: ScalarValueSchema,
+  rawValue: ScalarValueSchema.optional(),
   rawUnit: z
     .string()
     .regex(/^[\x21-\x7e]{1,32}$/u)
     .optional(),
-  actualValue: ScalarValueSchema,
-  canonicalValue: z.string().min(1).max(200),
+  actualValue: ScalarValueSchema.optional(),
+  canonicalValue: z.string().min(1).max(200).optional(),
   canonicalUnit: z
     .string()
     .regex(/^[\x21-\x7e]{1,32}$/u)

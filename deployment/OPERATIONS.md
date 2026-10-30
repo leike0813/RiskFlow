@@ -1,6 +1,6 @@
 # RiskFlow 运维手册（C37 D-01/D-08/D-09/D-10）
 
-当前 C37 按 [功能验收手册](ACCEPTANCE.md) 使用合置服务及批准网络模型；实际三 VM、正式客户端和本地 GPU 取证归 C38。下文保留最终拓扑及已实现运维契约，配置检查和工程测试不等于现场部署已通过。
+项目业务 LLM 默认使用 `MiniMax-M3.1-Flash`，通过中国区 MiniMax API 和服务端受限凭据调用。当前 C37 按 [功能验收手册](ACCEPTANCE.md) 使用合置服务；实际三 VM、正式客户端和本地 GPU 取证归 C38。网络推理不证明禁网或本地权重交付；明确要求本地 LLM 时另行批准型号、权重、许可及资源。配置检查和工程测试不等于现场部署已通过。
 
 本手册覆盖三 VM 私有部署的日常运维。**系统不提供独立备份、高可用、
 生产级 RPO/RTO 或长期代运维**；同机副本只用于逻辑回退。
@@ -9,7 +9,7 @@
 
 | VM      | 运行内容                                                                               | 业务用户可达       |
 | ------- | -------------------------------------------------------------------------------------- | ------------------ |
-| 推理 VM | 主 4090 上的 Qwen3.8-27B；辅助 NVIDIA GPU 上的 MinerU 专用模型（GPU 直通、按服务隔离） | 否                 |
+| 推理 VM | 默认 LLM 调用 MiniMax 网络 API；本地 LLM 按专项批准配置，辅助 NVIDIA GPU 运行 MinerU 专用模型 | 否                 |
 | 应用 VM | Web、API、Worker、Caddy HTTPS                                                          | **是（唯一入口）** |
 | 数据 VM | PostgreSQL、Qdrant、不可变工件                                                         | 否                 |
 
@@ -17,9 +17,11 @@
 
 启用原件读取时按配置示例提供`sourceOriginal`：专用绝对暂存根、maxBytes=104857600、maxConcurrentReads=2、maxTemporaryBytes=209715200、timeoutMs=120000。暂存不是第二份永久原件或备份；API完整核验C04后才传输，取消/失败清理，请勿让其他服务共用该根。PDF所需worker/CMap/字体资源须随Web构建提供；不依赖CDN。Electron使用系统证书信任链，勿以忽略证书错误替代CA配置。
 
-当前功能实例的准备及取证顺序见 [实机准备记录](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/readiness.md)。部署前按发布清单执行到000059迁移，再核对purpose、配置、模型和受限秘密文件。000059保存派生发布来源及批准知识条目，原人工发布与业务结果继续可读。已有派生发布的实例回退时使用匹配版本的恢复点。工程回归使用隔离容器，现场部署另留记录。
+当前功能实例的准备及取证顺序见 [实机准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。部署前按发布清单执行到000059迁移，再核对purpose、配置、模型和受限秘密文件。000059保存派生发布来源及批准知识条目，原人工发布与业务结果继续可读。已有派生发布的实例回退时使用匹配版本的恢复点。工程回归使用隔离容器，现场部署另留记录。
 
-MinerU 使用自托管 4.0.12 V1 tasks；PDF/图片为 Standard，DOCX 为 Flash。通用 Qwen 不能替代专用布局 VLM。设备 UUID、推理 backend、模型制品、显存/内存配额和并发必须在 C38 实测冻结；CUDA 的设备变量不能证明 Vulkan 的隔离。Embedding 当前由独立 Ollama 主机提供，移到辅助卡前须另核验资源预算。
+MinerU 使用自托管 4.0.12 V1 tasks；PDF/图片为 Standard，DOCX 为 Flash，专用布局 VLM 独立于业务 LLM。设备 UUID、推理 backend、模型制品、显存/内存配额和并发必须在 C38 实测冻结；CUDA 的设备变量不能证明 Vulkan 的隔离。本轮功能实例按用户授权使用本机 Ollama `http://127.0.0.1:11434`，模型保持 `qwen3-embedding:4b`、2560 维，服务实测 0.34.1；新部署与受影响策略使用 `local-embed-20261029-r3`。原独立主机配置保留，现场服务位置与资源预算另行冻结。
+
+模型切换须生成新部署及受影响策略版本，更新当前工程绑定后有界重启 API/Worker。历史配置、原始响应、用量和终态任务保持原引用；请求及返回的模型身份均须与冻结配置一致。当前默认不提供故障时自动切换其它 LLM 的入口。
 
 文档配置见 [MinerU 配置示例](mineru-config.example.json)。将明确选定的配置放入 `documentConversion.mineru`，替换示例引用并通过部署 Schema 校验；`null` 仅表示未配置，PDF/图片/DOCX 转换会阻塞。服务 token 仅经受限秘密文件注入，XLSX/CSV 不依赖 MinerU。
 
@@ -100,6 +102,21 @@ node scripts/deployment/restore.mjs --job /secure/restore-generation-job.json --
 
 ## 5. 升级与回退
 
+判断指标发布 `judgmentRubric` 后，该工程的批准策略目录须登记
+`assessment-scoring` 成员，并在 `projectBindings[].policyRefs` 绑定其精确版本。
+完整成员示例见 `assessment-scoring-policy.example.json`；其中模型部署引用须指向
+已登记的 MiniMax-M3.1-Flash。上下文、输出和墙钟预算在任务创建时冻结，调整策略要发布新版本。
+评分任务使用统一 C08，无工具调用；缺少策略、正文或模型服务时保留失败/等待状态。
+
+下游授权目录中，`workflow.start-run` 和 `workflow.resume-run` 须允许
+`risk-assessment.prepare-scoring`、`risk-assessment.accept-scoring`、
+`engineering-data.evidence-access`、`agent-task.start-task`、`review-audit.request-review`
+和 `review-audit.read`。`agent-task.start-task` 须允许 `risk-assessment.evaluate`，
+供评分任务读取冻结上下文及保存候选；`review-audit.decide-review` 须允许
+`workflow.resume-run`。评分修订入口为 `risk-assessment.revise-scoring`，沿用
+`review-audit.decide` 能力。Worker 从已登记的 A3 等待恢复终态评分任务，复核完成沿
+既有 `review.review-resolved.v1` 消费者恢复；恢复沿用原发起者并重新核验当前权限。
+
 软件、模型、Embedding 与业务定义分别发布。兼容的旧发布可在维护窗口人工切换；
 **不兼容的数据库或工件版本必须先构造匹配副本的隔离实例，不能只换旧镜像**。
 
@@ -151,7 +168,15 @@ node scripts/deployment/start.mjs --role worker --config /secure/target-config.j
 
 ## 6. 故障排查
 
-任务completed与等待它的父运行completed分别取证。当前Worker完成内嵌任务后，不自动发送父运行完成通知；有权运维/验收驱动须读取C08正式agentTaskResultRef及C34父运行当前stateVersion.versionId，再沿既有workflow.resume-run提交agent-task-completed原因，保存原命令及回执。不得用任务completed代替父运行终态，也不重开旧失败任务。实机命令/回执及同发布SIGTERM/count0边界见[本轮收口](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)。客户端关窗后重开时，先确保API就绪；会话自省失败沿产品恢复按钮重试，不能把无登录框当成已登录。
+切换检索策略或 Embedding 部署后，使用原已保存发布事件为新策略显式重投影：
+
+```sh
+node scripts/deployment/reproject-retrieval.mjs --job /受限目录/reprojection-job.json --output /新目录/reprojection-result.json
+```
+
+任务 JSON 包含 `operationId`、`configFile`、`manifestFile`、`projectId`、`sourceEventId`、预期 `policyRef`、`loginName`、`passwordSecretFile` 及请求空间/资料范围 `requestedSpatialScopeRefs`、`requestedSourceVersionRefs`。密码仅放受限文件。命令精确读取原事件，复验当前权限，复用双索引、原质量门、事务激活及审计；失败保留原活动代际。相同操作标识与事件/策略重放复用成功回执，改变载荷拒绝。原事件的耗尽次数、消费者回执和终态任务保持不变；不手动重置 outbox 或激活表。
+
+任务completed与等待它的父运行completed分别取证。当前Worker完成内嵌任务后，不自动发送父运行完成通知；有权运维/验收驱动须读取C08正式agentTaskResultRef及C34父运行当前stateVersion.versionId，再沿既有workflow.resume-run提交agent-task-completed原因，保存原命令及回执。不得用任务completed代替父运行终态，也不重开旧失败任务。实机命令/回执及同发布SIGTERM/count0边界见[本轮收口](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)。客户端关窗后重开时，先确保API就绪；会话自省失败沿产品恢复按钮重试，不能把无登录框当成已登录。
 
 | 现象                     | 首先检查                                             |
 | ------------------------ | ---------------------------------------------------- |

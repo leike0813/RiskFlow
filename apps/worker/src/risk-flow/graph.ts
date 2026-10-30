@@ -36,6 +36,7 @@ import {
   type ResponseRecommendationRefV1,
   type RiskFlowRunResultRefV1,
   type RouteDecisionRefV1,
+  type ReviewTaskRefV1,
   type SpatialScopeRefV1,
   type StageResultRefV1,
   type StandardizedRiskRecordRefV1,
@@ -210,9 +211,20 @@ export interface RiskFlowGraphRunContextV1 {
   /** 本次恢复带来的识别准备快照引用（`engineering.inputs-ready.v1`）。 */
   readonly identificationPreparationSnapshotRef?: IdentificationPreparationSnapshotRefV1;
   readonly identificationResumeCause?: IdentificationGraphResumeCauseV1;
+  /**
+   * 评估子运行的恢复原因：只携带稳定引用，不携带自由正文。
+   * `agent-task-completed`/`agent-task-failed` 对应 C08 评分任务等待，`review-resolved`
+   * 对应 C07 复核等待；父图只按子运行登记的等待事实精确匹配后转交（design D-08）。
+   */
   readonly assessmentResumeCause?: Extract<
     RiskFlowResumeValueV1,
-    { readonly kind: "business-preparation-ready" | "agent-task-completed" }
+    {
+      readonly kind:
+        | "business-preparation-ready"
+        | "agent-task-completed"
+        | "agent-task-failed"
+        | "review-resolved";
+    }
   >;
   /**
    * 人工决定等待门（design D2）：只在以 `waitForDecision` 创建运行的**那一次**命令上出现。
@@ -798,14 +810,12 @@ export const assessmentStartCommandFor = (input: {
     runRef: identity.runRef,
     threadId: identity.threadId,
     entryMode,
-    entryIdentity: {
-      entityId: `workflow-entry:${input.run.projectId}:${entryMode}`,
-      versionId: sha256CanonicalJson({
-        riskRecordRef: input.riskRecordRef,
-        parentRunRef: input.run.runRef,
-        frozenRefs: frozenRefs.map(refKeyOf).sort(),
-      }),
-    },
+    entryIdentity: workflowEntryIdentityFor({
+      entryMode,
+      projectId: input.run.projectId,
+      frozenRefs,
+      reassessmentEntry: input.run.reassessmentEntry,
+    }),
     frozenRefs,
     parentRunRef: input.run.runRef,
     acceptedRiskRecordRef: input.riskRecordRef,
@@ -1268,7 +1278,7 @@ const advance = async (input: AdvanceInputV1): Promise<RiskFlowGraphStateV1> => 
     WorkflowGraphResultRowV1Schema.parse({
       ...base,
       resultKind: "run-state",
-      resultId: runStateArtifactRef.reference.entityId,
+      resultId: runStateArtifactId,
       // run-state 行的版本就是运行状态版本（核心判别与数据库 CHECK 一致），否则回读无法定位正文。
       resultVersionId: runState.runVersionId,
       artifactRef: runStateArtifactRef,
@@ -1278,95 +1288,107 @@ const advance = async (input: AdvanceInputV1): Promise<RiskFlowGraphStateV1> => 
     }),
   );
   const links = input.links ?? [];
-  await ports.transactionUnit.execute(
-    {
-      projectId: run.projectId,
-      commandKind: input.commandKind,
-      commandId: actionId,
-      idempotencyKey: actionId,
-      payload: {
-        actionSuffix: suffix,
-        runVersionId: runState.runVersionId,
-        rows: rows.length,
-        links: links.length,
-      } satisfies Record<string, JsonValue>,
-      actorRef: run.actorId,
-      authorizationContextRef: run.authorization.authorizationContextRef,
-      issuedAt: run.entryRecordedAt,
-      runId,
-      threadId: run.threadId,
-    },
-    async (context: TransactionContextV1) => {
-      try {
-        await ports.registrationStore.assertCurrentRunVersion(
-          { projectId: run.projectId, runId, expectedRunVersionId: input.cursor?.runVersionId },
-          context,
-        );
-      } catch {
-        // 运行级版本不符：同键并发或已提交的同动作，交由运行层按版本冲突收口，不覆盖事实。
-        throw new RiskFlowGraphConflictV1(`run-version:${runId}`);
-      }
-      for (const row of rows) {
-        const outcome = await ports.registrationStore.registerRow(
-          { row, occurredAt: run.entryRecordedAt },
-          context,
-        );
-        if (outcome.kind === "idempotency-conflict") {
-          throw new RiskFlowGraphConflictV1(outcome.priorCommandId);
+  let conflict: RiskFlowGraphConflictV1 | undefined;
+  const abortConflict = (priorCommandId: string): never => {
+    conflict = new RiskFlowGraphConflictV1(priorCommandId);
+    throw conflict;
+  };
+  await ports.transactionUnit
+    .execute(
+      {
+        projectId: run.projectId,
+        commandKind: input.commandKind,
+        commandId: actionId,
+        idempotencyKey: actionId,
+        payload: {
+          actionSuffix: suffix,
+          runVersionId: runState.runVersionId,
+          rows: rows.length,
+          links: links.length,
+        } satisfies Record<string, JsonValue>,
+        actorRef: run.actorId,
+        authorizationContextRef: run.authorization.authorizationContextRef,
+        issuedAt: run.entryRecordedAt,
+        runId,
+        threadId: run.threadId,
+      },
+      async (context: TransactionContextV1) => {
+        try {
+          await ports.registrationStore.assertCurrentRunVersion(
+            { projectId: run.projectId, runId, expectedRunVersionId: input.cursor?.runVersionId },
+            context,
+          );
+        } catch (error: unknown) {
+          if (readProperty(error, "code") !== "IDEMPOTENCY_CONFLICT") throw error;
+          // 运行级版本不符：同键并发或已提交的同动作，交由运行层按版本冲突收口，不覆盖事实。
+          abortConflict(`run-version:${runId}`);
         }
-      }
-      for (const link of links) {
-        await ports.registrationStore.registerLink(
-          {
-            link: {
-              schemaVersion: "1",
-              projectId: run.projectId,
-              linkId: linkIdFor({
+        for (const row of rows) {
+          const outcome = await ports.registrationStore.registerRow(
+            { row, occurredAt: run.entryRecordedAt },
+            context,
+          );
+          if (outcome.kind === "idempotency-conflict") {
+            abortConflict(outcome.priorCommandId);
+          }
+        }
+        for (const link of links) {
+          await ports.registrationStore.registerLink(
+            {
+              link: {
+                schemaVersion: "1",
+                projectId: run.projectId,
+                linkId: linkIdFor({
+                  runId,
+                  fromRef: link.fromRef,
+                  toRef: link.toRef,
+                  relation: link.relation,
+                }),
                 runId,
                 fromRef: link.fromRef,
                 toRef: link.toRef,
                 relation: link.relation,
-              }),
-              runId,
-              fromRef: link.fromRef,
-              toRef: link.toRef,
-              relation: link.relation,
-              sourceStage: link.sourceStage,
-              ...(link.stageResultRef === undefined ? {} : { stageResultRef: link.stageResultRef }),
-              authorizationContextRef: run.authorization.authorizationContextRef,
-              authorizationScopeDigest: authorizationScopeDigest(run.authorization),
-              actorRef: run.actorId,
-              recordedAt: run.entryRecordedAt,
-              auditEntryId,
+                sourceStage: link.sourceStage,
+                ...(link.stageResultRef === undefined
+                  ? {}
+                  : { stageResultRef: link.stageResultRef }),
+                authorizationContextRef: run.authorization.authorizationContextRef,
+                authorizationScopeDigest: authorizationScopeDigest(run.authorization),
+                actorRef: run.actorId,
+                recordedAt: run.entryRecordedAt,
+                auditEntryId,
+              },
             },
+            context,
+          );
+        }
+        return {
+          resultRef: runStateArtifactRef as ContractReferenceV1,
+          audit: {
+            auditEntryId,
+            projectId: run.projectId,
+            action: input.commandKind,
+            targetRef: runStateArtifactRef as ContractReferenceV1,
+            actorRef: run.actorId,
+            authorizationContextRef: run.authorization.authorizationContextRef,
+            occurredAt,
+            recordedAt: occurredAt,
+            version: {
+              entityId: runStateArtifactRef.reference.entityId,
+              versionId: runStateArtifactRef.reference.versionId,
+            },
+            commandId: actionId,
+            idempotencyKey: actionId,
+            runId,
+            threadId: run.threadId,
           },
-          context,
-        );
-      }
-      return {
-        resultRef: runStateArtifactRef as ContractReferenceV1,
-        audit: {
-          auditEntryId,
-          projectId: run.projectId,
-          action: input.commandKind,
-          targetRef: runStateArtifactRef as ContractReferenceV1,
-          actorRef: run.actorId,
-          authorizationContextRef: run.authorization.authorizationContextRef,
-          occurredAt,
-          recordedAt: occurredAt,
-          version: {
-            entityId: runStateArtifactRef.reference.entityId,
-            versionId: runStateArtifactRef.reference.versionId,
-          },
-          commandId: actionId,
-          idempotencyKey: actionId,
-          runId,
-          threadId: run.threadId,
-        },
-        events: [],
-      };
-    },
-  );
+          events: [],
+        };
+      },
+    )
+    .catch((error: unknown) => {
+      throw conflict ?? error;
+    });
   return graphStateOf(run, runState);
 };
 
@@ -1560,6 +1582,24 @@ const childSkippedTails = async (input: {
   return body?.bodyKind === "run-result" ? body.runResult.skippedTails : [];
 };
 
+/**
+ * 评估子运行的复核等待是否落在本次恢复范围内。
+ *
+ * 父图只能看到子运行登记的等待事实——复核任务引用（目标工件 + 等待运行）。父图没有读取
+ * 复核决定正文的端口，因此不自行判断“这个决定是不是这条复核的决定”，也不伪造决定事实：
+ * 精确绑定由等待运行事实承担（该复核等待的就是本子运行或本父运行），决定正文与复核任务的
+ * 对应性由子图与 C07 证明承担（design D-08）。
+ */
+const reviewWaitingMatchesRun = (input: {
+  readonly reviewTaskRef: ReviewTaskRefV1;
+  readonly runRefs: readonly WorkflowRunRefV1[];
+}): boolean =>
+  input.runRefs.some(
+    (runRef) =>
+      input.reviewTaskRef.waitingRunRef.reference.entityId === runRef.reference.entityId &&
+      input.reviewTaskRef.waitingRunRef.reference.versionId === runRef.reference.versionId,
+  );
+
 const aggregateAssessmentSubRuns = async (input: {
   readonly ports: RiskFlowGraphPortsV1;
   readonly run: RiskFlowGraphRunContextV1;
@@ -1603,7 +1643,20 @@ const aggregateAssessmentSubRuns = async (input: {
         refKeyOf(waiting.preparationRef) === refKeyOf(cause.preparationRef)) ||
       (waiting?.kind === "agent-task" &&
         cause?.kind === "agent-task-completed" &&
-        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskResultRef.agentTaskRef));
+        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskResultRef.agentTaskRef)) ||
+      // 任务失败只向原任务传递：必须命中子运行登记的同一任务引用，不得用新任务替代
+      // （design D-08）。
+      (waiting?.kind === "agent-task" &&
+        cause?.kind === "agent-task-failed" &&
+        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskRef)) ||
+      // 复核恢复只认子运行登记的复核等待，且该复核任务等待的就是本子运行（或本父运行）
+      // （design D-08）。
+      (waiting?.kind === "review" &&
+        cause?.kind === "review-resolved" &&
+        reviewWaitingMatchesRun({
+          reviewTaskRef: waiting.reviewTaskRef,
+          runRefs: [childRunRef, run.runRef],
+        }));
     if (state.status === "waiting" && cause !== undefined && matches) {
       const candidates =
         run.entryMode !== "identify-and-assess"
@@ -2071,14 +2124,18 @@ const stageIdentification: StageHandlerV1 = async ({ ports, run }) => {
     ...(cursor?.assessmentRunRefs ?? []),
     ...sync.started.map((plan) => plan.runRef),
   ]);
-  const waitings = identificationWaitings({
-    ...(childState.waitingRef === undefined ? {} : { waitingRef: childState.waitingRef }),
-    reviewTaskRefs: childState.reviewTaskRefs,
-  });
+  const waitings =
+    childState.status === "waiting"
+      ? identificationWaitings({
+          ...(childState.waitingRef === undefined ? {} : { waitingRef: childState.waitingRef }),
+          reviewTaskRefs: childState.reviewTaskRefs,
+        })
+      : [];
   const actionSuffix = `identification:${sha256CanonicalJson({
     childRunRef,
     childRunVersionId: outcome.runVersionId,
     childStatus: childState.status,
+    waitings,
     acceptedRefs: acceptedRefs.map(refKeyOf).sort(),
     startedSubRuns: sync.started.map((plan) => refKeyOf(plan.runRef)),
     blocked: sync.blocked.map(refKeyOf).sort(),
@@ -2614,6 +2671,13 @@ export const createRiskFlowGraph = (options: {
         next = await stageHandlers[stage]({ ports: options.ports, run, state });
       } catch (error: unknown) {
         if (isGraphBubbleUp(error)) throw error;
+        // 并发调用已胜出时，当前调用只报告冲突，不写失败状态覆盖已提交事实。
+        if (
+          error instanceof RiskFlowGraphConflictV1 ||
+          readProperty(error, "code") === "IDEMPOTENCY_CONFLICT"
+        ) {
+          throw new RiskFlowGraphNodeFailureV1(toRiskFlowGraphError({ stage, error, occurredAt }));
+        }
         const cursor = await readRiskFlowCursor({ ports: options.ports, run });
         const rows = await readRiskFlowRows({ ports: options.ports, run });
         next = await recordNodeFailure({

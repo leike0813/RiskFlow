@@ -166,6 +166,10 @@ const modelContext = (): ModelContextPayloadV1 =>
     ],
     mechanisms: [
       {
+        preconditions: ["扩挖作业"],
+        triggeringFactors: ["开挖超量"],
+        evolutionPath: ["土体损失导致沉降"],
+        consequences: ["地表沉降"],
         mechanismId: "mechanism-face",
         mechanismType: "掌子面稳定性失效",
         stateParameters: ["盾体直径"],

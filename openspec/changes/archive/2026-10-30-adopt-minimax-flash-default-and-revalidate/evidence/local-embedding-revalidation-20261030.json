@@ -1,0 +1,373 @@
+{
+  "at": "2026-10-29T16:21:07.762Z",
+  "scope": "adopt-minimax-flash-default-and-revalidate/IP-04 continuation",
+  "synthetic": true,
+  "pendingClientReview": true,
+  "conclusion": "BLOCKED",
+  "defaultModel": "MiniMax-M3.1-Flash",
+  "sourceEvidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261029-r3-local-embedding",
+  "embedding": {
+    "status": "PASS",
+    "at": "2026-10-29T15:51:50.218Z",
+    "endpoint": "http://127.0.0.1:11434",
+    "serverVersion": "0.34.1",
+    "model": "qwen3-embedding:4b",
+    "digest": "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907",
+    "dimensions": 2560,
+    "batchItems": 2,
+    "promptEvalCount": 22,
+    "finite": true,
+    "scope": "direct protocol and identity probe; production gateway checked separately"
+  },
+  "configuration": {
+    "deploymentVersion": "local-embed-20261029-r3",
+    "changedPolicies": [
+      {
+        "type": "hybrid-retrieval",
+        "old": {
+          "entityId": "physical-hybrid-retrieval-policy",
+          "versionId": "physical-20261016-d68-v3"
+        },
+        "new": {
+          "entityId": "physical-hybrid-retrieval-policy",
+          "versionId": "local-embed-20261029-r3"
+        }
+      },
+      {
+        "type": "risk-candidate",
+        "old": {
+          "entityId": "physical-risk-candidate-policy",
+          "versionId": "flash-20261029-r2"
+        },
+        "new": {
+          "entityId": "physical-risk-candidate-policy",
+          "versionId": "local-embed-20261029-r3"
+        }
+      },
+      {
+        "type": "identification-graph",
+        "old": {
+          "entityId": "physical-identification-graph-policy",
+          "versionId": "flash-20261029-r2"
+        },
+        "new": {
+          "entityId": "physical-identification-graph-policy",
+          "versionId": "local-embed-20261029-r3"
+        }
+      }
+    ],
+    "mappingCount": 10,
+    "legacyDeploymentsRetained": true,
+    "numericBudgetsUnchanged": true,
+    "llmUnchanged": true,
+    "mineruUnchanged": true
+  },
+  "threeCapabilities": {
+    "scope": "network-model-adapter-smoke",
+    "storage": "isolated-postgres-c04-test-storage",
+    "productionAuthorizationVerified": false,
+    "status": "PASS",
+    "deployments": [
+      {
+        "deploymentRef": {
+          "entityId": "minimax-chat-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "serviceContractRef": {
+          "entityId": "minimax-mplan-schema-prompt",
+          "versionId": "v1"
+        },
+        "modelVersionRef": {
+          "entityId": "MiniMax-M3.1-Flash",
+          "versionId": "observed-2026-10-29"
+        }
+      },
+      {
+        "deploymentRef": {
+          "entityId": "ollama-embedding-acceptance",
+          "versionId": "local-embed-20261029-r3"
+        },
+        "serviceContractRef": {
+          "entityId": "ollama-native-embed",
+          "versionId": "0.34.1"
+        },
+        "modelVersionRef": {
+          "entityId": "qwen3-embedding-4b",
+          "versionId": "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
+        }
+      }
+    ],
+    "structured": {
+      "usage": {
+        "available": true,
+        "inputTokens": 257,
+        "outputTokens": 56,
+        "totalTokens": 313
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-structured-model-raw-response",
+            "versionId": "sha256:b8fff36333b161a2d2a5ca4de86052362e588d26348d1622ec24032338d32b70"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "b8fff36333b161a2d2a5ca4de86052362e588d26348d1622ec24032338d32b70"
+          },
+          "byteLength": 810
+        },
+        "verifiedAt": "2026-10-29T16:02:50.439Z"
+      }
+    },
+    "embedding": {
+      "dimensions": 2560,
+      "batchItems": 2,
+      "usage": {
+        "available": true,
+        "inputTokens": 29
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-embedding-model-raw-response",
+            "versionId": "sha256:f369f5bf08f7a7cdf1d1c6d8c93808ed8d7655b569b2c9a3475dac68559facb3"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "f369f5bf08f7a7cdf1d1c6d8c93808ed8d7655b569b2c9a3475dac68559facb3"
+          },
+          "byteLength": 64576
+        },
+        "verifiedAt": "2026-10-29T16:02:55.461Z"
+      }
+    },
+    "stream": {
+      "deltaCount": 24,
+      "usage": {
+        "available": true,
+        "inputTokens": 214,
+        "outputTokens": 76,
+        "totalTokens": 290
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-stream-model-raw-response",
+            "versionId": "sha256:add9aec97f32f24f9885e99293a8ea5701b9f7c8e1ff35bca48dd42e00ca4bca"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "add9aec97f32f24f9885e99293a8ea5701b9f7c8e1ff35bca48dd42e00ca4bca"
+          },
+          "byteLength": 8818
+        },
+        "verifiedAt": "2026-10-29T16:02:57.594Z"
+      }
+    }
+  },
+  "response": {
+    "status": "formal-recommendation-recorded",
+    "model": "MiniMax-M3.1-Flash",
+    "taskRef": {
+      "kind": "agent-task",
+      "reference": {
+        "entityId": "agent-task:synthetic-station-tunnel-project:visible-flash-response-20261030-r3-local",
+        "versionId": "1"
+      },
+      "taskType": "response-recommendation",
+      "triggerMode": "embedded",
+      "modelDeploymentRef": {
+        "entityId": "minimax-chat-acceptance",
+        "versionId": "flash-20261029-r2"
+      },
+      "promptTemplateRef": {
+        "entityId": "response-prompt",
+        "versionId": "physical-20261014-v1"
+      },
+      "toolPolicyRef": {
+        "entityId": "response-tools",
+        "versionId": "physical-20261014-v1"
+      },
+      "budgetPolicyRef": {
+        "entityId": "response-budget",
+        "versionId": "flash-20261029-r2"
+      },
+      "incrementSchemaRef": {
+        "entityId": "response-increment",
+        "versionId": "physical-20261014-v1"
+      },
+      "validationPolicyRef": {
+        "entityId": "response-validation",
+        "versionId": "physical-20261014-v1"
+      }
+    },
+    "taskStatus": "completed",
+    "usage": {
+      "total_tokens": 2062,
+      "total_characters": 0,
+      "prompt_tokens": 2036,
+      "completion_tokens": 26,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 186
+      }
+    },
+    "rawResponseRef": {
+      "kind": "diagnostic-artifact",
+      "reference": {
+        "entityId": "model-agent-task:synthetic-station-tunnel-project:visible-flash-response-20261030-r3-local:action:1-model-raw-response",
+        "versionId": "sha256:7087919c48d4a63801ef079d3524383ec0f2d8f9208a813c25182761a573a990"
+      }
+    },
+    "ledger": {
+      "modelInvocations": 1,
+      "toolInvocations": 0,
+      "inputTokens": 2036,
+      "outputTokens": 26,
+      "contextTokens": 2062,
+      "inputBytes": 6247,
+      "outputBytes": 93,
+      "candidates": 1,
+      "objects": 1,
+      "supplementarySearches": 0,
+      "corrections": 0,
+      "transientRetries": 0
+    },
+    "wallClockMs": 2475,
+    "candidateRef": {
+      "kind": "recommendation-candidate",
+      "reference": {
+        "entityId": "recommendation-candidate-9fbba5eabb20bdc076a218629c044c44",
+        "versionId": "1"
+      }
+    },
+    "formalRecommendationRef": {
+      "kind": "response-recommendation",
+      "reference": {
+        "entityId": "response-recommendation-2a33101de594343f5eec2269b256aee5",
+        "versionId": "1"
+      }
+    },
+    "threeConstraints": {
+      "triggerConsistency": true,
+      "standardsCompliance": true,
+      "siteFeasibility": true
+    },
+    "measures": [
+      {
+        "content": "暂停变径作业并复核压力与沉降记录 按原处置流程复核后保留量测与决定记录",
+        "measureId": "measure-risk-level-review-d126"
+      }
+    ],
+    "adopted": false
+  },
+  "identification": {
+    "status": "FAIL",
+    "runId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a70c2a808ae8b0002a9aef1020eb3d2",
+    "runVersionId": "061d7ff0c4b56add219c5b15f589369ffdec241b0312793f1b4fe6b10b26f3fc",
+    "errorRef": {
+      "kind": "workflow-error",
+      "reference": {
+        "entityId": "identification-graph-workflow-error:I3:GENERATION_NOT_READY",
+        "versionId": "bf9c32710e8240a2b70de10a1754a5bfc06b572fcccfc4037fb7a1e3caf07cf6"
+      }
+    },
+    "stateArtifactRef": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "identification-graph-run-state:identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a70c2a808ae8b0002a9aef1020eb3d2:I3:failure:GENERATION_NOT_READY:attempt-1",
+        "versionId": "sha256:3ecc497c58e7daef831bfee8b9405e3987b15c23040d750f490dc5edc6d2c3d7"
+      }
+    },
+    "reason": "GENERATION_NOT_READY",
+    "enteredCandidateModelStage": false
+  },
+  "preparation": {
+    "status": "terminal-failure",
+    "error": {
+      "schemaVersion": "1",
+      "code": "AGENT_AUTHORIZATION_DENIED",
+      "category": "authorization",
+      "retryable": false,
+      "stage": "deployment-context",
+      "occurredAt": "2026-10-29T16:12:08.325Z",
+      "taskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:synthetic-station-tunnel-project:data-cleaning-task-a57ae8dd89af0c3f66c42ea0d83f99283c4638c1",
+          "versionId": "1"
+        },
+        "taskType": "data-cleaning",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-chat-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "cleaning-prompt",
+          "versionId": "physical-20261016-d99-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "cleaning-tools",
+          "versionId": "physical-20261015-d35-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "cleaning-budget",
+          "versionId": "flash-20261029-r2"
+        },
+        "incrementSchemaRef": {
+          "entityId": "cleaning-increment",
+          "versionId": "physical-20261014-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "cleaning-validation",
+          "versionId": "physical-20261014-v1"
+        }
+      },
+      "actionId": "agent-task:synthetic-station-tunnel-project:data-cleaning-task-a57ae8dd89af0c3f66c42ea0d83f99283c4638c1:action:1",
+      "diagnosticRef": {
+        "kind": "diagnostic-artifact",
+        "reference": {
+          "entityId": "artifact-artifact_access_denied",
+          "versionId": "v1"
+        }
+      }
+    },
+    "modelInvocations": 0
+  },
+  "checks": {
+    "targetedTests": {
+      "files": 2,
+      "passed": 68
+    },
+    "realSmoke": {
+      "files": 1,
+      "passed": 1
+    },
+    "productionBuild": "PASS",
+    "eslint": "PASS",
+    "sourceFormatting": "PASS",
+    "allSpecsStrict": {
+      "passed": 42,
+      "failed": 5,
+      "preExisting": true
+    }
+  },
+  "limitations": [
+    "Risk-candidate semantic quality on the prior five-part model context remains unaccepted.",
+    "Network and local embedding smoke uses isolated test C04 storage; response recommendation evidence uses production HTTP/C08/C04/Worker.",
+    "No offline/GPU/C38 or multi-candidate ranking acceptance.",
+    "No terminal task replay, budget reset, fabricated publication event or direct activation-table write."
+  ]
+}

@@ -25,6 +25,7 @@ import {
 import type { ApplicabilityMetadataSnapshotV1 } from "../../engineering-data/context-source/index.js";
 import type { ForecastRiskStateRequestV1, ForecastRiskStateResultV1 } from "./schema.js";
 import type { AssessmentPreparationSnapshotV1 } from "@riskflow/contracts/workflows";
+import type { EvidenceReference } from "@riskflow/contracts/common";
 import {
   ArtifactReadRequestV1Schema,
   type ArtifactReadHandleV1,
@@ -83,6 +84,23 @@ export interface AssessmentPreparationContextReaderV1 {
         readonly applicability: ApplicabilityMetadataSnapshotV1;
       }
     | { readonly kind: "waiting"; readonly waiting: WaitingRefV1 }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+  >;
+  readAssessmentEvidenceSlice?(input: {
+    readonly requestId: string;
+    readonly idempotencyKey: string;
+    readonly requestedAt: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly preparationSnapshotRef: AssessmentPreparationSnapshotRefV1;
+    readonly evidenceReferences: EvidenceReference[];
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly items: readonly {
+          readonly evidenceReference: EvidenceReference;
+          readonly text: string;
+        }[];
+      }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   >;
 }

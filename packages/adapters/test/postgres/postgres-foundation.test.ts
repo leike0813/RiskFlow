@@ -81,6 +81,7 @@ import * as workflowRunEventsMigration from "../../src/postgres/migrations/workf
 import * as assessmentEntrySnapshotMigration from "../../src/postgres/migrations/workflow/deliver-offline-private-deployment-and-operations/000058_assessment_entry_snapshot_reference.js";
 import * as derivedKnowledgeReleaseMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
 import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
+import * as traceSnapshotMigration from "../../src/postgres/migrations/workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -594,6 +595,15 @@ const testMigrationManifest = [
       "000060_warning-response_redesign-warning-response-workspace_warning_task_closure",
     sequence: 60,
     module: warningTaskClosureMigration,
+  },
+  {
+    root: "production",
+    relativePath:
+      "workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.ts",
+    migrationName:
+      "000061_workflow_fix-visible-functional-acceptance-regressions_trace_query_link_snapshot",
+    sequence: 61,
+    module: traceSnapshotMigration,
   },
   {
     root: "fixture",

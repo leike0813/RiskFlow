@@ -5,7 +5,9 @@ import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { AccessServiceError } from "@riskflow/core/access";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
+  MODULE_BRANCH_CAPABILITY_V1,
   ActualAssessmentProofResultV1Schema,
+  AgentTaskRefV1Schema,
   RiskDashboardAssessmentsSourceResultV1Schema,
   type ActualAssessmentProofResultV1,
   type AssessmentInputSnapshotRefV1,
@@ -25,11 +27,31 @@ import { RiskAssessmentRecordSchema } from "@riskflow/contracts/records";
 
 import {
   c25ConfigurationDocuments,
+  c25Facts,
+  c25RuleDocument,
   c25ReleaseRef,
+  C25_FIXTURE_RULES,
 } from "../../../core/test/risk-assessment/fixture.js";
 import { C25_FIXTURE_RISK_RECORD_REF } from "../../../core/test/risk-assessment/fixture.js";
+import { StructuredScoringRuleDocumentV1Schema } from "@riskflow/core/scoring-rules";
+import {
+  AcceptedAssessmentScoringSetV1Schema,
+  AgentAssessmentScoringContextV1Schema,
+  AssessmentScoringCandidateV1Schema,
+} from "@riskflow/core/risk-assessment/engine";
+import {
+  AgentBudgetLedgerV1Schema,
+  AgentTaskEnvelopeV1Schema,
+  AgentTaskStateV1Schema,
+  buildCompletedAgentTaskResult,
+  type AgentTaskSnapshotV1,
+} from "@riskflow/core/agent-runtime";
 
 import { startRiskAssessmentEngineFixture, type RiskAssessmentEngineFixtureV1 } from "./fixture.js";
+import {
+  PostgresRiskAssessmentEngine,
+  type PostgresRiskAssessmentEngineOptionsV1,
+} from "../../src/risk-assessment/engine/index.js";
 
 const countRows = async (
   fixture: RiskAssessmentEngineFixtureV1,
@@ -197,7 +219,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
           field("design-report", ["support", "pressure"], 30),
         ]),
       );
-      expect(evaluated).toMatchObject({ kind: "succeeded" });
+      expect(evaluated, JSON.stringify(evaluated)).toMatchObject({ kind: "succeeded" });
       if (evaluated.kind !== "succeeded") return;
       const record = await fixture.postgres.postgres.adminPool.query<{
         record_payload: {
@@ -1663,6 +1685,107 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     );
     return result.rows[0]!;
   };
+
+  it("a shared entry engine keeps two project policies separate", async () => {
+    const base = await fixture.entryReadAuthorization("multi-project-entry", {
+      spatialScopeRefs: [fixture.accessRootScopeRef],
+      sourceVersionRefs: [],
+    });
+    const policies = new Map(
+      ["project-a", "project-b"].map((projectId) => [
+        projectId,
+        {
+          graphVersion: { entityId: `risk-flow-${projectId}`, versionId: "1" },
+          retryPolicyRef: { entityId: `retry-${projectId}`, versionId: "2" },
+        },
+      ]),
+    );
+    const engine = new PostgresRiskAssessmentEngine({
+      access: { verify: async (input) => ({ context: { ...base, projectId: input.projectId } }) },
+      authorizeDownstream: async (input) => ({
+        ...base,
+        projectId: input.projectId,
+        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]],
+      }),
+      entryContext: {
+        readAuthorizedSourceVersions: async () => ({
+          kind: "succeeded",
+          result: { sourceVersionRefs: [] },
+        }),
+        read: async (input) => ({
+          kind: "succeeded",
+          result: { kind: input.payload.operation, items: [] },
+        }),
+      },
+      entryRunPolicy: (projectId) => policies.get(projectId),
+    } as PostgresRiskAssessmentEngineOptionsV1);
+    for (const projectId of ["project-a", "project-b", "project-missing"]) {
+      const result = await engine.read({
+        queryId: `entry-${projectId}`,
+        projectId,
+        actorId: base.actorId,
+        requestedAt: ENTRY_READ_AT,
+        authorization: { ...base, projectId },
+        kind: "read",
+        payload: {
+          operation: "entry-context",
+          projectRevisionRef: fixture.projectRevisionRef,
+          spatialScopeRef: fixture.businessSpatialScopeRef,
+        },
+      });
+      expect(result).toMatchObject({
+        kind: "succeeded",
+        result: {
+          runPolicy: policies.has(projectId)
+            ? { kind: "available", ...policies.get(projectId) }
+            : { kind: "unavailable" },
+        },
+      });
+    }
+  });
+
+  it("entry-context resolves the current project policy once and keeps missing policies unavailable", async () => {
+    const policy = {
+      graphVersion: { entityId: "risk-flow", versionId: "1" },
+      retryPolicyRef: { entityId: "retry", versionId: "2" },
+    };
+    const resolve = vi.fn((projectId: string) =>
+      projectId === fixture.projectId ? policy : undefined,
+    );
+    fixture.setEntryRunPolicy(resolve);
+    const read = () =>
+      entryReadQuery({
+        queryId: "entry-policy",
+        payload: {
+          operation: "entry-context",
+          projectRevisionRef: fixture.projectRevisionRef,
+          spatialScopeRef: fixture.businessSpatialScopeRef,
+        },
+      }).then((query) => fixture.engine.read(query));
+    try {
+      const available = await read();
+      expect(available).toMatchObject({
+        kind: "succeeded",
+        result: { runPolicy: { kind: "available", ...policy } },
+      });
+      expect(resolve.mock.calls).toEqual([[fixture.projectId]]);
+      fixture.setEntryRunPolicy(() => undefined);
+      expect(await read()).toMatchObject({
+        kind: "succeeded",
+        result: {
+          runPolicy: { kind: "unavailable" },
+          actions: expect.arrayContaining([
+            expect.objectContaining({
+              branch: "risk-assessment.initial",
+              availability: "business-unavailable",
+            }),
+          ]),
+        },
+      });
+    } finally {
+      fixture.setEntryRunPolicy(undefined);
+    }
+  });
 
   it("entry-context 组合两类已登记目录：独立游标、按身份归一 C06 空间且预览零业务写入", async () => {
     await fixture.registerExternalRiskEvent("entry-catalog-a");
@@ -3508,6 +3631,772 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         "DELETE FROM business.assessment_input_snapshots WHERE project_id = $1 AND input_snapshot_id LIKE 'dashboard-overflow-input-%'",
         [fixture.projectId],
       );
+    }
+  }, 300_000);
+});
+
+/* -------------------------------------------------------------------------- */
+/* Agent 判断评分接入（IP-05）                                                */
+
+const JUDGMENT_RUBRIC = {
+  instruction: "按冻结正文判断围岩自稳能力等级。",
+  allowNumericEstimation: false,
+  requireReview: false,
+  evidenceRequirements: ["正文明确描述围岩自稳能力"],
+  levels: [
+    { levelId: "judge-weak", description: "自稳能力差", minScore: 1, maxScore: 2 },
+    { levelId: "judge-good", description: "自稳能力好", minScore: 4, maxScore: 5 },
+  ],
+};
+
+/** 判断准则规则正文：没有客观阈值与档位区间，只由已发布准则给出档位与分数。 */
+const rubricRuleDocument = () => {
+  const base = c25RuleDocument(C25_FIXTURE_RULES[0]!);
+  const member = base.members[0]!;
+  return StructuredScoringRuleDocumentV1Schema.parse({
+    ...base,
+    members: [
+      {
+        ...member,
+        rule: {
+          ...member.rule,
+          scoringThresholds: [],
+          gradeIntervals: [],
+          judgmentRubric: JUDGMENT_RUBRIC,
+        },
+      },
+    ],
+  });
+};
+
+/** 定性判断指标：没有客观字段映射，取值只能来自已接受评分。 */
+const judgmentConfigurationDocuments = () => {
+  const documents = c25ConfigurationDocuments();
+  const indicatorSystem = documents["indicator-system"];
+  const fieldMapping = documents["indicator-field-mapping"];
+  if (indicatorSystem.definitionType !== "indicator-system") throw new Error("indicator system");
+  if (fieldMapping.definitionType !== "indicator-field-mapping") throw new Error("field mapping");
+  return {
+    ...documents,
+    "indicator-system": {
+      ...indicatorSystem,
+      content: {
+        indicators: indicatorSystem.content.indicators.map((indicator) =>
+          indicator.indicatorId === "indicator-possibility-1"
+            ? {
+                indicatorId: indicator.indicatorId,
+                indicatorType: indicator.indicatorType,
+                group: indicator.group,
+                applicabilityConditions: indicator.applicabilityConditions,
+                quantizationIntervalRef: indicator.quantizationIntervalRef,
+                valueKind: "ordinal" as const,
+              }
+            : indicator,
+        ),
+      },
+    },
+    "indicator-field-mapping": {
+      ...fieldMapping,
+      content: {
+        mappings: fieldMapping.content.mappings.filter(
+          (mapping) => mapping.targetIndicatorId !== "indicator-possibility-1",
+        ),
+      },
+    },
+  };
+};
+
+describe("C25 Agent 判断评分接入", () => {
+  let fixture: RiskAssessmentEngineFixtureV1;
+  /** 评分任务读取接缝返回的真实类型化任务终态：随用例切换。 */
+  let currentTask: AgentTaskSnapshotV1 | undefined;
+
+  beforeAll(async () => {
+    const rubricDocument = rubricRuleDocument();
+    fixture = await startRiskAssessmentEngineFixture({
+      configurationDocuments: judgmentConfigurationDocuments(),
+      scoringRules: [
+        rubricDocument,
+        ...C25_FIXTURE_RULES.slice(1).map((rule) => c25RuleDocument(rule)),
+      ],
+      scoringPolicy: () => ({ budgetPolicy: scoringBudgetPolicy }),
+      scoringTasks: { getTask: async () => currentTask },
+      scoringReview: {
+        readAssessmentScoringDecision: async () => ({
+          status: "decided",
+          decision: { reviewType: "assessment-scoring", kind: "approve-candidate" },
+          reviewDecisionRef: {
+            kind: "review-decision",
+            reference: { entityId: "scoring-review-proof", versionId: "1" },
+          },
+          actorId: fixture.managerId,
+        }),
+      },
+      readAssessmentEvidenceSlice: async (input) => ({
+        kind: "succeeded",
+        items: input.evidenceReferences.map((evidenceReference) => ({
+          evidenceReference,
+          text: "冻结正文：围岩自稳能力良好。",
+        })),
+      }),
+    });
+  }, 300_000);
+
+  afterAll(async () => {
+    await fixture?.postgres.close();
+  }, 60_000);
+
+  interface ScoringRefsV1 {
+    readonly modelDeploymentRef: { readonly entityId: string; readonly versionId: string };
+    readonly promptTemplateRef: { readonly entityId: string; readonly versionId: string };
+    readonly toolPolicyRef: { readonly entityId: string; readonly versionId: string };
+    readonly budgetPolicyRef: { readonly entityId: string; readonly versionId: string };
+  }
+
+  const SCORING_REFS: ScoringRefsV1 = {
+    modelDeploymentRef: { entityId: "scoring-model-deployment", versionId: "1" },
+    promptTemplateRef: { entityId: "scoring-prompt-template", versionId: "1" },
+    toolPolicyRef: { entityId: "scoring-tool-policy", versionId: "1" },
+    budgetPolicyRef: { entityId: "scoring-budget-policy", versionId: "1" },
+  };
+
+  const scoringBudgetPolicy = {
+    schemaVersion: "1" as const,
+    policyRef: SCORING_REFS.budgetPolicyRef,
+    modelDeploymentRef: SCORING_REFS.modelDeploymentRef,
+    promptTemplateRef: SCORING_REFS.promptTemplateRef,
+    toolPolicyRef: SCORING_REFS.toolPolicyRef,
+    maxModelInvocations: 1,
+    maxToolInvocations: 0,
+    maxContextTokens: 4096,
+    maxInputBytes: 65_536,
+    maxOutputBytes: 65_536,
+    maxCandidates: 1,
+    maxObjects: 256,
+    maxSupplementarySearches: 0,
+    maxCorrections: 0,
+    maxTransientRetries: 0,
+    maxConcurrentActions: 1,
+    maxWallClockMs: 60_000,
+  };
+
+  const scoringTaskRef = (taskId: string, refs: ScoringRefsV1 = SCORING_REFS) =>
+    AgentTaskRefV1Schema.parse({
+      kind: "agent-task",
+      reference: { entityId: taskId, versionId: "1" },
+      taskType: "assessment-scoring",
+      triggerMode: "embedded",
+      modelDeploymentRef: refs.modelDeploymentRef,
+      promptTemplateRef: refs.promptTemplateRef,
+      toolPolicyRef: refs.toolPolicyRef,
+      budgetPolicyRef: refs.budgetPolicyRef,
+      incrementSchemaRef: { entityId: "scoring-increment-schema", versionId: "1" },
+      validationPolicyRef: { entityId: "scoring-validation-policy", versionId: "1" },
+    });
+
+  /** 真实类型化的评分任务终态：信封元数据必须与冻结上下文逐项一致。 */
+  const scoringTask = (input: {
+    readonly taskId: string;
+    readonly contextRef: unknown;
+    readonly candidateRef: unknown;
+    readonly authorization: AuthorizationContextV1;
+    readonly refs?: ScoringRefsV1;
+  }): AgentTaskSnapshotV1 => {
+    const refs = input.refs ?? SCORING_REFS;
+    const agentTaskRef = scoringTaskRef(input.taskId, refs);
+    const envelope = AgentTaskEnvelopeV1Schema.parse({
+      schemaVersion: "1",
+      agentTaskRef,
+      commandId: `c25-scoring-task-${input.taskId}`,
+      idempotencyKey: `c25-scoring-task-${input.taskId}`,
+      taskType: "assessment-scoring",
+      triggerMode: "embedded",
+      projectId: fixture.projectId,
+      actorId: fixture.managerId,
+      parentRunRef: {
+        kind: "workflow-run",
+        reference: { entityId: "c25-scoring-run", versionId: "1" },
+      },
+      frozenInputRef: input.contextRef,
+      modelDeploymentRef: refs.modelDeploymentRef,
+      promptTemplateRef: refs.promptTemplateRef,
+      toolPolicyRef: refs.toolPolicyRef,
+      budgetPolicyRef: refs.budgetPolicyRef,
+      incrementSchemaRef: { entityId: "scoring-increment-schema", versionId: "1" },
+      validationPolicyRef: { entityId: "scoring-validation-policy", versionId: "1" },
+      authorization: input.authorization,
+      frozenAuthorization: {
+        schemaVersion: "1",
+        authorizationContextRef: input.authorization.authorizationContextRef,
+        projectId: fixture.projectId,
+        actorId: fixture.managerId,
+        grantedCapabilities: input.authorization.grantedCapabilities,
+        spatialScopeRefs: input.authorization.spatialScopeRefs,
+        sourceAccessGrantRefs: input.authorization.sourceAccessGrantRefs,
+        authorizationPolicyRef: input.authorization.authorizationPolicyRef,
+        capturedAt: input.authorization.decidedAt,
+      },
+      createdAt: "2030-01-01T00:00:00.000Z",
+    });
+    return {
+      envelope,
+      state: AgentTaskStateV1Schema.parse({
+        schemaVersion: "1",
+        agentTaskRef,
+        status: "completed",
+        taskVersion: 2,
+        cancelRequested: false,
+        resultRef: buildCompletedAgentTaskResult(agentTaskRef, input.candidateRef as never),
+        latestCandidateVersion: 1,
+        updatedAt: "2030-01-01T00:00:00.000Z",
+      }),
+      budgetPolicy: scoringBudgetPolicy,
+      budgetLedger: AgentBudgetLedgerV1Schema.parse({
+        schemaVersion: "1",
+        reserved: {
+          modelInvocations: 0,
+          toolInvocations: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          contextTokens: 0,
+          inputBytes: 0,
+          outputBytes: 0,
+          candidates: 0,
+          objects: 0,
+          supplementarySearches: 0,
+          corrections: 0,
+          transientRetries: 0,
+        },
+        used: {
+          modelInvocations: 0,
+          toolInvocations: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          contextTokens: 0,
+          inputBytes: 0,
+          outputBytes: 0,
+          candidates: 0,
+          objects: 0,
+          supplementarySearches: 0,
+          corrections: 0,
+          transientRetries: 0,
+        },
+        activeWallClockMs: 0,
+        currentConcurrency: 0,
+        ledgerVersion: 1,
+        changedAt: "2030-01-01T00:00:00.000Z",
+      }),
+    };
+  };
+
+  const scoringContextArtifact = async (inputSnapshotRef: unknown) =>
+    fixture.putScoringArtifact(
+      "scoring-context-accepted",
+      AgentAssessmentScoringContextV1Schema.parse({
+        schemaVersion: "1",
+        projectId: fixture.projectId,
+        assessmentInputSnapshotRef: inputSnapshotRef,
+        riskSummary: "冻结的风险摘要、工程取值与监测取值。",
+        indicators: [
+          {
+            indicatorId: "indicator-possibility-1",
+            name: "围岩自稳能力",
+            valueKind: "ordinal",
+            rule: rubricRuleDocument().members[0]!.rule,
+          },
+        ],
+        evidence: [
+          {
+            evidenceId: "E1",
+            evidenceReference: fixture.evidenceReference,
+            text: "冻结正文：围岩自稳能力良好。",
+          },
+        ],
+        modelDeploymentRef: SCORING_REFS.modelDeploymentRef,
+        promptTemplateRef: SCORING_REFS.promptTemplateRef,
+        toolPolicyRef: SCORING_REFS.toolPolicyRef,
+        budgetPolicyRef: SCORING_REFS.budgetPolicyRef,
+      }),
+    );
+
+  const preparedInputSnapshotRef = async () => {
+    const prepared = await fixture.engine.prepare(
+      (await fixture.prepareCommand({ commandId: "c25-scoring-prepare" })) as never,
+    );
+    if (prepared.kind !== "succeeded") {
+      throw new Error(`preparation failed: ${JSON.stringify(prepared).slice(0, 400)}`);
+    }
+    return prepared.result.assessmentInputSnapshotRef;
+  };
+
+  const acceptedScoringSet = (input: {
+    readonly assessmentInputSnapshotRef: unknown;
+    readonly contextRef: unknown;
+  }) =>
+    AcceptedAssessmentScoringSetV1Schema.parse({
+      schemaVersion: "1",
+      projectId: fixture.projectId,
+      assessmentInputSnapshotRef: input.assessmentInputSnapshotRef,
+      contextRef: input.contextRef,
+      candidateRef: {
+        kind: "content-artifact",
+        reference: { entityId: "scoring-candidate-forged", versionId: "1" },
+      },
+      agentTaskRef: {
+        kind: "agent-task",
+        reference: { entityId: "scoring-task-forged", versionId: "1" },
+        taskType: "assessment-scoring",
+        triggerMode: "embedded",
+        modelDeploymentRef: { entityId: "model-deployment-c25", versionId: "1" },
+        promptTemplateRef: { entityId: "prompt-template-c25", versionId: "1" },
+        toolPolicyRef: { entityId: "tool-policy-c25", versionId: "1" },
+        budgetPolicyRef: { entityId: "budget-policy-c25", versionId: "1" },
+        incrementSchemaRef: { entityId: "increment-schema-c25", versionId: "1" },
+        validationPolicyRef: { entityId: "validation-policy-c25", versionId: "1" },
+      },
+      items: [
+        {
+          indicatorId: "indicator-possibility-1",
+          status: "scored",
+          levelId: "judge-good",
+          baseScore: 5,
+          evidenceReferences: [fixture.evidenceReference],
+          reason: "冻结正文描述围岩自稳能力良好。",
+          issues: [],
+          evidenceRequirementsCovered: [0],
+        },
+      ],
+    });
+
+  it("判断指标缺已接受评分集时评估业务阻断且不产生正式记录", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const command = await fixture.evaluateCommand({
+      commandId: "c25-scoring-evaluate-missing-accepted",
+      inputSnapshotRef,
+    });
+    const result = await fixture.engine.evaluate(command as never);
+
+    expect(result).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(await countRows(fixture, "business.risk_assessment_records", fixture.projectId)).toBe(0);
+  }, 300_000);
+
+  it("伪造的已接受评分集不能进入正式评估", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const rubricDocument = rubricRuleDocument();
+    const contextRef = await fixture.putScoringArtifact(
+      "scoring-context-forged",
+      AgentAssessmentScoringContextV1Schema.parse({
+        schemaVersion: "1",
+        projectId: fixture.projectId,
+        assessmentInputSnapshotRef: inputSnapshotRef,
+        riskSummary: "冻结的评估摘要。",
+        indicators: [
+          {
+            indicatorId: "indicator-possibility-1",
+            name: "围岩自稳能力",
+            valueKind: "ordinal",
+            rule: rubricDocument.members[0]!.rule,
+          },
+        ],
+        evidence: [
+          {
+            evidenceId: "E1",
+            evidenceReference: fixture.evidenceReference,
+            text: "冻结正文：围岩自稳能力良好。",
+          },
+        ],
+        modelDeploymentRef: { entityId: "model-deployment-c25", versionId: "1" },
+        promptTemplateRef: { entityId: "prompt-template-c25", versionId: "1" },
+        toolPolicyRef: { entityId: "tool-policy-c25", versionId: "1" },
+        budgetPolicyRef: { entityId: "budget-policy-c25", versionId: "1" },
+      }),
+    );
+    const acceptedRef = await fixture.putScoringArtifact(
+      "accepted-scoring-forged",
+      acceptedScoringSet({ assessmentInputSnapshotRef: inputSnapshotRef, contextRef }),
+    );
+    const command = await fixture.evaluateCommand({
+      commandId: "c25-scoring-evaluate-forged-accepted",
+      inputSnapshotRef,
+    });
+    const result = await fixture.engine.evaluate({
+      ...command,
+      payload: { ...command.payload, acceptedScoringRef: acceptedRef },
+    } as never);
+
+    expect(result).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(await countRows(fixture, "business.risk_assessment_records", fixture.projectId)).toBe(0);
+  }, 300_000);
+
+  it("跨评估输入的已接受评分集被拒绝且不产生正式记录", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const acceptedRef = await fixture.putScoringArtifact(
+      "accepted-scoring-cross-input",
+      acceptedScoringSet({
+        assessmentInputSnapshotRef: {
+          kind: "assessment-input-snapshot",
+          reference: { entityId: "other-input-snapshot", versionId: "1" },
+        },
+        contextRef: {
+          kind: "content-artifact",
+          reference: { entityId: "scoring-context-cross-input", versionId: "1" },
+        },
+      }),
+    );
+    const command = await fixture.evaluateCommand({
+      commandId: "c25-scoring-evaluate-cross-input",
+      inputSnapshotRef,
+    });
+    const result = await fixture.engine.evaluate({
+      ...command,
+      payload: { ...command.payload, acceptedScoringRef: acceptedRef },
+    } as never);
+
+    expect(result).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
+    expect(await countRows(fixture, "business.risk_assessment_records", fixture.projectId)).toBe(0);
+  }, 300_000);
+
+  it("真实类型化任务可以成立已接受评分集", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const contextRef = await scoringContextArtifact(inputSnapshotRef);
+    const taskId = "scoring-task-accepted";
+    const agentTaskRef = scoringTaskRef(taskId);
+    const candidateRef = await fixture.putScoringArtifact(
+      "scoring-candidate-accepted",
+      AssessmentScoringCandidateV1Schema.parse({
+        schemaVersion: "1",
+        projectId: fixture.projectId,
+        contextRef,
+        assessmentInputSnapshotRef: inputSnapshotRef,
+        agentTaskRef,
+        items: [
+          {
+            indicatorId: "indicator-possibility-1",
+            status: "scored",
+            levelId: "judge-good",
+            baseScore: 5,
+            evidenceReferences: [fixture.evidenceReference],
+            reason: "冻结正文描述围岩自稳能力良好。",
+            issues: [],
+            evidenceRequirementsCovered: [0],
+          },
+        ],
+      }),
+    );
+    currentTask = scoringTask({
+      taskId,
+      contextRef,
+      candidateRef,
+      authorization: await fixture.readAuthorization("scoring-task-authorization"),
+    });
+    try {
+      const accepted = await fixture.engine.scoring(
+        (await fixture.acceptScoringCommand({
+          commandId: "c25-scoring-accept",
+          contextRef,
+          agentTaskRef,
+        })) as never,
+      );
+      expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+    } finally {
+      currentTask = undefined;
+    }
+  }, 300_000);
+
+  it("人工批准不能绕过未覆盖的证据要求", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const contextRef = await scoringContextArtifact(inputSnapshotRef);
+    const agentTaskRef = scoringTaskRef("scoring-task-incomplete-coverage");
+    const candidateRef = await fixture.putScoringArtifact("scoring-candidate-incomplete-coverage", {
+      schemaVersion: "1",
+      projectId: fixture.projectId,
+      contextRef,
+      assessmentInputSnapshotRef: inputSnapshotRef,
+      agentTaskRef,
+      items: [
+        {
+          indicatorId: "indicator-possibility-1",
+          status: "scored",
+          levelId: "judge-good",
+          baseScore: 5,
+          evidenceReferences: [fixture.evidenceReference],
+          reason: "证据要求尚未覆盖",
+          issues: [],
+          evidenceRequirementsCovered: [],
+        },
+      ],
+    });
+    currentTask = scoringTask({
+      taskId: agentTaskRef.reference.entityId,
+      contextRef,
+      candidateRef,
+      authorization: await fixture.readAuthorization("scoring-incomplete-coverage-authorization"),
+    });
+    try {
+      const command = await fixture.acceptScoringCommand({
+        commandId: "c25-scoring-coverage-approved",
+        contextRef,
+        agentTaskRef,
+      });
+      const accepted = await fixture.engine.scoring({
+        ...command,
+        payload: {
+          ...command.payload,
+          reviewTaskRef: {
+            kind: "review-task",
+            reference: { entityId: "coverage-review", versionId: "1" },
+            reviewType: "assessment-scoring",
+            targetRef: candidateRef,
+            waitingRunRef: currentTask.envelope.parentRunRef,
+          },
+        },
+      } as never);
+      expect(accepted).toMatchObject({
+        kind: "failed",
+        error: {
+          code: "BUSINESS_BLOCKED",
+          blockerKind: "assessment-scoring-evidence-coverage-required",
+        },
+      });
+    } finally {
+      currentTask = undefined;
+    }
+  }, 300_000);
+
+  it("任务元数据与冻结上下文不一致时拒绝成立已接受评分集", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const contextRef = await scoringContextArtifact(inputSnapshotRef);
+    const taskId = "scoring-task-mismatched";
+    const mismatchedRefs: ScoringRefsV1 = {
+      ...SCORING_REFS,
+      modelDeploymentRef: { entityId: "other-model-deployment", versionId: "1" },
+    };
+    const agentTaskRef = scoringTaskRef(taskId, mismatchedRefs);
+    const candidateRef = await fixture.putScoringArtifact(
+      "scoring-candidate-mismatched",
+      AssessmentScoringCandidateV1Schema.parse({
+        schemaVersion: "1",
+        projectId: fixture.projectId,
+        contextRef,
+        assessmentInputSnapshotRef: inputSnapshotRef,
+        agentTaskRef,
+        items: [
+          {
+            indicatorId: "indicator-possibility-1",
+            status: "scored",
+            levelId: "judge-good",
+            baseScore: 5,
+            evidenceReferences: [fixture.evidenceReference],
+            reason: "冻结正文描述围岩自稳能力良好。",
+            issues: [],
+            evidenceRequirementsCovered: [0],
+          },
+        ],
+      }),
+    );
+    currentTask = scoringTask({
+      taskId,
+      contextRef,
+      candidateRef,
+      authorization: await fixture.readAuthorization("scoring-task-mismatch-authorization"),
+      refs: mismatchedRefs,
+    });
+    try {
+      const accepted = await fixture.engine.scoring(
+        (await fixture.acceptScoringCommand({
+          commandId: "c25-scoring-accept-mismatched",
+          contextRef,
+          agentTaskRef,
+        })) as never,
+      );
+      expect(accepted).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
+    } finally {
+      currentTask = undefined;
+    }
+  }, 300_000);
+
+  it("prepare-scoring 上下文经真实候选成立评分并驱动正式评估", async () => {
+    const inputSnapshotRef = await preparedInputSnapshotRef();
+    const prepared = await fixture.engine.scoring(
+      (await fixture.prepareScoringCommand({
+        commandId: "c25-scoring-prepare-context",
+        inputSnapshotRef,
+      })) as never,
+    );
+    expect(prepared).toMatchObject({ kind: "succeeded", result: { kind: "prepared" } });
+    if (prepared.kind !== "succeeded" || prepared.result.kind !== "prepared") {
+      throw new Error(`prepare-scoring failed: ${JSON.stringify(prepared).slice(0, 500)}`);
+    }
+    const contextRef = prepared.result.contextRef;
+
+    const context = await fixture.engine.readScoringContext(
+      (await fixture.evaluateCommand({
+        commandId: "c25-scoring-read-context",
+        inputSnapshotRef,
+      })) as never,
+      contextRef,
+    );
+    // 冻结上下文绑定本次输入、生产模型策略与监测事实，正文来自真实窄读接缝。
+    expect(context.riskSummary).toContain('"monitoring"');
+    const summary = JSON.parse(context.riskSummary);
+    expect(summary.fieldEvidence).toBeDefined();
+    expect(new Set(summary.fieldEvidence.map((item: unknown) => JSON.stringify(item))).size).toBe(
+      summary.fieldEvidence.length,
+    );
+    const restoredFields = summary.fields.map(
+      ({ evidenceIndices, ...field }: { evidenceIndices: number[] }) => ({
+        ...field,
+        evidenceReferences: evidenceIndices.map((index) => summary.fieldEvidence[index]),
+      }),
+    );
+    expect(restoredFields).toEqual(
+      c25Facts({ projectId: fixture.projectId }).fields.map((field) => ({
+        ...field,
+        evidenceReferences: [context.evidence[0]!.evidenceReference],
+      })),
+    );
+    expect(context.assessmentInputSnapshotRef).toEqual(inputSnapshotRef);
+    expect(context.modelDeploymentRef).toEqual(SCORING_REFS.modelDeploymentRef);
+    expect(context.promptTemplateRef).toEqual(SCORING_REFS.promptTemplateRef);
+    expect(context.toolPolicyRef).toEqual(SCORING_REFS.toolPolicyRef);
+    expect(context.budgetPolicyRef).toEqual(SCORING_REFS.budgetPolicyRef);
+    expect(context.evidence.length).toBeGreaterThan(0);
+
+    const taskId = "scoring-task-e2e";
+    const agentTaskRef = scoringTaskRef(taskId);
+    const initialTask = scoringTask({
+      taskId,
+      contextRef,
+      candidateRef: contextRef,
+      authorization: await fixture.readAuthorization("scoring-task-e2e-authorization"),
+    });
+    const increment = {
+      items: [
+        {
+          indicator: "I1",
+          status: "scored",
+          levelId: "judge-good",
+          baseScore: 5,
+          evidenceIds: ["E1"],
+          reason: "冻结正文描述围岩自稳能力良好。",
+          issues: [],
+          evidenceRequirementsCovered: [0],
+        },
+      ],
+    };
+    const validation = await fixture.engine.validateScoringIncrement({
+      task: initialTask,
+      candidate: increment,
+    });
+    expect(validation.disposition).toBe("accepted");
+    const invalid = await fixture.engine.validateScoringIncrement({
+      task: initialTask,
+      candidate: { items: increment.items.map((item) => ({ ...item, evidenceIds: ["E999"] })) },
+    });
+    expect(invalid).toMatchObject({
+      disposition: "rejected",
+      rejectionClass: "repairable",
+      items: [expect.objectContaining({ reasonCode: "assessment-scoring-evidence-unknown" })],
+    });
+    expect(
+      await fixture.postgres.artifactRegistry.readManifest(
+        context.projectId,
+        validation.validationArtifactRef,
+      ),
+    ).toMatchObject({ purposeCode: "agent-validation" });
+    const resultRef = await fixture.engine.finalizeScoringIncrement({
+      task: initialTask,
+      candidate: {
+        items: [
+          {
+            indicator: "I1",
+            status: "scored",
+            levelId: "judge-good",
+            baseScore: 5,
+            judgedValue: "围岩自稳能力良好",
+            evidenceIds: ["E1"],
+            reason: "冻结正文描述围岩自稳能力良好。",
+            issues: [],
+            evidenceRequirementsCovered: [0],
+          },
+        ],
+      },
+    });
+    currentTask = {
+      ...initialTask,
+      state: AgentTaskStateV1Schema.parse({
+        ...initialTask.state,
+        resultRef,
+        latestCandidateVersion: 1,
+      }),
+    };
+    try {
+      const accepted = await fixture.engine.scoring(
+        (await fixture.acceptScoringCommand({
+          commandId: "c25-scoring-accept-e2e",
+          contextRef,
+          agentTaskRef,
+        })) as never,
+      );
+      expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+      if (accepted.kind !== "succeeded" || accepted.result.kind !== "accepted") {
+        throw new Error(`accept-scoring failed: ${JSON.stringify(accepted).slice(0, 500)}`);
+      }
+      const repeated = await fixture.engine.scoring(
+        (await fixture.acceptScoringCommand({
+          commandId: "c25-scoring-accept-e2e-repeat",
+          contextRef,
+          agentTaskRef,
+        })) as never,
+      );
+      expect(repeated).toEqual(accepted);
+
+      const command = await fixture.evaluateCommand({
+        commandId: "c25-scoring-evaluate-e2e",
+        inputSnapshotRef,
+      });
+      const evaluated = await fixture.engine.evaluate({
+        ...command,
+        payload: {
+          assessmentInputSnapshotRef: inputSnapshotRef,
+          acceptedScoringRef: accepted.result.acceptedScoringRef,
+        },
+      } as never);
+      expect(evaluated, JSON.stringify(evaluated)).toMatchObject({ kind: "succeeded" });
+      if (evaluated.kind !== "succeeded") throw new Error("expected formal assessment");
+      const queryId = "c25-scoring-record-explanation";
+      await fixture.registerAssessmentRun({
+        suffix: "scoring-explanation",
+        runId: "c25-engine-run",
+        recordRef: evaluated.result.assessmentRecordRef,
+        entryMode: "assess",
+      });
+      const explained = await fixture.engine.read({
+        kind: "read",
+        queryId,
+        projectId: fixture.projectId,
+        actorId: fixture.managerId,
+        requestedAt: "2030-01-01T00:00:00.000Z",
+        authorization: await fixture.entryReadAuthorization(queryId),
+        payload: {
+          operation: "record-read",
+          assessmentRecordRef: evaluated.result.assessmentRecordRef,
+        },
+      });
+      expect(explained, JSON.stringify(explained)).toMatchObject({
+        kind: "succeeded",
+        result: {
+          kind: "record-read",
+          indicators: expect.arrayContaining([
+            expect.objectContaining({
+              indicatorId: "indicator-possibility-1",
+              originalScoringCandidate: expect.objectContaining({ status: "scored", baseScore: 5 }),
+            }),
+          ]),
+        },
+      });
+    } finally {
+      currentTask = undefined;
     }
   }, 300_000);
 });

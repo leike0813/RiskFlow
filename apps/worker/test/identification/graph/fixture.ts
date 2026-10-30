@@ -437,6 +437,7 @@ export interface IdentificationGraphWorldV1 {
   /** I7/I8/I9 读取的验收路线集。 */
   routes: readonly AcceptanceRouteV1[];
   routeReadFailureAfter?: number;
+  beforeAcceptGroups?: () => void;
   /** `accept-groups` 侧已入库的分组（替身模拟 C22 的幂等重放，不重复产生记录）。 */
   readonly acceptedGroups: Set<string>;
   /** 每个分组本轮新入库的标准化风险记录与事件（`accept-groups` 的闭合结果）。 */
@@ -989,6 +990,28 @@ const createPortDoubles = (input: {
         allGroups.some((entityId) => !submittedGroups.includes(entityId))
       ) {
         throw new TypeError("accept-groups must submit every route of the acceptance route set");
+      }
+      world.beforeAcceptGroups?.();
+      for (const route of world.routes) {
+        if (route.routeKind !== "review") continue;
+        const decision = world.reviewDecisions.get(route.groupRef.reference.entityId);
+        if (
+          decision !== undefined &&
+          !command.payload.decisionRefs.some(
+            (ref) =>
+              ref.reference.entityId === decision.ref.reference.entityId &&
+              ref.reference.versionId === decision.ref.reference.versionId,
+          )
+        ) {
+          return {
+            kind: "failed",
+            error: moduleError({
+              code: "BUSINESS_BLOCKED",
+              stageCode: "identification-candidate-finalization.review-decision-stale",
+              blockerKind: "review-decision-stale",
+            }),
+          };
+        }
       }
       const qualified = world.routes.filter((route) => routeQualifies(route, world));
       if (qualified.length === 0) {

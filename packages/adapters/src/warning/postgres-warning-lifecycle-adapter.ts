@@ -4775,6 +4775,16 @@ export class PostgresWarningLifecycleAdapter
     }
     const acknowledgement = await this.#acknowledgementOf(command, row);
     const notifications = await this.#notificationDisclosuresOf(command, row);
+    const actions = (await this.#readActions(command, ["warning-response.acknowledge"])).map(
+      (action) =>
+        acknowledgement !== undefined && action.availability === "allowed"
+          ? {
+              branch: action.branch,
+              availability: "business-unavailable" as const,
+              reasonCode: "already-acknowledged",
+            }
+          : action,
+    );
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
@@ -4795,7 +4805,7 @@ export class PostgresWarningLifecycleAdapter
         taskRef,
         ...(acknowledgement === undefined ? {} : { acknowledgement }),
         notifications,
-        actions: await this.#readActions(command, ["warning-response.acknowledge"]),
+        actions,
       },
     });
   }

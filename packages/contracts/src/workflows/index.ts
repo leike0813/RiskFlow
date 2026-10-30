@@ -8,6 +8,7 @@ import {
 } from "../common/index.js";
 import {
   AcceptanceRouteSetRefV1Schema,
+  ContentArtifactRefV1Schema,
   AgentTaskRefV1Schema,
   ApplicabilityMetadataSnapshotRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
@@ -37,6 +38,7 @@ import {
   KnowledgeQueryResultRefV1Schema,
   MergePlanRefV1Schema,
   ModelContextArtifactSetRefV1Schema,
+  ModuleErrorV1Schema,
   MonitoringSnapshotRefV1Schema,
   NotificationIntentRefV1Schema,
   ProcessModelReleaseRefV1Schema,
@@ -345,13 +347,20 @@ export const IdentificationStageResultV1Schema = z.discriminatedUnion("stage", [
     failedWorkItemRefs: z.array(IdentificationWorkItemRefV1Schema),
   }),
   IdentificationI4StageResultV1Schema,
-  z.strictObject({
-    ...identificationStageBase,
-    stage: z.literal("I5"),
-    validatedCandidateSetRef: ValidatedCandidateSetRefV1Schema,
-    failedCandidateSetRef: IdentificationCandidateSetRefV1Schema.optional(),
-    reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
-  }),
+  z
+    .strictObject({
+      ...identificationStageBase,
+      stage: z.literal("I5"),
+      validatedCandidateSetRef: ValidatedCandidateSetRefV1Schema.optional(),
+      failedCandidateSetRef: IdentificationCandidateSetRefV1Schema.optional(),
+      failure: ModuleErrorV1Schema.optional(),
+      reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+    })
+    .refine((result) =>
+      result.failedCandidateSetRef === undefined
+        ? result.validatedCandidateSetRef !== undefined && result.failure === undefined
+        : result.failure !== undefined || result.validatedCandidateSetRef !== undefined,
+    ),
   z.strictObject({
     ...identificationStageBase,
     stage: z.literal("I6"),
@@ -576,6 +585,8 @@ export const AssessmentGraphStateV1Schema = z
     status: WorkflowRunStatusV1Schema,
     stage: AssessmentStageV1Schema,
     assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema.optional(),
+    acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
+    scoringContextRef: ContentArtifactRefV1Schema.optional(),
     waitingRef: WaitingRefV1Schema.optional(),
     assessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
     warningRecordRefs: z.array(WarningRecordRefV1Schema),

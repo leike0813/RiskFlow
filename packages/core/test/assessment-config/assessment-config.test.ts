@@ -753,6 +753,22 @@ describe("cross document validation", () => {
     );
   });
 
+  it("does not require an objective field mapping for every indicator", () => {
+    const mapping = assessmentConfigurationDocumentOf(set, "indicator-field-mapping");
+    expect(() =>
+      validateAssessmentConfigurationSet(
+        documentsWithOverride(set, "indicator-field-mapping", {
+          ...mapping,
+          content: {
+            mappings: mapping.content.mappings.filter(
+              (entry) => entry.targetIndicatorId !== "indicator-possibility-1",
+            ),
+          },
+        }),
+      ),
+    ).not.toThrow();
+  });
+
   it("rejects measures, forecasts and joint rules with unknown references", () => {
     const measureLibrary = assessmentConfigurationDocumentOf(set, "measure-library");
     expectFailure(

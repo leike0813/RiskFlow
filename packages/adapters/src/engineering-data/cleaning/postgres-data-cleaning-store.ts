@@ -617,7 +617,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
   async freezeIdentificationPreparation(
     command: Extract<EngineeringFreezeCommandV1, { kind: "identification-preparation" }>,
   ): Promise<EngineeringFreezeResultV1> {
-    const context: CleaningCommandContext = {
+    let context: CleaningCommandContext = {
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
       projectId: command.projectId,
@@ -631,12 +631,15 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
           moduleError("UNSUPPORTED_CONTRACT", command.commandId, { schemaVersion: SCHEMA_VERSION }),
         );
       }
-      await this.#verify(
-        context,
-        PREPARATION_BRANCH,
-        command.payload.spatialScopeRefs,
-        command.payload.sourceVersionRefs,
-      );
+      context = {
+        ...context,
+        authorization: await this.#verify(
+          context,
+          PREPARATION_BRANCH,
+          command.payload.spatialScopeRefs,
+          command.payload.sourceVersionRefs,
+        ),
+      };
 
       const documents = await this.#resolveDocuments(context, command.payload.sourceVersionRefs);
       if (documents.kind === "error") return failed(documents.error);
@@ -1895,7 +1898,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       | "engineering-data.complete-identification-preparation",
     spatialScopeRefs: readonly { reference: { entityId: string; versionId: string } }[],
     sourceVersionRefs: readonly SourceVersionRefV1[],
-  ): Promise<void> {
+  ): Promise<EngineeringFreezeCommandV1["authorization"]> {
     if (
       context.projectId !== context.authorization.projectId ||
       context.actorId !== context.authorization.actorId
@@ -1915,6 +1918,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     });
     if (branch === "engineering-data.complete-identification-preparation" && verified.redacted)
       boundResultDenied(context.commandId);
+    return verified.context;
   }
 
   async #resolveDocuments(

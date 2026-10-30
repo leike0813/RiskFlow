@@ -1,26 +1,49 @@
 # RiskFlow 当前功能验收
 
-已实现工程成果由 [deliver-offline-private-deployment-and-operations](../openspec/changes/archive/2026-10-13-deliver-offline-private-deployment-and-operations/proposal.md) 保留；剩余真实功能与完整桌面取证归 [complete-private-deployment-functional-acceptance](../openspec/changes/complete-private-deployment-functional-acceptance/proposal.md)，接续入口为该 change 的 [handoff.md](../openspec/changes/complete-private-deployment-functional-acceptance/handoff.md)。工程任务与功能任务分开，后续使用真实 API/Worker、数据库/索引/工件及批准模型核验业务终态、权限、预算、审计和追溯。
+已实现工程成果由 [deliver-offline-private-deployment-and-operations](../openspec/changes/archive/2026-10-13-deliver-offline-private-deployment-and-operations/proposal.md) 保留；剩余真实功能与完整桌面取证归 [complete-private-deployment-functional-acceptance](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/proposal.md)，接续入口为该 change 的 [handoff.md](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/handoff.md)。工程任务与功能任务分开，后续使用真实 API/Worker、数据库/索引/工件及批准模型核验业务终态、权限、预算、审计和追溯。
 
 合成材料 V1 保留历史来源，MinerU 新转换使用 V2 合格投影及其真实资料版本，见下文。样本均标明“合成样本，待甲方复核”；实际报告只能证明其适用范围，不证明真实工程准确率。
 
 ## 当前接入
 
-2026-10-17当前任务17/19，运行v173/000059；真实桌面全部14场景由完整批次13项与SSE定向结果分别闭合，可见Chrome正式确认/拒权/跨页追溯及同次functional PASS已取证。原失败报告保留，未声称单次完整14项或最终monolithic verify exit0。详见[本轮批量收口](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)及[112 Requirement/213 Scenario索引](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/scenario-index-2026-10-17.md)。固定Git检查点及最终verification仍未完成，C38未计通过。
+项目默认业务 LLM 为 `MiniMax-M3.1-Flash`。2026-10-30 r10/r11 验收完成，change 12/12 tasks 完成，结论为 PASS_WITH_QUALITY_LIMITATIONS。r10 五工序识别完成，17 组人工复核通过 1、拒绝 16，形成 1 条正式风险；原评分预算失败及父运行失败终态保留。修复重复证据导致的输入超限与历史复核等待投影后，r11 对同一风险显式补充已登记、同工程同空间的合成施工日志，新运行完成真实 Flash 评分（stable/2 分）、确定性 P=3.2、C=2、矩阵 level-3，形成一条正式评估与四条预警；重放不重复调用或记录。正式记录保留模型候选、接受集、证据、规则/权重/矩阵及审计引用，详见[本轮验证](../openspec/changes/archive/2026-10-30-adopt-minimax-flash-default-and-revalidate/verification.md)与[交接](../openspec/changes/archive/2026-10-30-adopt-minimax-flash-default-and-revalidate/handoff.md)。缺现场依据时模型仍可能过度推断；合成小样本不证明真实工程准确率，需甲方复核资料及评分审阅策略。本机三能力、正式处置建议与检索七项质量门的历史结果单独保留，本次未声明新处置执行反馈、GPU 或禁网验收通过。
+
+2026-10-17当前任务17/19，运行v173/000059；真实桌面全部14场景由完整批次13项与SSE定向结果分别闭合，可见Chrome正式确认/拒权/跨页追溯及同次functional PASS已取证。原失败报告保留，未声称单次完整14项或最终monolithic verify exit0。详见[本轮批量收口](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)及[112 Requirement/213 Scenario索引](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/scenario-index-2026-10-17.md)。固定Git检查点及最终verification仍未完成，C38未计通过。
 
 当前减负实现与回归记录见 [reduce-defensive-design-overhead](../openspec/changes/archive/2026-10-16-reduce-defensive-design-overhead/handoff.md)。运行清单按阶段准备配置，资料访问独立记账，检索按当前可见条目筛选，确定性组装复用已批准来源。切换现场前按运维说明备份、执行000059并部署兼容版本，再接续原工程的已完成成果。下文带日期的工程核验保留当时记录，当前运行约束以该change及其实际实现为准。
 
-资料原件与Agent入口修正的当前平台实跑见[2026-10-15取证](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/original-and-agent-ui-2026-10-15.md)。资料详情默认原件：PDF/图片在应用内查看，文本严格解码，DOCX/XLSX保存原文件后用本机软件打开。解析失败不阻止受权原件读取。正常业务页从“打开停靠区”进入Agent，任务详情可续页查看行动、候选校验和预算。该修正不代表整个RI/RA及桌面场景已经通过。
+资料原件与Agent入口修正的当前平台实跑见[2026-10-15取证](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/original-and-agent-ui-2026-10-15.md)。资料详情默认原件：PDF/图片在应用内查看，文本严格解码，DOCX/XLSX保存原文件后用本机软件打开。解析失败不阻止受权原件读取。正常业务页从“打开停靠区”进入Agent，任务详情可续页查看行动、候选校验和预算。该修正不代表整个RI/RA及桌面场景已经通过。
 
-聊天使用中国区 MiniMax M Plan：`https://api.minimax.cn/v1`、`MiniMax-M3.1-Flash-Preview`、`reasoningEffort=low`。结构化模式由精确部署显式指定：`schema-prompt`把同一Zod生成的JSON Schema加入固定提示；`function-call`将其作为唯一`emit_result`函数参数，仅接收正常`tool_calls`或`stop`终止的单次函数调用并按原Zod严格复验。函数只承载结果，不执行工具，不发送未声明的`tool_choice`/`strict`。非法JSON、额外字段、正文混入、多调用、截断或验证失败均拒绝，不修补、自动重试或换模式。新模式须先保存真实协议及原响应证据；当前服务不声明服务端strict JSON Schema能力。
+项目业务 LLM 默认使用中国区 MiniMax M Plan：`https://api.minimax.cn/v1`、`MiniMax-M3.1-Flash`、`reasoningEffort=low`。结构化模式由精确部署显式指定：`schema-prompt`把同一Zod生成的JSON Schema加入固定提示；`function-call`将其作为唯一`emit_result`函数参数，仅接收正常`tool_calls`或`stop`终止的单次函数调用并按原Zod严格复验。函数只承载结果，不执行工具，不发送未声明的`tool_choice`/`strict`。非法JSON、额外字段、正文混入、多调用、截断或验证失败均拒绝，不修补、自动重试或换模式。新模式须先保存真实协议及原响应证据；当前服务不声明服务端strict JSON Schema能力。
 
-Embedding 使用 `http://192.168.13.11:11434` 的 `qwen3-embedding:4b`，原生 `/api/embed`、`truncate=false`，无需密钥。启动核验 Ollama 0.40.0、模型摘要、40960 上下文和 2560 维。模型身份变化必须新建部署及检索代际。
+本轮功能实例的 Embedding 使用获准的 `http://127.0.0.1:11434`、`qwen3-embedding:4b`、Ollama 0.34.1，权重摘要与原远端模型一致，40960 上下文和 2560 维。通过原生 `/api/embed`、`truncate=false` 调用，无需密钥。端点与实测服务身份固定于新部署 `local-embed-20261029-r3`；原 `192.168.13.11:11434` 配置及历史任务保留。切换部署后检索必须建立匹配策略和模型的新代际，通过原质量门禁后才能用于新识别。
 
 [model-gateway-config.example.json](model-gateway-config.example.json) 展示两项部署结构。引用名和预算是配置示例；实际运行必须固定本次批准配置，不能把示例当作协议资格或业务版本的证据。MiniMax 的 1M 上下文及供应商 512Ki 输出上限不等于单项 RiskFlow 任务预算。密钥只经服务端受限文件加载，不能放入公开 JSON、浏览器或命令参数。
 
+## Agent 辅助评分验收（2026-10-29）
+
+`enable-agent-assisted-risk-assessment` 已通过真实 MiniMax-M3.1-Flash、C08/A3、可见 Chrome、C07 和正式评估复验：自动接受得到 P=3.2、C=1；有据改判将模型单项 3 分调整为 3.2 分，得到 P=3.68、C=1；两者均到 A9 并登记预警。缺资料退回不产生正式记录，同一事件补资料后使用新上下文完成评估；重放不增加模型调用。详见[验收证据](../openspec/changes/enable-agent-assisted-risk-assessment/evidence/acceptance.md)。合成样本仍待甲方复核，本轮不替代 C38 或其它 change 的整体验收。
+
+评分真实模型证据（每轮独立留存）：
+
+- 冻结准则：每个判断指标在已发布规则版本中登记判断说明、允许档位、固定分数或有限分数区间、是否允许数值估计、证据要求和是否强制复核；客观指标保持唯一字段映射与确定性求值。记录规则版本与兼容身份引用。
+- 冻结上下文：风险输入、工程修订、选定资料段正文、监测快照、准则版本以及模型／提示／工具／预算策略随本次评分上下文固定；正文读取受当前工程与资料权限限制，不以资料段标识代替正文。
+- 真实调用：经生产模型通路（默认 `MiniMax-M3.1-Flash` 网络 API 与本次批准部署配置）产生候选，保存任务引用、原始响应工件引用、逐项档位／分数／估计值／证据定位／简短理由、资源消耗与墙钟耗时；不保存模型内部思维链。
+- 语义判定：调用前固定合成样本的预期档位、合理评分范围与证据点，并标注“合成样本，待甲方复核”；实际结果逐项比对，语义不符按失败记录，不得回改预期或以确定性 stub 代替真实响应。
+- 确定性终态：P/C、风险矩阵、预警与正式评估记录只由已接受评分确定性计算，可由冻结输入重建；历史重放消费冻结评分与裁决，不再次调用模型，模型调用计数不增加。
+
+人工复核验收口径：
+
+- 自动接受：结构、覆盖、档位、分数、来源与证据要求全部满足且无缺证据、冲突或强制复核标记时才自动接受；模型自报置信度不构成放行条件。
+- 疑义复核：缺证据、冲突或强制复核的指标进入 C07 `assessment-scoring` 复核任务，绑定精确候选版本、工程与运行；复核详情可定位候选、依据与原始响应引用。
+- 接受与改判：接受保留原候选与决定；改判须提交逐项修订、工程依据与证据，经评分所有者校验后形成新候选工件，原候选不变，且人工不得绕过分数、档位与证据约束。
+- 退回补资料：退回后当前评估保持缺证据结论；补充资料必须形成新的冻结准备与评分上下文，不覆写旧候选或旧评估记录。
+- 并发与恢复：过期、重复或并发决定按既有幂等与版本契约唯一收口；复核完成事件恢复原等待运行，不重置预算、不重复调用已完成任务。
+- 权限与追溯：复核读写权限独立校验，记录与导出保留正文证据、模型任务、候选、接受或改判决定、最终评分与确定性 P/C 的完整链路。
+
 ## 运行前置
 
-2026-10-14 的代码准备、工程证据及实机输入清单见 [本次准备记录](../openspec/changes/complete-private-deployment-functional-acceptance/evidence/readiness.md)。桌面验收已定义完整场景；真实模型业务、Electron、可见 Chrome 和故障/恢复仍须实跑取证。
+2026-10-14 的代码准备、工程证据及实机输入清单见 [本次准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。桌面验收已定义完整场景；真实模型业务、Electron、可见 Chrome 和故障/恢复仍须实跑取证。
 
 桌面预检读取 `RISKFLOW_DEPLOYMENT_CONFIG`、`RISKFLOW_RELEASE_MANIFEST`、`RISKFLOW_DESKTOP_BUILD_CONFIG` 与 `RISKFLOW_DESKTOP_ACCEPTANCE_CONFIG` 指定的真实文件。验收 JSON 的字段及本次正式回执绑定见准备记录；`functionalReportFile` 必须指向同次 `functional.json`，相邻 `synthetic/run.json` 不得换用历史报告。运行、查询、资料及导出工件须在对应正式回执中成立。管理员测试账号还须具备同一工程的业务读取授权，纯系统管理员不能读取业务报告。
 
@@ -153,8 +176,8 @@ MINERU_REAL_SMOKE=1 MINERU_SMOKE_SUITE=references/acceptance/mineru-v2/manifest.
 
 ## 最终交付
 
-签名、多平台正式安装包、禁网三 VM、本地模型/MinerU 介质与许可、4090/128GB 加辅助 NVIDIA GPU 的实测由 C38 独立取证。主卡运行 Qwen3.8-27B，辅助卡运行 MinerU 专用模型；embedding 默认保持独立 Ollama 主机。C38 必须比较同一标注样例的云端/本地转换质量、关键字段和后续结果，并测量双服务同时运行时的峰值显存/RAM、吞吐、延迟、排队和取消；官网功能 PASS 不证明本地质量、资源隔离或离线交付通过。后续功能 change 只有全部功能义务和必要审计完成后才可 PASS；原工程任务全勾不表示这些业务缺项通过。
+签名、多平台正式安装包、禁网三 VM、本地模型/MinerU 介质与许可、4090/128GB 加辅助 NVIDIA GPU 的实测由 C38 独立取证。默认业务 LLM 为 MiniMax-M3.1-Flash 网络 API；明确要求本地 LLM 时另行批准型号、权重及主卡资源，辅助卡运行 MinerU 专用模型，embedding 默认保持独立 Ollama 主机。C38 必须比较同一标注样例的云端/本地转换质量、关键字段和后续结果，并测量双服务同时运行时的峰值显存/RAM、吞吐、延迟、排队和取消；官网功能 PASS 不证明本地质量、资源隔离或离线交付通过。后续功能 change 只有全部功能义务和必要审计完成后才可 PASS；原工程任务全勾不表示这些业务缺项通过。
 
 # MinerU change 的验收范围
 
-`adopt-mineru-document-ingestion`以转换器真实功能与受影响回归验收：五格式源字段/记录关联/页码、JSON-LD、质量阻断、权限/幂等/取消及耐久证据。本机CPU/Vulkan GPU基准为补充报告；完整浏览器业务归 complete-private-deployment-functional-acceptance，目标4090/Qwen双卡交付归 C38，不作为本change产品验收前置。全仓16项lint错误已修复。2026-10-11已部署MinerU 4.0.12固定服务并完成CPU/P4 Vulkan实测：两轮五格式的预热及各3次重复全部通过，五页扫描件亦完成各3次暖请求，127字段/60记录/原页/JSON-LD均正确。扫描件GPU加速约2.24–2.48倍，服务进程峰值显存1886 MiB；重启后真实PNG转换通过。GPU服务健康运行于127.0.0.1:18000，CPU实例已停止，模型与证据保留。操作见[服务说明](mineru/README.md)，计量与边界见[本机报告](../references/acceptance/mineru-v2/local-benchmark-report.md)。本change正式独立verification仍待最终Git检查点，未提交或归档。
+`adopt-mineru-document-ingestion`以转换器真实功能与受影响回归验收：五格式源字段/记录关联/页码、JSON-LD、质量阻断、权限/幂等/取消及耐久证据。本机CPU/Vulkan GPU基准为补充报告；完整浏览器业务归 complete-private-deployment-functional-acceptance，目标本地LLM/MinerU资源隔离交付归 C38，不作为本change产品验收前置。全仓16项lint错误已修复。2026-10-11已部署MinerU 4.0.12固定服务并完成CPU/P4 Vulkan实测：两轮五格式的预热及各3次重复全部通过，五页扫描件亦完成各3次暖请求，127字段/60记录/原页/JSON-LD均正确。扫描件GPU加速约2.24–2.48倍，服务进程峰值显存1886 MiB；重启后真实PNG转换通过。GPU服务健康运行于127.0.0.1:18000，CPU实例已停止，模型与证据保留。操作见[服务说明](mineru/README.md)，计量与边界见[本机报告](../references/acceptance/mineru-v2/local-benchmark-report.md)。本change正式独立verification仍待最终Git检查点，未提交或归档。

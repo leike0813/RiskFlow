@@ -227,6 +227,7 @@ interface WorkflowGraphQueryDbRow {
   query_result_version_id: string;
   query_type: string;
   target_ref: JsonValue;
+  trace_link_ids: JsonValue | null;
   run_id: string | null;
   spatial_scope_ref: JsonValue | null;
   actor_ref: string;
@@ -359,6 +360,7 @@ const insertColumnsForQuery = (query: WorkflowQueryRegistrationV1): Record<strin
   query_result_version_id: query.queryResultVersionId,
   query_type: query.queryType,
   target_ref: jsonValue(query.targetRef),
+  trace_link_ids: nullableJson(query.traceLinkIds),
   run_id: query.runId ?? null,
   spatial_scope_ref: nullableJson(query.spatialScopeRef),
   actor_ref: query.actorRef,
@@ -377,6 +379,7 @@ const queryFromDb = (row: WorkflowGraphQueryDbRow): WorkflowQueryRegistrationV1 
     queryResultVersionId: row.query_result_version_id,
     queryType: row.query_type,
     targetRef: row.target_ref,
+    ...(row.trace_link_ids === null ? {} : { traceLinkIds: row.trace_link_ids }),
     ...(row.run_id === null ? {} : { runId: row.run_id }),
     ...(row.spatial_scope_ref === null ? {} : { spatialScopeRef: row.spatial_scope_ref }),
     actorRef: row.actor_ref,
@@ -424,6 +427,14 @@ interface WorkflowEventReadV1 {
 }
 
 export interface PostgresWorkflowAdapterV1 {
+  /** Worker 内部调度目录；返回候选后仍须按原发起者复验当前权限。 */
+  listAssessmentScoringWaits(input: { afterRunId?: string }): Promise<
+    readonly {
+      projectId: string;
+      runId: string;
+      agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1;
+    }[]
+  >;
   readEventParentRun(
     input: WorkflowEventReadV1 &
       ({ readonly runRef: WorkflowRunRefV1 } | { readonly identificationRunRef: WorkflowRunRefV1 }),
@@ -1208,6 +1219,48 @@ class WorkflowGraphPersistence {
   }
 
   /** 已登记事实按持久化时间与稳定键排序，分页读取不改变顺序。 */
+  async listAssessmentScoringWaits(input: { afterRunId?: string }) {
+    const rows = await this.#db
+      .selectFrom(RESULTS_TABLE)
+      .select(["project_id", "run_id", "waiting_ref"])
+      .distinctOn(["run_id"])
+      .where("result_kind", "=", "waiting")
+      .where("stage", "=", "A3")
+      .where(
+        sql<SqlBool>`waiting_ref->>'kind' = 'agent-task' AND waiting_ref->'agentTaskRef'->>'taskType' = 'assessment-scoring'`,
+      )
+      .where(
+        sql<SqlBool>`NOT EXISTS (
+        SELECT 1 FROM business.workflow_graph_results AS newer
+        WHERE newer.project_id = business.workflow_graph_results.project_id
+          AND newer.run_id = business.workflow_graph_results.run_id
+          AND newer.result_kind = 'run-state'
+          AND newer.run_version_id <> business.workflow_graph_results.run_version_id
+          AND (newer.persisted_at, newer.run_version_id) >
+              (business.workflow_graph_results.persisted_at, business.workflow_graph_results.run_version_id)
+      )`,
+      )
+      .$if(input.afterRunId !== undefined, (query) => query.where("run_id", ">", input.afterRunId!))
+      .orderBy("run_id", "asc")
+      .orderBy("persisted_at", "desc")
+      .limit(50)
+      .execute();
+    return rows.flatMap((row) => {
+      const waiting = WaitingRefV1Schema.safeParse(row.waiting_ref);
+      return waiting.success &&
+        waiting.data.kind === "agent-task" &&
+        waiting.data.agentTaskRef.taskType === "assessment-scoring"
+        ? [
+            {
+              projectId: row.project_id,
+              runId: row.run_id,
+              agentTaskRef: waiting.data.agentTaskRef,
+            },
+          ]
+        : [];
+    });
+  }
+
   async listRunRows(input: {
     readonly projectId: string;
     readonly runId: string;
@@ -2195,7 +2248,7 @@ class WorkflowGraphPersistence {
       return [
         {
           stageCode: stageCode.data,
-          state: stageCode.data,
+          state: "recorded",
           ...(stageResultRef.success ? { stageResultRef: stageResultRef.data } : {}),
         },
       ];
@@ -2374,17 +2427,19 @@ class WorkflowGraphPersistence {
     if (requiredCapability === undefined) {
       throw new WorkflowGraphDeniedErrorV1("body-write-capability-not-granted");
     }
+    const writeIdentity = sha256CanonicalJson({ ...input, body, authorization: verified });
+    const storageCommandId = `${input.commandId}:${writeIdentity}`;
     const result = await this.#artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
         schemaVersion: "1",
-        commandId: input.commandId,
-        idempotencyKey: input.commandId,
+        commandId: storageCommandId,
+        idempotencyKey: storageCommandId,
         projectId: input.projectId,
         actorId: input.actorId,
         issuedAt: input.issuedAt,
         authorization: verified,
         requiredCapability,
-        artifactId: input.artifactId,
+        artifactId: `${input.artifactId}:${writeIdentity}`,
         artifactKind: "content",
         purposeCode: WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1[body.bodyKind],
         mediaType: "application/json",
@@ -2496,6 +2551,7 @@ export const createPostgresWorkflowAdapter = (
     readQuery: (input) => persistence.readQuery(input),
   };
   return {
+    listAssessmentScoringWaits: (input) => persistence.listAssessmentScoringWaits(input),
     readEventParentRun: (input) => persistence.readEventParentRun(input),
     verifyEventConsumption: (input) => persistence.verifyEventConsumption(input),
     verifyCheckpointDomainReference: (input) => persistence.verifyCheckpointDomainReference(input),

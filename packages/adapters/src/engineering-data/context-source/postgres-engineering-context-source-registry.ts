@@ -101,6 +101,7 @@ import {
 } from "@riskflow/core/engineering-data/context-source";
 import {
   AuthorizationContextV1Schema,
+  ContentArtifactRefV1Schema,
   EngineeringDataCommandV1Schema,
   EngineeringDataQueryV1Schema,
   EngineeringFreezeCommandV1Schema,
@@ -162,6 +163,12 @@ import {
 } from "@riskflow/core/risk-assessment/engine";
 import { AssessmentPreparationSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import type { AssessmentPreparationSnapshotV1 } from "@riskflow/contracts/workflows";
+import {
+  STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1,
+  StructuredDocumentJsonLdV1Schema,
+  type StructuredDocumentJsonLdV1,
+} from "@riskflow/core/engineering-data/document-conversion";
+import { DataCleaningResultV1Schema } from "@riskflow/core/engineering-data/cleaning";
 import {
   MonitoringSeriesRevisionReadV1Schema,
   MonitoringSnapshotV1Schema,
@@ -402,6 +409,20 @@ interface AssessmentPreparationRow {
   persisted_at: TimestampColumn;
 }
 
+interface StructuredDocumentConversionRow {
+  project_id: string;
+  conversion_id: string;
+  version_id: string;
+  source_version_ref: JsonColumn;
+  status: string;
+  jsonld_artifact_ref: JsonColumn | null;
+}
+
+interface DataCleaningResultRow {
+  project_id: string;
+  result_payload: JsonColumn;
+}
+
 interface ReadQueryResultRow {
   query_result_id: string;
   version_id: string;
@@ -430,6 +451,8 @@ type ContextSourceDatabase = PostgresDatabase & {
   "business.external_risk_events": ExternalRiskEventRow;
   "business.engineering_data_read_query_results": ReadQueryResultRow;
   "business.assessment_preparation_snapshots": AssessmentPreparationRow;
+  "business.structured_document_conversions": StructuredDocumentConversionRow;
+  "business.data_cleaning_results": DataCleaningResultRow;
 };
 
 type ContextTransaction = Transaction<ContextSourceDatabase>;
@@ -438,6 +461,9 @@ type ContextSourceError = ModuleErrorV1;
 /** C37 D-20：工程枚举窄读的固定上限；超限明确失败，不截断后宣称覆盖完整。 */
 const DEPLOYMENT_PROJECT_SPATIAL_MAX_V1 = 128;
 const DEPLOYMENT_PROJECT_SOURCE_MAX_V1 = 256;
+const ASSESSMENT_EVIDENCE_SEGMENT_MAX_V1 = 256;
+const ASSESSMENT_EVIDENCE_TEXT_MAX_BYTES_V1 = 512 * 1024;
+const STRUCTURED_DOCUMENT_JSON_LD_PURPOSE_V1 = "engineering-data.structured-document-conversion";
 
 const asTransaction = (context: TransactionContextV1): ContextTransaction =>
   getPostgresTransaction(context) as unknown as ContextTransaction;
@@ -4017,9 +4043,10 @@ export class PostgresEngineeringContextSourceRegistry
       }
 
       const sourceFieldFacts = command.payload.sourceFieldFacts;
-      const supplementalEvidence = normalizeEvidenceReferences(
-        (sourceFieldFacts ?? []).flatMap((field) => field.evidenceReferences),
-      );
+      const supplementalEvidence = normalizeEvidenceReferences([
+        ...(sourceFieldFacts ?? []).flatMap((field) => field.evidenceReferences),
+        ...(command.payload.supplementaryEvidenceReferences ?? []),
+      ]);
       const sourceEvidenceReferences = normalizeEvidenceReferences([
         ...facts.evidenceReferences,
         ...supplementalEvidence,
@@ -4416,6 +4443,311 @@ export class PostgresEngineeringContextSourceRegistry
         ),
       };
     }
+  }
+
+  /** C25 评估证据正文窄读：只展开准备快照内已登记来源的精确资料段。 */
+  async readAssessmentEvidenceSlice(input: {
+    readonly requestId: string;
+    readonly idempotencyKey: string;
+    readonly requestedAt: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly preparationSnapshotRef: Extract<
+      ContractReferenceV1,
+      { kind: "assessment-preparation-snapshot" }
+    >;
+    readonly evidenceReferences: EvidenceReference[];
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly items: readonly {
+          readonly evidenceReference: EvidenceReference;
+          readonly text: string;
+        }[];
+      }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+  > {
+    const blocked = (
+      blockerKind: string,
+    ): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
+      kind: "failed",
+      error: moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind,
+        blockerRef: input.preparationSnapshotRef,
+      }),
+    });
+    const denied = (): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
+      kind: "failed",
+      error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
+        requiredCapability: "engineering-data.read",
+      }),
+    });
+    try {
+      const preparation = await this.readAssessmentPreparationContext(input);
+      if (preparation.kind === "failed") return preparation;
+      if (preparation.kind === "waiting") return blocked("assessment-preparation-unavailable");
+
+      const evidenceReferences = normalizeEvidenceReferences(input.evidenceReferences);
+      if (evidenceReferences.length > ASSESSMENT_EVIDENCE_SEGMENT_MAX_V1)
+        return blocked("assessment-evidence-segment-limit");
+      const registeredEvidence = new Set(
+        preparation.preparation.sourceEvidenceReferences.map((evidence) =>
+          sha256CanonicalJson(evidence),
+        ),
+      );
+      if (
+        evidenceReferences.some(
+          (evidence) => !registeredEvidence.has(sha256CanonicalJson(evidence)),
+        )
+      )
+        return denied();
+
+      const target = await this.#resolveEvidenceAccessTargets(
+        input.authorization.projectId,
+        evidenceReferences,
+      );
+      if (
+        target === undefined ||
+        target.items.some(
+          (item) =>
+            !item.segment.spatialScopeRefs.some((scope) =>
+              sameEntity(scope, preparation.preparation.spatialScopeRef),
+            ),
+        )
+      )
+        return denied();
+
+      const sourceVersionRefs = [
+        ...new Map(
+          evidenceReferences.map((evidence) => [
+            `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}`,
+            {
+              kind: "source-version" as const,
+              reference: evidence.sourceVersion,
+            },
+          ]),
+        ).values(),
+      ];
+      const excludedSegments = await this.#readAssessmentCleaningExclusions(
+        input.requestId,
+        input.authorization.projectId,
+        sourceVersionRefs,
+      );
+      if (target.items.some((item) => excludedSegments.has(item.segment.sourceSegmentId)))
+        return blocked("assessment-evidence-cleaning-excluded");
+
+      const textByEvidence = new Map<string, string>();
+      let textBytes = 0;
+      for (const sourceVersionRef of sourceVersionRefs) {
+        const document = await this.#readAssessmentEvidenceDocument(input, sourceVersionRef);
+        if (document.kind === "failed") return document;
+        for (const evidenceReference of evidenceReferences.filter((evidence) =>
+          sameVersion(evidence.sourceVersion, sourceVersionRef.reference),
+        )) {
+          const fragments = document.jsonLd.evidenceFragments.filter(
+            (fragment) =>
+              fragment.sourceSegmentId === evidenceReference.locator.sourceSegmentId &&
+              sameVersion(fragment.sourceVersionRef, evidenceReference.sourceVersion),
+          );
+          if (fragments.length !== 1) return blocked("assessment-evidence-body-missing");
+          const blockIds = fragments[0]!.textBlockIds;
+          if (new Set(blockIds).size !== blockIds.length)
+            return blocked("assessment-evidence-body-missing");
+          const blocksById = new Map(
+            document.jsonLd.textBlocks.map((block) => [block.blockId, block]),
+          );
+          const blocks = blockIds.map((blockId) => blocksById.get(blockId));
+          if (
+            blocks.some(
+              (block) =>
+                block === undefined ||
+                block.sourceSegmentId !== evidenceReference.locator.sourceSegmentId ||
+                !sameVersion(block.sourceVersionRef, evidenceReference.sourceVersion),
+            )
+          )
+            return blocked("assessment-evidence-body-missing");
+          const text = blocks
+            .toSorted((left, right) => left!.sequence - right!.sequence)
+            .map((block) => block!.text)
+            .join("");
+          textBytes += new TextEncoder().encode(text).byteLength;
+          if (textBytes > ASSESSMENT_EVIDENCE_TEXT_MAX_BYTES_V1)
+            return blocked("assessment-evidence-text-limit");
+          textByEvidence.set(
+            `${evidenceReference.sourceVersion.entityId}\u0000${evidenceReference.sourceVersion.versionId}\u0000${evidenceReference.locator.sourceSegmentId}`,
+            text,
+          );
+        }
+      }
+
+      const items = evidenceReferences.map((evidenceReference) => ({
+        evidenceReference,
+        text: textByEvidence.get(
+          `${evidenceReference.sourceVersion.entityId}\u0000${evidenceReference.sourceVersion.versionId}\u0000${evidenceReference.locator.sourceSegmentId}`,
+        )!,
+      }));
+
+      const command = {
+        commandId: input.requestId,
+        idempotencyKey: input.idempotencyKey,
+        projectId: input.authorization.projectId,
+        actorId: input.authorization.actorId,
+        issuedAt: input.requestedAt,
+        authorization: input.authorization,
+      };
+      await this.#transactionUnit.execute(
+        atomicCommand(command, "engineering-data.assessment-evidence-slice.v1", {
+          preparationSnapshotRef: input.preparationSnapshotRef,
+          evidenceReferences,
+        }),
+        async () =>
+          commit(
+            command,
+            "engineering-data.assessment-evidence-slice",
+            input.preparationSnapshotRef,
+            input.preparationSnapshotRef.reference,
+            nowIso(this.#now),
+          ),
+      );
+      return { kind: "succeeded", items };
+    } catch (error) {
+      return {
+        kind: "failed",
+        error: this.#mapError(
+          error,
+          input.requestId,
+          "engineering-data.assessment-evidence-slice",
+          "engineering-data.read",
+          true,
+        ),
+      };
+    }
+  }
+
+  async #readAssessmentEvidenceDocument(
+    input: {
+      readonly requestId: string;
+      readonly idempotencyKey: string;
+      readonly requestedAt: string;
+      readonly authorization: AuthorizationContextV1;
+    },
+    sourceVersionRef: SourceVersionRefV1,
+  ): Promise<
+    | { readonly kind: "succeeded"; readonly jsonLd: StructuredDocumentJsonLdV1 }
+    | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+  > {
+    const blocked = (
+      blockerKind: string,
+    ): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
+      kind: "failed",
+      error: moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind,
+        blockerRef: sourceVersionRef,
+      }),
+    });
+    const rows = await this.#db
+      .selectFrom("business.structured_document_conversions")
+      .select(["conversion_id", "version_id", "status", "jsonld_artifact_ref"])
+      .where("project_id", "=", input.authorization.projectId)
+      .where("status", "=", "succeeded")
+      .where("jsonld_artifact_ref", "is not", null)
+      .where(sql<boolean>`source_version_ref = ${JSON.stringify(sourceVersionRef)}::jsonb`)
+      .execute();
+    if (rows.length === 0) return blocked("assessment-evidence-body-missing");
+    const artifacts = new Map(
+      rows.map((row) => [
+        sha256CanonicalJson(row.jsonld_artifact_ref),
+        ContentArtifactRefV1Schema.parse(row.jsonld_artifact_ref),
+      ]),
+    );
+    if (artifacts.size !== 1) return blocked("assessment-evidence-conversion-ambiguous");
+    const artifactRef = [...artifacts.values()][0]!;
+    // C04 访问记录按 (工程, requestId, 结局) 唯一：多来源读取必须各用自己的读取身份。
+    const readScope = `${input.requestId}:evidence-body:${sourceVersionRef.reference.entityId}:${sourceVersionRef.reference.versionId}`;
+    let handle;
+    try {
+      handle = await this.#artifactStore.open(
+        ArtifactReadRequestV1Schema.parse({
+          schemaVersion: "1",
+          requestId: readScope,
+          idempotencyKey: `${input.idempotencyKey}:evidence-body:${sourceVersionRef.reference.entityId}:${sourceVersionRef.reference.versionId}`,
+          artifactRef,
+          projectId: input.authorization.projectId,
+          actorId: input.authorization.actorId,
+          requestedAt: input.requestedAt,
+          purposeCode: STRUCTURED_DOCUMENT_JSON_LD_PURPOSE_V1,
+          requiredCapability: "engineering-data.read",
+          authorization: input.authorization,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof ArtifactStoreError && error.code === "ARTIFACT_REFERENCE_NOT_FOUND")
+        return blocked("assessment-evidence-body-missing");
+      throw error;
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of handle.content) {
+      if (!(chunk instanceof Uint8Array)) throw new TypeError("evidence body chunk is invalid");
+      size += chunk.byteLength;
+      if (size > STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1)
+        return blocked("assessment-evidence-body-limit");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    let jsonLd: StructuredDocumentJsonLdV1;
+    try {
+      const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      jsonLd = StructuredDocumentJsonLdV1Schema.parse(JSON.parse(raw));
+    } catch {
+      return blocked("assessment-evidence-body-missing");
+    }
+    return { kind: "succeeded", jsonLd };
+  }
+
+  async #readAssessmentCleaningExclusions(
+    requestId: string,
+    projectId: string,
+    sourceVersionRefs: readonly SourceVersionRefV1[],
+  ): Promise<Set<string>> {
+    const excluded = new Set<string>();
+    for (const sourceVersionRef of sourceVersionRefs) {
+      const rows = await this.#db
+        .selectFrom("business.data_cleaning_results")
+        .select(["result_payload"])
+        .where("project_id", "=", projectId)
+        .where(
+          sql<boolean>`EXISTS (
+            SELECT 1 FROM jsonb_array_elements(result_payload->'inputs') AS input
+            WHERE input->'sourceVersionRef' = ${JSON.stringify(sourceVersionRef)}::jsonb
+          )`,
+        )
+        .execute();
+      for (const row of rows) {
+        const parsed = DataCleaningResultV1Schema.safeParse(row.result_payload);
+        // 相关来源的清洗结果无法解析时按不可判定处理：不得因读不懂排除记录而放行正文。
+        if (!parsed.success)
+          throw preserveDomainError(
+            moduleError("BUSINESS_BLOCKED", requestId, {
+              blockerKind: "assessment-evidence-cleaning-result-invalid",
+              blockerRef: sourceVersionRef,
+            }),
+          );
+        for (const input of parsed.data.inputs) {
+          if (
+            input.sourceVersionRef !== undefined &&
+            sameVersion(input.sourceVersionRef, sourceVersionRef)
+          )
+            input.excludedSegmentIds.forEach((segmentId) => excluded.add(segmentId));
+        }
+      }
+    }
+    return excluded;
   }
 
   /**

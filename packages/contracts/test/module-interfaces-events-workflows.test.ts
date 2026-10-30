@@ -2983,6 +2983,15 @@ describe("C30 additive workflow inputs and bounded read ports", () => {
         ...reassessStart,
         payload: {
           ...reassessStart.payload,
+          assessmentPreparationSnapshotRef: assessmentPreparationRef,
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      StartWorkflowRunCommandV1Schema.safeParse({
+        ...reassessStart,
+        payload: {
+          ...reassessStart.payload,
           riskInput,
           projectRevisionRef,
           spatialScopeRef,

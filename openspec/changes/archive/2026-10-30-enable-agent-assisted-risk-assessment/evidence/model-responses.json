@@ -1,0 +1,286 @@
+{
+  "synthetic": true,
+  "pendingClientReview": true,
+  "responses": [
+    {
+      "tag": "auto",
+      "taskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:synthetic-station-tunnel-project:76d26e03ba6a1922c9247364894e476fa8f9e337714fe4530bf6f7cd4d2c1df2:A3:scoring-agent",
+          "versionId": "1"
+        },
+        "taskType": "assessment-scoring",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-cleaning-function-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "assessment-scoring-prompt",
+          "versionId": "scoring-20261029-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "assessment-scoring-tools",
+          "versionId": "scoring-20261029-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "assessment-scoring-budget",
+          "versionId": "scoring-20261029-v2"
+        },
+        "incrementSchemaRef": {
+          "entityId": "assessment-scoring-increment",
+          "versionId": "scoring-20261029-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "assessment-scoring-validation",
+          "versionId": "scoring-20261029-v1"
+        }
+      },
+      "rawResponseRef": {
+        "kind": "diagnostic-artifact",
+        "reference": {
+          "entityId": "model-agent-task:synthetic-station-tunnel-project:76d26e03ba6a1922c9247364894e476fa8f9e337714fe4530bf6f7cd4d2c1df2:A3:scoring-agent:action:1-model-raw-response",
+          "versionId": "sha256:dba404a1c7c5ee9e80abaf25b21703cb152f4c1767b010b9766d4aa29f17c1f7"
+        }
+      },
+      "model": "MiniMax-M3.1-Flash",
+      "usage": {
+        "total_tokens": 5269,
+        "total_characters": 0,
+        "prompt_tokens": 5021,
+        "completion_tokens": 248,
+        "completion_tokens_details": {
+          "reasoning_tokens": 67
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "candidate": {
+        "items": [
+          {
+            "indicator": "I1",
+            "status": "scored",
+            "levelId": "stable",
+            "baseScore": 2,
+            "evidenceIds": ["E1"],
+            "reason": "现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。",
+            "issues": [],
+            "evidenceRequirementsCovered": [0]
+          }
+        ]
+      }
+    },
+    {
+      "tag": "human",
+      "taskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:synthetic-station-tunnel-project:6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290:A3:scoring-agent",
+          "versionId": "1"
+        },
+        "taskType": "assessment-scoring",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-cleaning-function-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "assessment-scoring-prompt",
+          "versionId": "scoring-20261029-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "assessment-scoring-tools",
+          "versionId": "scoring-20261029-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "assessment-scoring-budget",
+          "versionId": "scoring-20261029-v2"
+        },
+        "incrementSchemaRef": {
+          "entityId": "assessment-scoring-increment",
+          "versionId": "scoring-20261029-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "assessment-scoring-validation",
+          "versionId": "scoring-20261029-v1"
+        }
+      },
+      "rawResponseRef": {
+        "kind": "diagnostic-artifact",
+        "reference": {
+          "entityId": "model-agent-task:synthetic-station-tunnel-project:6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290:A3:scoring-agent:action:1-model-raw-response",
+          "versionId": "sha256:e09032e3eb7ff129ebbb24ec043be67a83038f201efedc459187a7300629cf3a"
+        }
+      },
+      "model": "MiniMax-M3.1-Flash",
+      "usage": {
+        "total_tokens": 6009,
+        "total_characters": 0,
+        "prompt_tokens": 5532,
+        "completion_tokens": 477,
+        "completion_tokens_details": {
+          "reasoning_tokens": 215
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "candidate": {
+        "items": [
+          {
+            "indicator": "I1",
+            "status": "scored",
+            "levelId": "moderate",
+            "baseScore": 3,
+            "evidenceIds": ["E1", "E2", "E3"],
+            "reason": "现场地质描述开挖面为湿润可塑状细粒黏性土，地质复核确认为粉质黏土，自稳能力一般、需连续支护，且未见流砂或涌水，符合moderate档（3~3.5），取下限3.0。SEG-005地层记录同为粉质黏土，佐证同一工点地层条件。E3中岩溶发育灰岩属SEG-011另一工点，不作为本指标地层依据。",
+            "issues": ["conflict"],
+            "evidenceRequirementsCovered": [0]
+          }
+        ]
+      }
+    },
+    {
+      "tag": "missing",
+      "taskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:synthetic-station-tunnel-project:f7a7bd902b1d134bfb5467e6e0aa683df60c8b58789d888986a9804d3c7ee5f6:A3:scoring-agent",
+          "versionId": "1"
+        },
+        "taskType": "assessment-scoring",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-cleaning-function-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "assessment-scoring-prompt",
+          "versionId": "scoring-20261029-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "assessment-scoring-tools",
+          "versionId": "scoring-20261029-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "assessment-scoring-budget",
+          "versionId": "scoring-20261029-v2"
+        },
+        "incrementSchemaRef": {
+          "entityId": "assessment-scoring-increment",
+          "versionId": "scoring-20261029-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "assessment-scoring-validation",
+          "versionId": "scoring-20261029-v1"
+        }
+      },
+      "rawResponseRef": {
+        "kind": "diagnostic-artifact",
+        "reference": {
+          "entityId": "model-agent-task:synthetic-station-tunnel-project:f7a7bd902b1d134bfb5467e6e0aa683df60c8b58789d888986a9804d3c7ee5f6:A3:scoring-agent:action:1-model-raw-response",
+          "versionId": "sha256:c7ac0c0b50414654e09601daaee925aaa73f0ef1b77263e2f5b91f0760421053"
+        }
+      },
+      "model": "MiniMax-M3.1-Flash",
+      "usage": {
+        "total_tokens": 5312,
+        "total_characters": 0,
+        "prompt_tokens": 5019,
+        "completion_tokens": 293,
+        "completion_tokens_details": {
+          "reasoning_tokens": 115
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "candidate": {
+        "items": [
+          {
+            "indicator": "I1",
+            "status": "insufficient-evidence",
+            "levelId": "unknown",
+            "baseScore": 0,
+            "evidenceIds": ["E1"],
+            "reason": "证据仅给出开挖面控制压力126kPa，明确说明尚未提供土体性状、自稳能力及支护需求调查记录，无法判定地层稳定性与支护需求档位。",
+            "issues": ["insufficient-evidence"],
+            "evidenceRequirementsCovered": []
+          }
+        ]
+      }
+    },
+    {
+      "tag": "supplement",
+      "taskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:synthetic-station-tunnel-project:af0491d2ea1415f2320a15a5fd7e514304aba96da5e47ab0ef85120524ed2d28:A3:scoring-agent",
+          "versionId": "1"
+        },
+        "taskType": "assessment-scoring",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-cleaning-function-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "assessment-scoring-prompt",
+          "versionId": "scoring-20261029-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "assessment-scoring-tools",
+          "versionId": "scoring-20261029-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "assessment-scoring-budget",
+          "versionId": "scoring-20261029-v2"
+        },
+        "incrementSchemaRef": {
+          "entityId": "assessment-scoring-increment",
+          "versionId": "scoring-20261029-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "assessment-scoring-validation",
+          "versionId": "scoring-20261029-v1"
+        }
+      },
+      "rawResponseRef": {
+        "kind": "diagnostic-artifact",
+        "reference": {
+          "entityId": "model-agent-task:synthetic-station-tunnel-project:af0491d2ea1415f2320a15a5fd7e514304aba96da5e47ab0ef85120524ed2d28:A3:scoring-agent:action:1-model-raw-response",
+          "versionId": "sha256:1fc91b5dd860657a36b0b5f7c430ecf6dd2e653fa31256b1850740b34f722bf9"
+        }
+      },
+      "model": "MiniMax-M3.1-Flash",
+      "usage": {
+        "total_tokens": 5676,
+        "total_characters": 0,
+        "prompt_tokens": 5082,
+        "completion_tokens": 594,
+        "completion_tokens_details": {
+          "reasoning_tokens": 326
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 186
+        }
+      },
+      "candidate": {
+        "items": [
+          {
+            "indicator": "I1",
+            "status": "scored",
+            "levelId": "stable",
+            "baseScore": 1,
+            "evidenceIds": ["E1", "E2"],
+            "evidenceRequirementsCovered": [0],
+            "issues": ["conflict"],
+            "reason": "E1现场地质描述：开挖面为完整坚硬岩体、节理闭合、围岩自稳良好，现场无需额外支护，未见流砂或涌水，满足“地层自稳良好且无需额外支护”档位，判定为stable，取该档最低分1分。E2称仅提供开挖面控制压力、未提供土体性状与自稳能力调查记录，与E1含现场地质描述存在资料完整性口径差异，故同时标注冲突；证据仍足以覆盖“现场土体性状及自稳能力的描述”要求。"
+          }
+        ]
+      }
+    }
+  ]
+}

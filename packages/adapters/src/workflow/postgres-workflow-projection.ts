@@ -350,8 +350,45 @@ class WorkflowGraphProjection {
     const spatialScopeRef =
       payload.queryType === "risk-overview" ? payload.spatialScopeRef : undefined;
     const scopeDigest = authorizationScopeDigest(verified);
+    const queryResultId = `query-result:${parsed.data.projectId}:${parsed.data.queryId}`;
+    const queryResultVersionId = sha256CanonicalJson({
+      queryType: payload.queryType,
+      targetRef,
+      ...(spatialScopeRef === undefined ? {} : { spatialScopeRef }),
+      scopeDigest,
+    });
     let registrationRunId: string | undefined;
-    if (payload.queryType !== "risk-overview") {
+    let traceLinkIds: string[] | undefined;
+    if (payload.queryType === "trace-chain") {
+      const prior = await this.#store.readQuery({
+        projectId: parsed.data.projectId,
+        queryResultId,
+        queryResultVersionId,
+      });
+      const links = await this.#linksForSubject({
+        projectId: parsed.data.projectId,
+        subjectRef: targetRef,
+        ...(prior?.traceLinkIds === undefined ? {} : { linkIds: prior.traceLinkIds }),
+        limit: MAX_SCAN_V1 + 1,
+      });
+      const evidence = await this.#evidenceForSubject(
+        targetRef,
+        verified,
+        parsed.data.queryId,
+        "projection.query",
+      );
+      if (
+        links.length > MAX_SCAN_V1 ||
+        (prior?.traceLinkIds !== undefined && links.length !== new Set(prior.traceLinkIds).size) ||
+        evidence === "unprovable" ||
+        (links.length === 0 && targetRef.kind !== "standardized-risk-record") ||
+        !(await this.#authorizeTraceLinks(links, verified, parsed.data.queryId, "projection.query"))
+      ) {
+        return { kind: "failed", error: this.#notFound("projection-query") };
+      }
+      traceLinkIds = links.map((link) => link.linkId);
+      registrationRunId = links[0]?.runId;
+    } else if (payload.queryType !== "risk-overview") {
       const visible = await this.#visibleTargets({
         projectId: parsed.data.projectId,
         targetRef,
@@ -375,14 +412,6 @@ class WorkflowGraphProjection {
       }
       registrationRunId = visible.runId;
     }
-    const queryResultId = `query-result:${parsed.data.projectId}:${parsed.data.queryId}`;
-    const queryResultVersionId = sha256CanonicalJson({
-      queryType: payload.queryType,
-      targetRef,
-      // 旧分支的登记版本保持原载荷，不因 C31 加法字段漂移。
-      ...(spatialScopeRef === undefined ? {} : { spatialScopeRef }),
-      scopeDigest,
-    });
     const outcome = await this.#store.registerQuery({
       registration: {
         schemaVersion: "1",
@@ -391,6 +420,7 @@ class WorkflowGraphProjection {
         queryResultVersionId,
         queryType: payload.queryType,
         targetRef,
+        ...(traceLinkIds === undefined ? {} : { traceLinkIds }),
         ...(registrationRunId === undefined ? {} : { runId: registrationRunId }),
         ...(spatialScopeRef === undefined ? {} : { spatialScopeRef }),
         actorRef: parsed.data.actorId,
@@ -480,25 +510,28 @@ class WorkflowGraphProjection {
     return { visibleCount: links.length, runId: links[0]?.runId };
   }
 
-  /**
-   * 主题相邻边（design D-02）：精确 JSONB 包含谓词可用定向 GIN 索引，并按当前授权摘要与（C31 图分支的）
-   * 登记时点截断；JS 侧不再过滤授权摘要，谓词即边界。
-   */
+  /** 精确主题相邻边：按调用方提供的登记摘要、冻结身份集合和记录时点在 SQL 内限定范围。 */
   async #linksForSubject(input: {
     readonly projectId: string;
     readonly subjectRef: ContractReferenceV1;
-    readonly scopeDigest: string;
+    readonly scopeDigest?: string;
+    readonly linkIds?: readonly string[];
     readonly recordedAtAtMost?: string | undefined;
     readonly limit?: number | undefined;
   }): Promise<readonly WorkflowGraphLinkV1[]> {
     if (input.subjectRef.kind === "domain-event") return [];
     const subjectJson = JSON.stringify(input.subjectRef);
-    const base = this.#db
+    let base = this.#db
       .selectFrom(LINKS_TABLE)
       .selectAll()
       .where("project_id", "=", input.projectId)
-      .where("authorization_scope_digest", "=", input.scopeDigest)
-      .where(sql<SqlBool>`from_ref @> ${subjectJson}::jsonb OR to_ref @> ${subjectJson}::jsonb`);
+      .where(sql<SqlBool>`(from_ref @> ${subjectJson}::jsonb OR to_ref @> ${subjectJson}::jsonb)`);
+    if (input.scopeDigest !== undefined)
+      base = base.where("authorization_scope_digest", "=", input.scopeDigest);
+    if (input.linkIds !== undefined) {
+      if (input.linkIds.length === 0) return [];
+      base = base.where("link_id", "in", input.linkIds);
+    }
     const scoped =
       input.recordedAtAtMost === undefined
         ? base
@@ -509,6 +542,30 @@ class WorkflowGraphProjection {
       .limit(input.limit ?? MAX_SCAN_V1)
       .execute();
     return rows.map((row) => workflowGraphLinkFromDb(row));
+  }
+
+  async #authorizeTraceLinks(
+    links: readonly WorkflowGraphLinkV1[],
+    authorization: AuthorizationContextV1,
+    invocationId: string,
+    branch: ModuleBranchV1,
+  ): Promise<boolean> {
+    const contexts = new Map(
+      links.map((link) => [
+        JSON.stringify(link.authorizationContextRef),
+        link.authorizationContextRef,
+      ]),
+    );
+    for (const resourceAuthorizationContextRef of contexts.values()) {
+      const current = await this.#authorizeResource({
+        authorization,
+        resourceAuthorizationContextRef,
+        invocationId,
+        branch,
+      }).catch(() => undefined);
+      if (current === undefined) return false;
+    }
+    return true;
   }
 
   /**
@@ -749,6 +806,7 @@ class WorkflowGraphProjection {
       readonly queryResultId: string;
       readonly queryResultVersionId: string;
       readonly targetRef: ContractReferenceV1;
+      readonly traceLinkIds?: readonly string[] | undefined;
     };
     readonly scopeDigest: string;
     readonly limit: number;
@@ -759,8 +817,21 @@ class WorkflowGraphProjection {
     const links = await this.#linksForSubject({
       projectId: input.registration.projectId,
       subjectRef: input.registration.targetRef,
-      scopeDigest: input.scopeDigest,
+      ...(input.registration.traceLinkIds === undefined
+        ? { scopeDigest: input.scopeDigest }
+        : { linkIds: input.registration.traceLinkIds }),
     });
+    if (
+      input.registration.traceLinkIds !== undefined &&
+      (links.length !== new Set(input.registration.traceLinkIds).size ||
+        !(await this.#authorizeTraceLinks(
+          links,
+          input.authorization,
+          input.invocationId,
+          "projection.result-read",
+        )))
+    )
+      return { kind: "failed", error: this.#notFound("read-page") };
     const keyed = links
       .map((link) => ({ key: `${link.recordedAt}/${link.linkId}`, link }))
       .sort((left, right) => (left.key < right.key ? -1 : 1));
@@ -769,7 +840,7 @@ class WorkflowGraphProjection {
     );
     const page = remaining.slice(0, input.limit);
     const evidence =
-      this.#trace === undefined
+      this.#trace === undefined && input.registration.traceLinkIds === undefined
         ? undefined
         : await this.#evidenceForSubject(
             input.registration.targetRef,
@@ -778,7 +849,13 @@ class WorkflowGraphProjection {
             "projection.result-read",
           );
     if (evidence === "unprovable") {
-      return { kind: "failed", error: this.#blocked("read-page", "trace-chain-incomplete") };
+      return {
+        kind: "failed",
+        error:
+          input.registration.traceLinkIds === undefined
+            ? this.#blocked("read-page", "trace-chain-incomplete")
+            : this.#notFound("read-page"),
+      };
     }
     const items: ProjectionResultItemV1[] = page.map((entry) => ({
       kind: "trace-link",

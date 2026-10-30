@@ -45,6 +45,8 @@ import {
 } from "@riskflow/core/identification/candidate-finalization";
 import {
   AssessmentRuntimePolicySetV1Schema,
+  AssessmentScoringAgentPolicyV1Schema,
+  type AssessmentScoringAgentPolicyV1,
   type AssessmentRuntimePolicySetV1,
 } from "@riskflow/core/risk-assessment/engine";
 import {
@@ -93,6 +95,7 @@ export const DEPLOYMENT_POLICY_TYPE_V1_VALUES = [
   "identification-graph",
   "retry",
   "assessment-runtime",
+  "assessment-scoring",
   "warning-runtime",
   "response-generation",
   "response-validation",
@@ -118,6 +121,7 @@ export interface DeploymentPolicyBodyByTypeV1 {
   readonly "identification-graph": IdentificationGraphPolicySetV1;
   readonly retry: IdentificationGraphRetryPolicyV1;
   readonly "assessment-runtime": AssessmentRuntimePolicySetV1;
+  readonly "assessment-scoring": AssessmentScoringAgentPolicyV1;
   readonly "warning-runtime": WarningRuntimePolicySetV1;
   readonly "response-generation": ResponseGenerationPolicyV1;
   readonly "response-validation": ResponseValidationPolicyV1;
@@ -312,6 +316,7 @@ const entrySchemas = [
   catalogEntrySchema("identification-graph", IdentificationGraphPolicySetV1Schema),
   catalogEntrySchema("retry", IdentificationGraphRetryPolicyV1Schema),
   catalogEntrySchema("assessment-runtime", AssessmentRuntimePolicySetV1Schema),
+  catalogEntrySchema("assessment-scoring", AssessmentScoringAgentPolicyV1Schema),
   catalogEntrySchema("warning-runtime", WarningRuntimePolicySetV1Schema),
   catalogEntrySchema("response-generation", ResponseGenerationPolicyV1Schema),
   catalogEntrySchema("response-validation", ResponseValidationPolicyV1Schema),

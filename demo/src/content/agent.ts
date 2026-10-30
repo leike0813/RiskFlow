@@ -54,7 +54,7 @@ export const agentRunSummary = {
   status: '已完成',
   graph: 'riskFlowGraph',
   graphVersion: 'V1',
-  model: 'Qwen3.8-27B',
+  model: 'MiniMax-M3.1-Flash',
   inference: '本地推理',
 }
 

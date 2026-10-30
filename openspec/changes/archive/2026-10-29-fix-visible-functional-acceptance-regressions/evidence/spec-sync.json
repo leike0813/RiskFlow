@@ -1,0 +1,17 @@
+{
+  "date": "2026-10-29",
+  "change": "fix-visible-functional-acceptance-regressions",
+  "requirementsAdded": 11,
+  "requirementsModified": 2,
+  "unmentionedScenariosPreserved": true,
+  "capabilities": [
+    "domain/module-interfaces-events-workflows",
+    "platform/offline-private-deployment-and-operations",
+    "web/assessment-warning-and-response-ui",
+    "web/identification-and-review-ui"
+  ],
+  "mainSpecsValidation": { "passed": 46, "failed": 0 },
+  "strictChangeValidation": "passed",
+  "externalActiveChangeReferences": [],
+  "gitCommitted": false
+}

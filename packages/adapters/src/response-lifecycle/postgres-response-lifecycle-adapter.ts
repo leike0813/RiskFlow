@@ -1063,10 +1063,10 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         consequenceScore: record.data.consequenceScore,
         riskLevel: record.data.riskLevel,
       },
-      indicatorValues: record.data.indicatorResults.map((indicator) => ({
+      indicatorValues: record.data.indicatorResults.flatMap((indicator) => indicator.actualValue===undefined?[]:[{
         indicatorItem: indicator.indicatorItem,
         value: indicator.actualValue,
-      })),
+      }]),
     };
   }
 

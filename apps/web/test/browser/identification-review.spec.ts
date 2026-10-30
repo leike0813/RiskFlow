@@ -102,12 +102,19 @@ const gotoSpa = async (page, path) => {
 
 const ids = () => server.identification;
 
+const scoringTaskPath = (task: { reference: { entityId: string; versionId: string } }): string =>
+  `/review-audit/tasks/${encodeURIComponent(task.reference.entityId)}?version=${encodeURIComponent(
+    task.reference.versionId,
+  )}&project=${server.projectId}`;
+
+const confirmationDialog = (page) => page.locator('dialog[aria-labelledby="confirmation-title"]');
+
 /**
  * 收口成功态对话框：原生 dialog 在成功后仍留在页面上（只呈现「命令已提交」），
  * 若调用方随成功刷新而卸载了触发组件，对话框随之消失。两条路都收口到「对话框不再存在」。
  */
 const closeConfirmationDialog = async (page) => {
-  const dialog = page.getByRole("dialog");
+  const dialog = confirmationDialog(page);
   // 提交成功后对话框有两种归宿：触发组件随上下文修订刷新而卸载，或仍以成功态停留。
   // 两种都收口到「对话框不再存在」——还在就按取消，仍在提交中就等它落定。
   await expect(async () => {
@@ -307,6 +314,11 @@ test("风险记录列表支持工序节点与验收方式筛选，行点击进�
 });
 
 test("风险记录详情呈现契约字段与真实定位，受限来源记录失败关闭", async ({ page }) => {
+  const sourceScans: string[] = [];
+  page.on("request", (request) => {
+    if (/\/queries\/engineering-data\.(source-catalog|source-segments)$/.test(request.url()))
+      sourceScans.push(request.url());
+  });
   await login(
     page,
     server.operatorLogin,
@@ -336,6 +348,7 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   await expect(page.getByRole("heading", { name: "记录操作", exact: true })).toBeVisible();
 
   const recordDetails = await openTechnicalDetails(page.locator("main .page"), "记录号");
+  expect(sourceScans).toEqual([]);
   await expect(recordDetails).toContainText(ids().recordAutoId);
   await expect(recordDetails).toContainText("PN-EXPAND-02");
   await expect(recordDetails).toContainText("MEC-VDS-017");
@@ -612,6 +625,127 @@ test("复核队列呈现真实任务、过期禁决定与筛选空态", async ({
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("reviewType") === "calibration-suggestion",
   );
+});
+
+test("评分复核呈现候选与证据，改分生成新工件后可批准修订候选", async ({ page }) => {
+  test.setTimeout(180_000);
+  const fixture = server.scoringReview.withEvidence;
+  await login(page, server.operatorLogin, scoringTaskPath(fixture.reviewTaskRef));
+
+  const detail = page.locator('[data-review-detail="true"]');
+  await expect(detail).toHaveAttribute("data-review-type", "assessment-scoring");
+  const review = page.locator('[data-assessment-scoring-review="true"]');
+  await expect(review).toHaveAttribute("data-assessment-scoring-state", "ready");
+
+  const table = review.locator('[data-scoring-candidate-table="true"]');
+  const candidateRow = table.locator('[data-scoring-candidate-row="SYNTH-SCORE-001"]');
+  await expect(candidateRow).toContainText("合成评分指标（SYNTH-SCORE-001）");
+  await expect(candidateRow).toContainText("已评分");
+  await expect(candidateRow).toContainText("medium");
+  await expect(candidateRow).toContainText("3");
+  await expect(candidateRow).toContainText("合成候选：中档判断，供复核者改判。");
+
+  const editor = review.locator('[data-scoring-item="SYNTH-SCORE-001"]');
+  await expect(editor).toContainText("合成评分准则：依据冻结证据判断档位");
+  await expect(editor).toContainText("合成证据正文：用于验证评分复核页面读取与改分提交。");
+  await editor.locator("select").selectOption("high");
+  await editor.locator('input[type="number"]').fill("5");
+  await editor.locator("textarea").fill("合成复核改判：证据支持高档。");
+  await editor.locator('[data-scoring-requirements="true"] input[type="checkbox"]').check();
+
+  await page.getByRole("button", { name: "保存修订候选" }).click();
+  const reviseDialog = confirmationDialog(page);
+  await expect(reviseDialog).toBeVisible();
+  const reviseResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/commands/risk-assessment.revise-scoring") &&
+      response.request().method() === "POST",
+  );
+  await reviseDialog.getByRole("button", { name: "确认提交" }).click();
+  const reviseResponse = await reviseResponsePromise;
+  const reviseResult = await reviseResponse.json();
+  expect(reviseResponse.status(), JSON.stringify(reviseResult)).toBe(200);
+  const reviseBody = reviseResponse.request().postDataJSON();
+  expect(reviseBody.payload.candidateRef.reference).toEqual(fixture.candidateRef.reference);
+  expect(reviseBody.payload.items).toEqual([
+    expect.objectContaining({
+      indicatorId: "SYNTH-SCORE-001",
+      levelId: "high",
+      baseScore: 5,
+      reason: "合成复核改判：证据支持高档。",
+      evidenceRequirementsCovered: [0],
+    }),
+  ]);
+  const revised = reviseResult.result.candidateRef.reference;
+  expect(revised.entityId).not.toBe(fixture.candidateRef.reference.entityId);
+  await closeConfirmationDialog(page);
+  await expect(page.locator('[data-scoring-revision-saved="true"]')).toContainText(
+    `已生成修订候选 ${revised.entityId}@${revised.versionId}`,
+  );
+
+  const reviseCandidate = page.getByRole("radio");
+  await expect(reviseCandidate).toBeChecked();
+  await page
+    .locator('[data-review-decision="approve-revised-candidate"]')
+    .getByRole("button", { name: "批准修订评分" })
+    .click();
+  const approveDialog = confirmationDialog(page);
+  await expect(approveDialog).toBeVisible();
+  const approveResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/commands/review-audit.decide-review") &&
+      response.request().method() === "POST",
+  );
+  await approveDialog.getByRole("button", { name: "确认提交" }).click();
+  const approveResponse = await approveResponsePromise;
+  const approveResult = await approveResponse.json();
+  expect(approveResponse.status(), JSON.stringify(approveResult)).toBe(200);
+  const approveBody = approveResponse.request().postDataJSON();
+  expect(approveBody.payload.decision).toEqual({
+    reviewType: "assessment-scoring",
+    kind: "approve-revised-candidate",
+    revisedCandidateRef: {
+      kind: "content-artifact",
+      reference: revised,
+    },
+  });
+  await closeConfirmationDialog(page);
+  await expect(
+    page.locator(".rv-outcomes li").filter({ hasText: "批准修订评分：已登记决定" }).first(),
+  ).toBeVisible();
+});
+
+test("评分复核缺少资料时呈现证据提示并可退回补资料", async ({ page }) => {
+  const fixture = server.scoringReview.missingEvidence;
+  await login(page, server.operatorLogin, scoringTaskPath(fixture.reviewTaskRef));
+
+  const review = page.locator('[data-assessment-scoring-review="true"]');
+  await expect(review).toHaveAttribute("data-assessment-scoring-state", "ready");
+  await expect(review.locator('[data-scoring-candidate-row="SYNTH-SCORE-001"]')).toContainText(
+    "缺证据",
+  );
+  await expect(review.locator('[data-scoring-insufficient="true"]')).toContainText("补充资料");
+
+  await page.getByRole("button", { name: "退回补资料" }).click();
+  const dialog = confirmationDialog(page);
+  await expect(dialog).toBeVisible();
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/commands/review-audit.decide-review") &&
+      response.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "确认提交" }).click();
+  const response = await responsePromise;
+  const result = await response.json();
+  expect(response.status(), JSON.stringify(result)).toBe(200);
+  expect(response.request().postDataJSON().payload.decision).toEqual({
+    reviewType: "assessment-scoring",
+    kind: "return-for-revision",
+  });
+  await closeConfirmationDialog(page);
+  await expect(
+    page.locator(".rv-outcomes li").filter({ hasText: "退回补资料：已登记决定" }).first(),
+  ).toBeVisible();
 });
 
 test("复核决定：通过、拒绝、批量通过与重复提交幂等", async ({ page }) => {

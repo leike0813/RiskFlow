@@ -297,6 +297,7 @@ describe("C33 识别只读成功结果判别联合", () => {
         releaseRef: versionRef("knowledge-release", "mechanisms-frozen"),
       },
       sourceSegmentIds: ["DOC1-S1-SEG1"],
+      evidenceReferences: catalog.items[0]!.evidenceReferences,
       compositeConfidence,
       acceptanceDecisionRef: versionRef("route-decision", "route-1"),
       identificationRunRef: runRef,

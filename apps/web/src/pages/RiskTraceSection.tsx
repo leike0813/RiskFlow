@@ -68,7 +68,7 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
       state={state}
       title="端到端追溯链"
       emptyMessage="该记录暂无可证明的追溯链边"
-      forbiddenHint="当前角色不具备追溯投影的读取权限"
+      forbiddenHint="该追溯目标当前不可读取，请核对目标及访问范围"
       onRetry={retry}
     >
       {(links) => {

@@ -16,7 +16,6 @@ import { AssociatedObjects } from "../components/AssociatedObjects";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
-  locateSegmentSources,
   readRiskRecord,
   readAssessmentRecordCatalog,
   readWarningCatalog,
@@ -278,6 +277,7 @@ function RiskDetailContent() {
   const { state, retry } = usePageQuery<RiskDetailPageData>(
     async (projectId, signal) => {
       if (recordId === undefined) throw clientError("NOT_FOUND");
+      let identity: Parameters<typeof readRiskRecord>[1] = { riskRecordId: recordId };
       // 精确引用按给定版本读取；无版本按裸身份由所属读面窄解析到唯一登记版本。
       if (versions.length > 0) {
         const parsed = StandardizedRiskRecordRefV1Schema.safeParse({
@@ -285,19 +285,11 @@ function RiskDetailContent() {
           reference: { entityId: recordId, versionId: versions[0] },
         });
         if (new Set(versions).size !== 1 || !parsed.success) throw clientError("NOT_FOUND");
-        const detail = await readRiskRecord(projectId, { riskRecordRef: parsed.data }, signal);
-        const evidenceSources = await locateSegmentSources(
-          projectId,
-          detail.sourceSegmentIds,
-          signal,
-        );
-        return { detail, evidenceSources };
+        identity = { riskRecordRef: parsed.data };
       }
-      const detail = await readRiskRecord(projectId, { riskRecordId: recordId }, signal);
-      const evidenceSources = await locateSegmentSources(
-        projectId,
-        detail.sourceSegmentIds,
-        signal,
+      const detail = await readRiskRecord(projectId, identity, signal);
+      const evidenceSources = new Map(
+        detail.evidenceReferences.map((ref) => [ref.sourceSegmentId, ref.sourceVersionRef]),
       );
       return { detail, evidenceSources };
     },

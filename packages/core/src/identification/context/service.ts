@@ -37,7 +37,7 @@ import type { ModelContextReaderV1 } from "../candidate-finalization/ports.js";
 import type { IdentificationKnowledgeExactReadV1 } from "../../identification-knowledge/index.js";
 import { sha256CanonicalJson } from "../../persistence/index.js";
 import type { TransactionContextV1 } from "../../persistence/transaction.js";
-import { authorizationScopeDigest } from "../../retrieval/service.js";
+import { authorizationScopeDigest, retrievalMemberText } from "../../retrieval/service.js";
 import {
   HybridRetrievalResultPayloadV1Schema,
   type HybridRetrievalResultPayloadV1,
@@ -914,6 +914,10 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         mechanismType: entry.mechanismType,
         stateParameters: entry.stateParameters,
         monitoringIndicators: entry.monitoringIndicators,
+        preconditions: entry.preconditions,
+        triggeringFactors: entry.triggeringFactors,
+        evolutionPath: entry.evolutionPath,
+        consequences: entry.consequences,
         evidence: entry.evidence,
       }));
     const excluded = related
@@ -2692,6 +2696,52 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       entityId: randomUUID(),
       requestDigest,
     });
+    const retrievalEvidence: ModelContextPayloadV1["retrievalEvidence"] = [];
+    const releases = new Map<string, IdentificationKnowledgeExactReadV1>();
+    for (const member of reviewedSet.selectedMembers) {
+      const key = JSON.stringify(member.sourceReleaseRef);
+      let read = releases.get(key);
+      if (read === undefined) {
+        const invocationId = identificationBasisReadInvocationIdFor({
+          queryId: input.reviewTaskRef.reference.entityId,
+          releaseRef: member.sourceReleaseRef,
+        });
+        const authorization = await options.authorization.issueReadContext({
+          authorization: current,
+          projectId: input.projectId,
+          actorId: input.actorId,
+          branch: "knowledge-modeling.identification-basis",
+          invocationId,
+          requestedAt,
+        });
+        const result = await options.knowledgeReader.readExact({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          releaseRef: member.sourceReleaseRef,
+          invocationId,
+          requestedAt,
+          authorization,
+        });
+        if (result.kind === "failed") throw new IdentificationContextError(result.error);
+        read = result.read;
+        releases.set(key, read);
+      }
+      const entry = entryOf(read, member.sourceKind, member.sourceEntryId);
+      if (entry === undefined)
+        throw incomplete("retrieval-member-missing", reviewedRow.retrievalArtifactSetRef);
+      const text = retrievalMemberText(member.sourceKind, entry);
+      if (!text)
+        throw incomplete("retrieval-member-text-missing", reviewedRow.retrievalArtifactSetRef);
+      retrievalEvidence.push({
+        memberRef: member.memberRef,
+        sourceKind: member.sourceKind,
+        sourceReleaseRef: member.sourceReleaseRef,
+        sourceEntryId: member.sourceEntryId,
+        text,
+        evidence: member.evidence,
+        rankingSignal: member.rankingSignal,
+      });
+    }
     const payload: ModelContextPayloadV1 = ModelContextPayloadV1Schema.parse({
       schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
       projectId: input.projectId,
@@ -2725,16 +2775,13 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         mechanismId: mechanism.mechanismId,
         mechanismType: mechanism.mechanismType,
         stateParameters: mechanism.stateParameters,
+        preconditions: mechanism.preconditions,
+        triggeringFactors: mechanism.triggeringFactors,
+        evolutionPath: mechanism.evolutionPath,
+        consequences: mechanism.consequences,
         evidence: mechanism.evidence,
       })),
-      retrievalEvidence: reviewedSet.selectedMembers.map((member) => ({
-        memberRef: member.memberRef,
-        sourceKind: member.sourceKind,
-        sourceReleaseRef: member.sourceReleaseRef,
-        sourceEntryId: member.sourceEntryId,
-        evidence: member.evidence,
-        rankingSignal: member.rankingSignal,
-      })),
+      retrievalEvidence,
       authorizationScopeDigest: relationshipPayload.authorizationScopeDigest,
       authorizationContextRef: current.authorizationContextRef,
       assembledAt: requestedAt,

@@ -8,6 +8,9 @@ import {
   ApplicableRuleSetAssemblyResultV1Schema,
   AssessmentEvaluationCommandV1Schema,
   AssessmentEvaluationResultV1Schema,
+  AssessmentScoringCommandV1Schema,
+  AssessmentScoringResultV1Schema,
+  type AssessmentScoringCommandV1,
   AssessmentPreparationCommandV1Schema,
   AssessmentPreparationResultV1Schema,
   AuthorizationContextRefV1Schema,
@@ -775,6 +778,8 @@ const invokeAssessmentPrepare: HttpInvokerV1 = (ports, request) =>
 const invokeAssessmentEvaluate: HttpInvokerV1 = (ports, request) =>
   ports.riskAssessment?.evaluate(request as AssessmentEvaluationCommandV1) ??
   missingPort("riskAssessment");
+const invokeAssessmentScoring: HttpInvokerV1 = (ports, request) =>
+  ports.riskAssessment?.scoring?.(request as AssessmentScoringCommandV1) ?? missingPort("riskAssessment.scoring");
 const invokeWarningOpen: HttpInvokerV1 = (ports, request) =>
   ports.warningResponse?.open(request as OpenWarningCommandV1) ?? missingPort("warningResponse");
 const invokeWarningRecommend: HttpInvokerV1 = (ports, request) =>
@@ -1019,6 +1024,13 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     "riskAssessment",
     invokeAssessmentEvaluate,
     [["risk-assessment.evaluate", "evaluate"]],
+  ),
+  ...commandRoutes(
+    AssessmentScoringCommandV1Schema,
+    AssessmentScoringResultV1Schema,
+    "riskAssessment",
+    invokeAssessmentScoring,
+    [["risk-assessment.prepare-scoring", "prepare-scoring"], ["risk-assessment.accept-scoring", "accept-scoring"], ["risk-assessment.revise-scoring", "revise-scoring"]],
   ),
   ...commandRoutes(
     OpenWarningCommandV1Schema,

@@ -146,10 +146,6 @@ export default function AssessmentRunPage() {
     run.state.kind === "ready" && run.state.value !== null
       ? actionAvailability(run.state.value.actions, "workflow.resume-run")
       : null;
-  const cancelAvailability =
-    run.state.kind === "ready" && run.state.value !== null
-      ? actionAvailability(run.state.value.actions, "workflow.cancel-run")
-      : null;
   const scope = useProjectConfirmationScope();
   const resumeCommand = useRef({ key: "", commandId: "" });
   const resolveState = resolve.state;
@@ -403,7 +399,11 @@ export default function AssessmentRunPage() {
                     />
                   ) : (
                     <p className="ar-note">
-                      继续 {resumeAvailability ?? "—"}，取消 {cancelAvailability ?? "—"}。
+                      {isTerminal(value.status)
+                        ? "本次运行已结束，可查看已登记结果。"
+                        : value.status === "waiting"
+                          ? "请先处理当前等待事项。"
+                          : "运行进行中，状态会自动刷新。"}
                     </p>
                   )}
                 </Card>

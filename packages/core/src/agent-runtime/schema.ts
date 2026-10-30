@@ -538,6 +538,8 @@ export const primaryResultFamilyForTask = (
   taskType: AgentTaskTypeV1,
   primaryRef: ContractReferenceV1,
 ): AgentResultFamilyV1 | undefined => {
+  if (taskType === "assessment-scoring" && primaryRef.kind === "content-artifact")
+    return "content-artifact";
   if (taskType === "data-cleaning" && primaryRef.kind === "content-artifact")
     return "content-artifact";
   if (taskType === "knowledge-authoring" && primaryRef.kind === "content-artifact")

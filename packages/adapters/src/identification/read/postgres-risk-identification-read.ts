@@ -13,6 +13,9 @@ import {
   AcceptanceRouteSetV1Schema,
   RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1,
   RiskCandidateSetV1Schema,
+  RiskCandidateV1Schema,
+  IdentificationGroupV1Schema,
+  type IdentificationGroupV1,
   riskRecordSourceVersionsFor,
 } from "@riskflow/core/identification/candidate-finalization";
 import {
@@ -65,6 +68,7 @@ import {
   type RiskIdentificationReadSuccessV1,
   type RiskIdentificationRunListItemV1,
   type RiskIdentificationRunStageEntryV1,
+  type RiskIdentificationRunReadSuccessV1,
   type RiskIdentificationWorkItemCoverageV1,
   type RiskRecordCatalogItemV1,
   type RiskRecordReadSuccessV1,
@@ -1375,11 +1379,104 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       mergeGroups.push({ groupRef: ref, status: "rejected" });
     }
 
+    const reviewGroupRef = query.payload.reviewGroupRef;
+    let reviewGroup: IdentificationGroupV1 | undefined;
+    const reviewCandidates: NonNullable<RiskIdentificationRunReadSuccessV1["reviewCandidates"]> =
+      [];
+    if (reviewGroupRef !== undefined) {
+      if (
+        !mergeGroups.some(
+          (group) => refKey(group.groupRef.reference) === refKey(reviewGroupRef.reference),
+        ) ||
+        workPlan === undefined
+      )
+        return denied();
+      const row = await this.#db
+        .selectFrom(FINALIZATION_TABLE)
+        .selectAll()
+        .where("project_id", "=", query.projectId)
+        .where("result_kind", "=", "identification-group")
+        .where("result_id", "=", reviewGroupRef.reference.entityId)
+        .where("result_version_id", "=", reviewGroupRef.reference.versionId)
+        .where("persisted_at", "<=", bound)
+        .executeTakeFirst();
+      if (row === undefined) return denied();
+      const group = IdentificationGroupV1Schema.safeParse(
+        await this.#readBody({
+          artifactRef: row.artifact_ref as IdentificationGraphResultRowV1["artifactRef"],
+          purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.group,
+          projectId: query.projectId,
+          actorId: query.actorId,
+          requestedAt: query.requestedAt,
+          authorization: await resourceAuthorization(
+            row.authorization_context_ref as AuthorizationContextRefV1,
+          ),
+        }),
+      );
+      if (
+        !group.success ||
+        group.data.projectId !== query.projectId ||
+        group.data.groupVersionId !== reviewGroupRef.reference.versionId ||
+        refKey(group.data.workPlanRef.reference) !== refKey(workPlan.workPlanRef.reference) ||
+        refKey(group.data.inputSnapshotRef.reference) !==
+          refKey(workPlan.inputSnapshotRef.reference)
+      )
+        return denied();
+      reviewGroup = group.data;
+      for (const member of reviewGroup.members) {
+        if (
+          !workItems.some(
+            (item) => refKey(item.workItemRef.reference) === refKey(member.workItemRef.reference),
+          )
+        )
+          return denied();
+        const candidate = RiskCandidateV1Schema.safeParse(
+          await this.#readBody({
+            artifactRef: member.candidateRef,
+            purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+            projectId: query.projectId,
+            actorId: query.actorId,
+            requestedAt: query.requestedAt,
+            authorization: await resourceAuthorization(
+              row.authorization_context_ref as AuthorizationContextRefV1,
+            ),
+          }),
+        );
+        if (
+          !candidate.success ||
+          candidate.data.projectId !== query.projectId ||
+          candidate.data.candidateId !== member.candidateId ||
+          candidate.data.candidateVersion !== member.candidateVersion ||
+          candidate.data.nodeId !== member.nodeId ||
+          refKey(candidate.data.workItemRef.reference) !== refKey(member.workItemRef.reference) ||
+          refKey(candidate.data.inputSnapshotRef.reference) !==
+            refKey(workPlan.inputSnapshotRef.reference)
+        )
+          return denied();
+        reviewCandidates.push({
+          candidateRef: member.candidateRef,
+          candidateId: candidate.data.candidateId,
+          candidateVersion: candidate.data.candidateVersion,
+          nodeId: candidate.data.nodeId,
+          output: candidate.data.output,
+        });
+      }
+    }
+
     // 已登记修正候选集引用：只取本运行工作计划下 C22 登记的 candidate-set 行，引用逐字取自行内
     // candidate_set_ref（实体 + 身份版本），不从 result_id/result_version_id 反解或重算版本。
     // 同一工作项的后续修正登记是新版本行，因此原候选集与修正候选集都在这一集合里。
     const revisedCandidateRefs = new Map<string, IdentificationCandidateSetRefV1>();
-    if (workItems.length > 0) {
+    const candidateWorkItems =
+      reviewGroup === undefined
+        ? workItems
+        : workItems.filter((item) =>
+            reviewGroup.members.some(
+              (member) =>
+                refKey(member.workItemRef.reference) === refKey(item.workItemRef.reference),
+            ),
+          );
+    if (candidateWorkItems.length > 0) {
       const candidateRows = await this.#db
         .selectFrom(FINALIZATION_TABLE)
         .selectAll()
@@ -1389,7 +1486,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         .where(
           "work_item_ref",
           "in",
-          workItems.map((item) => item.workItemRef as unknown as JsonValue),
+          candidateWorkItems.map((item) => item.workItemRef as unknown as JsonValue),
         )
         .orderBy("persisted_at", "asc")
         .orderBy("result_id", "asc")
@@ -1423,7 +1520,17 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           row.result_version_id !== stored.data.reference.versionId
         )
           return denied();
-        revisedCandidateRefs.set(refKey(stored.data.reference), stored.data);
+        if (
+          reviewGroup === undefined ||
+          reviewGroup.members.some((member) =>
+            body.data.candidates.some(
+              (candidate) =>
+                candidate.candidateId === member.candidateId &&
+                candidate.candidateVersion === member.candidateVersion,
+            ),
+          )
+        )
+          revisedCandidateRefs.set(refKey(stored.data.reference), stored.data);
       }
     }
 
@@ -1438,7 +1545,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     }
 
     let waitingRef: WaitingRefV1 | undefined;
-    if (runState.lastWaitingRef !== undefined) {
+    if (runState.status === "waiting" && runState.lastWaitingRef !== undefined) {
       waitingRef = toWaitingRef({ waiting: runState.lastWaitingRef });
     }
 
@@ -1485,6 +1592,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         ? {}
         : { revisedCandidateRefs: [...revisedCandidateRefs.values()] }),
       ...(waitingRef === undefined ? {} : { waitingRef }),
+      ...(reviewGroupRef === undefined ? {} : { reviewCandidates }),
       startedBy: headerRow.actor_ref,
       startedAt: asIso(headerRow.valid_at),
     });
@@ -1783,6 +1891,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       riskMechanismEntryIds: [...riskMechanismEntryIds],
       riskMechanismContext: mechanism.context,
       sourceSegmentIds: [...sourceSegmentIds],
+      evidenceReferences: item.evidenceReferences,
       compositeConfidence: envelope.data.compositeConfidence,
       acceptanceDecisionRef,
       identificationRunRef: identificationRunRef.data,

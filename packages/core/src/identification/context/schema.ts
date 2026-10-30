@@ -18,6 +18,7 @@ import {
   KnowledgeReleaseRefV1Schema,
   ModelContextArtifactSetRefV1Schema,
   RetrievalArtifactSetRefV1Schema,
+  RiskMechanismSemanticsV1Schema,
   ValidationSnapshotRefV1Schema,
   type KnowledgeQueryResultRefV1,
 } from "@riskflow/contracts/ports";
@@ -124,7 +125,10 @@ export type RelationshipContextDependencyEdgeV1 = z.infer<
   typeof RelationshipContextDependencyEdgeV1Schema
 >;
 
+const mechanismSemanticsShape = RiskMechanismSemanticsV1Schema.partial().shape;
+
 export const RelationshipContextMechanismV1Schema = z.strictObject({
+  ...mechanismSemanticsShape,
   mechanismId: IdentifierSchema,
   mechanismType: RiskMechanismTypeSchema,
   stateParameters: z.array(StateParameterDescriptionSchema),
@@ -453,6 +457,7 @@ export const ModelContextForceDependencyV1Schema = z.strictObject({
 export type ModelContextForceDependencyV1 = z.infer<typeof ModelContextForceDependencyV1Schema>;
 
 export const ModelContextMechanismV1Schema = z.strictObject({
+  ...mechanismSemanticsShape,
   mechanismId: IdentifierSchema,
   mechanismType: RiskMechanismTypeSchema,
   stateParameters: z.array(StateParameterDescriptionSchema),
@@ -465,6 +470,7 @@ export const ModelContextRetrievalEvidenceV1Schema = z.strictObject({
   sourceKind: RetrievalSourceKindV1Schema,
   sourceReleaseRef: KnowledgeReleaseRefV1Schema,
   sourceEntryId: IdentifierSchema,
+  text: z.string().min(1).optional(),
   evidence: evidenceListSchema,
   rankingSignal: z.strictObject({
     rank: positiveInt,

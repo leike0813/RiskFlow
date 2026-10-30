@@ -75,6 +75,10 @@ export const ASSESSMENT_ROUTE_TITLES = {
 export const ASSESSMENT_TITLE = ASSESSMENT_ROUTE_TITLES["/assessment"];
 
 export const ASSESSMENT_STAGE_LABELS: Readonly<Record<string, string>> = {
+  preparing: "准备运行",
+  identification: "识别风险",
+  assessment: "评估风险",
+  "result-summary": "汇总运行结果",
   A0: "评估准备",
   A1: "核对评分依据",
   A2: "固定评估输入",

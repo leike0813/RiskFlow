@@ -2740,4 +2740,34 @@ describe("C15 PostgreSQL data cleaning store", () => {
       CLEANING_CONVERTER_DEPLOYMENT_REF,
     ]);
   }, 120_000);
+
+  it("uses reverified permissions to freeze readable inputs from a wider supplied context", async () => {
+    const world = await fixture.createWorld({ suffix: "extra-source-grants" });
+    const command = await world.freezeCommand("c15-extra-source-grants");
+    const extraGrant = {
+      kind: "source-access-grant" as const,
+      reference: { entityId: "extra-supplied-grant", versionId: "1" },
+    };
+    const sources = world.documents.slice(1).map((document) => document.sourceVersionRef);
+    const result = await world.pipeline.store.freezeIdentificationPreparation({
+      ...command,
+      authorization: {
+        ...command.authorization,
+        sourceAccessGrantRefs: [...command.authorization.sourceAccessGrantRefs, extraGrant],
+      },
+      payload: { ...command.payload, sourceVersionRefs: sources },
+    });
+    const task = await requireTaskSnapshot(world.pipeline, taskRefOfFailure(result));
+    const input = await readManifestOfTask(
+      world.projectId,
+      task.envelope.agentTaskRef,
+      task.envelope.authorization,
+    );
+    expect(input?.documents.map((document) => document.sourceVersionRef)).toEqual(sources);
+    const manifest = await fixture.artifactRegistry.readManifest(
+      world.projectId,
+      task.envelope.frozenInputRef as ContentArtifactRefV1,
+    );
+    expect(manifest?.access.sourceAccessGrantRefs).not.toContainEqual(extraGrant);
+  }, 120_000);
 });

@@ -225,6 +225,8 @@ export const WorkflowGraphRunStateV1Schema = z.strictObject({
   lastStageResultRef: StageResultRefV1Schema.optional(),
   lastRouteDecisionRef: RouteDecisionRefV1Schema.optional(),
   lastWaitingRef: WaitingRefV1Schema.optional(),
+  scoringContextRef: ContentArtifactRefV1Schema.optional(),
+  acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
   lastErrorRef: WorkflowErrorRefV1Schema.optional(),
   resultRef: ContractReferenceV1Schema.optional(),
   /**
@@ -369,6 +371,7 @@ export const WorkflowQueryRegistrationV1Schema = z.strictObject({
   queryResultVersionId: IdentifierSchema,
   queryType: IdentifierSchema,
   targetRef: ContractReferenceV1Schema,
+  traceLinkIds: z.array(IdentifierSchema).max(200).optional(),
   runId: IdentifierSchema.optional(),
   /** C31 工程总览的精确空间目标（design D-03）：随登记冻结，旧分支为空仍按原语义读取。 */
   spatialScopeRef: SpatialScopeRefV1Schema.optional(),

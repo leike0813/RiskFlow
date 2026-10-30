@@ -296,6 +296,32 @@ export class VersionedHybridRetrievalProjectionHandler {
     };
   }
 
+  /** 调用方在显式运维命令事务中核验原事件与当前授权，不重置事件投递台账。 */
+  async reprojectGeneration(input: {
+    readonly event: DomainEventV1;
+    readonly policyRef: VersionReference;
+    readonly authorization: AuthorizationContextV1;
+    readonly operationId: string;
+    readonly context: TransactionContextV1;
+  }): Promise<HybridRetrievalProjectionOutcomeV1> {
+    const event = DomainEventV1Schema.parse(input.event);
+    if (
+      event.eventType !== HYBRID_RETRIEVAL_PROJECTION_EVENT_TYPE_V1 ||
+      event.projectId !== input.authorization.projectId ||
+      !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+    ) {
+      return {
+        kind: "rejected",
+        failure: this.#failure(undefined, {
+          stage: "authorization",
+          code: "AUTHORIZATION_DENIED",
+          detailCode: "reprojection-authorization-mismatch",
+        }),
+      };
+    }
+    return this.#project(event, input.context, undefined, input);
+  }
+
   #failure(
     context: { readonly projectId?: string; readonly eventId?: string } | undefined,
     input: {
@@ -375,6 +401,11 @@ export class VersionedHybridRetrievalProjectionHandler {
       readonly authorization: AuthorizationContextV1;
       readonly operationId: string;
     },
+    reproject?: {
+      readonly policyRef: VersionReference;
+      readonly authorization: AuthorizationContextV1;
+      readonly operationId: string;
+    },
   ): Promise<HybridRetrievalProjectionOutcomeV1> {
     const { sourceFacts, modelGateway, generationStore, projection, policyProvider, qualityGate } =
       this.#options;
@@ -411,7 +442,9 @@ export class VersionedHybridRetrievalProjectionHandler {
     }
 
     const authorization =
-      restore?.authorization ?? (await this.#options.authorize({ projectId, eventId, requiredAt }));
+      reproject?.authorization ??
+      restore?.authorization ??
+      (await this.#options.authorize({ projectId, eventId, requiredAt }));
     if (!authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")) {
       return reject({
         stage: "authorization",
@@ -435,6 +468,13 @@ export class VersionedHybridRetrievalProjectionHandler {
       });
     }
     const policy = HybridRetrievalPolicyV1Schema.parse(resolvedPolicy);
+    if (reproject !== undefined && !sameReference(policy.policyRef, reproject.policyRef)) {
+      return reject({
+        stage: "source-read",
+        code: "POLICY_INCOMPATIBLE",
+        detailCode: "reprojection-policy-mismatch",
+      });
+    }
 
     let serviceVersion: string;
     try {
@@ -553,6 +593,27 @@ export class VersionedHybridRetrievalProjectionHandler {
     const { manifest, points } = normalized;
 
     if (
+      reproject !== undefined &&
+      baselineActivation !== undefined &&
+      sameReference(baselineActivation.generationRef.reference, generationRef.reference) &&
+      (await generationStore.readGenerationStatus(generationRef, context)) === "active"
+    ) {
+      const existing = await generationStore.readGeneration(generationRef, context);
+      if (existing?.manifestSha256 === manifest.membersSha256) {
+        return {
+          kind: "projected",
+          consumer: { resultRef: event.payload.retrievalEvidenceBaseReleaseRef, replayed: true },
+        };
+      }
+      return reject({
+        stage: "reconciliation",
+        code: "SOURCE_FACT_DRIFT",
+        detailCode: "reprojection-manifest-drift",
+        generationRef,
+      });
+    }
+
+    if (
       restore !== undefined &&
       (!isDeepStrictEqual(generationRef, restore.generation.generationRef) ||
         manifest.membersSha256 !== restore.generation.manifestSha256 ||
@@ -577,8 +638,8 @@ export class VersionedHybridRetrievalProjectionHandler {
         embedding = await modelGateway.embed(
           EmbeddingRequestV1Schema.parse({
             schemaVersion: "1",
-            invocationId: `hybrid-retrieval-projection-embed-${restore?.operationId ?? eventId}-${offset}`,
-            idempotencyKey: `hybrid-retrieval-projection-embed:${restore?.operationId ?? eventId}:${offset}`,
+            invocationId: `hybrid-retrieval-projection-embed-${reproject?.operationId ?? restore?.operationId ?? eventId}-${offset}`,
+            idempotencyKey: `hybrid-retrieval-projection-embed:${reproject?.operationId ?? restore?.operationId ?? eventId}:${offset}`,
             issuedAt: issuedAt.toISOString(),
             projectId,
             actorId: authorization.actorId,

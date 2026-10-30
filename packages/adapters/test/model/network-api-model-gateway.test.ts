@@ -25,7 +25,7 @@ const chatDeployment = (
   serviceContractRef: { entityId: "chat-contract", versionId: "v1" },
   modelVersionRef: { entityId: "minimax-m31", versionId: "v1" },
   baseUrl: "https://api.minimax.cn/v1",
-  modelId: "MiniMax-M3.1-Flash-Preview",
+  modelId: "MiniMax-M3.1-Flash",
   capabilities: ["completeStructured", "streamConversation"] as const,
   contextWindowTokens: 1_000_000,
   maxOutputTokens: 4096,
@@ -111,7 +111,7 @@ describe("network API model gateway", () => {
       const fetcher = new ScriptedFetch();
       fetcher.enqueue(
         jsonResponse({
-          model: "MiniMax-M3.1-Flash-Preview",
+          model: "MiniMax-M3.1-Flash",
           choices: [
             { index: 0, message: { ...resultMessage, content }, finish_reason: finishReason },
           ],
@@ -207,7 +207,7 @@ describe("network API model gateway", () => {
     const fetcher = new ScriptedFetch();
     fetcher.enqueue(
       jsonResponse({
-        model: "MiniMax-M3.1-Flash-Preview",
+        model: "MiniMax-M3.1-Flash",
         choices: [{ index: 0, message: resultMessage, finish_reason: "tool_calls", ...patch }],
         usage: { prompt_tokens: 120, completion_tokens: 3, total_tokens: 123 },
       }),
@@ -237,7 +237,7 @@ describe("network API model gateway", () => {
     const fetcher = new ScriptedFetch();
     fetcher.enqueue(
       jsonResponse({
-        model: "MiniMax-M3.1-Flash-Preview",
+        model: "MiniMax-M3.1-Flash",
         choices: [{ index: 0, message: { content: '{"risk":"stable"}' }, finish_reason: "stop" }],
         usage: { prompt_tokens: 120, completion_tokens: 3, total_tokens: 123 },
       }),
@@ -260,7 +260,7 @@ describe("network API model gateway", () => {
     for (const risk of ["stable", "changing"])
       fetcher.enqueue(
         jsonResponse({
-          model: "MiniMax-M3.1-Flash-Preview",
+          model: "MiniMax-M3.1-Flash",
           choices: [
             { index: 0, message: { content: JSON.stringify({ risk }) }, finish_reason: "stop" },
           ],
@@ -292,11 +292,27 @@ describe("network API model gateway", () => {
   });
 
   it.each([
-    { version: "0.40.0", maxInputBytes: 1024 },
-    { version: "0.40.3", maxInputBytes: new TextEncoder().encode("风险文本").byteLength },
+    {
+      version: "0.40.0",
+      expectedVersion: "0.40.0",
+      baseUrl: "http://192.168.13.11:11434",
+      maxInputBytes: 1024,
+    },
+    {
+      version: "0.40.3",
+      expectedVersion: "0.40.0",
+      baseUrl: "http://192.168.13.11:11434",
+      maxInputBytes: new TextEncoder().encode("风险文本").byteLength,
+    },
+    {
+      version: "0.34.1",
+      expectedVersion: "0.34.1",
+      baseUrl: "http://127.0.0.1:11434",
+      maxInputBytes: 1024,
+    },
   ])(
     "probes Ollama $version and preserves embedding order and dimensions",
-    async ({ version, maxInputBytes }) => {
+    async ({ version, expectedVersion, baseUrl, maxInputBytes }) => {
       const fetcher = new ScriptedFetch();
       const observations: Record<string, unknown>[] = [];
       fetcher.enqueue(jsonResponse({ version }));
@@ -336,10 +352,14 @@ describe("network API model gateway", () => {
         maxInputBytes,
         maxBatchItems: 2,
       });
-      const result = await gateway(fetcher, [ollamaDeployment()], undefined, (observation) =>
-        observations.push(observation),
+      const result = await gateway(
+        fetcher,
+        [{ ...ollamaDeployment(), baseUrl, expectedServerVersion: expectedVersion }],
+        undefined,
+        (observation) => observations.push(observation),
       ).embed(request);
       expect(result.vectors[0]).toHaveLength(2560);
+      expect(fetcher.calls.every((call) => new URL(call.url).origin === baseUrl)).toBe(true);
       expect(observations).toContainEqual(
         expect.objectContaining({ stage: "probe.version", serverVersion: version }),
       );
@@ -360,6 +380,21 @@ describe("network API model gateway", () => {
       ).toBe(true);
     },
   );
+
+  it.each([
+    "file:///tmp/ollama",
+    "http://user:password@127.0.0.1:11434",
+    "http://127.0.0.1:11434/api",
+    "http://127.0.0.1:11434?key=value",
+    "http://127.0.0.1:11434#fragment",
+  ])("rejects an invalid embedding service origin %s", (baseUrl) => {
+    expect(
+      ModelGatewayDeploymentConfigV1Schema.safeParse({
+        backend: "network-api",
+        config: { ...ollamaDeployment(), baseUrl },
+      }).success,
+    ).toBe(false);
+  });
 
   it.each(["0.41.0", "1.0.0", "0.40.3-dev"])(
     "rejects incompatible Ollama version %s and records the observed value",
@@ -515,7 +550,7 @@ describe("network API model gateway", () => {
     const fetcher = new ScriptedFetch();
     fetcher.enqueue(
       jsonResponse({
-        model: "MiniMax-M3.1-Flash-Preview",
+        model: "MiniMax-M3.1-Flash",
         choices: [{ index: 0, message: { content: '{"risk":"stable"}' }, finish_reason: "stop" }],
         usage: { prompt_tokens: 1_200, completion_tokens: 6, total_tokens: 1_206 },
       }),
@@ -547,7 +582,7 @@ describe("network API model gateway", () => {
     const shapeFetcher = new ScriptedFetch();
     shapeFetcher.enqueue(
       jsonResponse({
-        model: "MiniMax-M3.1-Flash-Preview",
+        model: "MiniMax-M3.1-Flash",
         choices: [{ index: 0, message: { content: '{"risk":1}' }, finish_reason: "stop" }],
         usage: { prompt_tokens: 90, completion_tokens: 4, total_tokens: 94 },
       }),

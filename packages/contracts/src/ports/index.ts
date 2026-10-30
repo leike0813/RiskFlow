@@ -14,6 +14,8 @@ import {
   CompositeConfidenceSchema,
   DeviationRecordSchema,
   GradeIntervalSchema,
+  IndicatorResultSchema,
+  ModelOutputResultSchema,
   ResponseRecommendationSchema,
   RiskAssessmentRecordSchema,
   RiskStateSchema,
@@ -327,6 +329,7 @@ export const AgentTaskTypeV1Schema = z.enum([
   "retrieval-review",
   "response-recommendation",
   "calibration-suggestion",
+  "assessment-scoring",
 ]);
 export type AgentTaskTypeV1 = z.infer<typeof AgentTaskTypeV1Schema>;
 
@@ -349,10 +352,12 @@ export const ReviewTypeV1Schema = z.enum([
   "rule-conflict",
   "response-candidate",
   "calibration-suggestion",
+  "assessment-scoring",
 ]);
 export type ReviewTypeV1 = z.infer<typeof ReviewTypeV1Schema>;
 
 export const ReviewTargetRefV1Schema = z.discriminatedUnion("kind", [
+  ContentArtifactRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
   IdentificationGroupRefV1Schema,
   KnowledgeRevisionRefV1Schema,
@@ -397,6 +402,11 @@ const reviewTaskBase = {
 };
 
 export const ReviewTaskRefV1Schema = z.discriminatedUnion("reviewType", [
+  z.strictObject({
+    ...reviewTaskBase,
+    reviewType: z.literal("assessment-scoring"),
+    targetRef: ContentArtifactRefV1Schema,
+  }),
   z.strictObject({
     ...reviewTaskBase,
     reviewType: z.literal("identification-group"),
@@ -625,6 +635,9 @@ export const MODULE_BRANCH_CAPABILITY_V1 = {
   "risk-assessment.reassessment": "risk-assessment.prepare",
   "risk-assessment.historical-backfill": "risk-assessment.prepare",
   "risk-assessment.evaluate": "risk-assessment.evaluate",
+  "risk-assessment.prepare-scoring": "risk-assessment.evaluate",
+  "risk-assessment.accept-scoring": "risk-assessment.evaluate",
+  "risk-assessment.revise-scoring": "review-audit.decide",
   "risk-assessment.read-input-snapshot": "risk-assessment.read",
   "risk-assessment.read": "risk-assessment.read",
   "warning-response.read": "warning-response.read",
@@ -924,6 +937,13 @@ const refineAgentTaskCompletedResult = (
 };
 
 const AgentTaskCompletedResultV1Schema = z.union([
+  z.strictObject({
+    ...agentTaskResultBase,
+    status: z.literal("completed"),
+    agentTaskRef: agentTaskRefForType("assessment-scoring"),
+    incrementRef: ContentArtifactRefV1Schema,
+    validationRef: ValidationSnapshotRefV1Schema.optional(),
+  }),
   z
     .strictObject({
       ...agentTaskResultBase,
@@ -1192,6 +1212,7 @@ const AssessmentPreparationCommandPayloadV1Schema = z.strictObject({
   causalRunRef: WorkflowRunRefV1Schema.optional(),
   monitoringSnapshotRefs: z.array(MonitoringSnapshotRefV1Schema).min(1).optional(),
   sourceFieldFacts: AssessmentSourceFieldFactsV1Schema.optional(),
+  supplementaryEvidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256).optional(),
 });
 
 const MonitoringSnapshotCommandPayloadV1Schema = z.strictObject({
@@ -1729,11 +1750,68 @@ export type AssessmentPreparationCommandV1 = z.infer<typeof AssessmentPreparatio
 export const AssessmentEvaluationCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "evaluate",
-    z.strictObject({ assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema }),
+    z.strictObject({
+      assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
+      acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
+    }),
     branchCapability("risk-assessment.evaluate"),
   ),
 ]);
 export type AssessmentEvaluationCommandV1 = z.infer<typeof AssessmentEvaluationCommandV1Schema>;
+
+export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
+  commandSchema(
+    "prepare-scoring",
+    z.strictObject({ assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema }),
+    branchCapability("risk-assessment.prepare-scoring"),
+  ),
+  commandSchema(
+    "accept-scoring",
+    z.strictObject({
+      contextRef: ContentArtifactRefV1Schema,
+      agentTaskRef: AgentTaskRefV1Schema,
+      reviewTaskRef: ReviewTaskRefV1Schema.optional(),
+    }),
+    branchCapability("risk-assessment.accept-scoring"),
+  ),
+  commandSchema(
+    "revise-scoring",
+    z.strictObject({
+      contextRef: ContentArtifactRefV1Schema,
+      candidateRef: ContentArtifactRefV1Schema,
+      items: z
+        .array(
+          z.strictObject({
+            indicatorId: IdentifierSchema,
+            levelId: IdentifierSchema,
+            baseScore: z.number().finite(),
+            judgedValue: ScalarValueSchema.optional(),
+            unit: z.string().min(1).max(32).optional(),
+            reason: z.string().min(1).max(4000),
+            evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
+            evidenceRequirementsCovered: z.array(z.number().int().nonnegative()).max(16),
+          }),
+        )
+        .min(1)
+        .max(256),
+    }),
+    branchCapability("review-audit.decide-review"),
+  ),
+]);
+export type AssessmentScoringCommandV1 = z.infer<typeof AssessmentScoringCommandV1Schema>;
+export const AssessmentScoringSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("not-required") }),
+  z.strictObject({ kind: z.literal("prepared"), contextRef: ContentArtifactRefV1Schema }),
+  z.strictObject({ kind: z.literal("accepted"), acceptedScoringRef: ContentArtifactRefV1Schema }),
+  z.strictObject({ kind: z.literal("revised"), candidateRef: ContentArtifactRefV1Schema }),
+  z.strictObject({
+    kind: z.literal("review-required"),
+    candidateRef: ContentArtifactRefV1Schema,
+    reasonCodes: z.array(IdentifierSchema),
+    reviewTaskRef: ReviewTaskRefV1Schema.optional(),
+  }),
+]);
+export type AssessmentScoringSuccessV1 = z.infer<typeof AssessmentScoringSuccessV1Schema>;
 
 export const OpenWarningCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
@@ -1896,7 +1974,7 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("agent-task-failed"),
     agentTaskRef: AgentTaskRefV1Schema.extend({
-      taskType: z.literal("retrieval-review"),
+      taskType: z.enum(["retrieval-review", "assessment-scoring"]),
       triggerMode: z.literal("embedded"),
     }),
   }),
@@ -1971,6 +2049,7 @@ const StartWorkflowPayloadV1Schema = z.discriminatedUnion("entryMode", [
   z.strictObject({
     ...workflowStartControlShape,
     entryMode: z.literal("reassess"),
+    assessmentPreparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema.optional(),
     previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     reason: WorkflowReassessmentReasonV1Schema,
     changedInputRefs: z.array(ContractReferenceV1Schema).min(1).max(64),
@@ -2379,6 +2458,21 @@ const CalibrationReviewDecisionV1Schema = z.discriminatedUnion("kind", [
 ]);
 
 export const ReviewDecisionV1Schema = z.discriminatedUnion("reviewType", [
+  z.discriminatedUnion("kind", [
+    z.strictObject({
+      reviewType: z.literal("assessment-scoring"),
+      kind: z.literal("approve-candidate"),
+    }),
+    z.strictObject({
+      reviewType: z.literal("assessment-scoring"),
+      kind: z.literal("approve-revised-candidate"),
+      revisedCandidateRef: ContentArtifactRefV1Schema,
+    }),
+    z.strictObject({
+      reviewType: z.literal("assessment-scoring"),
+      kind: z.literal("return-for-revision"),
+    }),
+  ]),
   IdentificationReviewDecisionV1Schema,
   KnowledgeReviewDecisionV1Schema,
   RuleConflictReviewDecisionV1Schema,
@@ -2389,6 +2483,8 @@ export type ReviewDecisionV1 = z.infer<typeof ReviewDecisionV1Schema>;
 
 const reviewTargetMatchesType = (reviewType: ReviewTypeV1, targetKind: string) => {
   switch (reviewType) {
+    case "assessment-scoring":
+      return targetKind === "content-artifact";
     case "identification-group":
       return targetKind === "identification-candidate-set" || targetKind === "identification-group";
     case "knowledge-revision":
@@ -3266,6 +3362,11 @@ export const AssessmentEvaluationResultV1Schema = moduleResultSchema(
 );
 export type AssessmentEvaluationResultV1 = z.infer<typeof AssessmentEvaluationResultV1Schema>;
 
+const assessmentScoringResultSchema = moduleResultSchema(AssessmentScoringSuccessV1Schema);
+export type AssessmentScoringResultV1 = z.infer<typeof assessmentScoringResultSchema>;
+export const AssessmentScoringResultV1Schema: z.ZodType<AssessmentScoringResultV1> =
+  assessmentScoringResultSchema;
+
 export const OpenWarningResultV1Schema = moduleResultSchema(OpenWarningSuccessV1Schema);
 export type OpenWarningResultV1 = z.infer<typeof OpenWarningResultV1Schema>;
 
@@ -3369,6 +3470,7 @@ export interface RiskIdentificationPortV1 {
 export interface RiskAssessmentPortV1 {
   prepare(command: AssessmentPreparationCommandV1): Promise<AssessmentPreparationResultV1>;
   evaluate(command: AssessmentEvaluationCommandV1): Promise<AssessmentEvaluationResultV1>;
+  scoring?(command: AssessmentScoringCommandV1): Promise<AssessmentScoringResultV1>;
 }
 
 export interface WarningResponsePortV1 {
@@ -3934,6 +4036,13 @@ export const GovernanceRiskMechanismEntryV1Schema = z.strictObject({
 });
 export type GovernanceRiskMechanismEntryV1 = z.infer<typeof GovernanceRiskMechanismEntryV1Schema>;
 
+export const RiskMechanismSemanticsV1Schema = GovernanceRiskMechanismEntryV1Schema.pick({
+  preconditions: true,
+  triggeringFactors: true,
+  evolutionPath: true,
+  consequences: true,
+});
+
 export const GovernanceScoringRuleMemberV1Schema = z.strictObject({
   rule: StructuredScoringRuleSchema,
   indicatorName: z.string().trim().min(1).max(200).optional(),
@@ -4450,6 +4559,7 @@ export const RetrievalReadEdgeV1Schema = z.strictObject({
 export type RetrievalReadEdgeV1 = z.infer<typeof RetrievalReadEdgeV1Schema>;
 
 export const RetrievalReadMechanismV1Schema = z.strictObject({
+  ...RiskMechanismSemanticsV1Schema.partial().shape,
   mechanismId: IdentifierSchema,
   mechanismType: RiskMechanismTypeSchema,
   stateParameters: z.array(StateParameterDescriptionSchema),
@@ -4674,6 +4784,18 @@ export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
    * 因此这里给完整引用，不给裸标识符降级（design D-06）。
    */
   revisedCandidateRefs: z.array(IdentificationCandidateSetRefV1Schema).max(256).optional(),
+  reviewCandidates: z
+    .array(
+      z.strictObject({
+        candidateRef: ContentArtifactRefV1Schema,
+        candidateId: IdentifierSchema,
+        candidateVersion: z.number().int().positive(),
+        nodeId: IdentifierSchema,
+        output: ModelOutputResultSchema,
+      }),
+    )
+    .max(64)
+    .optional(),
   waitingRef: WaitingRefV1Schema.optional(),
   ...RiskIdentificationRunReadHeaderV1Schema.shape,
 });
@@ -4719,6 +4841,7 @@ export const RiskRecordReadSuccessV1Schema = z.strictObject({
     z.strictObject({ kind: z.literal("unavailable"), error: ModuleErrorV1Schema }),
   ]),
   sourceSegmentIds: z.array(IdentifierSchema).min(1).max(256),
+  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
   compositeConfidence: CompositeConfidenceSchema,
   /** 验收决定引用：自动路线为系统路由决定，人工路线为已成立的复核决定。 */
   acceptanceDecisionRef: z.discriminatedUnion("kind", [
@@ -4737,8 +4860,14 @@ export type RiskRecordReadSuccessV1 = z.infer<typeof RiskRecordReadSuccessV1Sche
  * 裸身份只用于同工程内的定向定位，不是目录授权手段。
  */
 export const RiskIdentificationRunReadPayloadV1Schema = z.union([
-  z.strictObject({ runRef: WorkflowRunRefV1Schema }),
-  z.strictObject({ runId: IdentifierSchema }),
+  z.strictObject({
+    runRef: WorkflowRunRefV1Schema,
+    reviewGroupRef: IdentificationGroupRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    runId: IdentifierSchema,
+    reviewGroupRef: IdentificationGroupRefV1Schema.optional(),
+  }),
 ]);
 export type RiskIdentificationRunReadPayloadV1 = z.infer<
   typeof RiskIdentificationRunReadPayloadV1Schema
@@ -5001,6 +5130,7 @@ export interface AssessmentEntryContextReadPortV1 {
 // ---- C25：风险评估只读（design D-04） ----
 
 export const RISK_ASSESSMENT_READ_OPERATIONS_V1 = [
+  "scoring-read",
   "pending-catalog",
   "entry-context",
   "record-catalog",
@@ -5119,8 +5249,18 @@ export type ReassessmentHistoryItemV1 = z.infer<typeof ReassessmentHistoryItemV1
 export const AssessmentIndicatorExplanationV1Schema = z.strictObject({
   indicatorId: IdentifierSchema,
   name: z.string().trim().min(1).max(200).optional(),
-  actualValue: ScalarValueSchema,
-  canonicalValue: c34ReadText,
+  actualValue: ScalarValueSchema.optional(),
+  canonicalValue: c34ReadText.optional(),
+  judgment: IndicatorResultSchema.shape.judgment,
+  originalScoringCandidate: z
+    .strictObject({
+      candidateRef: ContentArtifactRefV1Schema,
+      status: z.enum(["scored", "insufficient-evidence"]),
+      levelId: IdentifierSchema.optional(),
+      baseScore: z.number().finite().optional(),
+      reason: z.string().min(1).max(4000),
+    })
+    .optional(),
   canonicalUnit: c34ReadText.optional(),
   sourceReferences: z.array(ContractReferenceV1Schema).max(16),
   evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
@@ -5245,6 +5385,11 @@ export const AssessmentRunViewV1Schema = z.strictObject({
 export type AssessmentRunViewV1 = z.infer<typeof AssessmentRunViewV1Schema>;
 
 const riskAssessmentReadOperationPayloadV1 = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("scoring-read"),
+    contextRef: ContentArtifactRefV1Schema,
+    candidateRef: ContentArtifactRefV1Schema,
+  }),
   z.discriminatedUnion("riskInputKind", [
     z.strictObject({
       operation: z.literal("pending-catalog"),
@@ -5319,6 +5464,13 @@ export const RiskAssessmentReadQueryV1Schema = querySchema(
 export type RiskAssessmentReadQueryV1 = z.infer<typeof RiskAssessmentReadQueryV1Schema>;
 
 export const RiskAssessmentReadSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("scoring-read"),
+    contextRef: ContentArtifactRefV1Schema,
+    candidateRef: ContentArtifactRefV1Schema,
+    context: z.json(),
+    candidate: z.json(),
+  }),
   z.strictObject({
     kind: z.literal("pending-catalog"),
     actorId: IdentifierSchema,

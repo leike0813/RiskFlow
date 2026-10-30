@@ -790,6 +790,82 @@ const expectedCollectionName = retrievalCollectionNameFor(
 );
 
 describe("versioned hybrid retrieval projection handler", () => {
+  it("reprojects a saved event under a new policy without touching the original consumer receipt", async () => {
+    const original = buildHandler({});
+    await original.handler.handle(eventFor({}));
+    const receipts = structuredClone(original.consumer.receipts);
+    const replacement = buildHandler({
+      store: original.store,
+      consumer: original.consumer,
+      policy: { policyRef: { ...RETRIEVAL_POLICY_REF, versionId: "2" } },
+    });
+    const context = {} as TransactionContextV1;
+    const request = {
+      event: eventFor({}),
+      policyRef: { ...RETRIEVAL_POLICY_REF, versionId: "2" },
+      authorization,
+      operationId: "reproject-v2",
+      context,
+    };
+    expect((await replacement.handler.reprojectGeneration(request)).kind).toBe("projected");
+    expect(original.store.generations.size).toBe(2);
+    expect(original.store.activations).toHaveLength(2);
+    expect(original.consumer.receipts).toEqual(receipts);
+    const used = (replacement.modelGateway as RecordingModelGateway).requests.length;
+    expect(
+      (
+        await replacement.handler.reprojectGeneration({
+          ...request,
+          operationId: "another-operation",
+        })
+      ).kind,
+    ).toBe("projected");
+    expect((replacement.modelGateway as RecordingModelGateway).requests).toHaveLength(used);
+    expect(original.store.activations).toHaveLength(2);
+  });
+
+  it("refuses reprojection with mismatched authorization or policy before embedding", async () => {
+    const { handler, store, modelGateway } = buildHandler({});
+    const request = {
+      event: eventFor({}),
+      policyRef: RETRIEVAL_POLICY_REF,
+      authorization,
+      operationId: "reproject-invalid",
+      context: {} as TransactionContextV1,
+    };
+    for (const invalid of [
+      { ...request, authorization: { ...authorization, projectId: "other-project" } },
+      { ...request, policyRef: { ...RETRIEVAL_POLICY_REF, versionId: "unknown" } },
+    ])
+      expect((await handler.reprojectGeneration(invalid)).kind).toBe("rejected");
+    expect((modelGateway as RecordingModelGateway).requests).toHaveLength(0);
+    expect(store.activations).toHaveLength(0);
+  });
+
+  it("keeps the original active generation when reprojection quality fails", async () => {
+    const original = buildHandler({});
+    await original.handler.handle(eventFor({}));
+    const prior = structuredClone(original.store.activations);
+    const replacement = buildHandler({
+      store: original.store,
+      policy: { policyRef: { ...RETRIEVAL_POLICY_REF, versionId: "2" } },
+      qualityGate: {
+        async evaluate() {
+          return { passed: false, detailCode: "quality-rejected" };
+        },
+      },
+    });
+    const result = await replacement.handler.reprojectGeneration({
+      event: eventFor({}),
+      policyRef: { ...RETRIEVAL_POLICY_REF, versionId: "2" },
+      authorization,
+      operationId: "reproject-failed",
+      context: {} as TransactionContextV1,
+    });
+    expect(result).toMatchObject({ kind: "rejected", failure: { code: "QUALITY_GATE_FAILED" } });
+    expect(original.store.activations).toEqual(prior);
+  });
+
   it("reads the building generation for quality in the consumer transaction", async () => {
     const consumer = new ConsumerDouble();
     const store = new GenerationStoreDouble();

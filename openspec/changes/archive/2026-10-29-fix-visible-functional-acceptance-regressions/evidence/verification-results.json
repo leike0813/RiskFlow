@@ -1,0 +1,99 @@
+{
+  "date": "2026-10-29",
+  "baseCommit": "b2f58afdff196558edff20b898a04eeb3dbc93b9",
+  "codeState": "base commit plus uncommitted approved implementation",
+  "engineering": {
+    "unitTestFiles": 11,
+    "unitTestsPassed": 366,
+    "unitTestsFailed": 0,
+    "followupSourceFields": { "files": 5, "passed": 154, "failed": 0 },
+    "followupRunProjection": { "files": 1, "passed": 31, "failed": 0 },
+    "build": "passed",
+    "lint": "passed",
+    "format": "passed",
+    "dependencyBoundaries": "passed",
+    "strictChangeValidation": "passed",
+    "mainSpecsValidation": { "passed": 46, "failed": 0 },
+    "specSync": { "capabilities": 4, "requirementsAdded": 11, "requirementsModified": 2 },
+    "migrationIsolation": "old rows preserved; invalid and oversized JSON rejected; populated snapshot rollback rejected"
+  },
+  "browser": {
+    "initial": { "passed": 66, "failed": 3, "total": 69 },
+    "dashboardRecheck": { "passed": 2, "failed": 0 },
+    "revisionWithdrawalClosureSequence": { "passed": 3, "failed": 0 },
+    "distinctScenariosPassed": 69,
+    "followupAssessmentEntryRecheck": { "passed": 4, "failed": 0 },
+    "finalAssessmentEntryAndCatalogRecheck": { "passed": 1, "failed": 0 },
+    "repairs": [
+      "Exclude navigation-released response bodies from the dashboard test observer",
+      "Use an independent real host for task closure after the historical-revision scenario"
+    ]
+  },
+  "deployment": {
+    "origins": ["https://localhost:19443", "https://localhost:19444"],
+    "migrationBefore": "000059",
+    "appliedMigrations": ["000060", "000061"],
+    "apiAndWorkerRunning": true,
+    "modelsBudgetsPoliciesAndAuthPreserved": true,
+    "businessFactsPreservedBeforeNewAcceptanceRun": true,
+    "protectiveCopy": "/home/joshua/.local/state/riskflow/acceptance/run-20261014-physical/migration-protective-000059-20261029/descriptor.json",
+    "isolatedDatabaseRestoreValidated": true,
+    "artifactArchiveCompared": true,
+    "formalC37BackupAcceptancePass": true,
+    "formalBackup": "/home/joshua/.local/state/riskflow/acceptance/run-20261014-physical/visible-source-fields-formal-backup-20261029/descriptor.json",
+    "formalBackupRestore": "/home/joshua/.local/state/riskflow/acceptance/run-20261014-physical/visible-source-fields-formal-backup-20261029/restore-validation.json",
+    "manifestEntriesConsumed": 4408,
+    "formalBackupInitialFailure": "Original one-off runner requested two unauthorized sources, producing no grants. The corrected runner requests all sources required by the manifests; no permission or historical manifest was changed.",
+    "finalReleaseRoot": "/home/joshua/.local/state/riskflow/acceptance/ui-visible-final-20261029"
+  },
+  "visibleAcceptance": {
+    "evidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/ui-visible-fixes-20261029",
+    "completedRun": { "status": "completed", "currentWaitingAbsent": true, "historicalReviewRefs": 8 },
+    "riskEvidence": { "registeredReferences": 12, "unrelatedSourceCatalogOrSegmentReads": 0, "drawerOpened": true },
+    "historicalTrace": { "readStatus": 200, "linkCount": 3 },
+    "originalTaskDetailsAndRelations": "passed for both original exact task references",
+    "acknowledgedWarning": { "originalAcknowledgementPreserved": true, "acknowledgeDisabled": true },
+    "assessmentEntry": { "policyAvailable": true, "policyFromCurrentProject": true, "startEnabledAfterSelection": true },
+    "originalNewAssessmentFailure": {
+      "confirmationSubmissions": 1,
+      "httpStatus": 500,
+      "runStatus": "terminal-failure",
+      "failureStage": "A3",
+      "failureCode": "risk-assessment-indicator-missing",
+      "missingSourceFields": ["construction-log.support.facePressureKpa", "geology-report.strata.layer.grade"],
+      "newFormalAssessmentRecordCreated": false,
+      "passed": false
+    },
+    "newAssessment": {
+      "evidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/ui-visible-source-fields-20261029",
+      "confirmationSubmissions": 1,
+      "formalCommands": 2,
+      "preparationHttpStatus": 200,
+      "workflowHttpStatus": 200,
+      "runStatus": "completed",
+      "parentRunId": "risk-flow-run:synthetic-station-tunnel-project:assess:b83cb0b9174a22d1dcc2c30a4748c6e5",
+      "assessmentRecordId": "risk-assessment-record-70c52d9ab598ef6aecc20734b108896add2553cf69d6b61b371a985b9fd9d328",
+      "recordVersion": "1",
+      "actualValues": { "pressureKpa": 126, "stratum": "粉质黏土", "settlementMm": 6.8 },
+      "scores": { "P": 3.6, "C": 2, "riskLevel": "level-3" },
+      "possibilityContributions": ["2.4", "1.2"],
+      "newFormalAssessmentRecords": 1,
+      "newTaskVersions": 1,
+      "newAcknowledgements": 0,
+      "originalVersionsPreserved": true,
+      "passed": true
+    },
+    "finalRunAndRecordRead": {
+      "evidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/ui-visible-final-20261029",
+      "parentStage": "result-summary",
+      "registeredStages": 8,
+      "stageState": "recorded",
+      "recordReachedThroughCatalog": true,
+      "visibleDesktopCaptured": true
+    }
+  },
+  "overallFunctionalAcceptancePass": true,
+  "scopeAuthorization": "User confirmed execution and authorized continuing repairs of the observed gaps.",
+  "notVerified": ["formal TLS trust", "formal cross-VM/GPU deployment", "full repository test suite", "additional live reassessment write"],
+  "sampleLimitations": "Synthetic acceptance only, pending client review. Original construction-log DK12+300 and geology DK12+380 differ; the explicit scenario input preserves that difference and does not prove a real shared location."
+}

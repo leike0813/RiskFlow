@@ -1,4 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  AgentAssessmentScoringContextV1Schema,
+  AssessmentScoringCandidateV1Schema,
+  AssessmentScoringValidationError,
+  AcceptedAssessmentScoringSetV1Schema,
+  materializeAssessmentScoringCandidate,
+  validateAssessmentScoringCandidate,
+  type AcceptedAssessmentScoringSetV1,
+  type AssessmentScoringCandidateV1,
+  type AgentAssessmentScoringContextV1,
+} from "@riskflow/core/risk-assessment/engine";
+import {
+  AgentValidationResultV1Schema,
+  buildCompletedAgentTaskResult,
+  type AgentTaskSnapshotV1,
+  type AgentValidationResultV1,
+} from "@riskflow/core/agent-runtime";
 
 import {
   sql,
@@ -105,6 +122,15 @@ import {
   ActualAssessmentProofQueryV1Schema,
   AssessmentEvaluationCommandV1Schema,
   AssessmentEvaluationResultV1Schema,
+  AssessmentScoringCommandV1Schema,
+  AssessmentScoringResultV1Schema,
+  AgentTaskResultRefV1Schema,
+  type AssessmentScoringCommandV1,
+  type AssessmentScoringResultV1,
+  type ReviewTaskRefV1,
+  type ReviewDecisionRefV1,
+  type ReviewDecisionV1,
+  type AgentTaskRefV1,
   AssessmentPreparationCommandV1Schema,
   AssessmentPreparationResultV1Schema,
   AssessmentInputSnapshotRefV1Schema,
@@ -561,6 +587,34 @@ interface LoadedBasisV1 {
 }
 
 export interface PostgresRiskAssessmentEngineOptionsV1 {
+  readonly scoringPolicy?: (
+    projectId: string,
+  ) =>
+    | { readonly budgetPolicy: import("@riskflow/core/agent-runtime").AgentTaskBudgetPolicyV1 }
+    | undefined;
+  readonly scoringTasks?: {
+    getTask(ref: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined>;
+  };
+  readonly scoringReview?: {
+    readAssessmentScoringDecision(input: {
+      projectId: string;
+      actorId: string;
+      requestId: string;
+      requestedAt: string;
+      authorization: AuthorizationContextV1;
+      reviewTaskRef: ReviewTaskRefV1;
+      candidateRef: ContentArtifactRefV1;
+    }): Promise<
+      | { status: "pending" }
+      | { status: "unavailable" }
+      | {
+          status: "decided";
+          decision: ReviewDecisionV1;
+          reviewDecisionRef: ReviewDecisionRefV1;
+          actorId: string;
+        }
+    >;
+  };
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
@@ -593,10 +647,12 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
    * 不替用户补默认引用，也不从任何已登记事实反推。
    */
   readonly entryRunPolicy?:
-    | {
-        readonly graphVersion: VersionReference;
-        readonly retryPolicyRef: VersionReference;
-      }
+    | ((projectId: string) =>
+        | {
+            readonly graphVersion: VersionReference;
+            readonly retryPolicyRef: VersionReference;
+          }
+        | undefined)
     | undefined;
   readonly now?: () => Date;
 }
@@ -613,6 +669,10 @@ export class PostgresRiskAssessmentEngine
     ForecastRiskStatePortV1,
     RiskAssessmentReadPortV1
 {
+  readonly #scoringOptions: Pick<
+    PostgresRiskAssessmentEngineOptionsV1,
+    "scoringPolicy" | "scoringTasks" | "scoringReview"
+  >;
   readonly #db: Kysely<RiskAssessmentDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
   readonly #access: LocalIdentityAccessV1;
@@ -631,6 +691,7 @@ export class PostgresRiskAssessmentEngine
   readonly #now: () => Date;
 
   constructor(options: PostgresRiskAssessmentEngineOptionsV1) {
+    this.#scoringOptions = options;
     this.#db = options.db as unknown as Kysely<RiskAssessmentDatabase>;
     this.#transactionUnit = options.transactionUnit;
     this.#access = options.access;
@@ -2046,6 +2107,624 @@ export class PostgresRiskAssessmentEngine
 
   // ----------------------------------------------------------------- evaluate
 
+  async #scoringArtifact(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    ref: ContentArtifactRefV1,
+  ): Promise<unknown> {
+    const capability = command.authorization.grantedCapabilities[0];
+    const handle = await this.#artifactStore.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
+        idempotencyKey: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.issuedAt,
+        authorization: command.authorization,
+        requiredCapability: capability,
+        purposeCode: "risk-assessment.scoring",
+        artifactRef: ref,
+      }),
+    );
+    if (handle === undefined) throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    const bytes = await readBounded(handle, ref, command.commandId);
+    await handle.completed;
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  async #putScoring(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    value: unknown,
+    parents: ContentArtifactRefV1[],
+    evidence: import("@riskflow/contracts/common").EvidenceReference[] = [],
+    purposeCode = "risk-assessment.scoring",
+  ): Promise<ContentArtifactRefV1> {
+    const digest = sha256CanonicalJson(value);
+    try {
+      const result = await this.#artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: `${command.commandId}:scoring:${digest}`,
+          idempotencyKey: `${command.commandId}:scoring:${digest}`,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          issuedAt: command.issuedAt,
+          authorization: command.authorization,
+          requiredCapability: command.authorization.grantedCapabilities[0],
+          artifactId: `assessment-scoring:${digest}`,
+          artifactKind: "content",
+          purposeCode,
+          mediaType: "application/vnd.riskflow.assessment-scoring+json",
+          parentArtifactRefs: parents,
+          evidenceReferences: evidence,
+          additionalSpatialScopeRefs: command.authorization.spatialScopeRefs,
+          additionalSourceAccessGrantRefs: [],
+        }),
+        one(new TextEncoder().encode(canonicalJson(value))),
+      );
+      return ContentArtifactRefV1Schema.parse(result.artifactRef);
+    } catch (error) {
+      // 同一内容可由不同接受命令到达；按当前授权回读已登记事实即可复用。
+      if (purposeCode !== "risk-assessment.scoring") throw error;
+      const ref = ContentArtifactRefV1Schema.parse({
+        kind: "content-artifact",
+        reference: {
+          entityId: `assessment-scoring:${digest}`,
+          versionId: `sha256:${digest}`,
+        },
+      });
+      const existing = await this.#scoringArtifact(command, ref).catch(() => undefined);
+      if (!isDeepStrictEqual(existing, value)) throw error;
+      return ref;
+    }
+  }
+
+  async #scoringContext(
+    command: Extract<AssessmentScoringCommandV1, { kind: "prepare-scoring" }>,
+  ): Promise<AgentAssessmentScoringContextV1 | undefined> {
+    const ref = command.payload.assessmentInputSnapshotRef;
+    const row = await this.#db
+      .selectFrom("business.assessment_input_snapshots")
+      .selectAll()
+      .where("project_id", "=", command.projectId)
+      .where("input_snapshot_id", "=", ref.reference.entityId)
+      .where("version_id", "=", ref.reference.versionId)
+      .executeTakeFirst();
+    if (row === undefined) throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    const snapshot = AssessmentInputSnapshotSchema.parse(row.snapshot_payload);
+    const read = await this.#loadPreparationContext(command, snapshot.preparationSnapshotRef);
+    const binding = this.#preparationBinding(
+      command.commandId,
+      command.authorization,
+      read.preparation,
+    );
+    await this.#verifyCommand(command, "risk-assessment.prepare-scoring", binding);
+    const basis = await this.#loadBasis({
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      businessAt: row.effective_at === null ? command.issuedAt : asIso(row.effective_at),
+      requiredCapability: "risk-assessment.evaluate",
+      basisRef: this.#parseBasisRef(row.basis_release_set_ref, command.commandId),
+    });
+    this.#assertInputSnapshotReferences(
+      command.commandId,
+      snapshot,
+      this.#inputSnapshotReferences(basis),
+    );
+    const rules = basis.rules
+      .flatMap((entry) => entry.document.members.map((member) => member.rule))
+      .filter((rule) => rule.judgmentRubric !== undefined);
+    if (rules.length === 0) return undefined;
+    const policy = this.#scoringOptions.scoringPolicy?.(command.projectId);
+    if (policy === undefined || this.#preparationContext.readAssessmentEvidenceSlice === undefined)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-configured",
+        blockerRef: ref,
+      });
+    const authorization = await this.#authorizeFor(
+      {
+        projectId: command.projectId,
+        actorId: command.actorId,
+        branch: "engineering-data.evidence-access",
+        invocationId: `${command.commandId}:scoring-evidence`,
+        requestedAt: command.issuedAt,
+        requestedSpatialScopeRefs: binding.spatialScopeRefs,
+        requestedSourceVersionRefs: binding.sourceVersionRefs,
+      },
+      "engineering-data.read",
+    );
+    const evidence = await this.#preparationContext.readAssessmentEvidenceSlice({
+      requestId: `${command.commandId}:scoring-evidence`,
+      idempotencyKey: `${command.commandId}:scoring-evidence`,
+      requestedAt: command.issuedAt,
+      authorization,
+      preparationSnapshotRef: snapshot.preparationSnapshotRef,
+      evidenceReferences: read.preparation.sourceEvidenceReferences,
+    });
+    if (evidence.kind !== "succeeded") throw evidence.error;
+    const facts = await this.#loadRiskFacts({
+      ...command,
+      riskInput: read.preparation.riskInput,
+      sourceFieldFacts: read.preparation.sourceFieldFacts,
+      binding,
+    });
+    const monitoring = await this.#loadMonitoring({
+      commandId: command.commandId,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      issuedAt: command.issuedAt,
+      monitoringSnapshotRefs: read.preparation.monitoringSnapshotRefs ?? [],
+      binding,
+    });
+    const fieldEvidence = [
+      ...new Map(
+        facts.fields.flatMap((field) =>
+          field.evidenceReferences.map(
+            (reference) => [canonicalJson(reference), reference] as const,
+          ),
+        ),
+      ).values(),
+    ];
+    return AgentAssessmentScoringContextV1Schema.parse({
+      schemaVersion: "1",
+      projectId: command.projectId,
+      assessmentInputSnapshotRef: ref,
+      riskSummary: canonicalJson({
+        riskInput: facts.riskInput,
+        fieldEvidence,
+        fields: facts.fields.map(({ evidenceReferences, ...field }) => ({
+          ...field,
+          evidenceIndices: evidenceReferences.map((reference) =>
+            fieldEvidence.findIndex((item) => canonicalJson(item) === canonicalJson(reference)),
+          ),
+        })),
+        monitoring: monitoring.map(({ snapshot, seriesRevision }) => {
+          const cutoffPoint = snapshot.alignedPoints.find(
+            (point) => point.sampledAt === snapshot.cutoff,
+          );
+          return {
+            monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
+            monitoringSeriesRef: snapshot.monitoringSeriesRef,
+            monitoringIndicator: seriesRevision.monitoringIndicator,
+            parameterCode: seriesRevision.parameterCode,
+            canonicalUnit: seriesRevision.canonicalUnit,
+            cutoff: snapshot.cutoff,
+            availability: snapshot.availability,
+            features: snapshot.features,
+            evidenceReferences: snapshot.evidenceReferences,
+            ...(cutoffPoint === undefined ? {} : { cutoffPoint }),
+          };
+        }),
+        applicability: read.applicability,
+      }),
+      indicators: rules.map((rule) => {
+        const indicator = basis.configuration.indicatorSystem.indicators.find(
+          (item) => item.indicatorId === rule.indicatorItem,
+        );
+        if (indicator === undefined) throw moduleError("BUSINESS_BLOCKED", command.commandId);
+        return {
+          indicatorId: indicator.indicatorId,
+          name: indicator.name ?? indicator.indicatorId,
+          valueKind: indicator.valueKind,
+          ...(indicator.valueKind === "numeric" ? { canonicalUnit: indicator.canonicalUnit } : {}),
+          rule,
+        };
+      }),
+      evidence: evidence.items.map((item, index) => ({
+        evidenceId: `E${index + 1}`,
+        evidenceReference: item.evidenceReference,
+        text: item.text,
+      })),
+      modelDeploymentRef: policy.budgetPolicy.modelDeploymentRef,
+      promptTemplateRef: policy.budgetPolicy.promptTemplateRef,
+      toolPolicyRef: policy.budgetPolicy.toolPolicyRef,
+      budgetPolicyRef: policy.budgetPolicy.policyRef,
+    });
+  }
+
+  async scoring(command: AssessmentScoringCommandV1): Promise<AssessmentScoringResultV1> {
+    return this.#score(command);
+  }
+
+  async #score(
+    command: AssessmentScoringCommandV1,
+    expected?: { ref: ContentArtifactRefV1; value: AcceptedAssessmentScoringSetV1 },
+  ): Promise<AssessmentScoringResultV1> {
+    const parsed = AssessmentScoringCommandV1Schema.safeParse(command);
+    if (!parsed.success)
+      return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring") };
+    const valid = parsed.data;
+    try {
+      const branch = `risk-assessment.${valid.kind}` as ModuleBranchV1;
+      await this.#verifyCommand(valid, branch);
+      if (valid.kind === "prepare-scoring") {
+        const context = await this.#scoringContext(valid);
+        return context === undefined
+          ? { kind: "succeeded", result: { kind: "not-required" } }
+          : {
+              kind: "succeeded",
+              result: {
+                kind: "prepared",
+                contextRef: await this.#putScoring(
+                  valid,
+                  context,
+                  [],
+                  context.evidence.map((item) => item.evidenceReference),
+                ),
+              },
+            };
+      }
+      const context = AgentAssessmentScoringContextV1Schema.parse(
+        await this.#scoringArtifact(valid, valid.payload.contextRef),
+      );
+      if (context.projectId !== valid.projectId)
+        throw moduleError("AUTHORIZATION_DENIED", valid.commandId);
+      if (valid.kind === "revise-scoring") {
+        const original = AssessmentScoringCandidateV1Schema.parse(
+          await this.#scoringArtifact(valid, valid.payload.candidateRef),
+        );
+        if (refKey(original.contextRef) !== refKey(valid.payload.contextRef))
+          throw moduleError("STALE_VERSION", valid.commandId);
+        const changes = new Map(valid.payload.items.map((item) => [item.indicatorId, item]));
+        if (
+          changes.size !== valid.payload.items.length ||
+          [...changes.keys()].some((id) => !original.items.some((item) => item.indicatorId === id))
+        )
+          throw moduleError("BUSINESS_BLOCKED", valid.commandId);
+        const revised = AssessmentScoringCandidateV1Schema.parse({
+          ...original,
+          baseCandidateRef: valid.payload.candidateRef,
+          revisedBy: valid.actorId,
+          items: original.items.map((item) => {
+            const change = changes.get(item.indicatorId);
+            return change === undefined ? item : { ...change, status: "scored", issues: [] };
+          }),
+        });
+        if (validateAssessmentScoringCandidate(context, revised).disposition === "rejected")
+          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+            blockerKind: "assessment-scoring-revision-invalid",
+          });
+        return {
+          kind: "succeeded",
+          result: {
+            kind: "revised",
+            candidateRef: await this.#putScoring(valid, revised, [
+              valid.payload.contextRef,
+              valid.payload.candidateRef,
+            ]),
+          },
+        };
+      }
+      const task = await this.#scoringOptions.scoringTasks?.getTask(valid.payload.agentTaskRef);
+      if (
+        task?.state.status !== "completed" ||
+        task.state.resultRef === undefined ||
+        task.envelope.projectId !== valid.projectId ||
+        task.envelope.taskType !== "assessment-scoring" ||
+        task.envelope.frozenInputRef.kind !== "content-artifact" ||
+        refKey(task.envelope.frozenInputRef) !== refKey(valid.payload.contextRef)
+      )
+        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+          blockerKind: "assessment-scoring-task-incomplete",
+        });
+      const result = AgentTaskResultRefV1Schema.parse(task.state.resultRef);
+      if (
+        !isDeepStrictEqual(task.envelope.agentTaskRef, valid.payload.agentTaskRef) ||
+        !isDeepStrictEqual(context.modelDeploymentRef, task.envelope.modelDeploymentRef) ||
+        !isDeepStrictEqual(context.promptTemplateRef, task.envelope.promptTemplateRef) ||
+        !isDeepStrictEqual(context.toolPolicyRef, task.envelope.toolPolicyRef) ||
+        !isDeepStrictEqual(context.budgetPolicyRef, task.envelope.budgetPolicyRef)
+      )
+        throw moduleError("STALE_VERSION", valid.commandId);
+      if (
+        result.status !== "completed" ||
+        !isDeepStrictEqual(result.agentTaskRef, task.envelope.agentTaskRef) ||
+        !("incrementRef" in result) ||
+        result.incrementRef === undefined
+      )
+        throw moduleError("BUSINESS_BLOCKED", valid.commandId);
+      const originalRef = ContentArtifactRefV1Schema.parse(result.incrementRef);
+      let candidateRef = originalRef;
+      let candidate = AssessmentScoringCandidateV1Schema.parse(
+        await this.#scoringArtifact(valid, candidateRef),
+      );
+      let reviewDecisionRef: ReviewDecisionRefV1 | undefined;
+      if (valid.payload.reviewTaskRef !== undefined) {
+        const reviewAuthorization = await this.#authorizeFor(
+          {
+            projectId: valid.projectId,
+            actorId: valid.actorId,
+            branch: "review-audit.read",
+            invocationId: `${valid.commandId}:decision`,
+            requestedAt: valid.issuedAt,
+            requestedSpatialScopeRefs: valid.authorization.spatialScopeRefs,
+          },
+          "review-audit.read",
+        );
+        const decision = await this.#scoringOptions.scoringReview?.readAssessmentScoringDecision({
+          projectId: valid.projectId,
+          actorId: valid.actorId,
+          requestId: `${valid.commandId}:decision`,
+          requestedAt: valid.issuedAt,
+          authorization: reviewAuthorization,
+          reviewTaskRef: valid.payload.reviewTaskRef,
+          candidateRef: originalRef,
+        });
+        if (decision?.status !== "decided")
+          return {
+            kind: "succeeded",
+            result: {
+              kind: "review-required",
+              candidateRef,
+              reasonCodes: ["assessment-scoring-review-pending"],
+              reviewTaskRef: valid.payload.reviewTaskRef,
+            },
+          };
+        if (
+          decision.decision.reviewType !== "assessment-scoring" ||
+          decision.decision.kind === "return-for-revision"
+        )
+          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+            blockerKind: "assessment-scoring-returned-for-evidence",
+          });
+        reviewDecisionRef = decision.reviewDecisionRef;
+        if (decision.decision.kind === "approve-revised-candidate") {
+          candidateRef = decision.decision.revisedCandidateRef;
+          candidate = AssessmentScoringCandidateV1Schema.parse(
+            await this.#scoringArtifact(valid, candidateRef),
+          );
+          if (
+            candidate.baseCandidateRef === undefined ||
+            refKey(candidate.baseCandidateRef) !== refKey(originalRef) ||
+            candidate.revisedBy !== decision.actorId
+          )
+            throw moduleError("STALE_VERSION", valid.commandId);
+        }
+      }
+      if (
+        !isDeepStrictEqual(candidate.contextRef, valid.payload.contextRef) ||
+        !isDeepStrictEqual(candidate.agentTaskRef, valid.payload.agentTaskRef)
+      )
+        throw moduleError("STALE_VERSION", valid.commandId);
+      const validation = validateAssessmentScoringCandidate(context, candidate);
+      if (validation.disposition === "rejected")
+        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+          blockerKind: "assessment-scoring-invalid",
+        });
+      if (
+        reviewDecisionRef !== undefined &&
+        validation.reasonCodes.includes("assessment-scoring-evidence-requirements-incomplete")
+      )
+        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+          blockerKind: "assessment-scoring-evidence-coverage-required",
+        });
+      if (
+        candidate.items.some((item) => item.status !== "scored") ||
+        (validation.disposition === "review-required" && reviewDecisionRef === undefined)
+      )
+        return {
+          kind: "succeeded",
+          result: { kind: "review-required", candidateRef, reasonCodes: validation.reasonCodes },
+        };
+      const accepted = AcceptedAssessmentScoringSetV1Schema.parse({
+        schemaVersion: "1",
+        projectId: valid.projectId,
+        assessmentInputSnapshotRef: context.assessmentInputSnapshotRef,
+        contextRef: valid.payload.contextRef,
+        candidateRef,
+        agentTaskRef: valid.payload.agentTaskRef,
+        ...(reviewDecisionRef === undefined
+          ? {}
+          : { reviewDecisionRef, reviewTaskRef: valid.payload.reviewTaskRef }),
+        items: candidate.items,
+      });
+      if (expected !== undefined) {
+        if (!isDeepStrictEqual(expected.value, accepted))
+          throw moduleError("STALE_VERSION", valid.commandId);
+        return {
+          kind: "succeeded",
+          result: { kind: "accepted", acceptedScoringRef: expected.ref },
+        };
+      }
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "accepted",
+          acceptedScoringRef: await this.#putScoring(valid, accepted, [
+            valid.payload.contextRef,
+            candidateRef,
+          ]),
+        },
+      };
+    } catch (error) {
+      return AssessmentScoringResultV1Schema.parse({
+        kind: "failed",
+        error: failureToModuleError(error, valid.commandId),
+      });
+    }
+  }
+
+  async #scoringTaskCommand(
+    task: AgentTaskSnapshotV1,
+    suffix: string,
+    context?: AgentAssessmentScoringContextV1,
+  ) {
+    const envelope = task.envelope;
+    if (
+      envelope.taskType !== "assessment-scoring" ||
+      envelope.frozenInputRef.kind !== "content-artifact"
+    )
+      throw moduleError("UNSUPPORTED_CONTRACT", envelope.commandId);
+    const commandId = `${envelope.agentTaskRef.reference.entityId}:${suffix}`;
+    const authorization = await this.#authorizeFor(
+      {
+        projectId: envelope.projectId,
+        actorId: envelope.actorId,
+        branch: "risk-assessment.evaluate",
+        invocationId: commandId,
+        requestedAt: this.#now().toISOString(),
+        requestedSpatialScopeRefs: envelope.authorization.spatialScopeRefs,
+        ...(context === undefined
+          ? {}
+          : {
+              requestedSourceVersionRefs: [
+                ...new Map(
+                  context.evidence.map((item) => [
+                    versionKey(item.evidenceReference.sourceVersion),
+                    {
+                      kind: "source-version" as const,
+                      reference: item.evidenceReference.sourceVersion,
+                    },
+                  ]),
+                ).values(),
+              ],
+            }),
+      },
+      "risk-assessment.evaluate",
+    );
+    await this.#verifyCommand(
+      { commandId, projectId: envelope.projectId, actorId: envelope.actorId, authorization },
+      "risk-assessment.evaluate",
+    );
+    return {
+      commandId,
+      projectId: envelope.projectId,
+      actorId: envelope.actorId,
+      issuedAt: this.#now().toISOString(),
+      authorization,
+    };
+  }
+
+  async readScoringModelInput(task: AgentTaskSnapshotV1): Promise<AgentAssessmentScoringContextV1> {
+    const command = await this.#scoringTaskCommand(task, "model-input");
+    const context = AgentAssessmentScoringContextV1Schema.parse(
+      await this.#scoringArtifact(
+        command,
+        ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef),
+      ),
+    );
+    if (
+      context.projectId !== task.envelope.projectId ||
+      !isDeepStrictEqual(context.modelDeploymentRef, task.envelope.modelDeploymentRef) ||
+      !isDeepStrictEqual(context.promptTemplateRef, task.envelope.promptTemplateRef) ||
+      !isDeepStrictEqual(context.budgetPolicyRef, task.envelope.budgetPolicyRef) ||
+      !isDeepStrictEqual(context.toolPolicyRef, task.envelope.toolPolicyRef)
+    )
+      throw moduleError("STALE_VERSION", command.commandId);
+    return context;
+  }
+
+  async readScoringContext(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    contextRef: ContentArtifactRefV1,
+  ): Promise<AgentAssessmentScoringContextV1> {
+    await this.#verifyCommand(command, "risk-assessment.evaluate");
+    const context = AgentAssessmentScoringContextV1Schema.parse(
+      await this.#scoringArtifact(command, contextRef),
+    );
+    if (context.projectId !== command.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    return context;
+  }
+
+  async validateScoringIncrement(input: {
+    task: AgentTaskSnapshotV1;
+    candidate: unknown;
+  }): Promise<AgentValidationResultV1> {
+    const context = await this.readScoringModelInput(input.task);
+    let validation: ReturnType<typeof validateAssessmentScoringCandidate>;
+    try {
+      const candidate = materializeAssessmentScoringCandidate(
+        context,
+        ContentArtifactRefV1Schema.parse(input.task.envelope.frozenInputRef),
+        input.task.envelope.agentTaskRef,
+        input.candidate,
+      );
+      validation = validateAssessmentScoringCandidate(context, candidate);
+    } catch (error) {
+      if (!(error instanceof AssessmentScoringValidationError)) throw error;
+      validation = { disposition: "rejected", reasonCodes: [error.reasonCode] };
+    }
+    const command = await this.#scoringTaskCommand(
+      input.task,
+      `validation:${input.task.state.latestCandidateVersion ?? 0}`,
+      context,
+    );
+    const rejected = validation.disposition === "rejected";
+    const evidenceReferences = context.evidence.map((item) => item.evidenceReference);
+    const view = {
+      schemaVersion: "1" as const,
+      items: [
+        {
+          checkId: "assessment-scoring",
+          disposition: rejected ? ("rejected" as const) : ("accepted" as const),
+          ...(rejected ? { rejectionClass: "repairable" as const } : {}),
+          reasonCode: rejected
+            ? (validation.reasonCodes[0] ?? "assessment-scoring-invalid")
+            : "assessment-scoring-candidate-recorded",
+          evidenceReferences,
+        },
+      ],
+      disposition: rejected ? ("rejected" as const) : ("accepted" as const),
+      ...(rejected ? { rejectionClass: "repairable" as const } : {}),
+      validatedAt: command.issuedAt,
+    };
+    return AgentValidationResultV1Schema.parse({
+      ...view,
+      validationArtifactRef: await this.#putScoring(
+        command,
+        { ...view, validation },
+        [ContentArtifactRefV1Schema.parse(input.task.envelope.frozenInputRef)],
+        evidenceReferences,
+        "agent-validation",
+      ),
+    });
+  }
+
+  async finalizeScoringIncrement(input: {
+    task: AgentTaskSnapshotV1;
+    candidate: unknown;
+  }): Promise<import("@riskflow/contracts/ports").AgentTaskResultRefV1> {
+    const context = await this.readScoringModelInput(input.task);
+    const candidate = materializeAssessmentScoringCandidate(
+      context,
+      ContentArtifactRefV1Schema.parse(input.task.envelope.frozenInputRef),
+      input.task.envelope.agentTaskRef,
+      input.candidate,
+    );
+    if (validateAssessmentScoringCandidate(context, candidate).disposition === "rejected")
+      throw moduleError("BUSINESS_BLOCKED", input.task.envelope.commandId);
+    const command = await this.#scoringTaskCommand(
+      input.task,
+      `candidate:${input.task.state.latestCandidateVersion ?? 0}`,
+      context,
+    );
+    const ref = await this.#putScoring(command, candidate, [
+      ContentArtifactRefV1Schema.parse(input.task.envelope.frozenInputRef),
+    ]);
+    return buildCompletedAgentTaskResult(input.task.envelope.agentTaskRef, ref);
+  }
+
   async evaluate(command: AssessmentEvaluationCommandV1): Promise<AssessmentEvaluationResultV1> {
     const parsed = AssessmentEvaluationCommandV1Schema.safeParse(command);
     if (!parsed.success) {
@@ -2129,19 +2808,99 @@ export class PostgresRiskAssessmentEngine
       });
 
       const recordedAt = this.#now().toISOString();
+      let acceptedScoring: AcceptedAssessmentScoringSetV1 | undefined;
+      if (
+        basis.rules.some((entry) =>
+          entry.document.members.some((member) => member.rule.judgmentRubric !== undefined),
+        )
+      ) {
+        if (valid.payload.acceptedScoringRef === undefined)
+          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+            blockerKind: "assessment-scoring-required",
+            blockerRef: inputSnapshotRef,
+          });
+        acceptedScoring = AcceptedAssessmentScoringSetV1Schema.parse(
+          await this.#scoringArtifact(valid, valid.payload.acceptedScoringRef),
+        );
+        if (
+          acceptedScoring.projectId !== valid.projectId ||
+          refKey(acceptedScoring.assessmentInputSnapshotRef) !== refKey(inputSnapshotRef)
+        )
+          throw moduleError("STALE_VERSION", valid.commandId);
+        const scoringContext = AgentAssessmentScoringContextV1Schema.parse(
+          await this.#scoringArtifact(valid, acceptedScoring.contextRef),
+        );
+        const judgmentRules = basis.rules
+          .flatMap((entry) => entry.document.members.map((member) => member.rule))
+          .filter((rule) => rule.judgmentRubric !== undefined);
+        if (
+          scoringContext.indicators.length !== judgmentRules.length ||
+          judgmentRules.some(
+            (rule) =>
+              !isDeepStrictEqual(
+                rule,
+                scoringContext.indicators.find((item) => item.indicatorId === rule.indicatorItem)
+                  ?.rule,
+              ),
+          )
+        )
+          throw moduleError("STALE_VERSION", valid.commandId);
+        const scoringAuthorization = await this.#authorizeFor(
+          {
+            projectId: valid.projectId,
+            actorId: valid.actorId,
+            branch: "risk-assessment.accept-scoring",
+            invocationId: `${valid.commandId}:verify-scoring`,
+            requestedAt: valid.issuedAt,
+            requestedSpatialScopeRefs: binding.spatialScopeRefs,
+            requestedSourceVersionRefs: binding.sourceVersionRefs,
+          },
+          "risk-assessment.evaluate",
+        );
+        const accepted = await this.#score(
+          {
+            ...valid,
+            authorization: scoringAuthorization,
+            kind: "accept-scoring",
+            commandId: `${valid.commandId}:verify-scoring`,
+            idempotencyKey: `${valid.idempotencyKey}:verify-scoring`,
+            payload: {
+              contextRef: acceptedScoring.contextRef,
+              agentTaskRef: acceptedScoring.agentTaskRef,
+              ...(acceptedScoring.reviewTaskRef === undefined
+                ? {}
+                : { reviewTaskRef: acceptedScoring.reviewTaskRef }),
+            },
+          },
+          { ref: valid.payload.acceptedScoringRef, value: acceptedScoring },
+        );
+        if (
+          accepted.kind !== "succeeded" ||
+          accepted.result.kind !== "accepted" ||
+          refKey(accepted.result.acceptedScoringRef) !== refKey(valid.payload.acceptedScoringRef)
+        )
+          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+            blockerKind: "assessment-scoring-not-accepted",
+          });
+      }
       const assessment = evaluateDeterministicAssessment(
-        this.#engineContext({
-          projectId: valid.projectId,
-          preparation,
-          preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
-          inputSnapshot,
-          inputSnapshotRef,
-          basisRef,
-          applicability: preparationRead.applicability,
-          basis,
-          facts,
-          monitoring,
-        }),
+        {
+          ...this.#engineContext({
+            projectId: valid.projectId,
+            preparation,
+            preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
+            inputSnapshot,
+            inputSnapshotRef,
+            basisRef,
+            applicability: preparationRead.applicability,
+            basis,
+            facts,
+            monitoring,
+          }),
+          ...(acceptedScoring === undefined || valid.payload.acceptedScoringRef === undefined
+            ? {}
+            : { acceptedScoring, acceptedScoringRef: valid.payload.acceptedScoringRef }),
+        },
         { actorId: verified.actorId, recordedAt },
       );
       // 同一冻结输入只对应一份正式事实：已存在则直接返回原引用，不重复提交事件与审计。
@@ -2290,7 +3049,7 @@ export class PostgresRiskAssessmentEngine
       const target = valueSet.values.values.find(
         (value) => value.indicatorId === valid.targetIndicatorId,
       );
-      if (target === undefined) {
+      if (target === undefined || target.source.kind === "agent-judgment") {
         return denied("risk-state-unavailable");
       }
       const indicator = basis.configuration.indicatorSystem.indicators.find(
@@ -3359,6 +4118,37 @@ export class PostgresRiskAssessmentEngine
     verified: AuthorizationContextV1,
   ): Promise<RiskAssessmentReadResultV1> {
     switch (command.payload.operation) {
+      case "scoring-read": {
+        const readCommand = {
+          projectId: command.projectId,
+          actorId: command.actorId,
+          commandId: command.queryId,
+          issuedAt: command.requestedAt,
+          authorization: verified,
+        };
+        const context = AgentAssessmentScoringContextV1Schema.parse(
+          await this.#scoringArtifact(readCommand, command.payload.contextRef),
+        );
+        const candidate = AssessmentScoringCandidateV1Schema.parse(
+          await this.#scoringArtifact(readCommand, command.payload.candidateRef),
+        );
+        if (
+          context.projectId !== command.projectId ||
+          candidate.projectId !== command.projectId ||
+          refKey(candidate.contextRef) !== refKey(command.payload.contextRef)
+        )
+          throw moduleError("AUTHORIZATION_DENIED", command.queryId);
+        return {
+          kind: "succeeded",
+          result: {
+            kind: "scoring-read",
+            contextRef: command.payload.contextRef,
+            candidateRef: command.payload.candidateRef,
+            context: JSON.parse(canonicalJson(context)),
+            candidate: JSON.parse(canonicalJson(candidate)),
+          },
+        };
+      }
       case "pending-catalog":
         return this.#readPendingCatalog(command as C34ReadCommandV1<"pending-catalog">, verified);
       case "entry-context":
@@ -3749,10 +4539,11 @@ export class PostgresRiskAssessmentEngine
         this.#readBlocked(command.queryId, "entry-context-external-kind-mismatch"),
       );
     }
+    const entryRunPolicy = this.#entryRunPolicy?.(command.projectId);
     const runPolicy =
-      this.#entryRunPolicy === undefined
+      entryRunPolicy === undefined
         ? { kind: "unavailable" as const, reasonCode: "entry-run-policy-not-injected" }
-        : { kind: "available" as const, ...this.#entryRunPolicy };
+        : { kind: "available" as const, ...entryRunPolicy };
     const preparationMissingKinds: "scoring-configuration"[] = [];
     if (this.#configuration !== undefined) {
       const configuration = await this.#configuration.readConfigurationMembers({
@@ -3786,7 +4577,7 @@ export class PostgresRiskAssessmentEngine
       verified,
       ["risk-assessment.initial", "risk-assessment.reassessment"],
       (branch) =>
-        this.#entryRunPolicy === undefined &&
+        entryRunPolicy === undefined &&
         (branch === "risk-assessment.initial" || branch === "risk-assessment.reassessment")
           ? "entry-run-policy-not-injected"
           : undefined,
@@ -4360,7 +5151,7 @@ export class PostgresRiskAssessmentEngine
       changedInputRefs: metadata?.changedInputRefs ?? [],
       applicability: decision.decision.applicability,
       configurationRefs: decision.decision.configurationRefs,
-      indicators: this.#indicatorExplanations(
+      indicators: await this.#indicatorExplanations(
         decision.decision,
         values,
         command.queryId,
@@ -4369,6 +5160,8 @@ export class PostgresRiskAssessmentEngine
           verified,
           decision.decision.configurationRefs.indicatorSystemRef,
         ),
+        command,
+        verified,
       ),
       axes: {
         possibility: this.#axisOf(decision.decision.axisScores.possibility),
@@ -4441,40 +5234,110 @@ export class PostgresRiskAssessmentEngine
   }
 
   /** 指标解释逐项取自保存的实际值集与同记录的规则引用，不在读侧重算得分。 */
-  #indicatorExplanations(
+  async #indicatorExplanations(
     decision: AssessmentDecisionArtifactV1,
     values: LoadedValueSetV1,
     causalRunId: string,
     names: ReadonlyMap<string, string>,
-  ): AssessmentRecordViewV1["indicators"] {
+    command: RiskAssessmentReadQueryV1,
+    verified: AuthorizationContextV1,
+  ): Promise<AssessmentRecordViewV1["indicators"]> {
     const byId = new Map(values.values.values.map((value) => [value.indicatorId, value]));
-    return decision.rules.map((rule) => {
-      const value = byId.get(rule.indicatorId);
-      if (value === undefined) {
-        throw new RiskAssessmentReadFailure(
-          this.#readBlocked(causalRunId, "indicator-actual-value-missing"),
-        );
+    const candidates = new Map<string, Promise<AssessmentScoringCandidateV1>>();
+    const readCandidate = (ref: ContentArtifactRefV1) => {
+      const key = refKey(ref);
+      let reading = candidates.get(key);
+      if (reading === undefined) {
+        reading = this.#scoringArtifact(
+          {
+            projectId: command.projectId,
+            actorId: command.actorId,
+            commandId: command.queryId,
+            issuedAt: command.requestedAt,
+            authorization: verified,
+          },
+          ref,
+        ).then((value) => AssessmentScoringCandidateV1Schema.parse(value));
+        candidates.set(key, reading);
       }
-      return {
-        indicatorId: rule.indicatorId,
-        ...(names.has(rule.indicatorId) ? { name: names.get(rule.indicatorId)! } : {}),
-        actualValue: value.actualValue,
-        canonicalValue: value.canonicalValue,
-        ...(value.canonicalUnit === undefined ? {} : { canonicalUnit: value.canonicalUnit }),
-        sourceReferences: this.#sourceReferencesOf(value.source),
-        evidenceReferences: value.evidenceReferences,
-        ruleId: rule.ruleId,
-        ruleVersion: rule.ruleVersion,
-        grade: rule.grade,
-        baseScore: rule.baseScore,
-      };
-    });
+      return reading;
+    };
+    return await Promise.all(
+      decision.rules.map(async (rule) => {
+        const value = byId.get(rule.indicatorId);
+        if (value === undefined) {
+          throw new RiskAssessmentReadFailure(
+            this.#readBlocked(causalRunId, "indicator-actual-value-missing"),
+          );
+        }
+        let originalScoringCandidate: AssessmentRecordViewV1["indicators"][number]["originalScoringCandidate"];
+        if (value.source.kind === "agent-judgment") {
+          const selected = await readCandidate(value.source.candidateRef);
+          const candidateRef = selected.baseCandidateRef ?? value.source.candidateRef;
+          const original =
+            selected.baseCandidateRef === undefined ? selected : await readCandidate(candidateRef);
+          const item = original.items.find((item) => item.indicatorId === rule.indicatorId);
+          if (
+            original.projectId !== command.projectId ||
+            original.agentTaskRef.reference.entityId !== value.source.agentTaskId ||
+            item === undefined
+          )
+            throw this.#readBlocked(causalRunId, "assessment-scoring-candidate-mismatch");
+          originalScoringCandidate = {
+            candidateRef,
+            status: item.status,
+            reason: item.reason,
+            ...(item.status === "scored" && item.levelId !== undefined
+              ? { levelId: item.levelId }
+              : {}),
+            ...(item.status === "scored" && item.baseScore !== undefined
+              ? { baseScore: item.baseScore }
+              : {}),
+          };
+        }
+        return {
+          indicatorId: rule.indicatorId,
+          ...(names.has(rule.indicatorId) ? { name: names.get(rule.indicatorId)! } : {}),
+          ...(originalScoringCandidate === undefined ? {} : { originalScoringCandidate }),
+          actualValue: value.actualValue,
+          canonicalValue: value.canonicalValue,
+          ...(value.source.kind !== "agent-judgment"
+            ? {}
+            : {
+                judgment: {
+                  levelId: value.source.levelId,
+                  reason: value.source.reason,
+                  candidateRef: value.source.candidateRef,
+                  acceptedScoringRef: value.source.acceptedScoringRef,
+                  agentTaskId: value.source.agentTaskId,
+                  reviewDecisionRef: value.source.reviewDecisionRef,
+                  valueOrigin: value.source.estimated
+                    ? ("estimate" as const)
+                    : ("judgment" as const),
+                },
+              }),
+          ...(value.canonicalUnit === undefined ? {} : { canonicalUnit: value.canonicalUnit }),
+          sourceReferences: this.#sourceReferencesOf(value.source),
+          evidenceReferences: value.evidenceReferences,
+          ruleId: rule.ruleId,
+          ruleVersion: rule.ruleVersion,
+          grade: rule.grade,
+          baseScore: rule.baseScore,
+        };
+      }),
+    );
   }
 
   #sourceReferencesOf(
     source: IndicatorActualValueSetV1["values"][number]["source"],
   ): ContractReferenceV1[] {
     switch (source.kind) {
+      case "agent-judgment":
+        return [
+          source.candidateRef,
+          source.acceptedScoringRef,
+          ...(source.reviewDecisionRef === undefined ? [] : [source.reviewDecisionRef]),
+        ];
       case "risk-input":
         return [source.riskInput];
       case "monitoring-value":

@@ -1,0 +1,1006 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-10-30T08:00:53.110Z",
+  "sampleNotice": "合成样本、待甲方复核",
+  "status": "BLOCKED",
+  "externalEvidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r9-parent-event-scope",
+  "model": "MiniMax-M3.1-Flash",
+  "identification": {
+    "status": "terminal-failure",
+    "counts": {
+      "plannedWorkItemCount": 5,
+      "completedWorkItemCount": 4,
+      "failedWorkItemCount": 1,
+      "zeroResultCount": 0,
+      "acceptedCount": 0,
+      "pendingReviewCount": 9,
+      "rejectedCount": 4
+    },
+    "registeredState": {
+      "schemaVersion": "1",
+      "runId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+      "runVersionId": "6fbf9d04764b97a494db6447c7efdae3c37277791829c63a29157f7d69500bba",
+      "stage": "I8",
+      "status": "terminal-failure",
+      "completedWorkItemRefs": [
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-01-扩径准备",
+            "versionId": "36b6ccd8382e3c8ca74631a3ee9ae88a9b7212b6738d51384c900c8ec72fd2a0"
+          }
+        },
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖",
+            "versionId": "c482e17295071c445058b37f32e2a4a2cc85458e7dd152f3f45489e5fa6191ee"
+          }
+        },
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径",
+            "versionId": "3e56d48f1e98e0139c88df4976efbe0e647875c7b8967769bf840e54f119addd"
+          }
+        },
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换",
+            "versionId": "25c196121a815e7e21cc9c1423a1e946706663de1d9fe39770171be65e690fe8"
+          }
+        }
+      ],
+      "pendingWorkItemRefs": [],
+      "validatedCandidateSetRefs": [
+        {
+          "kind": "validated-candidate-set",
+          "reference": {
+            "entityId": "validated-candidate-set:synthetic-station-tunnel-project:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-01-扩径准备",
+            "versionId": "8b5ea167076181e37bcc087181ab8b6f2551034f42eab6ec46c9b747f428a994"
+          }
+        },
+        {
+          "kind": "validated-candidate-set",
+          "reference": {
+            "entityId": "validated-candidate-set:synthetic-station-tunnel-project:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖",
+            "versionId": "ef46477bd771ad1e5968ab3f34335ce6d2c87d74e096048af6ead3043c6806f7"
+          }
+        },
+        {
+          "kind": "validated-candidate-set",
+          "reference": {
+            "entityId": "validated-candidate-set:synthetic-station-tunnel-project:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径",
+            "versionId": "641ee02b48c7bc48a90d425319645bc80bfdd4a42f885967f24548855ac0341d"
+          }
+        },
+        {
+          "kind": "validated-candidate-set",
+          "reference": {
+            "entityId": "validated-candidate-set:synthetic-station-tunnel-project:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换",
+            "versionId": "5edb3a0a44e74c4f8633c791f02152825a1eb31ca2aa41cc3e7bfce0921d40c5"
+          }
+        }
+      ],
+      "failedWorkItemRefs": [
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-03-刀盘扩径",
+            "versionId": "eeb336f80710d701f63135ac9752e30bf2d6ef06d431d6988f4f529feb52ee81"
+          }
+        }
+      ],
+      "zeroResults": [],
+      "acceptedRiskRecordRefs": [],
+      "rejectedGroupRefs": [
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:4d8b98b440ff1f02654a8a2f2ac8b8c680fdbc37ae64155d1f0ab6c615eecf05",
+            "versionId": "1b1626fa6147c7b3f1c7cbdf262b595c4db2ecea139c0b7463790c92f8519eb6"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:d52f43b34d0d63e8f68d8f1f064ee7ee0125d390665f357b2b79c09ecdc50b5c",
+            "versionId": "2fbbfbe9b93453090ddb77f73d4d0d3806b5ca6904ed779325eb3e62720bb10a"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:073740e15182f17c3859f852230aa4679256a6537d3c191cc16b03011f4f08df",
+            "versionId": "0241c377403cabe17a14d4dc70b55ed29b9031b9b7dc7ebf239cee7e968ccbce"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:fc5be3ce68dca69040054d167a8b0ca6da93cf4ea18a3c58c253c6150d21bca4",
+            "versionId": "fa158252f1a3d1e3ff6798dcbada71c3ef94606b6b27c1ed40b7be2fb0bb4fad"
+          }
+        }
+      ],
+      "pendingGroupRefs": [
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:2f11349ef845b8b4fb0616ae59367439f3b85592fa6e00327bf87ad31f45956f",
+            "versionId": "c1e6cfdef88270c68b6bc3cb6fda96102d6fcc60e310be1785b1329baa640380"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:f4b55038537283f89d263e71fad7641f8bbe6f437670c84d522d7db8e1e754e9",
+            "versionId": "ab4ddaf56f72aaf0670f98e092a92197c5403c3d5e42cabed6675706955aead2"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:1bb08f922e1b4bf492f207b0310b268ef3f496f792eead68be78b393a954c5bf",
+            "versionId": "c5e89782e85f3209884cfa1f1a25dc922fe78ba91bcc6fd26c8b32ab09c5ee50"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:b91bc540b165f197f73efd02d1390379c3ed546c4738675dae8047c1adc02fd3",
+            "versionId": "bd08f2e788d5c8557b275219fb4b677c53c252e889d215d4161a3bdc17e0b095"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:152bb7e549d0a34b9db9a1b53ec463719da605a0ec902ad5fc368c99fef66855",
+            "versionId": "02d1c6679c58d3155ade0d680344cdc2a3ff1a48db8a2c3f5fef2575a8194dde"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:b62b753a194c528696695df5282000e378e0d12775a550084062bb4676b43e79",
+            "versionId": "7f347936646bf57cda8bf7ce53d4983b1b6491ad2ea22fad509013024a334194"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:87db8675a510d133295a8c17f2c6c41b2de0358f34087105971ef72c66c423fb",
+            "versionId": "356e2a8de4216eddadc22681d63ced8dc9a89aba1afc099a041000e0439aa14a"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:c33bdb9b508f52e1e6e0c534381988d3495e2dcf7afbdbdd12f2db1dda1e9c37",
+            "versionId": "4a28ee1747f4528de5c5e4b2fcddb10da94c9fa8396d7b7537b75955c62336ee"
+          }
+        },
+        {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:3e6653066f7465794e3ec9d9b569b1366bc82d1384e8d19871709338e5f47b3e",
+            "versionId": "af076648f7a0b727d7141890b95e818106db2438815a7ed3fdca10aeef701955"
+          }
+        }
+      ],
+      "acceptedRouteSetRef": {
+        "kind": "acceptance-route-set",
+        "reference": {
+          "entityId": "acceptance-route-set:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b",
+          "versionId": "591b4927702275b82446f683f2b1e9604f958d93e97eb4f5d88818589cd97875"
+        }
+      },
+      "lastWaitingRef": {
+        "kind": "human-review",
+        "reviewTaskRef": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-95f17b11-0b16-40f7-a0f5-17c1c8eba58f",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:073740e15182f17c3859f852230aa4679256a6537d3c191cc16b03011f4f08df",
+              "versionId": "0241c377403cabe17a14d4dc70b55ed29b9031b9b7dc7ebf239cee7e968ccbce"
+            }
+          }
+        },
+        "groupRef": {
+          "kind": "identification-group",
+          "reference": {
+            "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:073740e15182f17c3859f852230aa4679256a6537d3c191cc16b03011f4f08df",
+            "versionId": "0241c377403cabe17a14d4dc70b55ed29b9031b9b7dc7ebf239cee7e968ccbce"
+          }
+        }
+      },
+      "lastErrorRef": {
+        "kind": "workflow-error",
+        "reference": {
+          "entityId": "identification-graph-workflow-error:I8:ARTIFACT_REGISTRY_FAILURE",
+          "versionId": "c49e0d9e785b264bd357e05629cd481764098977a70ab15529249501fbc8bd7b"
+        }
+      }
+    },
+    "reviewDecisions": [
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-8ad93630-231b-47c3-9c6c-6d57f9fc5515",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:4d8b98b440ff1f02654a8a2f2ac8b8c680fdbc37ae64155d1f0ab6c615eecf05",
+              "versionId": "1b1626fa6147c7b3f1c7cbdf262b595c4db2ecea139c0b7463790c92f8519eb6"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "将验收记录当风险源并断言防渗措施未落实、承压水通道未封堵，引用仅为机理而非对应现场结论。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-01-扩径准备:candidate:001:v2",
+              "versionId": "sha256:5306194b85869d6f8f06da9e05b452b03c6654df0df2f58c7e75ece39a67d0f9"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-db815dad-a442-433c-8cdb-f24b037d352f",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-f5364523-4a01-4202-9ff2-9c0d810f102e",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:d52f43b34d0d63e8f68d8f1f064ee7ee0125d390665f357b2b79c09ecdc50b5c",
+              "versionId": "2fbbfbe9b93453090ddb77f73d4d0d3806b5ca6904ed779325eb3e62720bb10a"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "断言驱动制动验证不足与能力储备不足，未给对应现场记录，且参数传导关系缺少依据。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-01-扩径准备:candidate:002:v2",
+              "versionId": "sha256:1b9441324d937a6786974898ab5db2046208934c8b4a8e97ce18d1480e0bd21a"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-966ccdc4-cf47-44d1-9a01-1df0aa7b48e2",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-95f17b11-0b16-40f7-a0f5-17c1c8eba58f",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:073740e15182f17c3859f852230aa4679256a6537d3c191cc16b03011f4f08df",
+              "versionId": "0241c377403cabe17a14d4dc70b55ed29b9031b9b7dc7ebf239cee7e968ccbce"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "风险源是记录文件，记录控制不足及前置判定关系缺少引用支持。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-01-扩径准备:candidate:003:v2",
+              "versionId": "sha256:a653794953f93d1ba3b2b50462ad234a3fe9cdcc13fac6b1b017e226ef00482e"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-1ecbb7a1-c32d-4711-a602-56938d4f3ee9",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-d9500404-48aa-4dd6-a4c3-d9209af05505",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:fc5be3ce68dca69040054d167a8b0ca6da93cf4ea18a3c58c253c6150d21bca4",
+              "versionId": "fa158252f1a3d1e3ff6798dcbada71c3ef94606b6b27c1ed40b7be2fb0bb4fad"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "控制压力与地层自稳能力的量纲和条件不清，不原样批准。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖:candidate:001:v1",
+              "versionId": "sha256:3ce8cc8ef68e6552586226e6640101e4afa76fbbfd35696de78d2ed6d87fcb50"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-c848b321-b4fd-49bf-bb7b-303221f9c7a9",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-3b15cdf7-3985-43f6-98a3-71179b3b2e55",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:2f11349ef845b8b4fb0616ae59367439f3b85592fa6e00327bf87ad31f45956f",
+              "versionId": "c1e6cfdef88270c68b6bc3cb6fda96102d6fcc60e310be1785b1329baa640380"
+            }
+          }
+        },
+        "decision": {
+          "kind": "approve-unchanged",
+          "label": "按原样通过",
+          "reason": "合成潜在风险：扩挖支护时机、刚度与拼装偏差导致侵限和支护结构失效，符合 mechanism-02 的触发和演化；不证明现场已发生，待甲方复核。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖:candidate:002:v1",
+              "versionId": "sha256:e178293a98cf446d6f9e2b2b035c29141fd2ca80fa4189d79d7dfb73508332ef"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-1834e059-a063-4407-94e0-9c84d95b9c67",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-ed8523de-9d1c-47a1-bca0-cd151a1f0f12",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:f4b55038537283f89d263e71fad7641f8bbe6f437670c84d522d7db8e1e754e9",
+              "versionId": "ab4ddaf56f72aaf0670f98e092a92197c5403c3d5e42cabed6675706955aead2"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "风险源仍为发布编号与机理标签，发生于关系将工序指向状态参数，需澄清。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径:candidate:001:v1",
+              "versionId": "sha256:4260ffd4a01f3fda66ccee736d0ba011ade910bdad83697edb34aeca7cb61ea6"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-7cf60c32-bc43-462c-9bd0-2e4f46c4f16a",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-fecb1d5d-e29b-4d4e-97f1-afdd60f980a9",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:1bb08f922e1b4bf492f207b0310b268ef3f496f792eead68be78b393a954c5bf",
+              "versionId": "c5e89782e85f3209884cfa1f1a25dc922fe78ba91bcc6fd26c8b32ab09c5ee50"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "风险源仍为发布编号与机理标签，姿态参数表征土仓压力的关系缺少依据。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径:candidate:002:v1",
+              "versionId": "sha256:96e821ac66e960c46d0272dce287452e96922472378516126587a9007f4579f9"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-03212c3c-dd63-476c-8129-f79cf0099ea2",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-6f812a69-ba3f-47d7-9b66-32b9eeead0a0",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:b91bc540b165f197f73efd02d1390379c3ed546c4738675dae8047c1adc02fd3",
+              "versionId": "bd08f2e788d5c8557b275219fb4b677c53c252e889d215d4161a3bdc17e0b095"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "将支护结构变形作为盾体直径的监测表征，缺少证据。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径:candidate:003:v1",
+              "versionId": "sha256:552b588364c6c0a75bf19ad8b723e0191ddfc9496db2d184528dbc3b6f8fb3e4"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-746fff01-f7a9-4188-880d-38236458a927",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-04d8130a-a3de-41c2-9baf-00ef1b11bea4",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:152bb7e549d0a34b9db9a1b53ec463719da605a0ec902ad5fc368c99fef66855",
+              "versionId": "02d1c6679c58d3155ade0d680344cdc2a3ff1a48db8a2c3f5fef2575a8194dde"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "风险源与拼装质量的姿态参数表征缺少证据，不能由机理条目代替现场作业记录。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-04-盾体扩径:candidate:004:v1",
+              "versionId": "sha256:0ffe78ed0d3fcc0abc68aec26f4a57a4f5dec24217ecb1e9d9e6d2454b60b2dc"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-5b7c6583-6976-420f-93e1-c3fa563db2f4",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-9118cc05-796e-45cf-8349-3ead09faaf84",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:b62b753a194c528696695df5282000e378e0d12775a550084062bb4676b43e79",
+              "versionId": "7f347936646bf57cda8bf7ce53d4983b1b6491ad2ea22fad509013024a334194"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "支护状态越限指向土仓压力的关系不清，缺少可核验依据。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换:candidate:001:v1",
+              "versionId": "sha256:58cd41e94efb53f1021e7d3c1dfede108da06148f245c22c4dd76e8dcbf22fc1"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-564c18d0-4421-4af9-9ea2-5340499c2231",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-1cb7a9f4-93dd-4e14-941c-0bb39732aab7",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:87db8675a510d133295a8c17f2c6c41b2de0358f34087105971ef72c66c423fb",
+              "versionId": "356e2a8de4216eddadc22681d63ced8dc9a89aba1afc099a041000e0439aa14a"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "控制压力低于土体自稳能力的表达缺少可比较量与条件。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换:candidate:002:v1",
+              "versionId": "sha256:80dea86342edb87ff1eb2a5aa7271e3209a04ff4651134e51e117d85e580a7ba"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-82083e50-7293-4f20-8ae1-0c0f32546158",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-e2639cf2-b170-452f-b7ed-3f14b9e49a66",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:c33bdb9b508f52e1e6e0c534381988d3495e2dcf7afbdbdd12f2db1dda1e9c37",
+              "versionId": "4a28ee1747f4528de5c5e4b2fcddb10da94c9fa8396d7b7537b75955c62336ee"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "不能仅凭地表沉降推断扩挖量及支护状态，监测关系需补充证据。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换:candidate:003:v1",
+              "versionId": "sha256:8a4342d949660a858b9e1802578b042182afa69189ad4db4beee30719f9e2643"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-12ad04ef-4363-4455-83db-37084d3014d9",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-c9ad2a1f-34e2-4b43-87c4-85475f0d9d72",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+              "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:3e6653066f7465794e3ec9d9b569b1366bc82d1384e8d19871709338e5f47b3e",
+              "versionId": "af076648f7a0b727d7141890b95e818106db2438815a7ed3fdca10aeef701955"
+            }
+          }
+        },
+        "decision": {
+          "kind": "approve-unchanged",
+          "label": "按原样通过",
+          "reason": "合成潜在风险：缩径转换中变径驱动或制动回路异常导致装备失去动力或制停能力，主因果链符合 mechanism-05；参数关系按工序约束理解，不证明现场已故障，待甲方复核。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-05-缩径转换:candidate:004:v1",
+              "versionId": "sha256:01dbdb5010eae9e2065003e2a8c8b4cb3bc0a5e28cdc028af1d1e6234d695e5a"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-d22bb018-bd34-404c-a0c1-70338ae14f58",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "parent": {
+    "state": {
+      "schemaVersion": "1",
+      "projectId": "synthetic-station-tunnel-project",
+      "runId": "risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+      "runVersionId": "cea5356a11265e8fe6358d23b18f405c610cc8214926a17d7c070d972db7b5a7",
+      "entryMode": "identify-and-assess",
+      "entryIdentity": {
+        "entityId": "workflow-entry:synthetic-station-tunnel-project:identify-and-assess",
+        "versionId": "4feddfa07db56dbf586e02e396546df21ce61722ad33260553d327fa80809bd3"
+      },
+      "stage": "result-summary",
+      "status": "terminal-failure",
+      "identificationRunRef": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+          "versionId": "982555a6e938b93b4b0e05b8987c9cdc2091e526c39e3807594fac4c2f889eb0"
+        }
+      },
+      "assessmentRunRefs": [],
+      "acceptedRiskRecordRefs": [],
+      "assessmentRecordRefs": [],
+      "warningRecordRefs": [],
+      "responseRecommendationRefs": [],
+      "deviationRecordRefs": [],
+      "calibrationSuggestionRefs": [],
+      "lastStageResultRef": {
+        "kind": "stage-result",
+        "reference": {
+          "entityId": "risk-flow-stage-result:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0:identification",
+          "versionId": "a27e3c806a5bec38839dc461c4c73117e704dd1275c47ddda3f7f98186723656"
+        }
+      },
+      "lastRouteDecisionRef": {
+        "kind": "route-decision",
+        "reference": {
+          "entityId": "risk-flow-entry:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:5a3d6d4a0f6d98b7444533d7ed8b4ab0",
+          "versionId": "aea34e37d44c29bc201edf21f139c4504c60f875efd75ef8f8faf2eb54c33646"
+        }
+      },
+      "lastErrorRef": {
+        "kind": "workflow-error",
+        "reference": {
+          "entityId": "risk-flow-graph-workflow-error:identification:checkpoint-inconsistent",
+          "versionId": "43cd4a855ba7bae389dea43c0d1d8c5e6c1bfdd83dc1e8763619d9747cd68066"
+        }
+      },
+      "graphVersion": {
+        "entityId": "physical-risk-flow-graph",
+        "versionId": "physical-20261017-d148-v1"
+      },
+      "recordedAt": "2026-10-30T06:22:51.296Z"
+    },
+    "assessmentStarted": false
+  },
+  "rootFailure": {
+    "code": "ARTIFACT_REGISTRY_FAILURE",
+    "databaseConstraint": "artifact_manifests_pk",
+    "log": "artifact-duplicate-key-postgres.log",
+    "checkpointHistory": "checkpoint-history.json",
+    "referenceProof": "consistent",
+    "description": "不同命令/授权为同一逻辑正文和内容摘要登记了相同物理清单身份；随后复核等待回环无法由原恢复器重建"
+  },
+  "fixes": {
+    "physicalManifestIdentity": "C24/C30 物理清单复用写入身份摘要区分，域逻辑 ID 保持",
+    "reviewLoop": "当前版本精确等待证明 I9→I8，缺失和错版拒绝",
+    "receiptReplay": "C03 重放返回首次已登记引用"
+  },
+  "checks": {
+    "sixFiles": 200,
+    "receiptRecoverySelected": 11,
+    "build": "PASS before final receipt pin; final build running"
+  },
+  "next": "保留本批次终态，r10 独立批次继续真实评分与业务验收"
+}

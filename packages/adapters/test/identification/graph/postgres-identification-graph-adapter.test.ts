@@ -933,6 +933,37 @@ afterAll(async () => {
 });
 
 describe("PostgreSQL identification graph persistence", () => {
+  it("IP12 同正文不同恢复命令保留独立清单并可重放", async () => {
+    const fx = fixture!;
+    const artifactId = "ip12-concurrent-stage-body";
+    const commands = ["a", "b"].map((suffix) => ({
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      commandId: `ip12-body-${suffix}`,
+      issuedAt: TIMESTAMP,
+      artifactId,
+      body: IdentificationGraphArtifactBodyV1Schema.parse({
+        bodyKind: "input-snapshot",
+        inputSnapshot: inputSnapshot(),
+      }),
+      authorization: fx.access.issue({
+        invocationId: identificationGraphReadInvocationIdV1({
+          operation: "body-write",
+          projectId: PROJECT_ID,
+          targetId: artifactId,
+        }),
+        branch: "risk-identification.plan",
+        capability: "risk-identification.run",
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+      }).authorization,
+    }));
+    const refs = await Promise.all(commands.map((command) => fx.adapter.putBody(command)));
+    expect(refs[0]!.reference.versionId).toBe(refs[1]!.reference.versionId);
+    expect(refs[0]!.reference.entityId).not.toBe(refs[1]!.reference.entityId);
+    expect(await fx.adapter.putBody(commands[0]!)).toEqual(refs[0]);
+  }, 120_000);
+
   it("plan 只读取精确已登记计划，重复调用不创建计划；缺失、漂移和当前拒权失败", async () => {
     const fx = fixture!;
     const kit = referenceKitFor("registered-api-plan");

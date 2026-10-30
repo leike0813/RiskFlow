@@ -122,16 +122,18 @@ export const createDeploymentRiskFlowEventConsumerV1 = ({
         runRef,
         authorizationBranch: "workflow.resume-run",
       };
-      await (prepared
-        ? eventRuntime.applyIdentificationPreparation({
-            ...command,
-            identificationPreparationSnapshotRef: cause.identificationPreparationSnapshotRef,
-          })
-        : eventRuntime.applyAcceptedRisk({
-            ...command,
-            identificationRunRef: cause.identificationRunRef,
-            riskRecordRef: cause.riskRecordRef,
-          }));
+      await authorizationScope.run({ authorization, causalRunRef: runRef }, () =>
+        prepared
+          ? eventRuntime.applyIdentificationPreparation({
+              ...command,
+              identificationPreparationSnapshotRef: cause.identificationPreparationSnapshotRef,
+            })
+          : eventRuntime.applyAcceptedRisk({
+              ...command,
+              identificationRunRef: cause.identificationRunRef,
+              riskRecordRef: cause.riskRecordRef,
+            }),
+      );
     }
     signal?.throwIfAborted();
     // 即使原 consumer 已有回执，也先复验当前权限和消费事实。

@@ -9,6 +9,7 @@ import {
   StructuredScoringRuleDocumentV1Schema,
   type AssessmentBasisReleaseSetReadResultV1,
   type AssessmentBasisReleaseSetReaderV1,
+  type StructuredScoringRuleDocumentV1,
 } from "@riskflow/core/scoring-rules";
 import {
   AssessmentConfigurationDocumentV1Schema,
@@ -24,6 +25,7 @@ import {
 import type {
   AssessmentDownstreamAuthorizationRequestV1,
   AssessmentDownstreamAuthorizerV1,
+  AssessmentPreparationContextReaderV1,
   RiskInputFactsReaderV1,
 } from "@riskflow/core/risk-assessment/engine";
 import {
@@ -58,7 +60,10 @@ import {
   PostgresEngineeringContextSourceRegistry,
 } from "../../src/engineering-data/context-source/postgres-engineering-context-source-registry.js";
 import { createPostgresRiskAssessmentEngine } from "../../src/risk-assessment/engine/index.js";
-import type { PostgresRiskAssessmentEngine } from "../../src/risk-assessment/engine/index.js";
+import type {
+  PostgresRiskAssessmentEngine,
+  PostgresRiskAssessmentEngineOptionsV1,
+} from "../../src/risk-assessment/engine/index.js";
 import { createPostgresWorkflowAdapter } from "../../src/workflow/index.js";
 import { createDeploymentAuthorizedArtifactStoreV1 } from "../../../../scripts/deployment/start.mjs";
 import {
@@ -100,6 +105,7 @@ export interface RiskAssessmentEngineFixtureV1 {
   readonly postgres: EngineeringContextSourcePostgresFixture;
   readonly engine: PostgresRiskAssessmentEngine;
   setScoringConfigurationReady(ready: boolean): void;
+  setEntryRunPolicy(policy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"]): void;
   readAuthorization(requestId: string): Promise<AuthorizationContextV1>;
   /** C34 风险评估只读分支授权：`risk-assessment.read` 与入口候选 seam 用例使用。 */
   entryReadAuthorization(
@@ -284,6 +290,20 @@ export interface RiskAssessmentEngineFixtureV1 {
     readonly idempotencyKey?: string;
     readonly inputSnapshotRef: unknown;
   }): Promise<Record<string, unknown>>;
+  /** 评分接受命令：按 `risk-assessment.accept-scoring` 分支签发当前授权。 */
+  acceptScoringCommand(input: {
+    readonly commandId: string;
+    readonly contextRef: unknown;
+    readonly agentTaskRef: unknown;
+    readonly reviewTaskRef?: unknown;
+  }): Promise<Record<string, unknown>>;
+  /** 评分准备命令：按 `risk-assessment.prepare-scoring` 分支签发当前授权。 */
+  prepareScoringCommand(input: {
+    readonly commandId: string;
+    readonly inputSnapshotRef: unknown;
+  }): Promise<Record<string, unknown>>;
+  /** 写入一份评分工件（C04 正文）：用于构造「看起来已接受」的引用并验证消费端拒绝。 */
+  putScoringArtifact(artifactId: string, value: unknown): Promise<ContentArtifactRefV1>;
   /** 不存在的工程身份，用于越权用例。 */
   foreignProjectId(): string;
 }
@@ -304,6 +324,15 @@ export const startRiskAssessmentEngineFixture = async (
   options: {
     /** 覆盖 11 类配置正文；缺省保持既有合成内容，既有调用方行为不变。 */
     readonly configurationDocuments?: AssessmentConfigurationDocumentsV1;
+    /** 覆盖评分规则正文（含判断准则）；缺省保持既有合成规则。 */
+    readonly scoringRules?: readonly StructuredScoringRuleDocumentV1[];
+    /** 评分任务策略：IP-05 用例注入真实有界任务策略。 */
+    readonly scoringPolicy?: PostgresRiskAssessmentEngineOptionsV1["scoringPolicy"];
+    /** 评分任务读取接缝：IP-05 用例注入真实类型化任务终态。 */
+    readonly scoringTasks?: PostgresRiskAssessmentEngineOptionsV1["scoringTasks"];
+    readonly scoringReview?: PostgresRiskAssessmentEngineOptionsV1["scoringReview"];
+    /** 评估证据正文窄读：缺省使用 C11 真实实现；评分上下文用例可注入固定正文。 */
+    readonly readAssessmentEvidenceSlice?: AssessmentPreparationContextReaderV1["readAssessmentEvidenceSlice"];
   } = {},
 ): Promise<RiskAssessmentEngineFixtureV1> => {
   const postgres = await startEngineeringContextSourceFixture({ now: () => new Date(T0) });
@@ -672,13 +701,16 @@ export const startRiskAssessmentEngineFixture = async (
     artifactRef: ContentArtifactRefV1;
     contentDigest: string;
   }[] = [];
-  for (const rule of C25_FIXTURE_RULES) {
+  const ruleDocuments =
+    options.scoringRules ?? C25_FIXTURE_RULES.map((rule) => c25RuleDocument(rule));
+  for (const baseDocument of ruleDocuments) {
     const document = StructuredScoringRuleDocumentV1Schema.parse({
-      ...c25RuleDocument(rule),
+      ...baseDocument,
       projectRevisionRef,
       configurationSetRef: CONFIGURATION_SET_REF,
       compatibilityRef: COMPATIBILITY_REF,
     });
+    const rule = document.members[0]!.rule;
     const artifactRef = await putJson({
       artifactId: `rule-${rule.ruleId}`,
       purposeCode: SCORING_RULE_PURPOSE,
@@ -716,6 +748,17 @@ export const startRiskAssessmentEngineFixture = async (
     configurationSetRef: CONFIGURATION_SET_REF,
     compatibilityRef: COMPATIBILITY_REF,
     includedMembers,
+    decisions: includedMembers.map((member) => ({
+      ruleId: member.ruleId,
+      ruleVersion: member.ruleVersion,
+      decision: "included" as const,
+      reasonCode: "three-dimensional-match",
+      matchedDimensions: ["施工工法数据", "地层条件数据", "工程阶段数据"],
+      ruleReleaseRef: member.releaseRef,
+      ruleRevisionRef: member.revisionRef,
+      artifactRef: member.artifactRef,
+      relationRefs: [],
+    })),
   });
   const applicableRuleSetMember = {
     releaseRef: c25ReleaseRef("set-applicable-rule-set"),
@@ -1187,12 +1230,20 @@ export const startRiskAssessmentEngineFixture = async (
     authorization: access,
   });
   let scoringConfigurationReady = true;
+  let entryRunPolicy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"];
+  // 缺省走 C11 真实正文窄读；仅评分上下文用例可注入固定正文，仍由 prepare-scoring 真实冻结。
+  const preparationContext: AssessmentPreparationContextReaderV1 = {
+    readAssessmentPreparationContext: (input) => registry.readAssessmentPreparationContext(input),
+    readAssessmentEvidenceSlice:
+      options.readAssessmentEvidenceSlice ??
+      ((input) => registry.readAssessmentEvidenceSlice(input)),
+  };
   const engine = createPostgresRiskAssessmentEngine({
     db: postgres.runtime.db,
     transactionUnit: postgres.transactionUnit,
     access,
     artifactStore: currentArtifactStore,
-    preparationContext: registry,
+    preparationContext,
     riskInputFacts,
     basisReader,
     configuration: {
@@ -1247,6 +1298,10 @@ export const startRiskAssessmentEngineFixture = async (
     monitoring: postgres.monitoringStore,
     authorizeDownstream,
     entryContext: createAssessmentEntryContextReadPort(registry),
+    entryRunPolicy: (projectId) => entryRunPolicy?.(projectId),
+    ...(options.scoringPolicy === undefined ? {} : { scoringPolicy: options.scoringPolicy }),
+    ...(options.scoringTasks === undefined ? {} : { scoringTasks: options.scoringTasks }),
+    ...(options.scoringReview === undefined ? {} : { scoringReview: options.scoringReview }),
     runRead: workflow.runRead,
     entriesRead: workflow.entriesRead,
     recordCatalog,
@@ -1583,6 +1638,9 @@ export const startRiskAssessmentEngineFixture = async (
   return {
     postgres,
     engine,
+    setEntryRunPolicy: (policy) => {
+      entryRunPolicy = policy;
+    },
     setScoringConfigurationReady: (ready) => {
       scoringConfigurationReady = ready;
     },
@@ -1946,6 +2004,52 @@ export const startRiskAssessmentEngineFixture = async (
         issuedAt: T0,
         authorization,
         kind: "evaluate",
+        payload: { assessmentInputSnapshotRef: input.inputSnapshotRef },
+      };
+    },
+    async putScoringArtifact(artifactId, value) {
+      return putJson({
+        artifactId,
+        purposeCode: "risk-assessment.scoring",
+        mediaType: "application/vnd.riskflow.assessment-scoring+json",
+        value,
+      });
+    },
+    async acceptScoringCommand(input) {
+      const authorization = await authorize({
+        invocationId: input.commandId,
+        branch: "risk-assessment.accept-scoring",
+        sourceVersionRefs: [sourceVersionRef],
+      });
+      return {
+        commandId: input.commandId,
+        idempotencyKey: input.commandId,
+        projectId: PROJECT_ID,
+        actorId: managerId,
+        issuedAt: T0,
+        authorization,
+        kind: "accept-scoring",
+        payload: {
+          contextRef: input.contextRef,
+          agentTaskRef: input.agentTaskRef,
+          ...(input.reviewTaskRef === undefined ? {} : { reviewTaskRef: input.reviewTaskRef }),
+        },
+      };
+    },
+    async prepareScoringCommand(input) {
+      const authorization = await authorize({
+        invocationId: input.commandId,
+        branch: "risk-assessment.prepare-scoring",
+        sourceVersionRefs: [sourceVersionRef],
+      });
+      return {
+        commandId: input.commandId,
+        idempotencyKey: input.commandId,
+        projectId: PROJECT_ID,
+        actorId: managerId,
+        issuedAt: T0,
+        authorization,
+        kind: "prepare-scoring",
         payload: { assessmentInputSnapshotRef: input.inputSnapshotRef },
       };
     },

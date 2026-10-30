@@ -29,6 +29,7 @@ import {
 } from "./runtime.js";
 
 export interface AssessmentGraphCompositionOptionsV1 {
+  readonly scoringAgent?: AssessmentGraphPortsV1["scoringAgent"];
   /** 传 `runtime.db` 即可（`Kysely<PostgresDatabase & WorkflowGraphDatabaseV1>`）。 */
   readonly db: unknown;
   /** C03 事务单元：登记行、链边与审计同事务提交。 */
@@ -134,6 +135,7 @@ export const createAssessmentGraphComposition = (
     basisResolver: options.basisResolver,
     runtimePolicies: options.runtimePolicies,
     riskAssessment: options.riskAssessment,
+    ...(options.scoringAgent === undefined ? {} : { scoringAgent: options.scoringAgent }),
     warning: options.warning,
     recommendation: options.recommendation,
     recommendationAgent: options.recommendationAgent,

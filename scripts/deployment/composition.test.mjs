@@ -388,7 +388,7 @@ describe("生产组合根装配契约", () => {
     expect(composition.identificationQueryInputDelegate.isBound).toBe(true);
   });
 
-  it("五类 Agent 任务在同一 registry 上注册，顺序固定", () => {
+  it("已登记 Agent 任务在同一 registry 上完整注册", () => {
     const registered = [];
     const registry = { register: (kind) => registered.push(kind) };
     const composition = new ProductionCompositionRootV1(providers({ agentTaskRegistry: registry }));
@@ -399,6 +399,7 @@ describe("生产组合根装配契约", () => {
       "retrieval-review",
       "response-recommendation",
       "calibration-suggestion",
+      "assessment-scoring",
     ]);
     // 组合根持有注入的同一 registry，五类任务因此共用同一持久任务集合。
     expect(composition.providers.agentTaskRegistry).toBe(registry);

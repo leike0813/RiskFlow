@@ -198,20 +198,25 @@ describe("C30 entry gate", () => {
       ).toBe(false);
     },
   );
-  it("pins an explicit assessment preparation into the entry identity", () => {
-    const preparation = version("assessment-preparation-snapshot", "preparation");
-    const original = evaluateWorkflowEntryGate(assess());
-    const supplied = evaluateWorkflowEntryGate(
-      assess({ assessmentPreparationSnapshotRef: preparation }),
-    );
-    expect(original.kind).toBe("ready");
-    expect(supplied.kind).toBe("ready");
-    if (original.kind !== "ready" || supplied.kind !== "ready") return;
-    expect(supplied.frozenRefs).toContainEqual(preparation);
-    const identity = (frozenRefs: typeof original.frozenRefs) =>
-      workflowEntryIdentityFor({ entryMode: "assess", projectId: "project", frozenRefs });
-    expect(identity(supplied.frozenRefs)).not.toEqual(identity(original.frozenRefs));
-  });
+  it.each(["assess", "reassess"] as const)(
+    "pins an explicit %s preparation into the entry identity",
+    (entryMode) => {
+      const preparation = version("assessment-preparation-snapshot", "preparation");
+      const payload = entryMode === "assess" ? assess() : reassess(assess({ entryMode }));
+      const original = evaluateWorkflowEntryGate(payload);
+      const supplied = evaluateWorkflowEntryGate({
+        ...payload,
+        assessmentPreparationSnapshotRef: preparation,
+      });
+      expect(original.kind).toBe("ready");
+      expect(supplied.kind).toBe("ready");
+      if (original.kind !== "ready" || supplied.kind !== "ready") return;
+      expect(supplied.frozenRefs).toContainEqual(preparation);
+      const identity = (frozenRefs: typeof original.frozenRefs) =>
+        workflowEntryIdentityFor({ entryMode, projectId: "project", frozenRefs });
+      expect(identity(supplied.frozenRefs)).not.toEqual(identity(original.frozenRefs));
+    },
+  );
   it("accepts paired multi-space contexts and freezes each space exactly once", () => {
     const site = {
       kind: "content-artifact" as const,

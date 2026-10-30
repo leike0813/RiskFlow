@@ -882,6 +882,8 @@ test("响应丢失后重试逐字节复用首次冻结的完整信封，服务�
   expect(replayed[0].status, `重放应成功，实际 ${replayed[0].body}`).toBe(200);
   const after = await readWarning("after-retry");
   expect(after?.acknowledgement?.acknowledgedAt, "确认事实只有一条且未被覆盖").toBeTruthy();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "确认预警", exact: true })).toBeDisabled();
 });
 
 test("取消确认不发出任何写命令，也不留下确认事实", async ({ page }) => {
@@ -1859,7 +1861,10 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   test.setTimeout(240_000);
   const refs = await openStartWizard(page);
   const sentEnvelopes = [];
+  const preparations = [];
   page.on("request", (request) => {
+    if (request.url().endsWith("/commands/engineering-data.assessment-preparation"))
+      preparations.push(JSON.parse(request.postData() ?? "null"));
     if (request.url().endsWith("/commands/workflow.start-run")) {
       try {
         sentEnvelopes.push(JSON.parse(request.postData() ?? "null"));
@@ -1868,6 +1873,23 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
       }
     }
   });
+
+  await page.getByRole("button", { name: "添加资料字段", exact: true }).click();
+  await page
+    .getByLabel("资料版本", { exact: true })
+    .selectOption(JSON.stringify(server.sourceA.sourceVersionRef));
+  await page.getByLabel("证据段", { exact: true }).selectOption(server.sourceA.segmentIds[0]);
+  await page.getByLabel("字段路径", { exact: true }).fill("acceptance.value");
+  await page.getByRole("button", { name: "保存资料字段", exact: true }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toBeDisabled();
+  await page.getByLabel("资料字段值", { exact: true }).fill("126");
+  await page.getByRole("button", { name: "保存资料字段", exact: true }).click();
+  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "启动评估", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(preparations).toHaveLength(0);
+  expect(sentEnvelopes).toHaveLength(0);
 
   await page.getByRole("button", { name: "启动评估", exact: true }).click();
   const startDialog = confirmationDialog(page);
@@ -1895,6 +1917,23 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   expect(sent.payload.spatialScopeRef).toEqual(refs.scope);
   expect(sent.payload.graphVersion).toEqual(server.assessStartInput.graphVersion);
   expect(sent.payload.entryMode).toBe("assess");
+  expect(preparations).toHaveLength(1);
+  expect(preparations[0].payload.sourceFieldFacts).toEqual([
+    {
+      documentType: "施工方案",
+      fieldPath: ["acceptance", "value"],
+      value: 126,
+      evidenceReferences: [
+        {
+          sourceVersion: server.sourceA.sourceVersionRef.reference,
+          locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
+        },
+      ],
+    },
+  ]);
+  expect(sent.payload.assessmentPreparationSnapshotRef.kind).toBe(
+    "assessment-preparation-snapshot",
+  );
   expect(sent.commandId).toBeTruthy();
   expect(sent.idempotencyKey).toBe(sent.commandId);
 
@@ -1904,6 +1943,108 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   await expect(page.locator("h1.page-title")).toHaveText("评估运行");
   await expect(page.locator("dt", { hasText: "运行引用" }).locator("..")).toContainText(runId);
   await expect(page.locator("dt", { hasText: "入口模式" }).locator("..")).toContainText("初次评估");
+  await page.getByRole("link", { name: "评估记录", exact: true }).click();
+  await expect(page).toHaveURL(/\/assessment\/records\?.*project=/);
+});
+
+test("评分依据只选资料段即可启动：不伪造字段值，空间切换清除依据且确认随之失效", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await openStartWizard(page);
+  const preparations = [];
+  const sentEnvelopes = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/commands/engineering-data.assessment-preparation"))
+      preparations.push(JSON.parse(request.postData() ?? "null"));
+    if (request.url().endsWith("/commands/workflow.start-run"))
+      sentEnvelopes.push(JSON.parse(request.postData() ?? "null"));
+  });
+
+  const evidenceSection = page.locator('section[aria-label="评分依据"]');
+  const addEvidence = async (segmentId) => {
+    await page.getByRole("button", { name: "选择评分依据", exact: true }).click();
+    await page
+      .getByLabel("资料版本", { exact: true })
+      .selectOption(JSON.stringify(server.sourceA.sourceVersionRef));
+    await page.getByLabel("证据段", { exact: true }).selectOption(segmentId);
+    await page.getByRole("button", { name: "加入评分依据", exact: true }).click();
+  };
+
+  await addEvidence(server.sourceA.segmentIds[1]);
+  await expect(evidenceSection.locator("li")).toHaveCount(1);
+  await expect(evidenceSection).toContainText(server.sourceA.segmentIds[1]);
+  // 只选资料段：不产生人工字段路径，也不伪造任何字段值。
+  await expect(page.getByRole("button", { name: "移除资料字段", exact: true })).toHaveCount(0);
+
+  const trigger = page.getByRole("button", { name: "启动评估", exact: true });
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  await expect(confirmationDialog(page)).toBeVisible();
+
+  // 确认打开期间范围变化：旧计划立即失效，对话框随之关闭。
+  await page
+    .locator("main .page")
+    .getByRole("combobox")
+    .first()
+    .evaluate((select) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+      setter?.call(select, "");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await expect(page.getByText("请先选择空间范围")).toBeVisible();
+  await expect(confirmationDialog(page)).toHaveCount(0);
+
+  // 重新选定范围后，此前按范围隔离的评分依据不再残留。
+  const scope = server.assessStartInput.spatialScopeRef;
+  const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
+  const riskInput = server.assessStartInput.riskInput;
+  await page
+    .locator("main .page")
+    .getByRole("combobox")
+    .first()
+    .selectOption(scope.reference.entityId);
+  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
+  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
+  await expect(evidenceSection).toContainText("尚未选择评分依据");
+  // 范围变化同时清空了监测快照，按原序列重新选定。
+  for (const [index, reference] of server.assessStartInput.monitoringSnapshotRefs.entries()) {
+    await selectMonitoringSnapshot(page, {
+      series:
+        index === 0
+          ? MONITORING_SERIES_LABEL_V1.settlement
+          : MONITORING_SERIES_LABEL_V1.slurryPressure,
+      snapshotEntityId: reference.reference.entityId,
+    });
+  }
+
+  await addEvidence(server.sourceA.segmentIds[1]);
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  const startDialog = confirmationDialog(page);
+  await openTechnicalDetails(startDialog, "目标对象");
+  await expect(startDialog.locator("section[aria-label='目标对象']")).toContainText(
+    server.sourceA.sourceVersionRef.reference.entityId,
+  );
+  await startDialog.getByRole("button", { name: "确认提交" }).click();
+  await page.waitForURL(/assessment\/runs\/[^?]+\?.*version=/, { timeout: 60_000 });
+
+  // 准备载荷只带补充证据引用：没有人工字段事实，补充来源进入冻结的来源版本集合。
+  await expect.poll(() => preparations.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(preparations[0].payload.sourceFieldFacts).toBeUndefined();
+  expect(preparations[0].payload.supplementaryEvidenceReferences).toEqual([
+    {
+      sourceVersion: server.sourceA.sourceVersionRef.reference,
+      locator: { sourceSegmentId: server.sourceA.segmentIds[1] },
+    },
+  ]);
+  expect(preparations[0].requestedSourceVersionRefs).toContainEqual(
+    server.sourceA.sourceVersionRef,
+  );
+  await expect.poll(() => sentEnvelopes.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(sentEnvelopes[0].requestedSourceVersionRefs).toContainEqual(
+    server.sourceA.sourceVersionRef,
+  );
 });
 
 test("启动向导响应丢失后按原身份原载荷重试，取得同一运行", async ({ page }) => {
@@ -2325,9 +2466,7 @@ test("矩阵等级图例与格子共用同一受控配色", async ({ page }) => 
 /**
  * 捕获下一次总览读响应，并在响应到达时立刻开始读取正文（W-03）。
  *
- * 调用方常在等待响应后立刻 `page.reload()`：Chromium 会在导航时释放旧文档的响应正文，
- * 等导航完成再调 `response.json()` 会得到 Network.getResponseBody 错误。这里在
- * `waitForResponse` 的谓词里同步启动取正文，返回值同时给出响应与已解析的 result。
+ * 刷新会释放旧文档的在途响应正文；只接受正文可读的响应，避免把导航前的响应当作新页结果。
  */
 const dashboardResult = (body: unknown) => {
   if (typeof body !== "object" || body === null || !("result" in body))
@@ -2335,14 +2474,16 @@ const dashboardResult = (body: unknown) => {
   return RiskDashboardReadSuccessV1Schema.parse(body.result);
 };
 const nextDashboard = (page) => {
-  let body: Promise<unknown> | undefined;
+  let result: ReturnType<typeof dashboardResult> | undefined;
   return page
-    .waitForResponse((response) => {
+    .waitForResponse(async (response) => {
       if (!response.url().endsWith("/queries/projection.dashboard-read")) return false;
-      body = response.json();
+      const body = await response.body().catch(() => undefined);
+      if (body === undefined) return false;
+      result = dashboardResult(JSON.parse(body.toString("utf8")));
       return true;
     })
-    .then(async (response) => ({ response, result: dashboardResult(await body) }));
+    .then((response) => ({ response, result: result! }));
 };
 
 test("总览变化完整续页并直接打开目录首页以外的精确风险版本", async ({ page }) => {
@@ -2783,6 +2924,10 @@ test("撤权后同一账号的评估与处置读取失败闭合，且不泄露�
 });
 
 test("任务关闭经高影响确认形成新版本，取消零写入且历史版本保留", async ({ page }) => {
+  test.setTimeout(600_000);
+  // 历史修订场景会推进工程版本；关闭任务使用独立宿主，避免复用其它场景的旧启动输入。
+  await server.close();
+  server = await startBusinessBrowserServer({ dashboardAcceptance: true });
   await login(page, server.operatorLogin, withProject("/warnings"));
   const warning = await startRealAssessmentAndReadWarnings(page, "workspace-closure");
   const read = async (payload) => {

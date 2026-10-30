@@ -139,7 +139,7 @@
 
 ### Requirement: OCR 与 llama.cpp 的运行资源相互隔离
 
-系统 MUST 为 OCR 和 llama.cpp 使用不同的部署身份、服务地址、并发控制、取消信号、超时预算和资源分配引用。OCR 队列饱和、请求取消、服务崩溃或资源预算耗尽 MUST 只影响对应 OCR 请求；不得取消、重配、降级或占用 llama.cpp 的调用预算。交付 MinerU MUST 使用辅助 NVIDIA GPU 与专用 VLM，通用 Qwen 服务不得直接替代专用布局模型；主 4090 上的 Qwen3.8-27B 与 MinerU 设备按服务隔离，embedding 默认保持独立 Ollama 主机。物理设备、容器和显存/内存配额由部署清单冻结并可在目标环境核对，C13 不得在运行时自行重分配设备。（RI-S21、RI-S51）
+系统 MUST 为 OCR 和 llama.cpp 使用不同的部署身份、服务地址、并发控制、取消信号、超时预算和资源分配引用。OCR 队列饱和、请求取消、服务崩溃或资源预算耗尽 MUST 只影响对应 OCR 请求，不占用 LLM 调用预算。交付 MinerU MUST 使用辅助 NVIDIA GPU 与专用 VLM，业务默认 LLM 为 `MiniMax-M3.1-Flash` 网络服务；明确要求本地 LLM 时另行批准型号，与 MinerU 按服务隔离，embedding 默认保持独立 Ollama 主机。物理设备、容器和显存/内存配额由部署清单冻结并可在目标环境核对，C13 不得在运行时自行重分配设备。（RI-S21、RI-S51）
 
 #### Scenario: OCR 饱和不阻断模型调用
 

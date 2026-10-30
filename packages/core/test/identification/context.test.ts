@@ -1421,6 +1421,13 @@ describe("C21 relationship-context and retrieval review", () => {
       "mechanism-applicable",
     ]);
     expect(modelContext.retrievalEvidence).toHaveLength(1);
+    expect(modelContext.mechanisms[0]).toMatchObject({
+      preconditions: riskMechanismPackageValue().mechanisms[0]!.preconditions,
+      triggeringFactors: riskMechanismPackageValue().mechanisms[0]!.triggeringFactors,
+      evolutionPath: riskMechanismPackageValue().mechanisms[0]!.evolutionPath,
+      consequences: riskMechanismPackageValue().mechanisms[0]!.consequences,
+    });
+    expect(modelContext.retrievalEvidence[0]!.text).toBeTruthy();
     expect(modelContext.retrievalEvidence[0]!.rankingSignal.scoreSemantics).toBe(
       "ranking-signal-not-confidence",
     );

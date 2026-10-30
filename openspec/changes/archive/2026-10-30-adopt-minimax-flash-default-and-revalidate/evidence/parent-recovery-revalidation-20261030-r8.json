@@ -1,0 +1,323 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-10-30T06:22:53.055Z",
+  "sampleNotice": "合成样本、待甲方复核",
+  "status": "BLOCKED",
+  "externalEvidenceRoot": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r8-assessment-entry",
+  "model": "MiniMax-M3.1-Flash",
+  "embedding": {
+    "endpoint": "http://127.0.0.1:11434",
+    "model": "qwen3-embedding:4b",
+    "dimensions": 2560
+  },
+  "identification": {
+    "status": "completed",
+    "counts": {
+      "plannedWorkItemCount": 5,
+      "completedWorkItemCount": 1,
+      "failedWorkItemCount": 4,
+      "zeroResultCount": 0,
+      "acceptedCount": 1,
+      "pendingReviewCount": 0,
+      "rejectedCount": 1
+    },
+    "records": [
+      {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:synthetic-station-tunnel-project:identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:7658ac13ac810c5968a96854cee5ad11918dfc5ecc7de7e4fd9583852a576c74",
+          "versionId": "0af41a2213955843e8b3ad4d0ade6c055f2f13176d62734b7914ca367c1c68fa"
+        }
+      }
+    ],
+    "persistedRecords": [
+      {
+        "risk_record_id": "identification-risk-record:synthetic-station-tunnel-project:identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:7658ac13ac810c5968a96854cee5ad11918dfc5ecc7de7e4fd9583852a576c74",
+        "version_id": "0af41a2213955843e8b3ad4d0ade6c055f2f13176d62734b7914ca367c1c68fa"
+      }
+    ],
+    "eventReceipts": [
+      {
+        "command_id": "bfa7b6f6eb47667d1ec081e20b5a9c5e0a514a9113e8de1b8a8a7389d3dfbe5a:I8:0d36922fbd56ab742e66c9a66eae6de2:accept",
+        "event_ids": [
+          "identification-risk-record-accepted:identification-risk-record:synthetic-station-tunnel-project:identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:7658ac13ac810c5968a96854cee5ad11918dfc5ecc7de7e4fd9583852a576c74:0af41a2213955843e8b3ad4d0ade6c055f2f13176d62734b7914ca367c1c68fa"
+        ],
+        "completed_at": "2026-10-30T05:54:57.542Z"
+      }
+    ],
+    "modelContextCount": 3,
+    "reviewDecisions": [
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-72016c79-a272-4527-b6e0-e3e75521badc",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+              "versionId": "bfa7b6f6eb47667d1ec081e20b5a9c5e0a514a9113e8de1b8a8a7389d3dfbe5a"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:0897aad475fb69d3d2a8dea0a9cbad31f40feb99d10a8ffc71a2559f066a271b",
+              "versionId": "3cf32069653c897a40cd1d96a91c4a3f38d4baade36a37dec94bd716b8acb39c"
+            }
+          }
+        },
+        "decision": {
+          "kind": "reject",
+          "label": "拒绝",
+          "reason": "压力低于地层自稳能力的量纲与条件不清，与前轮采用相同复核标准，不原样批准。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖:candidate:001:v1",
+              "versionId": "sha256:4bc26dcfa9a1b82e9913f727382b6f693f91fe9ad61c19cab9c2a2685b6eaa42"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-b233edbf-4da6-403d-bff9-47b55655657b",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "task": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-ec4fa3c0-2b23-442f-96b5-f3d7a390816f",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+              "versionId": "bfa7b6f6eb47667d1ec081e20b5a9c5e0a514a9113e8de1b8a8a7389d3dfbe5a"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:7658ac13ac810c5968a96854cee5ad11918dfc5ecc7de7e4fd9583852a576c74",
+              "versionId": "f106c86704a86e3aa32c83032a6b6f325c6e68d1302bc14b8259413352b69446"
+            }
+          }
+        },
+        "decision": {
+          "kind": "approve-unchanged",
+          "label": "按原样通过",
+          "reason": "合成潜在风险：支护时机、刚度与管片拼装偏差导致初支侵限和支护结构失效，符合 mechanism-02 的触发与演化。仅作潜在情景，地表沉降为间接线索而非单独确证，待甲方复核。"
+        },
+        "candidateRefs": [
+          {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "identification-candidate-finalization:candidate:identification-candidate-set:synthetic-station-tunnel-project:identification-work-item:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:node-02-变径空间扩挖:candidate:002:v1",
+              "versionId": "sha256:703b6baf00436bdda501f680880dcebfa78afa357018cfa388f3f9b3987a3b67"
+            }
+          }
+        ],
+        "result": {
+          "status": 200,
+          "body": {
+            "kind": "succeeded",
+            "result": {
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-7b6a166c-866b-4ddd-8444-7cd04259d893",
+                  "versionId": "1"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "parent": {
+    "state": {
+      "schemaVersion": "1",
+      "projectId": "synthetic-station-tunnel-project",
+      "runId": "risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+      "runVersionId": "13680ef96eb9596f53214345c98d6de560632378025e2ad0479a7e788b701288",
+      "entryMode": "identify-and-assess",
+      "entryIdentity": {
+        "entityId": "workflow-entry:synthetic-station-tunnel-project:identify-and-assess",
+        "versionId": "5c8691bda2f4b69b328532d8025a67d914fa412a1e8423c73c874e37e11ac65b"
+      },
+      "stage": "identification",
+      "status": "waiting",
+      "identificationRunRef": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+          "versionId": "bfa7b6f6eb47667d1ec081e20b5a9c5e0a514a9113e8de1b8a8a7389d3dfbe5a"
+        }
+      },
+      "assessmentRunRefs": [
+        {
+          "kind": "workflow-run",
+          "reference": {
+            "entityId": "assessment-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a:53c341e64a5ce65512c12d12d963ab53",
+            "versionId": "53c341e64a5ce65512c12d12d963ab53ed453052b90ed08fc74b2f600bf2ac4c"
+          }
+        }
+      ],
+      "acceptedRiskRecordRefs": [
+        {
+          "kind": "standardized-risk-record",
+          "reference": {
+            "entityId": "identification-risk-record:synthetic-station-tunnel-project:identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:7658ac13ac810c5968a96854cee5ad11918dfc5ecc7de7e4fd9583852a576c74",
+            "versionId": "0af41a2213955843e8b3ad4d0ade6c055f2f13176d62734b7914ca367c1c68fa"
+          }
+        }
+      ],
+      "assessmentRecordRefs": [],
+      "warningRecordRefs": [],
+      "responseRecommendationRefs": [],
+      "deviationRecordRefs": [],
+      "calibrationSuggestionRefs": [],
+      "lastStageResultRef": {
+        "kind": "stage-result",
+        "reference": {
+          "entityId": "risk-flow-stage-result:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a:identification",
+          "versionId": "e629573b4c67b60e1e263ccc5923674a046e44c3266c77a0b2fcfd43d4dcec4f"
+        }
+      },
+      "lastRouteDecisionRef": {
+        "kind": "route-decision",
+        "reference": {
+          "entityId": "risk-flow-entry:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+          "versionId": "4472edc3258a79636435fba3f73d20199a5bf56516902994f4b3d092afdf3407"
+        }
+      },
+      "lastWaitingRef": {
+        "kind": "review",
+        "reviewTaskRef": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-72016c79-a272-4527-b6e0-e3e75521badc",
+            "versionId": "1"
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "identification-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:identify-and-assess:261551774156370f020915e8e4508e9a",
+              "versionId": "bfa7b6f6eb47667d1ec081e20b5a9c5e0a514a9113e8de1b8a8a7389d3dfbe5a"
+            }
+          },
+          "reviewType": "identification-group",
+          "targetRef": {
+            "kind": "identification-group",
+            "reference": {
+              "entityId": "identification-group:synthetic-station-tunnel-project:identification-work-plan:synthetic-station-tunnel-project:identification-input-snapshot:synthetic-station-tunnel-project:identification-preparation-919307861e7ca931c72ab92f9ab33cb3d165822b:0897aad475fb69d3d2a8dea0a9cbad31f40feb99d10a8ffc71a2559f066a271b",
+              "versionId": "3cf32069653c897a40cd1d96a91c4a3f38d4baade36a37dec94bd716b8acb39c"
+            }
+          }
+        }
+      },
+      "graphVersion": {
+        "entityId": "physical-risk-flow-graph",
+        "versionId": "physical-20261017-d148-v1"
+      },
+      "recordedAt": "2026-10-30T05:45:27.553Z"
+    },
+    "assessmentStarted": true,
+    "failure": "A0:unrecognized-port-failure",
+    "cause": "风险验收事件携带识别子运行原因，C11 准备载荷指定父运行；原错误包装掩盖授权类型",
+    "preparationReplay": {
+      "kind": "succeeded",
+      "result": {
+        "kind": "assessment-preparation",
+        "assessmentPreparationSnapshotRef": {
+          "kind": "assessment-preparation-snapshot",
+          "reference": {
+            "entityId": "assessment-preparation-49b8bb5d95c3c3440065a2566346d12d6701a03b",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    "wrongCauseReplay": {
+      "kind": "failed",
+      "error": {
+        "stageCode": "engineering-data.context-source",
+        "occurredAt": "2026-10-30T06:11:20.659Z",
+        "causalRunId": "53c341e64a5ce65512c12d12d963ab53ed453052b90ed08fc74b2f600bf2ac4c:A0:assessment-preparation",
+        "code": "AUTHORIZATION_DENIED",
+        "category": "authorization",
+        "retryable": false,
+        "requiredCapability": "engineering-data.freeze",
+        "authorizationPolicyRef": {
+          "entityId": "access-policy",
+          "versionId": "v6"
+        }
+      }
+    }
+  },
+  "checks": {
+    "c30FinalTests": 58,
+    "build": "PASS with Node heap 12GiB",
+    "lint": "PASS",
+    "format": "PASS"
+  },
+  "next": "事件消费进入精确父作用域，A0 透传原 ModuleError；保留本轮子运行终态，用 r9 验证",
+  "services": {
+    "at": "2026-10-30T05:45:02.336Z",
+    "source": "r8 C30 assessment entry identity; same frozen Flash model and V2 policies",
+    "started": [
+      {
+        "role": "worker",
+        "pid": 3360349,
+        "config": "deployment.json",
+        "log": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r8-assessment-entry/worker-worker.log",
+        "ready": true
+      },
+      {
+        "role": "api",
+        "pid": 3360528,
+        "config": "deployment.json",
+        "log": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r8-assessment-entry/api-19182.log",
+        "port": 19182,
+        "ready": true
+      },
+      {
+        "role": "api",
+        "pid": 3360707,
+        "config": "deployment-19443.json",
+        "log": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r8-assessment-entry/api-19181.log",
+        "port": 19181,
+        "ready": true
+      },
+      {
+        "role": "api",
+        "pid": 3360892,
+        "config": "deployment-19445.json",
+        "log": "/home/joshua/.local/state/riskflow/acceptance/llm-flash-20261030-r8-assessment-entry/api-19183.log",
+        "port": 19183,
+        "ready": true
+      }
+    ]
+  }
+}

@@ -1502,6 +1502,10 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     );
     expect(pending.result.taskRef.reference.entityId).toBe(taskRef.reference.entityId);
     expect(pending.result.acknowledgement).toBeUndefined();
+    expect(pending.result.actions).toContainEqual({
+      branch: "warning-response.acknowledge",
+      availability: "allowed",
+    });
     expect(pending.result.notifications.length).toBeGreaterThan(0);
     // 意图自身不证明已送达：未经幂等消费者投递的意图没有 deliveredAt。
     expect(pending.result.notifications.every((entry) => entry.deliveredAt === undefined)).toBe(
@@ -1554,6 +1558,11 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     expect(acknowledged.result.acknowledgement).toMatchObject({
       actorId: state.managerId,
       acknowledgedAt: C26_FIXTURE_TIME,
+    });
+    expect(acknowledged.result.actions).toContainEqual({
+      branch: "warning-response.acknowledge",
+      availability: "business-unavailable",
+      reasonCode: "already-acknowledged",
     });
     const catalog = await state.adapter.read(
       await readQuery(state, {

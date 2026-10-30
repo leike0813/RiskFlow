@@ -16,6 +16,9 @@ import {
 
 import {
   ContractReferenceV1Schema,
+  AssessmentSourceFieldFactsV1Schema,
+  AssessmentPreparationSnapshotRefV1Schema,
+  type RiskInputFactFieldV1,
   RiskDashboardReadSuccessV1Schema,
   RiskRecordReadSuccessV1Schema,
   type ContractReferenceV1,
@@ -23,8 +26,14 @@ import {
   type RiskRecordReadSuccessV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
-import { RiskAssessmentRecordSchema, type RiskAssessmentRecord } from "@riskflow/contracts/records";
+import {
+  ModelOutputResultSchema,
+  RiskAssessmentRecordSchema,
+  type ModelOutputResult,
+  type RiskAssessmentRecord,
+} from "@riskflow/contracts/records";
 import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
+import type { EvidenceReference } from "@riskflow/contracts/common";
 
 // ------------------------------------------------------------------ 解码工具
 
@@ -567,41 +576,6 @@ export const readSourceSegments = async (
     recordedAt: asString(segmentSet.recordedAt),
     sourceAccessGrantRef: asKindRef(inner.sourceAccessGrantRef),
   };
-};
-
-/**
- * 段标识来源定位：沿资料目录与段集读取把段标识映射回来源版本；失败降级为空映射
- * （调用方只显定位摘要，不发起替代取数）。识别详情与证据追溯页共用。
- */
-export const locateSegmentSources = async (
-  projectId: string,
-  segmentIds: readonly string[],
-  signal?: AbortSignal,
-): Promise<ReadonlyMap<string, VersionRef>> => {
-  const found = new Map<string, VersionRef>();
-  const needed = new Set(segmentIds);
-  if (needed.size === 0) return found;
-  try {
-    const catalog = await listSourceCatalog(projectId, {}, signal);
-    for (const item of catalog.items) {
-      if (item.sourceSegmentSetRef === undefined) continue;
-      const segmentSet = await readSourceSegments(
-        projectId,
-        item.sourceSegmentSetRef,
-        item.sourceVersionRef,
-        signal,
-      );
-      for (const segment of segmentSet.segments) {
-        if (needed.has(segment.sourceSegmentId) && !found.has(segment.sourceSegmentId)) {
-          found.set(segment.sourceSegmentId, item.sourceVersionRef.reference);
-        }
-      }
-      if (found.size === needed.size) break;
-    }
-  } catch {
-    // 目录/段集不可读时降级：段节点仅呈现定位摘要，不发起替代取数。
-  }
-  return found;
 };
 
 export interface EvidenceAccessItemView {
@@ -2015,6 +1989,15 @@ export interface IdentificationRunResultCountsView {
   readonly rejectedCount: number;
 }
 
+/** 运行读取按复核组返回的单个候选正文；模型输出直接沿用契约记录类型。 */
+export interface IdentificationReviewCandidateView {
+  readonly candidateRef: KindRef;
+  readonly candidateId: string;
+  readonly candidateVersion: number;
+  readonly nodeId: string;
+  readonly output: ModelOutputResult;
+}
+
 export interface IdentificationRunDetailView {
   readonly runRef: KindRef;
   readonly stage: string;
@@ -2029,6 +2012,7 @@ export interface IdentificationRunDetailView {
   readonly pendingReviewGroupRefs: KindRef[];
   readonly rejectedGroupRefs: KindRef[];
   readonly revisedCandidateRefs?: readonly KindRef[];
+  readonly reviewCandidates?: readonly IdentificationReviewCandidateView[];
   readonly waitingRef?: WaitingRefView;
   /** 运行头部：取同一条最早运行状态登记的启动者与启动时间。 */
   readonly startedBy: string;
@@ -2039,18 +2023,34 @@ export interface IdentificationRunDetailView {
  * 运行详情身份：精确运行引用与裸运行标识互斥二选一（契约 `risk-identification.run-read`）。
  * 页面按 URL 是否携带版本选择其中之一：带版本固定历史快照，不带版本跟踪最新获权状态。
  */
-export type IdentificationRunIdentity = { readonly runRef: KindRef } | { readonly runId: string };
+export type IdentificationRunIdentity = (
+  { readonly runRef: KindRef } | { readonly runId: string }
+) & {
+  /** 仅识别复核组读取候选正文；普通运行详情读取不携带。 */
+  readonly reviewGroupRef?: KindRef & { readonly kind: "identification-group" };
+};
+
+const asModelOutputResult = (value: unknown): ModelOutputResult => {
+  const parsed = ModelOutputResultSchema.safeParse(value);
+  if (!parsed.success) throw drift();
+  return parsed.data;
+};
 
 export const readIdentificationRun = async (
   projectId: string,
   identity: IdentificationRunIdentity,
   signal?: AbortSignal,
 ): Promise<IdentificationRunDetailView> => {
+  const reviewGroupPayload =
+    identity.reviewGroupRef === undefined ? {} : { reviewGroupRef: identity.reviewGroupRef };
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: "risk-identification.run-read",
-      payload: "runRef" in identity ? { runRef: identity.runRef } : { runId: identity.runId },
+      payload:
+        "runRef" in identity
+          ? { runRef: identity.runRef, ...reviewGroupPayload }
+          : { runId: identity.runId, ...reviewGroupPayload },
       ...(signal === undefined ? {} : { signal }),
     }),
   );
@@ -2108,6 +2108,24 @@ export const readIdentificationRun = async (
       ? {}
       : {
           revisedCandidateRefs: asArray(result.revisedCandidateRefs).map(asKindRef),
+        }),
+    ...(result.reviewCandidates === undefined
+      ? {}
+      : {
+          reviewCandidates: asArray(result.reviewCandidates).map((candidate) => {
+            const record = asRecord(candidate);
+            const candidateRef = asKindRef(record.candidateRef);
+            if (candidateRef.kind !== "content-artifact") throw drift();
+            const candidateVersion = asNumber(record.candidateVersion);
+            if (!Number.isInteger(candidateVersion) || candidateVersion <= 0) throw drift();
+            return {
+              candidateRef,
+              candidateId: asString(record.candidateId),
+              candidateVersion,
+              nodeId: asString(record.nodeId),
+              output: asModelOutputResult(record.output),
+            };
+          }),
         }),
     ...(result.waitingRef === undefined ? {} : { waitingRef: asWaitingRef(result.waitingRef) }),
     startedBy: asString(result.startedBy),
@@ -2205,6 +2223,7 @@ export interface RiskRecordDetailView {
   /** 冻结机理上下文直接采用公共判别联合：ready 携精确发布引用，unavailable 只携安全错误。 */
   readonly riskMechanismContext: RiskRecordReadSuccessV1["riskMechanismContext"];
   readonly sourceSegmentIds: string[];
+  readonly evidenceReferences: EvidenceReferenceView[];
   readonly compositeConfidence: CompositeConfidenceView;
   /** 验收决定引用：自动路线为 route-decision，人工路线为 review-decision。 */
   readonly acceptanceDecisionRef: KindRef;
@@ -2272,6 +2291,7 @@ export const readRiskRecord = async (
     riskMechanismEntryIds: asStringArray(result.riskMechanismEntryIds),
     riskMechanismContext: asRiskMechanismContext(result.riskMechanismContext),
     sourceSegmentIds: asStringArray(result.sourceSegmentIds),
+    evidenceReferences: asEvidenceList(result.evidenceReferences),
     compositeConfidence: asCompositeConfidence(result.compositeConfidence),
     acceptanceDecisionRef: asKindRef(result.acceptanceDecisionRef),
     identificationRunRef: asKindRef(result.identificationRunRef),
@@ -2774,7 +2794,23 @@ export interface AssessmentIndicatorExplanationView {
   readonly indicatorId: string;
   readonly name?: string;
   readonly actualValue: unknown;
-  readonly canonicalValue: string;
+  readonly canonicalValue?: string;
+  readonly originalScoringCandidate?: {
+    readonly candidateRef: KindRef;
+    readonly status: "scored" | "insufficient-evidence";
+    readonly levelId?: string;
+    readonly baseScore?: number;
+    readonly reason: string;
+  };
+  readonly judgment?: {
+    readonly levelId: string;
+    readonly reason: string;
+    readonly valueOrigin: "judgment" | "estimate";
+    readonly candidateRef: KindRef;
+    readonly acceptedScoringRef: KindRef;
+    readonly agentTaskId: string;
+    readonly reviewDecisionRef?: KindRef;
+  };
   readonly canonicalUnit?: string;
   readonly sourceReferences: readonly KindRef[];
   readonly evidenceReferences: readonly EvidenceReferenceView[];
@@ -2784,13 +2820,56 @@ export interface AssessmentIndicatorExplanationView {
   readonly baseScore: string;
 }
 
+const asJudgment = (
+  value: unknown,
+): NonNullable<AssessmentIndicatorExplanationView["judgment"]> => {
+  const item = asRecord(value);
+  if (item.valueOrigin !== "judgment" && item.valueOrigin !== "estimate") throw drift();
+  return {
+    levelId: asString(item.levelId),
+    reason: asString(item.reason),
+    valueOrigin: item.valueOrigin,
+    candidateRef: asKindRef(item.candidateRef),
+    acceptedScoringRef: asKindRef(item.acceptedScoringRef),
+    agentTaskId: asString(item.agentTaskId),
+    ...(item.reviewDecisionRef === undefined
+      ? {}
+      : { reviewDecisionRef: asKindRef(item.reviewDecisionRef) }),
+  };
+};
 const asIndicatorExplanation = (value: unknown): AssessmentIndicatorExplanationView => {
   const record = asRecord(value);
+  const original =
+    record.originalScoringCandidate === undefined
+      ? undefined
+      : asRecord(record.originalScoringCandidate);
+  if (
+    original !== undefined &&
+    original.status !== "scored" &&
+    original.status !== "insufficient-evidence"
+  )
+    throw drift();
   return {
     indicatorId: asString(record.indicatorId),
+    ...(original === undefined
+      ? {}
+      : {
+          originalScoringCandidate: {
+            candidateRef: asKindRef(original.candidateRef),
+            status: original.status as "scored" | "insufficient-evidence",
+            reason: asString(original.reason),
+            ...(original.levelId === undefined ? {} : { levelId: asString(original.levelId) }),
+            ...(original.baseScore === undefined
+              ? {}
+              : { baseScore: asNumber(original.baseScore) }),
+          },
+        }),
     ...(record.name === undefined ? {} : { name: asString(record.name) }),
     actualValue: record.actualValue,
-    canonicalValue: asString(record.canonicalValue),
+    ...(record.canonicalValue === undefined
+      ? {}
+      : { canonicalValue: asString(record.canonicalValue) }),
+    ...(record.judgment === undefined ? {} : { judgment: asJudgment(record.judgment) }),
     ...(record.canonicalUnit === undefined
       ? {}
       : { canonicalUnit: asString(record.canonicalUnit) }),
@@ -4490,22 +4569,29 @@ export interface StartAssessmentInput {
   readonly projectRevisionRef?: KindRef;
   readonly applicabilityMetadataSnapshotRef: KindRef;
   readonly monitoringSnapshotRefs?: readonly KindRef[];
+  readonly sourceFieldFacts?: readonly RiskInputFactFieldV1[];
+  readonly supplementaryEvidenceReferences?: readonly EvidenceReference[];
+  readonly riskSourceVersionRefs?: readonly KindRef[];
   readonly previousAssessmentRecordRef?: KindRef;
   readonly reason?: WorkflowReassessmentReasonV1;
   /** 变化引用是任意契约引用的 1～64 项集合：保留完整引用，不缩成种类枚举。 */
   readonly changedInputRefs?: readonly ContractReferenceV1[];
 }
 
+type PreparedAssessmentStartV1 = PreparedCommandV1 & {
+  readonly preparationRequest?: PreparedCommandV1;
+};
+
 /** P-RA-02 启动初评或重评；返回登记的运行引用，页面据此跳运行深链。 */
 export const prepareStartAssessment = (
   projectId: string,
   input: StartAssessmentInput,
-): PreparedCommandV1 => {
+): PreparedAssessmentStartV1 => {
   const reassess = input.previousAssessmentRecordRef !== undefined;
   if (reassess && (input.reason === undefined || (input.changedInputRefs?.length ?? 0) === 0)) {
     throw clientError("CONTRACT_INVALID");
   }
-  return prepareCommand({
+  const start = prepareCommand({
     projectId,
     branch: "workflow.start-run",
     commandId: input.commandId,
@@ -4542,14 +4628,93 @@ export const prepareStartAssessment = (
             : { monitoringSnapshotRefs: [...input.monitoringSnapshotRefs] }),
         },
   });
+  if (input.sourceFieldFacts === undefined && !input.supplementaryEvidenceReferences?.length)
+    return start;
+  const fields = input.sourceFieldFacts?.length
+    ? AssessmentSourceFieldFactsV1Schema.safeParse(input.sourceFieldFacts)
+    : { success: true as const, data: [] as RiskInputFactFieldV1[] };
+  if (
+    !fields.success ||
+    input.projectRevisionRef === undefined ||
+    !input.riskSourceVersionRefs?.length
+  )
+    throw clientError("CONTRACT_INVALID");
+  const sources = [
+    ...new Map(
+      [
+        ...input.riskSourceVersionRefs,
+        ...fields.data.flatMap((field) =>
+          field.evidenceReferences.map((evidence) => ({
+            kind: "source-version",
+            reference: evidence.sourceVersion,
+          })),
+        ),
+        ...(input.supplementaryEvidenceReferences ?? []).map((evidence) => ({
+          kind: "source-version",
+          reference: evidence.sourceVersion,
+        })),
+      ].map((ref) => [JSON.stringify(ref), ref]),
+    ).values(),
+  ];
+  return {
+    ...start,
+    envelope: {
+      ...start.envelope,
+      requestedSpatialScopeRefs: [input.spatialScopeRef],
+      requestedSourceVersionRefs: sources,
+    },
+    preparationRequest: prepareCommand({
+      projectId,
+      branch: "engineering-data.assessment-preparation",
+      commandId: `${input.commandId}:preparation`,
+      spatialScopeRefs: [input.spatialScopeRef],
+      sourceVersionRefs: sources,
+      payload: {
+        riskInput: input.riskInput,
+        projectRevisionRef: input.projectRevisionRef,
+        spatialScopeRef: input.spatialScopeRef,
+        applicabilityMetadataSnapshotRef: input.applicabilityMetadataSnapshotRef,
+        entryMode: reassess ? "reassess" : "assess",
+        triggerReasonCode: reassess ? input.reason : "assess",
+        ...(input.previousAssessmentRecordRef === undefined
+          ? {}
+          : { previousAssessmentRecordRef: input.previousAssessmentRecordRef }),
+        ...(input.monitoringSnapshotRefs === undefined
+          ? {}
+          : { monitoringSnapshotRefs: [...input.monitoringSnapshotRefs] }),
+        ...(fields.data.length === 0 ? {} : { sourceFieldFacts: fields.data }),
+        ...(input.supplementaryEvidenceReferences?.length
+          ? { supplementaryEvidenceReferences: input.supplementaryEvidenceReferences }
+          : {}),
+      },
+    }),
+  };
 };
 
 export const sendStartAssessment = async (
-  prepared: PreparedCommandV1,
+  prepared: PreparedAssessmentStartV1,
   signal?: AbortSignal,
 ): Promise<{ readonly workflowRunRef: KindRef; readonly disposition: string }> => {
+  let start: PreparedCommandV1 = prepared;
+  if (prepared.preparationRequest !== undefined) {
+    const result = asRecord(
+      unwrapQueryResult(await sendPreparedCommand(prepared.preparationRequest, signal)),
+    );
+    if (result.kind !== "assessment-preparation") throw drift();
+    const reference = AssessmentPreparationSnapshotRefV1Schema.safeParse(
+      result.assessmentPreparationSnapshotRef,
+    );
+    if (!reference.success) throw drift();
+    start = {
+      ...prepared,
+      envelope: {
+        ...prepared.envelope,
+        payload: { ...prepared.envelope.payload, assessmentPreparationSnapshotRef: reference.data },
+      },
+    };
+  }
   // 服务端只返回 workflowRunRef 与 disposition；入口模式由页面本地状态持有，不从结果反推。
-  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
+  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(start, signal)));
   return {
     workflowRunRef: asKindRef(result.workflowRunRef),
     disposition: asString(result.disposition),

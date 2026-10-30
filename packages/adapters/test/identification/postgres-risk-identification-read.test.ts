@@ -24,6 +24,8 @@ import {
   StandardizedRiskRecordWriteV1Schema,
   candidateSetRefFor,
   RiskCandidateSetV1Schema,
+  IdentificationGroupV1Schema,
+  type RiskCandidateFinalizationResultRowV1,
 } from "@riskflow/core/identification/candidate-finalization";
 import {
   IdentificationGraphArtifactBodyV1Schema,
@@ -1041,6 +1043,7 @@ const seedCompletedRun = async (
     readonly validAt: string;
     readonly processModelVersionId?: string;
     readonly candidateSetVersions?: readonly string[];
+    readonly reviewCandidateBody?: boolean;
     readonly emptyFinalSources?: boolean;
   },
 ): Promise<SeededRunV1> => {
@@ -1317,6 +1320,84 @@ const seedCompletedRun = async (
     mergePlanRef,
     acceptanceRouteSetRef: routeSetRef,
   });
+  const finalizationRows: RiskCandidateFinalizationResultRowV1[] = [routeSetRow];
+  if (input.reviewCandidateBody) {
+    const candidate = candidateBody(workItemRef, inputSnapshotRef).candidates[0]!;
+    const candidateRef = await putFinalizationBody(fixture, {
+      artifactId: `c33-review-candidate-${suffix}`,
+      purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+      body: candidate,
+    });
+    const group = IdentificationGroupV1Schema.parse({
+      schemaVersion: "1",
+      projectId: PROJECT_ID,
+      workPlanRef,
+      inputSnapshotRef,
+      policySetRef: refOf("identification-policy-set", "identification-policy-set-c33"),
+      groupId: "group-pending",
+      groupVersionId: pendingGroupRef.reference.versionId,
+      nodeIds: [candidate.nodeId],
+      members: [
+        {
+          candidateId: candidate.candidateId,
+          candidateVersion: candidate.candidateVersion,
+          candidateRef,
+          workItemRef,
+          nodeId: candidate.nodeId,
+          sourceSegmentIds: ["segment-c33"],
+          mechanismEntryIds: ["mechanism-c33"],
+          evidenceReferences: [
+            {
+              locator: candidate.output.evidenceLocator,
+              sourceVersion: plainRef("source-version-c33"),
+            },
+          ],
+          modelConfidence: 0.8,
+        },
+      ],
+      mergeEvidence: {
+        processNode: {
+          signal: "process-node",
+          nodeIds: [candidate.nodeId],
+          allowedNodeIds: [candidate.nodeId],
+          satisfied: true,
+        },
+        riskEvent: { signal: "risk-event", value: 1, threshold: 0.8, satisfied: true },
+        evidence: { signal: "evidence-locator", value: 1, threshold: 0.8, satisfied: true },
+        aggregate: { value: 1, threshold: 0.8, satisfied: true },
+      },
+      disposition: "no-duplicate",
+      skipReasonCode: "single-candidate",
+      mergePolicyRef: plainRef("merge-policy"),
+      embeddingDeploymentRef: plainRef("embedding"),
+      embeddingArtifactRef: candidateRef,
+      authorizationScopeDigest: registrationScopeDigest,
+      authorizationContextRef: refOf("authorization-context", "authorization-c33"),
+      groupedAt: TIMESTAMP,
+    });
+    finalizationRows.push(
+      RiskCandidateFinalizationResultRowV1Schema.parse({
+        schemaVersion: "1",
+        projectId: PROJECT_ID,
+        commandId: `c33-fixture-route-set-${suffix}`,
+        resultKind: "identification-group",
+        resultId: pendingGroupRef.reference.entityId,
+        resultVersionId: pendingGroupRef.reference.versionId,
+        requestDigest: sha(`review-group-${suffix}`),
+        workPlanRef,
+        inputSnapshotRef,
+        groupRef: pendingGroupRef,
+        artifactRef: await putFinalizationBody(fixture, {
+          artifactId: `c33-review-group-${suffix}`,
+          purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.group,
+          body: group,
+        }),
+        authorizationScopeDigest: registrationScopeDigest,
+        actorRef: ACTOR_ID,
+        authorizationContextRef: refOf("authorization-context", "authorization-c33"),
+      }),
+    );
+  }
   {
     const command: AtomicCommandV1 = {
       projectId: PROJECT_ID,
@@ -1330,7 +1411,7 @@ const seedCompletedRun = async (
     };
     await fixture.transactionUnit.execute(command, async (context) => {
       const outcome = await fixture.finalizationAdapter.registerResults(
-        { rows: [routeSetRow], occurredAt: input.validAt },
+        { rows: finalizationRows, occurredAt: input.validAt },
         context,
       );
       if (outcome.kind !== "registered") throw new TypeError("route set seeding failed");
@@ -1491,6 +1572,7 @@ const seedCompletedRun = async (
       extra: {
         completedWorkItemRefs: [workItemRef],
         pendingWorkItemRefs: [],
+        lastWaitingRef: { kind: "human-review", reviewTaskRef, groupRef: pendingGroupRef },
         acceptedRiskRecordRefs: [recordRef],
         pendingGroupRefs: [pendingGroupRef],
         rejectedGroupRefs: [rejectedGroupRef],
@@ -2388,6 +2470,12 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     });
     expect(detail.riskMechanismEntryIds).toEqual(["mechanism-catalog-3"]);
     expect(detail.sourceSegmentIds).toEqual(["segment-catalog-3"]);
+    expect(detail.evidenceReferences).toEqual([
+      {
+        locator: { sourceSegmentId: "segment-catalog-3" },
+        sourceVersion: plainRef("source-version-catalog-3"),
+      },
+    ]);
     expect(detail.riskMechanismContext).toMatchObject({
       kind: "unavailable",
       error: DENIED_SHAPE,
@@ -2744,6 +2832,62 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     const bareResult = await f.reader.read(readQuery(f, "run-read", { runRef: bare }));
     if (bareResult.kind !== "succeeded") throw new TypeError("bare run-read failed");
     expect(bareResult.result.revisedCandidateRefs).toBeUndefined();
+  });
+
+  it("run-read 复核正文只属于精确组版本，并在来源撤权后拒绝", async () => {
+    const f = requireFixture();
+    const seeded = await seedCompletedRun(f, {
+      suffix: "review-body",
+      validAt: TIMESTAMP,
+      reviewCandidateBody: true,
+      candidateSetVersions: [sha("review-body-candidate-set")],
+    });
+    const payload = { runRef: seeded.runRef, reviewGroupRef: seeded.pendingGroupRef };
+    const result = await f.reader.read(readQuery(f, "run-read", payload));
+    expect(result).toMatchObject({
+      kind: "succeeded",
+      result: {
+        reviewCandidates: [
+          {
+            candidateId: "candidate-c33",
+            candidateVersion: 1,
+            nodeId: "node-1",
+            output: {
+              riskSource: "source",
+              riskFactor: "factor",
+              riskEvent: "event",
+              evidenceLocator: { sourceSegmentId: "segment-c33" },
+              modelConfidence: 0.8,
+            },
+          },
+        ],
+        revisedCandidateRefs: seeded.candidateSetRefs,
+      },
+    });
+    const other = await seedCompletedRun(f, { suffix: "review-other", validAt: TIMESTAMP });
+    for (const reviewGroupRef of [
+      other.pendingGroupRef,
+      {
+        ...seeded.pendingGroupRef,
+        reference: { ...seeded.pendingGroupRef.reference, versionId: "wrong-version" },
+      },
+    ]) {
+      expect(
+        await f.reader.read(readQuery(f, "run-read", { ...payload, reviewGroupRef })),
+      ).toMatchObject({
+        kind: "failed",
+        error: DENIED_SHAPE,
+      });
+    }
+    f.access.denySource("source-version-c33");
+    try {
+      expect(await f.reader.read(readQuery(f, "run-read", payload))).toMatchObject({
+        kind: "failed",
+        error: DENIED_SHAPE,
+      });
+    } finally {
+      f.access.restore();
+    }
   });
 
   it("run-read 候选集引用超出契约上界时整读失败，不截断冒充完整", async () => {

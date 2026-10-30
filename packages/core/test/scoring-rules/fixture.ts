@@ -251,6 +251,7 @@ export const makeScoringRule = (overrides?: {
   readonly applicabilityConditions?: ApplicabilityConditions;
   readonly scoringThresholds?: readonly ScoringThreshold[];
   readonly gradeIntervals?: readonly GradeInterval[];
+  readonly judgmentRubric?: StructuredScoringRule["judgmentRubric"];
   readonly exceptionClauses?: readonly string[];
   readonly evidenceLocator?: { readonly sourceSegmentId: string };
   readonly reviewStatus?: StructuredScoringRule["reviewStatus"];
@@ -261,6 +262,7 @@ export const makeScoringRule = (overrides?: {
   scoringThresholds:
     overrides?.scoringThresholds ?? gb50911ScoringThresholds(GB50911_SOFT_SOIL_BANDS),
   gradeIntervals: overrides?.gradeIntervals ?? gb50911GradeIntervals(GB50911_SOFT_SOIL_BANDS),
+  ...(overrides?.judgmentRubric === undefined ? {} : { judgmentRubric: overrides.judgmentRubric }),
   exceptionClauses: overrides?.exceptionClauses ?? [],
   evidenceLocator: overrides?.evidenceLocator ?? { sourceSegmentId: REAL_STANDARD_SEGMENT_ID },
   ruleVersion: { entityId: overrides?.ruleId ?? "rule-ground-settlement", versionId: "pending" },

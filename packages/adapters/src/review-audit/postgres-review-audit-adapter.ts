@@ -37,8 +37,10 @@ import {
 } from "@riskflow/core/persistence";
 import {
   MODULE_BRANCH_CAPABILITY_V1,
+  AuthorizationContextRefV1Schema,
   CalibrationSuggestionApprovalProofQueryV1Schema,
   CalibrationSuggestionApprovalProofResultV1Schema,
+  ContentArtifactRefV1Schema,
   IdentificationGroupRefV1Schema,
   KnowledgeRevisionApprovalProofQueryV1Schema,
   KnowledgeRevisionApprovalProofResultV1Schema,
@@ -57,10 +59,12 @@ import {
   EvidenceSnapshotRefV1Schema,
   WorkflowRunRefV1Schema,
   type AuthorizationContextV1,
+  type AuthorizationContextRefV1,
   type CalibrationSuggestionApprovalProofPortV1,
   type CalibrationSuggestionApprovalProofQueryV1,
   type CalibrationSuggestionApprovalProofResultV1,
   type ContractReferenceV1,
+  type ContentArtifactRefV1,
   type IdentificationGroupRefV1,
   type KnowledgeRevisionApprovalProofQueryV1,
   type KnowledgeRevisionApprovalProofResultV1,
@@ -503,6 +507,22 @@ const moduleError = (
     },
   };
 };
+
+/** 读取复核事实时的主体不符仍按 C06 授权失败形状拒绝，避免混入业务缺失结果。 */
+const reviewReadDenied = (occurredAt: string): AccessServiceError =>
+  new AccessServiceError({
+    code: "AUTHORIZATION_DENIED",
+    stage: "verify",
+    occurredAt,
+    diagnosticRef: {
+      kind: "diagnostic-artifact",
+      reference: { entityId: "review-audit-assessment-scoring-read-denied", versionId: "1" },
+    },
+    contextRefs: [],
+    retryable: false,
+    requiredCapability: "review-audit.read",
+    authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+  });
 
 export interface PostgresReviewAuditAdapterOptions {
   readonly db: Kysely<PostgresDatabase>;
@@ -1318,6 +1338,199 @@ export class PostgresReviewAuditAdapter
           ? "review-task-not-authorized"
           : "review-task-unavailable",
       );
+    }
+  }
+
+  /**
+   * C25 评分接受证明的窄读：只返回精确 C07 任务与决定事实，不解释评分语义。
+   * 授权或当前主体不符沿用 C06 拒绝；缺失、替代及引用未闭合统一返回 unavailable。
+   */
+  async readAssessmentScoringDecision(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly reviewTaskRef: ReviewTaskRefV1;
+    readonly candidateRef: ContentArtifactRefV1;
+  }): Promise<
+    | { readonly status: "pending" }
+    | {
+        readonly status: "decided";
+        readonly decision: ReviewDecisionV1;
+        readonly reviewDecisionRef: ReviewDecisionRefV1;
+        readonly actorId: string;
+        readonly requestedBy: string;
+        readonly requestedAuthorizationContextRef: AuthorizationContextRefV1;
+      }
+    | { readonly status: "unavailable" }
+  > {
+    if (
+      input.projectId !== input.authorization.projectId ||
+      input.actorId !== input.authorization.actorId ||
+      !input.authorization.grantedCapabilities.includes("review-audit.read")
+    ) {
+      throw reviewReadDenied(input.requestedAt);
+    }
+    const verified = await this.#access.verify({
+      authorizationContextRef: input.authorization.authorizationContextRef,
+      invocationId: input.requestId,
+      projectId: input.projectId,
+      branch: "review-audit.read",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt: input.requestedAt,
+    });
+    if (verified.context.actorId !== input.actorId) {
+      throw reviewReadDenied(input.requestedAt);
+    }
+
+    try {
+      const task = await this.#db
+        .selectFrom("business.review_tasks")
+        .select([
+          "review_task_id",
+          "version_id",
+          "project_id",
+          "review_type",
+          "target_kind",
+          "target_entity_id",
+          "target_version_id",
+          "target_ref",
+          "waiting_run_entity_id",
+          "waiting_run_version_id",
+          "waiting_run_ref",
+          "review_task_ref",
+          "status",
+          "decision_ref",
+          "decided_at",
+          "requested_by",
+          "requested_authorization_context_ref",
+        ])
+        .where("project_id", "=", input.projectId)
+        .where("review_task_id", "=", input.reviewTaskRef.reference.entityId)
+        .where("version_id", "=", input.reviewTaskRef.reference.versionId)
+        .executeTakeFirst();
+      if (task === undefined) return { status: "unavailable" };
+
+      const inputTaskRef = ReviewTaskRefV1Schema.safeParse(input.reviewTaskRef);
+      const inputCandidateRef = ContentArtifactRefV1Schema.safeParse(input.candidateRef);
+      const storedTaskRef = ReviewTaskRefV1Schema.safeParse(task.review_task_ref);
+      const storedTargetRef = ContentArtifactRefV1Schema.safeParse(task.target_ref);
+      const storedWaitingRunRef = WorkflowRunRefV1Schema.safeParse(task.waiting_run_ref);
+      if (
+        !inputTaskRef.success ||
+        !inputCandidateRef.success ||
+        !storedTaskRef.success ||
+        !storedTargetRef.success ||
+        !storedWaitingRunRef.success
+      ) {
+        return { status: "unavailable" };
+      }
+
+      const taskRef = storedTaskRef.data;
+      const candidateRef = storedTargetRef.data;
+      const waitingRunRef = storedWaitingRunRef.data;
+      if (
+        task.project_id !== input.projectId ||
+        task.review_type !== "assessment-scoring" ||
+        task.target_kind !== "content-artifact" ||
+        task.review_task_id !== taskRef.reference.entityId ||
+        task.version_id !== taskRef.reference.versionId ||
+        task.target_entity_id !== candidateRef.reference.entityId ||
+        task.target_version_id !== candidateRef.reference.versionId ||
+        task.waiting_run_entity_id !== waitingRunRef.reference.entityId ||
+        task.waiting_run_version_id !== waitingRunRef.reference.versionId ||
+        inputTaskRef.data.reviewType !== "assessment-scoring" ||
+        !reviewTaskRefEquals(taskRef, inputTaskRef.data) ||
+        !reviewTargetEquals(taskRef.targetRef, candidateRef) ||
+        !reviewTargetEquals(taskRef.targetRef, inputCandidateRef.data) ||
+        !versionedRefEquals(taskRef.waitingRunRef, waitingRunRef)
+      ) {
+        return { status: "unavailable" };
+      }
+      if (task.status === "superseded") return { status: "unavailable" };
+      if (task.status === "pending") {
+        return task.decision_ref === null && task.decided_at === null
+          ? { status: "pending" }
+          : { status: "unavailable" };
+      }
+      if (task.status !== "decided" || task.decision_ref === null || task.decided_at === null) {
+        return { status: "unavailable" };
+      }
+
+      const decisionRow = await this.#db
+        .selectFrom("business.review_decisions")
+        .select([
+          "review_decision_id",
+          "version_id",
+          "project_id",
+          "review_type",
+          "review_task_ref",
+          "target_ref",
+          "decision",
+          "review_decision_ref",
+          "waiting_run_ref",
+          "actor_ref",
+          "decided_at",
+        ])
+        .where("project_id", "=", input.projectId)
+        .where("review_task_id", "=", taskRef.reference.entityId)
+        .executeTakeFirst();
+      if (decisionRow === undefined || decisionRow.decided_at === null) {
+        return { status: "unavailable" };
+      }
+
+      const storedDecisionRef = ReviewDecisionRefV1Schema.safeParse(
+        decisionRow.review_decision_ref,
+      );
+      const taskDecisionRef = ReviewDecisionRefV1Schema.safeParse(task.decision_ref);
+      const decisionTaskRef = ReviewTaskRefV1Schema.safeParse(decisionRow.review_task_ref);
+      const decisionTargetRef = ContentArtifactRefV1Schema.safeParse(decisionRow.target_ref);
+      const decisionWaitingRunRef = WorkflowRunRefV1Schema.safeParse(decisionRow.waiting_run_ref);
+      const decision = ReviewDecisionV1Schema.safeParse(decisionRow.decision);
+      const actorId = IdentifierSchema.safeParse(decisionRow.actor_ref);
+      const requestedBy = IdentifierSchema.safeParse(task.requested_by);
+      const requestedAuthorizationContextRef = AuthorizationContextRefV1Schema.safeParse(
+        task.requested_authorization_context_ref,
+      );
+      if (
+        !storedDecisionRef.success ||
+        !taskDecisionRef.success ||
+        !decisionTaskRef.success ||
+        !decisionTargetRef.success ||
+        !decisionWaitingRunRef.success ||
+        !decision.success ||
+        !actorId.success ||
+        !requestedBy.success ||
+        !requestedAuthorizationContextRef.success
+      ) {
+        return { status: "unavailable" };
+      }
+      if (
+        decisionRow.project_id !== input.projectId ||
+        decisionRow.review_type !== "assessment-scoring" ||
+        decisionRow.review_decision_id !== storedDecisionRef.data.reference.entityId ||
+        decisionRow.version_id !== storedDecisionRef.data.reference.versionId ||
+        decision.data.reviewType !== "assessment-scoring" ||
+        !versionedRefEquals(storedDecisionRef.data, taskDecisionRef.data) ||
+        !reviewTaskRefEquals(decisionTaskRef.data, taskRef) ||
+        !versionedRefEquals(decisionTargetRef.data, candidateRef) ||
+        !versionedRefEquals(decisionWaitingRunRef.data, waitingRunRef)
+      ) {
+        return { status: "unavailable" };
+      }
+
+      return {
+        status: "decided",
+        decision: decision.data,
+        reviewDecisionRef: storedDecisionRef.data,
+        actorId: actorId.data,
+        requestedBy: requestedBy.data,
+        requestedAuthorizationContextRef: requestedAuthorizationContextRef.data,
+      };
+    } catch {
+      return { status: "unavailable" };
     }
   }
 

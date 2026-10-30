@@ -26,6 +26,7 @@ import {
   createRegisteredResourceAuthorizerV1,
 } from "../../../../packages/adapters/dist/auth/index.js";
 import { createContentAddressedArtifactStore } from "../../../../packages/adapters/dist/artifacts/index.js";
+import {createDeploymentAuthorizedArtifactStoreV1} from "../../../../scripts/deployment/start.mjs";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import {
   createAssessmentEntryContextReadPort,
@@ -75,7 +76,11 @@ import { PostgresRetrievalAdapter } from "../../../../packages/adapters/dist/ret
 import { createPostgresRiskAssessmentEngine } from "../../../../packages/adapters/dist/risk-assessment/engine/index.js";
 import { createPostgresStandardizedRiskInputFactsReader } from "../../../../packages/adapters/dist/identification/read/index.js";
 import { createPostgresExternalRiskInputFactsReader } from "../../../../packages/adapters/dist/engineering-data/context-source/index.js";
-import { createRiskInputFactsReader } from "../../../../packages/core/dist/risk-assessment/engine/index.js";
+import {
+  AgentAssessmentScoringContextV1Schema,
+  AssessmentScoringCandidateV1Schema,
+  createRiskInputFactsReader,
+} from "../../../../packages/core/dist/risk-assessment/engine/index.js";
 import {
   CALIBRATION_VALIDATION_POLICY,
   DEMO_FORECAST_POLICIES,
@@ -2234,7 +2239,7 @@ export const startBusinessBrowserServer = async ({
         payload: {
           reviewType,
           targetRef: {
-            kind: reviewType,
+            kind: options.targetKind ?? reviewType,
             reference: {
               entityId: options.targetEntityId,
               versionId: options.targetVersionId ?? "1",
@@ -2244,7 +2249,7 @@ export const startBusinessBrowserServer = async ({
             kind: "validation-snapshot",
             reference: { entityId: `validation-${suffix}`, versionId: "1" },
           },
-          evidenceSnapshotRef: {
+          evidenceSnapshotRef: options.evidenceSnapshotRef ?? {
             kind: "evidence-snapshot",
             reference: { entityId: `evidence-${suffix}`, versionId: "1" },
           },
@@ -2262,6 +2267,162 @@ export const startBusinessBrowserServer = async ({
         throw new Error(`demo fixture review request ${suffix} failed: ${JSON.stringify(result)}`);
       }
       return result.result.reviewTaskRef;
+    };
+
+    /**
+     * 评分复核 UI 夹具（合成样本、待甲方复核）。上下文与候选按 C25 的评分工件媒体类型
+     * 写入真实 C04，再经原 C07 `requestReview` 登记任务；它们只覆盖页面读/改/退回路径，
+     * 不冒充真实 C08 清洗任务或其已接受评分集。
+     */
+    const createSyntheticScoringReview = async (suffix, { withEvidence }) => {
+      const inputSnapshotRef = {
+        kind: "assessment-input-snapshot",
+        reference: {
+          entityId: `synthetic-c03-c25-assessment-input-${suffix}`,
+          versionId: "1",
+        },
+      };
+      const evidenceReference = {
+        locator: {
+          sourceSegmentId: `${sourceA.sourceVersionRef.reference.entityId}-chapter_1-segment_1`,
+        },
+        sourceVersion: sourceA.sourceVersionRef.reference,
+      };
+      const modelDeploymentRef = versionRef(`synthetic-c25-scoring-model-${suffix}`);
+      const promptTemplateRef = versionRef(`synthetic-c25-scoring-prompt-${suffix}`);
+      const toolPolicyRef = versionRef(`synthetic-c25-scoring-tools-${suffix}`);
+      const budgetPolicyRef = versionRef(`synthetic-c25-scoring-budget-${suffix}`);
+      const rule = {
+        ruleId: `synthetic-c25-scoring-rule-${suffix}`,
+        applicabilityConditions: {
+          constructionMethod: ["synthetic-ui-acceptance"],
+          stratumCondition: ["synthetic-ui-acceptance"],
+          engineeringStage: ["synthetic-ui-acceptance"],
+        },
+        indicatorItem: "SYNTH-SCORE-001",
+        scoringThresholds: [],
+        gradeIntervals: [],
+        judgmentRubric: {
+          instruction: "合成评分准则：依据冻结证据判断档位，仅用于复核页面验收。",
+          allowNumericEstimation: false,
+          requireReview: true,
+          evidenceRequirements: ["合成证据要求：存在可引用的直接文本依据"],
+          levels: [
+            { levelId: "medium", description: "合成中档", minScore: 1, maxScore: 3 },
+            { levelId: "high", description: "合成高档", minScore: 4, maxScore: 5 },
+          ],
+        },
+        exceptionClauses: [],
+        evidenceLocator: evidenceReference.locator,
+        ruleVersion: versionRef(`synthetic-c25-scoring-rule-release-${suffix}`),
+        reviewStatus: "approved",
+      };
+      const context = AgentAssessmentScoringContextV1Schema.parse({
+        schemaVersion: "1",
+        projectId: PROJECT_ID,
+        assessmentInputSnapshotRef: inputSnapshotRef,
+        riskSummary: "合成评分上下文（UI 验收，待甲方复核），不冒充真实 C08 清洗结果。",
+        indicators: [
+          {
+            indicatorId: "SYNTH-SCORE-001",
+            name: "合成评分指标",
+            valueKind: "ordinal",
+            rule,
+          },
+        ],
+        evidence: withEvidence
+          ? [
+              {
+                evidenceId: "E1",
+                evidenceReference,
+                text: "合成证据正文：用于验证评分复核页面读取与改分提交。",
+              },
+            ]
+          : [],
+        modelDeploymentRef,
+        promptTemplateRef,
+        toolPolicyRef,
+        budgetPolicyRef,
+      });
+      const scoringAuthorization = await operatorAuth(
+        `synthetic-c25-scoring-artifacts-${suffix}`,
+        "risk-assessment.evaluate",
+      );
+      const putScoringArtifact = (artifactId, value) =>
+        putBody(
+          artifactId,
+          "risk-assessment.scoring",
+          new TextEncoder().encode(JSON.stringify(value)),
+          "application/vnd.riskflow.assessment-scoring+json",
+          scoringAuthorization,
+          "risk-assessment.evaluate",
+        );
+      const contextRef = await putScoringArtifact(
+        `synthetic-c25-scoring-context-${suffix}`,
+        context,
+      );
+      const agentTaskRef = {
+        kind: "agent-task",
+        reference: { entityId: `synthetic-c25-scoring-task-${suffix}`, versionId: "1" },
+        taskType: "assessment-scoring",
+        triggerMode: "embedded",
+        modelDeploymentRef,
+        promptTemplateRef,
+        toolPolicyRef,
+        budgetPolicyRef,
+        incrementSchemaRef: versionRef(`synthetic-c25-scoring-increment-${suffix}`),
+        validationPolicyRef: versionRef(`synthetic-c25-scoring-validation-${suffix}`),
+      };
+      const candidateRef = await putScoringArtifact(
+        `synthetic-c25-scoring-candidate-${suffix}`,
+        AssessmentScoringCandidateV1Schema.parse({
+          schemaVersion: "1",
+          projectId: PROJECT_ID,
+          contextRef,
+          assessmentInputSnapshotRef: inputSnapshotRef,
+          agentTaskRef,
+          items: [
+            withEvidence
+              ? {
+                  indicatorId: "SYNTH-SCORE-001",
+                  status: "scored",
+                  levelId: "medium",
+                  baseScore: 3,
+                  evidenceReferences: [evidenceReference],
+                  reason: "合成候选：中档判断，供复核者改判。",
+                  issues: [],
+                  evidenceRequirementsCovered: [0],
+                }
+              : {
+                  indicatorId: "SYNTH-SCORE-001",
+                  status: "insufficient-evidence",
+                  evidenceReferences: [],
+                  reason: "合成候选：缺少可引用资料，需退回补资料。",
+                  issues: ["insufficient-evidence"],
+                  evidenceRequirementsCovered: [],
+                },
+          ],
+        }),
+      );
+      const reviewTaskRef = await requestReviewTask(`synthetic-scoring-${suffix}`, {
+        reviewType: "assessment-scoring",
+        targetKind: "content-artifact",
+        targetEntityId: candidateRef.reference.entityId,
+        targetVersionId: candidateRef.reference.versionId,
+        evidenceSnapshotRef: contextRef,
+        waitingRunEntityId: `workflow-run:${PROJECT_ID}:synthetic-scoring-${suffix}`,
+        issuedAt: withEvidence ? "2030-06-01T10:00:00.000Z" : "2030-06-01T10:10:00.000Z",
+      });
+      return { contextRef, candidateRef, reviewTaskRef };
+    };
+
+    const scoringReview = {
+      withEvidence: await createSyntheticScoringReview("with-evidence", {
+        withEvidence: true,
+      }),
+      missingEvidence: await createSyntheticScoringReview("missing-evidence", {
+        withEvidence: false,
+      }),
     };
 
     const waitingRunId = runIdFor("waiting");
@@ -3753,7 +3914,7 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       transactionUnit,
       access,
-      artifactStore,
+      artifactStore:createDeploymentAuthorizedArtifactStoreV1({store:artifactStore,access}),
       preparationContext: registry,
       riskInputFacts,
       basisReader: scoringRules,
@@ -3766,10 +3927,10 @@ export const startBusinessBrowserServer = async ({
       recordCatalog: identificationRead,
       // 入口运行策略与 C30 图的 `workflowStartControl` 取同一组部署值：入口面声明的图版本
       // 必须就是真会跑起来的那一版，缺省则入口如实报 `business-unavailable`。
-      entryRunPolicy: {
+      entryRunPolicy: () => ({
         graphVersion: DEMO_RISK_FLOW_CONFIG.subGraphVersions.assessment,
         retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
-      },
+      }),
     });
 
     // ---- C16/C07/C18/C19 依据发布链：评估能跑起来的前提 ----
@@ -5739,6 +5900,7 @@ export const startBusinessBrowserServer = async ({
           },
         }),
         riskAssessmentRead: assessmentEngine,
+        riskAssessment: assessmentEngine,
         warningResponseRead: warningLifecycle,
         // CH-3 仪表盘公共读面：只组合六来源的所属窄读，不在夹具里另写聚合规则。
         riskDashboardRead: createRiskDashboardReadService({
@@ -6228,6 +6390,8 @@ export const startBusinessBrowserServer = async ({
         mechanismRelease: mechanismReleaseRef.reference,
         currentMechanismRelease: currentMechanismReleaseRef.reference,
       },
+      /** 仅用于 assessment-scoring 复核 UI 的合成 C04/C07 夹具，不冒充真实 C08。 */
+      scoringReview,
       /**
        * C35 验收句柄：全部是本装配真实写入的事实，供浏览器按精确引用核对渲染与下载。
        */

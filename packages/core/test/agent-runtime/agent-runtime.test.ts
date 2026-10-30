@@ -104,7 +104,7 @@ const definition = (
       supportedTriggerModes: ["embedded", "interactive"],
       allowedToolRefs: [toolRef],
       resultFamilies:
-        taskType === "data-cleaning"
+        taskType === "data-cleaning" || taskType === "assessment-scoring"
           ? ["content-artifact"]
           : taskType === "knowledge-authoring"
             ? ["knowledge-revision"]
@@ -162,7 +162,7 @@ const startCommand = {
 };
 
 describe("agent runtime core", () => {
-  it("registers exactly the five task types and rejects extra DTO fields", () => {
+  it("registers the supported task types and rejects extra DTO fields", () => {
     const registry = new AgentTaskDefinitionRegistry(
       (
         [
@@ -171,11 +171,12 @@ describe("agent runtime core", () => {
           "retrieval-review",
           "response-recommendation",
           "calibration-suggestion",
+          "assessment-scoring",
         ] as AgentTaskTypeV1[]
       ).map(definition),
     );
     registry.assertComplete();
-    expect(registry.values()).toHaveLength(5);
+    expect(registry.values()).toHaveLength(6);
     expect(registry.has("retrieval-review")).toBe(true);
     expect(AgentTaskRefV1Schema.safeParse({ ...startCommand.payload, extra: true }).success).toBe(
       false,

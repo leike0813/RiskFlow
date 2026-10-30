@@ -680,7 +680,8 @@ export const evaluateWorkflowEntryGate = (payload: WorkflowStartPayloadV1): Work
         riskInput,
         ...monitoringRefs,
         ...(payload.siteContextArtifactRef === undefined ? [] : [payload.siteContextArtifactRef]),
-        ...(payload.entryMode === "assess" && payload.assessmentPreparationSnapshotRef !== undefined
+        ...((payload.entryMode === "assess" || payload.entryMode === "reassess") &&
+        payload.assessmentPreparationSnapshotRef !== undefined
           ? [payload.assessmentPreparationSnapshotRef]
           : []),
         ...(payload.entryMode === "historical-backfill"

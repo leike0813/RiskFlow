@@ -223,6 +223,12 @@ const stateOfCursor = async (
   });
   return AssessmentGraphStateV1Schema.parse({
     ...initialStateOf(run),
+    ...(cursor.scoringContextRef === undefined
+      ? {}
+      : { scoringContextRef: cursor.scoringContextRef }),
+    ...(cursor.acceptedScoringRef === undefined
+      ? {}
+      : { acceptedScoringRef: cursor.acceptedScoringRef }),
     ...(entrySnapshotRef === undefined ? {} : { entrySnapshotRef }),
     status: cursor.status,
     stage: cursor.stage,
@@ -647,9 +653,32 @@ export const createAssessmentGraphRuntime = (
       run,
       invocation:
         cursorBefore.status === "retryable-failure"
-          ? { kind: "retry", state: checkpointState }
+          ? {
+              kind: "retry",
+              state: {
+                ...checkpointState,
+                ...(cursorBefore.scoringContextRef === undefined
+                  ? {}
+                  : { scoringContextRef: cursorBefore.scoringContextRef }),
+                ...(cursorBefore.acceptedScoringRef === undefined
+                  ? {}
+                  : { acceptedScoringRef: cursorBefore.acceptedScoringRef }),
+              },
+            }
           : provable
-            ? { kind: "recover", state: checkpointState, completedNode: checkpointState.stage }
+            ? {
+                kind: "recover",
+                state: {
+                  ...checkpointState,
+                  ...(cursorBefore.scoringContextRef === undefined
+                    ? {}
+                    : { scoringContextRef: cursorBefore.scoringContextRef }),
+                  ...(cursorBefore.acceptedScoringRef === undefined
+                    ? {}
+                    : { acceptedScoringRef: cursorBefore.acceptedScoringRef }),
+                },
+                completedNode: checkpointState.stage,
+              }
             : { kind: "resume", resumeCause: command.resumeCause },
       stage: cursorBefore.status === "waiting" ? cursorStage : checkpointState.stage,
     });

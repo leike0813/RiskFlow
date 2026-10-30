@@ -3,7 +3,7 @@
  *
  * 本文件只做编排：用真实 `@langchain/langgraph` 的 `StateGraph` 把每个有限入口的 A0～A9 路线
  * 固定下来，节点只调用 C11/C18/C19/C25～C29 的公开端口、C30 核心纯函数与注入的组合根接缝。
- * 节点不读其它模块私表、不重算 P/C、矩阵、阈值或处置三项约束，也不为 A3～A6 建 Agent 任务。
+ * 节点不读其它模块私表；A3 按发布准则调用评分 Agent，P/C、矩阵、阈值与入库仍由领域模块完成。
  *
  * 通道正文就是公开 `AssessmentGraphStateV1`：入口、每次节点转换与输出都经
  * `AssessmentGraphStateV1Schema` 解析，解析失败一律收口为 `CONTRACT_INVALID`。
@@ -310,6 +310,18 @@ export interface AssessmentGraphPolicyCatalogV1 {
 
 /** 图节点可用的全部注入端口；任一必需项缺失即拒绝构造（design D-03/D-04）。 */
 export interface AssessmentGraphPortsV1 {
+  readonly scoringAgent?: {
+    ensureTask(input: {
+      run: AssessmentGraphRunContextV1;
+      actionId: string;
+      frozenInputRef: ContentArtifactRefV1;
+    }): Promise<AssessmentGraphAgentOutcomeV1>;
+    requestReview(input: {
+      run: AssessmentGraphRunContextV1;
+      candidateRef: ContentArtifactRefV1;
+      contextRef: ContentArtifactRefV1;
+    }): Promise<import("@riskflow/contracts/ports").ReviewTaskRefV1>;
+  };
   readonly transactionUnit: TransactionUnitV1;
   readonly registrationStore: AssessmentGraphRegistrationStorePortV1;
   readonly bodies: AssessmentGraphBodyPortV1;
@@ -413,6 +425,8 @@ const channelsAnnotation = Annotation.Root({
   status: Annotation<AssessmentGraphStateV1["status"]>(),
   stage: Annotation<AssessmentGraphStateV1["stage"]>(),
   assessmentInputSnapshotRef: Annotation<AssessmentGraphStateV1["assessmentInputSnapshotRef"]>(),
+  acceptedScoringRef: Annotation<AssessmentGraphStateV1["acceptedScoringRef"]>(),
+  scoringContextRef: Annotation<AssessmentGraphStateV1["scoringContextRef"]>(),
   waitingRef: Annotation<AssessmentGraphStateV1["waitingRef"]>(),
   assessmentRecordRef: Annotation<AssessmentGraphStateV1["assessmentRecordRef"]>(),
   warningRecordRefs: Annotation<AssessmentGraphStateV1["warningRecordRefs"]>(),
@@ -468,6 +482,8 @@ const stateAsUpdate = (state: AssessmentGraphStateV1): GraphChannelsV1 => ({
   status: state.status,
   stage: state.stage,
   assessmentInputSnapshotRef: state.assessmentInputSnapshotRef,
+  acceptedScoringRef: state.acceptedScoringRef,
+  scoringContextRef: state.scoringContextRef,
   waitingRef: state.waitingRef,
   assessmentRecordRef: state.assessmentRecordRef,
   warningRecordRefs: state.warningRecordRefs,
@@ -1247,6 +1263,8 @@ export const readAssessmentCursor = async (input: {
 };
 
 interface CursorPatchV1 {
+  readonly scoringContextRef?: WorkflowGraphRunStateV1["scoringContextRef"];
+  readonly acceptedScoringRef?: WorkflowGraphRunStateV1["acceptedScoringRef"];
   readonly acceptedRiskRecordRefs?: WorkflowGraphRunStateV1["acceptedRiskRecordRefs"];
   readonly assessmentRecordRefs?: WorkflowGraphRunStateV1["assessmentRecordRefs"];
   readonly warningRecordRefs?: WorkflowGraphRunStateV1["warningRecordRefs"];
@@ -1296,6 +1314,12 @@ const cursorBody = (input: {
     );
   }
   const withoutVersion: Omit<WorkflowGraphRunStateV1, "runVersionId"> = {
+    ...((patch.scoringContextRef ?? previous?.scoringContextRef) === undefined
+      ? {}
+      : { scoringContextRef: patch.scoringContextRef ?? previous?.scoringContextRef }),
+    ...((patch.acceptedScoringRef ?? previous?.acceptedScoringRef) === undefined
+      ? {}
+      : { acceptedScoringRef: patch.acceptedScoringRef ?? previous?.acceptedScoringRef }),
     schemaVersion: "1",
     projectId: input.run.projectId,
     runId: input.run.runRef.reference.entityId,
@@ -1451,6 +1475,12 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
     previous: input.cursor,
     recordedAt: occurredAt,
     patch: {
+      ...(state.scoringContextRef === undefined
+        ? {}
+        : { scoringContextRef: state.scoringContextRef }),
+      ...(state.acceptedScoringRef === undefined
+        ? {}
+        : { acceptedScoringRef: state.acceptedScoringRef }),
       ...(input.cursorPatch ?? {}),
       ...(writtenStageResultRef === undefined ? {} : { lastStageResultRef: writtenStageResultRef }),
     },
@@ -1534,6 +1564,12 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
   const patch = input.statePatch ?? {};
   const resultRef = patch.resultRef ?? state.resultRef;
   const nextState: AssessmentGraphStateV1 = {
+    ...(state.scoringContextRef === undefined
+      ? {}
+      : { scoringContextRef: state.scoringContextRef }),
+    ...(state.acceptedScoringRef === undefined
+      ? {}
+      : { acceptedScoringRef: state.acceptedScoringRef }),
     schemaVersion: "1",
     graphVersion: state.graphVersion,
     parentRiskFlowRunRef: state.parentRiskFlowRunRef,
@@ -1694,7 +1730,15 @@ const waitFor = async (input: {
     status: "waiting",
     previous: cursor,
     recordedAt: occurredAt,
-    patch: { lastWaitingRef: waitingRef },
+    patch: {
+      lastWaitingRef: waitingRef,
+      ...(state.scoringContextRef === undefined
+        ? {}
+        : { scoringContextRef: state.scoringContextRef }),
+      ...(state.acceptedScoringRef === undefined
+        ? {}
+        : { acceptedScoringRef: state.acceptedScoringRef }),
+    },
   });
   const actionId = actionIdFor(run, suffix);
   const waitingResultId =
@@ -2016,6 +2060,7 @@ export const resolveAssessmentEntry = async (input: {
     default: {
       const refs = entryRefsOf({ run, stage: "A0", occurredAt });
       let sourceFieldFacts: readonly RiskInputFactFieldV1[] | undefined;
+      let supplementaryEvidenceReferences: RiskInputFactFieldV1["evidenceReferences"] | undefined;
       const suppliedPreparation = optionalFrozenRef({
         run,
         kind: "assessment-preparation-snapshot",
@@ -2026,7 +2071,7 @@ export const resolveAssessmentEntry = async (input: {
       });
       if (suppliedPreparation !== undefined) {
         const read = ports.engineeringData.readAssessmentPreparationContext;
-        if (run.entryMode !== "assess" || read === undefined) {
+        if ((run.entryMode !== "assess" && run.entryMode !== "reassess") || read === undefined) {
           fail(
             entryIncomplete({
               stage: "A0",
@@ -2065,6 +2110,14 @@ export const resolveAssessmentEntry = async (input: {
           preparation.entryMode !== run.entryMode ||
           preparation.createdBy !== run.actorId ||
           preparation.causalRunRef !== undefined ||
+          (run.entryMode === "assess" && preparation.previousAssessmentRecordRef !== undefined) ||
+          (run.entryMode === "reassess" &&
+            (preparation.previousAssessmentRecordRef === undefined ||
+              run.reassessmentEntry === undefined ||
+              !sameVersionReference(
+                preparation.previousAssessmentRecordRef.reference,
+                run.reassessmentEntry.previousAssessmentRecordRef.reference,
+              ))) ||
           !sameVersionReference(
             preparation.projectRevisionRef.reference,
             refs.projectRevisionRef.reference,
@@ -2100,6 +2153,7 @@ export const resolveAssessmentEntry = async (input: {
           );
         }
         sourceFieldFacts = preparation.sourceFieldFacts;
+        supplementaryEvidenceReferences = preparation.sourceEvidenceReferences;
       }
       // A0 的前驱同样取自已登记的重评入口事实（design D-12），不从冻结引用集合反查。
       const previousAssessmentRecordRef =
@@ -2142,13 +2196,23 @@ export const resolveAssessmentEntry = async (input: {
           ...(previousAssessmentRecordRef === undefined ? {} : { previousAssessmentRecordRef }),
           causalRunRef: run.parentRunRef ?? run.runRef,
           ...(sourceFieldFacts === undefined ? {} : { sourceFieldFacts: [...sourceFieldFacts] }),
+          ...(supplementaryEvidenceReferences === undefined ||
+          supplementaryEvidenceReferences.length === 0
+            ? {}
+            : { supplementaryEvidenceReferences: [...supplementaryEvidenceReferences] }),
           ...(refs.monitoringSnapshotRefs.length === 0
             ? {}
             : { monitoringSnapshotRefs: [...refs.monitoringSnapshotRefs] }),
         },
       });
       if (frozen.kind !== "succeeded") {
-        fail(toAssessmentGraphError({ stage: "A0", error: frozen, occurredAt }));
+        fail(
+          toAssessmentGraphError({
+            stage: "A0",
+            error: frozen.kind === "failed" ? frozen.error : frozen.waiting,
+            occurredAt,
+          }),
+        );
       }
       const result = frozen.result;
       if (result.kind !== "assessment-preparation") {
@@ -2804,6 +2868,143 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
       },
       links: () => [],
     });
+  }
+  if (ports.riskAssessment.scoring !== undefined) {
+    const scoringAction = actionIdFor(run, "A3:scoring");
+    const authorization = await downstreamAuthorizationFor({
+      ports,
+      run,
+      branch: "risk-assessment.prepare-scoring",
+      invocationId: scoringAction,
+    });
+    if (state.assessmentInputSnapshotRef === undefined)
+      fail(contractInvalid({ stage: "A3", detailCode: "assessment-input-missing", occurredAt }));
+    const prepared =
+      state.scoringContextRef === undefined
+        ? await ports.riskAssessment.scoring({
+            kind: "prepare-scoring",
+            commandId: scoringAction,
+            idempotencyKey: scoringAction,
+            projectId: run.projectId,
+            actorId: run.actorId,
+            issuedAt: run.issuedAt,
+            authorization,
+            payload: { assessmentInputSnapshotRef: state.assessmentInputSnapshotRef },
+          })
+        : {
+            kind: "succeeded" as const,
+            result: { kind: "prepared" as const, contextRef: state.scoringContextRef },
+          };
+    if (prepared.kind !== "succeeded")
+      fail(
+        toAssessmentGraphError({
+          stage: "A3",
+          error: prepared.kind === "failed" ? prepared.error : { code: "UPSTREAM_WAITING" },
+          occurredAt,
+        }),
+      );
+    if (prepared.result.kind === "prepared") {
+      state = { ...state, scoringContextRef: prepared.result.contextRef };
+      if (ports.scoringAgent === undefined)
+        fail(
+          contractInvalid({
+            stage: "A3",
+            detailCode: "assessment-scoring-provider-missing",
+            occurredAt,
+          }),
+        );
+      const task = await ports.scoringAgent.ensureTask({
+        run,
+        actionId: actionIdFor(run, "A3:scoring-agent"),
+        frozenInputRef: prepared.result.contextRef,
+      });
+      if (task.kind === "failed")
+        fail(
+          toAssessmentGraphError({
+            stage: "A3",
+            error: { code: "TERMINAL_FAILURE", reasonCode: task.reasonCode, retryable: false },
+            occurredAt,
+          }),
+        );
+      if (task.kind === "waiting")
+        return waitFor({
+          ports,
+          run,
+          state,
+          stage: "A3",
+          cursor,
+          suffix: "A3:scoring",
+          waitingRef: { kind: "agent-task", agentTaskRef: task.agentTaskRef },
+          statePatch: { agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef) },
+        });
+      const reviewTaskRef = state.reviewTaskRefs.find(
+        (ref) => ref.reviewType === "assessment-scoring",
+      );
+      const acceptAction = `${scoringAction}:accept`;
+      const acceptAuthorization = await downstreamAuthorizationFor({
+        ports,
+        run,
+        branch: "risk-assessment.accept-scoring",
+        invocationId: acceptAction,
+      });
+      const accepted = await ports.riskAssessment.scoring({
+        kind: "accept-scoring",
+        commandId: acceptAction,
+        idempotencyKey: acceptAction,
+        projectId: run.projectId,
+        actorId: run.actorId,
+        issuedAt: run.issuedAt,
+        authorization: acceptAuthorization,
+        payload: {
+          contextRef: prepared.result.contextRef,
+          agentTaskRef: task.agentTaskRef,
+          ...(reviewTaskRef === undefined ? {} : { reviewTaskRef }),
+        },
+      });
+      if (accepted.kind !== "succeeded")
+        fail(
+          toAssessmentGraphError({
+            stage: "A3",
+            error: accepted.kind === "failed" ? accepted.error : { code: "UPSTREAM_WAITING" },
+            occurredAt,
+          }),
+        );
+      if (accepted.result.kind === "review-required") {
+        const review =
+          reviewTaskRef ??
+          (await ports.scoringAgent.requestReview({
+            run,
+            candidateRef: accepted.result.candidateRef,
+            contextRef: prepared.result.contextRef,
+          }));
+        return waitFor({
+          ports,
+          run,
+          state,
+          stage: "A3",
+          cursor,
+          suffix: "A3:scoring-review",
+          waitingRef: { kind: "review", reviewTaskRef: review },
+          statePatch: {
+            agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
+            reviewTaskRefs: appendRef(state.reviewTaskRefs, review),
+          },
+        });
+      }
+      if (accepted.result.kind !== "accepted")
+        fail(
+          contractInvalid({
+            stage: "A3",
+            detailCode: "assessment-scoring-not-accepted",
+            occurredAt,
+          }),
+        );
+      state = {
+        ...state,
+        acceptedScoringRef: accepted.result.acceptedScoringRef,
+        agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
+      };
+    }
   }
   const evaluated = await evaluateForRun({ ports, run, state, stage: "A3", occurredAt });
   const stageResult = AssessmentStageResultV1Schema.parse({
@@ -3662,7 +3863,12 @@ const evaluateForRun = async (input: {
       branch: "risk-assessment.evaluate",
       invocationId: evaluateActionId,
     }),
-    payload: { assessmentInputSnapshotRef },
+    payload: {
+      assessmentInputSnapshotRef,
+      ...(input.state.acceptedScoringRef === undefined
+        ? {}
+        : { acceptedScoringRef: input.state.acceptedScoringRef }),
+    },
   });
   if (evaluated.kind === "waiting") {
     // C25 确定性评估不在本阶段产生等待：等待结果按上游等待收口，不静默重试（design D-03/D-08）。

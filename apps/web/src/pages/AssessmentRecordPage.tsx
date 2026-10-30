@@ -307,7 +307,7 @@ export default function AssessmentRecordPage() {
                       <thead>
                         <tr>
                           <th>评估项</th>
-                          <th>实测取值</th>
+                          <th>取值</th>
                           <th>规范化取值</th>
                           <th>基础分</th>
                           <th>P 贡献</th>
@@ -328,8 +328,40 @@ export default function AssessmentRecordPage() {
                               <td>
                                 {indicator.name ?? "名称未登记"}
                                 <small> · 第 {index + 1} 项</small>
+                                {indicator.judgment !== undefined && (
+                                  <>
+                                    <small>
+                                      {indicator.judgment.valueOrigin === "estimate"
+                                        ? "模型估计"
+                                        : "辅助判断"}{" "}
+                                      · {indicator.judgment.levelId}
+                                    </small>
+                                    <p>{indicator.judgment.reason}</p>
+                                    <p>
+                                      {indicator.originalScoringCandidate?.status === "scored"
+                                        ? `原始候选：${indicator.originalScoringCandidate.levelId ?? "—"} · ${indicator.originalScoringCandidate.baseScore ?? "—"} 分`
+                                        : indicator.originalScoringCandidate === undefined
+                                          ? "原始候选不可读"
+                                          : "原始候选：证据不足"}
+                                    </p>
+                                    <small>
+                                      {indicator.judgment.reviewDecisionRef === undefined
+                                        ? "已自动接受"
+                                        : "经人工复核接受"}{" "}
+                                      · 最终 {indicator.baseScore} 分
+                                    </small>
+                                  </>
+                                )}
                               </td>
-                              <td>{scalarText(indicator.actualValue)}</td>
+                              <td
+                                data-indicator-value-state={
+                                  indicator.actualValue === undefined ? "absent" : "present"
+                                }
+                              >
+                                {indicator.actualValue === undefined
+                                  ? "未登记"
+                                  : scalarText(indicator.actualValue)}
+                              </td>
                               <td>
                                 {indicator.canonicalValue}
                                 {indicator.canonicalUnit === undefined

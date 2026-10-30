@@ -28,7 +28,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 
 /** 生成指令固定为模块常量；请求只携带冻结五项上下文的结构化投影，不内联资料正文。 */
 const RISK_CANDIDATE_MODEL_INSTRUCTION =
-  "Generate risk candidates strictly from the frozen five-part identification context in the user message. Return only the structured output defined by the frozen output schema.";
+  "Generate risk candidates strictly from the frozen five-part identification context in the user message. Only mechanisms listed in mechanisms are applicable to this process node; retrieved members are supporting evidence and do not expand that set. Use the published preconditions, triggering factors, evolution paths and consequences, and the supplied evidence text. Do not invent site observations or measurements. Return only the structured output defined by the frozen output schema.";
 
 /** 能力由操作固定，生成与合并分别使用对应分支授权。 */
 const RISK_CANDIDATE_REQUIRED_CAPABILITY_V1 = "risk-identification.run" as const;

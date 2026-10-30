@@ -492,9 +492,24 @@ export const createIdentificationGraphRuntime = (
     // 阶段正文与游标同事务登记，旧游标可能没有可选指针。
     const latestStageRef =
       registeredStageRef ?? cursor.lastStageResultRef ?? checkpointState.lastStageResultRef;
+    const reviewLoopWaitingProven =
+      checkpointState.stage === "I9" &&
+      cursor.stage === "I8" &&
+      cursor.status === "waiting" &&
+      cursor.lastWaitingRef?.kind === "human-review" &&
+      rows.some(
+        (row) =>
+          row.resultKind === "waiting" &&
+          row.projectId === run.projectId &&
+          row.runId === run.runRef.reference.entityId &&
+          row.runVersionId === cursor.runVersionId &&
+          sha256CanonicalJson(row.waitingRef) ===
+            sha256CanonicalJson(toWaitingRef({ waiting: cursor.lastWaitingRef! })),
+      );
     if (
       cursor.stage !== checkpointState.stage &&
       registeredStageRef === undefined &&
+      !reviewLoopWaitingProven &&
       !(
         checkpointState.stage === "I6" &&
         cursor.stage === "I9" &&
@@ -521,7 +536,8 @@ export const createIdentificationGraphRuntime = (
     if (
       stageChanged &&
       (stageResult === undefined ||
-        stageResult.stage !== checkpointState.stage ||
+        (stageResult.stage !== checkpointState.stage &&
+          !(reviewLoopWaitingProven && stageResult.stage === "I8")) ||
         stageResult.runRef.reference.entityId !== run.runRef.reference.entityId ||
         stageResult.runRef.reference.versionId !== run.runRef.reference.versionId)
     )

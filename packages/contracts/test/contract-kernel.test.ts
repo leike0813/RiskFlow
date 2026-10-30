@@ -7,6 +7,7 @@ import {
   ApplicabilityMetadataDimensionSchema,
   ApplicabilityMetadataSchema,
   ApplicabilityConditionsSchema,
+  AssessmentJudgmentRubricSchema,
   AuditInfoSchema,
   CommandEnvelopeSchema,
   CompositeConfidenceSchema,
@@ -475,6 +476,50 @@ describe("评估记录", () => {
         ruleVersion: versionReference,
         reviewStatus: "approved",
       }).success,
+    ).toBe(true);
+
+    const rubric = {
+      instruction: "根据连续墙渗漏迹象判断风险程度",
+      allowNumericEstimation: true,
+      requireReview: false,
+      evidenceRequirements: ["渗漏位置", "渗漏速率"],
+      levels: [
+        { levelId: "controlled", description: "轻微渗水且可控制", minScore: 1, maxScore: 1 },
+        { levelId: "severe", description: "明显涌水或带砂", minScore: 4, maxScore: 5 },
+      ],
+    };
+    expect(AssessmentJudgmentRubricSchema.safeParse(rubric).success).toBe(true);
+    expect(
+      AssessmentJudgmentRubricSchema.safeParse({
+        ...rubric,
+        levels: [rubric.levels[0], { ...rubric.levels[1], levelId: "controlled" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      AssessmentJudgmentRubricSchema.safeParse({
+        ...rubric,
+        levels: [{ ...rubric.levels[0], minScore: 3, maxScore: 2 }],
+      }).success,
+    ).toBe(false);
+
+    const structuredRule = {
+      ruleId: "rule-1",
+      applicabilityConditions: {
+        constructionMethod: ["变径盾构法"],
+        stratumCondition: ["富水软弱地层"],
+        engineeringStage: ["变径空间扩挖"],
+      },
+      indicatorItem: "地下水位",
+      scoringThresholds: [],
+      gradeIntervals: [],
+      exceptionClauses: [],
+      evidenceLocator,
+      ruleVersion: versionReference,
+      reviewStatus: "approved" as const,
+    };
+    expect(StructuredScoringRuleSchema.safeParse(structuredRule).success).toBe(false);
+    expect(
+      StructuredScoringRuleSchema.safeParse({ ...structuredRule, judgmentRubric: rubric }).success,
     ).toBe(true);
   });
 

@@ -58,7 +58,28 @@ const openAiBaseUrl = z
     }
   });
 
-const ollamaBaseUrl = z.literal("http://192.168.13.11:11434");
+const originUrlSchema = z
+  .string()
+  .url()
+  .superRefine((value, context) => {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        context.addIssue({ code: "custom", message: "baseUrl must use http or https" });
+      }
+      if (
+        url.username !== "" ||
+        url.password !== "" ||
+        url.search !== "" ||
+        url.hash !== "" ||
+        (url.pathname !== "" && url.pathname !== "/")
+      ) {
+        context.addIssue({ code: "custom", message: "baseUrl must be an origin" });
+      }
+    } catch {
+      context.addIssue({ code: "custom", message: "baseUrl must be a valid URL" });
+    }
+  });
 
 const networkTiming = (
   config: {
@@ -104,7 +125,7 @@ export const NetworkApiDeploymentConfigV1Schema = z.discriminatedUnion("protocol
   z.strictObject({
     ...networkCommon,
     protocol: z.literal("ollama-embed"),
-    baseUrl: ollamaBaseUrl,
+    baseUrl: originUrlSchema,
     capabilities: z.tuple([z.literal("embed")]),
     embeddingDimensions: positiveSafeInteger,
     expectedServerVersion: z.string().trim().min(1).max(128),
@@ -128,29 +149,6 @@ const capabilitiesSchema = z
   .min(1)
   .max(3)
   .refine((values) => new Set(values).size === values.length, "capabilities must be unique");
-
-const originUrlSchema = z
-  .string()
-  .url()
-  .superRefine((value, context) => {
-    try {
-      const url = new URL(value);
-      if (url.protocol !== "http:" && url.protocol !== "https:") {
-        context.addIssue({ code: "custom", message: "baseUrl must use http or https" });
-      }
-      if (
-        url.username !== "" ||
-        url.password !== "" ||
-        url.search !== "" ||
-        url.hash !== "" ||
-        (url.pathname !== "" && url.pathname !== "/")
-      ) {
-        context.addIssue({ code: "custom", message: "baseUrl must be an origin" });
-      }
-    } catch {
-      context.addIssue({ code: "custom", message: "baseUrl must be a valid URL" });
-    }
-  });
 
 export const LlamaCppDeploymentConfigV1Schema = z
   .strictObject({

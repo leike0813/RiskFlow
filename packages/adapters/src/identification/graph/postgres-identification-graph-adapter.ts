@@ -768,11 +768,12 @@ class IdentificationGraphPersistence {
       throw new IdentificationGraphDeniedError("body-write-capability-not-granted");
     }
     // C04 预写可跨越已回滚的业务事务；新正文或当前授权不能复用旧物理写入的键。
-    const storageCommandId = `${command.commandId}:${sha256CanonicalJson({
+    const writeIdentity = sha256CanonicalJson({
       ...command,
       body,
       authorization: verified,
-    })}`;
+    });
+    const storageCommandId = `${command.commandId}:${writeIdentity}`;
     const result = await this.#artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
         schemaVersion: "1",
@@ -783,7 +784,7 @@ class IdentificationGraphPersistence {
         issuedAt: command.issuedAt,
         authorization: verified,
         requiredCapability,
-        artifactId: command.artifactId,
+        artifactId: `${command.artifactId}:${writeIdentity}`,
         artifactKind: "content",
         purposeCode: IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1[body.bodyKind],
         mediaType: "application/json",
@@ -900,7 +901,12 @@ class IdentificationGraphPersistence {
       });
       if (body.bodyKind !== "stage-result") return undefined;
       const stageResult: IdentificationStageResultV1 = body.stageResult;
-      if (stageResult.stage !== "I5" || stageResult.failedCandidateSetRef !== undefined) continue;
+      if (
+        stageResult.stage !== "I5" ||
+        stageResult.failedCandidateSetRef !== undefined ||
+        stageResult.validatedCandidateSetRef === undefined
+      )
+        continue;
       collected.set(
         referenceKey(stageResult.validatedCandidateSetRef.reference),
         stageResult.validatedCandidateSetRef,

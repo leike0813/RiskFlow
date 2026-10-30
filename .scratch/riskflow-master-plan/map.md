@@ -16,13 +16,14 @@ Label: wayfinder:map
 - MVP 的完成含义是：在一个经确认的工程样例上真实跑通“资料接入 → 知识建模 → LangGraph 风险识别 → P/C 确定性评估 → 预警处置 → Agent 交互 → 证据追溯与人工复核”，具备完整业务界面、审计记录和单机私有部署能力。
 - MVP 可以限制输入格式、知识规模和并发；CAD 深度解析、LoRA、生产级高可用等能力是否进入后续阶段，由完整产品目标和 MVP 实测结果决定。
 - 技术栈基线：TypeScript 全栈；React 前端；Node.js 服务端；`@langchain/langgraph` 是唯一主流程编排核心；共享 Zod Schema 与领域类型。
-- 部署基线：甲方内网完全私有化；工程资料、监测数据和审计数据不依赖公网 SaaS。
-- LLM 服务：统一通过 `llama.cpp` 适配；默认候选 `Qwen3.8-27B`，`Qwen3.8-Flash-Next` 仅作为高配升级候选；最低目标硬件为单张 RTX 4090（24GB）与 128GB 主机内存。
+- 部署基线：当前业务 LLM 默认接入批准的 MiniMax 网络 API；明确要求禁网私有交付时另行批准本地型号、介质、许可和资源并实测，网络验收与本地交付证据分别记录。
+- LLM 服务：统一通过模型网关调用，默认使用 `MiniMax-M3.1-Flash`；Embedding 与 MinerU 专用模型独立配置。当前默认及实施约束以项目 `AGENTS.md` 和 OpenSpec 主规格为准。
 - 业务代码不得绑定模型名称、量化文件或推理服务细节；P/C 评分、风险矩阵、阈值判断和 Schema 校验均为确定性领域逻辑。
 - 界面采用工业风险驾驶舱风格：深蓝灰框架、浅色内容区、红橙黄风险色，面向 1920×1080 汇报投影。
 - 汇报材料需要五张高保真静态截图：风险态势总览、智能 Agent 工作台、LangGraph 智能识别中心、风险评估与预警中心、风险详情/处置建议/证据追溯。界面不显示 Demo、Mock 或模拟数据提示；既有截图规格是早期草案，必须在完整产品界面规格确定后重新校准。
 - 智能 Agent 工作台采用“对话 + 任务执行 + 结构化结果 + 证据引用”，只展示可审计的任务步骤，不暴露模型内部思维链。
-- RiskFlow 采用 Agent-native 横切模式：数据清洗、非结构化知识编制、识别检索审阅、处置建议和偏差超限后的校准建议遵循“确定性产物 → Agent 审阅或候选生成与受限工具行动 → 确定性校验 → 正式产物”；Agent 与人工复核严格区分，常规 P/C、矩阵和预警保持确定性，RI-S57 后不设置同模型 Agent 自审。
+- RiskFlow 采用 Agent-native 横切模式：数据清洗、非结构化知识编制、识别检索审阅、按准则启用的评估评分、处置建议和偏差超限后的校准建议遵循“确定性产物 → Agent 审阅或候选生成与受限工具行动 → 确定性校验 → 正式产物”；Agent 与人工复核严格区分，P/C、矩阵和预警保持确定性，RI-S57 后不设置同模型 Agent 自审。
+- 当前事实：`enable-agent-assisted-risk-assessment` 按已发布逐指标准则完成真实 MiniMax 辅助评分、自动接受、C07 有据改判、缺资料退回及新上下文补资料复验。客观指标、P/C、矩阵、预警和入库保持确定性，历史重放不增加模型调用；原始候选、最终分数与裁决可追溯。见该 change 的 evidence/acceptance.md；合成样本待甲方复核，识别检索和 C38 阻断仍单独保留。
 - 顺序约束：先确定完整产品目标、领域与用例、功能规格和完整界面交互，再派生汇报截图；截图不阻塞数据、模型、部署、验收或 OpenSpec 实施路线。
 
 ## Decisions so far
@@ -47,7 +48,7 @@ Label: wayfinder:map
 - [核实 TypeScript 私有化数据与检索组件](issues/19-typescript-data-retrieval-research.md) — MVP 事实基线为 PostgreSQL SSOT、独立 LangGraph checkpointer schema、事务 Outbox、Qdrant 向量与 BM25 可重建投影、本地不可变文件目录、原生时序分区和关系图投影。
 - [核实 TypeScript 文档解析与前端工程依赖](issues/20-typescript-app-dependencies-research.md) — MVP 采用有界 Node 格式适配器、独立内网 OCR/版面进程与单一 React 工程栈；所有依赖须经真实样例、资源、许可证和断网制品门槛后再由 OpenSpec 固定。
 - [完成完整产品界面 Demo 供汇报截图派生](issues/25-full-product-ui-demo.md) — `demo/` React 工程 25 条路由可运行，覆盖五张汇报页与七项导航 20 个核心页面；五屏 PNG 已取景导出，截图二定稿为全屏 Agent 工作台。
-- [定义 Agent-native 横切运行与治理契约](issues/26-agent-native-operating-contract.md) — 五类必经内嵌任务与交互式 Agent 共用一个受限任务模块；工具、硬预算、类型化增量、失败与审计统一，普通评估预警保持确定性且 RI-S57 后不做同模型自审。
+- [定义 Agent-native 横切运行与治理契约](issues/26-agent-native-operating-contract.md) — 六类内嵌任务与交互式 Agent 共用受限任务模块；评分任务按已发布逐指标准则启用，工具、预算、失败与审计统一，P/C 和预警判定保持确定性，RI-S57 后不做同模型自审。
 - [从完整产品设计派生汇报静态截图方案](issues/07-report-screenshot-design.md) — 五屏从 `demo/` 真实页面取景导出至 `demo/screenshots/`，页面到截图派生关系固定，经 Agent-native 契约终校准无需修订；第二屏定稿 Agent 全屏工作台。
 - [确定 MVP 工程工具链与关键依赖](issues/21-mvp-toolchain-dependencies.md) — 确定单一 pnpm TypeScript monorepo、React/Fastify/LangGraph 工程栈、共享版本化 Schema、数据与解析适配器、测试和边界检查，以及结构化日志派生的中文用户活动视图与离线依赖治理。
 - [确定外部系统、实时监测与 MCP 集成契约](issues/22-external-monitoring-mcp-integration.md) — 统一接入和版本化消息保障事实归属、冻结与审计；实时数据持续接入后按截止点形成快照，具体外部系统与 MCP 能力留待连接对象明确后单独决策。

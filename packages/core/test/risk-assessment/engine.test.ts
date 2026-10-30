@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import { RiskAssessmentRecordSchema } from "@riskflow/contracts/records";
 
-import { evaluateScoringRule, type StructuredScoringRule } from "../../src/scoring-rules/index.js";
+import {
+  StructuredScoringRuleDocumentV1Schema,
+  evaluateScoringRule,
+  type StructuredScoringRule,
+  type StructuredScoringRuleDocumentV1,
+} from "../../src/scoring-rules/index.js";
 import type { AssessmentConfigurationContentV1 } from "../../src/assessment-config/index.js";
 import { parseCanonicalDecimal } from "../../src/assessment-config/index.js";
 import {
+  AcceptedAssessmentScoringSetV1Schema,
   evaluateDeterministicAssessment,
   mapAssessmentRiskLevel,
   materializeIndicatorActualValues,
@@ -14,11 +20,15 @@ import {
   type RiskAssessmentReasonCodeV1,
 } from "../../src/risk-assessment/engine/index.js";
 import {
+  C25_FIXTURE_INPUT_SNAPSHOT_REF,
+  C25_FIXTURE_PROJECT_ID,
   C25_FIXTURE_APPLICABILITY,
   C25_FIXTURE_RECORD_AUDIT,
   C25_FIXTURE_RISK_RECORD_REF,
   c25Configuration,
   c25ConfigurationContent,
+  c25Digest,
+  c25Evidence,
   c25Facts,
   c25Monitoring,
   c25RuleDocument,
@@ -802,3 +812,202 @@ describe("C25 重放与无 Agent 计算链", () => {
 });
 
 export type { AssessmentConfigurationContentV1 };
+
+/* -------------------------------------------------------------------------- */
+/* Agent 判断评分与确定性终态（IP-05）                                        */
+
+const JUDGMENT_RUBRIC = {
+  instruction: "按冻结正文判断围岩自稳能力等级。",
+  allowNumericEstimation: false,
+  requireReview: false,
+  evidenceRequirements: ["正文明确描述围岩自稳能力"],
+  levels: [
+    { levelId: "judge-weak", description: "自稳能力差", minScore: 1, maxScore: 2 },
+    { levelId: "judge-good", description: "自稳能力好", minScore: 4, maxScore: 5 },
+  ],
+} as const;
+
+/** 判断准则规则：没有客观阈值与档位区间，只由已发布准则给出档位与分数。 */
+const rubricRuleDocument = (): StructuredScoringRuleDocumentV1 => {
+  const base = c25RuleDocument(p1Rule(2));
+  const member = base.members[0]!;
+  return StructuredScoringRuleDocumentV1Schema.parse({
+    ...base,
+    members: [
+      {
+        ...member,
+        rule: {
+          ...member.rule,
+          scoringThresholds: [],
+          gradeIntervals: [],
+          judgmentRubric: JUDGMENT_RUBRIC,
+        },
+      },
+    ],
+  });
+};
+
+/** 定性判断指标：没有客观字段映射，事实取值只来自已接受评分。 */
+const rubricConfiguration = (): AssessmentEngineContextV1["configuration"] => {
+  const base = c25Configuration();
+  const possibility = base.indicatorSystem.indicators.find(
+    (indicator) => indicator.indicatorId === "indicator-possibility-1",
+  )!;
+  const ordinalIndicator = {
+    indicatorId: possibility.indicatorId,
+    indicatorType: possibility.indicatorType,
+    group: possibility.group,
+    applicabilityConditions: possibility.applicabilityConditions,
+    quantizationIntervalRef: possibility.quantizationIntervalRef,
+    ...(possibility.name === undefined ? {} : { name: possibility.name }),
+  };
+  return {
+    ...base,
+    indicatorSystem: c25ConfigurationContent("indicator-system", {
+      indicators: base.indicatorSystem.indicators.map((indicator) =>
+        indicator.indicatorId === "indicator-possibility-1"
+          ? { ...ordinalIndicator, valueKind: "ordinal" }
+          : indicator,
+      ),
+    }),
+    fieldMapping: c25ConfigurationContent("indicator-field-mapping", {
+      mappings: base.fieldMapping.mappings.filter(
+        (mapping) => mapping.targetIndicatorId !== "indicator-possibility-1",
+      ),
+    }),
+  };
+};
+
+const rubricContext = (): AssessmentEngineContextV1 => {
+  const base = contextWith({ configuration: rubricConfiguration() });
+  const document = rubricRuleDocument();
+  return {
+    ...base,
+    rules: base.rules.map((entry) =>
+      entry.document.members[0]!.rule.indicatorItem === "indicator-possibility-1"
+        ? { member: { ...entry.member, contentDigest: c25Digest(document) }, document }
+        : entry,
+    ),
+  };
+};
+
+const ACCEPTED_SCORING_REF = {
+  kind: "content-artifact" as const,
+  reference: { entityId: "accepted-scoring-c25", versionId: "1" },
+};
+
+const acceptedScoring = (overrides?: {
+  readonly baseScore?: number;
+  readonly levelId?: string;
+  readonly assessmentInputSnapshotRef?: typeof C25_FIXTURE_INPUT_SNAPSHOT_REF;
+}) =>
+  AcceptedAssessmentScoringSetV1Schema.parse({
+    schemaVersion: "1",
+    projectId: C25_FIXTURE_PROJECT_ID,
+    assessmentInputSnapshotRef:
+      overrides?.assessmentInputSnapshotRef ?? C25_FIXTURE_INPUT_SNAPSHOT_REF,
+    contextRef: {
+      kind: "content-artifact",
+      reference: { entityId: "scoring-context-c25", versionId: "1" },
+    },
+    candidateRef: {
+      kind: "content-artifact",
+      reference: { entityId: "scoring-candidate-c25", versionId: "1" },
+    },
+    agentTaskRef: {
+      kind: "agent-task",
+      reference: { entityId: "scoring-task-c25", versionId: "1" },
+      taskType: "assessment-scoring",
+      triggerMode: "embedded",
+      modelDeploymentRef: c25Version("model-deployment-c25"),
+      promptTemplateRef: c25Version("prompt-template-c25"),
+      toolPolicyRef: c25Version("tool-policy-c25"),
+      budgetPolicyRef: c25Version("budget-policy-c25"),
+      incrementSchemaRef: c25Version("increment-schema-c25"),
+      validationPolicyRef: c25Version("validation-policy-c25"),
+    },
+    items: [
+      {
+        indicatorId: "indicator-possibility-1",
+        status: "scored",
+        levelId: overrides?.levelId ?? "judge-good",
+        baseScore: overrides?.baseScore ?? 5,
+        evidenceReferences: [c25Evidence("judgement-segment-c25")],
+        reason: "冻结正文描述围岩自稳能力良好。",
+        issues: [],
+        evidenceRequirementsCovered: [0],
+      },
+    ],
+  });
+
+describe("C25 Agent 判断评分与确定性终态", () => {
+  it("定性判断指标没有客观映射时按已接受评分参与 P/C 与矩阵", () => {
+    const context = rubricContext();
+    const result = evaluateWithFixtureAudit({
+      ...context,
+      acceptedScoring: acceptedScoring(),
+      acceptedScoringRef: ACCEPTED_SCORING_REF,
+    });
+
+    const judged = result.valueSet.values.find(
+      (value) => value.indicatorId === "indicator-possibility-1",
+    );
+    expect(judged).toMatchObject({
+      valueKind: "ordinal",
+      source: {
+        kind: "agent-judgment",
+        levelId: "judge-good",
+        baseScore: 5,
+        estimated: false,
+        acceptedScoringRef: ACCEPTED_SCORING_REF,
+      },
+    });
+    // 只评分不伪造观测值：判断指标不产生 actualValue。
+    expect(judged?.actualValue).toBeUndefined();
+
+    // 单项分数沿既有十进制加权聚合参与 P/C，并按同一矩阵映射。
+    expect(result.decision.axisScores.possibility).toMatchObject({
+      kind: "weighted-average",
+      score: "2.6",
+      publicScore: 2.6,
+    });
+    expect(result.decision.matrix).toMatchObject(
+      mapAssessmentRiskLevel(
+        context,
+        parseCanonicalDecimal("2.6"),
+        parseCanonicalDecimal("3"),
+      ),
+    );
+
+    const indicator = result.record.indicatorResults.find(
+      (item) => item.indicatorItem === "indicator-possibility-1",
+    );
+    expect(indicator).toMatchObject({
+      baseScore: 5,
+      judgment: {
+        levelId: "judge-good",
+        valueOrigin: "judgment",
+        acceptedScoringRef: ACCEPTED_SCORING_REF,
+      },
+    });
+    expect(indicator?.actualValue).toBeUndefined();
+  });
+
+  it("缺已接受评分集时整次评估关闭失败，不产生正式记录", () => {
+    expectFailure(() => evaluateWithFixtureAudit(rubricContext()), "risk-assessment-indicator-missing");
+  });
+
+  it("同一冻结评分重放得到同一 P/C、矩阵与记录引用", () => {
+    const context = {
+      ...rubricContext(),
+      acceptedScoring: acceptedScoring(),
+      acceptedScoringRef: ACCEPTED_SCORING_REF,
+    };
+    const first = evaluateWithFixtureAudit(context);
+    const second = evaluateWithFixtureAudit(context);
+    expect(second.decisionDigest).toBe(first.decisionDigest);
+    expect(second.recordDigest).toBe(first.recordDigest);
+    expect(second.recordRef.reference.entityId).toBe(first.recordRef.reference.entityId);
+    expect(second.record.likelihoodScore).toBe(first.record.likelihoodScore);
+  });
+});

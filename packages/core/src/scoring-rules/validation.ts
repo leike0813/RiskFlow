@@ -618,6 +618,7 @@ const memberContent = (rule: StructuredScoringRule) => ({
   indicatorItem: rule.indicatorItem,
   scoringThresholds: rule.scoringThresholds,
   gradeIntervals: rule.gradeIntervals,
+  ...(rule.judgmentRubric === undefined ? {} : { judgmentRubric: rule.judgmentRubric }),
   exceptionClauses: rule.exceptionClauses,
   evidenceLocator: rule.evidenceLocator,
   reviewStatus: rule.reviewStatus,
@@ -987,6 +988,9 @@ interface RelationContribution {
   readonly overlap: ScoringRuleOverlapDomainV1;
 }
 
+const rubricIdentity = (rule: StructuredScoringRule): string | null =>
+  rule.judgmentRubric === undefined ? null : sha256CanonicalJson(rule.judgmentRubric);
+
 const relationContributions = (input: {
   readonly left: StructuredScoringRule;
   readonly right: StructuredScoringRule;
@@ -998,6 +1002,11 @@ const relationContributions = (input: {
   const rightThresholds = normalizeScoringThresholds(input.right.scoringThresholds, rightRef);
   const leftGrades = normalizeGradeIntervals(input.left.gradeIntervals, leftRef);
   const rightGrades = normalizeGradeIntervals(input.right.gradeIntervals, rightRef);
+  const leftRubric = rubricIdentity(input.left);
+  const rightRubric = rubricIdentity(input.right);
+  const rubricConflict = leftRubric !== rightRubric;
+  const rubricConclusion =
+    leftRubric === null && rightRubric === null ? {} : { leftRubric, rightRubric };
   const contributions: RelationContribution[] = [];
   const leftNumeric = leftThresholds.filter(
     (value): value is NormalizedScoringThresholdV1 & { kind: "numeric" } =>
@@ -1016,6 +1025,7 @@ const relationContributions = (input: {
           if (domain === undefined) continue;
           const relationKind =
             input.exceptionsConflict ||
+            rubricConflict ||
             leftThreshold.score !== rightThreshold.score ||
             leftGrade.grade !== rightGrade.grade
               ? "conflict"
@@ -1028,6 +1038,7 @@ const relationContributions = (input: {
               leftGrade: leftGrade.grade,
               rightScore: rightThreshold.score,
               rightGrade: rightGrade.grade,
+              ...rubricConclusion,
             }),
             overlap: ScoringRuleOverlapDomainV1Schema.parse({
               indicatorItem: input.left.indicatorItem,
@@ -1065,6 +1076,7 @@ const relationContributions = (input: {
           discreteValue: leftThreshold.value,
           relationKind:
             input.exceptionsConflict ||
+            rubricConflict ||
             leftThreshold.score !== rightThreshold.score ||
             leftDiscreteGrade.grade !== rightDiscreteGrade.grade
               ? "conflict"
@@ -1074,6 +1086,7 @@ const relationContributions = (input: {
             leftGrade: leftDiscreteGrade.grade,
             rightScore: rightThreshold.score,
             rightGrade: rightDiscreteGrade.grade,
+            ...rubricConclusion,
           }),
           overlap: ScoringRuleOverlapDomainV1Schema.parse({
             indicatorItem: input.left.indicatorItem,
@@ -1089,6 +1102,34 @@ const relationContributions = (input: {
         });
       }
     }
+  }
+  const incompleteMapping = (rule: StructuredScoringRule): boolean =>
+    rule.scoringThresholds.length === 0 || rule.gradeIntervals.length === 0;
+  if (
+    (input.left.judgmentRubric !== undefined || input.right.judgmentRubric !== undefined) &&
+    (incompleteMapping(input.left) || incompleteMapping(input.right))
+  ) {
+    const domainIds = (rule: StructuredScoringRule): string[] =>
+      [
+        ...rule.scoringThresholds.map((threshold) => threshold.thresholdId),
+        ...(rule.judgmentRubric?.levels.map((level) => level.levelId) ?? []),
+      ].slice(0, 64);
+    contributions.push({
+      domainType: "numeric",
+      relationKind: input.exceptionsConflict || rubricConflict ? "conflict" : "overlap",
+      conclusionDigest: sha256CanonicalJson({ rubric: true, ...rubricConclusion }),
+      overlap: ScoringRuleOverlapDomainV1Schema.parse({
+        indicatorItem: input.left.indicatorItem,
+        lower: null,
+        lowerInclusive: false,
+        upper: null,
+        upperInclusive: false,
+        leftThresholdIds: domainIds(input.left),
+        rightThresholdIds: domainIds(input.right),
+        leftGradeIds: input.left.gradeIntervals.map((grade) => grade.grade).slice(0, 64),
+        rightGradeIds: input.right.gradeIntervals.map((grade) => grade.grade).slice(0, 64),
+      }),
+    });
   }
   return contributions;
 };

@@ -6,6 +6,7 @@ import {
   type StructuredScoringRule,
 } from "@riskflow/contracts/records";
 import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { AcceptedAssessmentScoringSetV1 } from "../scoring/schema.js";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
   AssessmentBasisReleaseSetRefV1,
@@ -13,6 +14,7 @@ import type {
   AssessmentInputSnapshotRefV1,
   AssessmentPreparationSnapshotRefV1,
   ContractReferenceV1,
+  ContentArtifactRefV1,
   ProjectRevisionRefV1,
   RiskAssessmentRecordRefV1,
 } from "@riskflow/contracts/ports";
@@ -98,6 +100,8 @@ export interface AssessmentConfigurationV1 {
 }
 
 export interface AssessmentEngineContextV1 {
+  readonly acceptedScoring?: AcceptedAssessmentScoringSetV1;
+  readonly acceptedScoringRef?: ContentArtifactRefV1;
   readonly projectId: string;
   readonly projectRevisionRef: ProjectRevisionRefV1;
   readonly preparation: AssessmentPreparationSnapshotV1;
@@ -168,7 +172,8 @@ export interface RiskAssessmentAuditV1 {
 export interface ScoredIndicatorV1 {
   readonly indicatorId: string;
   readonly indicatorType: "发生可能性评估指标" | "后果严重性评估指标";
-  readonly actualValue: ScalarValue;
+  readonly actualValue: ScalarValue | undefined;
+  readonly judgment?: RiskAssessmentRecord["indicatorResults"][number]["judgment"];
   readonly baseScore: CanonicalDecimalValueV1;
   readonly weightedScore: CanonicalDecimalValueV1;
   readonly basisPoints: number;
@@ -466,6 +471,52 @@ export const materializeIndicatorActualValues = (
   const values: IndicatorActualValueV1[] = [];
   for (const indicatorId of [...ruleByIndicator(context).keys()].sort()) {
     const indicator = indicatorDefinition(context, indicatorId);
+    const rule = ruleByIndicator(context).get(indicatorId)!.rule;
+    if (rule.judgmentRubric !== undefined) {
+      const accepted = context.acceptedScoring;
+      const score = accepted?.items.find((item) => item.indicatorId === indicatorId);
+      if (
+        accepted === undefined ||
+        context.acceptedScoringRef === undefined ||
+        score?.status !== "scored" ||
+        score.baseScore === undefined ||
+        score.levelId === undefined ||
+        accepted.projectId !== context.projectId ||
+        refKey(accepted.assessmentInputSnapshotRef) !== refKey(context.inputSnapshotRef)
+      ) {
+        fail("risk-assessment-indicator-missing", context.inputSnapshotRef);
+      }
+      values.push(
+        IndicatorActualValueV1Schema.parse({
+          indicatorId,
+          indicatorType: indicator.indicatorType,
+          valueKind: indicator.valueKind,
+          mappingId: rule.ruleId,
+          source: {
+            kind: "agent-judgment",
+            candidateRef: accepted.candidateRef,
+            acceptedScoringRef: context.acceptedScoringRef,
+            agentTaskId: accepted.agentTaskRef.reference.entityId,
+            levelId: score.levelId,
+            baseScore: score.baseScore,
+            reason: score.reason,
+            estimated: typeof score.judgedValue === "number",
+            ...(accepted.reviewDecisionRef === undefined
+              ? {}
+              : { reviewDecisionRef: accepted.reviewDecisionRef }),
+          },
+          ...(score.judgedValue === undefined
+            ? {}
+            : {
+                actualValue: score.judgedValue,
+                canonicalValue: String(score.judgedValue),
+                ...(score.unit===undefined?{}:{canonicalUnit:score.unit}),
+              }),
+          evidenceReferences: score.evidenceReferences,
+        }),
+      );
+      continue;
+    }
     const candidates = mappingByIndicator.get(indicatorId) ?? [];
     if (candidates.length === 0) {
       fail(
@@ -671,7 +722,29 @@ const scoreAxis = (
     ) {
       fail("risk-assessment-rule-coverage", configurationTargetRef(context, "weight-set"));
     }
-    const evaluation = evaluateScoringRule(ruleEntry.rule, score.actualValue);
+    const source = score.source;
+    const level =
+      source.kind === "agent-judgment"
+        ? ruleEntry.rule.judgmentRubric?.levels.find((item) => item.levelId === source.levelId)
+        : undefined;
+    if (
+      source.kind === "agent-judgment" &&
+      (level === undefined ||
+        source.baseScore < level.minScore ||
+        source.baseScore > level.maxScore)
+    )
+      fail("risk-assessment-rule-coverage", ruleEntry.member.releaseRef);
+    const evaluation =
+      source.kind === "agent-judgment"
+        ? {
+            kind: "evaluated" as const,
+            score: source.baseScore,
+            thresholdId: source.levelId,
+            grade: source.levelId,
+          }
+        : score.actualValue === undefined
+          ? { kind: "rejected" as const }
+          : evaluateScoringRule(ruleEntry.rule, score.actualValue);
     if (evaluation.kind !== "evaluated") {
       fail("risk-assessment-rule-coverage", ruleEntry.member.releaseRef);
     }
@@ -693,6 +766,19 @@ const scoreAxis = (
       thresholdId: evaluation.thresholdId,
       grade: evaluation.grade,
       evidenceReferences: score.evidenceReferences,
+      ...(source.kind !== "agent-judgment"
+        ? {}
+        : {
+            judgment: {
+              levelId: source.levelId,
+              reason: source.reason,
+              candidateRef: source.candidateRef,
+              acceptedScoringRef: source.acceptedScoringRef,
+              agentTaskId: source.agentTaskId,
+              ...(source.reviewDecisionRef===undefined?{}:{reviewDecisionRef:source.reviewDecisionRef}),
+              valueOrigin: source.estimated ? ("estimate" as const) : ("judgment" as const),
+            },
+          }),
     });
   }
   if (perIndicator.length === 0) {
@@ -1030,11 +1116,12 @@ export const buildRiskAssessmentRecord = (
       .sort((left, right) => (left.indicatorId < right.indicatorId ? -1 : 1))
       .map((item) => ({
         indicatorItem: item.indicatorId,
-        actualValue: item.actualValue,
+        ...(item.actualValue===undefined?{}:{actualValue:item.actualValue}),
         baseScore: decimalToNearestNumber(item.baseScore),
         weightedScore: item.publicWeightedScore,
         ruleVersion: item.rule.ruleVersion,
         evidenceReferences: [...item.evidenceReferences],
+        ...(item.judgment === undefined ? {} : { judgment: item.judgment }),
       })),
     triggerIndicators: input.triggers.map((trigger) => ({
       indicatorItem: trigger.indicatorItem,

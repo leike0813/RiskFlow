@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { postQuery } from "../src/api/client.js";
+import {
+  prepareStartAssessment,
+  readIdentificationRun,
+  sendStartAssessment,
+} from "../src/api/operations.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 
@@ -28,8 +33,100 @@ import {
   readEngineeringWorkspaceContext,
   sendEngineeringWorkspaceRevision,
 } from "../src/api/engineeringWorkspace.js";
+import {
+  buildScoringRevision,
+  prepareScoringRevision,
+  readAssessmentScoringReview,
+  sendScoringRevision,
+  type ScoringCandidateView,
+  type ScoringContextView,
+  type ScoringItemDraft,
+} from "../src/api/assessmentScoring.js";
 
 const NOW = "2026-01-01T00:00:00.000Z";
+
+describe("assessment preparation submission", () => {
+  it.each(["assess", "reassess"] as const)(
+    "freezes declared fields before %s and retries original envelopes",
+    async (mode) => {
+      const ref = (kind: string) => ({ kind, reference: { entityId: kind, versionId: "1" } });
+      const input = {
+        commandId: `declared-${mode}`,
+        graphVersion: ref("graph").reference,
+        retryPolicyRef: ref("retry").reference,
+        riskInput: ref("standardized-risk-record"),
+        spatialScopeRef: ref("spatial-scope"),
+        projectRevisionRef: ref("project-revision"),
+        applicabilityMetadataSnapshotRef: ref("applicability-metadata-snapshot"),
+        riskSourceVersionRefs: [ref("source-version")],
+        sourceFieldFacts: [
+          {
+            documentType: "construction-log",
+            fieldPath: ["support", "facePressureKpa"],
+            value: 126,
+            evidenceReferences: [
+              {
+                sourceVersion: ref("source-version").reference,
+                locator: { sourceSegmentId: "segment" },
+              },
+            ],
+          },
+        ],
+        ...(mode === "reassess"
+          ? {
+              previousAssessmentRecordRef: ref("risk-assessment-record"),
+              reason: "monitoring-snapshot" as const,
+              changedInputRefs: [ref("monitoring-snapshot") as ContractReferenceV1],
+            }
+          : {}),
+      };
+      const prepared = prepareStartAssessment("project-1", input);
+      const calls: { url: string; body: string }[] = [];
+      let failed = false;
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        calls.push({ url: String(url), body: String(init?.body) });
+        if (failed)
+          return new Response(JSON.stringify({ error: { code: "BUSINESS_BLOCKED" } }), {
+            status: 409,
+            headers: { "content-type": "application/json" },
+          });
+        return new Response(
+          JSON.stringify({
+            kind: "succeeded",
+            result: String(url).includes("assessment-preparation")
+              ? {
+                  kind: "assessment-preparation",
+                  assessmentPreparationSnapshotRef: ref("assessment-preparation-snapshot"),
+                }
+              : { workflowRunRef: ref("workflow-run"), disposition: "created" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+      try {
+        expect(calls).toHaveLength(0);
+        await sendStartAssessment(prepared);
+        await sendStartAssessment(prepared);
+        expect(calls[0]?.url).toContain("engineering-data.assessment-preparation");
+        expect(calls[1]?.url).toContain("workflow.start-run");
+        expect(JSON.parse(calls[0]!.body).payload).toMatchObject({
+          sourceFieldFacts: input.sourceFieldFacts,
+          entryMode: mode,
+        });
+        expect(JSON.parse(calls[1]!.body).payload.assessmentPreparationSnapshotRef).toEqual(
+          ref("assessment-preparation-snapshot"),
+        );
+        expect(calls[0]?.body).toBe(calls[2]?.body);
+        expect(calls[1]?.body).toBe(calls[3]?.body);
+        failed = true;
+        await expect(sendStartAssessment(prepared)).rejects.toBeInstanceOf(C09HttpError);
+        expect(calls).toHaveLength(5);
+      } finally {
+        fetcher.mockRestore();
+      }
+    },
+  );
+});
 const resultRef: ContractReferenceV1 = {
   kind: "source-delivery",
   reference: { entityId: "delivery-1", versionId: "v1" },
@@ -489,5 +586,466 @@ describe("C37 闭合 system operation", () => {
         decode: (response) => response,
       }).requiresSession,
     ).toBe(true);
+  });
+});
+
+describe("identification run review-group read", () => {
+  it("sends the exact group and decodes candidate body", async () => {
+    const reviewGroupRef = {
+      kind: "identification-group" as const,
+      reference: { entityId: "group-1", versionId: "v3" },
+    };
+    const output = {
+      riskSource: "source-1",
+      riskFactor: "factor-1",
+      riskEvent: "event-1",
+      riskElementRelations: [
+        { sourceElement: "source-1", relation: "triggers", targetElement: "event-1" },
+      ],
+      evidenceLocator: { sourceSegmentId: "segment-1" },
+      modelConfidence: 0.87,
+    };
+    const calls: { url: string; body: string }[] = [];
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      calls.push({ url: String(url), body: String(init?.body) });
+      return new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            kind: "run-read",
+            runRef: { kind: "workflow-run", reference: { entityId: "run-1", versionId: "v1" } },
+            stage: "review",
+            status: "waiting",
+            stageEntries: [],
+            workItemCoverage: [],
+            mergeGroups: [],
+            agentTaskRefs: [],
+            reviewTaskRefs: [],
+            resultCounts: {
+              plannedWorkItemCount: 1,
+              completedWorkItemCount: 1,
+              failedWorkItemCount: 0,
+              zeroResultCount: 0,
+              acceptedCount: 0,
+              pendingReviewCount: 1,
+              rejectedCount: 0,
+            },
+            acceptedRiskRecordRefs: [],
+            pendingReviewGroupRefs: [reviewGroupRef],
+            rejectedGroupRefs: [],
+            revisedCandidateRefs: [
+              {
+                kind: "identification-candidate-set",
+                reference: { entityId: "candidate-set-1", versionId: "v2" },
+              },
+            ],
+            reviewCandidates: [
+              {
+                candidateRef: {
+                  kind: "content-artifact",
+                  reference: { entityId: "candidate-artifact-1", versionId: "v1" },
+                },
+                candidateId: "candidate-1",
+                candidateVersion: 2,
+                nodeId: "node-1",
+                output,
+              },
+            ],
+            startedBy: "account-1",
+            startedAt: NOW,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      const run = await readIdentificationRun("project-1", {
+        runId: "run-1",
+        reviewGroupRef,
+      });
+      expect(calls[0]?.url).toContain("risk-identification.run-read");
+      expect(JSON.parse(calls[0]!.body).payload).toEqual({
+        runId: "run-1",
+        reviewGroupRef,
+      });
+      expect(run.reviewCandidates?.[0]).toMatchObject({
+        candidateId: "candidate-1",
+        candidateVersion: 2,
+        nodeId: "node-1",
+        output,
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+});
+
+const scoringEvidenceReference = {
+  locator: { sourceSegmentId: "S1" },
+  sourceVersion: { entityId: "source-1", versionId: "v1" },
+} as const;
+
+const scoringContextFixture: ScoringContextView = {
+  indicators: [
+    {
+      indicatorId: "IND-1",
+      name: "围岩变形",
+      valueKind: "numeric",
+      canonicalUnit: "mm",
+      rubric: {
+        instruction: "按监测变形量判断",
+        allowNumericEstimation: true,
+        requireReview: true,
+        evidenceRequirements: ["监测数值", "量测单位"],
+        levels: [
+          { levelId: "L1", description: "轻微", minScore: 20, maxScore: 40 },
+          { levelId: "L2", description: "明显", minScore: 40, maxScore: 60 },
+        ],
+      },
+    },
+    {
+      indicatorId: "IND-2",
+      name: "支护完好性",
+      valueKind: "ordinal",
+      rubric: {
+        instruction: "按现场检查记录判断",
+        allowNumericEstimation: false,
+        requireReview: false,
+        evidenceRequirements: ["现场检查记录"],
+        levels: [{ levelId: "L1", description: "完好", minScore: 80, maxScore: 100 }],
+      },
+    },
+    {
+      indicatorId: "IND-3",
+      name: "超前支护",
+      valueKind: "ordinal",
+      rubric: {
+        instruction: "按超前支护记录判断",
+        allowNumericEstimation: false,
+        requireReview: false,
+        evidenceRequirements: ["超前支护记录"],
+        levels: [{ levelId: "L1", description: "到位", minScore: 80, maxScore: 100 }],
+      },
+    },
+  ],
+  evidence: [
+    {
+      evidenceId: "E1",
+      evidenceReference: scoringEvidenceReference,
+      text: "监测变形量 12mm",
+    },
+    {
+      evidenceId: "E2",
+      evidenceReference: {
+        locator: { sourceSegmentId: "S2" },
+        sourceVersion: { entityId: "source-1", versionId: "v1" },
+      },
+      text: "现场检查记录缺失",
+    },
+  ],
+};
+
+const scoringCandidateFixture: ScoringCandidateView = {
+  items: [
+    {
+      indicatorId: "IND-1",
+      status: "scored",
+      levelId: "L2",
+      baseScore: 50,
+      judgedValue: 12,
+      unit: "mm",
+      evidenceReferences: [scoringEvidenceReference],
+      reason: "监测值落在明显变形区间",
+      issues: [],
+      evidenceRequirementsCovered: [0],
+    },
+    {
+      indicatorId: "IND-2",
+      status: "scored",
+      levelId: "L1",
+      baseScore: 90,
+      evidenceReferences: [
+        {
+          locator: { sourceSegmentId: "S2" },
+          sourceVersion: { entityId: "source-1", versionId: "v1" },
+        },
+      ],
+      reason: "现场检查记录显示支护完好",
+      issues: [],
+      evidenceRequirementsCovered: [0],
+    },
+    {
+      indicatorId: "IND-3",
+      status: "insufficient-evidence",
+      evidenceReferences: [],
+      reason: "缺少超前支护记录",
+      issues: ["insufficient-evidence"],
+      evidenceRequirementsCovered: [],
+    },
+  ],
+};
+
+const scoringDraftOf = (patch: Partial<ScoringItemDraft>): ScoringItemDraft => ({
+  levelId: "L2",
+  baseScore: "50",
+  judgedValue: "12",
+  reason: "监测值落在明显变形区间",
+  evidenceIds: ["E1"],
+  coveredRequirements: [],
+  ...patch,
+});
+
+describe("评分复核窄读与修订命令", () => {
+  it("评分读只发 scoring-read 操作并按评分工件解码", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      calls.push({ url: String(url), body: String(init?.body) });
+      return new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            kind: "scoring-read",
+            contextRef: {
+              kind: "content-artifact",
+              reference: { entityId: "context-1", versionId: "v1" },
+            },
+            candidateRef: {
+              kind: "content-artifact",
+              reference: { entityId: "candidate-1", versionId: "v1" },
+            },
+            context: {
+              indicators: scoringContextFixture.indicators.map((indicator) => ({
+                indicatorId: indicator.indicatorId,
+                name: indicator.name,
+                valueKind: indicator.valueKind,
+                ...(indicator.canonicalUnit === undefined
+                  ? {}
+                  : { canonicalUnit: indicator.canonicalUnit }),
+                rule: { judgmentRubric: indicator.rubric },
+              })),
+              evidence: scoringContextFixture.evidence,
+            },
+            candidate: { items: scoringCandidateFixture.items },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      const review = await readAssessmentScoringReview("project-1", {
+        contextRef: { entityId: "context-1", versionId: "v1" },
+        candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      });
+      expect(calls[0]?.url).toContain("/queries/risk-assessment.read");
+      expect(JSON.parse(calls[0]!.body).payload).toEqual({
+        operation: "scoring-read",
+        contextRef: {
+          kind: "content-artifact",
+          reference: { entityId: "context-1", versionId: "v1" },
+        },
+        candidateRef: {
+          kind: "content-artifact",
+          reference: { entityId: "candidate-1", versionId: "v1" },
+        },
+      });
+      expect(review.context.indicators[0]?.rubric.levels[1]?.levelId).toBe("L2");
+      expect(review.candidate.items[0]?.evidenceReferences[0]?.locator.sourceSegmentId).toBe("S1");
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("修订命令走评分所有者分支，载荷不带 kind 包装且每次编辑取新身份", () => {
+    const input = {
+      projectId: "project-1",
+      contextRef: { entityId: "context-1", versionId: "v1" },
+      candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      items: [
+        {
+          indicatorId: "IND-1",
+          levelId: "L2",
+          baseScore: 50,
+          reason: "改判依据",
+          evidenceReferences: [scoringEvidenceReference],
+          evidenceRequirementsCovered: [0],
+        },
+      ],
+    };
+    const first = prepareScoringRevision(input);
+    const second = prepareScoringRevision(input);
+    expect(first.branch).toBe("risk-assessment.revise-scoring");
+    expect(first.envelope.payload).not.toHaveProperty("kind");
+    expect(first.envelope.payload.contextRef).toEqual({
+      kind: "content-artifact",
+      reference: { entityId: "context-1", versionId: "v1" },
+    });
+    expect(first.envelope.idempotencyKey).toBe(first.envelope.commandId);
+    expect(first.envelope.commandId).not.toBe(second.envelope.commandId);
+  });
+
+  it("修订成功取回新候选引用，服务端失败按其错误码收口", async () => {
+    const prepared = prepareScoringRevision({
+      projectId: "project-1",
+      contextRef: { entityId: "context-1", versionId: "v1" },
+      candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      items: [
+        {
+          indicatorId: "IND-1",
+          levelId: "L2",
+          baseScore: 50,
+          reason: "改判依据",
+          evidenceReferences: [scoringEvidenceReference],
+          evidenceRequirementsCovered: [0],
+        },
+      ],
+    });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toContain("/commands/risk-assessment.revise-scoring");
+      expect(JSON.parse(String(init?.body)).payload).not.toHaveProperty("kind");
+      return new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            kind: "revised",
+            candidateRef: {
+              kind: "content-artifact",
+              reference: { entityId: "candidate-2", versionId: "v2" },
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      await expect(sendScoringRevision(prepared)).resolves.toEqual({
+        candidateRef: { entityId: "candidate-2", versionId: "v2" },
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+
+    const failing = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    try {
+      await expect(sendScoringRevision(prepared)).rejects.toBeInstanceOf(C09HttpError);
+    } finally {
+      failing.mockRestore();
+    }
+  });
+
+  it("改判载荷只提交实际改判项，缺证据与未确认覆盖都不放行", () => {
+    const unchanged = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: { "IND-1": scoringDraftOf({}) },
+    });
+    expect(unchanged.ok).toBe(false);
+    expect(unchanged.items).toHaveLength(0);
+
+    const revised = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: {
+        "IND-1": scoringDraftOf({ baseScore: "45", coveredRequirements: [0] }),
+        "IND-2": scoringDraftOf({
+          levelId: "L1",
+          baseScore: "90",
+          judgedValue: "",
+          evidenceIds: ["E2"],
+          reason: "现场检查记录显示支护完好",
+          coveredRequirements: [0],
+        }),
+        "IND-3": scoringDraftOf({ levelId: "", baseScore: "", judgedValue:"", reason:"", evidenceIds:[] }),
+      },
+    });
+    expect(revised.ok).toBe(true);
+    expect(revised.items).toHaveLength(1);
+    expect(revised.items[0]).toMatchObject({
+      indicatorId: "IND-1",
+      levelId: "L2",
+      baseScore: 45,
+      reason: "监测值落在明显变形区间",
+      evidenceRequirementsCovered: [0],
+    });
+    expect(revised.items[0]?.evidenceReferences).toEqual([scoringEvidenceReference]);
+
+    const recoverable = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts:{"IND-3":scoringDraftOf({levelId:"L1",baseScore:"85",judgedValue:"",reason:"复核原资料并补充本项工程依据",evidenceIds:["E2"],coveredRequirements:[0]})},
+    });
+    expect(recoverable.ok).toBe(true);
+    expect(recoverable.items[0]).toMatchObject({indicatorId:"IND-3",levelId:"L1",baseScore:85});
+
+    const withoutEvidence = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: {
+        "IND-1": scoringDraftOf({
+          baseScore: "45",
+          evidenceIds: [],
+          coveredRequirements: [0],
+        }),
+      },
+    });
+    expect(withoutEvidence.ok).toBe(false);
+    expect(withoutEvidence.issues[0]?.message).toContain("不能凭经验给分");
+
+    const withoutCoverage = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: { "IND-1": scoringDraftOf({ baseScore: "45" }) },
+    });
+    expect(withoutCoverage.ok).toBe(false);
+    expect(withoutCoverage.issues[0]?.message).toContain("证据要求");
+
+    const outOfRange = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: {
+        "IND-1": scoringDraftOf({
+          baseScore: "90",
+          coveredRequirements: [0],
+        }),
+      },
+    });
+    expect(outOfRange.ok).toBe(false);
+    expect(outOfRange.issues[0]?.message).toContain("之间");
+
+    const withEstimate = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: {
+        "IND-1": scoringDraftOf({
+          baseScore: "45",
+          judgedValue: "13",
+          coveredRequirements: [0],
+        }),
+      },
+    });
+    expect(withEstimate.ok).toBe(true);
+    expect(withEstimate.items[0]?.judgedValue).toBe(13);
+    expect(withEstimate.items[0]?.unit).toBe("mm");
+
+    const forbiddenEstimate = buildScoringRevision({
+      context: scoringContextFixture,
+      candidate: scoringCandidateFixture,
+      drafts: {
+        "IND-2": scoringDraftOf({
+          levelId: "L1",
+          baseScore: "85",
+          judgedValue: "88",
+          evidenceIds: ["E2"],
+          coveredRequirements: [0],
+        }),
+      },
+    });
+    expect(forbiddenEstimate.ok).toBe(false);
+    expect(forbiddenEstimate.issues[0]?.message).toContain("不允许数值估计");
   });
 });

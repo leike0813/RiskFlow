@@ -453,6 +453,209 @@ const countWriteFacts = async (): Promise<Record<string, string>> =>
   ).rows[0] as Record<string, string>;
 
 describe("C30 workflow registration adapter", () => {
+  it("IP12 不同预写命令复用字节并保留独立清单", async () => {
+    const base = {
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      issuedAt: TIMESTAMP,
+      artifactId: "ip12-workflow-body",
+      authorization: AUTHORIZATION,
+      body: {
+        bodyKind: "run-state" as const,
+        runState: runState({ runVersionId: BODY_RUN_VERSION_ID, status: "running" }),
+      },
+    };
+    const commands = ["a", "b"].map((suffix) => ({
+      ...base,
+      commandId: `ip12-workflow-${suffix}`,
+      invocationId: `ip12-workflow-${suffix}`,
+    }));
+    const refs = await Promise.all(
+      commands.map((command) => fixture.adapter.bodies.putBody(command)),
+    );
+    expect(refs[0]!.reference.versionId).toBe(refs[1]!.reference.versionId);
+    expect(refs[0]!.reference.entityId).not.toBe(refs[1]!.reference.entityId);
+    expect(await fixture.adapter.bodies.putBody(commands[0]!)).toEqual(refs[0]);
+  }, 120_000);
+
+  it("lists only A3 assessment-scoring waits in bounded stable pages without writes", async () => {
+    const taskRefFor = (suffix: string, taskType: "assessment-scoring" | "retrieval-review") => ({
+      kind: "agent-task" as const,
+      reference: { entityId: `waiting-task-${suffix}`, versionId: "v1" },
+      taskType,
+      triggerMode: "embedded" as const,
+      modelDeploymentRef: { entityId: "model", versionId: "v1" },
+      promptTemplateRef: { entityId: "prompt", versionId: "v1" },
+      toolPolicyRef: { entityId: "tools", versionId: "v1" },
+      budgetPolicyRef: { entityId: "budget", versionId: "v1" },
+      incrementSchemaRef: { entityId: "increment", versionId: "v1" },
+      validationPolicyRef: { entityId: "validation", versionId: "v1" },
+    });
+    const waitingRowFor = (
+      suffix: string,
+      runId: string,
+      stage: "A3" | "A8",
+      waitingRef: NonNullable<WorkflowGraphResultRowV1["waitingRef"]>,
+    ) => ({
+      ...resultRowFor("waiting", suffix),
+      runId,
+      stage,
+      waitingRef,
+      resultId: `waiting-directory-${suffix}`,
+      resultVersionId: sha(`waiting-directory-version:${suffix}`),
+      commandId: `waiting-directory-${suffix}`,
+      idempotencyKey: `waiting-directory-${suffix}`,
+      auditEntryId: "waiting-directory-audit",
+    });
+    const scoringRows = Array.from({ length: 52 }, (_, index) => {
+      const suffix = String(index).padStart(2, "0");
+      return waitingRowFor(
+        `scoring-${suffix}`,
+        `risk-flow-run:${PROJECT_ID}:scoring-wait-${suffix}`,
+        "A3",
+        { kind: "agent-task", agentTaskRef: taskRefFor(suffix, "assessment-scoring") },
+      );
+    });
+    const noiseRows = [
+      waitingRowFor("noise-type", `risk-flow-run:${PROJECT_ID}:noise-type`, "A3", {
+        kind: "agent-task",
+        agentTaskRef: taskRefFor("noise-type", "retrieval-review"),
+      }),
+      waitingRowFor("noise-kind", `risk-flow-run:${PROJECT_ID}:noise-kind`, "A3", {
+        kind: "review",
+        reviewTaskRef: {
+          kind: "review-task",
+          reference: { entityId: "waiting-review", versionId: "v1" },
+          reviewType: "assessment-scoring",
+          targetRef: {
+            kind: "content-artifact",
+            reference: { entityId: "waiting-review-candidate", versionId: "v1" },
+          },
+          waitingRunRef: {
+            kind: "workflow-run",
+            reference: { entityId: "waiting-review-run", versionId: "v1" },
+          },
+        },
+      }),
+      waitingRowFor("noise-stage", `risk-flow-run:${PROJECT_ID}:noise-stage`, "A8", {
+        kind: "agent-task",
+        agentTaskRef: taskRefFor("noise-stage", "assessment-scoring"),
+      }),
+    ];
+    const rows = [...scoringRows, ...noiseRows];
+    await fixture.transactionUnit.execute(
+      {
+        projectId: PROJECT_ID,
+        commandKind: "workflow.register-row",
+        commandId: "waiting-directory",
+        idempotencyKey: "waiting-directory",
+        payload: {},
+        actorRef: ACTOR_ID,
+        authorizationContextRef: AUTHORIZATION.authorizationContextRef,
+        issuedAt: TIMESTAMP,
+      },
+      async (context) => {
+        for (const row of rows) {
+          expect(
+            await fixture.adapter.registrationStore.registerRow(
+              { row, occurredAt: row.recordedAt },
+              context,
+            ),
+          ).toEqual({ kind: "registered", replayed: false });
+          // 生产 wait 事务在 waiting 行后写同版本 run-state；它不能把自身等待筛掉。
+          if (row.stage === "A3" && row.waitingRef.kind === "agent-task") {
+            const stateRow = {
+              ...resultRowFor("run-state", `${row.resultId}:state`),
+              runId: row.runId,
+              runVersionId: row.runVersionId,
+              stage: "A3" as const,
+              auditEntryId: row.auditEntryId,
+              resultId: `${row.resultId}:state`,
+              resultVersionId: row.runVersionId,
+              commandId: `${row.commandId}:state`,
+              idempotencyKey: `${row.idempotencyKey}:state`,
+            };
+            expect(
+              await fixture.adapter.registrationStore.registerRow(
+                { row: stateRow, occurredAt: row.recordedAt },
+                context,
+              ),
+            ).toEqual({ kind: "registered", replayed: false });
+          }
+        }
+        return {
+          resultRef: RUN_REF,
+          audit: {
+            auditEntryId: "waiting-directory-audit",
+            projectId: PROJECT_ID,
+            action: "workflow.register-row",
+            targetRef: RUN_REF,
+            actorRef: ACTOR_ID,
+            authorizationContextRef: AUTHORIZATION.authorizationContextRef,
+            occurredAt: TIMESTAMP,
+            recordedAt: TIMESTAMP,
+            version: RUN_REF.reference,
+            commandId: "waiting-directory",
+            idempotencyKey: "waiting-directory",
+          },
+          events: [],
+        };
+      },
+    );
+
+    const before = await countWriteFacts();
+    const first = await fixture.adapter.listAssessmentScoringWaits({});
+    const second = await fixture.adapter.listAssessmentScoringWaits({
+      afterRunId: first.at(-1)?.runId,
+    });
+    const after = await countWriteFacts();
+
+    expect(first.map(({ runId }) => runId)).toEqual(
+      scoringRows.slice(0, 50).map(({ runId }) => runId),
+    );
+    expect(second.map(({ runId }) => runId)).toEqual(
+      scoringRows.slice(50).map(({ runId }) => runId),
+    );
+    expect([...first, ...second]).toEqual(
+      scoringRows.map(({ runId, waitingRef }) => ({
+        projectId: PROJECT_ID,
+        runId,
+        agentTaskRef: waitingRef.kind === "agent-task" ? waitingRef.agentTaskRef : undefined,
+      })),
+    );
+    expect(after).toEqual(before);
+
+    const resumedRunVersionId = sha("waiting-directory-scoring-00-resumed");
+    await registerWithinTransaction({
+      row: {
+        ...resultRowFor("run-state", "scoring-00-resumed"),
+        runId: scoringRows[0]!.runId,
+        runVersionId: resumedRunVersionId,
+        resultVersionId: resumedRunVersionId,
+        resultId: "waiting-directory-scoring-00-resumed",
+        commandId: "waiting-directory-scoring-00-resumed",
+        idempotencyKey: "waiting-directory-scoring-00-resumed",
+        auditEntryId: "waiting-directory-scoring-00-resumed",
+        stage: "A5",
+      },
+    });
+
+    const beforePruned = await countWriteFacts();
+    const prunedFirst = await fixture.adapter.listAssessmentScoringWaits({});
+    const prunedSecond = await fixture.adapter.listAssessmentScoringWaits({
+      afterRunId: prunedFirst.at(-1)?.runId,
+    });
+    const afterPruned = await countWriteFacts();
+    expect([...prunedFirst, ...prunedSecond]).toEqual(
+      scoringRows.slice(1).map(({ runId, waitingRef }) => ({
+        projectId: PROJECT_ID,
+        runId,
+        agentTaskRef: waitingRef.kind === "agent-task" ? waitingRef.agentTaskRef : undefined,
+      })),
+    );
+    expect(afterPruned).toEqual(beforePruned);
+  });
+
   it("locates an event parent by exact child lineage and proves consumed inputs without writes", async () => {
     const parent = { ...RUN_REF, reference: { ...RUN_REF.reference, entityId: "event-parent" } };
     const child = { ...RUN_REF, reference: { ...RUN_REF.reference, entityId: "event-child" } };
@@ -2184,9 +2387,9 @@ describe("C30 workflow registration adapter", () => {
         stage: "assessment",
         status: "completed",
         stages: [
-          { stageCode: "A0", state: "A0" },
-          { stageCode: "A5", state: "A5" },
-          { stageCode: "A9", state: "A9" },
+          { stageCode: "A0", state: "recorded" },
+          { stageCode: "A5", state: "recorded" },
+          { stageCode: "A9", state: "recorded" },
         ],
       });
       expect(childView.projection.stages.every((item) => item.stageResultRef !== undefined)).toBe(
@@ -2641,6 +2844,27 @@ describe("C30 workflow registration adapter", () => {
       queryResultVersionId: registration.queryResultVersionId,
     });
     expect(stored?.queryType).toBe("run-view");
+    const trace = {
+      ...registration,
+      queryResultId: "query-trace-snapshot",
+      queryResultVersionId: "1",
+      queryType: "trace-chain",
+      traceLinkIds: ["link-a"],
+      auditEntryId: "query-trace-snapshot:audit",
+    };
+    await fixture.adapter.registrationStore.registerQuery({ registration: trace });
+    await fixture.adapter.registrationStore.registerQuery({
+      registration: { ...trace, traceLinkIds: ["link-b"] },
+    });
+    expect(
+      (
+        await fixture.adapter.registrationStore.readQuery({
+          projectId: PROJECT_ID,
+          queryResultId: trace.queryResultId,
+          queryResultVersionId: "1",
+        })
+      )?.traceLinkIds,
+    ).toEqual(["link-a"]);
 
     const conflicting = {
       ...registration,

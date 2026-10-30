@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ContractReferenceV1Schema, type ContractReferenceV1 } from "@riskflow/contracts/ports";
+import {
+  ContractReferenceV1Schema,
+  type ContractReferenceV1,
+  type RiskInputFactFieldV1,
+} from "@riskflow/contracts/ports";
+import type { EvidenceReference } from "@riskflow/contracts/common";
 import {
   WORKFLOW_REASSESSMENT_REASONS_V1,
   type WorkflowReassessmentReasonV1,
@@ -23,6 +28,7 @@ import {
   readEngineeringContext,
   readMonitoringSeriesDetail,
   readPendingRiskCatalog,
+  readRiskRecord,
   readReassessmentHistory,
   sendStartAssessment,
   type EngineeringContextView,
@@ -44,6 +50,7 @@ import {
   type AssessmentSelectionUpdateV1,
 } from "./assessmentShared";
 import "./assessment-response.css";
+import AssessmentSourceFields from "./AssessmentSourceFields";
 
 /** 变化引用总量上限：结构化选项与粘贴共用同一份边界。 */
 const CHANGED_INPUT_MAX = 64;
@@ -621,6 +628,36 @@ export default function AssessmentStartSection() {
   );
   const revisionRef =
     context.state.kind === "ready" ? (context.state.value.currentProjectRevisionRef ?? null) : null;
+  const fieldScopeKey = JSON.stringify([
+    selector.projectId,
+    revisionRef,
+    scope,
+    riskInput,
+    applicability,
+  ]);
+  const [fieldInput, setFieldInput] = useState<{
+    key: string;
+    fields: readonly RiskInputFactFieldV1[];
+    draft: string;
+    evidence: readonly EvidenceReference[];
+  }>({ key: "", fields: [], draft: "", evidence: [] });
+  if (fieldInput.key !== fieldScopeKey) {
+    setFieldInput({ key: fieldScopeKey, fields: [], draft: "", evidence: [] });
+  }
+  const sourceFieldFacts = fieldInput.key === fieldScopeKey ? fieldInput.fields : [];
+  const sourceFieldDraft = fieldInput.key === fieldScopeKey ? fieldInput.draft : "";
+  const supplementaryEvidenceReferences =
+    fieldInput.key === fieldScopeKey ? fieldInput.evidence : [];
+  const hasPreparationEvidence =
+    sourceFieldFacts.length > 0 || supplementaryEvidenceReferences.length > 0;
+  const updateSourceInput = (
+    update: Partial<Pick<typeof fieldInput, "fields" | "draft" | "evidence">>,
+  ) =>
+    setFieldInput((current) => ({
+      ...(current.key === fieldScopeKey ? current : { fields: [], draft: "", evidence: [] }),
+      key: fieldScopeKey,
+      ...update,
+    }));
 
   /**
    * 上下文失效清空：选中的空间若不属于当前工程已登记的空间，这条 scope-bound 选择
@@ -732,6 +769,39 @@ export default function AssessmentStartSection() {
     ],
   );
 
+  // 补充字段或评分依据冻结还需要风险原证据的精确来源；不从全工程目录补齐。
+  const riskSources = usePageQuery<readonly KindRef[] | null>(
+    async (projectId, signal) => {
+      if (!hasPreparationEvidence || riskInput === null || scope === null || revisionRef === null)
+        return null;
+      if (riskInput.kind === "standardized-risk-record") {
+        const detail = await readRiskRecord(projectId, { riskRecordRef: riskInput }, signal);
+        return detail.evidenceReferences.map((ref) => ({
+          kind: "source-version",
+          reference: ref.sourceVersionRef,
+        }));
+      }
+      const value = await readAssessmentEntryContext(
+        projectId,
+        { projectRevisionRef: revisionRef, spatialScopeRef: scope, riskInput },
+        signal,
+      );
+      return (
+        value.externalEventItems.find(
+          (item) => referenceKey(item.riskInput) === referenceKey(riskInput),
+        )?.sourceVersionRefs ?? null
+      );
+    },
+    [
+      hasPreparationEvidence,
+      riskInput?.kind,
+      riskInput?.reference.entityId,
+      riskInput?.reference.versionId,
+      fieldScopeKey,
+    ],
+  );
+  const riskSourceVersionRefs = riskSources.state.kind === "ready" ? riskSources.state.value : null;
+
   const runPolicy =
     entry.state.kind === "ready" && entry.state.value?.runPolicy.kind === "available"
       ? entry.state.value.runPolicy
@@ -771,6 +841,8 @@ export default function AssessmentStartSection() {
   const runnable =
     !invalidSelection &&
     availability === "allowed" &&
+    sourceFieldDraft === "" &&
+    (!hasPreparationEvidence || (riskSourceVersionRefs?.length ?? 0) > 0) &&
     !missing &&
     runPolicy !== null &&
     preparationMissingKinds.length === 0;
@@ -787,6 +859,10 @@ export default function AssessmentStartSection() {
     riskInput,
     applicabilityMetadataSnapshotRef: applicability,
     monitoringSnapshotRefs,
+    sourceFieldFacts,
+    sourceFieldDraft,
+    supplementaryEvidenceReferences,
+    riskSourceVersionRefs,
     previousAssessmentRecordRef: entryMode === "reassess" ? previousRecord : null,
     reason: entryMode === "reassess" ? reason : null,
     changedInputRefs: entryMode === "reassess" ? changedRefs : [],
@@ -1177,6 +1253,28 @@ export default function AssessmentStartSection() {
             )}
           </Card>
 
+          <AssessmentSourceFields
+            key={fieldScopeKey}
+            scope={scope}
+            fields={sourceFieldFacts}
+            onChange={(fields) => updateSourceInput({ fields })}
+            onDraftChange={(draft) => updateSourceInput({ draft })}
+            evidenceReferences={supplementaryEvidenceReferences}
+            onEvidenceChange={(evidence) => updateSourceInput({ evidence })}
+          />
+          {hasPreparationEvidence && (
+            <PageStateView
+              state={riskSources.state}
+              title="风险证据来源"
+              onRetry={riskSources.retry}
+            >
+              {() => null}
+            </PageStateView>
+          )}
+          {sourceFieldDraft !== "" && (
+            <p role="status">请保存资料字段或放弃本次编辑后再启动评估。</p>
+          )}
+
           <Card title="可选监测输入" style={{ marginTop: 16 }}>
             <button
               type="button"
@@ -1267,6 +1365,15 @@ export default function AssessmentStartSection() {
                   projectRevisionRef: revisionRef,
                   applicabilityMetadataSnapshotRef: applicability,
                   ...(monitoringSnapshotRefs.length === 0 ? {} : { monitoringSnapshotRefs }),
+                  ...(hasPreparationEvidence
+                    ? {
+                        ...(sourceFieldFacts.length === 0 ? {} : { sourceFieldFacts }),
+                        ...(supplementaryEvidenceReferences.length === 0
+                          ? {}
+                          : { supplementaryEvidenceReferences }),
+                        riskSourceVersionRefs: riskSourceVersionRefs ?? [],
+                      }
+                    : {}),
                   ...(entryMode === "reassess" && previousRecord !== null
                     ? {
                         previousAssessmentRecordRef: previousRecord,
@@ -1284,6 +1391,20 @@ export default function AssessmentStartSection() {
                     asContractReference(revisionRef),
                     asContractReference(riskInput),
                     asContractReference(applicability),
+                    ...sourceFieldFacts.flatMap((field) =>
+                      field.evidenceReferences.map((ref) =>
+                        asContractReference({
+                          kind: "source-version",
+                          reference: ref.sourceVersion,
+                        }),
+                      ),
+                    ),
+                    ...supplementaryEvidenceReferences.map((reference) =>
+                      asContractReference({
+                        kind: "source-version",
+                        reference: reference.sourceVersion,
+                      }),
+                    ),
                     ...(entryMode === "reassess" && previousRecord !== null
                       ? [asContractReference(previousRecord)]
                       : []),
@@ -1313,10 +1434,25 @@ export default function AssessmentStartSection() {
                   ],
                   summary: {
                     action: entryMode === "reassess" ? "启动重新评估" : "启动风险评估",
-                    target: "已选择的风险及评估依据",
+                    target: !hasPreparationEvidence
+                      ? "已选择的风险及评估依据"
+                      : [
+                          ...sourceFieldFacts.map(
+                            (field) =>
+                              `${field.documentType} · ${field.fieldPath.join(".")}：${String(field.value)}`,
+                          ),
+                          ...(supplementaryEvidenceReferences.length === 0
+                            ? []
+                            : [`评分依据 ${supplementaryEvidenceReferences.length} 段`]),
+                        ].join("；"),
                     impact: "保存本次评估依据，评分和风险等级由系统按正式规则计算。",
                   },
-                  externalEffects: ["登记一次有限评估运行；评估依据在运行内冻结"],
+                  externalEffects: !hasPreparationEvidence
+                    ? ["登记一次有限评估运行；评估依据在运行内冻结"]
+                    : [
+                        "先保存已核对的评分依据和独立评估准备",
+                        "准备成功后登记一次评估运行；失败后重试复用原命令身份",
+                      ],
                   impact: "standard",
                   commandId: request.envelope.commandId,
                   idempotencyKey: request.envelope.idempotencyKey,

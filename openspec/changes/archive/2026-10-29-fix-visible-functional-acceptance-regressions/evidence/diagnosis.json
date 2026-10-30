@@ -1,0 +1,53 @@
+{
+  "date": "2026-10-28",
+  "baseCommit": "b2f58afdff196558edff20b898a04eeb3dbc93b9",
+  "scope": "合成样本，待甲方复核；只读诊断与规划，不构成修复通过",
+  "originalEvidenceDirectory": "/home/joshua/.local/state/riskflow/acceptance/ui-visible-20261028/",
+  "reproductionCommand": "node /tmp/riskflow-fix-repro-20261028.mjs",
+  "baselineResult": "四个原功能场景均复现失败，退出码1；当前业务代码未修改",
+  "findings": [
+    {
+      "id": "F01",
+      "observed": "entry-run-policy-not-injected；启动评估禁用",
+      "cause": "生产 createDeploymentAssessmentV1 未向 C25 注入 entryRunPolicy，测试宿主另行注入",
+      "plan": "IP-01"
+    },
+    {
+      "id": "F02",
+      "observed": "task-read 与 task-relations 均 HTTP 500 TERMINAL_FAILURE",
+      "cause": "PostgreSQL: column v.predecessor_version_id does not exist",
+      "databaseMigration": "000059",
+      "manifestMigration": "000059",
+      "existingRequiredMigration": "000060_warning_task_closure",
+      "plan": "IP-02/IP-07"
+    },
+    {
+      "id": "F03",
+      "observed": "projection.query 返回404 NOT_FOUND，追溯页称角色无权",
+      "subjectLinkCount": 3,
+      "historicalAuthorizationDigestCount": 3,
+      "currentDigestMatchesHistorical": false,
+      "cause": "新查询按完整授权摘要相等筛选历史事实，不能表达当前仍有权但授权集合变化的读取",
+      "plan": "IP-02/IP-06"
+    },
+    {
+      "id": "F04",
+      "observed": "同一识别运行显示已完成和暂停等待人工复核",
+      "cause": "C33 run-read 把历史 lastWaitingRef 无条件表达为当前等待",
+      "plan": "IP-04"
+    },
+    {
+      "id": "F05",
+      "observed": "一次风险详情刷新有31次source-segments、31次read-result和2次source-catalog",
+      "cause": "locateSegmentSources 逐目录项扫描来源段集；风险自身登记的证据来源未随精确详情交付",
+      "plan": "IP-03"
+    },
+    {
+      "id": "F06",
+      "observed": "预警确认已持久化，但刷新后的确认按钮仍可用",
+      "cause": "C26 精确预警读取仅按权限生成动作，未结合 acknowledgement 表达业务不可用；写服务已拒绝重复确认",
+      "plan": "IP-05"
+    }
+  ],
+  "cleanup": "调试断点已移除，临时Node inspector已关闭；没有写入业务事实、执行DDL、安装依赖、提交或切分支"
+}

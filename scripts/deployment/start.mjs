@@ -225,6 +225,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
       policies["retrieval-review"],
       policies["response-agent"]?.budgetPolicy,
       policies.calibration?.budgetPolicy,
+      policies["assessment-scoring"]?.budgetPolicy,
     ]) {
       if (agent !== undefined) requireModel(agent.modelDeploymentRef, "completeStructured");
     }
@@ -236,6 +237,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
     "retrieval-review",
     "response-agent",
     "calibration",
+    "assessment-scoring",
   ];
   for (const policyType of sharedKinds) {
     const bodies = [...projects.values()].map(({ policies }) => {
@@ -923,7 +925,9 @@ export const createDeploymentAuthorizationScopeV1 = ({
           ? recordedSource.context.spatialScopeRefs
           : (spatialScopeRefs ?? recordedSource.context.spatialScopeRefs),
       requestedSourceVersionRefs:
-        reuseSnapshot && sourceVersionRefs?.length === 0
+        reuseSnapshot &&
+        sourceVersionRefs?.length === 0 &&
+        !request.requestedSourceAccessGrantRefs?.length
           ? (recordedSource.sourceVersionRefs ?? [])
           : (sourceVersionRefs ?? recordedSource.sourceVersionRefs ?? []),
       requestedSourceAccessGrantRefs: request.requestedSourceAccessGrantRefs,
@@ -2021,10 +2025,118 @@ export const createDeploymentGraphsV1 = async (input) => {
   }
 };
 
-/** 五类任务共用原 runner，完整执行作用域及知识编制失败收口由所属模块承接。 */
+const resumeScoringParentV1 = async (
+  host,
+  { projectId, actorId, authorizationContextRef, assessmentRunRef, cause, identity },
+) => {
+  const { foundation, assessment, riskFlow } = host;
+  const source = await foundation.access.readDeploymentAuthorizationSource({
+    projectId,
+    actorId,
+    authorizationContextRef,
+  });
+  if (source === undefined) throw new TypeError("ASSESSMENT_SCORING_RESUME_SOURCE_MISSING");
+  return foundation.authorizationScope.run(
+    {
+      authorization: source.context,
+      causalRunRef: source.context.causalRunRef ?? assessmentRunRef,
+    },
+    async () => {
+      const invocationId = `${identity}:read`;
+      const authorization = await foundation.authorizationScope.authorizeCurrent({
+        projectId,
+        actorId,
+        branch: "workflow.resume-run",
+        invocationId,
+      });
+      const child = await assessment.compositions.graph.registrationStore.readLatestRunState({
+        projectId,
+        runId: assessmentRunRef.reference.entityId,
+        actorId,
+        requestedAt: new Date().toISOString(),
+        invocationId,
+        authorization,
+      });
+      const parent = child?.state.parentRunRef;
+      if (parent === undefined) throw new TypeError("ASSESSMENT_SCORING_PARENT_MISSING");
+      const latest = await assessment.compositions.graph.registrationStore.readLatestRunState({
+        projectId,
+        runId: parent.reference.entityId,
+        actorId,
+        requestedAt: new Date().toISOString(),
+        invocationId,
+        authorization,
+      });
+      if (latest === undefined) throw new TypeError("ASSESSMENT_SCORING_PARENT_PENDING");
+      if (["completed", "cancelled", "terminal-failure"].includes(latest.state.status)) return;
+      const waiting = latest.state.lastWaitingRef;
+      if (
+        cause.kind === "review-resolved"
+          ? waiting?.kind !== "review"
+          : waiting?.kind !== "agent-task"
+      )
+        return;
+      if (cause.kind !== "review-resolved") {
+        const taskRef =
+          cause.kind === "agent-task-completed"
+            ? cause.agentTaskResultRef.agentTaskRef
+            : cause.agentTaskRef;
+        if (!isDeepStrictEqual(waiting.agentTaskRef, taskRef)) return;
+      } else if (!isDeepStrictEqual(waiting.reviewTaskRef.waitingRunRef, assessmentRunRef)) return;
+      const commandId = `${identity}:resume`;
+      const resumeAuthorization = await foundation.authorizationScope.authorizeCurrent({
+        projectId,
+        actorId,
+        branch: "workflow.resume-run",
+        invocationId: commandId,
+        causalRunRef: parent,
+      });
+      await foundation.authorizationScope.run(
+        { authorization: resumeAuthorization, causalRunRef: parent },
+        () =>
+          riskFlow.api.workflow.resumeRun({
+            kind: "resume-run",
+            commandId,
+            idempotencyKey: commandId,
+            projectId,
+            actorId,
+            issuedAt: new Date().toISOString(),
+            authorization: resumeAuthorization,
+            payload: {
+              workflowRunRef: parent,
+              expectedStateVersion: latest.state.runVersionId,
+              resumeCause: cause,
+            },
+          }),
+      );
+    },
+  );
+};
+
+/** 所有任务共用原 runner，任务终态的领域恢复仍由宿主负责。 */
 export const createDeploymentAgentRunnerV1 = (host) => {
   const { foundation, registry, tasks, modelGateway, assessment, identification, persistArtifact } =
     host;
+  let scoringAfterRunId;
+  const settleScoring = async (task) => {
+    if (
+      task.envelope.taskType !== "assessment-scoring" ||
+      !["completed", "terminal-failure", "cancelled"].includes(task.state.status)
+    )
+      return;
+    const cause =
+      task.state.status === "completed"
+        ? { kind: "agent-task-completed", agentTaskResultRef: task.state.resultRef }
+        : { kind: "agent-task-failed", agentTaskRef: task.envelope.agentTaskRef };
+    await resumeScoringParentV1(host, {
+      projectId: task.envelope.projectId,
+      actorId: task.envelope.actorId,
+      authorizationContextRef: task.envelope.authorization.authorizationContextRef,
+      assessmentRunRef: task.envelope.parentRunRef,
+      cause,
+      identity: `${task.envelope.agentTaskRef.reference.entityId}:settled`,
+    });
+  };
   const runner = createAgentRuntimeRunner({
     store: tasks,
     registry,
@@ -2042,6 +2154,22 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     runner,
     settleAuthoringFailures: async (signal) => {
       signal?.throwIfAborted();
+      if (host.workflowAdapter?.listAssessmentScoringWaits !== undefined) {
+        const waits = await host.workflowAdapter.listAssessmentScoringWaits({
+          afterRunId: scoringAfterRunId,
+        });
+        for (const wait of waits) {
+          signal?.throwIfAborted();
+          const task = await tasks.getTask(wait.agentTaskRef);
+          if (
+            task !== undefined &&
+            task.envelope.projectId === wait.projectId &&
+            task.envelope.parentRunRef.reference.entityId === wait.runId
+          )
+            await settleScoring(task);
+        }
+        scoringAfterRunId = waits.length === 50 ? waits.at(-1).runId : undefined;
+      }
       const result = await identification.compositions.knowledge.adapter.settleAuthoringFailures(
         async (input, operation) => {
           signal?.throwIfAborted();
@@ -2092,9 +2220,39 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
     if (outcome.kind !== "projected") throw new TypeError("DEPLOYMENT_PROJECTION_NOT_CONSUMED");
     return outcome.consumer;
   });
-  bind("review.review-resolved.v1", "identification-recovery", (event) =>
-    identification.worker.handlers[event.eventType](event),
-  );
+  bind("review.review-resolved.v1", "identification-recovery", async (event, source) => {
+    if (event.payload.reviewTaskRef.reviewType !== "assessment-scoring")
+      return identification.worker.handlers[event.eventType](event);
+    const taskRef = event.payload.reviewTaskRef;
+    const actorId = source.source.context.actorId;
+    const authorization = await foundation.authorizationScope.authorizeCurrent({
+      projectId: event.projectId,
+      actorId,
+      branch: "review-audit.read",
+      invocationId: `${event.eventId}:scoring-proof`,
+    });
+    const proof = await host.review.readAssessmentScoringDecision({
+      projectId: event.projectId,
+      actorId,
+      requestId: `${event.eventId}:scoring-proof`,
+      requestedAt: new Date().toISOString(),
+      authorization,
+      reviewTaskRef: taskRef,
+      candidateRef: taskRef.targetRef,
+    });
+    if (proof.status !== "decided") throw new TypeError("ASSESSMENT_SCORING_DECISION_PENDING");
+    await resumeScoringParentV1(host, {
+      projectId: event.projectId,
+      actorId: proof.requestedBy,
+      authorizationContextRef: proof.requestedAuthorizationContextRef,
+      assessmentRunRef: taskRef.waitingRunRef,
+      cause: { kind: "review-resolved", reviewDecisionRef: proof.reviewDecisionRef },
+      identity: `${event.eventId}:scoring`,
+    });
+    return consumer.consume("identification-recovery", event, async () => ({
+      resultRef: proof.reviewDecisionRef,
+    }));
+  });
   bind("warning.warning-recorded.v1", "warning-notification", (event) =>
     consumeWarningRecordedForInAppNotification(
       { consumer, writer: assessment.compositions.warning },

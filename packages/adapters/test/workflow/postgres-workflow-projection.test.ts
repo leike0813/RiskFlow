@@ -91,6 +91,7 @@ const createAccess = () => {
   const calls: { readonly invocationId: string; readonly branch: ModuleBranchV1 }[] = [];
   let revoked = false;
   let rotateVerifiedContext = false;
+  const deniedResourceContexts = new Set<string>();
   const denied = () =>
     new AccessServiceError({
       code: "AUTHORIZATION_DENIED",
@@ -107,6 +108,7 @@ const createAccess = () => {
     });
   return {
     calls,
+    deniedResourceContexts,
     port: {
       verify: async (input: {
         readonly authorizationContextRef: { readonly kind: "authorization-context" };
@@ -209,6 +211,12 @@ const startFixture = async (): Promise<ProjectionTestFixture> => {
       bodies: workflow.bodies,
       authorization: access.port,
       authorizeResource: async (input) => {
+        if (
+          access.deniedResourceContexts.has(
+            input.resourceAuthorizationContextRef.reference.entityId,
+          )
+        )
+          return undefined;
         if (
           input.authorization.projectId !== PROJECT_ID ||
           input.authorization.actorId !== ACTOR_ID
@@ -358,6 +366,7 @@ const registerLink = async (input: {
   readonly relation: "risk-assessment" | "run-stage" | "parent-child";
   readonly stage: "A5" | "assessment" | "preparing";
   readonly evidenceLocator?: { readonly sourceSegmentId: string };
+  readonly scopeDigest?: string;
 }) => {
   const commandId = `c30-projection-link-${input.linkId}`;
   await fixture.transactionUnit.execute(
@@ -392,7 +401,7 @@ const registerLink = async (input: {
               ? {}
               : { evidenceLocator: input.evidenceLocator }),
             authorizationContextRef: AUTHORIZATION.authorizationContextRef,
-            authorizationScopeDigest: SCOPE_DIGEST,
+            authorizationScopeDigest: input.scopeDigest ?? SCOPE_DIGEST,
             actorRef: ACTOR_ID,
             recordedAt: TIMESTAMP,
             auditEntryId: `${commandId}:audit`,
@@ -985,7 +994,7 @@ describe("C30 workflow projection adapter", () => {
     const legacyPage = await legacyWithoutTrace.resultRead.readPage(
       readRequest({ queryResultRef: queried.result.queryResultRef }),
     );
-    expect(legacyPage).toMatchObject({ kind: "page", queryType: "trace-chain" });
+    expect(legacyPage).toMatchObject({ kind: "failed" });
 
     fixture.trace.override = {
       kind: "succeeded",
@@ -1012,10 +1021,140 @@ describe("C30 workflow projection adapter", () => {
     expect(incomplete).toMatchObject({ kind: "failed" });
     if (incomplete.kind === "failed") {
       expect(incomplete.error).toMatchObject({
-        code: "BUSINESS_BLOCKED",
-        blockerKind: "trace-chain-incomplete",
+        code: "ENTITY_NOT_FOUND",
       });
     }
+  });
+
+  it("freezes authorized historical trace links, preserves old ranges and rejects revocation", async () => {
+    const subject: ContractReferenceV1 = {
+      kind: "standardized-risk-record",
+      reference: { entityId: "trace-history-risk", versionId: "1" },
+    };
+    const addLink = (suffix: string, scopeDigest: string) =>
+      registerLink({
+        linkId: sha(`trace-history-${suffix}`),
+        runId: "trace-history-isolated-run",
+        fromRef: subject,
+        toRef: {
+          kind: "risk-assessment-record",
+          reference: { entityId: "trace-history-assessment", versionId: "1" },
+        },
+        relation: "risk-assessment",
+        stage: "A5",
+        scopeDigest,
+      });
+    await addLink("a", sha("historical-authorization-a"));
+    await addLink("b", sha("historical-authorization-b"));
+    const request = {
+      queryId: "trace-history-query",
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      requestedAt: TIMESTAMP,
+      authorization: AUTHORIZATION,
+      kind: "query" as const,
+      payload: { queryType: "trace-chain" as const, subjectRef: subject },
+    };
+    const queried = await fixture.projection.queryProjection.query(request);
+    expect(queried.kind).toBe("succeeded");
+    if (queried.kind !== "succeeded") throw new Error("trace query failed");
+    const ref = queried.result.queryResultRef;
+    const registration = await fixture.workflow.registrationStore.readQuery({
+      projectId: PROJECT_ID,
+      queryResultId: ref.reference.entityId,
+      queryResultVersionId: ref.reference.versionId,
+    });
+    expect(registration?.traceLinkIds).toHaveLength(2);
+    await addLink("after", SCOPE_DIGEST);
+    expect(await fixture.projection.queryProjection.query(request)).toEqual(queried);
+    const read = () => fixture.projection.resultRead.readPage(readRequest({ queryResultRef: ref }));
+    const page = await read();
+    expect(page.kind).toBe("page");
+    if (page.kind === "page") expect(page.items).toHaveLength(2);
+    fixture.access.deniedResourceContexts.add(
+      AUTHORIZATION.authorizationContextRef.reference.entityId,
+    );
+    try {
+      expect(
+        await fixture.projection.queryProjection.query({
+          ...request,
+          queryId: "trace-resource-denied",
+        }),
+      ).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
+    } finally {
+      fixture.access.deniedResourceContexts.clear();
+    }
+    fixture.access.revoke();
+    try {
+      expect(await read()).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
+    } finally {
+      fixture.access.restore();
+    }
+    if (registration === undefined) throw new Error("missing query registration");
+    const { traceLinkIds: _snapshot, ...legacy } = registration;
+    expect(_snapshot).toHaveLength(2);
+    await fixture.workflow.registrationStore.registerQuery({
+      registration: {
+        ...legacy,
+        queryResultId: "legacy-trace-query",
+        queryResultVersionId: "1",
+        auditEntryId: "legacy-trace-query:audit",
+      },
+    });
+    const old = await fixture.projection.resultRead.readPage(
+      readRequest({
+        queryResultRef: {
+          kind: "query-result",
+          reference: { entityId: "legacy-trace-query", versionId: "1" },
+        },
+      }),
+    );
+    expect(old.kind).toBe("page");
+    if (old.kind === "page") expect(old.items).toHaveLength(1);
+    const empty = await fixture.projection.queryProjection.query({
+      ...request,
+      queryId: "empty-trace",
+      payload: {
+        queryType: "trace-chain",
+        subjectRef: { ...subject, reference: { entityId: "proven-empty-risk", versionId: "1" } },
+      },
+    });
+    expect(empty.kind).toBe("succeeded");
+    if (empty.kind === "succeeded")
+      expect(
+        await fixture.projection.resultRead.readPage(
+          readRequest({ queryResultRef: empty.result.queryResultRef }),
+        ),
+      ).toMatchObject({ kind: "page", items: [] });
+  });
+
+  it("rejects an overflowing trace without registering a partial query", async () => {
+    const subject: ContractReferenceV1 = {
+      kind: "risk-assessment-record",
+      reference: { entityId: "overflow-trace-subject", versionId: "1" },
+    };
+    for (let index = 0; index <= 200; index += 1)
+      await registerLink({
+        linkId: sha(`trace-overflow-${index}`),
+        runId: "trace-overflow-isolated-run",
+        fromRef: subject,
+        toRef: {
+          kind: "stage-result",
+          reference: { entityId: `trace-overflow-${index}`, versionId: "1" },
+        },
+        relation: "run-stage",
+        stage: "A5",
+      });
+    const result = await fixture.projection.queryProjection.query({
+      queryId: "trace-overflow-query",
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      requestedAt: TIMESTAMP,
+      authorization: AUTHORIZATION,
+      kind: "query",
+      payload: { queryType: "trace-chain", subjectRef: subject },
+    });
+    expect(result).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
   });
 
   it("projects a frozen revision into report facts, absence and stable bounded pages", async () => {

@@ -46,6 +46,7 @@ import {
   ModuleErrorV1Schema,
   MonitoringSnapshotRefV1Schema,
   ProjectRevisionRefV1Schema,
+  ReviewDecisionRefV1Schema,
   ReviewTaskRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -55,6 +56,7 @@ import {
   type AssessmentBasisReleaseSetRefV1,
   type AssessmentEvaluationCommandV1,
   type AssessmentPreparationCommandV1,
+  type AssessmentScoringCommandV1,
   type ApplicabilityMetadataSnapshotRefV1,
   type AuthorizationContextV1,
   type ContractReferenceV1,
@@ -133,9 +135,11 @@ import {
 import {
   AssessmentGraphRunErrorV1,
   createAssessmentGraphComposition,
+  type AssessmentGraphAgentOutcomeV1,
   type AssessmentGraphCalibrationAgentPortV1,
   type AssessmentGraphCompositionV1,
   type AssessmentGraphPolicyCatalogV1,
+  type AssessmentGraphPortsV1,
   type AssessmentGraphRecommendationAgentPortV1,
   type AssessmentGraphRunnerV1,
   type AssessmentGraphRuntimeV1,
@@ -301,6 +305,9 @@ interface AssessmentWorldV1 {
   readonly clock: { current: Date };
   prepareOutcome: "succeeded" | "waiting" | "business-blocked";
   evaluateOutcome: "succeeded" | "transient";
+  scoringPrepare: "required" | "not-required";
+  scoringTask: "waiting" | "completed" | "failed";
+  scoringReview: "required" | "resolved";
   basisResolution: "succeeded" | "unavailable" | "missing-configuration";
   /** 反馈入口校准支路：越限偏差才进入 A3/A4。 */
   feedbackDeviation: "exceeded" | "within-threshold";
@@ -315,6 +322,13 @@ interface AssessmentWorldV1 {
     readonly policyRead: unknown[];
     readonly prepare: AssessmentPreparationCommandV1[];
     readonly evaluate: AssessmentEvaluationCommandV1[];
+    readonly scoring: AssessmentScoringCommandV1[];
+    readonly scoringAgent: Parameters<
+      NonNullable<AssessmentGraphPortsV1["scoringAgent"]>["ensureTask"]
+    >[0][];
+    readonly scoringReview: Parameters<
+      NonNullable<AssessmentGraphPortsV1["scoringAgent"]>["requestReview"]
+    >[0][];
     readonly warningOpen: OpenWarningCommandV1[];
     readonly calculateDeviation: Parameters<ResponseLifecycleServiceV1["calculateDeviation"]>[0][];
     readonly prepareInput: Parameters<CalibrationServiceV1["prepareInput"]>[0][];
@@ -331,6 +345,9 @@ const createWorld = (): AssessmentWorldV1 => ({
   clock: { current: new Date(TIMESTAMP) },
   prepareOutcome: "succeeded",
   evaluateOutcome: "succeeded",
+  scoringPrepare: "not-required",
+  scoringTask: "completed",
+  scoringReview: "resolved",
   basisResolution: "succeeded",
   feedbackDeviation: "exceeded",
   calibrationAgent: "completed",
@@ -343,6 +360,9 @@ const createWorld = (): AssessmentWorldV1 => ({
     policyRead: [],
     prepare: [],
     evaluate: [],
+    scoring: [],
+    scoringAgent: [],
+    scoringReview: [],
     warningOpen: [],
     calculateDeviation: [],
     prepareInput: [],
@@ -497,6 +517,50 @@ const calibrationAgentTaskResultRefOf = (input: {
     candidateRef: input.candidateRef,
   });
 
+/* ------------------ A3 评分 Agent 替身（判断指标需要模型评分） ------------------ */
+
+/** 评分任务身份按动作派生：同一运行重放时命中同一任务，不另起任务。 */
+const scoringTaskRefOf = (actionId: string) =>
+  AgentTaskRefV1Schema.parse({
+    kind: "agent-task",
+    reference: versionRef(
+      `agent-task:assessment-scoring:${actionId}`,
+      digest(`agent-task:assessment-scoring:${actionId}`),
+    ),
+    taskType: "assessment-scoring",
+    triggerMode: "embedded",
+    modelDeploymentRef: versionRef("model-deployment"),
+    promptTemplateRef: versionRef("prompt-template"),
+    toolPolicyRef: versionRef("tool-policy"),
+    budgetPolicyRef: versionRef("budget-policy"),
+    incrementSchemaRef: versionRef("increment-schema"),
+    validationPolicyRef: versionRef("validation-policy"),
+  });
+
+/** 评分候选：模型给出档位与分数的不可变候选正文引用。 */
+const scoringCandidateRefOf = (actionId: string) =>
+  parseRef(
+    ContentArtifactRefV1Schema,
+    "content-artifact",
+    `assessment-scoring-candidate:${actionId}`,
+    digest(`assessment-scoring-candidate:${actionId}`),
+  );
+
+const scoringTaskResultRefOf = (input: {
+  readonly agentTaskRef: ReturnType<typeof scoringTaskRefOf>;
+  readonly actionId: string;
+}) =>
+  AgentTaskResultRefV1Schema.parse({
+    kind: "agent-task-result",
+    reference: versionRef(
+      `agent-task-result:assessment-scoring:${input.actionId}`,
+      digest(`agent-task-result:assessment-scoring:${input.actionId}`),
+    ),
+    status: "completed",
+    agentTaskRef: input.agentTaskRef,
+    incrementRef: scoringCandidateRefOf(input.actionId),
+  });
+
 /** 反馈入口冻结输入：依据集合、评估输入快照、效果预测、执行记录与反馈。 */
 const feedbackEntryInputsFor = (seed: string) => {
   const basisReleaseSetRef = parseRef(
@@ -580,6 +644,7 @@ interface AssessmentPortDoublesV1 {
   >;
   readonly calibrationAgent: AssessmentGraphCalibrationAgentPortV1;
   readonly policies: AssessmentGraphPolicyCatalogV1;
+  readonly scoringAgent: NonNullable<AssessmentGraphPortsV1["scoringAgent"]>;
 }
 
 const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 => ({
@@ -740,6 +805,49 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
         }),
       };
     },
+    scoring: async (command) => {
+      world.calls.scoring.push(command);
+      if (command.kind === "prepare-scoring") {
+        if (world.scoringPrepare === "not-required") {
+          return { kind: "succeeded", result: { kind: "not-required" } };
+        }
+        return {
+          kind: "succeeded",
+          result: {
+            kind: "prepared",
+            contextRef: parseRef(
+              ContentArtifactRefV1Schema,
+              "content-artifact",
+              `assessment-scoring-context:${command.payload.assessmentInputSnapshotRef.reference.entityId}`,
+              digest("assessment-scoring-context-v1"),
+            ),
+          },
+        };
+      }
+      const candidateRef = scoringCandidateRefOf(command.payload.agentTaskRef.reference.entityId);
+      if (world.scoringReview === "required") {
+        return {
+          kind: "succeeded",
+          result: {
+            kind: "review-required",
+            candidateRef,
+            reasonCodes: ["assessment-scoring-review-required"],
+          },
+        };
+      }
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "accepted",
+          acceptedScoringRef: parseRef(
+            ContentArtifactRefV1Schema,
+            "content-artifact",
+            `assessment-scoring-accepted:${command.payload.contextRef.reference.entityId}`,
+            digest("assessment-scoring-accepted-v1"),
+          ),
+        },
+      };
+    },
   },
   warning: {
     open: async (command) => {
@@ -876,6 +984,39 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
           ),
         }),
       };
+    },
+  },
+  scoringAgent: {
+    ensureTask: async (input): Promise<AssessmentGraphAgentOutcomeV1> => {
+      world.calls.scoringAgent.push(input);
+      if (world.scoringTask === "failed") {
+        return { kind: "failed", reasonCode: "assessment-scoring-agent-terminal-failure" };
+      }
+      const agentTaskRef = scoringTaskRefOf(input.actionId);
+      if (world.scoringTask === "waiting") {
+        return { kind: "waiting", agentTaskRef };
+      }
+      return {
+        kind: "completed",
+        agentTaskRef,
+        agentTaskResultRef: scoringTaskResultRefOf({
+          agentTaskRef,
+          actionId: input.actionId,
+        }),
+      };
+    },
+    requestReview: async (input) => {
+      world.calls.scoringReview.push(input);
+      return ReviewTaskRefV1Schema.parse({
+        kind: "review-task",
+        reference: versionRef(
+          `assessment-scoring-review-task:${input.candidateRef.reference.entityId}`,
+          digest(`assessment-scoring-review-task:${input.candidateRef.reference.entityId}`),
+        ),
+        reviewType: "assessment-scoring",
+        targetRef: input.candidateRef,
+        waitingRunRef: input.run.runRef,
+      });
     },
   },
   policies: {
@@ -1183,6 +1324,9 @@ const resetWorld = (
       AssessmentWorldV1,
       | "prepareOutcome"
       | "evaluateOutcome"
+      | "scoringPrepare"
+      | "scoringTask"
+      | "scoringReview"
       | "basisResolution"
       | "feedbackDeviation"
       | "calibrationAgent"
@@ -1194,6 +1338,9 @@ const resetWorld = (
   harness.world.clock.current = new Date(TIMESTAMP);
   harness.world.prepareOutcome = input.prepareOutcome ?? "succeeded";
   harness.world.evaluateOutcome = input.evaluateOutcome ?? "succeeded";
+  harness.world.scoringPrepare = input.scoringPrepare ?? "not-required";
+  harness.world.scoringTask = input.scoringTask ?? "completed";
+  harness.world.scoringReview = input.scoringReview ?? "resolved";
   harness.world.basisResolution = input.basisResolution ?? "succeeded";
   harness.world.feedbackDeviation = input.feedbackDeviation ?? "exceeded";
   harness.world.calibrationAgent = input.calibrationAgent ?? "completed";
@@ -1366,119 +1513,160 @@ const stageResultStages = (
   rows.filter((row) => row.resultKind === "stage-result").map((row) => row.stage);
 
 describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", () => {
-  it("A0 binds only the matching independent preparation with its frozen fields and this run cause", async () => {
-    resetWorld();
-    const preparationRef = AssessmentPreparationSnapshotRefV1Schema.parse({
-      kind: "assessment-preparation-snapshot",
-      reference: versionRef("explicit-preparation"),
-    });
-    const inputs = entryInputsFor("explicit-preparation", {
-      monitoringCount: 2,
-      extraRefs: [preparationRef],
-    });
-    const scope = harness.scope({
-      entryMode: "assess",
-      frozenRefs: inputs.frozenRefs,
-      riskRecordRef: inputs.riskInput,
-    });
-    const run: AssessmentGraphRunContextV1 = {
-      ...harness.startCommand({ scope, entryMode: "assess" }),
-      acceptedRiskRecordRef: inputs.riskInput,
-      spatialScopeRef: SPATIAL_SCOPE_REF,
-      applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
-      monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
-      assessmentRunRefs: [],
-      reassessmentEntry: undefined,
-    };
-    const preparation = AssessmentPreparationSnapshotV1Schema.parse({
-      schemaVersion: "1",
-      projectRevisionRef: inputs.projectRevisionRef,
-      spatialScopeRef: SPATIAL_SCOPE_REF,
-      riskInput: inputs.riskInput,
-      applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
-      monitoringSnapshotRefs: [...inputs.monitoringSnapshotRefs].reverse(),
-      sourceEvidenceReferences: [
-        { sourceVersion: versionRef("source"), locator: { sourceSegmentId: "segment" } },
-      ],
-      sourceFieldFacts: [
-        {
-          documentType: "construction-log",
-          fieldPath: ["support", "facePressureKpa"],
-          value: 126,
-          evidenceReferences: [
-            { sourceVersion: versionRef("source"), locator: { sourceSegmentId: "segment" } },
-          ],
+  it.each(["assess", "reassess"] as const)(
+    "A0 binds only the matching %s preparation with its fields and this run cause",
+    async (entryMode) => {
+      resetWorld();
+      const preparationRef = AssessmentPreparationSnapshotRefV1Schema.parse({
+        kind: "assessment-preparation-snapshot",
+        reference: versionRef("explicit-preparation"),
+      });
+      const inputs = entryInputsFor("explicit-preparation", {
+        monitoringCount: 2,
+        extraRefs: [preparationRef],
+      });
+      const reassessmentEntry =
+        entryMode === "reassess"
+          ? {
+              previousAssessmentRecordRef: {
+                kind: "risk-assessment-record" as const,
+                reference: versionRef("previous"),
+              },
+              reason: "monitoring-snapshot" as const,
+              changedInputRefs: [inputs.monitoringSnapshotRefs[0]!],
+            }
+          : undefined;
+      const scope = harness.scope({
+        entryMode,
+        reassessmentEntry,
+        frozenRefs: inputs.frozenRefs,
+        riskRecordRef: inputs.riskInput,
+      });
+      const run: AssessmentGraphRunContextV1 = {
+        ...harness.startCommand({ scope, entryMode }),
+        acceptedRiskRecordRef: inputs.riskInput,
+        spatialScopeRef: SPATIAL_SCOPE_REF,
+        applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+        monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+        assessmentRunRefs: [],
+        reassessmentEntry,
+      };
+      const preparation = AssessmentPreparationSnapshotV1Schema.parse({
+        schemaVersion: "1",
+        projectRevisionRef: inputs.projectRevisionRef,
+        spatialScopeRef: SPATIAL_SCOPE_REF,
+        riskInput: inputs.riskInput,
+        applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+        monitoringSnapshotRefs: [...inputs.monitoringSnapshotRefs].reverse(),
+        sourceEvidenceReferences: [
+          { sourceVersion: versionRef("source"), locator: { sourceSegmentId: "segment" } },
+          {
+            sourceVersion: versionRef("supplement"),
+            locator: { sourceSegmentId: "supplement-only" },
+          },
+        ],
+        sourceFieldFacts: [
+          {
+            documentType: "construction-log",
+            fieldPath: ["support", "facePressureKpa"],
+            value: 126,
+            evidenceReferences: [
+              { sourceVersion: versionRef("source"), locator: { sourceSegmentId: "segment" } },
+            ],
+          },
+        ],
+        entryMode,
+        ...(reassessmentEntry === undefined
+          ? {}
+          : { previousAssessmentRecordRef: reassessmentEntry.previousAssessmentRecordRef }),
+        triggerReasonCode: "manual",
+        authorizationContextRef: AUTHORIZATION.authorizationContextRef,
+        auditTrailRef: { kind: "audit-trail", reference: versionRef("preparation-audit") },
+        createdBy: ACTOR_ID,
+        createdAt: TIMESTAMP,
+      });
+      const read = async (
+        value: typeof preparation,
+        freeze = harness.composition.ports.engineeringData.freeze,
+      ) =>
+        resolveAssessmentEntry({
+          run,
+          occurredAt: TIMESTAMP,
+          ports: {
+            ...harness.composition.ports,
+            engineeringData: {
+              ...harness.composition.ports.engineeringData,
+              freeze,
+              readAssessmentPreparationContext: async () => ({
+                kind: "succeeded",
+                preparation: value,
+                applicability: {} as never,
+              }),
+            },
+          },
+        });
+      const bound = await read(preparation);
+      await expect(
+        read(preparation, async () => ({
+          kind: "failed",
+          error: transientFailure("assessment-preparation"),
+        })),
+      ).rejects.toMatchObject({
+        error: { code: "RETRYABLE_INFRASTRUCTURE_FAILURE", retryable: true },
+      });
+      expect(bound.entrySnapshotRef).toMatchObject({ kind: "assessment-preparation" });
+      expect(bound.entryIdentity).not.toEqual(preparationRef.reference);
+      expect(harness.world.calls.freeze).toHaveLength(1);
+      const frozen = harness.world.calls.freeze[0];
+      expect(frozen).toMatchObject({
+        kind: "assessment-preparation",
+        payload: {
+          sourceFieldFacts: preparation.sourceFieldFacts,
+          supplementaryEvidenceReferences: preparation.sourceEvidenceReferences,
+          causalRunRef: scope.parentRunRef,
+          monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
         },
-      ],
-      entryMode: "assess",
-      triggerReasonCode: "manual",
-      authorizationContextRef: AUTHORIZATION.authorizationContextRef,
-      auditTrailRef: { kind: "audit-trail", reference: versionRef("preparation-audit") },
-      createdBy: ACTOR_ID,
-      createdAt: TIMESTAMP,
-    });
-    const read = async (value: typeof preparation) =>
-      resolveAssessmentEntry({
-        run,
-        occurredAt: TIMESTAMP,
-        ports: {
-          ...harness.composition.ports,
-          engineeringData: {
-            ...harness.composition.ports.engineeringData,
-            readAssessmentPreparationContext: async () => ({
-              kind: "succeeded",
-              preparation: value,
-              applicability: {} as never,
-            }),
+      });
+      for (const patch of [
+        { riskInput: { ...inputs.riskInput, reference: versionRef("another-risk") } },
+        {
+          projectRevisionRef: {
+            ...inputs.projectRevisionRef,
+            reference: versionRef("another-project-revision"),
           },
         },
-      });
-    const bound = await read(preparation);
-    expect(bound.entrySnapshotRef).toMatchObject({ kind: "assessment-preparation" });
-    expect(bound.entryIdentity).not.toEqual(preparationRef.reference);
-    expect(harness.world.calls.freeze).toHaveLength(1);
-    const frozen = harness.world.calls.freeze[0];
-    expect(frozen).toMatchObject({
-      kind: "assessment-preparation",
-      payload: {
-        sourceFieldFacts: preparation.sourceFieldFacts,
-        causalRunRef: scope.parentRunRef,
-        monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
-      },
-    });
-    for (const patch of [
-      { riskInput: { ...inputs.riskInput, reference: versionRef("another-risk") } },
-      {
-        projectRevisionRef: {
-          ...inputs.projectRevisionRef,
-          reference: versionRef("another-project-revision"),
+        { spatialScopeRef: { ...SPATIAL_SCOPE_REF, reference: versionRef("another-space") } },
+        {
+          applicabilityMetadataSnapshotRef: {
+            ...inputs.applicabilityMetadataSnapshotRef,
+            reference: versionRef("another-applicability"),
+          },
         },
-      },
-      { spatialScopeRef: { ...SPATIAL_SCOPE_REF, reference: versionRef("another-space") } },
-      {
-        applicabilityMetadataSnapshotRef: {
-          ...inputs.applicabilityMetadataSnapshotRef,
-          reference: versionRef("another-applicability"),
+        { monitoringSnapshotRefs: inputs.monitoringSnapshotRefs.slice(0, 1) },
+        {
+          monitoringSnapshotRefs: [
+            inputs.monitoringSnapshotRefs[0]!,
+            inputs.monitoringSnapshotRefs[0]!,
+          ],
         },
-      },
-      { monitoringSnapshotRefs: inputs.monitoringSnapshotRefs.slice(0, 1) },
-      {
-        monitoringSnapshotRefs: [
-          inputs.monitoringSnapshotRefs[0]!,
-          inputs.monitoringSnapshotRefs[0]!,
-        ],
-      },
-      { createdBy: "another-user" },
-      { entryMode: "historical-backfill" as const },
-      { causalRunRef: scope.parentRunRef },
-    ])
-      await expect(read({ ...preparation, ...patch })).rejects.toMatchObject({
-        error: { code: "CONTRACT_INVALID", stage: "A0" },
-      });
-    expect(harness.world.calls.freeze).toHaveLength(1);
-    expect(harness.world.calls.basisResolve).toHaveLength(0);
-    expect(harness.world.calls.prepare).toHaveLength(0);
-  });
+        { createdBy: "another-user" },
+        {
+          previousAssessmentRecordRef: {
+            kind: "risk-assessment-record" as const,
+            reference: versionRef("wrong-previous"),
+          },
+        },
+        { entryMode: "historical-backfill" as const },
+        { causalRunRef: scope.parentRunRef },
+      ])
+        await expect(read({ ...preparation, ...patch })).rejects.toMatchObject({
+          error: { code: "CONTRACT_INVALID", stage: "A0" },
+        });
+      expect(harness.world.calls.freeze).toHaveLength(1);
+      expect(harness.world.calls.basisResolve).toHaveLength(0);
+      expect(harness.world.calls.prepare).toHaveLength(0);
+    },
+  );
   it("评分配置未齐保持等待，精确准备引用补齐后续办且不重复冻结资料", async () => {
     resetWorld({ basisResolution: "missing-configuration" });
     const inputs = entryInputsFor("business-preparation");
@@ -1582,6 +1770,164 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     expect(resumed.status, JSON.stringify(resumed)).toBe("completed");
     expect(harness.world.calls.basisResolve).toHaveLength(1);
     expect(harness.world.calls.freeze).toHaveLength(1);
+  });
+
+  it("A3 判断指标：任务完成前不评估，复核决定后才接受并评估", async () => {
+    resetWorld({ scoringPrepare: "required", scoringTask: "waiting", scoringReview: "required" });
+    const inputs = entryInputsFor("scoring-agent-flow");
+    const scope = harness.scope({
+      entryMode: "assess",
+      frozenRefs: inputs.frozenRefs,
+      riskRecordRef: inputs.riskInput,
+    });
+    const command = harness.startCommand({
+      scope,
+      entryMode: "assess",
+      overrides: {
+        spatialScopeRef: SPATIAL_SCOPE_REF,
+        applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+        monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+        acceptedRiskRecordRef: inputs.riskInput,
+      },
+    });
+    const resumeCommand = (input: {
+      readonly expectedRunVersionId: string;
+      readonly cause: unknown;
+      readonly suffix: string;
+    }) => ({
+      ...command,
+      commandId: `${command.commandId}:${input.suffix}`,
+      idempotencyKey: `${command.idempotencyKey}:${input.suffix}`,
+      issuedInvocationId: `${command.issuedInvocationId}:${input.suffix}`,
+      expectedRunVersionId: input.expectedRunVersionId,
+      resumeCause: input.cause,
+    });
+
+    // 评分任务未终结：只登记等待事实，不接受也不评估。
+    const waiting = await harness.runtime.start(command);
+    expect(waiting.status).toBe("waiting");
+    expect(waiting.stage).toBe("A3");
+    expect(waiting.lastWaitingRef?.kind).toBe("agent-task");
+    const actionId = harness.world.calls.scoringAgent[0]?.actionId;
+    if (actionId === undefined) throw new Error("the scoring task must be started");
+    const agentTaskRef = scoringTaskRefOf(actionId);
+    expect(waiting.lastWaitingRef).toMatchObject({ kind: "agent-task", agentTaskRef });
+    expect(
+      harness.world.calls.scoring.filter((entry) => entry.kind === "prepare-scoring"),
+    ).toHaveLength(1);
+    expect(
+      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+    ).toHaveLength(0);
+    expect(harness.world.calls.evaluate).toHaveLength(0);
+    const waitingState = await harness.checkpointState(scope.threadId);
+    expect(waitingState.scoringContextRef).toBeDefined();
+    expect(waitingState.acceptedScoringRef).toBeUndefined();
+    expect(waitingState.agentTaskRefs).toContainEqual(agentTaskRef);
+
+    // 任务完成：接受时发现疑义，转人工复核等待；仍未评估。
+    harness.world.scoringTask = "completed";
+    const reviewed = await harness.runtime.resume(
+      resumeCommand({
+        expectedRunVersionId: waiting.runVersionId,
+        suffix: "scoring-task-completed",
+        cause: {
+          kind: "agent-task-completed",
+          agentTaskResultRef: scoringTaskResultRefOf({ agentTaskRef, actionId }),
+        },
+      }),
+    );
+    expect(reviewed.status).toBe("waiting");
+    expect(reviewed.stage).toBe("A3");
+    expect(reviewed.lastWaitingRef?.kind).toBe("review");
+    const reviewTaskRef = reviewed.lastWaitingRef?.reviewTaskRef;
+    if (reviewTaskRef === undefined) throw new Error("the scoring review must be awaited");
+    expect(reviewTaskRef.reviewType).toBe("assessment-scoring");
+    expect(harness.world.calls.scoringReview).toHaveLength(1);
+    expect(
+      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+    ).toHaveLength(1);
+    expect(harness.world.calls.evaluate).toHaveLength(0);
+    const reviewState = await harness.checkpointState(scope.threadId);
+    expect(reviewState.reviewTaskRefs).toContainEqual(reviewTaskRef);
+    expect(reviewState.acceptedScoringRef).toBeUndefined();
+
+    // 人工复核决定：接受时带回精确复核引用，接受后才进入确定性评估。
+    harness.world.scoringReview = "resolved";
+    const completed = await harness.runtime.resume(
+      resumeCommand({
+        expectedRunVersionId: reviewed.runVersionId,
+        suffix: "scoring-review-resolved",
+        cause: {
+          kind: "review-resolved",
+          reviewDecisionRef: parseRef(
+            ReviewDecisionRefV1Schema,
+            "review-decision",
+            `review-decision:${reviewTaskRef.reference.entityId}`,
+            digest("assessment-scoring-review-decision-v1"),
+          ),
+        },
+      }),
+    );
+    expect(completed.status, JSON.stringify(completed)).toBe("completed");
+    const acceptCalls = harness.world.calls.scoring.filter(
+      (entry) => entry.kind === "accept-scoring",
+    );
+    expect(acceptCalls).toHaveLength(2);
+    expect(acceptCalls[1]?.payload).toMatchObject({ reviewTaskRef });
+    const acceptedScoringRef = acceptCalls[1]?.payload.contextRef;
+    expect(acceptedScoringRef).toBeDefined();
+    const evaluateCalls = harness.world.calls.evaluate;
+    expect(evaluateCalls.length).toBeGreaterThan(0);
+    expect(evaluateCalls.every((entry) => entry.payload.acceptedScoringRef !== undefined)).toBe(
+      true,
+    );
+    const finalState = await harness.checkpointState(scope.threadId);
+    expect(finalState.acceptedScoringRef).toBeDefined();
+    expect(finalState.reviewTaskRefs).toContainEqual(reviewTaskRef);
+  });
+
+  it("A3 客观指标：评分不适用时按原路径直接评估，不建评分任务", async () => {
+    resetWorld({ scoringPrepare: "not-required" });
+    const outcome = await startSegmented(entryInputsFor("scoring-objective-only"), "assess");
+    expect(outcome.status).toBe("completed");
+    expect(harness.world.calls.scoring.map((entry) => entry.kind)).toEqual(["prepare-scoring"]);
+    expect(harness.world.calls.scoringAgent).toHaveLength(0);
+    expect(harness.world.calls.evaluate.length).toBeGreaterThan(0);
+    expect(
+      harness.world.calls.evaluate.every((entry) => entry.payload.acceptedScoringRef === undefined),
+    ).toBe(true);
+  });
+
+  it("A3 评分任务失败：不生成评分、不评估，也不落默认分数", async () => {
+    resetWorld({ scoringPrepare: "required", scoringTask: "failed" });
+    const inputs = entryInputsFor("scoring-task-failed");
+    const scope = harness.scope({
+      entryMode: "assess",
+      frozenRefs: inputs.frozenRefs,
+      riskRecordRef: inputs.riskInput,
+    });
+    await expectEntryGateFailure(
+      harness.runtime.start(
+        harness.startCommand({
+          scope,
+          entryMode: "assess",
+          overrides: {
+            spatialScopeRef: SPATIAL_SCOPE_REF,
+            applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+            monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+            acceptedRiskRecordRef: inputs.riskInput,
+          },
+        }),
+      ),
+      { stage: "A3", detailCode: "assessment-scoring-agent-terminal-failure" },
+    );
+    expect(
+      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+    ).toHaveLength(0);
+    expect(harness.world.calls.evaluate).toHaveLength(0);
+    expect(await harness.rows(scope.runRef)).toContainEqual(
+      expect.objectContaining({ resultKind: "workflow-error", stage: "A3" }),
+    );
   });
 
   it("R1/S1 历史完整输入：historical-backfill 只用冻结的历史依据引用，登记新的评估记录", async () => {

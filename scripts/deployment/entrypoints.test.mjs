@@ -35,6 +35,7 @@ import {
   createDeploymentApiV1,
   createDeploymentSystemOperationsV1,
   createDeploymentAgentRunnerV1,
+  createDeploymentOutboxDispatchV1,
   createDeploymentWorkerRuntimeV1,
   createDeploymentWorkerV1,
   mainDeploymentV1,
@@ -99,6 +100,377 @@ describe("knowledge failure settlement source", () => {
       expect(tasks.getTask).toHaveBeenCalledWith(taskRef);
     },
   );
+});
+
+describe("评估评分等待恢复", () => {
+  it("runOnce 后只按终态任务恢复精确父等待，并使用原发起授权源", async () => {
+    const projectId = "project-scoring-resume";
+    const actorId = "scoring-worker";
+    const taskRefFor = (name) => ({
+      kind: "agent-task",
+      reference: { entityId: `task-${name}`, versionId: "v1" },
+      taskType: "assessment-scoring",
+      triggerMode: "embedded",
+      modelDeploymentRef: { entityId: "model", versionId: "v1" },
+      promptTemplateRef: { entityId: "prompt", versionId: "v1" },
+      toolPolicyRef: { entityId: "tools", versionId: "v1" },
+      budgetPolicyRef: { entityId: "budget", versionId: "v1" },
+      incrementSchemaRef: { entityId: "increment", versionId: "v1" },
+      validationPolicyRef: { entityId: "validation", versionId: "v1" },
+    });
+    const runRefFor = (name) => ({
+      kind: "workflow-run",
+      reference: { entityId: `run-${name}`, versionId: "v1" },
+    });
+    const taskRefs = {
+      running: taskRefFor("running"),
+      wrongParent: taskRefFor("wrong-parent"),
+      wrongWait: taskRefFor("wrong-wait"),
+      exact: taskRefFor("exact"),
+    };
+    const childRefs = {
+      wrongWait: runRefFor("child-wrong-wait"),
+      exact: runRefFor("child-exact"),
+    };
+    const parentRefs = {
+      wrongWait: runRefFor("parent-wrong-wait"),
+      exact: runRefFor("parent-exact"),
+    };
+    const authorizationContextRef = {
+      kind: "authorization-context",
+      reference: { entityId: "original-authorization", versionId: "v1" },
+    };
+    const taskFor = (name, parentRunRef, status) => ({
+      envelope: {
+        projectId,
+        actorId,
+        taskType: "assessment-scoring",
+        agentTaskRef: taskRefs[name],
+        parentRunRef,
+        authorization: { projectId, actorId, authorizationContextRef },
+      },
+      state:
+        status === "completed"
+          ? {
+              status,
+              resultRef: {
+                kind: "agent-task-result",
+                reference: { entityId: `result-${name}`, versionId: "v1" },
+                agentTaskRef: taskRefs[name],
+                status: "completed",
+              },
+            }
+          : { status },
+    });
+    const tasksByRef = new Map([
+      ["running", taskFor("running", runRefFor("child-running"), "running")],
+      ["wrong-parent", taskFor("wrongParent", runRefFor("other-child"), "completed")],
+      ["wrong-wait", taskFor("wrongWait", childRefs.wrongWait, "completed")],
+      ["exact", taskFor("exact", childRefs.exact, "completed")],
+    ]);
+    const waits = [
+      { projectId, runId: "run-running", agentTaskRef: taskRefs.running },
+      { projectId, runId: "run-other-parent", agentTaskRef: taskRefs.wrongParent },
+      {
+        projectId,
+        runId: childRefs.wrongWait.reference.entityId,
+        agentTaskRef: taskRefs.wrongWait,
+      },
+      { projectId, runId: childRefs.exact.reference.entityId, agentTaskRef: taskRefs.exact },
+    ];
+    const tasks = {
+      claim: vi.fn(async () => undefined),
+      getTask: vi.fn(async (taskRef) =>
+        tasksByRef.get(taskRef.reference.entityId.replace(/^task-/, "")),
+      ),
+    };
+    const issuedSource = {
+      context: { projectId, actorId, authorizationContextRef },
+      invocationId: "original-invocation",
+      branch: "workflow.resume-run",
+    };
+    const readDeploymentAuthorizationSource = vi.fn(async () => issuedSource);
+    const authorizationScope = {
+      run: vi.fn(async (_input, operation) => operation()),
+      runTask: vi.fn(),
+      setTaskAction: vi.fn(),
+      authorizeCurrent: vi.fn(async (request) => ({
+        ...issuedSource.context,
+        branch: request.branch,
+        invocationId: request.invocationId,
+      })),
+    };
+    const readLatestRunState = vi.fn(async ({ runId }) => {
+      if (runId === childRefs.wrongWait.reference.entityId)
+        return {
+          state: { parentRunRef: parentRefs.wrongWait, status: "running" },
+        };
+      if (runId === childRefs.exact.reference.entityId)
+        return { state: { parentRunRef: parentRefs.exact, status: "running" } };
+      if (runId === parentRefs.wrongWait.reference.entityId)
+        return {
+          state: {
+            status: "waiting",
+            runVersionId: "parent-wrong-wait-state",
+            lastWaitingRef: { kind: "agent-task", agentTaskRef: taskRefs.running },
+          },
+        };
+      if (runId === parentRefs.exact.reference.entityId)
+        return {
+          state: {
+            status: "waiting",
+            runVersionId: "parent-exact-state",
+            lastWaitingRef: { kind: "agent-task", agentTaskRef: taskRefs.exact },
+          },
+        };
+      return undefined;
+    });
+    const resumeRun = vi.fn(async () => undefined);
+    const onTaskSettled = vi.fn();
+    const listAssessmentScoringWaits = vi.fn(async () => waits);
+    const runner = createDeploymentAgentRunnerV1({
+      foundation: {
+        config: { instanceId: "worker", worker: { leaseTimeoutMs: 30000, maxConcurrency: 1 } },
+        access: { readDeploymentAuthorizationSource },
+        authorizationScope,
+      },
+      tasks,
+      registry: {},
+      modelGateway: {},
+      assessment: {
+        modelStep: {},
+        compositions: {
+          graph: { registrationStore: { readLatestRunState } },
+        },
+      },
+      identification: {
+        compositions: {
+          knowledge: {
+            adapter: { settleAuthoringFailures: async () => ({ settled: 0, failures: [] }) },
+          },
+        },
+      },
+      riskFlow: { api: { workflow: { resumeRun } } },
+      workflowAdapter: { listAssessmentScoringWaits },
+      onTaskSettled,
+    });
+
+    expect(await runner.runOnce()).toMatchObject({ processedTasks: 0, settledFailures: 0 });
+    expect(tasks.claim).toHaveBeenCalledOnce();
+    expect(listAssessmentScoringWaits).toHaveBeenCalledOnce();
+    expect(tasks.getTask.mock.calls.map(([taskRef]) => taskRef)).toEqual(
+      waits.map(({ agentTaskRef }) => agentTaskRef),
+    );
+    expect(readDeploymentAuthorizationSource).toHaveBeenCalledTimes(2);
+    expect(readDeploymentAuthorizationSource).toHaveBeenCalledWith({
+      projectId,
+      actorId,
+      authorizationContextRef,
+    });
+    expect(authorizationScope.run).toHaveBeenCalledWith(
+      { authorization: issuedSource.context, causalRunRef: childRefs.wrongWait },
+      expect.any(Function),
+    );
+    expect(authorizationScope.run).toHaveBeenCalledWith(
+      { authorization: issuedSource.context, causalRunRef: childRefs.exact },
+      expect.any(Function),
+    );
+    expect(authorizationScope.run).toHaveBeenCalledWith(
+      expect.objectContaining({ causalRunRef: parentRefs.exact }),
+      expect.any(Function),
+    );
+    expect(readLatestRunState).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: childRefs.exact.reference.entityId, actorId }),
+    );
+    expect(readLatestRunState).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: parentRefs.exact.reference.entityId, actorId }),
+    );
+    expect(resumeRun).toHaveBeenCalledOnce();
+    expect(resumeRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId,
+        actorId,
+        authorization: expect.objectContaining({ branch: "workflow.resume-run" }),
+        payload: expect.objectContaining({
+          workflowRunRef: parentRefs.exact,
+          expectedStateVersion: "parent-exact-state",
+          resumeCause: { kind: "agent-task-completed", agentTaskResultRef: expect.any(Object) },
+        }),
+      }),
+    );
+    expect(onTaskSettled).not.toHaveBeenCalled();
+  });
+
+  it("评分复核共用 identification-recovery，并只把评分任务转交恢复", async () => {
+    const projectId = "project-scoring-route";
+    const childRef = {
+      kind: "workflow-run",
+      reference: { entityId: "run-scoring-child", versionId: "v1" },
+    };
+    const parentRef = {
+      kind: "workflow-run",
+      reference: { entityId: "run-scoring-parent", versionId: "v1" },
+    };
+    const reviewTaskRef = {
+      kind: "review-task",
+      reference: { entityId: "review-scoring", versionId: "v1" },
+      reviewType: "assessment-scoring",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "candidate", versionId: "v1" },
+      },
+      waitingRunRef: childRef,
+    };
+    const reviewDecisionRef = {
+      kind: "review-decision",
+      reference: { entityId: "decision-scoring", versionId: "v1" },
+    };
+    const eventSource = {
+      context: {
+        projectId,
+        actorId: "reviewer",
+        authorizationContextRef: { reference: { entityId: "event-source", versionId: "v1" } },
+      },
+      invocationId: "event-source",
+      branch: "review-audit.decide-review",
+    };
+    const requesterSource = {
+      context: {
+        projectId,
+        actorId: "requester",
+        causalRunRef: parentRef,
+        authorizationContextRef: { reference: { entityId: "requester-source", versionId: "v1" } },
+      },
+      invocationId: "requester-source",
+      branch: "workflow.start",
+    };
+    const runEvent = vi.fn(async (_event, operation) =>
+      operation({ source: eventSource, independent: false }),
+    );
+    const authorizeCurrent = vi.fn(async (request) => ({
+      ...requesterSource.context,
+      branch: request.branch,
+      invocationId: request.invocationId,
+    }));
+    const run = vi.fn(async (_input, operation) => operation());
+    const identification = {
+      worker: {
+        handlers: {
+          "review.review-resolved.v1": vi.fn(async (event) => ({
+            resultRef: event.payload.reviewDecisionRef,
+            replayed: false,
+          })),
+        },
+      },
+    };
+    const review = {
+      readAssessmentScoringDecision: vi.fn(async () => ({
+        status: "decided",
+        reviewDecisionRef,
+        requestedBy: "requester",
+        requestedAuthorizationContextRef: requesterSource.context.authorizationContextRef,
+      })),
+    };
+    const consume = vi.fn(async (_name, _event, handler) => ({
+      ...(await handler()),
+      replayed: false,
+    }));
+    const readLatestRunState = vi.fn(async ({ runId }) => {
+      if (runId === childRef.reference.entityId)
+        return { state: { parentRunRef: parentRef, status: "running" } };
+      if (runId === parentRef.reference.entityId)
+        return {
+          state: {
+            status: "waiting",
+            runVersionId: "parent-scoring-state",
+            lastWaitingRef: { kind: "review", reviewTaskRef },
+          },
+        };
+      return undefined;
+    });
+    const resumeRun = vi.fn(async () => undefined);
+    const host = {
+      foundation: {
+        authorizationScope: { runEvent, authorizeCurrent, run },
+        access: {
+          readDeploymentAuthorizationSource: vi.fn(async ({ actorId }) =>
+            actorId === "requester" ? requesterSource : eventSource,
+          ),
+        },
+      },
+      identification,
+      assessment: {
+        compositions: {
+          graph: { registrationStore: { readLatestRunState } },
+        },
+      },
+      riskFlow: {
+        eventRuntime: {},
+        api: { workflow: { resumeRun } },
+      },
+      workflowAdapter: {
+        readEventParentRun: vi.fn(),
+        verifyEventConsumption: vi.fn(),
+      },
+      review,
+      consumer: { consume },
+    };
+    const registry = createDeploymentOutboxDispatchV1(host);
+    expect(() => registry.assertReady()).not.toThrow();
+    expect(
+      registry.boundConsumers().filter((type) => type === "review.review-resolved.v1"),
+    ).toEqual(["review.review-resolved.v1"]);
+
+    const scoringEvent = {
+      eventId: "event-scoring",
+      eventType: "review.review-resolved.v1",
+      projectId,
+      payload: { reviewTaskRef, reviewDecisionRef },
+    };
+    expect(await registry.dispatch(scoringEvent)).toMatchObject({
+      eventType: "review.review-resolved.v1",
+      consumerName: "identification-recovery",
+      status: "acknowledged",
+    });
+    expect(review.readAssessmentScoringDecision).toHaveBeenCalledOnce();
+    expect(resumeRun).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({ causalRunRef: parentRef }),
+      expect.any(Function),
+    );
+    expect(resumeRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId,
+        actorId: "requester",
+        payload: expect.objectContaining({
+          workflowRunRef: parentRef,
+          expectedStateVersion: "parent-scoring-state",
+          resumeCause: { kind: "review-resolved", reviewDecisionRef },
+        }),
+      }),
+    );
+    expect(authorizeCurrent.mock.calls.map(([request]) => request.branch)).toContain(
+      "review-audit.read",
+    );
+
+    const ordinaryReviewEvent = {
+      ...scoringEvent,
+      eventId: "event-ordinary-review",
+      payload: {
+        reviewDecisionRef,
+        reviewTaskRef: { ...reviewTaskRef, reviewType: "knowledge-revision" },
+      },
+    };
+    expect(await registry.dispatch(ordinaryReviewEvent)).toMatchObject({
+      consumerName: "identification-recovery",
+      status: "acknowledged",
+    });
+    expect(identification.worker.handlers["review.review-resolved.v1"]).toHaveBeenCalledWith(
+      ordinaryReviewEvent,
+    );
+    expect(review.readAssessmentScoringDecision).toHaveBeenCalledOnce();
+    expect(resumeRun).toHaveBeenCalledOnce();
+  });
 });
 import { identificationRunIdentityFor } from "../../apps/worker/dist/index.js";
 import { structuredRequest, testRequestBase } from "../../packages/adapters/test/model/fixture.ts";
@@ -291,7 +663,7 @@ describe("生产 checkpointer 基础连接", () => {
         config: deploymentConfig,
         secrets: {},
         policies: { downstreamAuthorization: {} },
-        finalMigrationVersion: "000060",
+        finalMigrationVersion: "000061",
       }),
     ).rejects.toThrow("DEPLOYMENT_DATABASE_SECRET_MISSING");
   });
@@ -300,7 +672,7 @@ describe("生产 checkpointer 基础连接", () => {
       config: deploymentConfig,
       secrets: {},
       role,
-      finalMigrationVersion: "000060",
+      finalMigrationVersion: "000061",
     };
     await expect(createDeploymentFoundationV1(input)).rejects.toThrow(
       "DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED",
@@ -1758,6 +2130,33 @@ describe("生产调用的授权作用域", () => {
     });
     return { boundary, calls, access };
   };
+  it.each([false, true])(
+    "显式资料 grant 决定工件范围，缺省时沿用登记范围：%s",
+    async (explicit) => {
+      const source = { kind: "source-version", reference: ref("original-source") };
+      const grant = { kind: "source-access-grant", reference: ref("input-source-grant") };
+      const { boundary, calls } = setup({ sourceVersionRefs: [source] });
+      await boundary.run(
+        {
+          authorization,
+          causalRunRef: runRef("parent-run"),
+        },
+        () =>
+          boundary.access.verifyDeploymentContext({
+            authorizationContextRef: authorization.authorizationContextRef,
+            projectId: authorization.projectId,
+            actorId: authorization.actorId,
+            requiredCapability: "workflow.start",
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            ...(explicit ? { requestedSourceAccessGrantRefs: [grant] } : {}),
+            requestedAt: authorization.decidedAt,
+          }),
+      );
+      expect(calls.at(-1).requestedSourceVersionRefs).toEqual(explicit ? [] : [source]);
+      expect(calls.at(-1).requestedSourceAccessGrantRefs).toEqual(explicit ? [grant] : undefined);
+    },
+  );
   it.each(["verify", "verifyDeploymentContext"])(
     "%s 按原上下文范围复验，保留明确请求并拒绝撤权及未知引用",
     async (method) => {
@@ -2444,7 +2843,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000060",
+        finalMigrationVersion: "000061",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2484,7 +2883,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000060",
+        finalMigrationVersion: "000061",
       });
       expect(
         host.registry
@@ -2848,7 +3247,7 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000060",
+        finalMigrationVersion: "000061",
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([
@@ -2976,7 +3375,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000060");
+    expect(input.finalMigrationVersion).toBe("000061");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

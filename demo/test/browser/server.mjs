@@ -3349,10 +3349,10 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       recordCatalog: identificationRead,
       // 入口运行策略与 C30 图的 `workflowStartControl` 取同一组部署值：入口面声明的图版本
       // 必须就是真会跑起来的那一版，缺省则入口如实报 `business-unavailable`。
-      entryRunPolicy: {
+      entryRunPolicy: () => ({
         graphVersion: DEMO_RISK_FLOW_CONFIG.subGraphVersions.assessment,
         retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
-      },
+      }),
     });
 
     // ---- C16/C07/C18/C19 依据发布链：评估能跑起来的前提 ----
@@ -4351,7 +4351,8 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     const recommendationRouteDecisionsRef = { current: undefined };
     // C41 决定读在本适配器之后构造，因此这里转发到运行时的实际读入口，首次调用时解析。
     const recommendationRouteDecisions = {
-      readRouteDecision: (input) => recommendationRouteDecisionsRef.current.readRouteDecision(input),
+      readRouteDecision: (input) =>
+        recommendationRouteDecisionsRef.current.readRouteDecision(input),
     };
     const recommendation = createPostgresRecommendationAdapter({
       db: appRuntime.db,

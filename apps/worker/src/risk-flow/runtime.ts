@@ -81,6 +81,7 @@ import {
   pairingsFromRowsV1,
   riskFlowGraphError,
   riskFlowStageOf,
+  toRiskFlowGraphError,
   type RiskFlowAssessmentPairingV1,
   type RiskFlowGraphPortsV1,
   type RiskFlowGraphRunContextV1,
@@ -468,6 +469,18 @@ const assertResumeReferences = (input: {
     }
     case "agent-task-failed": {
       const waiting = input.cursor.lastWaitingRef;
+      if (input.cursor.stage === "assessment") {
+        // 评估阶段的任务失败必须命中父运行登记的同一等待任务：失败只向原任务传递，
+        // 不得用新任务替代（design D-08）。
+        if (
+          (input.cursor.status !== "waiting" && input.cursor.status !== "retryable-failure") ||
+          (input.cursor.status === "waiting" &&
+            (waiting?.kind !== "agent-task" ||
+              !sameReference(waiting.agentTaskRef, input.cause.agentTaskRef)))
+        )
+          blocked("agent-task-waiting-reference-mismatch");
+        return;
+      }
       if (
         input.cursor.stage !== "identification" ||
         input.cursor.identificationRunRef === undefined ||
@@ -477,6 +490,17 @@ const assertResumeReferences = (input: {
             !sameReference(waiting.agentTaskRef, input.cause.agentTaskRef)))
       )
         blocked("agent-task-waiting-reference-mismatch");
+      return;
+    }
+    case "review-resolved": {
+      const waiting = input.cursor.lastWaitingRef;
+      // 评估阶段的复核恢复只认父运行登记的复核等待；识别阶段的复核等待由 C24 子图核对
+      // （design D-08）。
+      if (
+        input.cursor.stage === "assessment" &&
+        (input.cursor.status !== "waiting" || waiting?.kind !== "review")
+      )
+        blocked("review-waiting-reference-mismatch");
       return;
     }
     case "business-preparation-ready": {
@@ -888,12 +912,21 @@ export const createRiskFlowGraphRuntime = (
         }
       }
       throw new RiskFlowGraphRunErrorV1(
-        classifyWorkflowGraphFailure({
-          stage: input.stage,
-          upstream: { code: "TRANSIENT_FAILURE", retryable: true },
-          detailCode: "graph-invocation-failed",
-          occurredAt: options.now().toISOString(),
-        }),
+        typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          typeof error.code === "string"
+          ? toRiskFlowGraphError({
+              stage: input.stage,
+              error,
+              occurredAt: options.now().toISOString(),
+            })
+          : classifyWorkflowGraphFailure({
+              stage: input.stage,
+              upstream: { code: "TRANSIENT_FAILURE", retryable: true },
+              detailCode: "graph-invocation-failed",
+              occurredAt: options.now().toISOString(),
+            }),
         undefined,
         error,
       );
@@ -1056,7 +1089,11 @@ export const createRiskFlowGraphRuntime = (
       ...(command.resumeCause.kind === "business-preparation-ready" ||
       command.resumeCause.kind === "agent-task-completed"
         ? { assessmentResumeCause: command.resumeCause }
-        : {}),
+        : cursorBefore.stage === "assessment" &&
+            (command.resumeCause.kind === "agent-task-failed" ||
+              command.resumeCause.kind === "review-resolved")
+          ? { assessmentResumeCause: command.resumeCause }
+          : {}),
       ...(primaryRiskRef === undefined ? {} : { primaryRiskRef }),
       ...(resumePreparation === undefined
         ? preparation === undefined
@@ -2069,6 +2106,14 @@ export const createRiskFlowGraphRuntime = (
         retryable: true,
         detailCode: "run-state-unconfirmed",
         occurredAt: options.now().toISOString(),
+      });
+    }
+    // 技术恢复负责重启失败节点；风险事件只补齐事实，不能恢复不存在的等待中断。
+    if (afterFacts.status === "retryable-failure") {
+      return outcomeOf({
+        cursor: afterFacts,
+        state: graphStateOf(run, afterFacts),
+        disposition: "existing",
       });
     }
     return await resume({

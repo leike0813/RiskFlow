@@ -55,6 +55,7 @@ import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import {
   WorkflowGraphRunStateV1Schema,
+  segmentedAssessmentSubRunIdentityFor,
   workflowEntryIdentityFor,
   workflowRunIdentityFor,
   type WorkflowGraphBodyPortV1,
@@ -80,6 +81,7 @@ import {
 
 import {
   createPostgresRuntime,
+  makePersistenceError,
   type PostgresRuntime,
 } from "../../../../packages/adapters/dist/postgres/pool.js";
 import {
@@ -1097,6 +1099,210 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     },
   );
 
+  /** 评估评分任务引用：完成与失败都只认这一条精确任务引用（评分任务类型为 `assessment-scoring`）。 */
+  const scoringAgentTaskRef = () =>
+    ({
+      ...completedAgentTaskResultFixture().agentTaskRef,
+      reference: { entityId: "agent-task-c30-ip06", versionId: "v1" },
+      taskType: "assessment-scoring",
+      triggerMode: "embedded",
+    }) as const;
+
+  /** 评估子运行停在指定等待上的父运行：启动后父如实登记子运行的同一等待。 */
+  const startWaitingOnAssessmentTask = async (input: {
+    readonly run: RiskFlowStartCommandV1;
+    readonly waiting: (run: RiskFlowStartCommandV1) => WaitingRefV1;
+  }) => {
+    harness.assessment.commands.length = 0;
+    const waiting = input.waiting(input.run);
+    harness.assessment.setStatus("waiting", waiting);
+    const started = await harness.riskFlowRuntime.start(input.run);
+    expect(started.lastWaitingRef).toEqual(waiting);
+    const child = harness.assessment.commands[0]!;
+    const childState = await latestStateOf(child.runRef);
+    const original = harness.assessment.runtime.resume;
+    const resumed = vi.fn(
+      async (command: WorkflowGraphRunCommandV1 & { readonly expectedRunVersionId: string }) => ({
+        runRef: command.runRef,
+        runVersionId: command.expectedRunVersionId,
+        status: "waiting" as const,
+        stage: "A3" as const,
+        assessmentRunRefs: [],
+        lastWaitingRef: input.waiting,
+      }),
+    );
+    harness.assessment.runtime.resume = resumed;
+    return { started, child, childState, resumed, original };
+  };
+
+  /** 分段入口的评估父运行命令：评估子运行按父运行与入口身份派生唯一身份。 */
+  const assessmentRunCommandFor = (runKey: string): RiskFlowStartCommandV1 =>
+    startCommandFor({
+      runKey,
+      entryMode: "assess",
+      frozenRefs: IDENTIFY_FROZEN_REFS,
+      pairing: [
+        pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+      ],
+    });
+
+  it("IP06 父图评估复核等待按等待运行事实接收决定并转交原复核任务", async () => {
+    const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
+      kind: "review-decision",
+      reference: { entityId: "review-decision-c30-ip06", versionId: "v1" },
+    });
+    const run = assessmentRunCommandFor("ip06-review-resolved");
+    // 复核任务等待的就是这个评估子运行：父图只按等待运行事实判定这份决定落在本运行内。
+    const childIdentity = segmentedAssessmentSubRunIdentityFor({
+      projectId: PROJECT_ID,
+      parentRunRef: run.runRef,
+      entryMode: "assess",
+      entryIdentity: run.entryIdentity,
+    });
+    const waiting: WaitingRefV1 = {
+      kind: "review",
+      reviewTaskRef: {
+        kind: "review-task",
+        reference: { entityId: "review-task-c30-ip06", versionId: "v1" },
+        reviewType: "assessment-scoring",
+        targetRef: {
+          kind: "content-artifact",
+          reference: { entityId: "candidate-c30-ip06", versionId: "v1" },
+        },
+        waitingRunRef: childIdentity.runRef,
+      },
+    };
+    const { started, child, childState, resumed, original } = await startWaitingOnAssessmentTask({
+      run,
+      waiting: () => waiting,
+    });
+    expect(child.runRef).toEqual(childIdentity.runRef);
+    try {
+      const command = publicResumeCommandFor({
+        runRef: run.runRef,
+        stateVersion: started.runVersionId,
+        key: "ip06-review-resolved",
+        resumeCause: { kind: "review-resolved", reviewDecisionRef },
+      });
+      const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
+      expect(outcome.kind).toBe("waiting");
+      expect(resumed).toHaveBeenCalledOnce();
+      expect(resumed.mock.calls[0]?.[0]).toMatchObject({
+        runRef: child.runRef,
+        expectedRunVersionId: childState!.runVersionId,
+        resumeCause: { kind: "review-resolved", reviewDecisionRef },
+        issuedInvocationId: command.commandId,
+        authorizationBranch: "workflow.resume-run",
+      });
+    } finally {
+      harness.assessment.runtime.resume = original;
+      harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+      harness.assessment.commands.length = 0;
+    }
+  });
+
+  it("IP06 评估评分任务失败按原任务向子图传递", async () => {
+    const agentTaskRef = scoringAgentTaskRef();
+    const run = assessmentRunCommandFor("ip06-agent-failed");
+    const { started, child, childState, resumed, original } = await startWaitingOnAssessmentTask({
+      run,
+      waiting: () => ({ kind: "agent-task", agentTaskRef }),
+    });
+    try {
+      const command = publicResumeCommandFor({
+        runRef: run.runRef,
+        stateVersion: started.runVersionId,
+        key: "ip06-agent-failed",
+        resumeCause: { kind: "agent-task-failed", agentTaskRef },
+      });
+      const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
+      expect(outcome.kind).toBe("waiting");
+      expect(resumed).toHaveBeenCalledOnce();
+      expect(resumed.mock.calls[0]?.[0]).toMatchObject({
+        runRef: child.runRef,
+        expectedRunVersionId: childState!.runVersionId,
+        resumeCause: { kind: "agent-task-failed", agentTaskRef },
+      });
+    } finally {
+      harness.assessment.runtime.resume = original;
+      harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+      harness.assessment.commands.length = 0;
+    }
+  });
+
+  it.each(["review-on-task", "task-on-review", "foreign-review"] as const)(
+    "IP06 评估等待与恢复原因不符时拒绝推进：%s",
+    async (mismatch) => {
+      const agentTaskRef = scoringAgentTaskRef();
+      const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
+        kind: "review-decision",
+        reference: { entityId: "review-decision-c30-ip06-mismatch", versionId: "v1" },
+      });
+      const run = assessmentRunCommandFor(`ip06-mismatch-${mismatch}`);
+      const { started, resumed, original } = await startWaitingOnAssessmentTask({
+        run,
+        waiting: (started) =>
+          mismatch === "review-on-task"
+            ? { kind: "agent-task", agentTaskRef }
+            : {
+                kind: "review",
+                reviewTaskRef: {
+                  kind: "review-task",
+                  reference: { entityId: "review-task-c30-ip06-mismatch", versionId: "v1" },
+                  reviewType: "assessment-scoring",
+                  targetRef: {
+                    kind: "content-artifact",
+                    reference: { entityId: "candidate-c30-ip06-mismatch", versionId: "v1" },
+                  },
+                  // 别的运行的复核等待：这份决定不落在本运行内。
+                  waitingRunRef:
+                    mismatch === "foreign-review"
+                      ? {
+                          kind: "workflow-run",
+                          reference: {
+                            entityId: "risk-flow-run:other-ip06",
+                            versionId: sha("other-ip06"),
+                          },
+                        }
+                      : started.runRef,
+                },
+              },
+      });
+      try {
+        const resumeCause: ResumeCauseV1 =
+          mismatch === "review-on-task"
+            ? { kind: "review-resolved", reviewDecisionRef }
+            : mismatch === "task-on-review"
+              ? {
+                  kind: "agent-task-failed",
+                  agentTaskRef: agentTaskRef,
+                }
+              : { kind: "review-resolved", reviewDecisionRef };
+        const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(
+          publicResumeCommandFor({
+            runRef: run.runRef,
+            stateVersion: started.runVersionId,
+            key: `ip06-mismatch-${mismatch}`,
+            resumeCause,
+          }),
+        );
+        if (mismatch === "review-on-task" || mismatch === "task-on-review") {
+          // 等待种类与恢复原因不符：恢复被拒，原等待与原任务原样保留。
+          expect(outcome.kind).toBe("failed");
+          expect(resumed).not.toHaveBeenCalled();
+          return;
+        }
+        // 复核等待的是别的运行：这份决定不推进本运行，父运行保持等待。
+        expect(outcome.kind).toBe("waiting");
+        expect(resumed).not.toHaveBeenCalled();
+      } finally {
+        harness.assessment.runtime.resume = original;
+        harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+        harness.assessment.commands.length = 0;
+      }
+    },
+  );
+
   it("R1/S4 每条风险只使用本风险空间的配对上下文", async () => {
     const siteA = {
       kind: "content-artifact" as const,
@@ -2033,6 +2239,249 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     }
   }, 120_000);
 
+  it("IP12 已完成识别保留历史复核引用时父图继续评估", async () => {
+    const risk = riskRecordRef("ip12-historical-review");
+    const run = startCommandFor({
+      runKey: "ip12-historical-review",
+      frozenRefs: IDENTIFY_FROZEN_REFS,
+      pairing: [
+        pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+      ],
+    });
+    harness.pairingSpaces.set(refKey(risk), SPACE_A);
+    harness.identification.setAcceptedRiskRecordRefs([risk]);
+    harness.identification.setReviewWaiting(undefined);
+    harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+    const start = harness.identification.runtime.start.bind(harness.identification.runtime);
+    const spy = vi
+      .spyOn(harness.identification.runtime, "start")
+      .mockImplementation(async (command) => {
+        const result = await start(command);
+        return {
+          ...result,
+          state: {
+            ...result.state,
+            status: "completed",
+            reviewTaskRefs: [
+              {
+                kind: "review-task",
+                reference: { entityId: "ip12-historical-review", versionId: "v1" },
+                reviewType: "identification-group",
+                targetRef: {
+                  kind: "identification-group",
+                  reference: { entityId: "ip12-group", versionId: "v1" },
+                },
+                waitingRunRef: result.state.runRef,
+              },
+            ],
+          },
+        };
+      });
+    try {
+      const result = await startAndApplyPreparation(run);
+      expect(result).toMatchObject({ stage: "assessment", status: "waiting" });
+      expect(result.assessmentRunRefs).toHaveLength(1);
+      expect(result.lastWaitingRef).toEqual(USER_CONFIRMATION_WAITING);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 120_000);
+
+  it.each([false, true])(
+    "IP12 识别技术恢复后的已验收风险继续进入评估，事件交错=%s",
+    async (interleaved) => {
+      const eventErrors: unknown[] = [];
+      const risk = riskRecordRef("ip12-recovered");
+      const risks = interleaved ? [risk, riskRecordRef("ip12-second")] : [risk];
+      const run = startCommandFor({
+        runKey: `ip12-child-retry-assess-${interleaved}`,
+        frozenRefs: IDENTIFY_FROZEN_REFS,
+        pairing: [
+          pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+        ],
+      });
+      for (const ref of risks) harness.pairingSpaces.set(refKey(ref), SPACE_A);
+      harness.identification.setAcceptedRiskRecordRefs([]);
+      harness.identification.setReviewWaiting(undefined);
+      harness.identification.setRetryableFailure(true);
+      harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+      const assessmentBefore = harness.assessment.commands.length;
+      try {
+        await harness.riskFlowRuntime.start(run);
+        const failed = await applyPreparation(run.runRef);
+        expect(failed.status).toBe("retryable-failure");
+        const failedState = await readLatestState(harness, run.runRef, "workflow.resume");
+        harness.identification.setAcceptedRiskRecordRefs(risks);
+        if (interleaved) {
+          const originalResume = harness.identification.runtime.resume;
+          const originalStart = harness.identification.runtime.start;
+          let resumedChild: IdentificationGraphRunOutcomeV1 | undefined;
+          vi.spyOn(harness.identification.runtime, "start").mockImplementation(
+            async (command) => resumedChild ?? (await originalStart(command)),
+          );
+          vi.spyOn(harness.identification.runtime, "resume").mockImplementation(async (command) => {
+            resumedChild = await originalResume(command);
+            for (const ref of [...risks, risk])
+              await harness.riskFlowRuntime
+                .applyAcceptedRisk({
+                  projectId: PROJECT_ID,
+                  actorId: ACTOR_ID,
+                  authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+                  authorizationBranch: "workflow.resume-run",
+                  commandId: `ip12-risk-event:${ref.reference.entityId}`,
+                  idempotencyKey: `ip12-risk-event:${ref.reference.entityId}`,
+                  issuedAt: TIMESTAMP,
+                  runRef: run.runRef,
+                  identificationRunRef: resumedChild.state.runRef,
+                  riskRecordRef: ref,
+                })
+                .catch((error: unknown) => {
+                  eventErrors.push(error);
+                });
+            return resumedChild;
+          });
+        }
+        const command = publicResumeCommandFor({
+          runRef: run.runRef,
+          stateVersion: failed.runVersionId,
+          key: "ip12-recovered-risk",
+          resumeCause: {
+            kind: "transient-recovered",
+            workflowErrorRef: failedState!.lastErrorRef!,
+            diagnosticArtifactRef: {
+              kind: "diagnostic-artifact",
+              reference: { entityId: "ip12-diagnostic", versionId: "v1" },
+            },
+          },
+        });
+        const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
+        const latest = await readLatestState(harness, run.runRef, "workflow.resume");
+        expect(latest, JSON.stringify(outcome)).toMatchObject({
+          stage: "assessment",
+          status: "waiting",
+          acceptedRiskRecordRefs: risks,
+        });
+        expect(latest?.assessmentRunRefs).toHaveLength(risks.length);
+        expect(harness.assessment.commands.slice(assessmentBefore)).toHaveLength(risks.length);
+        for (const child of harness.assessment.commands.slice(assessmentBefore)) {
+          expect(child.entryIdentity).toEqual(
+            workflowEntryIdentityFor({
+              entryMode: child.entryMode,
+              projectId: child.projectId,
+              frozenRefs: child.frozenRefs,
+              reassessmentEntry: child.reassessmentEntry,
+            }),
+          );
+        }
+        const checkpoint = await harness.graph.getState({
+          configurable: { thread_id: run.threadId },
+        });
+        expect(checkpoint.values).toMatchObject({ stage: latest?.stage, status: latest?.status });
+        expect(eventErrors).toEqual([]);
+      } finally {
+        vi.restoreAllMocks();
+        harness.identification.setRetryableFailure(false);
+        harness.identification.setAcceptedRiskRecordRefs([]);
+      }
+    },
+    120_000,
+  );
+
+  it.each(["run-version", "row", "receipt", "connection"] as const)(
+    "IP12 C03 保留 %s 分类及已成立状态",
+    async (fault) => {
+      const run = startCommandFor({
+        runKey: `ip12-conflict-${fault}`,
+        frozenRefs: IDENTIFY_FROZEN_REFS,
+        pairing: [
+          pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+        ],
+      });
+      harness.identification.setAcceptedRiskRecordRefs([]);
+      harness.identification.setReviewWaiting(undefined);
+      harness.identification.setRetryableFailure(true);
+      try {
+        await harness.riskFlowRuntime.start(run);
+        const failed = await applyPreparation(run.runRef);
+        const failedState = await readLatestState(harness, run.runRef, "workflow.resume");
+        const rowsBefore = await rowsOf(run.runRef);
+        if (fault === "receipt") {
+          vi.spyOn(harness.ports.transactionUnit, "execute").mockRejectedValueOnce(
+            makePersistenceError("IDEMPOTENCY_CONFLICT", "transaction.idempotency"),
+          );
+        } else if (fault === "row") {
+          vi.spyOn(harness.ports.registrationStore, "registerRow").mockResolvedValueOnce({
+            kind: "idempotency-conflict",
+            priorCommandId: "ip12-existing-command",
+          });
+        } else {
+          vi.spyOn(
+            harness.ports.registrationStore,
+            "assertCurrentRunVersion",
+          ).mockRejectedValueOnce(
+            makePersistenceError(
+              fault === "connection" ? "CONNECTION_FAILED" : "IDEMPOTENCY_CONFLICT",
+              "workflow-graph.run-version",
+              fault === "connection",
+            ),
+          );
+        }
+        const resumed = await harness.riskFlowRuntime.workflowPort.resumeRun(
+          publicResumeCommandFor({
+            runRef: run.runRef,
+            stateVersion: failed.runVersionId,
+            key: `ip12-${fault}`,
+            resumeCause: {
+              kind: "transient-recovered",
+              workflowErrorRef: failedState!.lastErrorRef!,
+              diagnosticArtifactRef: {
+                kind: "diagnostic-artifact",
+                reference: { entityId: "ip12-diagnostic", versionId: "v1" },
+              },
+            },
+          }),
+        );
+        expect(resumed).toMatchObject({
+          kind: "failed",
+          error: {
+            code: fault === "connection" ? "TRANSIENT_FAILURE" : "IDEMPOTENCY_CONFLICT",
+            retryable: fault === "connection",
+          },
+        });
+        const latest = await readLatestState(harness, run.runRef, "workflow.resume");
+        expect(latest?.status).toBe("retryable-failure");
+        if (fault !== "connection") {
+          expect(await rowsOf(run.runRef)).toEqual(rowsBefore);
+          expect(latest?.runVersionId).toBe(failed.runVersionId);
+          harness.identification.setRetryableFailure(false);
+          const recovered = await harness.riskFlowRuntime.workflowPort.resumeRun(
+            publicResumeCommandFor({
+              runRef: run.runRef,
+              stateVersion: failed.runVersionId,
+              key: `ip12-after-${fault}`,
+              resumeCause: {
+                kind: "transient-recovered",
+                workflowErrorRef: failedState!.lastErrorRef!,
+                diagnosticArtifactRef: {
+                  kind: "diagnostic-artifact",
+                  reference: { entityId: "ip12-diagnostic", versionId: "v1" },
+                },
+              },
+            }),
+          );
+          expect(recovered.kind).toBe("succeeded");
+          expect((await readLatestState(harness, run.runRef, "workflow.resume"))?.status).toBe(
+            "completed",
+          );
+        }
+      } finally {
+        vi.restoreAllMocks();
+        harness.identification.setRetryableFailure(false);
+      }
+    },
+    120_000,
+  );
+
   /** 识别阶段停在某个已知等待任务上的父运行：启动 → 绑定准备 → C24.start 返回该等待。 */
   const startWaitingOnIdentificationTask = async (input: {
     readonly key: string;
@@ -2338,7 +2787,7 @@ describe("C30 父运行图运行时（检查点写入失败后恢复对账）", 
     });
     checkpointOptions.checkpointStageResultsUsable = false;
     await expect(harness.riskFlowRuntime.start(run)).rejects.toMatchObject({
-      error: { code: "RETRYABLE_INFRASTRUCTURE_FAILURE" },
+      error: { code: "CHECKPOINT_INCONSISTENT", retryable: false },
     });
     const cursor = await readLatestState(harness, run.runRef, "workflow.resume");
     expect(cursor?.stage).toBe("identification");

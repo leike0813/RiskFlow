@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "projectId": "project-rail-01",
+  "policyType": "assessment-scoring",
+  "policyRef": { "entityId": "assessment-scoring-policy", "versionId": "v1" },
+  "approval": { "approvedBy": "project-reviewer", "approvedAt": "2026-10-29T00:00:00.000Z" },
+  "body": {
+    "schemaVersion": "1",
+    "projectId": "project-rail-01",
+    "policyRef": { "entityId": "assessment-scoring-policy", "versionId": "v1" },
+    "definitionRef": { "entityId": "assessment-scoring-definition", "versionId": "v1" },
+    "toolPolicyRef": { "entityId": "assessment-scoring-tools", "versionId": "v1" },
+    "incrementSchemaRef": { "entityId": "assessment-scoring-increment", "versionId": "v1" },
+    "validationPolicyRef": { "entityId": "assessment-scoring-validation", "versionId": "v1" },
+    "budgetPolicy": {
+      "schemaVersion": "1",
+      "policyRef": { "entityId": "assessment-scoring-budget", "versionId": "v1" },
+      "modelDeploymentRef": { "entityId": "minimax-chat-acceptance", "versionId": "flash-20261029-v1" },
+      "promptTemplateRef": { "entityId": "assessment-scoring-prompt", "versionId": "v1" },
+      "toolPolicyRef": { "entityId": "assessment-scoring-tools", "versionId": "v1" },
+      "maxModelInvocations": 1,
+      "maxToolInvocations": 1,
+      "maxContextTokens": 32768,
+      "maxOutputTokens": 2048,
+      "maxInputBytes": 65536,
+      "maxOutputBytes": 65536,
+      "maxCandidates": 1,
+      "maxObjects": 256,
+      "maxSupplementarySearches": 0,
+      "maxCorrections": 0,
+      "maxTransientRetries": 0,
+      "maxConcurrentActions": 1,
+      "maxWallClockMs": 120000
+    }
+  }
+}

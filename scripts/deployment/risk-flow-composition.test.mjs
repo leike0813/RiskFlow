@@ -64,16 +64,22 @@ describe("父图事件消费", () => {
       },
     },
   };
-  const setup = () => {
+  const setup = (initialCause = source.causalRunRef) => {
     let completed = false;
     let inTransaction = false;
     let receiptFails = false;
+    let currentCause = initialCause;
     const adapter = {
       readEventParentRun: vi.fn(async () => source.causalRunRef),
       verifyEventConsumption: vi.fn(async () => completed),
     };
     const apply = vi.fn(async () => {
       expect(inTransaction).toBe(false);
+      if (
+        currentCause.reference.entityId !== source.causalRunRef.reference.entityId ||
+        currentCause.reference.versionId !== source.causalRunRef.reference.versionId
+      )
+        throw Object.assign(new Error(), { code: "AUTHORIZATION_DENIED" });
       completed = true;
     });
     const consumer = {
@@ -96,7 +102,18 @@ describe("父图事件消费", () => {
       adapter,
       consumer,
       access,
-      authorizationScope: { authorizeCurrent: async () => authorization },
+      authorizationScope: {
+        authorizeCurrent: async () => authorization,
+        run: async ({ causalRunRef }, operation) => {
+          const previous = currentCause;
+          currentCause = causalRunRef;
+          try {
+            return await operation();
+          } finally {
+            currentCause = previous;
+          }
+        },
+      },
       eventRuntime: { applyIdentificationPreparation: apply, applyAcceptedRisk: apply },
     });
     return {
@@ -121,6 +138,18 @@ describe("父图事件消费", () => {
     expect(await test.consume(event, { source })).toMatchObject({ resultRef: source.causalRunRef });
     expect(test.apply).toHaveBeenCalledTimes(1);
     expect(test.consumer.consume).toHaveBeenCalledTimes(2);
+  });
+  it("风险验收从识别子运行切换到父运行授权原因", async () => {
+    const test = setup(identificationRunRef);
+    const accepted = {
+      ...event,
+      eventType: "identification.risk-record-accepted.v1",
+      payload: { identificationRunRef, standardizedRiskRecordRef: riskRecordRef },
+    };
+    await expect(
+      test.consume(accepted, { source: { ...source, causalRunRef: identificationRunRef } }),
+    ).resolves.toMatchObject({ resultRef: source.causalRunRef });
+    expect(test.apply).toHaveBeenCalledOnce();
   });
   it("关联暂缺或图仅返回非空结果不能登记回执", async () => {
     const test = setup();

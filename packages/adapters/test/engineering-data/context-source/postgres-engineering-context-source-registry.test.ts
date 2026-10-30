@@ -5381,6 +5381,316 @@ describe("C11 PostgreSQL context/source registry", () => {
         expect(after.rows[0]?.count).toBe(before.rows[0]?.count);
       }, 120_000);
     });
+
+    /**
+     * IP-04：评估证据正文窄读。只展开准备快照内已登记来源的精确资料段；正文来自已登记
+     * 转换的 C04 JSON-LD，段数与正文体积有界；清洗已弃用的段不提供，未转换的来源正文缺失。
+     */
+    describe("IP-04 评估证据正文窄读", () => {
+      let convertedSourceVersionRef: SourceVersionRefV1 | undefined;
+      let convertedSegmentId: string | undefined;
+      let plainSourceVersionRef: SourceVersionRefV1 | undefined;
+      let plainSegmentIds: readonly string[] = [];
+
+      const createSource = async (
+        suffix: string,
+        content: string,
+        mediaType: string,
+      ): Promise<{
+        readonly sourceVersionRef: SourceVersionRefV1;
+        readonly sourceArtifactRef: ContentArtifactRefV1;
+      }> => {
+        const state = requireWorld();
+        const commandId = `ip04-source-${suffix}`;
+        const authorization = await authorizeBranch(
+          commandId,
+          "engineering-data.register-source-delivery",
+        );
+        const put = async (artifactId: string, body: string, type: string) =>
+          fixture.artifactStore.put(
+            ArtifactPutCommandV1Schema.parse({
+              schemaVersion: "1",
+              commandId: `ip04-put-${artifactId}`,
+              idempotencyKey: `ip04-put-${artifactId}`,
+              projectId: project,
+              actorId: state.managerId,
+              issuedAt: now,
+              authorization,
+              requiredCapability: "engineering-data.write",
+              artifactId: `ip04-${artifactId}`,
+              artifactKind: "content",
+              purposeCode: "engineering-data.register-source-delivery",
+              mediaType: type,
+              parentArtifactRefs: [],
+              evidenceReferences: [],
+              additionalSpatialScopeRefs: [],
+              additionalSourceAccessGrantRefs: [],
+            }),
+            (async function* () {
+              yield new TextEncoder().encode(body);
+            })(),
+          );
+        const sourceArtifact = await put(`${suffix}-source`, content, mediaType);
+        const metadataArtifact = await put(
+          `${suffix}-metadata`,
+          JSON.stringify({
+            schemaVersion: "1",
+            projectRevisionRef: state.projectRevisionRef,
+            spatialScopeRefs: [state.businessSpatialScopeRef],
+            registeredByAccountId: state.managerId,
+            sourceItemId: `ip04-source-item-${suffix}`,
+            sourceItemName: `IP-04 资料 ${suffix}`,
+            sourceCategory: "engineering-document",
+            sourceMetadata: {
+              documentType: "施工方案",
+              formedAt: now,
+              sourceOrganization: "甲方",
+            },
+            descriptor: { kind: "file-upload", contentFingerprint: `ip04-${suffix}` },
+            applicabilityMetadataSnapshotRef: state.applicabilitySnapshotRef,
+          }),
+          "application/json",
+        );
+        const applied = await fixture.registry.apply({
+          commandId,
+          idempotencyKey: commandId,
+          projectId: project,
+          actorId: state.managerId,
+          issuedAt: now,
+          authorization,
+          kind: "register-source-delivery",
+          payload: {
+            sourceConnectionRef: { entityId: "file-upload", versionId: "1" },
+            deliveryKey: `ip04-delivery-${suffix}`,
+            sourceArtifactRef: sourceArtifact.artifactRef,
+            metadataArtifactRef: metadataArtifact.artifactRef,
+            occurredAt: now,
+          },
+        } as never);
+        if (applied.kind !== "succeeded" || applied.result.kind !== "register-source-delivery") {
+          throw new Error(`IP-04 source delivery failed: ${JSON.stringify(applied)}`);
+        }
+        return {
+          sourceVersionRef: applied.result.sourceVersionRef,
+          sourceArtifactRef: sourceArtifact.artifactRef,
+        };
+      };
+
+      const evidenceOf = (
+        sourceVersionRef: SourceVersionRefV1,
+        sourceSegmentId: string,
+      ): RiskInputFactFieldV1["evidenceReferences"][number] => ({
+        locator: { sourceSegmentId },
+        sourceVersion: sourceVersionRef.reference,
+      });
+
+      const freezeWithEvidence = async (
+        suffix: string,
+        evidence: RiskInputFactFieldV1["evidenceReferences"][number],
+        sourceVersionRefs: readonly SourceVersionRefV1[],
+      ) => {
+        const state = requireWorld();
+        const registry = openRegistry();
+        const commandId = `ip04-freeze-${suffix}`;
+        const frozen = await registry.freeze({
+          commandId,
+          idempotencyKey: commandId,
+          projectId: project,
+          actorId: state.managerId,
+          issuedAt: now,
+          authorization: await authorizeBranch(
+            commandId,
+            "engineering-data.assessment-preparation",
+            sourceVersionRefs,
+          ),
+          kind: "assessment-preparation",
+          payload: {
+            riskInput: StandardizedRiskRecordRefV1Schema.parse({
+              kind: "standardized-risk-record",
+              reference: { entityId: "ip04-risk-record", versionId: "1" },
+            }),
+            projectRevisionRef: state.projectRevisionRef,
+            spatialScopeRef: state.businessSpatialScopeRef,
+            applicabilityMetadataSnapshotRef: state.applicabilitySnapshotRef,
+            entryMode: "assess",
+            triggerReasonCode: "manual-assessment",
+            sourceFieldFacts: [
+              {
+                documentType: "construction-log",
+                fieldPath: ["evidence"],
+                value: 1,
+                evidenceReferences: [evidence],
+              },
+            ],
+          },
+        } as never);
+        if (frozen.kind !== "succeeded" || frozen.result.kind !== "assessment-preparation") {
+          throw new Error(`IP-04 freeze failed: ${JSON.stringify(frozen)}`);
+        }
+        return { registry, preparationSnapshotRef: frozen.result.assessmentPreparationSnapshotRef };
+      };
+
+      beforeAll(async () => {
+        const state = requireWorld();
+        const converted = await createSource("converted", "指标,备注\n盾构,稳定\n", "text/csv");
+        const convertedSource = converted.sourceVersionRef;
+        const conversionAuthorization = await authorizeBranch(
+          "ip04-conversion",
+          "engineering-data.register-source-delivery",
+          [convertedSource],
+        );
+        const adapter = new StructuredDocumentConversionAdapter({
+          db: fixture.runtime.db,
+          transactionUnit: fixture.transactionUnit,
+          contextSource: fixture.registry,
+          artifactStore: fixture.artifactStore,
+          qualityPolicyRef: { entityId: "quality-policy", versionId: "v1" },
+          converterDeploymentRef: { entityId: "converter", versionId: "v1" },
+        });
+        const conversion = await adapter.convert(
+          StructuredDocumentConversionCommandV1Schema.parse({
+            schemaVersion: "1",
+            conversionId: "ip04-conversion",
+            idempotencyKey: "ip04-conversion",
+            runId: "ip04-run",
+            threadId: "ip04-thread",
+            issuedAt: now,
+            deadlineAt: "2030-01-01T01:00:00.000Z",
+            projectId: project,
+            actorId: state.managerId,
+            authorization: conversionAuthorization,
+            sourceVersionRef: convertedSource,
+            sourceArtifactRef: converted.sourceArtifactRef,
+            mediaType: "text/csv",
+            input: { kind: "csv" },
+            conversionPolicyRef: { entityId: "document-conversion-policy", versionId: "1" },
+            qualityPolicyRef: { entityId: "quality-policy", versionId: "v1" },
+            converterDeploymentRef: { entityId: "converter", versionId: "v1" },
+          }),
+        );
+        if (conversion.kind !== "succeeded") {
+          throw new Error(`IP-04 conversion failed: ${JSON.stringify(conversion)}`);
+        }
+        const segments = await fixture.postgres.adminPool.query<{ source_segment_id: string }>(
+          "SELECT source_segment_id FROM business.source_segments WHERE project_id = $1 AND source_version_id = $2 ORDER BY source_segment_id",
+          [project, convertedSource.reference.entityId],
+        );
+        convertedSourceVersionRef = convertedSource;
+        convertedSegmentId = segments.rows[0]?.source_segment_id;
+        if (convertedSegmentId === undefined) {
+          throw new Error("IP-04 converted source has no segment");
+        }
+
+        // 第二个来源只有登记段、没有登记转换：正文缺失必须是业务阻断而不是伪造正文。
+        const plainSource = (await createSource("plain", "盾构掘进记录", "text/plain"))
+          .sourceVersionRef;
+        const registered = await fixture.registry.registerSegments({
+          commandId: "ip04-plain-segments",
+          idempotencyKey: "ip04-plain-segments",
+          projectId: project,
+          actorId: state.managerId,
+          issuedAt: now,
+          authorization: await authorizeBranch(
+            "ip04-plain-segments",
+            "engineering-data.register-source-delivery",
+            [plainSource],
+          ),
+          sourceVersionRef: plainSource,
+          sourceId: plainSource.reference.entityId,
+          segments: [1, 2].map((index) => ({
+            sourceSegmentId:
+              `${plainSource.reference.entityId}-chapter_1-segment_${index}` as never,
+            chapterId: "chapter_1",
+            segmentId: `segment_${index}`,
+            kind: "chapter" as const,
+            spatialScopeRefs: [state.businessSpatialScopeRef],
+            locator: { kind: "document" as const, pageNumber: index, headingPath: ["掘进记录"] },
+          })),
+        });
+        if (registered.kind !== "succeeded" || registered.result.kind !== "source-segment-set") {
+          throw new Error(`IP-04 plain segments failed: ${JSON.stringify(registered)}`);
+        }
+        plainSourceVersionRef = plainSource;
+        plainSegmentIds = registered.result.segmentSet.segments.map(
+          (segment) => segment.sourceSegmentId as string,
+        );
+      }, 240_000);
+
+      it("按准备快照内的精确段返回原文并写一次受控读取审计", async () => {
+        const state = requireWorld();
+        const sourceVersionRef = convertedSourceVersionRef!;
+        const evidence = evidenceOf(sourceVersionRef, convertedSegmentId!);
+        const { registry, preparationSnapshotRef } = await freezeWithEvidence(
+          "converted",
+          evidence,
+          [state.sourceVersionRef, sourceVersionRef],
+        );
+        const authorization = await authorizeBranch(
+          "ip04-read-converted",
+          "engineering-data.evidence-access",
+          [state.sourceVersionRef, sourceVersionRef],
+          state.businessSpatialScopeRef,
+        );
+        const read = await registry.readAssessmentEvidenceSlice({
+          requestId: "ip04-read-converted",
+          idempotencyKey: "ip04-read-converted",
+          requestedAt: now,
+          authorization,
+          preparationSnapshotRef,
+          evidenceReferences: [evidence],
+        });
+        expect(read.kind).toBe("succeeded");
+        if (read.kind !== "succeeded") return;
+        expect(read.items).toHaveLength(1);
+        expect(read.items[0]?.evidenceReference).toEqual(evidence);
+        // 正文保留转换后的原文，不以段标识冒充正文。
+        expect(read.items[0]?.text).toContain("盾构");
+        expect(read.items[0]?.text).toContain("稳定");
+
+        const audits = await fixture.postgres.adminPool.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM audit.entries WHERE project_id = $1 AND action = 'engineering-data.assessment-evidence-slice' AND command_id = $2",
+          [project, "ip04-read-converted"],
+        );
+        expect(audits.rows[0]?.count).toBe("1");
+      }, 120_000);
+
+      it("越出准备快照的段按越权拒绝，未转换来源的正文按业务阻断", async () => {
+        const state = requireWorld();
+        const plainSource = plainSourceVersionRef!;
+        const insideEvidence = evidenceOf(plainSource, plainSegmentIds[0]!);
+        const outsideEvidence = evidenceOf(plainSource, plainSegmentIds[1]!);
+        const { registry, preparationSnapshotRef } = await freezeWithEvidence(
+          "plain",
+          insideEvidence,
+          [state.sourceVersionRef, plainSource],
+        );
+        const authorization = await authorizeBranch(
+          "ip04-read-plain",
+          "engineering-data.evidence-access",
+          [state.sourceVersionRef, plainSource],
+          state.businessSpatialScopeRef,
+        );
+        const outside = await registry.readAssessmentEvidenceSlice({
+          requestId: "ip04-read-outside",
+          idempotencyKey: "ip04-read-outside",
+          requestedAt: now,
+          authorization,
+          preparationSnapshotRef,
+          evidenceReferences: [outsideEvidence],
+        });
+        expect(outside).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+
+        const missing = await registry.readAssessmentEvidenceSlice({
+          requestId: "ip04-read-missing-body",
+          idempotencyKey: "ip04-read-missing-body",
+          requestedAt: now,
+          authorization,
+          preparationSnapshotRef,
+          evidenceReferences: [insideEvidence],
+        });
+        expect(missing).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      }, 120_000);
+    });
   });
 
   describe("C37 工程枚举窄读", () => {

@@ -1,0 +1,1155 @@
+{
+  "synthetic": true,
+  "pendingClientReview": true,
+  "model": "MiniMax-M3.1-Flash",
+  "policy": {
+    "maxModelInvocations": 1,
+    "maxContextTokens": 32768,
+    "maxOutputTokens": 2048,
+    "maxInputBytes": 65536,
+    "maxCandidates": 1,
+    "maxCorrections": 0,
+    "maxWallClockMs": 120000
+  },
+  "component": {
+    "checks": [true, true, true, true],
+    "validation": {
+      "disposition": "review-required",
+      "reasonCodes": ["assessment-scoring-insufficient-evidence"]
+    },
+    "candidate": {
+      "schemaVersion": "1",
+      "projectId": "synthetic-station-tunnel-project",
+      "contextRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "scoring-real-model-20261029-02:context",
+          "versionId": "sha256:f640ef32766399f43c2323383bad29582da3eec8caa4b68f654cecd1073661f4"
+        }
+      },
+      "assessmentInputSnapshotRef": {
+        "kind": "assessment-input-snapshot",
+        "reference": {
+          "entityId": "synthetic-component-input",
+          "versionId": "synthetic-scoring-v1"
+        }
+      },
+      "agentTaskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "synthetic-component-task-not-C08",
+          "versionId": "synthetic-scoring-v1"
+        },
+        "taskType": "assessment-scoring",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-cleaning-function-acceptance",
+          "versionId": "flash-20261029-r2"
+        },
+        "promptTemplateRef": {
+          "entityId": "assessment-scoring-prompt",
+          "versionId": "scoring-20261029-v1"
+        },
+        "toolPolicyRef": {
+          "entityId": "assessment-scoring-tools",
+          "versionId": "scoring-20261029-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "assessment-scoring-budget",
+          "versionId": "scoring-20261029-v1"
+        },
+        "incrementSchemaRef": {
+          "entityId": "assessment-scoring-increment",
+          "versionId": "scoring-20261029-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "assessment-scoring-validation",
+          "versionId": "scoring-20261029-v1"
+        }
+      },
+      "items": [
+        {
+          "indicatorId": "synthetic-indicator-1",
+          "status": "scored",
+          "levelId": "partial",
+          "baseScore": 3,
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "synthetic-scoring-segment-1"
+              },
+              "sourceVersion": {
+                "entityId": "synthetic-scoring-source",
+                "versionId": "synthetic-scoring-v1"
+              }
+            }
+          ],
+          "reason": "E1显示已有施工方案风险源清单和纸质预案，但夜班应急演练缺席、交底签名缺3人、未安排每班复核，演练与交底落实不完整，属partial。",
+          "issues": [],
+          "evidenceRequirementsCovered": [0]
+        },
+        {
+          "indicatorId": "synthetic-indicator-2",
+          "status": "scored",
+          "levelId": "moderate",
+          "baseScore": 4,
+          "judgedValue": 8,
+          "unit": "mm",
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "synthetic-scoring-segment-2"
+              },
+              "sourceVersion": {
+                "entityId": "synthetic-scoring-source",
+                "versionId": "synthetic-scoring-v1"
+              }
+            }
+          ],
+          "reason": "E2为专家依相邻点与趋势的估计值7-9mm（非实测），位于5-10mm区间，判为moderate并取估计值8mm。",
+          "issues": [],
+          "evidenceRequirementsCovered": [0]
+        },
+        {
+          "indicatorId": "synthetic-indicator-3",
+          "status": "insufficient-evidence",
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "synthetic-scoring-segment-3"
+              },
+              "sourceVersion": {
+                "entityId": "synthetic-scoring-source",
+                "versionId": "synthetic-scoring-v1"
+              }
+            },
+            {
+              "locator": {
+                "sourceSegmentId": "synthetic-scoring-segment-4"
+              },
+              "sourceVersion": {
+                "entityId": "synthetic-scoring-source",
+                "versionId": "synthetic-scoring-v1"
+              }
+            }
+          ],
+          "reason": "E3称二号泵已检修可正常启用、冗余充足，E4称同一时刻二号泵未送电、检修未完成、冗余不足，二者对同一设备同一时刻记录直接冲突，按准则不得自行择一作为事实，故无法定档。",
+          "issues": ["conflict"],
+          "evidenceRequirementsCovered": [0]
+        },
+        {
+          "indicatorId": "synthetic-indicator-4",
+          "status": "insufficient-evidence",
+          "evidenceReferences": [],
+          "reason": "E1-E4均无孔隙水压力直接监测数据，准则要求只接受直接监测证据，不得推测。",
+          "issues": ["insufficient-evidence"],
+          "evidenceRequirementsCovered": []
+        }
+      ]
+    },
+    "formalRecord": false
+  },
+  "scenarios": [
+    {
+      "tag": "auto",
+      "run": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "risk-flow-run:synthetic-station-tunnel-project:assess:73fc7c554cfd763e5b383de53238f905",
+          "versionId": "73fc7c554cfd763e5b383de53238f905392db0830a0561ff4dba481b10e1187a"
+        }
+      },
+      "recordRef": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-f8db79d9bc184eb6fe0dd35db482f22f07ec2a1492c73e295afc43a8c4647bef",
+          "versionId": "1"
+        }
+      },
+      "record": {
+        "kind": "external-risk-event",
+        "audit": {
+          "action": "risk-assessment.record",
+          "actorId": "account-9616718d-a935-46b5-abb9-e27ce774549d",
+          "recordedAt": "2026-10-29T14:26:27.532Z"
+        },
+        "riskLevel": "level-3",
+        "weightVersion": {
+          "entityId": "knowledge-release-9abf7f76-3b30-404b-946c-b41981cbecbf",
+          "versionId": "1"
+        },
+        "likelihoodScore": 3.2,
+        "consequenceScore": 1,
+        "indicatorResults": [
+          {
+            "baseScore": 1,
+            "actualValue": 2,
+            "ruleVersion": {
+              "entityId": "rule-settlement-score",
+              "versionId": "2"
+            },
+            "indicatorItem": "indicator-consequence-settlement",
+            "weightedScore": 1,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "baseScore": 4,
+            "actualValue": 126,
+            "ruleVersion": {
+              "entityId": "rule-face-pressure-score",
+              "versionId": "2"
+            },
+            "indicatorItem": "indicator-possibility-excavation",
+            "weightedScore": 2.4,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "judgment": {
+              "reason": "现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。",
+              "levelId": "stable",
+              "agentTaskId": "agent-task:synthetic-station-tunnel-project:76d26e03ba6a1922c9247364894e476fa8f9e337714fe4530bf6f7cd4d2c1df2:A3:scoring-agent",
+              "valueOrigin": "judgment",
+              "candidateRef": {
+                "kind": "content-artifact",
+                "reference": {
+                  "entityId": "assessment-scoring:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9",
+                  "versionId": "sha256:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9"
+                }
+              },
+              "acceptedScoringRef": {
+                "kind": "content-artifact",
+                "reference": {
+                  "entityId": "assessment-scoring:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916",
+                  "versionId": "sha256:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916"
+                }
+              }
+            },
+            "baseScore": 2,
+            "ruleVersion": {
+              "entityId": "rule-stratum-grade-score",
+              "versionId": "agent-scoring-20261029-v3"
+            },
+            "indicatorItem": "indicator-possibility-stratum",
+            "weightedScore": 0.8,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ],
+        "riskMatrixVersion": {
+          "entityId": "knowledge-release-13c3047a-d994-42be-bea3-1de3e31aabd0",
+          "versionId": "1"
+        },
+        "triggerIndicators": [
+          {
+            "actualValue": "level-3",
+            "triggerType": "风险等级超过风险可接受阈值",
+            "indicatorItem": "acceptance-default"
+          }
+        ],
+        "assessmentRecordId": "risk-assessment-record-f8db79d9bc184eb6fe0dd35db482f22f07ec2a1492c73e295afc43a8c4647bef",
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+              "versionId": "1"
+            }
+          },
+          {
+            "locator": {
+              "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+              "versionId": "1"
+            }
+          }
+        ],
+        "externalRiskEventId": "external-risk-event:c720ac0edb8c539ad30584dec987ec8df3ea454b",
+        "applicableRuleSetVersion": {
+          "entityId": "derived-release:5446670fdc02f16fe69216f2cdbb1b678bca5f4edf38edb689a5d2374ea23299",
+          "versionId": "1"
+        },
+        "applicabilityMetadataSnapshot": {
+          "engineeringStage": "扩径准备",
+          "stratumCondition": "完整岩体",
+          "constructionMethod": "原位变径盾构"
+        }
+      },
+      "accepted": {
+        "agentTaskRef": {
+          "budgetPolicyRef": {
+            "entityId": "assessment-scoring-budget",
+            "versionId": "scoring-20261029-v2"
+          },
+          "incrementSchemaRef": {
+            "entityId": "assessment-scoring-increment",
+            "versionId": "scoring-20261029-v1"
+          },
+          "kind": "agent-task",
+          "modelDeploymentRef": {
+            "entityId": "minimax-cleaning-function-acceptance",
+            "versionId": "flash-20261029-r2"
+          },
+          "promptTemplateRef": {
+            "entityId": "assessment-scoring-prompt",
+            "versionId": "scoring-20261029-v1"
+          },
+          "reference": {
+            "entityId": "agent-task:synthetic-station-tunnel-project:76d26e03ba6a1922c9247364894e476fa8f9e337714fe4530bf6f7cd4d2c1df2:A3:scoring-agent",
+            "versionId": "1"
+          },
+          "taskType": "assessment-scoring",
+          "toolPolicyRef": {
+            "entityId": "assessment-scoring-tools",
+            "versionId": "scoring-20261029-v1"
+          },
+          "triggerMode": "embedded",
+          "validationPolicyRef": {
+            "entityId": "assessment-scoring-validation",
+            "versionId": "scoring-20261029-v1"
+          }
+        },
+        "assessmentInputSnapshotRef": {
+          "kind": "assessment-input-snapshot",
+          "reference": {
+            "entityId": "assessment-input-a62f16f60f9e361465b16138e5d1a5110541fd82c0678b8eae404595f085e6ff",
+            "versionId": "1"
+          }
+        },
+        "candidateRef": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "assessment-scoring:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9",
+            "versionId": "sha256:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9"
+          }
+        },
+        "contextRef": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "assessment-scoring:8710bbcb880afd0c10c8471e0b562b04b6cdbb6238c948565149bb375f79e232",
+            "versionId": "sha256:8710bbcb880afd0c10c8471e0b562b04b6cdbb6238c948565149bb375f79e232"
+          }
+        },
+        "items": [
+          {
+            "baseScore": 2,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+                  "versionId": "1"
+                }
+              }
+            ],
+            "evidenceRequirementsCovered": [0],
+            "indicatorId": "indicator-possibility-stratum",
+            "issues": [],
+            "levelId": "stable",
+            "reason": "现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。",
+            "status": "scored"
+          }
+        ],
+        "projectId": "synthetic-station-tunnel-project",
+        "schemaVersion": "1"
+      },
+      "usage": {
+        "modelInvocations": 1,
+        "toolInvocations": 0,
+        "inputTokens": 5021,
+        "outputTokens": 248,
+        "contextTokens": 5269,
+        "inputBytes": 18514,
+        "outputBytes": 346,
+        "candidates": 1,
+        "objects": 1,
+        "supplementarySearches": 0,
+        "corrections": 0,
+        "transientRetries": 0
+      },
+      "wallClockMs": 3147,
+      "explanation": [
+        {
+          "indicatorId": "indicator-consequence-settlement",
+          "actualValue": 2,
+          "canonicalValue": "2",
+          "canonicalUnit": "mm",
+          "sourceReferences": [
+            {
+              "kind": "monitoring-snapshot",
+              "reference": {
+                "entityId": "monitoring-snapshot:da4e74b5f753ff69075c87a7c7ca2965ad41660c",
+                "versionId": "1"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-settlement-score",
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "2"
+          },
+          "grade": "grade-a",
+          "baseScore": "1"
+        },
+        {
+          "indicatorId": "indicator-possibility-excavation",
+          "actualValue": 126,
+          "canonicalValue": "126",
+          "canonicalUnit": "kPa",
+          "sourceReferences": [
+            {
+              "kind": "external-risk-event",
+              "reference": {
+                "entityId": "external-risk-event:c720ac0edb8c539ad30584dec987ec8df3ea454b",
+                "versionId": "1"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-face-pressure-score",
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "2"
+          },
+          "grade": "grade-c",
+          "baseScore": "4"
+        },
+        {
+          "indicatorId": "indicator-possibility-stratum",
+          "judgment": {
+            "levelId": "stable",
+            "reason": "现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。",
+            "candidateRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9",
+                "versionId": "sha256:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9"
+              }
+            },
+            "acceptedScoringRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916",
+                "versionId": "sha256:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916"
+              }
+            },
+            "agentTaskId": "agent-task:synthetic-station-tunnel-project:76d26e03ba6a1922c9247364894e476fa8f9e337714fe4530bf6f7cd4d2c1df2:A3:scoring-agent",
+            "valueOrigin": "judgment"
+          },
+          "originalScoringCandidate": {
+            "candidateRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9",
+                "versionId": "sha256:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9"
+              }
+            },
+            "status": "scored",
+            "levelId": "stable",
+            "baseScore": 2,
+            "reason": "现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。"
+          },
+          "sourceReferences": [
+            {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9",
+                "versionId": "sha256:7cd13109bc21d4901f9818ca7d9415bf910233e268dd018ffebc2c4984548eb9"
+              }
+            },
+            {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916",
+                "versionId": "sha256:d45964a1ff9f0ed30e21c683579298f188a6faeecb101dcc7a1a01eae3b88916"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-stratum-grade-score",
+          "ruleVersion": {
+            "entityId": "rule-stratum-grade-score",
+            "versionId": "agent-scoring-20261029-v3"
+          },
+          "grade": "stable",
+          "baseScore": "2"
+        }
+      ],
+      "modelCallsOnReplay": 0,
+      "recordRowsAfterReplay": 1,
+      "browser": {
+        "url": "https://localhost:19445/assessment/records/risk-assessment-record-f8db79d9bc184eb6fe0dd35db482f22f07ec2a1492c73e295afc43a8c4647bef?version=1&project=synthetic-station-tunnel-project",
+        "text": "评估记录详情\n\n评估记录详情\n\n评估记录详情\n\n评估记录 · 冻结评分依据、轴贡献与矩阵落点\n\n待评估风险\n评估记录\n质量\n评估结论\n发生可能性 P\n3.2\n加权平均\n后果严重性 C\n1\n取最大值\n风险等级\n第 3 级\n评估入口\n首次评估\n评估时间\n2026-10-29 14:26:27.532Z\n风险主体\n外部风险事件\n入口变化\n本次入口未登记变化引用。\n适用条件\n施工方法\n原位变径盾构\n地层条件\n完整岩体\n工程阶段\n扩径准备\n落点与矩阵\n风险矩阵\nP/C 风险矩阵\n第1档\n第2档\n第3档\n第4档\n第5档\n发生可能性 P\n第1档\n第2档\n第3档\n第4档\n第5档\n后果严重度 C\n第 1 级\n第 2 级\n第 3 级\n第 4 级\n发生可能性 P\n第1档 [0, 1)\n第2档 [1, 2)\n第3档 [2, 3)\n第4档 [3, 4)\n第5档 [4, 5]\n后果严重性 C\n第1档 [0, 5)\n第2档 [5, 10)\n第3档 [10, 20)\n第4档 [20, 50)\n第5档 [50, 100]\n矩阵发布\n编号与版本\n矩阵定义\n编号与版本\n生效时点\n2026-10-25T09:14:16.488Z\n本页落点数\n1\n指标取值与贡献\n评估项\t取值\t规范化取值\t基础分\tP 贡献\tC 贡献\t证据定位\n名称未登记 · 第 1 项\t2\t2 mm\t1\t—\t1\t\n查看资料证据\n\n名称未登记 · 第 2 项\t126\t126 kPa\t4\t2.4\t—\t\n查看资料证据\n\n名称未登记 · 第 3 项辅助判断 · stable\n\n现场地质描述为完整、坚硬岩体，节理闭合，围岩自稳良好，无需额外支护，未见流砂或涌水，符合“地层自稳良好且无需额外支护”档位。\n\n原始候选：stable · 2 分\n\n已自动接受 · 最终 2 分\t未登记\t\t2\t0.8\t—\t\n查看资料证据\n触发事实\n触发类型\t记录触发值\t阈值\t联合规则\t证据定位\n风险等级超过风险可接受阈值\t第 3 级\t最高可接受第 2 级\n编号与版本\n\t无联合规则\t1 条\n记录证据\n查看资料证据\n查看资料证据\n查看资料证据\n追溯与重放\n编号与版本"
+      }
+    },
+    {
+      "tag": "human",
+      "run": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "risk-flow-run:synthetic-station-tunnel-project:assess:77b4413a7fd79be2ecfcf087c9573ba9",
+          "versionId": "77b4413a7fd79be2ecfcf087c9573ba9bfa18894d9905f6b05be57a81a84aca3"
+        }
+      },
+      "recordRef": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-a4377c33d065cf7221d128d2f9f03043748df4d405b6ef714dac101ab693ab03",
+          "versionId": "1"
+        }
+      },
+      "record": {
+        "kind": "external-risk-event",
+        "audit": {
+          "action": "risk-assessment.record",
+          "actorId": "account-9616718d-a935-46b5-abb9-e27ce774549d",
+          "recordedAt": "2026-10-29T14:36:27.846Z"
+        },
+        "riskLevel": "level-3",
+        "weightVersion": {
+          "entityId": "knowledge-release-9abf7f76-3b30-404b-946c-b41981cbecbf",
+          "versionId": "1"
+        },
+        "likelihoodScore": 3.68,
+        "consequenceScore": 1,
+        "indicatorResults": [
+          {
+            "baseScore": 1,
+            "actualValue": 2,
+            "ruleVersion": {
+              "entityId": "rule-settlement-score",
+              "versionId": "2"
+            },
+            "indicatorItem": "indicator-consequence-settlement",
+            "weightedScore": 1,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "baseScore": 4,
+            "actualValue": 126,
+            "ruleVersion": {
+              "entityId": "rule-face-pressure-score",
+              "versionId": "2"
+            },
+            "indicatorItem": "indicator-possibility-excavation",
+            "weightedScore": 2.4,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "judgment": {
+              "reason": "合成验收人工复核：E1明确为粉质黏土，自稳一般且需连续支护；取moderate档内3.2分。现场日志存在不同工点，修订仅引用本次E1。",
+              "levelId": "moderate",
+              "agentTaskId": "agent-task:synthetic-station-tunnel-project:6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290:A3:scoring-agent",
+              "valueOrigin": "judgment",
+              "candidateRef": {
+                "kind": "content-artifact",
+                "reference": {
+                  "entityId": "assessment-scoring:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a",
+                  "versionId": "sha256:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a"
+                }
+              },
+              "reviewDecisionRef": {
+                "kind": "review-decision",
+                "reference": {
+                  "entityId": "review-decision-31a107e2-15d5-4aef-ae2d-7ee9f649d8ae",
+                  "versionId": "1"
+                }
+              },
+              "acceptedScoringRef": {
+                "kind": "content-artifact",
+                "reference": {
+                  "entityId": "assessment-scoring:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c",
+                  "versionId": "sha256:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c"
+                }
+              }
+            },
+            "baseScore": 3.2,
+            "ruleVersion": {
+              "entityId": "rule-stratum-grade-score",
+              "versionId": "agent-scoring-20261029-v3"
+            },
+            "indicatorItem": "indicator-possibility-stratum",
+            "weightedScore": 1.28,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_6139bf548894803dce10fea6b1aaeb23-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_6139bf548894803dce10fea6b1aaeb23",
+                  "versionId": "1"
+                }
+              },
+              {
+                "locator": {
+                  "sourceSegmentId": "s_aa553650b4856364e80e2d4ed0850308-page_1-region_p1_b8"
+                },
+                "sourceVersion": {
+                  "entityId": "s_aa553650b4856364e80e2d4ed0850308",
+                  "versionId": "1"
+                }
+              },
+              {
+                "locator": {
+                  "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ],
+        "riskMatrixVersion": {
+          "entityId": "knowledge-release-13c3047a-d994-42be-bea3-1de3e31aabd0",
+          "versionId": "1"
+        },
+        "triggerIndicators": [
+          {
+            "actualValue": "level-3",
+            "triggerType": "风险等级超过风险可接受阈值",
+            "indicatorItem": "acceptance-default"
+          }
+        ],
+        "assessmentRecordId": "risk-assessment-record-a4377c33d065cf7221d128d2f9f03043748df4d405b6ef714dac101ab693ab03",
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+              "versionId": "1"
+            }
+          },
+          {
+            "locator": {
+              "sourceSegmentId": "s_6139bf548894803dce10fea6b1aaeb23-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_6139bf548894803dce10fea6b1aaeb23",
+              "versionId": "1"
+            }
+          },
+          {
+            "locator": {
+              "sourceSegmentId": "s_aa553650b4856364e80e2d4ed0850308-page_1-region_p1_b8"
+            },
+            "sourceVersion": {
+              "entityId": "s_aa553650b4856364e80e2d4ed0850308",
+              "versionId": "1"
+            }
+          },
+          {
+            "locator": {
+              "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+              "versionId": "1"
+            }
+          }
+        ],
+        "externalRiskEventId": "external-risk-event:65f9a21d39b356acd3e330ff11c9ddb64f51cb5e",
+        "applicableRuleSetVersion": {
+          "entityId": "derived-release:8c33e3afc65cf4945facb4be4ae7ca7db04f272c795d9b998756ddfd9841436a",
+          "versionId": "1"
+        },
+        "applicabilityMetadataSnapshot": {
+          "engineeringStage": "扩径准备",
+          "stratumCondition": "完整岩体",
+          "constructionMethod": "原位变径盾构"
+        }
+      },
+      "accepted": {
+        "agentTaskRef": {
+          "budgetPolicyRef": {
+            "entityId": "assessment-scoring-budget",
+            "versionId": "scoring-20261029-v2"
+          },
+          "incrementSchemaRef": {
+            "entityId": "assessment-scoring-increment",
+            "versionId": "scoring-20261029-v1"
+          },
+          "kind": "agent-task",
+          "modelDeploymentRef": {
+            "entityId": "minimax-cleaning-function-acceptance",
+            "versionId": "flash-20261029-r2"
+          },
+          "promptTemplateRef": {
+            "entityId": "assessment-scoring-prompt",
+            "versionId": "scoring-20261029-v1"
+          },
+          "reference": {
+            "entityId": "agent-task:synthetic-station-tunnel-project:6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290:A3:scoring-agent",
+            "versionId": "1"
+          },
+          "taskType": "assessment-scoring",
+          "toolPolicyRef": {
+            "entityId": "assessment-scoring-tools",
+            "versionId": "scoring-20261029-v1"
+          },
+          "triggerMode": "embedded",
+          "validationPolicyRef": {
+            "entityId": "assessment-scoring-validation",
+            "versionId": "scoring-20261029-v1"
+          }
+        },
+        "assessmentInputSnapshotRef": {
+          "kind": "assessment-input-snapshot",
+          "reference": {
+            "entityId": "assessment-input-663a1daa0ec681a5378eb16aabebdaa784ea45ca5dce111abfc38d3f41b630b6",
+            "versionId": "1"
+          }
+        },
+        "candidateRef": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "assessment-scoring:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a",
+            "versionId": "sha256:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a"
+          }
+        },
+        "contextRef": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "assessment-scoring:e1be44dcac10d04a0ed5fb038137c93d0f2c84cc67fee45d5600eb6bdc37dc5d",
+            "versionId": "sha256:e1be44dcac10d04a0ed5fb038137c93d0f2c84cc67fee45d5600eb6bdc37dc5d"
+          }
+        },
+        "items": [
+          {
+            "baseScore": 3.2,
+            "evidenceReferences": [
+              {
+                "locator": {
+                  "sourceSegmentId": "s_6139bf548894803dce10fea6b1aaeb23-csv_1-csv_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_6139bf548894803dce10fea6b1aaeb23",
+                  "versionId": "1"
+                }
+              },
+              {
+                "locator": {
+                  "sourceSegmentId": "s_aa553650b4856364e80e2d4ed0850308-page_1-region_p1_b8"
+                },
+                "sourceVersion": {
+                  "entityId": "s_aa553650b4856364e80e2d4ed0850308",
+                  "versionId": "1"
+                }
+              },
+              {
+                "locator": {
+                  "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+                },
+                "sourceVersion": {
+                  "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+                  "versionId": "1"
+                }
+              }
+            ],
+            "evidenceRequirementsCovered": [0],
+            "indicatorId": "indicator-possibility-stratum",
+            "issues": [],
+            "levelId": "moderate",
+            "reason": "合成验收人工复核：E1明确为粉质黏土，自稳一般且需连续支护；取moderate档内3.2分。现场日志存在不同工点，修订仅引用本次E1。",
+            "status": "scored"
+          }
+        ],
+        "projectId": "synthetic-station-tunnel-project",
+        "reviewDecisionRef": {
+          "kind": "review-decision",
+          "reference": {
+            "entityId": "review-decision-31a107e2-15d5-4aef-ae2d-7ee9f649d8ae",
+            "versionId": "1"
+          }
+        },
+        "reviewTaskRef": {
+          "kind": "review-task",
+          "reference": {
+            "entityId": "review-task-9b4eb26d-27df-44e3-bd18-ca743322b064",
+            "versionId": "1"
+          },
+          "reviewType": "assessment-scoring",
+          "targetRef": {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "assessment-scoring:b1213728c4a862fcaaa7e137965947e278145efd2cf93eedd8af7e88b104d9af",
+              "versionId": "sha256:b1213728c4a862fcaaa7e137965947e278145efd2cf93eedd8af7e88b104d9af"
+            }
+          },
+          "waitingRunRef": {
+            "kind": "workflow-run",
+            "reference": {
+              "entityId": "assessment-run:synthetic-station-tunnel-project:risk-flow-run:synthetic-station-tunnel-project:assess:77b4413a7fd79be2ecfcf087c9573ba9:6349150ac5b62e6993950877242a17dc",
+              "versionId": "6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290"
+            }
+          }
+        },
+        "schemaVersion": "1"
+      },
+      "usage": {
+        "modelInvocations": 1,
+        "toolInvocations": 0,
+        "inputTokens": 5532,
+        "outputTokens": 477,
+        "contextTokens": 6009,
+        "inputBytes": 20157,
+        "outputBytes": 547,
+        "candidates": 1,
+        "objects": 1,
+        "supplementarySearches": 0,
+        "corrections": 0,
+        "transientRetries": 0
+      },
+      "wallClockMs": 3742,
+      "explanation": [
+        {
+          "indicatorId": "indicator-consequence-settlement",
+          "actualValue": 2,
+          "canonicalValue": "2",
+          "canonicalUnit": "mm",
+          "sourceReferences": [
+            {
+              "kind": "monitoring-snapshot",
+              "reference": {
+                "entityId": "monitoring-snapshot:da4e74b5f753ff69075c87a7c7ca2965ad41660c",
+                "versionId": "1"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-settlement-score",
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "2"
+          },
+          "grade": "grade-a",
+          "baseScore": "1"
+        },
+        {
+          "indicatorId": "indicator-possibility-excavation",
+          "actualValue": 126,
+          "canonicalValue": "126",
+          "canonicalUnit": "kPa",
+          "sourceReferences": [
+            {
+              "kind": "external-risk-event",
+              "reference": {
+                "entityId": "external-risk-event:65f9a21d39b356acd3e330ff11c9ddb64f51cb5e",
+                "versionId": "1"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-face-pressure-score",
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "2"
+          },
+          "grade": "grade-c",
+          "baseScore": "4"
+        },
+        {
+          "indicatorId": "indicator-possibility-stratum",
+          "judgment": {
+            "levelId": "moderate",
+            "reason": "合成验收人工复核：E1明确为粉质黏土，自稳一般且需连续支护；取moderate档内3.2分。现场日志存在不同工点，修订仅引用本次E1。",
+            "candidateRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a",
+                "versionId": "sha256:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a"
+              }
+            },
+            "acceptedScoringRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c",
+                "versionId": "sha256:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c"
+              }
+            },
+            "agentTaskId": "agent-task:synthetic-station-tunnel-project:6349150ac5b62e6993950877242a17dc5a4909378bcb464da9e2bb807831f290:A3:scoring-agent",
+            "reviewDecisionRef": {
+              "kind": "review-decision",
+              "reference": {
+                "entityId": "review-decision-31a107e2-15d5-4aef-ae2d-7ee9f649d8ae",
+                "versionId": "1"
+              }
+            },
+            "valueOrigin": "judgment"
+          },
+          "originalScoringCandidate": {
+            "candidateRef": {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:b1213728c4a862fcaaa7e137965947e278145efd2cf93eedd8af7e88b104d9af",
+                "versionId": "sha256:b1213728c4a862fcaaa7e137965947e278145efd2cf93eedd8af7e88b104d9af"
+              }
+            },
+            "status": "scored",
+            "levelId": "moderate",
+            "baseScore": 3,
+            "reason": "现场地质描述开挖面为湿润可塑状细粒黏性土，地质复核确认为粉质黏土，自稳能力一般、需连续支护，且未见流砂或涌水，符合moderate档（3~3.5），取下限3.0。SEG-005地层记录同为粉质黏土，佐证同一工点地层条件。E3中岩溶发育灰岩属SEG-011另一工点，不作为本指标地层依据。"
+          },
+          "sourceReferences": [
+            {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a",
+                "versionId": "sha256:110ef868908d3c5ee0b48bdad489cf361273f8b2764144f337435d99f875086a"
+              }
+            },
+            {
+              "kind": "content-artifact",
+              "reference": {
+                "entityId": "assessment-scoring:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c",
+                "versionId": "sha256:5cae847edbd523cb7f3640a75d3a203b1fd81b80b92379df736ac6f4f3651e8c"
+              }
+            },
+            {
+              "kind": "review-decision",
+              "reference": {
+                "entityId": "review-decision-31a107e2-15d5-4aef-ae2d-7ee9f649d8ae",
+                "versionId": "1"
+              }
+            }
+          ],
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_6139bf548894803dce10fea6b1aaeb23-csv_1-csv_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_6139bf548894803dce10fea6b1aaeb23",
+                "versionId": "1"
+              }
+            },
+            {
+              "locator": {
+                "sourceSegmentId": "s_aa553650b4856364e80e2d4ed0850308-page_1-region_p1_b8"
+              },
+              "sourceVersion": {
+                "entityId": "s_aa553650b4856364e80e2d4ed0850308",
+                "versionId": "1"
+              }
+            },
+            {
+              "locator": {
+                "sourceSegmentId": "s_e6aa70288c7d5fb3298d0845b3b97834-table_1-table_1"
+              },
+              "sourceVersion": {
+                "entityId": "s_e6aa70288c7d5fb3298d0845b3b97834",
+                "versionId": "1"
+              }
+            }
+          ],
+          "ruleId": "rule-stratum-grade-score",
+          "ruleVersion": {
+            "entityId": "rule-stratum-grade-score",
+            "versionId": "agent-scoring-20261029-v3"
+          },
+          "grade": "moderate",
+          "baseScore": "3.2"
+        }
+      ],
+      "modelCallsOnReplay": 0,
+      "recordRowsAfterReplay": 1,
+      "browser": {
+        "url": "https://localhost:19445/assessment/records/risk-assessment-record-a4377c33d065cf7221d128d2f9f03043748df4d405b6ef714dac101ab693ab03?version=1&project=synthetic-station-tunnel-project",
+        "text": "评估记录详情\n\n评估记录详情\n\n评估记录详情\n\n评估记录 · 冻结评分依据、轴贡献与矩阵落点\n\n待评估风险\n评估记录\n质量\n评估结论\n发生可能性 P\n3.68\n加权平均\n后果严重性 C\n1\n取最大值\n风险等级\n第 3 级\n评估入口\n首次评估\n评估时间\n2026-10-29 14:36:27.846Z\n风险主体\n外部风险事件\n入口变化\n本次入口未登记变化引用。\n适用条件\n施工方法\n原位变径盾构\n地层条件\n完整岩体\n工程阶段\n扩径准备\n落点与矩阵\n风险矩阵\nP/C 风险矩阵\n第1档\n第2档\n第3档\n第4档\n第5档\n发生可能性 P\n第1档\n第2档\n第3档\n第4档\n第5档\n后果严重度 C\n第 1 级\n第 2 级\n第 3 级\n第 4 级\n发生可能性 P\n第1档 [0, 1)\n第2档 [1, 2)\n第3档 [2, 3)\n第4档 [3, 4)\n第5档 [4, 5]\n后果严重性 C\n第1档 [0, 5)\n第2档 [5, 10)\n第3档 [10, 20)\n第4档 [20, 50)\n第5档 [50, 100]\n矩阵发布\n编号与版本\n矩阵定义\n编号与版本\n生效时点\n2026-10-25T09:14:16.488Z\n本页落点数\n1\n指标取值与贡献\n评估项\t取值\t规范化取值\t基础分\tP 贡献\tC 贡献\t证据定位\n名称未登记 · 第 1 项\t2\t2 mm\t1\t—\t1\t\n查看资料证据\n\n名称未登记 · 第 2 项\t126\t126 kPa\t4\t2.4\t—\t\n查看资料证据\n\n名称未登记 · 第 3 项辅助判断 · moderate\n\n合成验收人工复核：E1明确为粉质黏土，自稳一般且需连续支护；取moderate档内3.2分。现场日志存在不同工点，修订仅引用本次E1。\n\n原始候选：moderate · 3 分\n\n经人工复核接受 · 最终 3.2 分\t未登记\t\t3.2\t1.28\t—\t\n查看资料证据\n查看资料证据\n查看资料证据\n触发事实\n触发类型\t记录触发值\t阈值\t联合规则\t证据定位\n风险等级超过风险可接受阈值\t第 3 级\t最高可接受第 2 级\n编号与版本\n\t无联合规则\t3 条\n记录证据\n查看资料证据\n查看资料证据\n查看资料证据\n查看资料证据\n查看资料证据\n追溯与重放\n编号与版本"
+      }
+    }
+  ],
+  "missing": {
+    "taskRef": {
+      "kind": "agent-task",
+      "reference": {
+        "entityId": "agent-task:synthetic-station-tunnel-project:f7a7bd902b1d134bfb5467e6e0aa683df60c8b58789d888986a9804d3c7ee5f6:A3:scoring-agent",
+        "versionId": "1"
+      },
+      "taskType": "assessment-scoring",
+      "triggerMode": "embedded",
+      "modelDeploymentRef": {
+        "entityId": "minimax-cleaning-function-acceptance",
+        "versionId": "flash-20261029-r2"
+      },
+      "promptTemplateRef": {
+        "entityId": "assessment-scoring-prompt",
+        "versionId": "scoring-20261029-v1"
+      },
+      "toolPolicyRef": {
+        "entityId": "assessment-scoring-tools",
+        "versionId": "scoring-20261029-v1"
+      },
+      "budgetPolicyRef": {
+        "entityId": "assessment-scoring-budget",
+        "versionId": "scoring-20261029-v2"
+      },
+      "incrementSchemaRef": {
+        "entityId": "assessment-scoring-increment",
+        "versionId": "scoring-20261029-v1"
+      },
+      "validationPolicyRef": {
+        "entityId": "assessment-scoring-validation",
+        "versionId": "scoring-20261029-v1"
+      }
+    },
+    "usage": {
+      "modelInvocations": 1,
+      "toolInvocations": 0,
+      "inputTokens": 5019,
+      "outputTokens": 293,
+      "contextTokens": 5312,
+      "inputBytes": 18493,
+      "outputBytes": 375,
+      "candidates": 1,
+      "objects": 1,
+      "supplementarySearches": 0,
+      "corrections": 0,
+      "transientRetries": 0
+    },
+    "terminal": [
+      {
+        "status": "terminal-failure",
+        "error": {
+          "kind": "workflow-error",
+          "reference": {
+            "entityId": "assessment-graph-workflow-error:A3:assessment-scoring-returned-for-evidence",
+            "versionId": "6c82c86a2596f8f78a6cd681ffd27213afe919eeeebe49ff2697b74f3488ebfc"
+          }
+        },
+        "assessmentRecords": []
+      },
+      {
+        "status": "terminal-failure",
+        "error": {
+          "kind": "workflow-error",
+          "reference": {
+            "entityId": "assessment-graph-workflow-error:A3:assessment-scoring-returned-for-evidence",
+            "versionId": "6c82c86a2596f8f78a6cd681ffd27213afe919eeeebe49ff2697b74f3488ebfc"
+          }
+        },
+        "assessmentRecords": []
+      }
+    ],
+    "reviewDecision": {
+      "kind": "succeeded",
+      "result": {
+        "reviewDecisionRef": {
+          "kind": "review-decision",
+          "reference": {
+            "entityId": "review-decision-60744915-81d9-40c5-b327-e2aabe69b7c1",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  }
+}

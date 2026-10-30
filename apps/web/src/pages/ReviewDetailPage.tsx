@@ -16,12 +16,24 @@ import {
   readIdentificationRun,
   sendReviewDecision,
   type CalibrationView,
+  type IdentificationReviewCandidateView,
   type ReviewTaskRefView as ReviewTaskRef,
 } from "../api/operations";
-import { readReviewTaskDetail, type ReviewTaskDetailView } from "../api/agentAuditOperations";
+import {
+  readReviewTaskDetail,
+  type KindRef,
+  type ReviewTaskDetailView,
+} from "../api/agentAuditOperations";
+import { ASSESSMENT_SCORING_REVISION_BRANCH } from "../api/assessmentScoring";
+import { AssessmentScoringReview } from "./AssessmentScoringReview";
 import "./ReviewDetailPage.css";
 
 import { REVIEW_TYPE_LABEL } from "./identificationShared";
+
+type IdentificationReviewDetailView = ReviewTaskDetailView & {
+  readonly reviewCandidates?: readonly IdentificationReviewCandidateView[];
+  readonly reviewCandidateReadState?: PageState<unknown>["kind"];
+};
 
 export const REVIEW_STATUS_LABEL: Record<string, string> = {
   pending: "待决定",
@@ -52,10 +64,15 @@ export interface ReviewDecisionOption {
 }
 
 /**
- * 契约 ReviewDecisionV1 五类判别联合在 UI 侧的选项表：逐复核类型只列其自身合法分支，
- * 不归并为通用「原样通过」，也不新增第六种决定。
+ * 契约 ReviewDecisionV1 判别联合在 UI 侧的选项表：逐复核类型只列其自身合法分支，
+ * 不归并为通用「原样通过」，也不扩张契约分支。
  */
 const REVIEW_DECISION_OPTIONS: Readonly<Record<string, readonly ReviewDecisionOption[]>> = {
+  "assessment-scoring": [
+    { kind: "approve-candidate", label: "接受评分候选", requiresCandidateRef: false },
+    { kind: "approve-revised-candidate", label: "批准修订评分", requiresCandidateRef: true },
+    { kind: "return-for-revision", label: "退回补资料", requiresCandidateRef: false },
+  ],
   "identification-group": [
     { kind: "approve-unchanged", label: "按原样通过", requiresCandidateRef: false },
     { kind: "approve-revised-candidate", label: "修正并通过", requiresCandidateRef: true },
@@ -98,6 +115,7 @@ const reasonCodeFor = (kind: string): string =>
       : "review-approve";
 
 const candidateKindFor = (reviewType: string): string => {
+  if (reviewType === "assessment-scoring") return "content-artifact";
   if (reviewType === "identification-group") return "identification-candidate-set";
   if (reviewType === "response-candidate") return "recommendation-candidate";
   throw new Error(`复核类型 ${reviewType} 没有候选集引用形态`);
@@ -168,8 +186,13 @@ export const sendReviewTaskDecision = sendReviewDecision;
 export type DecisionAvailability = "allowed" | "denied" | "business-unavailable" | "hidden";
 
 /** 动作可用性只取 decide-review 分支的读判定；缺项按无权处理，不假设可用。 */
-export const decideAvailability = (detail: ReviewTaskDetailView): DecisionAvailability => {
-  const action = detail.actions.find((item) => item.branch === REVIEW_DECIDE_BRANCH);
+export const decideAvailability = (
+  detail: ReviewTaskDetailView,
+  branches: readonly string[] = [REVIEW_DECIDE_BRANCH],
+): DecisionAvailability => {
+  const action = branches
+    .map((branch) => detail.actions.find((item) => item.branch === branch))
+    .find((item) => item !== undefined);
   const availability = action?.availability ?? "denied";
   if (availability === "business-unavailable" || availability === "hidden") return availability;
   if (availability === "allowed")
@@ -260,7 +283,7 @@ export function ReviewDecisionPanel({
       summary: {
         action: option.label,
         target: REVIEW_TYPE_LABEL[detail.reviewType] ?? "复核任务",
-        impact: "决定写入审计且不可撤销，等待中的识别任务据此恢复或改道",
+        impact: "决定写入审计且不可撤销，等待中的运行据此恢复或改道",
       },
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -364,6 +387,8 @@ export function ReviewDecisionPanel({
 export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
   const projectPath = useProjectPath();
   const waitingRunRef = detail.reviewTaskRef.waitingRunRef;
+  const scoringReview = detail.reviewType === "assessment-scoring";
+  const waitingRunLabel = scoringReview ? "等待中的评估任务" : "等待中的识别任务";
   return (
     <Card
       title="复核任务"
@@ -379,19 +404,19 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
           <dd>{REVIEW_TYPE_LABEL[detail.reviewType] ?? detail.reviewType}</dd>
         </div>
         <div className="rv-field">
-          <dt>等待中的识别任务</dt>
+          <dt>{waitingRunLabel}</dt>
           <dd>
             {waitingRunRef === undefined ? (
               <span className="rv-muted">未登记</span>
             ) : (
               <Link
                 to={projectPath(
-                  `/identification/runs/${encodeURIComponent(
+                  `/${scoringReview ? "assessment" : "identification"}/runs/${encodeURIComponent(
                     waitingRunRef.reference.entityId,
                   )}?version=${encodeURIComponent(waitingRunRef.reference.versionId)}`,
                 )}
               >
-                查看等待中的识别任务
+                {`查看${waitingRunLabel}`}
               </Link>
             )}
           </dd>
@@ -432,7 +457,7 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
             ? []
             : [
                 {
-                  label: "等待中的识别任务",
+                  label: waitingRunLabel,
                   value: `${waitingRunRef.reference.entityId}@${waitingRunRef.reference.versionId}`,
                 },
               ]),
@@ -442,7 +467,7 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
   );
 }
 
-/** 已登记决定：原样呈现原五类决定形态，不改写为通用结论。 */
+/** 已登记决定：原样呈现已登记决定形态，不改写为通用结论。 */
 export function ReviewDecisionRecordCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
   return (
     <Card title="已登记决定">
@@ -508,8 +533,20 @@ export function ReviewDecisionRecordCard({ detail }: { readonly detail: ReviewTa
 export function IdentificationCandidateSection({
   detail,
 }: {
-  readonly detail: ReviewTaskDetailView;
+  readonly detail: IdentificationReviewDetailView;
 }) {
+  const candidateBodyState =
+    detail.reviewCandidates !== undefined && detail.reviewCandidates.length > 0
+      ? "ready"
+      : detail.reviewCandidateReadState === "loading" || detail.reviewCandidateReadState === "idle"
+        ? "loading"
+        : detail.reviewCandidateReadState === "error"
+          ? "error"
+          : detail.reviewCandidateReadState === "forbidden"
+            ? "forbidden"
+            : detail.reviewCandidates === undefined
+              ? "unavailable"
+              : "empty";
   return (
     <Card title="识别候选与证据">
       <div
@@ -536,6 +573,91 @@ export function IdentificationCandidateSection({
             value: `${candidateRef.reference.entityId}@${candidateRef.reference.versionId}`,
           }))}
         />
+        <div data-review-candidate-body-state={candidateBodyState}>
+          {candidateBodyState === "ready" ? (
+            <div data-review-candidate-bodies="true">
+              {detail.reviewCandidates?.map((candidate, index) => {
+                const reference = candidate.candidateRef.reference;
+                return (
+                  <article
+                    key={`${candidate.candidateRef.kind}:${reference.entityId}:${reference.versionId}`}
+                    data-identification-candidate-body={reference.entityId}
+                  >
+                    <h4>{`候选 ${index + 1}`}</h4>
+                    <dl className="rv-field-grid">
+                      <div className="rv-field">
+                        <dt>风险源</dt>
+                        <dd>{candidate.output.riskSource}</dd>
+                      </div>
+                      <div className="rv-field">
+                        <dt>风险因素</dt>
+                        <dd>{candidate.output.riskFactor}</dd>
+                      </div>
+                      <div className="rv-field">
+                        <dt>风险事件</dt>
+                        <dd>{candidate.output.riskEvent}</dd>
+                      </div>
+                      <div className="rv-field">
+                        <dt>风险要素关系</dt>
+                        <dd>
+                          {candidate.output.riskElementRelations.length === 0 ? (
+                            <span className="rv-muted">未登记</span>
+                          ) : (
+                            <ul className="rv-candidate-refs">
+                              {candidate.output.riskElementRelations.map(
+                                (relation, relationIndex) => (
+                                  <li key={`${relationIndex}:${relation.sourceElement}`}>
+                                    <span className="mono">{relation.sourceElement}</span> —
+                                    {relation.relation}→{" "}
+                                    <span className="mono">{relation.targetElement}</span>
+                                  </li>
+                                ),
+                              )}
+                            </ul>
+                          )}
+                        </dd>
+                      </div>
+                      <div className="rv-field">
+                        <dt>证据定位</dt>
+                        <dd className="mono">{candidate.output.evidenceLocator.sourceSegmentId}</dd>
+                      </div>
+                      <div className="rv-field">
+                        <dt>模型置信度</dt>
+                        <dd className="mono">{candidate.output.modelConfidence.toFixed(2)}</dd>
+                      </div>
+                    </dl>
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: `候选 ${index + 1} 引用`,
+                          value: `${reference.entityId}@${reference.versionId}`,
+                        },
+                        { label: `候选 ${index + 1} 标识`, value: candidate.candidateId },
+                        {
+                          label: `候选 ${index + 1} 版本`,
+                          value: String(candidate.candidateVersion),
+                        },
+                        { label: `候选 ${index + 1} 工序节点`, value: candidate.nodeId },
+                      ]}
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="rv-muted">
+              {candidateBodyState === "loading"
+                ? "候选正文读取中…"
+                : candidateBodyState === "error"
+                  ? "候选正文读取失败，当前不能核对候选内容。"
+                  : candidateBodyState === "forbidden"
+                    ? "当前角色无权读取候选正文。"
+                    : candidateBodyState === "empty"
+                      ? "该复核任务目标没有可读取的候选正文。"
+                      : "候选正文当前不可得，只能核对已登记的候选引用。"}
+            </p>
+          )}
+        </div>
       </div>
     </Card>
   );
@@ -630,6 +752,9 @@ export function CalibrationValidationPanel({
 }
 
 export function ReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
+  if (props.detail.reviewType === "assessment-scoring") {
+    return <AssessmentScoringReviewTaskBody {...props} />;
+  }
   return props.detail.reviewType === "identification-group" &&
     props.detail.status === "pending" &&
     props.detail.revisedCandidateRefs.length === 0 ? (
@@ -639,13 +764,65 @@ export function ReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0
   );
 }
 
+/**
+ * 评分复核正文：读出冻结的评分上下文与候选供逐项改判，保存后得到新的修订候选，
+ * 再由统一决定面板提交 approve-revised-candidate。原候选保持不变。
+ */
+function AssessmentScoringReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
+  const [revised, setRevised] = useState<KindRef | undefined>(undefined);
+  const contextRef = props.detail.evidenceSnapshotRef;
+  const candidateRef = props.detail.targetRef;
+  const detail =
+    revised === undefined
+      ? props.detail
+      : { ...props.detail, revisedCandidateRefs: [revised, ...props.detail.revisedCandidateRefs] };
+  return (
+    <>
+      {contextRef !== undefined &&
+      contextRef.kind === "content-artifact" &&
+      candidateRef.kind === "content-artifact" ? (
+        <AssessmentScoringReview
+          contextRef={{
+            entityId: contextRef.reference.entityId,
+            versionId: contextRef.reference.versionId,
+          }}
+          candidateRef={{
+            entityId: candidateRef.reference.entityId,
+            versionId: candidateRef.reference.versionId,
+          }}
+          availability={availabilityFromBusiness(
+            decideAvailability(props.detail, [
+              ASSESSMENT_SCORING_REVISION_BRANCH,
+              REVIEW_DECIDE_BRANCH,
+            ]),
+            { kind: "business", capability: "review-audit.decide" },
+          )}
+          onRevised={(candidate) => setRevised({ kind: "content-artifact", reference: candidate })}
+        />
+      ) : (
+        <Card title="评分候选与依据">
+          <p className="rv-muted">该复核任务未登记可定位的评分上下文，无法读取评分候选。</p>
+        </Card>
+      )}
+      <ReviewTaskBodyContent {...props} detail={detail} />
+    </>
+  );
+}
+
 function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
   const task = props.taskRef;
   const { state, retry } = usePageQuery(
     async (projectId, signal) => {
+      const reviewGroupRef =
+        task.targetRef.kind === "identification-group"
+          ? { kind: "identification-group" as const, reference: task.targetRef.reference }
+          : undefined;
       const run = await readIdentificationRun(
         projectId,
-        { runId: task.waitingRunRef.reference.entityId },
+        {
+          runId: task.waitingRunRef.reference.entityId,
+          ...(reviewGroupRef === undefined ? {} : { reviewGroupRef }),
+        },
         signal,
       );
       if (
@@ -656,16 +833,30 @@ function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyCon
         )
       )
         throw clientError("STALE_VERSION");
-      return run.revisedCandidateRefs ?? [];
+      return {
+        revisedCandidateRefs: run.revisedCandidateRefs ?? [],
+        reviewCandidates: run.reviewCandidates,
+      };
     },
     [
       task.waitingRunRef.reference.entityId,
       task.reviewTaskRef.reference.entityId,
       task.reviewTaskRef.reference.versionId,
+      task.targetRef.kind,
+      task.targetRef.reference.entityId,
+      task.targetRef.reference.versionId,
     ],
   );
-  const detail =
-    state.kind === "ready" ? { ...props.detail, revisedCandidateRefs: state.value } : props.detail;
+  const detail: IdentificationReviewDetailView = {
+    ...props.detail,
+    ...(state.kind === "ready"
+      ? {
+          revisedCandidateRefs: state.value.revisedCandidateRefs,
+          reviewCandidates: state.value.reviewCandidates,
+        }
+      : {}),
+    reviewCandidateReadState: state.kind,
+  };
   return (
     <>
       {state.kind === "ready" ? null : (
@@ -692,8 +883,8 @@ function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyCon
 }
 
 /**
- * 统一复核正文：同一页面承载五类复核。
- * 识别补上候选／证据与六分支，校准补上逐项只读校验，其余三类只按自身决定集合呈现。
+ * 统一复核正文：同一页面承载各复核类型。
+ * 识别补上候选／证据与六分支，校准补上逐项只读校验，其余类型只按自身决定集合呈现。
  */
 function ReviewTaskBodyContent({
   taskRef,

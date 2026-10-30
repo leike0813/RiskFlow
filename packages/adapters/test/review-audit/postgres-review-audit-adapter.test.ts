@@ -16,6 +16,7 @@ import {
   ReviewRequestV1Schema,
   type AuthorizationContextV1,
   type CalibrationSuggestionApprovalProofQueryV1,
+  type ContentArtifactRefV1,
   type IdentificationGroupRefV1,
   type KnowledgeRevisionApprovalProofQueryV1,
   type ReviewDecisionCommandV1,
@@ -52,7 +53,8 @@ const target = (
     | "knowledge-revision"
     | "rule-conflict"
     | "response-candidate"
-    | "calibration-suggestion",
+    | "calibration-suggestion"
+    | "content-artifact",
   entityId: string,
   versionId = "1",
 ): ReviewTargetRefV1 => ({ kind, reference: { entityId, versionId } }) as ReviewTargetRefV1;
@@ -79,17 +81,24 @@ const requestFor = (options: {
   readonly targetVersionId?: string;
   readonly targetEntityId?: string;
   readonly reviewType?: ReviewRequestV1["payload"]["reviewType"];
+  readonly targetRef?: ReviewTargetRefV1;
   readonly authorization?: AuthorizationContextV1;
   readonly commandId?: string;
   readonly idempotencyKey?: string;
 }): ReviewRequestV1 => {
   const projectId = options.projectId ?? "project-1";
   const reviewType = options.reviewType ?? "identification-group";
-  const targetRef = target(
-    reviewType === "identification-group" ? "identification-group" : reviewType,
-    options.targetEntityId ?? `group-${options.suffix}`,
-    options.targetVersionId,
-  );
+  const targetRef =
+    options.targetRef ??
+    target(
+      reviewType === "identification-group"
+        ? "identification-group"
+        : reviewType === "assessment-scoring"
+          ? "content-artifact"
+          : reviewType,
+      options.targetEntityId ?? `group-${options.suffix}`,
+      options.targetVersionId,
+    );
   return ReviewRequestV1Schema.parse({
     kind: "request-review",
     commandId: options.commandId ?? nextId(`request-${options.suffix}`),
@@ -128,6 +137,9 @@ const decisionFor = (
     readonly commandId?: string;
     readonly knowledgeDecisionKind?: "approve-publication" | "reject" | "return-for-revision";
     readonly calibrationDecisionKind?: "approve-draft-creation" | "reject" | "return-for-revision";
+    readonly assessmentDecisionKind?:
+      "approve-candidate" | "approve-revised-candidate" | "return-for-revision";
+    readonly revisedCandidateRef?: ContentArtifactRefV1;
   } = {},
 ): ReviewDecisionCommandV1 =>
   ReviewDecisionCommandV1Schema.parse({
@@ -144,19 +156,30 @@ const decisionFor = (
       decision:
         request.payload.reviewType === "identification-group"
           ? { reviewType: "identification-group", kind: "approve-unchanged" }
-          : request.payload.reviewType === "knowledge-revision"
-            ? {
-                reviewType: "knowledge-revision",
-                kind: options.knowledgeDecisionKind ?? "approve-publication",
-              }
-            : request.payload.reviewType === "rule-conflict"
-              ? { reviewType: request.payload.reviewType, kind: "approve-publication" }
-              : request.payload.reviewType === "response-candidate"
-                ? { reviewType: "response-candidate", kind: "return-upstream" }
-                : {
-                    reviewType: "calibration-suggestion",
-                    kind: options.calibrationDecisionKind ?? "approve-draft-creation",
-                  },
+          : request.payload.reviewType === "assessment-scoring"
+            ? options.assessmentDecisionKind === "approve-revised-candidate"
+              ? {
+                  reviewType: "assessment-scoring",
+                  kind: "approve-revised-candidate",
+                  revisedCandidateRef: options.revisedCandidateRef!,
+                }
+              : {
+                  reviewType: "assessment-scoring",
+                  kind: options.assessmentDecisionKind ?? "approve-candidate",
+                }
+            : request.payload.reviewType === "knowledge-revision"
+              ? {
+                  reviewType: "knowledge-revision",
+                  kind: options.knowledgeDecisionKind ?? "approve-publication",
+                }
+              : request.payload.reviewType === "rule-conflict"
+                ? { reviewType: request.payload.reviewType, kind: "approve-publication" }
+                : request.payload.reviewType === "response-candidate"
+                  ? { reviewType: "response-candidate", kind: "return-upstream" }
+                  : {
+                      reviewType: "calibration-suggestion",
+                      kind: options.calibrationDecisionKind ?? "approve-draft-creation",
+                    },
       reasonCode: "reviewed",
     },
   });
@@ -1170,6 +1193,237 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
 
     expect(await reviewAuditCounts(fixture!, projectId)).toEqual(before);
   });
+
+  it("reads exact assessment-scoring review facts for C25 without writes or fallback", async () => {
+    const projectId = "project-assessment-scoring-decision-read";
+    const authorization = authorizationFor(projectId);
+    const reviewerAuthorization = authorizationFor(projectId, "scoring-reviewer");
+    const { adapter, verify } = adapterFor(fixture!, authorization);
+    const candidateRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "scoring-candidate", versionId: "1" },
+    };
+    const request = requestFor({
+      suffix: "assessment-scoring-read",
+      projectId,
+      reviewType: "assessment-scoring",
+      targetRef: candidateRef,
+      authorization,
+    });
+    const created = await adapter.requestReview(request);
+    expect(created.kind).toBe("succeeded");
+    if (created.kind !== "succeeded") return;
+    const taskRef = created.result.reviewTaskRef;
+    const readInput = {
+      projectId,
+      actorId: authorization.actorId,
+      requestId: "assessment-scoring-decision-read",
+      requestedAt: REVIEW_TEST_TIMESTAMP,
+      authorization,
+      reviewTaskRef: taskRef,
+      candidateRef,
+    };
+
+    expect(await adapter.readAssessmentScoringDecision(readInput)).toEqual({ status: "pending" });
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        branch: "review-audit.read",
+        invocationId: readInput.requestId,
+        projectId,
+      }),
+    );
+
+    const decided = await adapter.decideReview(
+      decisionFor(request, taskRef, "assessment-scoring", {
+        actorId: reviewerAuthorization.actorId,
+        authorization: reviewerAuthorization,
+      }),
+    );
+    expect(decided.kind).toBe("succeeded");
+    if (decided.kind !== "succeeded") return;
+    expect(await adapter.readAssessmentScoringDecision(readInput)).toEqual({
+      status: "decided",
+      decision: { reviewType: "assessment-scoring", kind: "approve-candidate" },
+      reviewDecisionRef: decided.result.reviewDecisionRef,
+      actorId: reviewerAuthorization.actorId,
+      requestedBy: authorization.actorId,
+      requestedAuthorizationContextRef: authorization.authorizationContextRef,
+    });
+
+    const revisedCandidateRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "scoring-candidate-revised", versionId: "1" },
+    };
+    const revisedRequest = requestFor({
+      suffix: "assessment-scoring-revised",
+      projectId,
+      reviewType: "assessment-scoring",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "scoring-candidate-two", versionId: "1" },
+      },
+      authorization,
+    });
+    const revisedCreated = await adapter.requestReview(revisedRequest);
+    expect(revisedCreated.kind).toBe("succeeded");
+    if (revisedCreated.kind !== "succeeded") return;
+    const revisedTaskRef = revisedCreated.result.reviewTaskRef;
+    const revisedDecision = await adapter.decideReview(
+      decisionFor(revisedRequest, revisedTaskRef, "assessment-scoring-revised", {
+        actorId: reviewerAuthorization.actorId,
+        authorization: reviewerAuthorization,
+        assessmentDecisionKind: "approve-revised-candidate",
+        revisedCandidateRef,
+      }),
+    );
+    expect(revisedDecision.kind).toBe("succeeded");
+    if (revisedDecision.kind !== "succeeded") return;
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        reviewTaskRef: revisedTaskRef,
+        candidateRef: revisedRequest.payload.targetRef as ContentArtifactRefV1,
+      }),
+    ).toEqual({
+      status: "decided",
+      decision: {
+        reviewType: "assessment-scoring",
+        kind: "approve-revised-candidate",
+        revisedCandidateRef,
+      },
+      reviewDecisionRef: revisedDecision.result.reviewDecisionRef,
+      actorId: reviewerAuthorization.actorId,
+      requestedBy: authorization.actorId,
+      requestedAuthorizationContextRef: authorization.authorizationContextRef,
+    });
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        reviewTaskRef: revisedTaskRef,
+        candidateRef: revisedCandidateRef,
+      }),
+    ).toEqual({ status: "unavailable" });
+
+    const supersededRequest = requestFor({
+      suffix: "assessment-scoring-stale",
+      projectId,
+      reviewType: "assessment-scoring",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "scoring-candidate-stale", versionId: "1" },
+      },
+      authorization,
+    });
+    const staleCreated = await adapter.requestReview(supersededRequest);
+    expect(staleCreated.kind).toBe("succeeded");
+    if (staleCreated.kind !== "succeeded") return;
+    const superseding = await adapter.requestReview(
+      requestFor({
+        suffix: "assessment-scoring-stale",
+        projectId,
+        reviewType: "assessment-scoring",
+        targetRef: {
+          kind: "content-artifact",
+          reference: { entityId: "scoring-candidate-stale", versionId: "2" },
+        },
+        authorization,
+      }),
+    );
+    expect(superseding.kind).toBe("succeeded");
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        reviewTaskRef: staleCreated.result.reviewTaskRef,
+        candidateRef: supersededRequest.payload.targetRef as ContentArtifactRefV1,
+      }),
+    ).toEqual({ status: "unavailable" });
+
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        reviewTaskRef: {
+          ...taskRef,
+          reference: { ...taskRef.reference, versionId: "missing" },
+        },
+      }),
+    ).toEqual({ status: "unavailable" });
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        candidateRef: {
+          ...candidateRef,
+          reference: { ...candidateRef.reference, entityId: "scoring-candidate-other" },
+        },
+      }),
+    ).toEqual({ status: "unavailable" });
+
+    const unboundRequest = requestFor({
+      suffix: "assessment-scoring-unbound",
+      projectId,
+      reviewType: "assessment-scoring",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "scoring-candidate-unbound", versionId: "1" },
+      },
+      authorization,
+    });
+    const unboundCreated = await adapter.requestReview(unboundRequest);
+    expect(unboundCreated.kind).toBe("succeeded");
+    if (unboundCreated.kind !== "succeeded") return;
+    await fixture!.postgres.adminPool.query(
+      "UPDATE business.review_tasks SET waiting_run_ref = $1::jsonb WHERE review_task_id = $2 AND project_id = $3",
+      [
+        JSON.stringify({
+          kind: "workflow-run",
+          reference: { entityId: "run-other", versionId: "1" },
+        }),
+        unboundCreated.result.reviewTaskRef.reference.entityId,
+        projectId,
+      ],
+    );
+    expect(
+      await adapter.readAssessmentScoringDecision({
+        ...readInput,
+        reviewTaskRef: unboundCreated.result.reviewTaskRef,
+        candidateRef: unboundRequest.payload.targetRef as ContentArtifactRefV1,
+      }),
+    ).toEqual({ status: "unavailable" });
+
+    await expect(
+      adapter.readAssessmentScoringDecision({ ...readInput, actorId: "other-actor" }),
+    ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    await expect(
+      adapter.readAssessmentScoringDecision({ ...readInput, projectId: "project-other" }),
+    ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+
+    const denial = new AccessServiceError({
+      code: "AUTHORIZATION_DENIED",
+      stage: "verify",
+      occurredAt: REVIEW_TEST_TIMESTAMP,
+      diagnosticRef: {
+        kind: "diagnostic-artifact",
+        reference: { entityId: "diagnostic-assessment-scoring-read-denied", versionId: "1" },
+      },
+      contextRefs: [],
+      retryable: false,
+      requiredCapability: "review-audit.read",
+      authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
+    });
+    const deniedAdapter = adapterFor(
+      fixture!,
+      authorization,
+      vi.fn(async () => {
+        throw denial;
+      }),
+    ).adapter;
+    await expect(deniedAdapter.readAssessmentScoringDecision(readInput)).rejects.toBe(denial);
+
+    const before = await reviewAuditCounts(fixture!, projectId);
+    expect(await adapter.readAssessmentScoringDecision(readInput)).toMatchObject({
+      status: "decided",
+    });
+    expect(await reviewAuditCounts(fixture!, projectId)).toEqual(before);
+  }, 180_000);
 
   it("reads identification-group decisions for the C22 acceptance path without writes or target leakage", async () => {
     const projectId = "project-group-decision-read";

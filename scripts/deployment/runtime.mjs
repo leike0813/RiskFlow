@@ -3,7 +3,7 @@
  * C37 D-20：生产组合根的宿主装配。
  *
  * 三条硬约束：
- * 1. 五类 Agent 任务共用同一个 AgentTaskDefinitionRegistry 与同一持久任务集合，
+ * 1. 六类 Agent 任务共用同一个 AgentTaskDefinitionRegistry 与同一持久任务集合，
  *    不新增第二任务表；
  * 2. C20↔C21、C17↔C20 是构造引用环，不是业务流程环——宿主用只绑定一次的窄委派解开，
  *    绑定前任何调用都抛未就绪错误；
@@ -79,7 +79,7 @@ export class SingleBindingV1 {
   }
 }
 
-/** C37 五类共享 Agent 任务；registry 必须按同一顺序注册这五类。 */
+/** 共享 Agent 任务类型直接来自公共契约。 */
 import { AgentTaskTypeV1Schema } from "../../packages/contracts/dist/ports/index.js";
 
 export const SHARED_AGENT_TASK_KINDS_V1 = Object.freeze([...AgentTaskTypeV1Schema.options]);

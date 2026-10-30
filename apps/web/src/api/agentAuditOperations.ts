@@ -659,6 +659,8 @@ export interface ReviewTaskDetailView {
   readonly reviewType: string;
   readonly status: string;
   readonly targetRef: KindRef;
+  /** 复核冻结的证据快照引用：评分复核中即评分上下文工件引用。 */
+  readonly evidenceSnapshotRef?: KindRef;
   readonly requestedBy: string;
   readonly requestedAt: string;
   readonly decidedAt?: string;
@@ -696,6 +698,9 @@ export const readReviewTaskDetail = async (
     reviewType: asString(result.reviewType),
     status: asString(result.status),
     targetRef: asKindRef(result.targetRef),
+    ...(result.evidenceSnapshotRef === undefined
+      ? {}
+      : { evidenceSnapshotRef: asKindRef(result.evidenceSnapshotRef) }),
     requestedBy: asString(result.requestedBy),
     requestedAt: asString(result.requestedAt),
     ...(result.decidedAt === undefined ? {} : { decidedAt: asString(result.decidedAt) }),

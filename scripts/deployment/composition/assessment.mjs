@@ -22,6 +22,7 @@ import {
 import { createPostgresCalibrationAdapter } from "../../../packages/adapters/dist/calibration/index.js";
 import { PostgresAgentTaskAdapter } from "../../../packages/adapters/dist/agent-runtime/index.js";
 import { agentTaskRefFor } from "../../../packages/core/dist/agent-runtime/index.js";
+import { createAssessmentScoringTaskDefinition } from "../../../packages/core/dist/risk-assessment/engine/index.js";
 import {
   createResponseRecommendationTaskDefinition,
   RECOMMENDATION_TASK_TYPE_V1,
@@ -870,6 +871,9 @@ export const createDeploymentAssessmentV1 = (options) => {
   const calibrationPolicy = [...projects.values()].find(
     (project) => project.policies.calibration !== undefined,
   )?.policies.calibration;
+  const scoringPolicy = [...projects.values()].find(
+    (project) => project.policies["assessment-scoring"] !== undefined,
+  )?.policies["assessment-scoring"];
 
   const siteContextReader = createDeploymentSiteContextReaderV1({
     artifactStore,
@@ -921,6 +925,9 @@ export const createDeploymentAssessmentV1 = (options) => {
     );
 
   const riskAssessment = createPostgresRiskAssessmentEngine({
+    scoringPolicy: (projectId) => projects.get(projectId)?.policies["assessment-scoring"],
+    scoringTasks: agentTasks,
+    scoringReview: review,
     db,
     transactionUnit,
     access,
@@ -931,11 +938,104 @@ export const createDeploymentAssessmentV1 = (options) => {
     monitoring: monitoringStore,
     authorizeDownstream,
     entryContext: createAssessmentEntryContextReadPort(engineeringData),
+    entryRunPolicy: (projectId) => {
+      const project = projects.get(projectId);
+      return project === undefined
+        ? undefined
+        : {
+            graphVersion: project.binding.graphVersions.riskFlow,
+            retryPolicyRef: project.binding.policyRefs.retry,
+          };
+    },
     configuration: options.configuration,
     runRead: workflowAdapter.runRead,
     entriesRead: workflowAdapter.entriesRead,
     recordCatalog: identificationRead,
   });
+
+  if (scoringPolicy !== undefined)
+    registry.register(
+      createAssessmentScoringTaskDefinition({
+        policy: scoringPolicy,
+        port: {
+          validateIncrement: (input) =>
+            authorizationScope.runTask(input.task, () =>
+              riskAssessment.validateScoringIncrement(input),
+            ),
+          finalizeIncrement: (input) =>
+            authorizationScope.runTask(input.task, () =>
+              riskAssessment.finalizeScoringIncrement(input),
+            ),
+        },
+      }),
+    );
+  const scoringAgent = {
+    async ensureTask(input) {
+      const policy = projects.get(input.run.projectId)?.policies["assessment-scoring"];
+      if (policy === undefined)
+        return { kind: "failed", reasonCode: "assessment-scoring-policy-missing" };
+      const authorization = await authorizeDownstream({
+        projectId: input.run.projectId,
+        actorId: input.run.actorId,
+        branch: "risk-assessment.evaluate",
+        invocationId: `${input.actionId}:context`,
+        requestedSpatialScopeRefs: input.run.authorization.spatialScopeRefs,
+      });
+      await riskAssessment.readScoringContext(
+        {
+          projectId: input.run.projectId,
+          actorId: input.run.actorId,
+          commandId: `${input.actionId}:context`,
+          issuedAt: input.run.issuedAt,
+          authorization,
+        },
+        input.frozenInputRef,
+      );
+      const source=await access.readDeploymentAuthorizationSource({projectId:input.run.projectId,actorId:input.run.actorId,authorizationContextRef:authorization.authorizationContextRef});
+      if(source===undefined)return {kind:"failed",reasonCode:"assessment-scoring-source-missing"};
+      return startEmbeddedTask({
+        tasks: agentTasks,
+        authorizeDownstream,
+        input,
+        policy,
+        taskType: "assessment-scoring",
+        frozenInputRef: input.frozenInputRef,
+        sourceScope: {
+          requestedSourceVersionRefs: source.sourceVersionRefs,
+        },
+      });
+    },
+    async requestReview({ run, candidateRef, contextRef }) {
+      const identity = `${run.runRef.reference.entityId}:assessment-scoring-review`;
+      const authorization = await authorizeDownstream({
+        projectId: run.projectId,
+        actorId: run.actorId,
+        branch: "review-audit.request-review",
+        invocationId: identity,
+        requestedSpatialScopeRefs: run.authorization.spatialScopeRefs,
+      });
+      const requested = await review.requestReview({
+        kind: "request-review",
+        commandId: identity,
+        idempotencyKey: identity,
+        projectId: run.projectId,
+        actorId: run.actorId,
+        issuedAt: run.issuedAt,
+        authorization,
+        payload: {
+          reviewType: "assessment-scoring",
+          targetRef: candidateRef,
+          validationSnapshotRef: candidateRef,
+          evidenceSnapshotRef: contextRef,
+          waitingRunRef: run.runRef,
+          reviewPolicyRef: projects.get(run.projectId).policies["assessment-runtime"]
+            .reviewPolicyRef,
+        },
+      });
+      if (requested.kind !== "succeeded") throw new TypeError("ASSESSMENT_SCORING_REVIEW_FAILED");
+      return requested.result.reviewTaskRef;
+    },
+  };
 
   const recommendation = createPostgresRecommendationAdapter({
     db,
@@ -1046,6 +1146,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     basisResolver: basis,
     runtimePolicies: createAssessmentRuntimePolicyProviderV1(projects),
     riskAssessment,
+    scoringAgent,
     warning,
     recommendation,
     recommendationAgent,
@@ -1063,6 +1164,7 @@ export const createDeploymentAssessmentV1 = (options) => {
       recommendation,
       responseLifecycle,
       calibrationTaskPort,
+      scoringTaskPort: riskAssessment,
       persistArtifact,
       inner: options.innerModelStep,
     }),

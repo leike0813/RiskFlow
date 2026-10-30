@@ -936,10 +936,11 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       expect(outcome.state.reviewTaskRefs).toEqual([]);
       expect(outcome.state.waitingRef).toBeUndefined();
       expect(await harness.rows(run, "waiting")).toHaveLength(0);
-      const i5StageResult = (
-        await Promise.all((await harness.rows(run, "stage-result")).map(async (row) => row))
-      ).at(-1);
-      expect(i5StageResult).toBeDefined();
+      const i5StageResult = await stageResultOf(harness, run, "I5");
+      if (i5StageResult.stage !== "I5") throw new Error("I5 result required");
+      expect(i5StageResult.validatedCandidateSetRef).toBeUndefined();
+      expect(i5StageResult.failedCandidateSetRef).toBeDefined();
+      expect(i5StageResult.failure).toMatchObject({ code: "TERMINAL_FAILURE", retryable: false });
       const { runResult } = await runResultOf(harness, run);
       expect(runResult.failedWorkItemRefs).toEqual([workItemCurrentFor(run)]);
     } finally {
@@ -989,6 +990,56 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     if (i8StageResult.stage !== "I8") throw new TypeError("last stage result must be I8");
     expect(i8StageResult.standardizedRiskRecordRefs).toEqual([riskRecordRefFor(AUTO_GROUP)]);
     expect(i8StageResult.eventRefs).toEqual([acceptedEventRefFor(AUTO_GROUP)]);
+  }, 120_000);
+
+  it("I8 收集后到达的新决定在原预算内重读，合格组与拒绝组正常收口", async () => {
+    const { world } = harness;
+    const run = harness.scope("decision-arrives-during-acceptance");
+    const approved = reviewRouteFor(WORK_PLAN_ENTITY_ID, REVIEW_GROUP, run.runRef);
+    const rejected = reviewRouteFor(WORK_PLAN_ENTITY_ID, SECOND_REVIEW_GROUP, run.runRef);
+    world.routes = [approved, rejected];
+    world.reviewDecisions.set(rejected.groupRef.reference.entityId, {
+      kind: "reject",
+      ref: reviewDecisionRefFor(SECOND_REVIEW_GROUP),
+    });
+    world.beforeAcceptGroups = () => {
+      world.reviewDecisions.set(approved.groupRef.reference.entityId, {
+        kind: "approve-unchanged",
+        ref: reviewDecisionRefFor(REVIEW_GROUP),
+      });
+    };
+    const outcome = await harness.runtime.start(harness.startCommand(run));
+    expect(outcome.state.status).toBe("completed");
+    expect(outcome.state.acceptedRiskRecordRefs).toEqual([riskRecordRefFor(REVIEW_GROUP)]);
+    expect(outcome.state.rejectedGroupRefs).toEqual([rejected.groupRef]);
+    expect(world.acceptedGroups.size).toBe(1);
+  }, 120_000);
+
+  it("I8 决定持续到达超过冻结上限时保持可重试失败且不写部分记录", async () => {
+    const { world } = harness;
+    const run = harness.scope("decision-refresh-budget");
+    const rejected = reviewRouteFor(WORK_PLAN_ENTITY_ID, "initial-rejected", run.runRef);
+    const arriving = [REVIEW_GROUP, SECOND_REVIEW_GROUP].map((groupId) =>
+      reviewRouteFor(WORK_PLAN_ENTITY_ID, groupId, run.runRef),
+    );
+    world.routes = [rejected, ...arriving];
+    world.reviewDecisions.set(rejected.groupRef.reference.entityId, {
+      kind: "reject",
+      ref: reviewDecisionRefFor("initial-rejected"),
+    });
+    let next = 0;
+    world.beforeAcceptGroups = () => {
+      const route = arriving[next++];
+      if (route !== undefined)
+        world.reviewDecisions.set(route.groupRef.reference.entityId, {
+          kind: "approve-unchanged",
+          ref: reviewDecisionRefFor(route.groupId),
+        });
+    };
+    const outcome = await harness.runtime.start(harness.startCommand(run));
+    expect(outcome.state.status).toBe("retryable-failure");
+    expect(outcome.state.acceptedRiskRecordRefs).toEqual([]);
+    expect(world.acceptedGroups.size).toBe(0);
   }, 120_000);
 
   it("全部分组待人工复核时保持等待且不生成正式记录", async () => {
@@ -1695,6 +1746,60 @@ describe("C24 识别子图运行时（等待检查点写入失败）", () => {
     expect(await harness.rows(run, "waiting")).toEqual(waitingBefore);
     expect(await harness.rows(run, "input-snapshot")).toHaveLength(0);
   });
+});
+
+describe("C24 识别子图运行时（复核回环检查点写入失败）", () => {
+  let harness: IdentificationGraphHarnessV1;
+
+  beforeAll(async () => {
+    harness = await startIdentificationGraphHarness({
+      failCheckpointAfterCommit: "identification-graph.wait",
+    });
+  }, 300_000);
+
+  afterAll(async () => {
+    await harness.close();
+  }, 120_000);
+
+  it("IP12 I9 已登记返回 I8 的精确复核等待可恢复", async () => {
+    const run = harness.scope("review-loop-checkpoint-write-failure");
+    harness.world.routes = [reviewRouteFor(WORK_PLAN_ENTITY_ID, REVIEW_GROUP, run.runRef)];
+    const command = harness.startCommand(run);
+    await expect(harness.runtime.start(command)).rejects.toMatchObject({
+      error: { code: "RETRYABLE_INFRASTRUCTURE_FAILURE", retryable: true },
+    });
+    const cursor = await harness.latestRunState(run);
+    expect(cursor.state).toMatchObject({ stage: "I8", status: "waiting" });
+    const before = await harness.rows(run);
+    const callsBefore = harness.world.calls.analyze.length;
+    const listRows = harness.adapter.registrationStore.listRunRows.bind(
+      harness.adapter.registrationStore,
+    );
+    for (const fault of ["missing", "wrong-version"] as const) {
+      const read = vi
+        .spyOn(harness.adapter.registrationStore, "listRunRows")
+        .mockImplementation(async (input) =>
+          (await listRows(input)).flatMap((row) =>
+            row.resultKind !== "waiting"
+              ? [row]
+              : fault === "missing"
+                ? []
+                : [{ ...row, runVersionId: "f".repeat(64) }],
+          ),
+        );
+      try {
+        await expect(harness.runtime.start(command)).rejects.toMatchObject({
+          error: { code: "CHECKPOINT_INCONSISTENT", retryable: false },
+        });
+      } finally {
+        read.mockRestore();
+      }
+    }
+    const recovered = await harness.runtime.start(command);
+    expect(recovered.state).toMatchObject({ stage: "I8", status: "waiting" });
+    expect(await harness.rows(run)).toEqual(before);
+    expect(harness.world.calls.analyze).toHaveLength(callsBefore);
+  }, 120_000);
 });
 
 describe("C24 识别子图运行时（终止失败检查点写入失败）", () => {

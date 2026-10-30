@@ -131,17 +131,73 @@ export const GradeIntervalSchema = z
   });
 export type GradeInterval = z.infer<typeof GradeIntervalSchema>;
 
-export const StructuredScoringRuleSchema = z.strictObject({
-  ruleId: IdentifierSchema,
-  applicabilityConditions: ApplicabilityConditionsSchema,
-  indicatorItem: IdentifierSchema,
-  scoringThresholds: z.array(ScoringThresholdSchema).min(1),
-  gradeIntervals: z.array(GradeIntervalSchema).min(1),
-  exceptionClauses: z.array(IdentifierSchema),
-  evidenceLocator: EvidenceLocatorSchema,
-  ruleVersion: VersionReferenceSchema,
-  reviewStatus: ReviewStatusSchema,
-});
+const AssessmentJudgmentLevelSchema = z
+  .strictObject({
+    levelId: IdentifierSchema,
+    description: z.string().trim().min(1).max(2000),
+    minScore: FiniteNumberSchema,
+    maxScore: FiniteNumberSchema,
+  })
+  .superRefine((level, context) => {
+    if (level.maxScore < level.minScore) {
+      context.addIssue({
+        code: "custom",
+        path: ["maxScore"],
+        message: "maxScore must be greater than or equal to minScore",
+      });
+    }
+  });
+
+export const AssessmentJudgmentRubricSchema = z
+  .strictObject({
+    instruction: z.string().trim().min(1).max(4000),
+    allowNumericEstimation: z.boolean(),
+    requireReview: z.boolean(),
+    evidenceRequirements: z.array(z.string().trim().min(1).max(500)).min(1).max(16),
+    levels: z.array(AssessmentJudgmentLevelSchema).min(1).max(32),
+  })
+  .superRefine((rubric, context) => {
+    const levelIds = rubric.levels.map((level) => level.levelId);
+    if (new Set(levelIds).size !== levelIds.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["levels"],
+        message: "levelId values must be unique",
+      });
+    }
+  });
+export type AssessmentJudgmentRubric = z.infer<typeof AssessmentJudgmentRubricSchema>;
+
+export const StructuredScoringRuleSchema = z
+  .strictObject({
+    ruleId: IdentifierSchema,
+    applicabilityConditions: ApplicabilityConditionsSchema,
+    indicatorItem: IdentifierSchema,
+    scoringThresholds: z.array(ScoringThresholdSchema),
+    gradeIntervals: z.array(GradeIntervalSchema),
+    judgmentRubric: AssessmentJudgmentRubricSchema.optional(),
+    exceptionClauses: z.array(IdentifierSchema),
+    evidenceLocator: EvidenceLocatorSchema,
+    ruleVersion: VersionReferenceSchema,
+    reviewStatus: ReviewStatusSchema,
+  })
+  .superRefine((rule, context) => {
+    if (rule.judgmentRubric !== undefined) return;
+    if (rule.scoringThresholds.length === 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["scoringThresholds"],
+        message: "scoringThresholds requires at least one item without a judgment rubric",
+      });
+    }
+    if (rule.gradeIntervals.length === 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["gradeIntervals"],
+        message: "gradeIntervals requires at least one item without a judgment rubric",
+      });
+    }
+  });
 export type StructuredScoringRule = z.infer<typeof StructuredScoringRuleSchema>;
 
 const rejectPresentOppositeRiskInputField = (
@@ -177,11 +233,30 @@ export type RiskInputReference = z.infer<typeof RiskInputReferenceSchema>;
 
 export const IndicatorResultSchema = z.strictObject({
   indicatorItem: IdentifierSchema,
-  actualValue: ScalarValueSchema,
+  actualValue: ScalarValueSchema.optional(),
   baseScore: FiniteNumberSchema,
   weightedScore: FiniteNumberSchema,
   ruleVersion: VersionReferenceSchema,
   evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  judgment: z
+    .strictObject({
+      levelId: IdentifierSchema,
+      reason: z.string().min(1).max(4000),
+      candidateRef: z.strictObject({
+        kind: z.literal("content-artifact"),
+        reference: VersionReferenceSchema,
+      }),
+      acceptedScoringRef: z.strictObject({
+        kind: z.literal("content-artifact"),
+        reference: VersionReferenceSchema,
+      }),
+      agentTaskId: IdentifierSchema,
+      reviewDecisionRef: z
+        .strictObject({ kind: z.literal("review-decision"), reference: VersionReferenceSchema })
+        .optional(),
+      valueOrigin: z.enum(["judgment", "estimate"]),
+    })
+    .optional(),
 });
 export type IndicatorResult = z.infer<typeof IndicatorResultSchema>;
 

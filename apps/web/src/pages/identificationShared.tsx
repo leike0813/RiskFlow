@@ -80,8 +80,9 @@ export const ACCEPTANCE_KIND_LABEL: Record<string, string> = {
   review: "人工复核验收",
 };
 
-/** 复核类型中文呈现（契约 ReviewTypeV1 五值，UI 不扩张取值）。 */
+/** 复核类型中文呈现（契约 ReviewTypeV1 当前取值，UI 不扩张取值）。 */
 export const REVIEW_TYPE_LABEL: Record<string, string> = {
+  "assessment-scoring": "评估评分复核",
   "identification-group": "识别候选复核",
   "knowledge-revision": "知识草案复核",
   "rule-conflict": "规则冲突复核",

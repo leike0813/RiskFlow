@@ -1,0 +1,274 @@
+{
+  "synthetic": true,
+  "pendingClientReview": true,
+  "sameRiskInput": true,
+  "oldRun": {
+    "kind": "workflow-run",
+    "reference": {
+      "entityId": "risk-flow-run:synthetic-station-tunnel-project:assess:877f000d16d1ea5467a07dbade8779de",
+      "versionId": "877f000d16d1ea5467a07dbade8779de0f108d1829af244a18e3c2f050e64015"
+    }
+  },
+  "newRun": {
+    "kind": "workflow-run",
+    "reference": {
+      "entityId": "risk-flow-run:synthetic-station-tunnel-project:assess:c9f949bc04a9bbb7131b57fd86c56f54",
+      "versionId": "c9f949bc04a9bbb7131b57fd86c56f54876f13668ce9390eadc305ff928c6a79"
+    }
+  },
+  "oldFormalRecordCount": 0,
+  "oldPreparation": {
+    "kind": "assessment-preparation-snapshot",
+    "reference": {
+      "entityId": "assessment-preparation-9a8aa7bb88fb213881daf3144511725d3b10ad1e",
+      "versionId": "1"
+    }
+  },
+  "newPreparation": {
+    "kind": "assessment-preparation-snapshot",
+    "reference": {
+      "entityId": "assessment-preparation-a5da7e09719484d5e81878a01ef27a77d1885981",
+      "versionId": "1"
+    }
+  },
+  "taskRef": {
+    "kind": "agent-task",
+    "reference": {
+      "entityId": "agent-task:synthetic-station-tunnel-project:af0491d2ea1415f2320a15a5fd7e514304aba96da5e47ab0ef85120524ed2d28:A3:scoring-agent",
+      "versionId": "1"
+    },
+    "taskType": "assessment-scoring",
+    "triggerMode": "embedded",
+    "modelDeploymentRef": {
+      "entityId": "minimax-cleaning-function-acceptance",
+      "versionId": "flash-20261029-r2"
+    },
+    "promptTemplateRef": {
+      "entityId": "assessment-scoring-prompt",
+      "versionId": "scoring-20261029-v1"
+    },
+    "toolPolicyRef": {
+      "entityId": "assessment-scoring-tools",
+      "versionId": "scoring-20261029-v1"
+    },
+    "budgetPolicyRef": {
+      "entityId": "assessment-scoring-budget",
+      "versionId": "scoring-20261029-v2"
+    },
+    "incrementSchemaRef": {
+      "entityId": "assessment-scoring-increment",
+      "versionId": "scoring-20261029-v1"
+    },
+    "validationPolicyRef": {
+      "entityId": "assessment-scoring-validation",
+      "versionId": "scoring-20261029-v1"
+    }
+  },
+  "usage": {
+    "modelInvocations": 1,
+    "toolInvocations": 0,
+    "inputTokens": 5082,
+    "outputTokens": 594,
+    "contextTokens": 5676,
+    "inputBytes": 18755,
+    "outputBytes": 674,
+    "candidates": 1,
+    "objects": 1,
+    "supplementarySearches": 0,
+    "corrections": 0,
+    "transientRetries": 0
+  },
+  "wallClockMs": 7689,
+  "acceptedScoringRef": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "assessment-scoring:4e15a3e3c51ee388022b7f85b0aac07a41183af86df0d34a86313268df646c75",
+      "versionId": "sha256:4e15a3e3c51ee388022b7f85b0aac07a41183af86df0d34a86313268df646c75"
+    }
+  },
+  "reviewDecision": {
+    "kind": "succeeded",
+    "result": {
+      "reviewDecisionRef": {
+        "kind": "review-decision",
+        "reference": {
+          "entityId": "review-decision-89f595fd-ea31-436f-b143-768d33f7a7be",
+          "versionId": "1"
+        }
+      }
+    }
+  },
+  "recordRef": {
+    "kind": "risk-assessment-record",
+    "reference": {
+      "entityId": "risk-assessment-record-5f13125d594e2ed3f6fb0342aec5b10666ff1e5956f644ac4c452f591034cfcd",
+      "versionId": "1"
+    }
+  },
+  "record": {
+    "kind": "external-risk-event",
+    "audit": {
+      "action": "risk-assessment.record",
+      "actorId": "account-9616718d-a935-46b5-abb9-e27ce774549d",
+      "recordedAt": "2026-10-29T15:07:48.793Z"
+    },
+    "riskLevel": "level-3",
+    "weightVersion": {
+      "entityId": "knowledge-release-9abf7f76-3b30-404b-946c-b41981cbecbf",
+      "versionId": "1"
+    },
+    "likelihoodScore": 2.8,
+    "consequenceScore": 1,
+    "indicatorResults": [
+      {
+        "baseScore": 1,
+        "actualValue": 2,
+        "ruleVersion": {
+          "entityId": "rule-settlement-score",
+          "versionId": "2"
+        },
+        "indicatorItem": "indicator-consequence-settlement",
+        "weightedScore": 1,
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+              "versionId": "1"
+            }
+          }
+        ]
+      },
+      {
+        "baseScore": 4,
+        "actualValue": 126,
+        "ruleVersion": {
+          "entityId": "rule-face-pressure-score",
+          "versionId": "2"
+        },
+        "indicatorItem": "indicator-possibility-excavation",
+        "weightedScore": 2.4,
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_c774e25316c7a0b312ebe4d01a8c3d26-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_c774e25316c7a0b312ebe4d01a8c3d26",
+              "versionId": "1"
+            }
+          }
+        ]
+      },
+      {
+        "judgment": {
+          "reason": "E1现场地质描述：开挖面为完整坚硬岩体、节理闭合、围岩自稳良好，现场无需额外支护，未见流砂或涌水，满足“地层自稳良好且无需额外支护”档位，判定为stable，取该档最低分1分。E2称仅提供开挖面控制压力、未提供土体性状与自稳能力调查记录，与E1含现场地质描述存在资料完整性口径差异，故同时标注冲突；证据仍足以覆盖“现场土体性状及自稳能力的描述”要求。",
+          "levelId": "stable",
+          "agentTaskId": "agent-task:synthetic-station-tunnel-project:af0491d2ea1415f2320a15a5fd7e514304aba96da5e47ab0ef85120524ed2d28:A3:scoring-agent",
+          "valueOrigin": "judgment",
+          "candidateRef": {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "assessment-scoring:390bfc0e03f5d3b9bb046daa546805af0a515c52a0fd1c097c9787e154a7fe97",
+              "versionId": "sha256:390bfc0e03f5d3b9bb046daa546805af0a515c52a0fd1c097c9787e154a7fe97"
+            }
+          },
+          "reviewDecisionRef": {
+            "kind": "review-decision",
+            "reference": {
+              "entityId": "review-decision-89f595fd-ea31-436f-b143-768d33f7a7be",
+              "versionId": "1"
+            }
+          },
+          "acceptedScoringRef": {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "assessment-scoring:4e15a3e3c51ee388022b7f85b0aac07a41183af86df0d34a86313268df646c75",
+              "versionId": "sha256:4e15a3e3c51ee388022b7f85b0aac07a41183af86df0d34a86313268df646c75"
+            }
+          }
+        },
+        "baseScore": 1,
+        "ruleVersion": {
+          "entityId": "rule-stratum-grade-score",
+          "versionId": "agent-scoring-20261029-v3"
+        },
+        "indicatorItem": "indicator-possibility-stratum",
+        "weightedScore": 0.4,
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+              "versionId": "1"
+            }
+          },
+          {
+            "locator": {
+              "sourceSegmentId": "s_c774e25316c7a0b312ebe4d01a8c3d26-csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_c774e25316c7a0b312ebe4d01a8c3d26",
+              "versionId": "1"
+            }
+          }
+        ]
+      }
+    ],
+    "riskMatrixVersion": {
+      "entityId": "knowledge-release-13c3047a-d994-42be-bea3-1de3e31aabd0",
+      "versionId": "1"
+    },
+    "triggerIndicators": [
+      {
+        "actualValue": "level-3",
+        "triggerType": "风险等级超过风险可接受阈值",
+        "indicatorItem": "acceptance-default"
+      }
+    ],
+    "assessmentRecordId": "risk-assessment-record-5f13125d594e2ed3f6fb0342aec5b10666ff1e5956f644ac4c452f591034cfcd",
+    "evidenceReferences": [
+      {
+        "locator": {
+          "sourceSegmentId": "s_c774e25316c7a0b312ebe4d01a8c3d26-csv_1-csv_1"
+        },
+        "sourceVersion": {
+          "entityId": "s_c774e25316c7a0b312ebe4d01a8c3d26",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_59e61bbf2381cd0c4ea66432f019339f-csv_1-csv_1"
+        },
+        "sourceVersion": {
+          "entityId": "s_59e61bbf2381cd0c4ea66432f019339f",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_7822c80ad3268868a66cce4c73ecc676-csv_1-csv_1"
+        },
+        "sourceVersion": {
+          "entityId": "s_7822c80ad3268868a66cce4c73ecc676",
+          "versionId": "1"
+        }
+      }
+    ],
+    "externalRiskEventId": "external-risk-event:7824459d8d53dc58863a9dbc58c0b38ff795ec98",
+    "applicableRuleSetVersion": {
+      "entityId": "derived-release:239a8bb8acc8984aec00dbea35d15d8363d7313c41a466b6bd844faa8f53b395",
+      "versionId": "1"
+    },
+    "applicabilityMetadataSnapshot": {
+      "engineeringStage": "扩径准备",
+      "stratumCondition": "完整岩体",
+      "constructionMethod": "原位变径盾构"
+    }
+  }
+}

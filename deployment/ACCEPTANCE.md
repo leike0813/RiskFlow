@@ -22,7 +22,7 @@
 
 ## Agent 辅助评分验收（2026-10-29）
 
-`enable-agent-assisted-risk-assessment` 已通过真实 MiniMax-M3.1-Flash、C08/A3、可见 Chrome、C07 和正式评估复验：自动接受得到 P=3.2、C=1；有据改判将模型单项 3 分调整为 3.2 分，得到 P=3.68、C=1；两者均到 A9 并登记预警。缺资料退回不产生正式记录，同一事件补资料后使用新上下文完成评估；重放不增加模型调用。详见[验收证据](../openspec/changes/enable-agent-assisted-risk-assessment/evidence/acceptance.md)。合成样本仍待甲方复核，本轮不替代 C38 或其它 change 的整体验收。
+`enable-agent-assisted-risk-assessment` 已通过真实 MiniMax-M3.1-Flash、C08/A3、可见 Chrome、C07 和正式评估复验：自动接受得到 P=3.2、C=1；有据改判将模型单项 3 分调整为 3.2 分，得到 P=3.68、C=1；两者均到 A9 并登记预警。缺资料退回不产生正式记录，同一事件补资料后使用新上下文完成评估；重放不增加模型调用。详见[验收证据](../openspec/changes/archive/2026-10-30-enable-agent-assisted-risk-assessment/evidence/acceptance.md)。合成样本仍待甲方复核，本轮不替代 C38 或其它 change 的整体验收。
 
 评分真实模型证据（每轮独立留存）：
 
@@ -180,4 +180,4 @@ MINERU_REAL_SMOKE=1 MINERU_SMOKE_SUITE=references/acceptance/mineru-v2/manifest.
 
 # MinerU change 的验收范围
 
-`adopt-mineru-document-ingestion`以转换器真实功能与受影响回归验收：五格式源字段/记录关联/页码、JSON-LD、质量阻断、权限/幂等/取消及耐久证据。本机CPU/Vulkan GPU基准为补充报告；完整浏览器业务归 complete-private-deployment-functional-acceptance，目标本地LLM/MinerU资源隔离交付归 C38，不作为本change产品验收前置。全仓16项lint错误已修复。2026-10-11已部署MinerU 4.0.12固定服务并完成CPU/P4 Vulkan实测：两轮五格式的预热及各3次重复全部通过，五页扫描件亦完成各3次暖请求，127字段/60记录/原页/JSON-LD均正确。扫描件GPU加速约2.24–2.48倍，服务进程峰值显存1886 MiB；重启后真实PNG转换通过。GPU服务健康运行于127.0.0.1:18000，CPU实例已停止，模型与证据保留。操作见[服务说明](mineru/README.md)，计量与边界见[本机报告](../references/acceptance/mineru-v2/local-benchmark-report.md)。本change正式独立verification仍待最终Git检查点，未提交或归档。
+`adopt-mineru-document-ingestion`以转换器真实功能与受影响回归验收：五格式源字段/记录关联/页码、JSON-LD、质量阻断、权限/幂等/取消及耐久证据。本机CPU/Vulkan GPU基准为补充报告；完整浏览器业务归 complete-private-deployment-functional-acceptance，目标本地LLM/MinerU资源隔离交付归 C38，不作为本change产品验收前置。全仓16项lint错误已修复。2026-10-11已部署MinerU 4.0.12固定服务并完成CPU/P4 Vulkan实测：两轮五格式的预热及各3次重复全部通过，五页扫描件亦完成各3次暖请求，127字段/60记录/原页/JSON-LD均正确。扫描件GPU加速约2.24–2.48倍，服务进程峰值显存1886 MiB；重启后真实PNG转换通过。GPU服务健康运行于127.0.0.1:18000，CPU实例已停止，模型与证据保留。操作见[服务说明](mineru/README.md)，计量与边界见[本机报告](../references/acceptance/mineru-v2/local-benchmark-report.md)。本change已归档，[正式独立verification](../openspec/changes/archive/2026-10-12-adopt-mineru-document-ingestion/verification.md)结论为PASS，范围仅限转换器与受影响回归；上述服务状态为2026-10-11的历史记录，不证明当前实例仍在线。

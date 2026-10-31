@@ -1,0 +1,151 @@
+# 部署准备与启动
+
+返回 [文档总目录](../README.md)。
+
+本页说明当前代码允许怎样启动、启动前必须准备什么，以及哪些做法会被程序拒绝。完整的现场部署顺序、拓扑和恢复边界以原运维手册为准：[RiskFlow 运维手册](../../deployment/OPERATIONS.md)。这里不复制其协议，也不把模板或示例当作可运行环境。
+
+## 1. 当前可启动范围
+
+| 项目 | 现状 |
+| --- | --- |
+| 可启动宿主 | 仅 `purpose: "synthetic-acceptance"` 的合置本地工件存储（C04）宿主 |
+| `production` purpose | 配置 Schema 接受该值，但装配时直接抛 `DEPLOYMENT_REMOTE_ARTIFACT_CONFIGURATION_REQUIRED` |
+| 完整三 VM 宿主 | 需要完整 mTLS 与远程工件服务装配，当前未开放，归最终离线/平台交付（C38）的 F-03 |
+| [systemd/](../../deployment/systemd/) | 交付模板；`riskflow-artifacts.service` 指向仓库中不存在的 `scripts/serve-artifacts.mjs`，不能据此声称三 VM 可运行 |
+
+`createDeploymentFoundationV1` 在 [启动入口](../../scripts/deployment/start.mjs) 中显式拒绝非 `synthetic-acceptance` 的 purpose。配置通过 Schema 校验不等于可以启动；不能通过删除该检查、修改 purpose 或伪造清单迁移号来开放生产宿主。
+
+[systemd/](../../deployment/systemd/) 中的单元文件只是交付模板。缺失的工件服务脚本、正式证书、禁网介质和跨 VM 装配都需在最终交付中重新取证，因此模板文件不能当作已完成的三 VM 部署。
+
+目标拓扑仍然是推理、应用、数据三个逻辑角色：业务客户端只访问应用 VM 的 HTTPS 入口，应用 VM 以 mTLS 调用数据 VM 的工件服务，内部端口只在管理网可达。端口与防火墙规则见 [三 VM 网络边界](../../deployment/network.md)，当前宿主与目标拓扑的差异见原运维手册。
+
+## 2. 前置条件
+
+- **发布目录与运行时**：从已构建的发布目录启动；本仓库固定 Node `>=24.12.0 <25`（[package.json](../../package.json) 的 `engines`）。
+- **部署配置**：一份本次批准的 [config.example.json](../../deployment/config.example.json) 结构实例，`releaseId`、`instanceId`、`purpose`、`hosts`、`localRoots`、数据库、模型、策略目录和检索数据集均指向本次现场；当前可启动宿主的 `purpose` 必须是 `synthetic-acceptance`。
+- **发布清单**：一份本次批准的 [release-manifest.example.json](../../deployment/release-manifest.example.json) 结构实例，内容与部署配置的 `releaseId` 一致。
+- **受限秘密文件**：数据库各职责角色口令、鉴权 HMAC、模型凭据，按需加 MinerU token；只以服务端受限文件提供。
+- **初始化与迁移**：已完成，并使迁移账本最新版本等于本次清单的 `finalMigrationVersion`。
+- **外部依赖**：PostgreSQL、Qdrant、不可变工件根和模型服务已就绪；HTTPS 证书、静态资源及反代配置已准备，在 API/Worker 就绪后最后开放入口。
+- **受控数据文件**：策略目录（`policyCatalog.filePath`）、工程绑定策略和检索质量数据集位于 `dataRoot` 下的受控路径，不能是临时目录或外部可写位置。
+
+启动程序不会创建数据库、角色、迁移、策略目录或检索数据集。缺少任何必需项都应失败并保留诊断，不得用示例值或空实现补位。
+
+## 3. 部署配置与发布清单
+
+| 文件 | 关键内容 |
+| --- | --- |
+| [部署配置示例](../../deployment/config.example.json) | 本次实例身份、服务地址与存储根、角色化秘密文件、模型部署、策略目录、工程绑定及运行预算 |
+| [发布清单示例](../../deployment/release-manifest.example.json) | `releaseId`、`codeCommit`、`createdAt`、`serverCompatibility`、`desktopCompatibility`、`artifacts`、`configTemplateRefs`、`finalMigrationVersion`、`operationsManualRef` |
+
+两份文件都按严格 Schema 解析，单文件上限 1 MiB。`releaseId` 不一致时启动直接以 `DEPLOYMENT_RELEASE_MISMATCH` 失败。示例中的全零哈希、`byteLength: 0`、示例 `releaseId` 和示例路径只表示字段形状，替换为真实发布后仍须逐项核验摘要、架构、许可证和 SBOM，不能把示例当协议资格或发布证据。
+
+模型结构见 [模型网关配置示例](../../deployment/model-gateway-config.example.json)：默认业务 LLM 为网络 `MiniMax-M3.1-Flash`，Embedding 与 MinerU 分别独立配置。`documentConversion.mineru: null` 只表示未配置，PDF、扫描图片、PNG/JPEG 和 DOCX 的转换会被阻断；XLSX/CSV 使用原生解析，不依赖 MinerU。
+
+## 4. 初始化与迁移
+
+初始化是启动前的显式前置，不是启动的一部分。既有初始化程序（`initializeDeploymentV1`，见 [initialization.ts](../../packages/adapters/src/deployment/initialization.ts)）负责建立迁移账本、数据库角色和 checkpointer 装配；迁移执行到**本次发布清单**声明的 `finalMigrationVersion`。
+
+启动时 `assertCompatibleMigrationVersion` 读取迁移账本的最新迁移名，并要求其六位序号**恰好等于**清单的 `finalMigrationVersion`。版本落后或超前都会拒绝启动。因此：
+
+- 迁移目标来自本次清单，不是仓库里的最高迁移号，也不能继续把历史 `000059` 当作固定部署目标；该编号只解释当时批次的派生发布来源。
+- 清单示例当前写 `000061`；实际值必须随本次代码发布冻结，并对齐当前数据库版本。
+- 不要通过修改清单迁移号绕过启动拒绝；版本不兼容时按原运维手册构造匹配副本。
+
+## 5. 服务端受限秘密
+
+部署配置只登记 `secretId` 与 `filePath`，不保存明文。秘密由受限文件加载器按当前进程 UID 校验后读取，不会出现在公开 JSON、浏览器或命令行参数中。各角色只加载自己需要的秘密：
+
+- 业务进程只加载自己的数据库角色口令与鉴权 HMAC。
+- API 与 Worker 另加 checkpointer 口令、网络模型凭据，以及配置了 MinerU 时的转换凭据。
+- 迁移与部署运维角色的口令由对应程序单独读取，不进入业务角色进程。
+
+MiniMax key 与 MinerU token 是两个独立凭据，不能互相替代。模型 smoke 使用 `RISKFLOW_MODEL_GATEWAY_CONFIG` 与 `RISKFLOW_MODEL_GATEWAY_SECRETS` 指向受限文件；该 smoke 报告不记录密码、Cookie 或密钥。
+
+## 6. HTTPS 与网络边界
+
+应用 VM 的 HTTPS 入口见 [Caddyfile](../../deployment/Caddyfile)：
+
+- 显式证书与私钥，关闭 automatic HTTPS 与 ACME，部署期不联网签发。
+- `admin off`：没有本机受限管理端口时 `caddy reload` 不可用，须按原运维手册停止并前台重启。
+- `/api/*` 永不回落 SPA，API 404 必须仍是 404 JSON；其余业务路由使用静态资源加 SPA fallback，深链刷新可用。
+- API 与 SSE 同源转发，SSE 关闭缓冲；生产 CSP 禁止外域与本域外的连接。
+- 私有 CA 通过系统信任链部署；Electron 使用系统证书链，不得关闭证书校验。
+
+网络规则与离线约束见 [network.md](../../deployment/network.md)：业务客户端只访问应用 HTTPS，容器镜像只从离线介质导入且运行期不联网，维护窗口的停写顺序不可颠倒。
+
+## 7. 依赖与就绪
+
+组装期必需依赖包括数据库、事务单元、checkpointer、访问控制、工件存储、工件引用守卫、模型网关、OCR、复核、幂等消费、Agent 任务登记、策略目录和质量门禁。任一项缺失或为占位实现时构造失败，宿主不会以永真 provider、空仓储或固定 SQL 补位。
+
+就绪按组件观察：API、PostgreSQL、工件根、模型服务。模型探针只访问服务端点（`/health`、`/api/version` 或 `/models`），不执行推理，也不证明加载的模型版本与登记版本一致。依赖缺失或策略漂移时不得声明就绪。
+
+模型、Embedding、MinerU、评分准则和业务定义分别发布。修改评分安全边界时必须按 [评分策略示例](../../deployment/assessment-scoring-policy.example.json) 登记 `assessment-scoring` 成员并在工程绑定中引用精确版本；详细装配见原运维手册。明确要求本地 LLM 时，型号、权重、许可与主卡资源须另行批准，不能把历史记录中的候选型号当作当前部署承诺。
+
+MinerU 自托管服务的启动、模型校验和真实 smoke 见 [本机 MinerU 服务说明](../../deployment/mineru/README.md)；配置字段见 [mineru-config.example.json](../../deployment/mineru-config.example.json)。
+
+## 8. 启动 API 与 Worker
+
+仓库没有一键启动脚本，也没有 `pnpm dev`。API 与 Worker 是两个独立前台进程，使用**同一份**部署配置与发布清单，在发布目录中分别执行：
+
+```bash
+node scripts/deployment/start.mjs --role api --config <真实部署配置> --manifest <同发布清单>
+```
+
+```bash
+node scripts/deployment/start.mjs --role worker --config <真实部署配置> --manifest <同发布清单>
+```
+
+启动顺序遵循原运维手册：数据服务 → 模型 → API/Worker → HTTPS 入口最后对外。每条命令只启动一个角色；停止时按记录中的精确 PID 发送信号，不使用通配符杀进程，也不在启动时引导或迁移。
+
+可观察结果：
+
+- 进程输出一行 `running` 记录（含 `instanceId`）表示已进入运行态。
+- `SIGTERM`/`SIGINT` 触发有界关闭：停止接收、停止 claim、限时 drain，随后输出 `stopped` 与 `count: 0`；未收口时输出 `draining` 并以非零码退出，不能当作停写证明。
+- Worker 的 Agent 或事件轮询出现后台失败时以非零码退出，等待运维按原恢复语义处理。
+
+等待或失败时：保留原进程日志与退出码，检查四类探针与依赖顺序；不要扩大 drain 期限后宣称已停写，也不要重开旧任务或扩预算。
+
+## 9. 其它受控任务入口
+
+以下命令只用于已准备好的实例，均有真实副作用。它们不是部署向导，也不能替代初始化或验收。
+
+### 9.1 受控资料预置
+
+前置：初始化与迁移已完成，部署配置、发布清单和登录口令秘密文件均为本次真实文件；部署配置经 `RISKFLOW_DEPLOYMENT_CONFIG` 指定。预置程序会以指定登录名建立真实会话，并按步骤执行系统管理、工程访问、上下文修订、工件写入、资料登记、转换、段集和监测序列等既有领域命令；包含系统管理或工程访问步骤时必须显式加 `--bootstrap`。
+
+```bash
+node scripts/deployment/provision.mjs --config <预置配置> --output <新报告>
+```
+
+`--output` 必须是绝对路径，输出是权限 `0600` 的步骤检查点：相同 `runId` 与相同输入可续跑已完成步骤；输入变化以 `PROVISION_RESUME_CONFLICT` 拒绝。输出中的回执只证明对应命令的结果，不能把资料登记回执当作转换完成证据。
+
+### 9.2 隔离恢复后的代际重建
+
+前置：目标必须是独立数据库、独立工件根与独立 Qdrant 的隔离实例，且 purpose 仍为 `synthetic-acceptance`；任务文件提供源配置、目标配置、发布清单、原代际引用、登录名与受限的口令文件。完整恢复协议见原运维手册，本命令只重建已恢复实例的原代际索引，不启动 Worker、不重投已完成事件、不改变消费回执或激活序号。
+
+```bash
+node scripts/deployment/restore.mjs --job <恢复任务配置> --output <新结果>
+```
+
+输出文件必须不存在；失败保留诊断与双根。成功结果中 `consumerReceiptsReset` 与 `activationChanged` 均为 `false`，不能据此进行切换。
+
+### 9.3 检索策略重投影
+
+前置：存在原已保存的发布事件、本次策略代际、登录口令秘密文件与请求范围。命令精确读取原事件，复验当前权限，复用双索引、原质量门与事务激活；失败保留原活动代际，相同操作标识与事件/策略重放复用成功回执，改变载荷拒绝。
+
+```bash
+node scripts/deployment/reproject-retrieval.mjs --job <重投影任务配置> --output <新结果>
+```
+
+输出文件必须不存在。不手动重置 outbox 或激活表，也不把重投影结果写成新的业务验收结论。
+
+## 10. 常见误用
+
+- 把背景进程一次拉起当作"部署完成"：API、Worker、HTTPS 与依赖就绪必须分别取证。
+- 把 `pnpm deployment:smoke` 或 `deployment:benchmark` 当成场景/性能通过：它们只校验配置。
+- 把示例配置、示例清单、全零哈希或 `null` MinerU 配置当作可运行环境。
+- 把 `000059` 写成固定迁移目标，或跳过清单 `finalMigrationVersion` 核对。
+- 在缺少 `scripts/serve-artifacts.mjs` 的情况下声称 systemd 模板已构成完整三 VM 部署。
+
+下一步：[日常运维与恢复](maintenance.md)。

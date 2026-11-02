@@ -10,18 +10,16 @@
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath, URL, URLSearchParams } from "node:url";
 
 import { chromium, expect } from "@playwright/test";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
 
-const CHANGE_ROOT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../openspec/changes/restore-approved-ui-prototype",
-);
-const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence");
+const VIEW_MODE = process.env.RISKFLOW_VIEW_MODE ?? "full";
+if (!["simple", "full"].includes(VIEW_MODE)) throw new Error("Invalid view mode");
+const EVIDENCE_DIR = resolve("test-results/simple-user-view/native", VIEW_MODE);
 const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom");
 const WINDOW_CLASS = "riskflow-ui-restoration-zoom";
 
@@ -89,6 +87,9 @@ const login = async (page, server) => {
   await page.getByLabel("密码", { exact: true }).fill(server.accountPassword);
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.locator('input[name="loginName"]')).toHaveCount(0, { timeout: 60_000 });
+  await page
+    .getByRole("button", { name: VIEW_MODE === "simple" ? "简洁视图" : "完整视图", exact: true })
+    .click();
 };
 
 const openProjectPage = async (page, server, pathname) => {
@@ -190,6 +191,8 @@ const checkOverviewAndShell = async ({ page, capture, assertNoPageErrors, combin
   await expect(page.locator(".ov-metric-line").first()).toBeVisible({ timeout: 60_000 });
   await capture("overview");
 
+  const openDock = page.getByRole("button", { name: "打开停靠区", exact: true });
+  if (await openDock.isVisible()) await openDock.click();
   const expanded = await readLayout(page);
   const searchTrigger = page.locator("[data-search-trigger]");
   await expect(searchTrigger).toBeVisible();
@@ -461,8 +464,9 @@ export const runUiRestorationNativeZoomEvidence = async () => {
 
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   const record = {
-    change: "restore-approved-ui-prototype",
-    task: "IP-08 / 3.1",
+    change: "add-simple-user-view-mode",
+    viewMode: VIEW_MODE,
+    task: "IP-04 / 3.1",
     date: new Date().toISOString().slice(0, 10),
     qualification: "合成样本，待甲方复核",
     projectId: server.projectId,

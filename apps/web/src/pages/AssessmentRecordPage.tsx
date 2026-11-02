@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
@@ -272,7 +273,7 @@ export default function AssessmentRecordPage() {
                   </dl>
                 </Card>
 
-                <Card title="适用条件" style={{ marginTop: 16 }}>
+                <Card simpleDisclosure title="适用条件" style={{ marginTop: 16 }}>
                   <dl className="ard-applicability">
                     <FieldRow label="施工方法">{value.applicability.constructionMethod}</FieldRow>
                     <FieldRow label="地层条件">{value.applicability.stratumCondition}</FieldRow>
@@ -280,23 +281,24 @@ export default function AssessmentRecordPage() {
                   </dl>
                 </Card>
 
-                <section id={MATRIX_ANCHOR_ID} style={{ marginTop: 16 }}>
-                  <h2 className="ar-card-title">落点与矩阵</h2>
-                  <AssessmentMatrixSection
-                    target={{
-                      kind: "record",
-                      releaseRef: value.matrixPlot.riskMatrixRef,
-                      plots: [
-                        {
-                          possibilityBandId: value.matrixPlot.possibilityBandId,
-                          consequenceBandId: value.matrixPlot.consequenceBandId,
-                        },
-                      ],
-                    }}
-                  />
-                </section>
-
-                <Card title="指标取值与贡献" style={{ marginTop: 16 }}>
+                <ViewDisclosure title="落点与矩阵" required={tab === "matrix"} lazy>
+                  <section id={MATRIX_ANCHOR_ID} style={{ marginTop: 16 }}>
+                    <h2 className="ar-card-title">落点与矩阵</h2>
+                    <AssessmentMatrixSection
+                      target={{
+                        kind: "record",
+                        releaseRef: value.matrixPlot.riskMatrixRef,
+                        plots: [
+                          {
+                            possibilityBandId: value.matrixPlot.possibilityBandId,
+                            consequenceBandId: value.matrixPlot.consequenceBandId,
+                          },
+                        ],
+                      }}
+                    />
+                  </section>
+                </ViewDisclosure>
+                <Card simpleDisclosure title="指标取值与贡献" style={{ marginTop: 16 }}>
                   <div
                     className="ar-table-scroll"
                     role="region"
@@ -446,7 +448,7 @@ export default function AssessmentRecordPage() {
                   )}
                 </Card>
 
-                <Card title="记录证据" style={{ marginTop: 16 }}>
+                <Card simpleDisclosure title="记录证据" style={{ marginTop: 16 }}>
                   {value.evidenceReferences.length === 0 ? (
                     <p className="ar-note">该记录未登记证据条目。</p>
                   ) : (
@@ -464,7 +466,7 @@ export default function AssessmentRecordPage() {
                   )}
                 </Card>
 
-                <Card title="追溯与重放" style={{ marginTop: 16 }}>
+                <Card simpleDisclosure title="追溯与重放" style={{ marginTop: 16 }}>
                   <TechnicalDetails
                     items={[
                       {

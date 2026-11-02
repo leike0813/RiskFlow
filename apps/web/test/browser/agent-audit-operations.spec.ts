@@ -112,6 +112,8 @@ const login = async (page, loginName, password, targetPath) => {
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
+  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
+  await fullView.evaluate((button) => button.click());
   const reviewOverlay = page.locator('dialog[data-review-overlay="true"]');
   if (await reviewOverlay.isVisible()) {
     // 复核深链是模态工作区，壳层菜单被模态层按设计隔离；此处以覆盖层确认已进入正式会话页面。

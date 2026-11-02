@@ -3,7 +3,7 @@ import { echarts } from "./echarts";
 import type { EChartsCoreOption } from "echarts/core";
 import type { SeriesOption } from "echarts";
 
-/** 挂载/更新 echarts 实例的通用 Hook；容器尺寸变化时自适应 */
+/** 挂载/更新 echarts 实例的通用 Hook；容器可见且尺寸变化时自适应 */
 export function useChart(option: EChartsCoreOption, deps: DependencyList) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -11,15 +11,18 @@ export function useChart(option: EChartsCoreOption, deps: DependencyList) {
     const container = ref.current;
     if (!container) return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let chart: ReturnType<typeof echarts.init> | undefined;
+    const isVisible = (): boolean => container.clientWidth > 0 && container.clientHeight > 0;
     const createChart = () => {
-      const chart = echarts.init(container);
+      if (!isVisible()) return undefined;
+      const next = echarts.init(container);
       if (motion.matches) {
         const reduceSeries = (series: SeriesOption): SeriesOption =>
           series.type === "graph"
             ? { ...series, animation: false, force: { ...series.force, layoutAnimation: false } }
             : { ...series, animation: false };
         const series = option.series as SeriesOption | SeriesOption[] | undefined;
-        chart.setOption({
+        next.setOption({
           ...option,
           animation: false,
           ...(series === undefined
@@ -27,22 +30,38 @@ export function useChart(option: EChartsCoreOption, deps: DependencyList) {
             : { series: Array.isArray(series) ? series.map(reduceSeries) : reduceSeries(series) }),
         });
       } else {
-        chart.setOption(option);
+        next.setOption(option);
       }
-      return chart;
+      return next;
     };
-    let chart = createChart();
+    const initIfVisible = () => {
+      if (chart === undefined) chart = createChart();
+    };
+    initIfVisible();
     const onMotionChange = () => {
-      chart.dispose();
-      chart = createChart();
+      chart?.dispose();
+      chart = undefined;
+      initIfVisible();
     };
     motion.addEventListener("change", onMotionChange);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
+    const onWindowResize = () => chart?.resize();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(([entry]) => {
+            if ((entry?.contentRect.width ?? 0) <= 0 || (entry?.contentRect.height ?? 0) <= 0) {
+              return;
+            }
+            if (chart === undefined) initIfVisible();
+            else chart.resize();
+          });
+    if (observer === undefined) window.addEventListener("resize", onWindowResize);
+    else observer.observe(container);
     return () => {
       motion.removeEventListener("change", onMotionChange);
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
+      observer?.disconnect();
+      window.removeEventListener("resize", onWindowResize);
+      chart?.dispose();
     };
   }, deps);
 

@@ -66,6 +66,13 @@
   --text-kpi: 30px;
   --text-kpi-lh: 34px;
 
+  /* 图表字号：Canvas 主题与 CSS/SVG 标注共用同一组值。 */
+  --chart-label-size: 12px;
+  --chart-node-size: 11px;
+  --chart-edge-size: 10px;
+  --chart-tick-size: 11px;
+  --chart-plot-count-size: 9px;
+
   /* 间距刻度 */
   --space-1: 2px;
   --space-2: 4px;
@@ -113,4 +120,47 @@
 
   /* 焦点环 */
   --focus-ring: var(--blue);
+}
+
+/* 简洁视图只替换密度与留白，颜色、字体族和风险语义沿用完整视图。 */
+:root[data-view-mode="simple"] {
+  --text-xs: 14px;
+  --text-xs-lh: 22px;
+  --text-sm: 14px;
+  --text-sm-lh: 22px;
+  --text-md: 16px;
+  --text-md-lh: 24px;
+  --text-lg: 18px;
+  --text-lg-lh: 26px;
+  --text-xl: 20px;
+  --text-xl-lh: 28px;
+  --text-2xl: 26px;
+  --text-2xl-lh: 36px;
+  --text-kpi: 32px;
+  --text-kpi-lh: 40px;
+
+  --chart-label-size: 14px;
+  --chart-node-size: 14px;
+  --chart-edge-size: 14px;
+  --chart-tick-size: 14px;
+  --chart-plot-count-size: 14px;
+
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  --topbar-height: 56px;
+  --control-height: 44px;
+  --row-height: 52px;
+  --page-padding: 24px;
+}
+
+@media (max-width: 64rem) {
+  :root[data-view-mode="simple"] {
+    --page-padding: 16px;
+  }
 }

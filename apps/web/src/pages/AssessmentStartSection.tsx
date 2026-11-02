@@ -11,6 +11,7 @@ import {
   type WorkflowReassessmentReasonV1,
 } from "@riskflow/contracts/vocabulary";
 import { Card } from "../components/Card";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -928,44 +929,53 @@ export default function AssessmentStartSection() {
 
   return (
     <>
-      <Card title="入口上下文" style={{ marginBottom: 16 }}>
-        <PageStateView state={context.state} title="空间范围" emptyMessage="工程暂无已登记空间范围">
-          {(value) => (
-            <dl>
-              <FieldRow label="工程修订">
-                {revisionRef === null ? (
-                  <span className="ar-note">工程尚未登记当前修订，无法构造入口</span>
-                ) : (
-                  <VersionRefText reference={revisionRef.reference} />
-                )}
-              </FieldRow>
-              <FieldRow label="空间范围">
-                <select
-                  aria-label="空间范围"
-                  value={scope?.reference.entityId ?? ""}
-                  onChange={(event) => {
-                    const found = value.spatialScopes.find(
-                      (item) => item.spatialScopeRef.reference.entityId === event.target.value,
-                    );
-                    selectScope(found?.spatialScopeRef ?? null);
-                  }}
-                >
-                  <option value="">请选择空间</option>
-                  {value.spatialScopes.map((item) => (
-                    <option
-                      key={item.spatialScopeRef.reference.entityId}
-                      value={item.spatialScopeRef.reference.entityId}
-                    >
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </FieldRow>
-            </dl>
-          )}
-        </PageStateView>
-      </Card>
-
+      <ViewDisclosure
+        title="工程与空间范围"
+        required={scope === null || context.state.kind !== "ready"}
+        summary={scope === null ? "请选择空间" : "已选择空间范围"}
+      >
+        <Card title="入口上下文" style={{ marginBottom: 16 }}>
+          <PageStateView
+            state={context.state}
+            title="空间范围"
+            emptyMessage="工程暂无已登记空间范围"
+          >
+            {(value) => (
+              <dl>
+                <FieldRow label="工程修订">
+                  {revisionRef === null ? (
+                    <span className="ar-note">工程尚未登记当前修订，无法构造入口</span>
+                  ) : (
+                    <VersionRefText reference={revisionRef.reference} />
+                  )}
+                </FieldRow>
+                <FieldRow label="空间范围">
+                  <select
+                    aria-label="空间范围"
+                    value={scope?.reference.entityId ?? ""}
+                    onChange={(event) => {
+                      const found = value.spatialScopes.find(
+                        (item) => item.spatialScopeRef.reference.entityId === event.target.value,
+                      );
+                      selectScope(found?.spatialScopeRef ?? null);
+                    }}
+                  >
+                    <option value="">请选择空间</option>
+                    {value.spatialScopes.map((item) => (
+                      <option
+                        key={item.spatialScopeRef.reference.entityId}
+                        value={item.spatialScopeRef.reference.entityId}
+                      >
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </FieldRow>
+              </dl>
+            )}
+          </PageStateView>
+        </Card>
+      </ViewDisclosure>
       {scope === null ? (
         <Card title="候选选择">
           <p className="ar-note">请先选择空间范围。</p>
@@ -1026,23 +1036,26 @@ export default function AssessmentStartSection() {
                     />
                   </FieldCard>
 
-                  <FieldCard title="运行策略">
-                    {value.runPolicy.kind === "available" ? (
-                      <dl>
-                        <FieldRow label="图版本">
-                          <VersionRefText reference={value.runPolicy.graphVersion} />
-                        </FieldRow>
-                        <FieldRow label="重试策略">
-                          <VersionRefText reference={value.runPolicy.retryPolicyRef} />
-                        </FieldRow>
-                      </dl>
-                    ) : (
-                      <p className="ar-note">
-                        部署未注入合格的运行策略（{value.runPolicy.reasonCode}），当前不能启动运行。
-                      </p>
-                    )}
-                    <p className="ar-note">启动时冻结运行编排图与重试策略的精确版本。</p>
-                  </FieldCard>
+                  <ViewDisclosure title="运行策略" required={value.runPolicy.kind !== "available"}>
+                    <FieldCard title="运行策略">
+                      {value.runPolicy.kind === "available" ? (
+                        <dl>
+                          <FieldRow label="图版本">
+                            <VersionRefText reference={value.runPolicy.graphVersion} />
+                          </FieldRow>
+                          <FieldRow label="重试策略">
+                            <VersionRefText reference={value.runPolicy.retryPolicyRef} />
+                          </FieldRow>
+                        </dl>
+                      ) : (
+                        <p className="ar-note">
+                          部署未注入合格的运行策略（{value.runPolicy.reasonCode}
+                          ），当前不能启动运行。
+                        </p>
+                      )}
+                      <p className="ar-note">启动时冻结运行编排图与重试策略的精确版本。</p>
+                    </FieldCard>
+                  </ViewDisclosure>
                 </div>
               )
             }
@@ -1275,54 +1288,59 @@ export default function AssessmentStartSection() {
             <p role="status">请保存资料字段或放弃本次编辑后再启动评估。</p>
           )}
 
-          <Card title="可选监测输入" style={{ marginTop: 16 }}>
-            <button
-              type="button"
-              className="ar-chip"
-              onClick={() => setMonitoringOpen((value) => !value)}
-            >
-              {monitoringOpen ? "收起监测输入" : "选择监测输入"}
-            </button>
-            {monitoringOpen && (
-              <MonitoringDirectory
-                key={JSON.stringify(scope)}
-                selections={monitoringSelections}
-                onSelect={(seriesRef, selection) =>
-                  setMonitoringSelections((current) => {
-                    const next = { ...current };
-                    if (selection === null) delete next[seriesRef.reference.entityId];
-                    else next[seriesRef.reference.entityId] = selection;
-                    return next;
-                  })
-                }
-                seriesCursor={monitoringSeriesCursor}
-                onSeriesCursor={setMonitoringSeriesCursor}
-                snapshotCursor={monitoringSnapshotCursor}
-                onSnapshotCursor={setMonitoringSnapshotCursor}
-              />
-            )}
-            {monitoringSnapshotRefs.length === 0 ? (
-              <p className="ar-note">尚未选择监测快照。</p>
-            ) : (
-              <ul className="ar-ref-list">
-                {Object.values(monitoringSelections).map((selection) => (
-                  <li key={selection.seriesRef.reference.entityId}>
-                    {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
-                    {displayRegisteredAt(selection.cutoff)}
-                    <TechnicalDetails
-                      items={[
-                        {
-                          label: "监测快照",
-                          value: referenceText(selection.snapshotRef.reference),
-                        },
-                      ]}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-
+          <ViewDisclosure
+            title="可选监测输入"
+            required={monitoringOpen}
+            summary={`已选择 ${monitoringSnapshotRefs.length} 个快照`}
+          >
+            <Card title="可选监测输入" style={{ marginTop: 16 }}>
+              <button
+                type="button"
+                className="ar-chip"
+                onClick={() => setMonitoringOpen((value) => !value)}
+              >
+                {monitoringOpen ? "收起监测输入" : "选择监测输入"}
+              </button>
+              {monitoringOpen && (
+                <MonitoringDirectory
+                  key={JSON.stringify(scope)}
+                  selections={monitoringSelections}
+                  onSelect={(seriesRef, selection) =>
+                    setMonitoringSelections((current) => {
+                      const next = { ...current };
+                      if (selection === null) delete next[seriesRef.reference.entityId];
+                      else next[seriesRef.reference.entityId] = selection;
+                      return next;
+                    })
+                  }
+                  seriesCursor={monitoringSeriesCursor}
+                  onSeriesCursor={setMonitoringSeriesCursor}
+                  snapshotCursor={monitoringSnapshotCursor}
+                  onSnapshotCursor={setMonitoringSnapshotCursor}
+                />
+              )}
+              {monitoringSnapshotRefs.length === 0 ? (
+                <p className="ar-note">尚未选择监测快照。</p>
+              ) : (
+                <ul className="ar-ref-list">
+                  {Object.values(monitoringSelections).map((selection) => (
+                    <li key={selection.seriesRef.reference.entityId}>
+                      {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
+                      {displayRegisteredAt(selection.cutoff)}
+                      <TechnicalDetails
+                        items={[
+                          {
+                            label: "监测快照",
+                            value: referenceText(selection.snapshotRef.reference),
+                          },
+                        ]}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </ViewDisclosure>
           <Card title="提交" style={{ marginTop: 16 }}>
             {preparationMissingKinds.includes("scoring-configuration") && (
               <p className="ar-note">评分配置待准备。发布本工程的评分配置后可重新检查。</p>

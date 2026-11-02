@@ -13,6 +13,7 @@ import { Link } from "react-router-dom";
 
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import {
   clientError,
@@ -371,95 +372,100 @@ export function AgentTaskContent({
 
   return (
     <div className="agent-task-content" data-agent-task-content="true">
-      <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
-        <section
-          className="agent-segment"
-          data-agent-segment="actions"
-          aria-label="已登记处理步骤"
-          aria-busy={actionPage.loading}
-        >
-          {actionPage.items.length === 0 ? (
-            <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
-          ) : (
-            <DataTable
-              columns={actionColumns}
-              rows={actionPage.items.map((item) => ({ ...item }))}
-            />
-          )}
-          <SegmentFailure segmentId="actions" failure={actionPage.failure} />
-          <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />
-          <TechnicalDetails
-            items={[{ label: "工具策略", value: versionValue(ref.toolPolicyRef) }]}
-          />
-        </section>
-      </AgentCard>
-
-      <AgentCard title="处理建议与规则校验">
-        <section
-          className="agent-segment"
-          data-agent-segment="candidates"
-          aria-label="处理建议"
-          aria-busy={candidatePage.loading}
-        >
-          {candidatePage.items.length === 0 ? (
-            <AgentEmpty>本次任务尚未产出处理建议。</AgentEmpty>
-          ) : (
-            <>
+      <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined}>
+        <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
+          <section
+            className="agent-segment"
+            data-agent-segment="actions"
+            aria-label="已登记处理步骤"
+            aria-busy={actionPage.loading}
+          >
+            {actionPage.items.length === 0 ? (
+              <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
+            ) : (
               <DataTable
-                columns={candidateColumns(selectCandidateVersion)}
-                rows={candidatePage.items.map((item) => ({ ...item }))}
+                columns={actionColumns}
+                rows={actionPage.items.map((item) => ({ ...item }))}
               />
-              <p className="ag-note">选择一条建议，查看它通过或未通过的规则校验。</p>
-            </>
-          )}
-          <SegmentFailure segmentId="candidates" failure={candidatePage.failure} />
-          <SegmentPaging
-            segmentId="candidates"
-            page={candidatePage}
-            onContinue={continueCandidates}
-          />
-        </section>
-        <section
-          className="agent-segment ag-subsection"
-          data-agent-validation-section="true"
-          aria-label="逐项确定性校验"
-          aria-busy={validationPage.loading}
-        >
-          <header className="ag-subsection-head">
-            <h4 className="ag-subsection-title">
-              {validationPage.candidateVersion === undefined
-                ? "规则校验明细"
-                : `第 ${validationPage.candidateVersion} 版建议的规则校验明细`}
-            </h4>
-            {validationPage.candidateVersion === undefined ? null : (
-              <button
-                type="button"
-                className="ag-page-btn"
-                onClick={() => selectCandidateVersion(undefined)}
-              >
-                收起
-              </button>
             )}
-          </header>
-          {validationPage.candidateVersion === undefined ? (
-            <AgentEmpty>选择一条建议后查看它的规则校验明细。</AgentEmpty>
-          ) : validationPage.items.length === 0 ? (
-            <AgentEmpty>该建议没有登记校验项。</AgentEmpty>
-          ) : (
-            <DataTable
-              columns={validationColumns}
-              rows={validationPage.items.map((item) => ({ ...item }))}
+            <SegmentFailure segmentId="actions" failure={actionPage.failure} />
+            <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />
+            <TechnicalDetails
+              items={[{ label: "工具策略", value: versionValue(ref.toolPolicyRef) }]}
             />
-          )}
-          <SegmentFailure segmentId="validation" failure={validationPage.failure} />
-          <SegmentPaging
-            segmentId="validation"
-            page={validationPage}
-            onContinue={continueValidation}
-          />
-        </section>
-      </AgentCard>
-
+          </section>
+        </AgentCard>
+      </ViewDisclosure>
+      <ViewDisclosure
+        title="处理建议与规则校验"
+        required={candidatePage.failure !== undefined || validationPage.failure !== undefined}
+      >
+        <AgentCard title="处理建议与规则校验">
+          <section
+            className="agent-segment"
+            data-agent-segment="candidates"
+            aria-label="处理建议"
+            aria-busy={candidatePage.loading}
+          >
+            {candidatePage.items.length === 0 ? (
+              <AgentEmpty>本次任务尚未产出处理建议。</AgentEmpty>
+            ) : (
+              <>
+                <DataTable
+                  columns={candidateColumns(selectCandidateVersion)}
+                  rows={candidatePage.items.map((item) => ({ ...item }))}
+                />
+                <p className="ag-note">选择一条建议，查看它通过或未通过的规则校验。</p>
+              </>
+            )}
+            <SegmentFailure segmentId="candidates" failure={candidatePage.failure} />
+            <SegmentPaging
+              segmentId="candidates"
+              page={candidatePage}
+              onContinue={continueCandidates}
+            />
+          </section>
+          <section
+            className="agent-segment ag-subsection"
+            data-agent-validation-section="true"
+            aria-label="逐项确定性校验"
+            aria-busy={validationPage.loading}
+          >
+            <header className="ag-subsection-head">
+              <h4 className="ag-subsection-title">
+                {validationPage.candidateVersion === undefined
+                  ? "规则校验明细"
+                  : `第 ${validationPage.candidateVersion} 版建议的规则校验明细`}
+              </h4>
+              {validationPage.candidateVersion === undefined ? null : (
+                <button
+                  type="button"
+                  className="ag-page-btn"
+                  onClick={() => selectCandidateVersion(undefined)}
+                >
+                  收起
+                </button>
+              )}
+            </header>
+            {validationPage.candidateVersion === undefined ? (
+              <AgentEmpty>选择一条建议后查看它的规则校验明细。</AgentEmpty>
+            ) : validationPage.items.length === 0 ? (
+              <AgentEmpty>该建议没有登记校验项。</AgentEmpty>
+            ) : (
+              <DataTable
+                columns={validationColumns}
+                rows={validationPage.items.map((item) => ({ ...item }))}
+              />
+            )}
+            <SegmentFailure segmentId="validation" failure={validationPage.failure} />
+            <SegmentPaging
+              segmentId="validation"
+              page={validationPage}
+              onContinue={continueValidation}
+            />
+          </section>
+        </AgentCard>
+      </ViewDisclosure>
       <AgentCard title="模型用量" extra={<span className="ag-muted">上限 / 已用 / 已预留</span>}>
         <section className="agent-segment" data-agent-segment="budget" aria-label="模型用量">
           <div className="ag-table-wrap">

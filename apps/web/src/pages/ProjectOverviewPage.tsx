@@ -363,7 +363,11 @@ export default function ProjectOverviewPage() {
                 </div>
               </Card>
 
-              <Card title="工程业务版本">
+              <Card
+                simpleDisclosure
+                disclosureRequired={versions.state.kind !== "ready" || versions.moreError !== null}
+                title="工程业务版本"
+              >
                 <PageStateView
                   state={versions.state}
                   title="工程版本目录"
@@ -513,7 +517,11 @@ export default function ProjectOverviewPage() {
                 </PageStateView>
               </Card>
 
-              <Card title="知识版本">
+              <Card
+                simpleDisclosure
+                disclosureRequired={releases.state.kind !== "ready"}
+                title="知识版本"
+              >
                 <PageStateView
                   state={releases.state}
                   title="知识版本"

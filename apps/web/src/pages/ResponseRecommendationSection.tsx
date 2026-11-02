@@ -377,7 +377,7 @@ export default function ResponseRecommendationSection({
               </div>
             </Card>
 
-            <Card title="追溯与重放" style={{ marginTop: 16 }}>
+            <Card simpleDisclosure title="追溯与重放" style={{ marginTop: 16 }}>
               <p className="ar-note">以下为建议、政策与人工决定的精确引用，供审计核对。</p>
               <TechnicalDetails
                 items={[

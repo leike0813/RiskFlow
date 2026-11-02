@@ -37,6 +37,8 @@ import { REVIEW_TYPE_LABEL } from "./identificationShared";
 import { SOURCE_PARSE_STATUS_LABEL, CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import "./RiskOverviewPage.css";
 import "./assessment-response.css";
+import { useViewMode } from "../app/viewMode.js";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 
 /** 六个来源各自成功或失败；失败不折算成零，也不借另一来源冒充完整态势。 */
 type SourceSummaryV1<T> =
@@ -168,6 +170,7 @@ function MetricLine({
  * 失败不折算成零；历史运行是独立查询区，不以仪表盘成功为前提。
  */
 export default function RiskOverviewPage() {
+  const { mode } = useViewMode();
   const { selector, context: webContext } = useEngineering();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
@@ -395,17 +398,19 @@ export default function RiskOverviewPage() {
               {(data: RiskDashboardReviewsDataV1) => (
                 <>
                   <MetricLine label="待决定复核任务" value={data.pendingCount} unit="项" />
-                  <ul className="ov-status-list">
-                    {data.reviewTypeCounts.map((entry) => (
-                      <li key={entry.reviewType}>
-                        <span>{REVIEW_TYPE_LABEL[entry.reviewType] ?? "复核类型未登记"}</span>
-                        <span className="mono">{entry.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="ov-note">
-                    工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
-                  </p>
+                  <ViewDisclosure title="复核分类">
+                    <ul className="ov-status-list">
+                      {data.reviewTypeCounts.map((entry) => (
+                        <li key={entry.reviewType}>
+                          <span>{REVIEW_TYPE_LABEL[entry.reviewType] ?? "复核类型未登记"}</span>
+                          <span className="mono">{entry.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="ov-note">
+                      工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
+                    </p>
+                  </ViewDisclosure>
                   <Link to={projectPath("/review-audit")}>查看复核队列</Link>
                 </>
               )}
@@ -423,30 +428,32 @@ export default function RiskOverviewPage() {
                     value={data.unacknowledgedWarningCount}
                     unit="项"
                   />
-                  <ul className="ov-status-list">
-                    {data.unacknowledgedLevelCounts.map((entry) => (
-                      <li key={entry.warningLevel}>
-                        <TechnicalDetails
-                          items={[{ label: "预警等级", value: entry.warningLevel }]}
-                        />
-                        <span className="mono">{entry.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="ov-note">
-                    仅未确认预警参与按等级待决口径；全部预警等级分布不作该分母。
-                  </p>
-                  <p className="ov-note">全部已登记预警等级分布（含已确认预警）</p>
-                  <ul className="ov-status-list" aria-label="全部预警等级分布">
-                    {data.warningLevelCounts.map((entry) => (
-                      <li key={entry.warningLevel}>
-                        <TechnicalDetails
-                          items={[{ label: "预警等级", value: entry.warningLevel }]}
-                        />
-                        <span className="mono">{entry.count}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <ViewDisclosure title="预警等级分布">
+                    <ul className="ov-status-list">
+                      {data.unacknowledgedLevelCounts.map((entry) => (
+                        <li key={entry.warningLevel}>
+                          <TechnicalDetails
+                            items={[{ label: "预警等级", value: entry.warningLevel }]}
+                          />
+                          <span className="mono">{entry.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="ov-note">
+                      仅未确认预警参与按等级待决口径；全部预警等级分布不作该分母。
+                    </p>
+                    <p className="ov-note">全部已登记预警等级分布（含已确认预警）</p>
+                    <ul className="ov-status-list" aria-label="全部预警等级分布">
+                      {data.warningLevelCounts.map((entry) => (
+                        <li key={entry.warningLevel}>
+                          <TechnicalDetails
+                            items={[{ label: "预警等级", value: entry.warningLevel }]}
+                          />
+                          <span className="mono">{entry.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </ViewDisclosure>
                   <Link to={projectPath("/warnings")}>查看预警目录</Link>
                 </>
               )}
@@ -460,15 +467,17 @@ export default function RiskOverviewPage() {
               {(data: RiskDashboardWarningsDataV1) => (
                 <>
                   <MetricLine label="开放处置任务" value={data.openTaskCount} unit="项" />
-                  <MetricLine
-                    label="开放任务关联预警"
-                    value={data.openTaskWarningCount}
-                    unit="项"
-                    note="去重"
-                  />
-                  <p className="ov-note">
-                    任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
-                  </p>
+                  <ViewDisclosure title="任务关联信息">
+                    <MetricLine
+                      label="开放任务关联预警"
+                      value={data.openTaskWarningCount}
+                      unit="项"
+                      note="去重"
+                    />
+                    <p className="ov-note">
+                      任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
+                    </p>
+                  </ViewDisclosure>
                   <Link to={projectPath("/warnings/tasks")}>查看处置任务</Link>
                 </>
               )}
@@ -535,19 +544,26 @@ export default function RiskOverviewPage() {
         ),
       },
     ];
-    return [
+    const sections: readonly PageRegionV1<null>[] = [
       {
         descriptor: { key: "situation", kind: "detail" },
         content: (
           <section aria-label="态势分布">
             <h2 className="ov-section-title">态势分布</h2>
             {regions[0]!.content as ReactNode}
-            {regions[1]!.content as ReactNode}
-            <OverviewMonitoringChart scopeKey={pageKey} />
+            <ViewDisclosure title="工序风险分布">{regions[1]!.content as ReactNode}</ViewDisclosure>
+            <ViewDisclosure title="监测曲线" lazy>
+              <OverviewMonitoringChart scopeKey={pageKey} />
+            </ViewDisclosure>
           </section>
         ),
       },
-      regions[2]!,
+      {
+        ...regions[2]!,
+        content: (
+          <ViewDisclosure title="变化时间线">{regions[2]!.content as ReactNode}</ViewDisclosure>
+        ),
+      },
       {
         descriptor: { key: "todo-summary", kind: "detail" },
         content: (
@@ -560,13 +576,16 @@ export default function RiskOverviewPage() {
       {
         descriptor: { key: "input-summary", kind: "detail" },
         content: (
-          <section aria-label="资料与监测接入">
-            <h2 className="ov-section-title">资料与监测接入</h2>
-            {regions[4]!.content as ReactNode}
-          </section>
+          <ViewDisclosure title="资料与监测接入">
+            <section aria-label="资料与监测接入">
+              <h2 className="ov-section-title">资料与监测接入</h2>
+              {regions[4]!.content as ReactNode}
+            </section>
+          </ViewDisclosure>
         ),
       },
     ];
+    return mode === "simple" ? [sections[2]!, sections[0]!, sections[1]!, sections[3]!] : sections;
   };
 
   return (
@@ -578,6 +597,9 @@ export default function RiskOverviewPage() {
             <p className="page-subtitle">按已入库记录统计的风险、评估、预警与接入态势</p>
           </div>
           <div className="ov-header-actions">
+            <Link className="ov-action" to={projectPath("/overview?tab=todo")}>
+              查看待办
+            </Link>
             {dashboard.state.kind === "ready" &&
             dashboard.state.value.summaries.documents.kind === "ready" ? (
               <Link className="ov-action" to={projectPath("/projects/documents")}>
@@ -610,7 +632,7 @@ export default function RiskOverviewPage() {
         >
           {(value) => (
             <>
-              <div className="ov-stats">
+              <div className="ov-stats" hidden={mode === "simple"}>
                 <KpiCard
                   label="风险记录版本"
                   value={
@@ -644,6 +666,31 @@ export default function RiskOverviewPage() {
                   }
                 />
               </div>
+              {mode === "simple" ? (
+                <div aria-label="来源状态">
+                  {Object.entries(value.summaries)
+                    .filter(([, source]) => source.kind === "failed")
+                    .map(([name, source]) => (
+                      <p role="alert" key={name}>
+                        {(
+                          {
+                            riskRecords: "风险记录",
+                            assessments: "评估",
+                            reviews: "复核",
+                            warnings: "预警",
+                            documents: "资料",
+                            monitoring: "监测",
+                          } as Record<string, string>
+                        )[name] ?? "部分数据"}
+                        暂时不可用
+                        {source.kind === "failed" ? `（${source.error.code}）` : ""}
+                        <button type="button" onClick={dashboard.retry}>
+                          重试
+                        </button>
+                      </p>
+                    ))}
+                </div>
+              ) : null}
               <PageRegions regions={regionsFor(value)} value={null} />
             </>
           )}
@@ -667,10 +714,12 @@ export default function RiskOverviewPage() {
           </section>
         ) : null}
 
-        <h2 className="ov-section-title" id="overview-runs" ref={runsHeading} tabIndex={-1}>
-          历史运行
-        </h2>
-        <OverviewRunsSection />
+        <ViewDisclosure title="历史运行" required={tab === "runs"} lazy>
+          <h2 className="ov-section-title" id="overview-runs" ref={runsHeading} tabIndex={-1}>
+            历史运行
+          </h2>
+          <OverviewRunsSection />
+        </ViewDisclosure>
       </div>
     </>
   );

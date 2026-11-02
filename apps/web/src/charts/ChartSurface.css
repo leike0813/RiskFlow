@@ -5,7 +5,8 @@
 }
 
 .chart-title {
-  font-size: 13px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   font-weight: 600;
   color: var(--text-2);
   margin-bottom: 8px;
@@ -22,7 +23,8 @@
 }
 
 .chart-empty-message {
-  font-size: 13px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   color: var(--text-2);
   text-align: center;
 }
@@ -35,7 +37,8 @@
 }
 
 .chart-unavailable p {
-  font-size: 13px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   color: var(--text-2);
 }
 
@@ -48,7 +51,8 @@
 }
 
 .chart-unavailable code {
-  font-size: 12px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   color: var(--error);
 }
 
@@ -65,21 +69,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   color: var(--text-2);
 }
 
 .chart-legend-toggle {
-  font-size: 12px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   color: var(--blue);
 }
 
 .chart-tick {
-  font-size: 11px;
+  font-size: var(--chart-tick-size);
   fill: var(--text-2);
 }
 
 .chart-plot-count {
-  font-size: 9px;
+  font-size: var(--chart-plot-count-size);
   fill: #fff;
 }

@@ -26,7 +26,7 @@ import {
   createRegisteredResourceAuthorizerV1,
 } from "../../../../packages/adapters/dist/auth/index.js";
 import { createContentAddressedArtifactStore } from "../../../../packages/adapters/dist/artifacts/index.js";
-import {createDeploymentAuthorizedArtifactStoreV1} from "../../../../scripts/deployment/start.mjs";
+import { createDeploymentAuthorizedArtifactStoreV1 } from "../../../../scripts/deployment/start.mjs";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import {
   createAssessmentEntryContextReadPort,
@@ -3492,7 +3492,7 @@ export const startBusinessBrowserServer = async ({
             entryIdentity: chainEntryIdentity,
             stage: "result-summary",
             status,
-            parentRunRef,
+            ...(parentRunRef === undefined ? {} : { parentRunRef }),
             assessmentRunRefs: [],
             // 公共报告只引用资料 A；受限 B 留在识别复核夹具中。
             acceptedRiskRecordRefs: [recordAutoRef],
@@ -3914,7 +3914,7 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       transactionUnit,
       access,
-      artifactStore:createDeploymentAuthorizedArtifactStoreV1({store:artifactStore,access}),
+      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
       preparationContext: registry,
       riskInputFacts,
       basisReader: scoringRules,

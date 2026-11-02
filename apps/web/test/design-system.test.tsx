@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DataTable, type DataTableColumn } from "../src/components/DataTable.js";
 import { PageStateView } from "../src/components/PageStateView.js";
@@ -11,6 +11,7 @@ import {
 import { DEFAULT_CHART_THEME, type ChartTheme } from "../src/charts/types.js";
 import {
   DesignSystemProvider,
+  readThemesFromDocument,
   type DesignSystemThemes,
 } from "../src/theme/DesignSystemProvider.js";
 import { presentRiskLevel } from "../src/theme/riskPresentation.js";
@@ -307,5 +308,53 @@ describe("图表主题默认值", () => {
     expect(DEFAULT_CHART_THEME.levelForegroundPalette).toHaveLength(
       DEFAULT_CHART_THEME.levelPalette.length,
     );
+  });
+});
+
+describe("视图令牌读取", () => {
+  it("简洁模式字号与控件高度从 CSS 令牌进入 AntD 和图表主题", () => {
+    const tokens: Record<string, string> = {
+      "--blue": "#2166d1",
+      "--review": "#7e7390",
+      "--bluegray-soft": "#eef2f7",
+      "--text": "#172b4d",
+      "--text-2": "#63758a",
+      "--border": "#dce4ee",
+      "--risk-1-dark": "#a61e24",
+      "--risk-4-soft": "#e6f5ee",
+      "--risk-3-soft": "#fdf6e0",
+      "--risk-2-soft": "#fef1e7",
+      "--risk-1-soft": "#fdebec",
+      "--risk-4-text": "#12633d",
+      "--risk-3-text": "#8a6604",
+      "--risk-2-text": "#9a3412",
+      "--success": "#1b9a6c",
+      "--error": "#b42318",
+      "--page-bg": "#f7f7f8",
+      "--card": "#ffffff",
+      "--font": "Inter, sans-serif",
+      "--text-md": "16px",
+      "--text-md-lh": "24px",
+      "--radius-md": "6px",
+      "--control-height": "44px",
+      "--chart-label-size": "14px",
+      "--chart-node-size": "14px",
+      "--chart-edge-size": "14px",
+    };
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: (name: string) => tokens[name] ?? "",
+    }));
+    try {
+      const themes = readThemesFromDocument();
+      expect(themes?.antd.token).toMatchObject({
+        fontSize: 16,
+        lineHeight: 1.5,
+        controlHeight: 44,
+      });
+      expect(themes?.chart.fontSizes).toEqual({ label: 14, node: 14, edge: 14 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

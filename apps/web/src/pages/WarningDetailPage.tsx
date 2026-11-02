@@ -392,7 +392,12 @@ export function WarningRecordSection({
                 )}
               </Card>
 
-              <Card title="冻结阈值与触发事实" style={{ marginTop: 16 }}>
+              <Card
+                simpleDisclosure
+                disclosureRequired={assessment.state.kind !== "ready"}
+                title="冻结阈值与触发事实"
+                style={{ marginTop: 16 }}
+              >
                 {assessment.state.kind === "ready" ? (
                   assessment.state.value.triggerFacts.length === 0 ? (
                     <p className="ar-note">关联评估记录未登记触发事实。</p>
@@ -442,7 +447,7 @@ export function WarningRecordSection({
                 <p className="ar-note wd-gap">阈值取该评估记录保存的触发事实，不引用当前配置。</p>
               </Card>
 
-              <Card title="通知登记" style={{ marginTop: 16 }}>
+              <Card simpleDisclosure title="通知登记" style={{ marginTop: 16 }}>
                 {value.notifications.length === 0 ? (
                   <p className="ar-note">暂无已登记通知。</p>
                 ) : (
@@ -481,7 +486,7 @@ export function WarningRecordSection({
                 <p className="ar-note wd-gap">通知意图不等于已送达；未登记投递时按登记事实呈现。</p>
               </Card>
 
-              <Card title="追溯与重放" style={{ marginTop: 16 }}>
+              <Card simpleDisclosure title="追溯与重放" style={{ marginTop: 16 }}>
                 <p className="ar-note">以下为预警、评估、通知与确认的精确引用，供核对与审计。</p>
                 <TechnicalDetails
                   items={[

@@ -32,6 +32,8 @@ import {
 import { TodoPanel } from "./dock/TodoPanel.js";
 import { isSearchShortcutV1, SearchPanel } from "./SearchPanel.js";
 import "./AppShell.css";
+import { useViewMode } from "../app/viewMode.js";
+import "../components/ViewDisclosure.css";
 
 /** 上下文证据：结构定位必有，正文只在真实未脱敏时存在。 */
 export type ContextEvidenceV1 =
@@ -535,13 +537,19 @@ export const AppShell = ({
   relatedObjects,
   agentContribution,
 }: AppShellPropsV1): ReactNode => {
+  const { mode, setMode } = useViewMode();
   // 注销生命周期：进行中禁止重复提交；失败保持现有会话并提供重试。
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
   // CH-2 D-02：左栏在 152px 与 48px 间由用户显式切换，只在组件短生命周期内保存开合，
   // 不持久化也不影响导航条目本身——折叠不卸载导航、不丢焦点。
   const [navCompact, setNavCompact] = useState(false);
-  const [dockPanel, setDockPanel] = useState<DockPanelV1>(initialDockPanel ?? "todo");
+  const [dockPanel, setDockPanel] = useState<DockPanelV1>(
+    initialDockPanel ?? (mode === "simple" ? "closed" : "todo"),
+  );
+  useEffect(() => {
+    if (mode === "simple") setDockPanel("closed");
+  }, [mode]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsRef = useRef<HTMLDialogElement | null>(null);
@@ -650,6 +658,7 @@ export const AppShell = ({
   return (
     <div
       className="app-shell"
+      data-view-mode={mode}
       data-nav={navCompact ? "compact" : "expanded"}
       data-dock={dockPanel === "closed" ? "closed" : "open"}
     >
@@ -699,6 +708,18 @@ export const AppShell = ({
               onContextChange={onContextChange}
             />
           </details>
+          <div className="view-mode-switch" role="group" aria-label="视图模式">
+            <button
+              type="button"
+              aria-pressed={mode === "simple"}
+              onClick={() => setMode("simple")}
+            >
+              简洁视图
+            </button>
+            <button type="button" aria-pressed={mode === "full"} onClick={() => setMode("full")}>
+              完整视图
+            </button>
+          </div>
           <details className="app-user-menu">
             <summary>用户</summary>
             <div className="app-user-popover">
@@ -803,7 +824,7 @@ export const AppShell = ({
         {routeContent}
       </main>
       <RightDock
-        initialPanel={dockPanel}
+        panel={dockPanel}
         onPanelChange={setDockPanel}
         capabilities={capabilities}
         capabilityFailure={capabilityFailure}

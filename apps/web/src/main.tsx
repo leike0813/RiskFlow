@@ -42,6 +42,7 @@ import {
   safeHttpErrorOf,
 } from "./quality/QualityPage.js";
 import { DesignSystemProvider } from "./theme/DesignSystemProvider.js";
+import { ViewModeProvider } from "./app/viewMode.js";
 import "./theme/tokens.css";
 import "./theme/global.css";
 import "./shell/AppShell.css";
@@ -346,24 +347,36 @@ const AppRoot = (): ReactNode => {
    * 不从空的业务能力集合推断管理员，也不从客户端角色镜像推断。
    * 该读与工程无关：无工程时同样成立，因此管理入口在无工程上下文时也可达。
    */
-  const [systemAdministrator, setSystemAdministrator] = useState<boolean | undefined>(undefined);
+  const identitySessionKey =
+    session.kind === "authenticated" ? session.metadata.sessionRef.entityId : null;
+  const [systemIdentity, setSystemIdentity] = useState<{
+    sessionKey: string | null;
+    administrator: boolean | undefined;
+  }>({ sessionKey: null, administrator: undefined });
+  const systemAdministrator =
+    systemIdentity.sessionKey === identitySessionKey ? systemIdentity.administrator : undefined;
   useEffect(() => {
     if (session.kind !== "authenticated") {
-      setSystemAdministrator(undefined);
+      setSystemIdentity({ sessionKey: null, administrator: undefined });
       return undefined;
     }
     const controller = new AbortController();
     void readSystemIdentity(controller.signal).then(
       (identity) => {
-        if (!controller.signal.aborted) setSystemAdministrator(identity.isSystemAdministrator);
+        if (!controller.signal.aborted)
+          setSystemIdentity({
+            sessionKey: identitySessionKey,
+            administrator: identity.isSystemAdministrator,
+          });
       },
       () => {
         // 身份读失败只表示资格未知：不据此显示管理入口，也不阻断其它页面。
-        if (!controller.signal.aborted) setSystemAdministrator(undefined);
+        if (!controller.signal.aborted)
+          setSystemIdentity({ sessionKey: identitySessionKey, administrator: undefined });
       },
     );
     return () => controller.abort();
-  }, [session.kind, session.kind === "authenticated" ? session.metadata.sessionRef : undefined]);
+  }, [session.kind, identitySessionKey]);
   /**
    * 这里不再下发 pathname：`App` 自带 popstate 监听与会话跳转（匿名 → 带 `next` 的
    * 登录页、受限 → 带 `next` 的改密页），把 pathname 钉死会让这些跳转永不生效，
@@ -400,63 +413,72 @@ const AppRoot = (): ReactNode => {
   );
 
   return (
-    <SessionProvider value={sessionContextValue}>
-      <EngineeringGate
-        context={webContext}
-        canReadBusiness={session.kind === "authenticated"}
-        canUseAgentTask={
-          capabilities.kind === "ready" && capabilities.capabilities.includes("agent-task.read")
-        }
-      >
-        <App
-          session={session}
-          context={webContext}
-          registry={registry}
-          // 能力未知（未注入、检查中或技术故障）都不下发集合：壳层据此呈现
-          // 接缝不可用，而不是把未知当成无权或管理员。
-          {...(capabilities.kind === "ready" ? { capabilities: capabilities.capabilities } : {})}
-          // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
-          {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
-          // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
-          capabilityFailure={
-            capabilities.kind === "failed"
-              ? {
-                  error: capabilities.error,
-                  retry: () => refreshCapabilities.current(),
-                }
-              : undefined
-          }
-          projectOptions={
-            memberProjects?.items.map((item) => ({
-              projectId: item.projectId,
-              label: item.name ?? "工程名称未登记",
-            })) ?? []
-          }
-          projectOptionsFailed={memberProjectFailed}
-          projectOptionsMore={
-            memberProjectFailed
-              ? () => setMemberProjectTick((value) => value + 1)
-              : memberProjects?.nextCursor === undefined || memberSessionKey === null
-                ? undefined
-                : () =>
-                    setMemberProjectPosition({
-                      sessionKey: memberSessionKey,
-                      cursor: memberProjects.nextCursor!,
-                    })
-          }
-          onLogin={onLogin}
-          onChangePassword={onChangePassword}
-          onRetrySessionRestore={restoreSession}
-          onContextChange={setWebContext}
-          onLogout={async () => {
-            // 注销失败必须抛出：外壳据此保留会话并提供重试。
-            await client.logout(new AbortController().signal);
-            restoreSession();
-          }}
-          routeContent={routeContent}
-        />
-      </EngineeringGate>
-    </SessionProvider>
+    <ViewModeProvider
+      accountId={session.kind === "authenticated" ? session.metadata.accountRef.entityId : null}
+      systemAdministrator={systemAdministrator}
+    >
+      <DesignSystemProvider>
+        <SessionProvider value={sessionContextValue}>
+          <EngineeringGate
+            context={webContext}
+            canReadBusiness={session.kind === "authenticated"}
+            canUseAgentTask={
+              capabilities.kind === "ready" && capabilities.capabilities.includes("agent-task.read")
+            }
+          >
+            <App
+              session={session}
+              context={webContext}
+              registry={registry}
+              // 能力未知（未注入、检查中或技术故障）都不下发集合：壳层据此呈现
+              // 接缝不可用，而不是把未知当成无权或管理员。
+              {...(capabilities.kind === "ready"
+                ? { capabilities: capabilities.capabilities }
+                : {})}
+              // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
+              {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
+              // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
+              capabilityFailure={
+                capabilities.kind === "failed"
+                  ? {
+                      error: capabilities.error,
+                      retry: () => refreshCapabilities.current(),
+                    }
+                  : undefined
+              }
+              projectOptions={
+                memberProjects?.items.map((item) => ({
+                  projectId: item.projectId,
+                  label: item.name ?? "工程名称未登记",
+                })) ?? []
+              }
+              projectOptionsFailed={memberProjectFailed}
+              projectOptionsMore={
+                memberProjectFailed
+                  ? () => setMemberProjectTick((value) => value + 1)
+                  : memberProjects?.nextCursor === undefined || memberSessionKey === null
+                    ? undefined
+                    : () =>
+                        setMemberProjectPosition({
+                          sessionKey: memberSessionKey,
+                          cursor: memberProjects.nextCursor!,
+                        })
+              }
+              onLogin={onLogin}
+              onChangePassword={onChangePassword}
+              onRetrySessionRestore={restoreSession}
+              onContextChange={setWebContext}
+              onLogout={async () => {
+                // 注销失败必须抛出：外壳据此保留会话并提供重试。
+                await client.logout(new AbortController().signal);
+                restoreSession();
+              }}
+              routeContent={routeContent}
+            />
+          </EngineeringGate>
+        </SessionProvider>
+      </DesignSystemProvider>
+    </ViewModeProvider>
   );
 };
 
@@ -563,9 +585,7 @@ if (root === null) {
 }
 
 createRoot(root).render(
-  <DesignSystemProvider>
-    <BrowserRouter>
-      <AppRoot />
-    </BrowserRouter>
-  </DesignSystemProvider>,
+  <BrowserRouter>
+    <AppRoot />
+  </BrowserRouter>,
 );

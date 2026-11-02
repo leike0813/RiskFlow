@@ -247,7 +247,7 @@ export default function AssessmentRunPage() {
                   </dl>
                 </Card>
 
-                <Card title="阶段轨迹" style={{ marginTop: 16 }}>
+                <Card simpleDisclosure title="阶段轨迹" style={{ marginTop: 16 }}>
                   {value.stages.length === 0 ? (
                     <p className="ar-note">
                       该运行尚未选中具体的评估子运行，请从下方子运行引用中选择后再查看阶段。

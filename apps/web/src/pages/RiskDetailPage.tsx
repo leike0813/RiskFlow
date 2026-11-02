@@ -480,7 +480,11 @@ function RiskDetailContent() {
                   riskRef={detail.riskRecordRef}
                 />
                 <AssociatedObjects subjectRef={detail.riskRecordRef} />
-                <Card title="记录信息">
+                <Card
+                  simpleDisclosure
+                  disclosureRequired={mechanismContext.kind !== "ready"}
+                  title="记录信息"
+                >
                   <dl className="rdp-fields">
                     <div className="rdp-field">
                       <dt>风险机理条目</dt>

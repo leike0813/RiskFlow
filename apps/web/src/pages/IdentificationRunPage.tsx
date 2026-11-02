@@ -249,7 +249,7 @@ export default function IdentificationRunPage() {
                   />
                 </Card>
 
-                <Card title="工序覆盖">
+                <Card simpleDisclosure title="工序覆盖">
                   {detail.workItemCoverage.length === 0 ? (
                     <div className="idrun-dim">该识别任务尚无工作计划登记</div>
                   ) : (
@@ -296,7 +296,11 @@ export default function IdentificationRunPage() {
                   )}
                 </Card>
 
-                <Card title="相关任务">
+                <Card
+                  simpleDisclosure
+                  disclosureRequired={detail.waitingRef?.kind === "review"}
+                  title="相关任务"
+                >
                   {detail.agentTaskRefs.length === 0 && detail.reviewTaskRefs.length === 0 ? (
                     <div className="idrun-dim">该识别任务未登记相关任务</div>
                   ) : (

@@ -100,6 +100,8 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
   const expectedPath = new URL(target).pathname;
   expect(new URL(page.url()).pathname).toBe(expectedPath);
+  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
+  await fullView.evaluate((button) => button.click());
 };
 
 const openDetails = async (details) => {
@@ -110,18 +112,18 @@ const openDetails = async (details) => {
 };
 
 const revealIdentifier = async (page, entityId, timeout = 60_000) => {
-  const details = page.locator("details.technical-details").filter({ hasText: entityId }).first();
-  const direct = page.getByText(entityId, { exact: false }).first();
-  await expect
-    .poll(
-      async () => (await details.count()) > 0 || (await direct.isVisible().catch(() => false)),
-      { timeout },
-    )
-    .toBe(true);
-  if ((await details.count()) > 0) {
-    await openDetails(details);
-    await expect(details.getByText(entityId, { exact: false }).first()).toBeVisible();
-  } else await expect(direct).toBeVisible();
+  await expect(async () => {
+    const details = page
+      .locator("details.technical-details")
+      .filter({ has: page.getByText(entityId, { exact: false }) })
+      .first();
+    if ((await details.count()) > 0) {
+      await openDetails(details);
+      await expect(details.getByText(entityId, { exact: false }).first()).toBeVisible();
+      return;
+    }
+    await expect(page.getByText(entityId, { exact: false }).first()).toBeVisible();
+  }).toPass({ timeout });
 };
 
 /** 浏览器上下文里打真实 HTTP 命令／查询：只有这里才带真实会话 Cookie。 */

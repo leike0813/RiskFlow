@@ -6,6 +6,12 @@ export interface ChartReason {
   readonly code: string;
 }
 
+export interface ChartFontSizes {
+  readonly label: number;
+  readonly node: number;
+  readonly edge: number;
+}
+
 export interface ChartTheme {
   readonly primary: string;
   readonly review: string;
@@ -14,6 +20,8 @@ export interface ChartTheme {
   readonly textSecondary: string;
   readonly border: string;
   readonly riskBoundary: string;
+  /** Canvas 字号由入口 Provider 从 tokens.css 解析；旧注入主题可不提供。 */
+  readonly fontSizes?: ChartFontSizes;
   /** 等级配色由数据驱动：按 ordinal 升序取底色，不假设等级是 I～IV 四档。 */
   readonly levelPalette: readonly string[];
   /** 与 levelPalette 同序的底色上可读前景色；仅定义到该长度，超出即视为不可映射。 */

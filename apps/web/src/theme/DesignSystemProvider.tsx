@@ -1,17 +1,26 @@
 /**
- * 生产设计系统的唯一入口：在挂载时读取一次根元素计算后的生产令牌，生成稳定的 AntD
- * ThemeConfig 与图表主题，让 ConfigProvider 与 Canvas 图表消费同一组实际颜色。
+ * 生产设计系统的唯一入口：在初始化及视图模式变化时读取根元素计算后的生产令牌，
+ * 生成稳定的 AntD ThemeConfig 与图表主题，让 ConfigProvider 与 Canvas 图表共享。
  *
  * 约束（见 openspec/specs/web/design-system/spec.md DS-R1）：
  * - 生产默认在浏览器挂载时解析实际颜色；模块加载时不得访问 document。
  * - SSR/隔离测试通过 `themes` 显式注入，不另抄一套 hex 作为默认值。
- * - 解析只发生一次。轮询、图表单元格与每次渲染都不再读 DOM。
+ * - 解析只发生在初始化/模式变化。轮询、图表单元格与每次渲染都不再读 DOM。
  */
 import { ConfigProvider, theme as antdTheme, type ThemeConfig } from "antd";
 import zhCN from "antd/locale/zh_CN";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { DEFAULT_CHART_THEME, type ChartTheme } from "../charts/types.js";
+import { useViewMode, type ViewMode } from "../app/viewMode.js";
 
 export interface DesignSystemThemes {
   readonly antd: ThemeConfig;
@@ -28,7 +37,7 @@ const CHART_TOKENS = {
   border: "--border",
   riskBoundary: "--risk-1-dark",
 } as const satisfies Record<
-  keyof Omit<ChartTheme, "levelPalette" | "levelForegroundPalette">,
+  keyof Omit<ChartTheme, "levelPalette" | "levelForegroundPalette" | "fontSizes">,
   string
 >;
 
@@ -51,11 +60,13 @@ const DesignSystemThemeContext = createContext<DesignSystemThemes>({
   chart: DEFAULT_CHART_THEME,
 });
 
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 /**
  * 无 document 时返回 null，调用方退回显式注入或生产 CSS 变量默认；SSR 不会因
  * 缺少 document 而崩溃，也不会凭空造一份与 tokens.css 不同步的色值。
  */
-const readThemesFromDocument = (): DesignSystemThemes | null => {
+export const readThemesFromDocument = (): DesignSystemThemes | null => {
   if (typeof document === "undefined") return null;
   const styles = getComputedStyle(document.documentElement);
   const token = (name: string): string => styles.getPropertyValue(name).trim();
@@ -69,6 +80,11 @@ const readThemesFromDocument = (): DesignSystemThemes | null => {
     riskBoundary: token(CHART_TOKENS.riskBoundary),
     levelPalette: LEVEL_PALETTE_TOKENS.map(token),
     levelForegroundPalette: LEVEL_FOREGROUND_TOKENS.map(token),
+    fontSizes: {
+      label: Number.parseFloat(token("--chart-label-size")),
+      node: Number.parseFloat(token("--chart-node-size")),
+      edge: Number.parseFloat(token("--chart-edge-size")),
+    },
   };
   return {
     // 派生算法消费已解析的实际颜色；把 var(...) 当 seed 会得到无效算法输入。
@@ -103,8 +119,18 @@ export function DesignSystemProvider({
   themes?: DesignSystemThemes;
   children: ReactNode;
 }): ReactNode {
-  // 惰性初始值只在首次渲染求值，等价于挂载一次；此后不再读 DOM。
-  const [resolved] = useState<DesignSystemThemes | null>(() => themes ?? readThemesFromDocument());
+  const { mode } = useViewMode();
+  const [resolved, setResolved] = useState<DesignSystemThemes | null>(themes ?? null);
+  const appliedMode = useRef<ViewMode | null>(null);
+  // 根属性先于令牌读取更新；同一模式的重渲染与 StrictMode 复跑都不再读 DOM。
+  useIsomorphicLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.viewMode = mode;
+    if (themes !== undefined || appliedMode.current === mode) return;
+    appliedMode.current = mode;
+    const next = readThemesFromDocument();
+    if (next !== null) setResolved(next);
+  }, [mode, themes]);
   const value = themes ?? resolved ?? { antd: {}, chart: DEFAULT_CHART_THEME };
   return (
     <DesignSystemThemeContext.Provider value={value}>

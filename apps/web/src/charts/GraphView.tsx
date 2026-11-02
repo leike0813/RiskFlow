@@ -83,14 +83,14 @@ export function GraphView({
         label: {
           show: true,
           position: "inside",
-          fontSize: 11,
+          fontSize: theme.fontSizes?.node,
           width: 140,
           overflow: "break",
           formatter: "{b}",
         },
         edgeLabel: {
           show: true,
-          fontSize: 10,
+          fontSize: theme.fontSizes?.edge,
           color: theme.textSecondary,
           formatter: (p: { data?: { edgeLabel?: string } }) => p.data?.edgeLabel ?? "",
         },
@@ -133,6 +133,8 @@ export function GraphView({
     theme.text,
     theme.textSecondary,
     theme.border,
+    theme.fontSizes?.node,
+    theme.fontSizes?.edge,
   ]);
   return (
     <div style={{ overflow: "auto", maxWidth: "100%", maxHeight: height }}>

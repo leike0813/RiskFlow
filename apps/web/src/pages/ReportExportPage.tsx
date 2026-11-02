@@ -5,6 +5,7 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import {
@@ -279,6 +280,7 @@ function ReportExportContent() {
     },
     {
       key: "technical",
+      secondary: true,
       title: "核对",
       width: 260,
       render: (row) => {
@@ -628,57 +630,69 @@ function ReportExportContent() {
                 )}
               </section>
 
-              <section className="au-card" aria-label="历史报告">
-                <h3>历史报告</h3>
-                <PageStateView
-                  state={historyQuery.state}
-                  title="历史报告"
-                  emptyMessage="当前工程暂无历史报告"
-                  onRetry={historyQuery.retry}
-                >
-                  {(page) => (
-                    <>
-                      {page.items.length === 0 ? (
-                        <div className="rv-muted">当前工程暂无历史报告。</div>
-                      ) : (
-                        <DataTable
-                          columns={historyColumns}
-                          rows={page.items.map((item) => ({ ...item }))}
-                        />
-                      )}
-                      {page.nextCursor !== undefined && (
-                        <button
-                          type="button"
-                          className="au-btn"
-                          onClick={() => setHistoryCursor(page.nextCursor)}
-                        >
-                          显示更多
-                        </button>
-                      )}
-                    </>
+              <ViewDisclosure
+                title="历史报告"
+                required={
+                  historyQuery.state.kind !== "ready" ||
+                  downloadFailure !== null ||
+                  downloaded !== null
+                }
+              >
+                <section className="au-card" aria-label="历史报告">
+                  <h3>历史报告</h3>
+                  <PageStateView
+                    state={historyQuery.state}
+                    title="历史报告"
+                    emptyMessage="当前工程暂无历史报告"
+                    onRetry={historyQuery.retry}
+                  >
+                    {(page) => (
+                      <>
+                        {page.items.length === 0 ? (
+                          <div className="rv-muted">当前工程暂无历史报告。</div>
+                        ) : (
+                          <DataTable
+                            columns={historyColumns}
+                            rows={page.items.map((item) => ({ ...item }))}
+                          />
+                        )}
+                        {page.nextCursor !== undefined && (
+                          <button
+                            type="button"
+                            className="au-btn"
+                            onClick={() => setHistoryCursor(page.nextCursor)}
+                          >
+                            显示更多
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </PageStateView>
+                  {downloaded !== null && (
+                    <p className="au-note">
+                      已下载 <span className="mono">{downloaded.fileName}</span>（
+                      {downloaded.byteLength} 字节，文件名由服务端给定）
+                    </p>
                   )}
-                </PageStateView>
-                {downloaded !== null && (
+                  {downloadFailure !== null && (
+                    <p className="rv-fail">报告读取失败，可重试下载。</p>
+                  )}
                   <p className="au-note">
-                    已下载 <span className="mono">{downloaded.fileName}</span>（
-                    {downloaded.byteLength} 字节，文件名由服务端给定）
+                    下载内容来自服务端已登记的报告，内容与生成时一致；来源、合成样本标记与待甲方复核资格原样保留。
                   </p>
-                )}
-                {downloadFailure !== null && <p className="rv-fail">报告读取失败，可重试下载。</p>}
-                <p className="au-note">
-                  下载内容来自服务端已登记的报告，内容与生成时一致；来源、合成样本标记与待甲方复核资格原样保留。
-                </p>
-              </section>
-
-              <section className="au-card" aria-label="报告内容说明">
-                <h3>报告内容说明</h3>
-                <ul className="au-list">
-                  <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
-                  <li>报告范围以策略配置为准；未登记内容保持空缺。</li>
-                  <li>每条缺席事实按原样保留，便于按报告生成时点复核。</li>
-                </ul>
-                <StatusTag tone="neutral">正式报告</StatusTag>
-              </section>
+                </section>
+              </ViewDisclosure>
+              <ViewDisclosure title="报告内容说明">
+                <section className="au-card" aria-label="报告内容说明">
+                  <h3>报告内容说明</h3>
+                  <ul className="au-list">
+                    <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
+                    <li>报告范围以策略配置为准；未登记内容保持空缺。</li>
+                    <li>每条缺席事实按原样保留，便于按报告生成时点复核。</li>
+                  </ul>
+                  <StatusTag tone="neutral">正式报告</StatusTag>
+                </section>
+              </ViewDisclosure>
             </div>
           )}
         </PageStateView>

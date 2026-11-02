@@ -23,6 +23,7 @@ export type TodoContributionV1 = DockContributionV1;
 export type AgentContributionV1 = DockContributionV1;
 
 export type RightDockPropsV1 = Readonly<{
+  panel?: DockPanelV1 | undefined;
   initialPanel?: DockPanelV1 | undefined;
   todoContribution?: TodoContributionV1 | undefined;
   agentContribution?: AgentContributionV1 | undefined;
@@ -74,6 +75,7 @@ const DockSlot = ({
 };
 
 export const RightDock = ({
+  panel: controlledPanel,
   initialPanel = "closed",
   todoContribution,
   agentContribution,
@@ -82,9 +84,15 @@ export const RightDock = ({
   onPanelChange,
 }: RightDockPropsV1): ReactNode => {
   const contributions = dockContributionsV1(capabilities);
-  const [panel, setPanel] = useState<DockPanelV1>(initialPanel);
+  const [localPanel, setPanel] = useState<DockPanelV1>(initialPanel);
+  const panel = controlledPanel ?? localPanel;
   // 已确认被拒的位置不再出现在页签里；当前页签若因此消失则回到关闭态。
   const allowedPanel = panel === "closed" || contributions.includes(panel) ? panel : "closed";
+  const [lastOpenPanel, setLastOpenPanel] = useState<DockTabV1 | null>(
+    allowedPanel === "closed" ? null : allowedPanel,
+  );
+  if (allowedPanel !== "closed" && lastOpenPanel !== allowedPanel) setLastOpenPanel(allowedPanel);
+  const renderedPanel = allowedPanel === "closed" ? lastOpenPanel : allowedPanel;
   const openButtonRef = useRef<HTMLButtonElement | null>(null);
   const panelHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -146,8 +154,9 @@ export const RightDock = ({
         >
           打开停靠区
         </button>
-      ) : (
-        <div id="dock-panel" className="dock-panel">
+      ) : null}
+      {renderedPanel !== null && contributions.includes(renderedPanel) ? (
+        <div id="dock-panel" className="dock-panel" hidden={allowedPanel === "closed"}>
           <h2
             className="visually-hidden"
             ref={panelHeadingRef}
@@ -189,7 +198,7 @@ export const RightDock = ({
               关闭
             </button>
           </div>
-          {allowedPanel === "todo" ? (
+          {renderedPanel === "todo" ? (
             <section id="dock-todo" role="tabpanel" aria-label="待办" tabIndex={0}>
               <DockSlot
                 contribution={todoContribution}
@@ -199,15 +208,17 @@ export const RightDock = ({
             </section>
           ) : (
             <section id="dock-agent" role="tabpanel" aria-label="助手工作" tabIndex={0}>
-              <DockSlot
-                contribution={agentContribution}
-                unavailableText="助手工作当前不可用"
-                forbiddenText="无权使用助手工作"
-              />
+              {allowedPanel === "closed" ? null : (
+                <DockSlot
+                  contribution={agentContribution}
+                  unavailableText="助手工作当前不可用"
+                  forbiddenText="无权使用助手工作"
+                />
+              )}
             </section>
           )}
         </div>
-      )}
+      ) : null}
     </aside>
   );
 };

@@ -19,6 +19,7 @@ import {
   processNodeLabel,
 } from "./identificationShared";
 import "./RiskRecordListPage.css";
+import { ViewDisclosure } from "../components/ViewDisclosure.js";
 
 /** 目录条目的工序名称是可选登记事实：接线到位后按名称呈现，未到位时如实说明未登记。 */
 type CatalogItemWithProcessNodeName = RiskRecordCatalogItemView & {
@@ -63,6 +64,7 @@ const columns: DataTableColumn[] = [
   },
   {
     key: "compositeConfidence",
+    secondary: true,
     title: "综合置信度",
     width: 110,
     align: "right",
@@ -171,21 +173,41 @@ export default function RiskRecordListPage() {
                       </option>
                     ))}
                   </select>
-                  <select
-                    className="records-filter"
-                    value={acceptanceKind}
-                    onChange={(e) => {
-                      setAcceptanceKind(e.target.value);
-                      resetPaging();
-                    }}
-                    aria-label="按验收方式筛选"
+                  <ViewDisclosure
+                    title="更多筛选"
+                    summary={
+                      acceptanceKind === "" ? undefined : (
+                        <span>
+                          {ACCEPTANCE_KIND_LABEL[acceptanceKind]}{" "}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAcceptanceKind("");
+                              resetPaging();
+                            }}
+                          >
+                            清除
+                          </button>
+                        </span>
+                      )
+                    }
                   >
-                    {acceptanceOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    <select
+                      className="records-filter"
+                      value={acceptanceKind}
+                      onChange={(e) => {
+                        setAcceptanceKind(e.target.value);
+                        resetPaging();
+                      }}
+                      aria-label="按验收方式筛选"
+                    >
+                      {acceptanceOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </ViewDisclosure>
                   <span>本页 {page.items.length} 条</span>
                 </>
               }

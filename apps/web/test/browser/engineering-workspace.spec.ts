@@ -42,6 +42,8 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   const currentPath = () => new URL(page.url()).pathname;
   if (currentPath() !== expectedPath) await page.goto(target);
   expect(currentPath()).toBe(expectedPath);
+  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
+  await fullView.evaluate((button) => button.click());
 };
 
 const selectProject = async (page) => {

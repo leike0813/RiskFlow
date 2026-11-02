@@ -92,6 +92,7 @@ export default function WarningCenterPage() {
     },
     {
       key: "triggerType",
+      secondary: true,
       title: "触发类型",
       width: 180,
       render: (row) => String(row.triggerType),

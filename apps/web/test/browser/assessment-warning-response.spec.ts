@@ -266,6 +266,8 @@ const login = async (page, loginName, targetPath) => {
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
+  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
+  await fullView.evaluate((button) => button.click());
 };
 
 /**

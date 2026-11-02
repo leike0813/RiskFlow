@@ -109,6 +109,7 @@ const scoringRuleColumns: DataTableColumn[] = [
   },
   {
     key: "ruleDetail",
+    secondary: true,
     title: "阈值·区间·例外",
     render: (row) => {
       const detail = row.ruleDetail as {
@@ -138,6 +139,7 @@ const scoringRuleColumns: DataTableColumn[] = [
   },
   {
     key: "evidenceReferences",
+    secondary: true,
     title: "证据",
     width: 220,
     render: (row) => {

@@ -54,6 +54,7 @@ const columns: DataTableColumn[] = [
   },
   {
     key: "category",
+    secondary: true,
     title: "类别",
     render: (row) => documentCategory(row.category as string | undefined),
   },
@@ -78,22 +79,26 @@ const columns: DataTableColumn[] = [
   },
   {
     key: "externalVersion",
+    secondary: true,
     title: "版本",
     width: 120,
     render: (row) => <VersionTag>{(row.externalVersion as string | undefined) ?? "—"}</VersionTag>,
   },
   {
     key: "deliveryKind",
+    secondary: true,
     title: "交付方式",
     render: (row) => DOCUMENT_DELIVERY_LABEL[String(row.deliveryKind)] ?? "未登记",
   },
   {
     key: "occurredAt",
+    secondary: true,
     title: "交付时间",
     render: (row) => documentTime(row.occurredAt as string | undefined),
   },
   {
     key: "spatialScopeRefs",
+    secondary: true,
     title: "覆盖区段",
     render: (row) => (
       <DocumentCoverage
@@ -216,7 +221,7 @@ function DocumentListContent() {
                   }))}
                 />
               </Card>
-              <Card title="接入任务">
+              <Card simpleDisclosure disclosureRequired={sourceKey !== ""} title="接入任务">
                 <label>
                   资料
                   <select

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { startBusinessBrowserServer } from "./business-server.mjs";
 
 let server: Awaited<ReturnType<typeof startBusinessBrowserServer>>;
-const evidence = resolve("openspec/changes/restore-approved-ui-prototype/evidence");
+const evidence = resolve("test-results/simple-user-view/full-view-comparison");
 test.beforeAll(async () => {
   server = await startBusinessBrowserServer({ dashboardAcceptance: true });
   await mkdir(evidence, { recursive: true });
@@ -23,6 +23,7 @@ test("27个批准入口的生产对照及业务身份可读性", async ({ page }
   await page.getByLabel("密码", { exact: true }).fill(server.accountPassword);
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.locator(".page-title")).toBeVisible();
+  await page.getByRole("button", { name: "完整视图", exact: true }).click();
   const memberProjects = await page.request.get(`${server.origin}/api/v1/session/projects`);
   expect(memberProjects.ok()).toBeTruthy();
   expect((await memberProjects.json()).items).toEqual(

@@ -35,14 +35,14 @@ export function TrendLine({
       data: points.map((p) => p.date),
       axisLine: { lineStyle: { color: theme.border } },
       axisTick: { show: false },
-      axisLabel: { color: theme.textSecondary, fontSize: 12 },
+      axisLabel: { color: theme.textSecondary, fontSize: theme.fontSizes?.label },
     },
     yAxis: {
       type: "value",
       min: Math.floor(min * 0.9 * 10) / 10,
       max: Math.ceil(max * 1.08 * 10) / 10,
       splitLine: { lineStyle: { color: theme.neutralSoft } },
-      axisLabel: { color: theme.textSecondary, fontSize: 12 },
+      axisLabel: { color: theme.textSecondary, fontSize: theme.fontSizes?.label },
     },
     series: [
       {
@@ -62,7 +62,7 @@ export function TrendLine({
                 label: {
                   position: "insideEndTop",
                   color: theme.riskBoundary,
-                  fontSize: 12,
+                  fontSize: theme.fontSizes?.label,
                   formatter: thresholdLabel ?? "",
                 },
                 data: [{ yAxis: threshold }],
@@ -80,7 +80,7 @@ export function TrendLine({
                   position: "top",
                   color: exceeded ? theme.riskBoundary : theme.primary,
                   fontWeight: 600,
-                  fontSize: 12,
+                  fontSize: theme.fontSizes?.label,
                   formatter: `${last.value}${exceeded ? " · 已越限" : ""}`,
                 },
                 data: [{ coord: [last.date, last.value] }],
@@ -101,6 +101,7 @@ export function TrendLine({
     theme.neutralSoft,
     theme.textSecondary,
     theme.riskBoundary,
+    theme.fontSizes?.label,
   ]);
   return <div ref={ref} style={{ height, width: "100%" }} />;
 }

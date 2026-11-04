@@ -46,6 +46,8 @@
 - **C37 工程与功能分阶段收口**：`deliver-offline-private-deployment-and-operations` 保留已实现工程成果；剩余实现和真实功能取证归 `complete-private-deployment-functional-acceptance`。接续实施或 C38 规划时读取后者 handoff.md、D-25–D-30，以及前者 D-23/D-24 和 F-01–F-05（归档后读取对应 archive）。当前可启动宿主限定 synthetic-acceptance 合置本地 C04；正式跨 VM host、签名/多平台安装、禁网、本地介质和 4090 取证归 C38。工程测试不替代真实业务终态、权限、预算、审计与追溯证据。
 - **文档转换与本地交付**：PDF、扫描图片及 DOCX 通过 MinerU，XLSX/CSV 使用确定性原生解析；保存真实提供的定位与置信度。官网功能验收与自托管验收分别记录证据。业务 LLM 默认使用 `MiniMax-M3.1-Flash` 网络 API；明确要求 C38 本地交付时另行批准可本地部署的 LLM 型号及主 4090 资源，辅助 NVIDIA GPU 运行 MinerU 专用模型，embedding 保持独立服务。部署和验收时读取 `adopt-mineru-document-ingestion` 的 D-03–D-08（归档后读取对应 archive），按真实设备、模型和协议取证。
 
+- **首次安装**：空工程绑定先启动认证与系统管理 API，完成初始管理员改密、账号维护和首个工程开通；工程策略与模型齐备后再显式启用完整业务宿主。管理启动不代表业务就绪，无工程绑定不启动 Worker。从零 UI 验收使用独立空库，环境初始化仅创建管理员，工程与资料沿 UI 操作；续办前读取对应验收记录。
+
 ### 3.1 大型实现编排
 
 涉及授权、工件读取、检索、续办、阶段配置或确定性组合发布的减负工作，先读已归档 `reduce-defensive-design-overhead` 的 design、implementation-plan 和 handoff；已有查询/报告读取、工件集合与去重、游标另读 `simplify-trusted-business-flows` 的 design 和 implementation-plan（归档后读对应 archive）。系统按封闭应用设计：入口检查当前权限和业务输入，内部消费登记事实；对象来源由服务端解析，日常流程不反复证明文件或数据库未被系统外改动。`complete-private-deployment-functional-acceptance` 保留实机验收责任，按实际代码接续原资料、结果和任务。

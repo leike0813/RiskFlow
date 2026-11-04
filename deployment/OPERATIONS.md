@@ -15,9 +15,11 @@
 
 ## 2. 日常启停
 
+安装可能处于两种实际装配：`projectBindings` 为空时只启动管理 API，CLI 回执为 `stage: "administration-api"`；绑定非空时 API 与 Worker 才使用完整业务宿主。管理启动实际只加载 API 数据库口令与鉴权 HMAC，不读取工程策略、检索数据集、模型或 checkpointer 凭据，也不启动 Worker。首个工程开通后，须按真实工程准备批准的绑定、模型、策略及数据集并显式重启，不能把管理就绪写成业务就绪。详细前置见[部署准备](../docs/operations/deployment.md)。
+
 启用原件读取时按配置示例提供`sourceOriginal`：专用绝对暂存根、maxBytes=104857600、maxConcurrentReads=2、maxTemporaryBytes=209715200、timeoutMs=120000。暂存不是第二份永久原件或备份；API完整核验C04后才传输，取消/失败清理，请勿让其他服务共用该根。PDF所需worker/CMap/字体资源须随Web构建提供；不依赖CDN。Electron使用系统证书信任链，勿以忽略证书错误替代CA配置。
 
-当前功能实例的准备及取证顺序见 [实机准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。部署前执行到本次发布清单 `finalMigrationVersion` 指定的迁移，并核对当前软件与数据库版本兼容性，再核对purpose、配置、模型和受限秘密文件。000059保存派生发布来源及批准知识条目，原人工发布与业务结果继续可读。已有派生发布的实例回退时使用匹配版本的恢复点。工程回归使用隔离容器，现场部署另留记录。
+当前功能实例的准备及取证顺序见 [实机准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。部署前执行到本次发布清单 `finalMigrationVersion` 指定的迁移，并核对当前软件与数据库版本兼容性，再按实际装配核对 purpose、配置和受限秘密文件；绑定工程时另核对模型、策略与检索输入。000059保存派生发布来源及批准知识条目，原人工发布与业务结果继续可读。已有派生发布的实例回退时使用匹配版本的恢复点。工程回归使用隔离容器，现场部署另留记录。
 
 MinerU 使用自托管 4.0.12 V1 tasks；PDF/图片为 Standard，DOCX 为 Flash，专用布局 VLM 独立于业务 LLM。设备 UUID、推理 backend、模型制品、显存/内存配额和并发必须在 C38 实测冻结；CUDA 的设备变量不能证明 Vulkan 的隔离。本轮功能实例按用户授权使用本机 Ollama `http://127.0.0.1:11434`，模型保持 `qwen3-embedding:4b`、2560 维，服务实测 0.34.1；新部署与受影响策略使用 `local-embed-20261029-r3`。原独立主机配置保留，现场服务位置与资源预算另行冻结。
 
@@ -56,7 +58,10 @@ Agent预算在策略目录`budgetPolicies`唯一登记。清洗V3、知识编制
 
 按顺序启停，不要颠倒：
 
-**启动**：数据 VM（postgres → qdrant → artifacts）→ 推理 VM（model）→
+**管理启动**：数据 VM（postgres → artifacts）→ 应用 VM（administration api）→
+caddy；此时不启动模型或 Worker，caddy 仍最后对外。
+
+**完整业务启动**：数据 VM（postgres → qdrant → artifacts）→ 推理 VM（model）→
 应用 VM（api/worker → caddy）。caddy 最后启动，确保入口在依赖就绪后才对外。
 
 **停止**：应用 VM 先停 api 与 worker（停止接收、停止 claim、限时 drain），
@@ -182,7 +187,7 @@ node scripts/deployment/reproject-retrieval.mjs --job /受限目录/reprojection
 | ------------------------ | ---------------------------------------------------- |
 | 入口 404 / 白屏          | caddy 是否在运行；`/api/*` 未匹配时是否仍是 404 JSON |
 | 业务页停在「权限检查中」 | 会话自省是否成功；证书是否被本机信任                 |
-| 就绪检查失败             | 四组件探针：API、Worker、模型、数据库                |
+| 就绪检查失败             | 按装配检查：管理 API 看 API、数据库、工件根；完整业务另含模型与 Worker |
 | 副本不可用               | 是否完成了清单消费与 descriptor 耐久发布             |
 | 桌面客户端无法连接       | 私有 CA 是否进入系统信任链；不得关闭证书校验         |
 

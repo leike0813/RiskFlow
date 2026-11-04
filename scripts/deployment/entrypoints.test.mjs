@@ -2798,6 +2798,240 @@ describe("交付取证 CLI 入口", () => {
 });
 
 describe("部署基础输入装配", () => {
+  it("无工程安装只加载数据库与认证秘密，不读取业务策略或数据集", async () => {
+    const root = await mkdtemp(join(tmpdir(), "riskflow-empty-input-"));
+    try {
+      const config = structuredClone(deploymentConfig);
+      config.projectBindings = [];
+      config.retrievalQuality.datasets = [];
+      config.policyCatalog.filePath = join(root, "not-prepared-policies.json");
+      const required = {
+        [config.database.rolePasswordSecretIds.appRoleName]: "synthetic-database-password",
+        [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
+      };
+      for (const secret of config.database.secretFileRefs) {
+        secret.filePath = join(root, secret.secretId);
+        if (required[secret.secretId] !== undefined) {
+          await writeFile(secret.filePath, required[secret.secretId], { mode: 0o600 });
+        }
+      }
+      await writeFile(join(root, "config.json"), JSON.stringify(config));
+      const manifest = JSON.parse(
+        readFileSync(join(REPO_ROOT, "deployment/release-manifest.example.json"), "utf8"),
+      );
+      await writeFile(join(root, "manifest.json"), JSON.stringify(manifest));
+      const loaded = await loadDeploymentFoundationInputV1({
+        role: "api",
+        configFile: join(root, "config.json"),
+        manifestFile: join(root, "manifest.json"),
+      });
+      expect(loaded.secrets).toEqual(required);
+      expect(loaded.policies).toBeUndefined();
+      expect(loaded.retrievalDatasets).toBeUndefined();
+      await expect(
+        loadDeploymentFoundationInputV1({
+          role: "worker",
+          configFile: join(root, "config.json"),
+          manifestFile: join(root, "manifest.json"),
+        }),
+      ).rejects.toThrow("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
+      await expect(createDeploymentWorkerV1(loaded)).rejects.toThrow(
+        "DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED",
+      );
+      await expect(
+        createDeploymentApiV1({
+          ...loaded,
+          config: { ...loaded.config, projectBindings: deploymentConfig.projectBindings },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("空白安装经真实管理 HTTP 完成首次改密、创建账号和开通首个工程", async () => {
+    const { startPostgresFixture } =
+      await import("../../packages/adapters/test/postgres/fixture.ts");
+    const { initializeDeploymentV1 } =
+      await import("../../packages/adapters/dist/deployment/index.js");
+    const postgres = await startPostgresFixture();
+    const root = await mkdtemp(join(tmpdir(), "riskflow-empty-administration-"));
+    let host;
+    try {
+      const config = structuredClone(deploymentConfig);
+      config.models = [];
+      config.projectBindings = [];
+      config.retrievalQuality.datasets = [];
+      config.documentConversion.mineru = null;
+      config.localRoots.artifactRoot = join(root, "artifacts");
+      Object.assign(config.database, {
+        host: postgres.app.host,
+        port: postgres.app.port,
+        name: postgres.app.database,
+        migratorRoleName: postgres.migrator.user,
+        appRoleName: postgres.app.user,
+        workerRoleName: postgres.worker.user,
+        checkpointerRoleName: postgres.checkpointer.user,
+      });
+      await initializeDeploymentV1({
+        config,
+        migrationConnection: postgres.admin,
+        migrationRoot: postgres.productionMigrationRoot,
+        finalMigrationVersion: "000061",
+        loginPasswords: {
+          migratorRoleName: postgres.migrator.password,
+          appRoleName: postgres.app.password,
+          workerRoleName: postgres.worker.password,
+          checkpointerRoleName: postgres.checkpointer.password,
+          deploymentOperatorRoleName: "synthetic-operator-password",
+        },
+        checkpointerConnection: postgres.checkpointer,
+        initialAdministrator: {
+          loginName: "fresh-admin",
+          displayName: "首次安装管理员",
+          password: "synthetic-initial-password",
+        },
+      });
+      const secrets = {
+        [config.database.rolePasswordSecretIds.appRoleName]: postgres.app.password,
+        [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
+      };
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000061" });
+      expect(host.capability).toBe("administration");
+      await host.listen({ host: "127.0.0.1", port: 0 });
+      const initialProjects = await postgres.adminPool.query(
+        "SELECT count(*)::int AS count FROM business.access_projects",
+      );
+      expect(initialProjects.rows[0].count).toBe(0);
+      const headers = { origin: config.publicOrigin, "content-type": "application/json" };
+      const login = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/login",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          loginAttemptId: "fresh-login",
+          loginName: "fresh-admin",
+          password: "synthetic-initial-password",
+        },
+      });
+      expect(login.statusCode).toBe(200);
+      expect(login.json()).toMatchObject({ passwordChangeRequired: true });
+      headers.cookie = login.headers["set-cookie"].split(";")[0];
+      const restricted = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/administration/queries",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          queryId: "restricted-accounts",
+          requestedAt: new Date().toISOString(),
+          payload: { kind: "accounts", pageSize: 25 },
+        },
+      });
+      expect(restricted.statusCode).not.toBe(200);
+      const changed = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/change-password",
+        headers,
+        payload: { schemaVersion: "1", newPassword: "synthetic-password-changed" },
+      });
+      expect(changed.statusCode).toBe(200);
+      headers.cookie = changed.headers["set-cookie"].split(";")[0];
+      const identity = await host.app.inject({
+        method: "GET",
+        url: "/api/v1/administration",
+        headers,
+      });
+      expect(identity.json()).toMatchObject({
+        kind: "succeeded",
+        result: { isSystemAdministrator: true },
+      });
+      const command = async (id, payload) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/administration/commands",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            issuedAt: new Date().toISOString(),
+            payload,
+          },
+        });
+      const created = await command("create-first-manager", {
+        kind: "create-account",
+        expectedVersion: "none",
+        loginName: "first-manager",
+        displayName: "首个工程负责人",
+        password: "synthetic-manager-password",
+      });
+      expect(created.statusCode).toBe(200);
+      const accounts = await postgres.adminPool.query(
+        "SELECT account_id FROM business.local_accounts WHERE login_name = $1",
+        ["first-manager"],
+      );
+      const opened = await command("open-first-project", {
+        kind: "open-project",
+        expectedVersion: "none",
+        projectId: "first-project",
+        initialRiskManagerAccountId: accounts.rows[0].account_id,
+      });
+      expect(opened.statusCode).toBe(200);
+      expect(opened.json()).toMatchObject({ kind: "succeeded" });
+      const noBusiness = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/commands/risk-identification.plan",
+        headers,
+        payload: {},
+      });
+      expect(host.ports.riskIdentification).toBeUndefined();
+      expect(noBusiness.statusCode).toBe(404);
+      const risks = await postgres.adminPool.query(
+        "SELECT count(*)::int AS count FROM business.standardized_risk_records",
+      );
+      expect(risks.rows[0].count).toBe(0);
+      const managerLogin = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/login",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          loginAttemptId: "first-manager-login",
+          loginName: "first-manager",
+          password: "synthetic-manager-password",
+        },
+      });
+      expect(managerLogin.statusCode).toBe(200);
+      headers.cookie = managerLogin.headers["set-cookie"].split(";")[0];
+      const managerPassword = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/change-password",
+        headers,
+        payload: { schemaVersion: "1", newPassword: "synthetic-manager-password-changed" },
+      });
+      expect(managerPassword.statusCode).toBe(200);
+      headers.cookie = managerPassword.headers["set-cookie"].split(";")[0];
+      const denied = await command("non-administrator-create-account", {
+        kind: "create-account",
+        expectedVersion: "none",
+        loginName: "unauthorized-account",
+        displayName: "不应建立",
+        password: "synthetic-denied-password",
+      });
+      expect(denied.statusCode).not.toBe(200);
+      const accountCount = await postgres.adminPool.query(
+        "SELECT count(*)::int AS count FROM business.local_accounts",
+      );
+      expect(accountCount.rows[0].count).toBe(2);
+    } finally {
+      await host?.close();
+      await postgres.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("真实初始化库装配完整 API、三图、五类任务和所属检查点证明后可关闭", async () => {
     const { startPostgresFixture } =
       await import("../../packages/adapters/test/postgres/fixture.ts");

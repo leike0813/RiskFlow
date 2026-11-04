@@ -3772,7 +3772,12 @@ export const createPostgresLocalIdentityAccess = (
     stage: string,
     requireAdministration: boolean,
   ): Promise<{ readonly account: LocalAccountRow; readonly isSystemAdministrator: boolean }> => {
-    const authenticated = await authenticateSession(database, sessionToken, stage, true);
+    const authenticated = await authenticateSession(
+      database,
+      sessionToken,
+      stage,
+      !requireAdministration,
+    );
     const administrator = isSystemAdministrator(authenticated.account);
     if (!administrator && requireAdministration) {
       throw makeAccessError("AUTHORIZATION_DENIED", stage, clock);

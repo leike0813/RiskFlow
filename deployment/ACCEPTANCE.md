@@ -41,11 +41,17 @@
 - 并发与恢复：过期、重复或并发决定按既有幂等与版本契约唯一收口；复核完成事件恢复原等待运行，不重置预算、不重复调用已完成任务。
 - 权限与追溯：复核读写权限独立校验，记录与导出保留正文证据、模型任务、候选、接受或改判决定、最终评分与确定性 P/C 的完整链路。
 
-## 运行前置
+## 首次管理启动
 
-2026-10-14 的代码准备、工程证据及实机输入清单见 [本次准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。桌面验收已定义完整场景；真实模型业务、Electron、可见 Chrome 和故障/恢复仍须实跑取证。
+没有工程绑定时，API 可按 `models: []`、`projectBindings: []` 与 `retrievalQuality.datasets: []` 启动正式管理能力，CLI 回执行 `stage: "administration-api"`。该路径允许初始管理员首次改密、维护账号和开通首个工程，只加载 API 数据库口令与鉴权 HMAC；首个工程开通不授予系统管理员业务正文权限，也不自动创建业务修订、规则或业务成果。管理启动不增加上传、清洗或知识发布能力，不能据此推定这些界面已存在，也不能作为完整业务验收证据。
 
-桌面预检读取 `RISKFLOW_DEPLOYMENT_CONFIG`、`RISKFLOW_RELEASE_MANIFEST`、`RISKFLOW_DESKTOP_BUILD_CONFIG` 与 `RISKFLOW_DESKTOP_ACCEPTANCE_CONFIG` 指定的真实文件。验收 JSON 的字段及本次正式回执绑定见准备记录；`functionalReportFile` 必须指向同次 `functional.json`，相邻 `synthetic/run.json` 不得换用历史报告。运行、查询、资料及导出工件须在对应正式回执中成立。管理员测试账号还须具备同一工程的业务读取授权，纯系统管理员不能读取业务报告。
+为真实工程准备批准的绑定、模型、策略和数据集后，须显式重启 API 进入完整业务宿主，再启动 Worker；绑定非空时仍执行原完整装配与缺项拒绝。本页更新不声明该管理路径的真实浏览器验收或其他历史结论已经通过。
+
+## 运行前置（完整业务验收）
+
+以下前置针对绑定工程后的完整业务宿主，不能由首次管理启动替代。2026-10-14 的代码准备、工程证据及实机输入清单见 [本次准备记录](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/readiness.md)。桌面验收已定义完整场景；真实模型业务、Electron、可见 Chrome 和故障/恢复仍须实跑取证。
+
+桌面预检读取 `RISKFLOW_DEPLOYMENT_CONFIG`、`RISKFLOW_RELEASE_MANIFEST`、`RISKFLOW_DESKTOP_BUILD_CONFIG` 与 `RISKFLOW_DESKTOP_ACCEPTANCE_CONFIG` 指定的真实文件。验收 JSON 的字段及本次正式回执绑定见准备记录；`functionalReportFile` 必须指向同次 `functional.json`，相邻 `synthetic/run.json` 不得换用历史报告。运行、查询、资料及导出工件须在对应正式回执中成立。完整业务验收的管理员测试账号还须具备同一工程的业务读取授权，纯系统管理员不能读取业务报告。
 
 “关窗后任务继续”先执行，要求本次运行已受理且尚未完成；已完成、等待人审、失败或取消不能替代。SSE 样例须有游标后的正式事件；TLS 拒绝目标须真实可达且证书不可信，DNS/连接失败不能替代证书拒绝。撤权场景仅修改隔离工程成员，随后恢复其 active 状态。
 

@@ -250,7 +250,7 @@ export const DeploymentConfigV1Schema = z
     database: databaseIdentity,
     auth: z.strictObject({ hmacSecretId: IdentifierSchema, keyVersion: IdentifierSchema }),
     api: z.strictObject({ host: z.string().min(1), port: positiveSafeInteger.max(65_535) }),
-    models: z.array(ModelGatewayDeploymentConfigV1Schema).min(1),
+    models: z.array(ModelGatewayDeploymentConfigV1Schema),
     artifacts: ArtifactStorePolicyV1Schema,
     sourceOriginal: z
       .strictObject({
@@ -298,9 +298,9 @@ export const DeploymentConfigV1Schema = z
     worker: workerLifecycle,
     health: healthBudget,
     log: logBudget,
-    projectBindings: z.array(businessPolicyBinding).min(1),
+    projectBindings: z.array(businessPolicyBinding),
     retrievalQuality: z.strictObject({
-      datasets: z.array(retrievalQualityDataset).min(1).max(256),
+      datasets: z.array(retrievalQualityDataset).max(256),
       containerRuntime: z.string().min(1).max(256),
       timeoutMs: positiveSafeInteger,
     }),

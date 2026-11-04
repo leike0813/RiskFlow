@@ -1439,19 +1439,23 @@ export const loadDeploymentFoundationInputV1 = async ({
   const bytes = await readFile(configFile);
   if (bytes.byteLength > 1_048_576) throw new RangeError("DEPLOYMENT_CONFIG_TOO_LARGE");
   const config = DeploymentConfigV1Schema.parse(JSON.parse(bytes.toString("utf8")));
+  if (role === "worker" && config.projectBindings.length === 0)
+    throw new TypeError("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
   if (!manifestFile) throw new TypeError("DEPLOYMENT_RELEASE_MANIFEST_REQUIRED");
   const manifestBytes = await readFile(manifestFile);
   if (manifestBytes.byteLength > 1_048_576) throw new RangeError("DEPLOYMENT_MANIFEST_TOO_LARGE");
   const manifest = ReleaseManifestV1Schema.parse(JSON.parse(manifestBytes.toString("utf8")));
   if (manifest.releaseId !== config.releaseId) throw new TypeError("DEPLOYMENT_RELEASE_MISMATCH");
-  const policies = role === "provision" ? undefined : await loadDeploymentPoliciesV1(config);
+  const administrationOnly = role === "api" && config.projectBindings.length === 0;
+  const policies =
+    role === "provision" || administrationOnly ? undefined : await loadDeploymentPoliciesV1(config);
   const retrievalDatasets =
     policies === undefined ? undefined : await loadDeploymentRetrievalDatasetsV1(config, policies);
   const ids = new Set([
     config.database.rolePasswordSecretIds[databaseRoleKey(role)],
     config.auth.hmacSecretId,
   ]);
-  if (role === "api" || role === "worker") {
+  if (!administrationOnly && (role === "api" || role === "worker")) {
     const credentialRef = config.documentConversion.mineru?.credentialRef;
     if (credentialRef !== null && credentialRef !== undefined) ids.add(credentialRef);
     ids.add(config.database.rolePasswordSecretIds.checkpointerRoleName);
@@ -1492,7 +1496,8 @@ export const createDeploymentFoundationV1 = async ({
   if (config.purpose !== "synthetic-acceptance") {
     throw new TypeError("DEPLOYMENT_REMOTE_ARTIFACT_CONFIGURATION_REQUIRED");
   }
-  const needsCheckpointer = role === "api" || role === "worker";
+  const administrationOnly = role === "api" && config.projectBindings.length === 0;
+  const needsCheckpointer = !administrationOnly && (role === "api" || role === "worker");
   if (needsCheckpointer && typeof validateCheckpointState !== "function") {
     throw new TypeError("DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED");
   }
@@ -1608,7 +1613,7 @@ export const createDeploymentFoundationV1 = async ({
       resourcePolicy: conversion.resourcePolicy,
       qualityPolicyRef: conversion.qualityPolicyRef,
       converterDeploymentRef: conversion.converterDeploymentRef,
-      ...(conversion.mineru === null
+      ...(administrationOnly || conversion.mineru === null
         ? {}
         : {
             documentServiceParser: createMineruDocumentParser({
@@ -2266,6 +2271,8 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
 
 /** Agent 与事件独立有限轮询；长模型调用不占用待投递事件租约。 */
 export const createDeploymentWorkerV1 = async (input) => {
+  if (input.config.projectBindings.length === 0)
+    throw new TypeError("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
   const host = await createDeploymentGraphsV1({ ...input, role: "worker" });
   let outbox;
   try {
@@ -2453,80 +2460,89 @@ export const createDeploymentSystemOperationsV1 = (options) => {
 
 /** 构造与监听分开；完整真实端口及请求来源作用域就绪后才能显式 listen。 */
 export const createDeploymentApiV1 = async (input) => {
-  const host = await createDeploymentGraphsV1({ ...input, role: "api" });
+  const administrationOnly = input.config.projectBindings.length === 0;
+  const host = administrationOnly
+    ? { foundation: await createDeploymentFoundationV1({ ...input, role: "api" }) }
+    : await createDeploymentGraphsV1({ ...input, role: "api" });
   const { foundation, identification, assessment, scoring, workflowAdapter } = host;
   const { access, artifactStore, authorizationScope, transactionUnit, config } = foundation;
   let app;
   try {
-    const ports = createDeploymentApiPortsV1({
-      ...(config.sourceOriginal === undefined
-        ? {}
-        : {
-            sourceOriginal: new SourceOriginalReaderV1({
-              access,
-              source: foundation.contextSource,
-              artifactStore,
-              readManifest: foundation.readArtifactManifest,
-              temporaryRoot: config.sourceOriginal.temporaryRoot,
-              policy: config.sourceOriginal,
-            }),
-          }),
-      reviewDecisionAvailability: authorizationScope.readReviewDecisionAvailability,
-      db: foundation.runtime.db,
-      access,
-      artifactStore,
-      // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
-      readManifest: foundation.readArtifactManifest,
-      contextSource: foundation.contextSource,
-      documentConverter: foundation.documentConverter,
-      dataCleaningStore: foundation.dataCleaningStore,
-      monitoringStore: foundation.monitoringStore,
-      ...identification.api,
-      applicableRuleSetAssembly: scoring.assembly,
-      assessmentConfiguration: scoring.configuration,
-      riskAssessment: assessment.api.riskAssessment,
-      riskAssessmentRead: assessment.readers.riskAssessment,
-      workflow: host.riskFlow.api.workflow,
-      humanDecisionFeedback: host.humanDecisionFeedback,
-      reviewAudit: host.review,
-      agentTask: host.tasks,
-      agentTaskRead: host.tasks,
-      warningLifecycle: assessment.compositions.warning,
-      recommendation: assessment.compositions.recommendation,
-      responseLifecycle: assessment.compositions.responseLifecycle,
-      calibration: assessment.compositions.calibration,
-      transactionUnit,
-      workflowRegistrationStore: workflowAdapter.registrationStore,
-      workflowBodies: workflowAdapter.bodies,
-      riskRecordTrace: createPostgresRiskRecordTraceReader({
-        db: foundation.runtime.db,
-        authorization: access,
-      }),
-      runEvents: foundation.runEvents,
-      projectPolicies: host.policies,
-      retrievalRelationshipResults: identification.compositions.context.adapter,
-      hybridResultReader: createPostgresOfficialHybridResultReader({
-        retrievalStore: new PostgresRetrievalAdapter({
+    const ports = administrationOnly
+      ? {
+          systemAdministration: access.systemAdministration,
+          projectAccessPresentation: access.projectAccessPresentation,
+          projectWorkspaceAccess: access.projectWorkspaceAccess,
+        }
+      : createDeploymentApiPortsV1({
+          ...(config.sourceOriginal === undefined
+            ? {}
+            : {
+                sourceOriginal: new SourceOriginalReaderV1({
+                  access,
+                  source: foundation.contextSource,
+                  artifactStore,
+                  readManifest: foundation.readArtifactManifest,
+                  temporaryRoot: config.sourceOriginal.temporaryRoot,
+                  policy: config.sourceOriginal,
+                }),
+              }),
+          reviewDecisionAvailability: authorizationScope.readReviewDecisionAvailability,
           db: foundation.runtime.db,
+          access,
+          artifactStore,
+          // 治理读按精确登记工件取 manifest 选定合法用途（design D-06）。
+          readManifest: foundation.readArtifactManifest,
+          contextSource: foundation.contextSource,
+          documentConverter: foundation.documentConverter,
+          dataCleaningStore: foundation.dataCleaningStore,
+          monitoringStore: foundation.monitoringStore,
+          ...identification.api,
+          applicableRuleSetAssembly: scoring.assembly,
+          assessmentConfiguration: scoring.configuration,
+          riskAssessment: assessment.api.riskAssessment,
+          riskAssessmentRead: assessment.readers.riskAssessment,
+          workflow: host.riskFlow.api.workflow,
+          humanDecisionFeedback: host.humanDecisionFeedback,
+          reviewAudit: host.review,
+          agentTask: host.tasks,
+          agentTaskRead: host.tasks,
+          warningLifecycle: assessment.compositions.warning,
+          recommendation: assessment.compositions.recommendation,
+          responseLifecycle: assessment.compositions.responseLifecycle,
+          calibration: assessment.compositions.calibration,
           transactionUnit,
-        }),
-        artifactStore,
-      }),
-      knowledgeGovernanceReadAuthorizer: authorizationScope.authorizeDownstream,
-      systemOperations: createDeploymentSystemOperationsV1({
-        foundation,
-        registry: host.registry,
-        secrets: input.secrets,
-        get app() {
-          return app;
-        },
-      }),
-    });
+          workflowRegistrationStore: workflowAdapter.registrationStore,
+          workflowBodies: workflowAdapter.bodies,
+          riskRecordTrace: createPostgresRiskRecordTraceReader({
+            db: foundation.runtime.db,
+            authorization: access,
+          }),
+          runEvents: foundation.runEvents,
+          projectPolicies: host.policies,
+          retrievalRelationshipResults: identification.compositions.context.adapter,
+          hybridResultReader: createPostgresOfficialHybridResultReader({
+            retrievalStore: new PostgresRetrievalAdapter({
+              db: foundation.runtime.db,
+              transactionUnit,
+            }),
+            artifactStore,
+          }),
+          knowledgeGovernanceReadAuthorizer: authorizationScope.authorizeDownstream,
+          systemOperations: createDeploymentSystemOperationsV1({
+            foundation,
+            registry: host.registry,
+            secrets: input.secrets,
+            get app() {
+              return app;
+            },
+          }),
+        });
     app = buildApi({
       access,
       ports,
       publicOrigin: config.publicOrigin,
-      runRequest: authorizationScope.runRequest,
+      runRequest: authorizationScope?.runRequest,
       sourceOriginalTimeoutMs: config.sourceOriginal?.timeoutMs,
     });
     await app.ready();
@@ -2534,6 +2550,7 @@ export const createDeploymentApiV1 = async (input) => {
     let closed = false;
     return {
       ...host,
+      capability: administrationOnly ? "administration" : "business",
       app,
       ports,
       listen(listenOptions = config.api) {
@@ -2541,8 +2558,10 @@ export const createDeploymentApiV1 = async (input) => {
           throw new TypeError("DEPLOYMENT_API_LISTEN_STATE_INVALID");
         lifecycle = new ApiLifecycleV1({ app, listenOptions });
         return lifecycle.listen(() => {
-          identification.assertReady();
-          assessment.assertReady();
+          if (!administrationOnly) {
+            identification.assertReady();
+            assessment.assertReady();
+          }
         });
       },
       async close() {
@@ -2553,14 +2572,16 @@ export const createDeploymentApiV1 = async (input) => {
         } else {
           await app.close();
         }
-        await host.close();
+        if (administrationOnly) await foundation.close();
+        else await host.close();
         closed = true;
         return { settled: true, remaining: 0 };
       },
     };
   } catch (error) {
     await app?.close().catch(() => undefined);
-    await host.close().catch(() => undefined);
+    if (administrationOnly) await foundation.close().catch(() => undefined);
+    else await host.close().catch(() => undefined);
     throw error;
   }
 };
@@ -2606,7 +2627,7 @@ export const mainDeploymentV1 = async (args = process.argv.slice(2)) => {
       }, input.config.worker.pollMs);
     }
     process.stdout.write(
-      `${JSON.stringify(safeLogRecordV1({ stage: values.role, status: "running", instanceId: input.config.instanceId }))}\n`,
+      `${JSON.stringify(safeLogRecordV1({ stage: runtime.capability === "administration" ? "administration-api" : values.role, status: "running", instanceId: input.config.instanceId }))}\n`,
     );
     await stopped;
   } finally {

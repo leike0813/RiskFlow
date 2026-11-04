@@ -399,7 +399,7 @@ describe("部署 strict Schema", () => {
     expect(DeploymentConfigV1Schema.parse(baseConfig()).documentConversion.mineru).toBeNull();
   });
 
-  it("检索质量配置缺项时拒绝，宿主不得补默认", () => {
+  it("检索质量配置缺项时拒绝，显式空数据集可用于首次安装", () => {
     const config = baseConfig();
     expect(DeploymentConfigV1Schema.safeParse(withoutKey(config, "retrievalQuality")).success).toBe(
       false,
@@ -417,7 +417,7 @@ describe("部署 strict Schema", () => {
         ...config,
         retrievalQuality: { ...config.retrievalQuality, datasets: [] },
       }).success,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("检索数据集按工程与精确版本唯一，同工程不同精确版本可共存", () => {

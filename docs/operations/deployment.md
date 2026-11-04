@@ -21,21 +21,23 @@
 
 ## 2. 前置条件
 
-- **发布目录与运行时**：从已构建的发布目录启动；本仓库固定 Node `>=24.12.0 <25`（[package.json](../../package.json) 的 `engines`）。
-- **部署配置**：一份本次批准的 [config.example.json](../../deployment/config.example.json) 结构实例，`releaseId`、`instanceId`、`purpose`、`hosts`、`localRoots`、数据库、模型、策略目录和检索数据集均指向本次现场；当前可启动宿主的 `purpose` 必须是 `synthetic-acceptance`。
-- **发布清单**：一份本次批准的 [release-manifest.example.json](../../deployment/release-manifest.example.json) 结构实例，内容与部署配置的 `releaseId` 一致。
-- **受限秘密文件**：数据库各职责角色口令、鉴权 HMAC、模型凭据，按需加 MinerU token；只以服务端受限文件提供。
-- **初始化与迁移**：已完成，并使迁移账本最新版本等于本次清单的 `finalMigrationVersion`。
-- **外部依赖**：PostgreSQL、Qdrant、不可变工件根和模型服务已就绪；HTTPS 证书、静态资源及反代配置已准备，在 API/Worker 就绪后最后开放入口。
-- **受控数据文件**：策略目录（`policyCatalog.filePath`）、工程绑定策略和检索质量数据集位于 `dataRoot` 下的受控路径，不能是临时目录或外部可写位置。
+启动准备按实际装配区分。`projectBindings` 为空时，API 以管理宿主启动；绑定非空时，API 与 Worker 才使用完整业务宿主。管理宿主不建立业务图、checkpointer 或 MinerU 解析器。
 
-启动程序不会创建数据库、角色、迁移、策略目录或检索数据集。缺少任何必需项都应失败并保留诊断，不得用示例值或空实现补位。
+- **发布目录与运行时**：从已构建的发布目录启动；本仓库固定 Node `>=24.12.0 <25`（[package.json](../../package.json) 的 `engines`）。
+- **部署配置**：一份本次批准的 [config.example.json](../../deployment/config.example.json) 结构实例，`releaseId`、`instanceId`、`purpose`、`hosts`、`localRoots` 和数据库等字段指向本次现场；当前可启动宿主的 `purpose` 必须是 `synthetic-acceptance`。无工程绑定时，`models`、`projectBindings` 与 `retrievalQuality.datasets` 可以为空，`policyCatalog.filePath` 和 `catalogRef` 仍须填写，但管理 API 不读取策略文件。绑定非空时，模型、策略目录和检索数据集仍须按现场完整配置。
+- **发布清单**：一份本次批准的 [release-manifest.example.json](../../deployment/release-manifest.example.json) 结构实例，内容与部署配置的 `releaseId` 一致。
+- **受限秘密文件**：配置仍按 Schema 登记各角色凭据。无工程绑定的 API 实际只读取 API 数据库角色口令和鉴权 HMAC，不加载 checkpointer、Worker、模型或 MinerU 凭据；完整业务 API/Worker 另行加载各自所需凭据。初始化仍使用正式角色的口令文件。
+- **初始化与迁移**：已完成正式数据库角色、迁移账本、checkpointer 装配和初始管理员引导，并使迁移账本最新版本等于本次清单的 `finalMigrationVersion`；初始管理员仍须首次改密。初始化不预置工程或业务成果。
+- **外部依赖**：管理 API 需要 PostgreSQL、配置中的本地工件根，以及准备好的 HTTPS 证书、静态资源和反代配置；Qdrant、模型服务和 Worker 在绑定真实工程后按完整业务装配准备。
+- **受控数据文件**：绑定真实工程时，策略目录（`policyCatalog.filePath`）、工程绑定策略和检索质量数据集位于 `dataRoot` 下的受控路径，不能是临时目录或外部可写位置；管理 API 不加载这些文件。
+
+启动程序不会创建数据库、角色、迁移、策略目录或检索数据集。无工程绑定的启动只开放管理能力；缺少绑定工程的必需项时仍应失败并保留诊断，不得用示例值、空实现或后台预置业务成果补位。
 
 ## 3. 部署配置与发布清单
 
 | 文件 | 关键内容 |
 | --- | --- |
-| [部署配置示例](../../deployment/config.example.json) | 本次实例身份、服务地址与存储根、角色化秘密文件、模型部署、策略目录、工程绑定及运行预算 |
+| [部署配置示例](../../deployment/config.example.json) | 本次实例身份、服务地址与存储根、角色化秘密文件；模型、工程绑定和检索数据集按装配可空，管理启动不加载策略文件 |
 | [发布清单示例](../../deployment/release-manifest.example.json) | `releaseId`、`codeCommit`、`createdAt`、`serverCompatibility`、`desktopCompatibility`、`artifacts`、`configTemplateRefs`、`finalMigrationVersion`、`operationsManualRef` |
 
 两份文件都按严格 Schema 解析，单文件上限 1 MiB。`releaseId` 不一致时启动直接以 `DEPLOYMENT_RELEASE_MISMATCH` 失败。示例中的全零哈希、`byteLength: 0`、示例 `releaseId` 和示例路径只表示字段形状，替换为真实发布后仍须逐项核验摘要、架构、许可证和 SBOM，不能把示例当协议资格或发布证据。
@@ -56,8 +58,8 @@
 
 部署配置只登记 `secretId` 与 `filePath`，不保存明文。秘密由受限文件加载器按当前进程 UID 校验后读取，不会出现在公开 JSON、浏览器或命令行参数中。各角色只加载自己需要的秘密：
 
-- 业务进程只加载自己的数据库角色口令与鉴权 HMAC。
-- API 与 Worker 另加 checkpointer 口令、网络模型凭据，以及配置了 MinerU 时的转换凭据。
+- 无工程绑定的 API 只加载 API 数据库角色口令与鉴权 HMAC。
+- 绑定工程后的 API 与 Worker 另加 checkpointer 口令、网络模型凭据，以及配置了 MinerU 时的转换凭据。
 - 迁移与部署运维角色的口令由对应程序单独读取，不进入业务角色进程。
 
 MiniMax key 与 MinerU token 是两个独立凭据，不能互相替代。模型 smoke 使用 `RISKFLOW_MODEL_GATEWAY_CONFIG` 与 `RISKFLOW_MODEL_GATEWAY_SECRETS` 指向受限文件；该 smoke 报告不记录密码、Cookie 或密钥。
@@ -76,9 +78,9 @@ MiniMax key 与 MinerU token 是两个独立凭据，不能互相替代。模型
 
 ## 7. 依赖与就绪
 
-组装期必需依赖包括数据库、事务单元、checkpointer、访问控制、工件存储、工件引用守卫、模型网关、OCR、复核、幂等消费、Agent 任务登记、策略目录和质量门禁。任一项缺失或为占位实现时构造失败，宿主不会以永真 provider、空仓储或固定 SQL 补位。
+完整业务宿主的组装期必需依赖包括数据库、事务单元、checkpointer、访问控制、工件存储、工件引用守卫、模型网关、OCR、复核、幂等消费、Agent 任务登记、策略目录和质量门禁。任一项缺失或为占位实现时构造失败，宿主不会以永真 provider、空仓储或固定 SQL 补位。无工程绑定的 API 只装配基础宿主、真实认证与系统管理、工程开通和工程访问呈现端口；业务图、checkpointer 与模型调用不在该装配中。
 
-就绪按组件观察：API、PostgreSQL、工件根、模型服务。模型探针只访问服务端点（`/health`、`/api/version` 或 `/models`），不执行推理，也不证明加载的模型版本与登记版本一致。依赖缺失或策略漂移时不得声明就绪。
+就绪按本次装配观察：管理 API 检查 API、PostgreSQL 和工件根；完整业务另检查 Worker 与模型服务。模型探针只访问服务端点（`/health`、`/api/version` 或 `/models`），不执行推理，也不证明加载的模型版本与登记版本一致。依赖缺失或策略漂移时不得声明就绪。
 
 模型、Embedding、MinerU、评分准则和业务定义分别发布。修改评分安全边界时必须按 [评分策略示例](../../deployment/assessment-scoring-policy.example.json) 登记 `assessment-scoring` 成员并在工程绑定中引用精确版本；详细装配见原运维手册。明确要求本地 LLM 时，型号、权重、许可与主卡资源须另行批准，不能把历史记录中的候选型号当作当前部署承诺。
 
@@ -86,7 +88,23 @@ MinerU 自托管服务的启动、模型校验和真实 smoke 见 [本机 MinerU
 
 ## 8. 启动 API 与 Worker
 
-仓库没有一键启动脚本，也没有 `pnpm dev`。API 与 Worker 是两个独立前台进程，使用**同一份**部署配置与发布清单，在发布目录中分别执行：
+仓库没有一键启动脚本，也没有 `pnpm dev`。首次安装先启动管理 API；绑定工程后再显式重启为完整业务宿主。
+
+### 8.1 首次管理启动
+
+正式初始化与迁移完成后，在发布目录用空工程绑定的同一份部署配置与发布清单启动 API：
+
+```bash
+node scripts/deployment/start.mjs --role api --config <真实部署配置> --manifest <同发布清单>
+```
+
+进程输出 `stage: "administration-api"` 时，表示认证、首次改密、账号维护、系统管理、工程开通和工程访问呈现端口已运行，不表示完整业务链已就绪。初始管理员从 `/login` 登录并必须完成首次改密，再建立账号并开通首个工程。该模式不加载工程策略或检索数据，不建立 checkpointer，也不启动 Worker；以空绑定启动 Worker 会明确拒绝。
+
+首个工程开通只保存原管理契约的访问、根空间与成员事实，不会自动给系统管理员该工程业务正文权限，也不会创建业务修订或规则。为真实工程准备批准的绑定、模型、策略和检索数据集，填入非空 `projectBindings` 后，显式重启 API 进入原完整业务宿主，再启动 Worker。任一绑定项缺失或错误仍按原契约失败。
+
+### 8.2 完整业务启动
+
+进入完整业务宿主后，API 与 Worker 使用**同一份**部署配置与发布清单，在发布目录中分别执行：
 
 ```bash
 node scripts/deployment/start.mjs --role api --config <真实部署配置> --manifest <同发布清单>
@@ -96,15 +114,15 @@ node scripts/deployment/start.mjs --role api --config <真实部署配置> --man
 node scripts/deployment/start.mjs --role worker --config <真实部署配置> --manifest <同发布清单>
 ```
 
-启动顺序遵循原运维手册：数据服务 → 模型 → API/Worker → HTTPS 入口最后对外。每条命令只启动一个角色；停止时按记录中的精确 PID 发送信号，不使用通配符杀进程，也不在启动时引导或迁移。
+管理启动按 PostgreSQL → 工件根 → API → HTTPS 的顺序；完整业务启动按数据服务 → 模型 → API/Worker → HTTPS 的顺序。每条命令只启动一个角色；停止时按记录中的精确 PID 发送信号，不使用通配符杀进程，也不在启动时引导或迁移。
 
 可观察结果：
 
-- 进程输出一行 `running` 记录（含 `instanceId`）表示已进入运行态。
+- `running` 记录的 `stage` 为 `administration-api` 时仅表示管理能力已运行；完整业务 API/Worker 使用各自角色名。
 - `SIGTERM`/`SIGINT` 触发有界关闭：停止接收、停止 claim、限时 drain，随后输出 `stopped` 与 `count: 0`；未收口时输出 `draining` 并以非零码退出，不能当作停写证明。
 - Worker 的 Agent 或事件轮询出现后台失败时以非零码退出，等待运维按原恢复语义处理。
 
-等待或失败时：保留原进程日志与退出码，检查四类探针与依赖顺序；不要扩大 drain 期限后宣称已停写，也不要重开旧任务或扩预算。
+等待或失败时：保留原进程日志与退出码，按本次装配检查探针与依赖顺序；不要扩大 drain 期限后宣称已停写，也不要重开旧任务或扩预算。
 
 ## 9. 其它受控任务入口
 
@@ -145,6 +163,7 @@ node scripts/deployment/reproject-retrieval.mjs --job <重投影任务配置> --
 - 把背景进程一次拉起当作"部署完成"：API、Worker、HTTPS 与依赖就绪必须分别取证。
 - 把 `pnpm deployment:smoke` 或 `deployment:benchmark` 当成场景/性能通过：它们只校验配置。
 - 把示例配置、示例清单、全零哈希或 `null` MinerU 配置当作可运行环境。
+- 把 `administration-api` 运行或首个工程开通当作完整业务就绪。
 - 把 `000059` 写成固定迁移目标，或跳过清单 `finalMigrationVersion` 核对。
 - 在缺少 `scripts/serve-artifacts.mjs` 的情况下声称 systemd 模板已构成完整三 VM 部署。
 

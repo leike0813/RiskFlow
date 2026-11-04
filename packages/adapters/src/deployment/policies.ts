@@ -385,7 +385,7 @@ export const DeploymentPolicyCatalogV1Schema = z.strictObject({
     .array(z.union([DeploymentPolicyBudgetEntryV1Schema, candidateBudgetEntrySchema]))
     .optional(),
   /** 同一工程与类型可保留多个精确版本。 */
-  entries: z.array(DeploymentPolicyCatalogEntryV1).min(1),
+  entries: z.array(DeploymentPolicyCatalogEntryV1),
 });
 export type DeploymentPolicyCatalogV1 = z.infer<typeof DeploymentPolicyCatalogV1Schema>;
 

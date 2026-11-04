@@ -4,6 +4,7 @@ export {
   PostgresEngineeringContextSourceRegistry,
 } from "./postgres-engineering-context-source-registry.js";
 export type { PostgresEngineeringContextSourceRegistryOptions } from "./postgres-engineering-context-source-registry.js";
+export { SourceFileUploadServiceV1 } from "./source-file-upload.js";
 export {
   SourceOriginalReaderV1,
   type SourceOriginalReaderOptionsV1,

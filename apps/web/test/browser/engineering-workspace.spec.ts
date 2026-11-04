@@ -587,6 +587,107 @@ test("授权空间可新建与修订，并能选择目录页外的真实空间",
   expect(scopeAfter.scopeRef).not.toEqual(scopeBefore.scopeRef);
 });
 
+test("资料目录可从接入表单取消后确认文件，并读回目录与原件", async ({ page }) => {
+  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  await selectProject(page);
+  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+
+  const uploadCard = page.locator("section.card", {
+    has: page.getByRole("heading", { name: "接入资料", exact: true }),
+  });
+  await expect(uploadCard).toBeVisible();
+  const scope = uploadCard.getByLabel("覆盖业务区段", { exact: true });
+  await expect(scope).toHaveValue("");
+  await expect(scope.locator('option[value=""]')).toHaveText("请选择业务区段");
+  const rootScope = (await readAllScopes(page)).find(
+    (item) => item.parentScopeRef === undefined && item.status === "active",
+  );
+  if (rootScope === undefined) throw new Error("active root scope is missing");
+  const selectedScopeId = rootScope.scopeRef.entityId;
+  await scope.selectOption(selectedScopeId);
+  await expect(scope).toHaveValue(selectedScopeId);
+  const selectedSpatial = await readSpatialRevision(page, selectedScopeId);
+  expect(selectedSpatial.spatialScopeRef.reference.entityId).toBe(selectedScopeId);
+
+  const runId = Date.now().toString(36);
+  const sourceName = `首份接入资料-${runId}`;
+  const originalText = `# 首份真实资料\n\n工程资料浏览器接入验收 ${runId}\n`;
+  const fileName = `first-source-${runId}.md`;
+  await uploadCard.locator('input[type="file"]').setInputFiles({
+    name: fileName,
+    mimeType: "text/markdown",
+    buffer: Buffer.from(originalText, "utf8"),
+  });
+  await uploadCard.getByLabel("资料名称", { exact: true }).fill(sourceName);
+  await uploadCard.getByLabel("类型", { exact: true }).fill("施工方案");
+  await uploadCard.getByLabel("来源单位（可选）", { exact: true }).fill("浏览器验收单位");
+  await uploadCard.getByLabel("外部版本（可选）", { exact: true }).fill("UI-IP04");
+  await uploadCard.getByLabel("形成时间（可选）", { exact: true }).fill("2026-11-04T09:00");
+  await uploadCard.getByLabel("交付时间", { exact: true }).fill("2026-11-04T10:00");
+
+  const uploadRequests = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith(`/projects/${server.projectId}/source-files`)
+    )
+      uploadRequests.push(request);
+  });
+
+  const confirm = uploadCard.getByRole("button", { name: "确认接入资料", exact: true });
+  await confirm.click();
+  await expect(dialog(page)).toContainText(sourceName);
+  await dialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(uploadRequests).toHaveLength(0);
+  await expect(page.locator(".data-table-host tbody tr", { hasText: sourceName })).toHaveCount(0);
+
+  await confirm.click();
+  const registered = await submitCommand(page, "source-files", () =>
+    dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
+  );
+  expect(registered.kind).toBe("register-source-delivery");
+  expect(uploadRequests).toHaveLength(1);
+  const uploaded = uploadRequests[0].postDataJSON();
+  expect(uploaded.payload.fileName).toBe(fileName);
+  expect(uploaded.payload.mediaType).toBe("text/plain");
+  expect(uploaded.payload.spatialScopeRef.reference.entityId).toBe(selectedScopeId);
+  expect(Buffer.from(uploaded.payload.contentBase64, "base64").toString("utf8")).toBe(originalText);
+  const sourceVersionRef = registered.sourceVersionRef;
+
+  await expect(uploadCard.getByRole("status")).toContainText("已登记；未解析、未清洗");
+  if (await dialog(page).isVisible()) {
+    await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  }
+
+  const row = page.locator(".data-table-host tbody tr", { hasText: sourceName }).first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(row).toContainText("已登记");
+  await expect(row).toContainText("未清洗");
+
+  const detailLink = uploadCard.getByRole("link", { name: "查看已登记资料", exact: true });
+  await expect(detailLink).toHaveAttribute(
+    "href",
+    new RegExp(`/projects/documents/${sourceVersionRef.reference.entityId}\\?version=`),
+  );
+  await detailLink.click();
+  await expect(page.getByRole("heading", { name: sourceName, level: 1 })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(new URL(page.url()).searchParams.get("version")).toBe(
+    sourceVersionRef.reference.versionId,
+  );
+  await expect(page.getByText("该资料版本尚无解析后的资料段集合")).toBeVisible();
+
+  await page.locator(".pjdd-original > summary").click();
+  await expect(page.getByRole("link", { name: "下载原件", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator(".original-view pre")).toHaveText(originalText);
+  await expect(page.locator(".original-view")).toContainText("text/plain");
+});
+
 test("接入任务呈现已登记来源的解析与清洗事实", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects/ingestion-tasks?project=${server.projectId}`);
   await selectProject(page);

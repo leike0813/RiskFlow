@@ -11,6 +11,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { IngestionFacts } from "./project/IngestionFacts";
+import { SourceUploadForm } from "./project/SourceUploadForm";
 import {
   DocumentCoverage,
   DOCUMENT_DELIVERY_LABEL,
@@ -163,6 +164,8 @@ function DocumentListContent() {
 
         <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
         <AgentContextNote />
+
+        <SourceUploadForm onRegistered={retry} />
 
         <PageStateView
           state={state}

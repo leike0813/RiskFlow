@@ -166,8 +166,9 @@ test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async
     .first();
   await expect(sourceRow).toBeVisible();
   await revealIdentifier(page, server.sourceAVersionEntityId);
-  // 无写操作入口
-  await expect(page.getByRole("button", { name: "登记资料" })).toHaveCount(0);
+  // 资料页提供首份资料接入入口；写操作只经统一确认提交，未确认前不发出上传请求。
+  await expect(page.getByRole("heading", { name: "接入资料", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认接入资料", exact: true })).toBeVisible();
 
   await sourceRow.click();
   await page.waitForURL(/\/projects\/documents\//);
@@ -522,13 +523,18 @@ test("处置角色已获知识读面、可读取机理条目", async ({ page }) 
   await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
 });
 
-test("viewer 可查看知识治理页但不具备追溯投影权限", async ({ page }) => {
+test("viewer 可查看知识治理页但不具备追溯投影与资料接入权限", async ({ page }) => {
   await login(page, server.viewerLogin, `/knowledge/mechanisms?project=${server.projectId}`);
   await revealIdentifier(page, "MEC-VDS-017");
   await expect(page.getByText("关联对象").first()).toBeVisible();
   await expect(
     page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
   ).toBeVisible();
+  await page.goto(`${server.origin}/projects/documents?project=${server.projectId}`);
+  await expect(page.getByRole("heading", { name: "接入资料", exact: true })).toBeVisible();
+  await expect(page.getByText(/需要工程资料写入权限/)).toBeVisible();
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "确认接入资料", exact: true })).toHaveCount(0);
 });
 
 /** 一次性故障注入：只影响这一次请求，后续走真实服务端。 */

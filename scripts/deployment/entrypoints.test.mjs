@@ -2864,6 +2864,13 @@ describe("部署基础输入装配", () => {
       config.retrievalQuality.datasets = [];
       config.documentConversion.mineru = null;
       config.localRoots.artifactRoot = join(root, "artifacts");
+      config.sourceOriginal = {
+        temporaryRoot: join(root, "original-preview"),
+        maxBytes: 104857600,
+        maxConcurrentReads: 2,
+        maxTemporaryBytes: 209715200,
+        timeoutMs: 120000,
+      };
       Object.assign(config.database, {
         host: postgres.app.host,
         port: postgres.app.port,
@@ -3163,6 +3170,160 @@ describe("部署基础输入装配", () => {
       });
       expect(noProcessing.statusCode).toBe(500);
       expect(noProcessing.json()).toMatchObject({ code: "TERMINAL_FAILURE" });
+      const sourceText = "合成工程原件：仅证明上传与读取，不包含已解析资料段。";
+      const uploadRequest = {
+        schemaVersion: "1",
+        commandId: "first-source-file",
+        idempotencyKey: "first-source-file",
+        issuedAt: now,
+        payload: {
+          projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+          spatialScopeRef: spatial.json().result.revision.spatialScopeRef,
+          sourceItemName: "合成首次文件",
+          sourceCategory: "engineering-document",
+          documentType: "工程概况",
+          sourceOrganization: "合成资料提供方",
+          formedAt: now,
+          occurredAt: now,
+          fileName: "工程概况.md",
+          mediaType: "text/plain",
+          contentBase64: Buffer.from(sourceText).toString("base64"),
+        },
+      };
+      const upload = (request = uploadRequest, cookie = headers.cookie, extra = {}) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/source-files",
+          headers: { ...headers, cookie },
+          payload: request,
+          ...extra,
+        });
+      const uploaded = await upload();
+      expect(uploaded.statusCode).toBe(200);
+      expect(uploaded.json()).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "register-source-delivery" },
+      });
+      const sourceRef = uploaded.json().result.sourceVersionRef;
+      expect((await upload()).json()).toEqual(uploaded.json());
+      const sourceCount = await postgres.adminPool.query(
+        "SELECT count(*)::int AS count FROM business.source_versions",
+      );
+      expect(sourceCount.rows[0].count).toBe(1);
+      const changedUpload = await upload({
+        ...uploadRequest,
+        payload: { ...uploadRequest.payload, sourceItemName: "changed" },
+      });
+      expect(changedUpload.statusCode).toBe(409);
+      const changedBytes = await upload({
+        ...uploadRequest,
+        payload: {
+          ...uploadRequest.payload,
+          contentBase64: Buffer.from("different source bytes").toString("base64"),
+        },
+      });
+      expect(changedBytes.statusCode).toBe(409);
+      const staleUpload = await upload({
+        ...uploadRequest,
+        commandId: "stale-upload",
+        idempotencyKey: "stale-upload",
+        payload: { ...uploadRequest.payload, projectRevisionRef: firstRef },
+      });
+      expect(staleUpload.statusCode).toBe(409);
+      expect((await upload(uploadRequest, adminCookie)).statusCode).toBe(404);
+      expect(
+        (
+          await upload(uploadRequest, headers.cookie, {
+            url: "/api/v1/projects/other-project/source-files",
+          })
+        ).statusCode,
+      ).toBe(404);
+      const anonymousHeaders = { ...headers };
+      delete anonymousHeaders.cookie;
+      expect(
+        (await upload(uploadRequest, headers.cookie, { headers: anonymousHeaders })).statusCode,
+      ).toBe(401);
+      expect((await upload({ ...uploadRequest, actorId: "forged" })).statusCode).toBe(400);
+      expect(
+        (
+          await upload({
+            ...uploadRequest,
+            payload: { ...uploadRequest.payload, contentBase64: "bad=" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(
+        (
+          await upload({
+            ...uploadRequest,
+            payload: { ...uploadRequest.payload, fileName: "file.exe" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(
+        (
+          await upload({
+            ...uploadRequest,
+            payload: {
+              ...uploadRequest.payload,
+              contentBase64: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64"),
+            },
+          })
+        ).statusCode,
+      ).toBe(413);
+      expect(
+        (
+          await upload({
+            ...uploadRequest,
+            payload: {
+              ...uploadRequest.payload,
+              spatialScopeRef: {
+                kind: "spatial-scope",
+                reference: { entityId: "unavailable-scope", versionId: "1" },
+              },
+            },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await upload(uploadRequest, headers.cookie, {
+            headers: { ...headers, origin: "https://other.invalid" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const catalog = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/queries/engineering-data.source-catalog",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          queryId: "first-upload-catalog",
+          requestedAt: now,
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+          payload: { pageSize: 25 },
+        },
+      });
+      expect(catalog.statusCode).toBe(200);
+      expect(JSON.stringify(catalog.json())).toContain("合成首次文件");
+      const originalUrl = `/api/v1/projects/first-project/sources/${encodeURIComponent(sourceRef.reference.entityId)}/versions/${encodeURIComponent(sourceRef.reference.versionId)}/original`;
+      const original = await host.app.inject({ method: "GET", url: originalUrl, headers });
+      expect(original.statusCode).toBe(200);
+      expect(original.body).toBe(sourceText);
+      expect(
+        (
+          await host.app.inject({
+            method: "GET",
+            url: originalUrl,
+            headers: { ...headers, cookie: adminCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+      const openapi = await host.app.inject({ method: "GET", url: "/api/v1/openapi.json" });
+      expect(
+        openapi.json().paths["/api/v1/projects/{projectId}/source-files"].post.requestBody,
+      ).toBeDefined();
     } finally {
       await host?.close();
       await postgres.close();

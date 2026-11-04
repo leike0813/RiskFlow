@@ -16,7 +16,10 @@ import { isDeepStrictEqual, TextDecoder, TextEncoder, parseArgs } from "node:uti
 import { pathToFileURL } from "node:url";
 import { setInterval, clearInterval } from "node:timers";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { SourceOriginalReaderV1 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
+import {
+  SourceOriginalReaderV1,
+  SourceFileUploadServiceV1,
+} from "../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../packages/adapters/dist/engineering-data/workspace/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
 import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
@@ -2472,6 +2475,23 @@ export const createDeploymentApiV1 = async (input) => {
   try {
     const ports = administrationOnly
       ? {
+          sourceFileUpload: new SourceFileUploadServiceV1({
+            access,
+            source: foundation.contextSource,
+            artifactStore,
+          }),
+          ...(config.sourceOriginal === undefined
+            ? {}
+            : {
+                sourceOriginal: new SourceOriginalReaderV1({
+                  access,
+                  source: foundation.contextSource,
+                  artifactStore,
+                  readManifest: foundation.readArtifactManifest,
+                  temporaryRoot: config.sourceOriginal.temporaryRoot,
+                  policy: config.sourceOriginal,
+                }),
+              }),
           systemAdministration: access.systemAdministration,
           projectAccessPresentation: access.projectAccessPresentation,
           projectWorkspaceAccess: access.projectWorkspaceAccess,
@@ -2496,6 +2516,11 @@ export const createDeploymentApiV1 = async (input) => {
           }),
         }
       : createDeploymentApiPortsV1({
+          sourceFileUpload: new SourceFileUploadServiceV1({
+            access,
+            source: foundation.contextSource,
+            artifactStore,
+          }),
           ...(config.sourceOriginal === undefined
             ? {}
             : {

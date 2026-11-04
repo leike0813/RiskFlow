@@ -2,6 +2,11 @@ import { Buffer } from "node:buffer";
 
 import { z, type ZodType } from "zod";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
+import {
+  SourceFileUploadRequestV1Schema,
+  SourceFileUploadResultV1Schema,
+} from "@riskflow/contracts/engineering-workspace";
+import type { SourceFileUploadPortV1 } from "@riskflow/core/engineering-data/context-source";
 
 import {
   ApplicableRuleSetAssemblyCommandV1Schema,
@@ -499,6 +504,7 @@ export type QualityProjectionCandidateSelectionV1 =
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
 export interface ApiPortsV1 {
+  readonly sourceFileUpload?: SourceFileUploadPortV1;
   readonly sourceOriginal?: SourceOriginalReadPortV1;
   readonly engineeringData?: EngineeringDataPortV1;
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
@@ -779,7 +785,8 @@ const invokeAssessmentEvaluate: HttpInvokerV1 = (ports, request) =>
   ports.riskAssessment?.evaluate(request as AssessmentEvaluationCommandV1) ??
   missingPort("riskAssessment");
 const invokeAssessmentScoring: HttpInvokerV1 = (ports, request) =>
-  ports.riskAssessment?.scoring?.(request as AssessmentScoringCommandV1) ?? missingPort("riskAssessment.scoring");
+  ports.riskAssessment?.scoring?.(request as AssessmentScoringCommandV1) ??
+  missingPort("riskAssessment.scoring");
 const invokeWarningOpen: HttpInvokerV1 = (ports, request) =>
   ports.warningResponse?.open(request as OpenWarningCommandV1) ?? missingPort("warningResponse");
 const invokeWarningRecommend: HttpInvokerV1 = (ports, request) =>
@@ -1030,7 +1037,11 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     AssessmentScoringResultV1Schema,
     "riskAssessment",
     invokeAssessmentScoring,
-    [["risk-assessment.prepare-scoring", "prepare-scoring"], ["risk-assessment.accept-scoring", "accept-scoring"], ["risk-assessment.revise-scoring", "revise-scoring"]],
+    [
+      ["risk-assessment.prepare-scoring", "prepare-scoring"],
+      ["risk-assessment.accept-scoring", "accept-scoring"],
+      ["risk-assessment.revise-scoring", "revise-scoring"],
+    ],
   ),
   ...commandRoutes(
     OpenWarningCommandV1Schema,
@@ -1662,6 +1673,14 @@ export const mapHttpError = (input: {
       return notFound(input.requestId, input.now);
     if (input.error.code === "ARTIFACT_TOO_LARGE")
       return requestTooLarge(input.requestId, input.now);
+    if (input.error.code === "ARTIFACT_IDEMPOTENCY_CONFLICT")
+      return failure({
+        status: 409,
+        requestId: input.requestId,
+        code: "IDEMPOTENCY_CONFLICT",
+        retryable: false,
+        occurredAt: asIso(input.now),
+      });
   }
   if (input.error instanceof AccessServiceError)
     return mapAccessError(input.error.details, input.requestId, input.now);
@@ -1858,6 +1877,7 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "source-file-upload"
   | "administration-identity"
   | "administration-queries"
   | "administration-commands"
@@ -2015,6 +2035,17 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["engineeringWorkspace"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-files",
+    kind: "source-file-upload" as const,
+    operationId: "engineering-data.upload-source-file",
+    requestSchema: SourceFileUploadRequestV1Schema,
+    resultSchema: SourceFileUploadResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceFileUpload"] as const,
   }),
   Object.freeze({
     method: "POST" as const,

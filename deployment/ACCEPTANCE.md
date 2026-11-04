@@ -43,7 +43,7 @@
 
 ## 首次管理启动
 
-没有工程绑定时，API 可按 `models: []`、`projectBindings: []` 与 `retrievalQuality.datasets: []` 启动正式管理能力，CLI 回执行 `stage: "administration-api"`。该路径允许初始管理员首次改密、维护账号和开通首个工程，只加载 API 数据库口令与鉴权 HMAC；首个工程开通不授予系统管理员业务正文权限，也不自动创建业务修订、规则或业务成果。管理启动不增加上传、清洗或知识发布能力，不能据此推定这些界面已存在，也不能作为完整业务验收证据。
+没有工程绑定时，API 可按 `models: []`、`projectBindings: []` 与 `retrievalQuality.datasets: []` 启动正式管理能力，CLI 回执行 `stage: "administration-api"`。该路径允许初始管理员首次改密、维护账号和开通首个工程，只加载 API 数据库口令与鉴权 HMAC；首个工程开通不授予系统管理员业务正文权限，也不自动创建业务修订、规则或业务成果。负责人可在登记工程和业务区段后，从资料页上传并登记原件；原件读取依赖 sourceOriginal 配置。上传不启动转换、清洗或知识发布，不能作为完整业务验收证据。
 
 为真实工程准备批准的绑定、模型、策略和数据集后，须显式重启 API 进入完整业务宿主，再启动 Worker；绑定非空时仍执行原完整装配与缺项拒绝。本页更新不声明该管理路径的真实浏览器验收或其他历史结论已经通过。
 
@@ -62,7 +62,7 @@
 `functional-run-config.example.json` 展示运行与五类 Agent 的观察结构。示例步骤名需逐项绑定本次运行计划的真实 `stepId` 与 captures；旧基础 run-config 示例未包含这些任务，不可直接拼接后声称完整配置。正式建议、执行/反馈、审计与 C04 全链另由所属查询补证，三类观察器不接受任意 DTO 的通用 status。
 
 1. 检查合成包：`pnpm acceptance:synthetic check --pack references/acceptance/synthetic-v1`。
-2. 完成显式初始化及迁移，准备真实授权工程、空间、原始资料及元信息工件。正式资料登记消费已存在的工件；当前 HTTP 没有上传/转换入口，不能把登记回执当作资料已完成转换。
+2. 完成显式初始化及迁移，准备真实授权工程和空间。用户可从 Web 的资料接入表单上传原件、填写来源元数据并确认登记；正式登记仍消费服务端创建的工件，转换另由所属入口执行，不能把上传或登记回执当作资料已完成转换。
 3. 按原 Schema 导入并审核业务定义及运行策略。模型只接收有资格的资料正文，`expected.json`、场景标签和验收报告不得作为模型输入。
 4. 为 PDF、扫描 PDF、PNG/JPEG 与 DOCX 提供 MinerU 官网精准 v4 配置和专用 token；MiniMax key 不能用于 MinerU。XLSX/CSV 使用原生解析。官网实际 ZIP 必须核验后冻结消费字段，未知结构严格拒绝。
 5. 装配完整生产 provider 后启动 API、独立 Worker 与同源 HTTPS Web。依赖缺失或策略漂移时不得声明就绪。

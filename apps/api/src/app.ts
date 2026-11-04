@@ -11,6 +11,10 @@ import {
 } from "@riskflow/core/access";
 import {
   AccessCommandResultV1Schema,
+  SourceFileUploadRequestV1Schema,
+  SourceFileUploadResultV1Schema,
+  SOURCE_FILE_HTTP_MAX_BYTES_V1,
+  SOURCE_FILE_MAX_BYTES_V1,
   EngineeringWorkspaceCommandRequestV1Schema,
   EngineeringWorkspaceReadRequestV1Schema,
   ProjectWorkspaceAccessCommandRequestV1Schema,
@@ -553,6 +557,30 @@ const runSystem = async (input: {
   if (sessionError !== undefined) return sessionError;
   input.reply.header("cache-control", "no-store");
   try {
+    if (input.entry.kind === "source-file-upload") {
+      const upload = input.ports.sourceFileUpload;
+      if (upload === undefined) throw new HttpTransportError(notFound(input.requestId, input.now));
+      const raw = input.request.body as { payload?: { contentBase64?: unknown } } | undefined;
+      if (
+        typeof raw?.payload?.contentBase64 === "string" &&
+        raw.payload.contentBase64.length > 4 * Math.ceil(SOURCE_FILE_MAX_BYTES_V1 / 3)
+      )
+        throw new HttpTransportError(requestTooLarge(input.requestId, input.now));
+      const body = SourceFileUploadRequestV1Schema.parse(input.request.body);
+      const result = SourceFileUploadResultV1Schema.parse(
+        await upload.upload({
+          ...body,
+          sessionToken: token as string,
+          projectId: pathProjectId(input.request),
+        }),
+      );
+      if (result.kind === "failed")
+        return responseFailure(
+          input.reply,
+          mapHttpError({ error: result.error, requestId: input.requestId, now: input.now }),
+        );
+      return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
+    }
     if (input.entry.kind === "engineering-workspace-commands") {
       const workspace = input.ports.engineeringWorkspace;
       if (workspace === undefined)
@@ -956,7 +984,12 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
         now: requestNow(clock),
       });
     if (entry.method === "GET") app.get(entry.path, handler);
-    else app.post(entry.path, handler);
+    else
+      app.post(
+        entry.path,
+        entry.kind === "source-file-upload" ? { bodyLimit: SOURCE_FILE_HTTP_MAX_BYTES_V1 } : {},
+        handler,
+      );
   }
 
   // CH-2 入口能力读面（design D-07）：Cookie 保护、无 body/query、响应只读入口资格。

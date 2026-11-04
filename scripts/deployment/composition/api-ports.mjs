@@ -487,6 +487,9 @@ export const createDeploymentApiPortsV1 = (options) => {
   const reviewTodoRead = createReviewTodoReadService(searchDockOptions);
 
   const ports = {
+    ...(options.sourceFileUpload === undefined
+      ? {}
+      : { sourceFileUpload: options.sourceFileUpload }),
     ...(options.sourceOriginal === undefined ? {} : { sourceOriginal: options.sourceOriginal }),
     // engineeringData 端口就是同一真实 context-source registry 的原端口。
     engineeringData: options.contextSource,

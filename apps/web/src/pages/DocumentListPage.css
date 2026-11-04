@@ -36,3 +36,83 @@
   border-color: var(--blue);
   color: var(--blue);
 }
+
+.pjdl-upload-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.pjdl-upload-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pjdl-upload-field input,
+.pjdl-upload-field select {
+  min-height: var(--control-height);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+}
+
+.pjdl-upload-field > label {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pjdl-upload-field small,
+.pjdl-upload-note,
+.pjdl-upload-status {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pjdl-upload-wide {
+  grid-column: 1 / -1;
+}
+
+.pjdl-upload-status,
+.pjdl-upload-success {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.pjdl-upload-error {
+  margin: 0;
+  color: var(--error);
+  font-size: var(--text-sm);
+}
+
+.pjdl-upload-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.pjdl-upload-success {
+  padding: var(--space-3);
+  border-left: 3px solid var(--success);
+  background: var(--surface-subtle);
+}
+
+.pjdl-upload-success p {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .pjdl-upload-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pjdl-upload-wide {
+    grid-column: auto;
+  }
+}

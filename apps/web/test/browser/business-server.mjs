@@ -32,6 +32,7 @@ import {
   createAssessmentEntryContextReadPort,
   createPostgresEngineeringContextSourceRegistry,
   SourceOriginalReaderV1,
+  SourceFileUploadServiceV1,
 } from "../../../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresMonitoringStore } from "../../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import {
@@ -5876,6 +5877,11 @@ export const startBusinessBrowserServer = async ({
     const api = buildApi({
       access,
       ports: {
+        sourceFileUpload: new SourceFileUploadServiceV1({
+          access,
+          source: registry,
+          artifactStore,
+        }),
         // CH-4 工程工作区：只组合所属领域的真实窄读，不在夹具里另造接入关系。
         engineeringWorkspace: createPostgresEngineeringWorkspaceAdapter({
           access,

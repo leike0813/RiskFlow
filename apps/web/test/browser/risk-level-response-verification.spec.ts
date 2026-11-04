@@ -86,7 +86,7 @@ const closeConfirmationDialog = async (page) => {
   const dialog = page.getByRole("dialog");
   await expect(async () => {
     if (!(await dialog.isVisible().catch(() => false))) return;
-    const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+    const cancel = dialog.getByRole("button", { name: /^(关闭|取消)$/ });
     if (!(await cancel.isEnabled({ timeout: 1_000 }).catch(() => false))) return;
     await cancel.click({ timeout: 2_000 });
     await expect(dialog).toHaveCount(0);

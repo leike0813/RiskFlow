@@ -1008,7 +1008,16 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       .selectAll()
       .where("project_id", "=", query.projectId)
       .executeTakeFirst();
-    if (identity === undefined) return failed(readDenied(query.queryId, query.kind));
+    if (identity === undefined)
+      return succeeded(
+        EngineeringDataCatalogSuccessV1Schema.parse({
+          kind: "context-read",
+          projectId: query.projectId,
+          contextStatus: "preparing",
+          missingApplicabilityDimensions: Object.values(APPLICABILITY_DIMENSION_BY_FIELD),
+          spatialScopes: [],
+        }),
+      );
     const revision = await this.#db
       .selectFrom("business.engineering_project_revisions")
       .selectAll()

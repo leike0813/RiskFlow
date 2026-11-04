@@ -35,7 +35,11 @@ import {
   type SystemSpatialScopeView,
 } from "../../api/agentAuditOperations";
 import { clientError } from "../../api/client";
-import { ProjectOpeningForm } from "../project/ProjectOpeningForm";
+import {
+  newProjectId,
+  ProjectOpeningForm,
+  type ProjectOpeningInputV1,
+} from "../project/ProjectOpeningForm";
 import type { CommandConfirmationPlanV1 } from "../../shared/confirmation";
 import {
   ACCOUNT_STATUS_LABEL,
@@ -175,6 +179,10 @@ export default function AccessPage() {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [resetAccountId, setResetAccountId] = useState<string | null>(null);
+  const [projectDraft, setProjectDraft] = useState<ProjectOpeningInputV1>(() => ({
+    projectId: newProjectId(),
+    initialRiskManagerAccountId: "",
+  }));
 
   // --- 成员修订草稿 ---
   const [selectedMembershipKey, setSelectedMembershipKey] = useState<string | null>(null);
@@ -291,6 +299,9 @@ export default function AccessPage() {
     setLoginName("");
     setDisplayName("");
     setResetAccountId(null);
+    if (current.action === "open-project") {
+      setProjectDraft({ projectId: newProjectId(), initialRiskManagerAccountId: "" });
+    }
     reloadAll();
   };
 
@@ -593,6 +604,8 @@ export default function AccessPage() {
                             }))}
                             disabled={!can("open-project")}
                             disabledHint={actionHint("open-project")}
+                            draft={projectDraft}
+                            onDraftChange={setProjectDraft}
                             onSubmit={(input) => {
                               const manager = accountList.find(
                                 (account) =>
@@ -1114,6 +1127,7 @@ export default function AccessPage() {
                   }}
                   requiredPermission={{ kind: "system", action: pendingIntent.action }}
                   scope={scope}
+                  autoOpen
                   intentRevision={JSON.stringify([
                     pendingIntent.commandId,
                     loginName,

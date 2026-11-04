@@ -17,6 +17,8 @@ import { pathToFileURL } from "node:url";
 import { setInterval, clearInterval } from "node:timers";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { SourceOriginalReaderV1 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
+import { createPostgresEngineeringWorkspaceAdapter } from "../../packages/adapters/dist/engineering-data/workspace/index.js";
+import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
 import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
 import {
   AuthorizationContextV1Schema,
@@ -2473,6 +2475,25 @@ export const createDeploymentApiV1 = async (input) => {
           systemAdministration: access.systemAdministration,
           projectAccessPresentation: access.projectAccessPresentation,
           projectWorkspaceAccess: access.projectWorkspaceAccess,
+          engineeringDataCatalog: createPostgresEngineeringDataCatalogAdapter({
+            db: foundation.runtime.db,
+            access,
+            artifactStore,
+            resolvers: {
+              resolveReadQuery: foundation.contextSource.resolveReadQuery.bind(
+                foundation.contextSource,
+              ),
+              resolveSnapshotQuery: foundation.monitoringStore.resolveSnapshotQuery.bind(
+                foundation.monitoringStore,
+              ),
+            },
+          }),
+          engineeringWorkspace: createPostgresEngineeringWorkspaceAdapter({
+            access,
+            contextSource: foundation.contextSource,
+            conversions: foundation.documentConverter,
+            monitoring: foundation.monitoringStore,
+          }),
         }
       : createDeploymentApiPortsV1({
           ...(config.sourceOriginal === undefined

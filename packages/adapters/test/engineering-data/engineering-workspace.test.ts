@@ -16,6 +16,7 @@ describe("C11/C12 工程工作区窄读适配器", () => {
   let fixture: EngineeringContextSourcePostgresFixture;
   let managerSessionToken = "";
   let workspace: ReturnType<typeof createPostgresEngineeringWorkspaceAdapter>;
+  let basicWorkspace: ReturnType<typeof createPostgresEngineeringWorkspaceAdapter>;
 
   beforeAll(async () => {
     fixture = await startEngineeringContextSourceFixture({ now: () => new Date(now) });
@@ -86,6 +87,16 @@ describe("C11/C12 工程工作区窄读适配器", () => {
       },
       monitoring: fixture.monitoringStore,
     });
+    basicWorkspace = createPostgresEngineeringWorkspaceAdapter({
+      access: fixture.access,
+      contextSource: fixture.registry,
+      conversions: {
+        listBySourceVersion: async () => [],
+        readRecordByRef: async () => undefined,
+        readFailureSummary: async () => undefined,
+      },
+      monitoring: fixture.monitoringStore,
+    });
   }, 240_000);
 
   afterAll(async () => {
@@ -111,6 +122,32 @@ describe("C11/C12 工程工作区窄读适配器", () => {
     if (result.result.kind !== "context") return;
     expect(result.result.project).toBeNull();
     expect(result.result.spatial).toBeNull();
+  });
+
+  it("基础维护不依赖清洗 reader，缺少处理依赖时不伪造空处理结果", async () => {
+    const query = {
+      queryId: "basic-workspace-read",
+      requestedAt: now,
+      sessionToken: managerSessionToken,
+      projectId,
+    };
+    expect(await basicWorkspace.read({ ...query, payload: { kind: "context" } })).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "context" },
+    });
+    expect(
+      await basicWorkspace.read({
+        ...query,
+        queryId: "basic-workspace-ingestion",
+        payload: {
+          kind: "ingestion",
+          subject: {
+            kind: "source-version",
+            reference: { entityId: "unregistered", versionId: "1" },
+          },
+        },
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "TERMINAL_FAILURE" } });
   });
 
   it("修订后当前修订可读，历史修订按精确版本保留且不改写当前", async () => {

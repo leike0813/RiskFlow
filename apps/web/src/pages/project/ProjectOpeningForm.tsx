@@ -23,11 +23,14 @@ export interface ProjectOpeningFormPropsV1 {
   readonly accounts: readonly ProjectOpeningAccountOptionV1[];
   readonly disabled?: boolean;
   readonly disabledHint?: string | undefined;
+  /** 由页面持有 draft 时传入；缺省时由表单自己持有。 */
+  readonly draft?: ProjectOpeningInputV1;
+  readonly onDraftChange?: (draft: ProjectOpeningInputV1) => void;
   readonly onSubmit: (input: ProjectOpeningInputV1) => void;
 }
 
 /** 新身份生成一次即可：工程标识由服务端按同一标识建档，不接受手输既有工程。 */
-const newProjectId = (): string => {
+export const newProjectId = (): string => {
   const random =
     typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12)
@@ -39,12 +42,22 @@ export function ProjectOpeningForm({
   accounts,
   disabled = false,
   disabledHint,
+  draft,
+  onDraftChange,
   onSubmit,
 }: ProjectOpeningFormPropsV1) {
-  const [projectId, setProjectId] = useState(newProjectId);
-  const [initialRiskManagerAccountId, setInitialRiskManagerAccountId] = useState("");
+  const [localDraft, setLocalDraft] = useState<ProjectOpeningInputV1>(() => ({
+    projectId: newProjectId(),
+    initialRiskManagerAccountId: "",
+  }));
+  const currentDraft = draft ?? localDraft;
+  const updateDraft = (next: ProjectOpeningInputV1) => {
+    if (onDraftChange === undefined) setLocalDraft(next);
+    else onDraftChange(next);
+  };
   const active = accounts.filter((account) => account.status === "active");
-  const incomplete = projectId.trim() === "" || initialRiskManagerAccountId === "";
+  const incomplete =
+    currentDraft.projectId.trim() === "" || currentDraft.initialRiskManagerAccountId === "";
   return (
     <div className="pjwf-form">
       <div className="pjwf-field">
@@ -52,8 +65,8 @@ export function ProjectOpeningForm({
         <input
           id="pjwf-project-id"
           className="mono"
-          value={projectId}
-          onChange={(event) => setProjectId(event.target.value)}
+          value={currentDraft.projectId}
+          onChange={(event) => updateDraft({ ...currentDraft, projectId: event.target.value })}
           readOnly={false}
         />
         <p className="pjwf-note">新建时生成一次，可复制后用于其它配置。</p>
@@ -62,8 +75,13 @@ export function ProjectOpeningForm({
         <label htmlFor="pjwf-initial-manager">初始工程风险负责人</label>
         <select
           id="pjwf-initial-manager"
-          value={initialRiskManagerAccountId}
-          onChange={(event) => setInitialRiskManagerAccountId(event.target.value)}
+          value={currentDraft.initialRiskManagerAccountId}
+          onChange={(event) =>
+            updateDraft({
+              ...currentDraft,
+              initialRiskManagerAccountId: event.target.value,
+            })
+          }
         >
           <option value="">请选择系统账号</option>
           {active.map((account) => (
@@ -83,8 +101,8 @@ export function ProjectOpeningForm({
         title={disabled ? disabledHint : undefined}
         onClick={() =>
           onSubmit({
-            projectId: projectId.trim(),
-            initialRiskManagerAccountId,
+            projectId: currentDraft.projectId.trim(),
+            initialRiskManagerAccountId: currentDraft.initialRiskManagerAccountId,
           })
         }
       >

@@ -199,7 +199,7 @@ export interface PostgresEngineeringWorkspaceAdapterOptionsV1 {
   readonly access: WorkspaceAccessV1;
   readonly contextSource: WorkspaceContextSourceReaderV1;
   readonly conversions: WorkspaceConversionReaderV1;
-  readonly cleaning: WorkspaceCleaningReaderV1;
+  readonly cleaning?: WorkspaceCleaningReaderV1;
   readonly monitoring: WorkspaceMonitoringReaderV1;
 }
 
@@ -461,7 +461,7 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
   readonly #access: WorkspaceAccessV1;
   readonly #contextSource: WorkspaceContextSourceReaderV1;
   readonly #conversions: WorkspaceConversionReaderV1;
-  readonly #cleaning: WorkspaceCleaningReaderV1;
+  readonly #cleaning: WorkspaceCleaningReaderV1 | undefined;
   readonly #monitoring: WorkspaceMonitoringReaderV1;
 
   constructor(options: PostgresEngineeringWorkspaceAdapterOptionsV1) {
@@ -738,6 +738,8 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
     const payload = request.payload;
     if (payload.kind !== "ingestion")
       return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
+    if (this.#cleaning === undefined)
+      return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
     const limit = pageSizeOf(payload.pageSize);
     const after = cursorFor(request)?.position;
     const subject = payload.subject;
@@ -944,6 +946,8 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
     if (payload.kind !== "cleaning-exclusions") {
       return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
     }
+    if (this.#cleaning === undefined)
+      return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
     const limit = pageSizeOf(payload.pageSize);
     const cursor = cursorFor(request);
     if (payload.subject.kind === "source-version")

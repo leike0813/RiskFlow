@@ -376,7 +376,7 @@ const ContextSelectors = ({
     engineering === null
       ? null
       : engineering.state.kind === "forbidden"
-        ? "无权访问该工程"
+        ? "当前无法访问工程上下文"
         : engineering.state.kind === "error"
           ? "工程上下文读取失败"
           : engineering.state.kind === "loading"

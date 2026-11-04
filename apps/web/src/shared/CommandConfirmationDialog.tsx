@@ -197,7 +197,7 @@ export const CommandConfirmationDialog = <TRequest,>({
       {state.kind === "succeeded" ? <p data-confirmation-state="succeeded">命令已提交</p> : null}
       <div className="dialog-actions">
         <button ref={cancelRef} type="button" onClick={onCancel} disabled={submitting}>
-          取消
+          {state.kind === "succeeded" ? "关闭" : "取消"}
         </button>
         {state.kind === "retryable-failure" && plan !== undefined ? (
           <button type="button" onClick={() => onRetry?.(plan)} disabled={!canRetry}>

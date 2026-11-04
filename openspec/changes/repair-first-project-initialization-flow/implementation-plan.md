@@ -17,13 +17,14 @@ Base `3d804139d3c08205513b08b349f3511db61ed162`；直接依赖已归档 `enable-
 
 | IP-ID | Scenario | 文件与符号 | 精确变化 |
 | --- | --- | --- | --- |
-| IP-01 | IF-S01～04、07 | `scripts/deployment/start.mjs` createDeploymentApiV1 | 无绑定分支注入现有 engineeringWorkspace，消费真实基础宿主四个 provider；完整分支不放宽 |
+| IP-01 | IF-S01～04、07 | `scripts/deployment/start.mjs` createDeploymentApiV1 | 无绑定分支注入现有 engineeringWorkspace 和 engineeringDataCatalog，后者承载 Web 壳层已有 context-read；均消费真实基础宿主 provider，完整分支不放宽 |
 | IP-01 | IF-S01～04 | `packages/adapters/src/engineering-data/workspace/postgres-engineering-workspace-adapter.ts` options/readIngestion/readCleaningExclusions | cleaning 可选，需它的读取先返回原 TERMINAL_FAILURE；其它方法不造替身 |
 | IP-01 | IF-S01～04、07 | `scripts/deployment/entrypoints.test.mjs` 空白安装真实管理 HTTP 用例 | 增加负责人修订工程、当前/历史读回、空间修订、同键重试、拒绝管理员/非成员，以及未配置处理失败 |
 | IP-01 | IF-S03 | `packages/adapters/test/engineering-data/engineering-workspace.test.ts` | 扩展现有 fixture 验证无 cleaning 的基础读写可用、处理读取失败 |
 | IP-02 | IF-S05～06 | `apps/web/src/pages/ops/AccessPage.tsx`、`pages/project/ProjectOpeningForm.tsx` | 工程 draft 父层持有，账号刷新保持，开通成功重置；pendingIntent 后自动进入唯一确认 |
 | IP-02 | IF-S06 | `apps/web/src/components/ConfirmButton.tsx`、`shared/CommandConfirmationDialog.tsx` | 首次自动打开支持在原 invalidation effects 后生效且仅一次；成功态关闭不作取消 |
 | IP-02 | IF-S05～06 | `apps/web/test/browser/agent-audit-operations.spec.ts`、`apps/web/test/confirmation.test.ts` | 调整旧三击路径并验证取消零请求、单次提交、标识稳定；只在需要时扩展对应确认测试 |
+| IP-02 | IF-S06 | `apps/web/test/browser/engineering-workspace.spec.ts`、`identification-review.spec.ts`、`assessment-warning-response.spec.ts`、`risk-level-response-verification.spec.ts` | 共享确认的成功关闭 helper 适配“关闭”，失败/取消路径仍保持原动作；不改变业务用例范围 |
 | IP-03 | IF-S08～10 | `apps/web/src/app/App.tsx`、`shell/AppShell.tsx` | 无工程门禁提供角色适用引导与真实入口；工程安全隐藏态不肯定断言缺权 |
 | IP-03 | IF-S11～12 | `apps/web/src/main.tsx` onLogout | 只在实际登出成功后导航不带旧 next 的通用登录入口，失败维持原状态 |
 | IP-03 | IF-S08～12 | `apps/web/test/ssr-shells.test.tsx`、`browser/read-only.spec.ts`、`browser/view-mode.spec.ts` | 复用现有断言验证无工程引导、显式退出与匿名深链分别成立 |
@@ -31,6 +32,8 @@ Base `3d804139d3c08205513b08b349f3511db61ed162`；直接依赖已归档 `enable-
 | IP-04 | 新轮起点 | `references/acceptance/cw-v2-ui-20261104/验收记录.md`、新轮同级记录 | 旧轮阻塞与修复引用保留，新轮只初始化管理员并打开可见登录页 |
 
 ## 4. 调用与副作用顺序
+
+IP-01 / IF-S01、IF-S07 还联动 `packages/adapters/src/engineering-data/catalog/postgres-engineering-data-catalog-adapter.ts` 的 readContext：原 C06 授权成功且无首修订身份时返回现有 preparing 缺项投影；坏当前引用仍失败。由 entrypoints 真实 HTTP 用例覆盖初始读取及修订后真实引用，不新增协议。
 
 工程命令：Cookie 会话 → 原 C06 当前资格 → C11 reviseContext → 原事务、版本与幂等、审计及事件 → 原工作区读回。任何失败保留已有事实，不自动换预期版本。UI 确认只冻结一次身份与载荷，输入/路由/认证变化令未提交确认失效，成功结果只关闭展示。
 

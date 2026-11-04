@@ -3025,6 +3025,144 @@ describe("部署基础输入装配", () => {
         "SELECT count(*)::int AS count FROM business.local_accounts",
       );
       expect(accountCount.rows[0].count).toBe(2);
+      const workspace = async (id, payload, mode = "queries", cookie = headers.cookie) =>
+        host.app.inject({
+          method: "POST",
+          url: `/api/v1/projects/first-project/engineering-workspace/${mode}`,
+          headers: { ...headers, cookie },
+          payload:
+            mode === "commands"
+              ? { commandId: id, idempotencyKey: id, issuedAt: now, payload }
+              : { queryId: id, requestedAt: now, payload },
+        });
+      const now = new Date().toISOString();
+      const shellContext = async (id) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/queries/engineering-data.context-read",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            queryId: id,
+            requestedAt: now,
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload: {},
+          },
+        });
+      const initialContext = await shellContext("initial-project-shell-context");
+      expect(initialContext.statusCode).toBe(200);
+      expect(initialContext.json()).toMatchObject({
+        result: { kind: "context-read", contextStatus: "preparing", spatialScopes: [] },
+      });
+      expect(initialContext.json().result.missingApplicabilityDimensions).toHaveLength(3);
+      expect(initialContext.json().result.currentProjectRevisionRef).toBeUndefined();
+      const projectPayload = {
+        kind: "project",
+        expectedVersion: "none",
+        name: "合成首次工程",
+        lifecycle: "preparing",
+        applicabilityMetadata: {
+          constructionMethod: "synthetic-method",
+          stratumCondition: "synthetic-stratum",
+          engineeringStage: "synthetic-preparation",
+        },
+        effectivePeriod: { validFrom: now },
+      };
+      const first = await workspace("first-project-revision", projectPayload, "commands");
+      expect(first.statusCode).toBe(200);
+      expect(first.json()).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "project-revision" },
+      });
+      const firstRef = first.json().result.revision.projectRevisionRef;
+      const repeated = await workspace("first-project-revision", projectPayload, "commands");
+      expect(repeated.json()).toEqual(first.json());
+      const updated = await workspace(
+        "second-project-revision",
+        { ...projectPayload, expectedVersion: firstRef.reference, name: "合成首次工程（修订）" },
+        "commands",
+      );
+      expect(updated.statusCode).toBe(200);
+      const stale = await workspace("stale-project-revision", projectPayload, "commands");
+      expect(stale.statusCode).not.toBe(200);
+      const historical = await workspace("first-project-history", {
+        kind: "context",
+        projectRevisionRef: firstRef,
+      });
+      expect(historical.json()).toMatchObject({
+        kind: "succeeded",
+        result: { project: { name: "合成首次工程", projectRevisionRef: firstRef } },
+      });
+      const current = await workspace("current-project-context", { kind: "context" });
+      expect(current.json()).toMatchObject({
+        result: { project: { name: "合成首次工程（修订）" } },
+      });
+      const shellReadback = await shellContext("project-shell-after-revision");
+      expect(shellReadback.json()).toMatchObject({
+        result: { currentProjectRevisionRef: updated.json().result.revision.projectRevisionRef },
+      });
+      const scopes = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/access/queries",
+        headers,
+        payload: {
+          kind: "spatial-scopes",
+          queryId: "initial-project-scopes",
+          requestedAt: now,
+          projectId: "first-project",
+          pageSize: 25,
+        },
+      });
+      expect(scopes.statusCode).toBe(200);
+      const scope = scopes.json().result.items[0].scopeRef;
+      const spatial = await workspace(
+        "initial-spatial-revision",
+        {
+          kind: "spatial",
+          spatialScopeRef: { kind: "spatial-scope", reference: scope },
+          projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+          expectedVersion: "none",
+          name: "合成入站区段",
+          worksiteLocation: "合成工点",
+          applicabilityOverrides: {},
+          status: "active",
+          effectivePeriod: { validFrom: now },
+        },
+        "commands",
+      );
+      expect(spatial.statusCode).toBe(200);
+      const spatialRead = await workspace("read-initial-spatial", {
+        kind: "context",
+        scopeId: scope.entityId,
+      });
+      expect(spatialRead.json()).toMatchObject({ result: { spatial: { name: "合成入站区段" } } });
+      const administrator = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/login",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          loginAttemptId: "verify-no-admin-business-access",
+          loginName: "fresh-admin",
+          password: "synthetic-password-changed",
+        },
+      });
+      const adminCookie = administrator.headers["set-cookie"].split(";")[0];
+      const noAdminBusiness = await workspace(
+        "admin-cannot-read-project",
+        { kind: "context" },
+        "queries",
+        adminCookie,
+      );
+      expect(noAdminBusiness.statusCode).toBe(404);
+      const noProcessing = await workspace("unconfigured-processing", {
+        kind: "cleaning-exclusions",
+        resultRef: { kind: "route-decision", reference: { entityId: "absent", versionId: "1" } },
+        subject: { kind: "source-version", reference: { entityId: "absent", versionId: "1" } },
+      });
+      expect(noProcessing.statusCode).toBe(500);
+      expect(noProcessing.json()).toMatchObject({ code: "TERMINAL_FAILURE" });
     } finally {
       await host?.close();
       await postgres.close();

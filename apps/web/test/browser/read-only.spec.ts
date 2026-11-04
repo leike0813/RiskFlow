@@ -74,6 +74,8 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
+  // 本文件核对完整领域事实；默认简洁视图的折叠行为由 view-mode 用例覆盖。
+  await page.getByRole("button", { name: "完整视图", exact: true }).click();
 };
 
 const openDetails = async (details) => {
@@ -685,8 +687,8 @@ test("会话自省严格拒绝畸形响应，真实确认失效的注销进入�
   await userMenu.getByRole("button", { name: "登出", exact: true }).click();
   await expect(userMenu.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
   await userMenu.getByRole("button", { name: "重试登出", exact: true }).click();
-  await page.waitForURL(/\/login\?next=/);
-  expect(new URL(page.url()).searchParams.get("next")).toBe(deepLink);
+  await page.waitForURL((url) => url.pathname === "/login");
+  expect(new URL(page.url()).searchParams.get("next")).toBeNull();
   await page.unroute("**/api/v1/session/logout");
 });
 
@@ -718,7 +720,7 @@ test("注销失败保持现有会话并可重试，真实注销后才进入匿�
   await test.step("真实注销成功后进入匿名", async () => {
     await page.unroute("**/api/v1/session/logout");
     await userMenu.getByRole("button", { name: "重试登出", exact: true }).click();
-    await page.waitForURL(/\/login\?next=/);
+    await page.waitForURL((url) => url.pathname === "/login");
     await expect(page.locator("main .page")).toHaveCount(0);
   });
 });
@@ -753,7 +755,7 @@ test("注销进行中不重复提交，延迟成功响应只结束一次会话",
     releaseLate();
   }
   await test.step("唯一注销请求完成后进入匿名", async () => {
-    await page.waitForURL(/\/login\?next=/);
+    await page.waitForURL((url) => url.pathname === "/login");
     expect(calls).toBe(1);
   });
 });

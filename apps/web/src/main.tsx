@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, useLocation } from "react-router-dom";
+import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 
 import type { ModuleCapabilityV1, ProjectRevisionRefV1 } from "@riskflow/contracts/ports";
 
@@ -134,6 +134,7 @@ const NO_PROJECT_CAPABILITIES_V1: ProjectCapabilitiesV1 = Object.freeze({ kind: 
 
 const AppRoot = (): ReactNode => {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   // 入口初态是 checking：恢复完成前既不跳登录页，也不发任何业务查询。
   const [session, setSession] = useState<SessionStateV1>({ kind: "checking" });
   const memberSessionKey =
@@ -471,6 +472,7 @@ const AppRoot = (): ReactNode => {
               onLogout={async () => {
                 // 注销失败必须抛出：外壳据此保留会话并提供重试。
                 await client.logout(new AbortController().signal);
+                navigate("/login", { replace: true });
                 restoreSession();
               }}
               routeContent={routeContent}

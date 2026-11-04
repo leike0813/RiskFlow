@@ -180,6 +180,16 @@ describe("C10 Web shell SSR 结构", () => {
       />,
     );
     expect(noProject).toContain('data-page-state="empty"');
+    expect(noProject).not.toContain('href="/ops/access"');
+    const administratorStart = renderToStaticMarkup(
+      <App
+        pathname="/overview"
+        session={{ kind: "authenticated", metadata }}
+        capabilities={availableCapabilities}
+        systemAdministrator
+      />,
+    );
+    expect(administratorStart).toContain('href="/ops/access"');
 
     const forbidden = renderToStaticMarkup(
       <App

@@ -15,7 +15,7 @@
 
 ## 2. 日常启停
 
-安装可能处于两种实际装配：`projectBindings` 为空时只启动管理 API，CLI 回执为 `stage: "administration-api"`；绑定非空时 API 与 Worker 才使用完整业务宿主。管理启动实际只加载 API 数据库口令与鉴权 HMAC，不读取工程策略、检索数据集、模型或 checkpointer 凭据，也不启动 Worker。首个工程开通后，须按真实工程准备批准的绑定、模型、策略及数据集并显式重启，不能把管理就绪写成业务就绪。详细前置见[部署准备](../docs/operations/deployment.md)。
+安装可能处于两种实际装配：`projectBindings` 为空时启动管理与基础工程维护 API，CLI 回执为 `stage: "administration-api"`；绑定非空时 API 与 Worker 才使用完整业务宿主。管理启动实际只加载 API 数据库口令与鉴权 HMAC，不读取工程策略、检索数据集、模型或 checkpointer 凭据，也不启动 Worker。首个工程开通后，负责人可以直接登记工程与空间修订；推理运行仍须按真实工程准备批准的绑定、模型、策略及数据集并显式重启。不能把基础维护就绪写成完整业务就绪。详细前置见[部署准备](../docs/operations/deployment.md)。
 
 启用原件读取时按配置示例提供`sourceOriginal`：专用绝对暂存根、maxBytes=104857600、maxConcurrentReads=2、maxTemporaryBytes=209715200、timeoutMs=120000。暂存不是第二份永久原件或备份；API完整核验C04后才传输，取消/失败清理，请勿让其他服务共用该根。PDF所需worker/CMap/字体资源须随Web构建提供；不依赖CDN。Electron使用系统证书信任链，勿以忽略证书错误替代CA配置。
 

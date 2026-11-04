@@ -325,7 +325,7 @@ test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版�
     expect(result.kind).toBe("spatial-revision");
     // 空间页刷新时 ConfirmButton 仍挂载，成功框可能保留；已按正式响应确认成功后关闭以继续输入。
     if (await dialog(page).isVisible()) {
-      await dialog(page).getByRole("button", { name: "取消", exact: true }).click();
+      await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
     }
     return result.revision;
   };

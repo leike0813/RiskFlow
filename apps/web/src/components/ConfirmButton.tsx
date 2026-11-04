@@ -30,6 +30,8 @@ export type ConfirmButtonPropsV1<TRequest> = Readonly<{
   scope: CommandConfirmationScopeV1 | undefined;
   /** 调用方在输入变化时更新，使旧计划失效并要求重新确认。 */
   intentRevision: string;
+  /** 表单桥接：挂载后按当前冻结计划自动打开一次，供用户在控件上直接确认。 */
+  autoOpen?: boolean;
   onSucceeded?: (result: CommandConfirmationResultV1) => void;
   onClosed?: () => void;
 }>;
@@ -50,6 +52,7 @@ export function ConfirmButton<TRequest>({
   submit,
   scope,
   intentRevision,
+  autoOpen = false,
   onSucceeded,
   onClosed,
 }: ConfirmButtonPropsV1<TRequest>) {
@@ -58,6 +61,7 @@ export function ConfirmButton<TRequest>({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const location = useContext(UNSAFE_LocationContext);
   const pathname = location?.location.pathname;
+  const autoOpened = useRef(false);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
   const previousKind = useRef(state.kind);
@@ -77,6 +81,11 @@ export function ConfirmButton<TRequest>({
     controller.invalidate(undefined);
     sync();
   }, [controller, intentRevision, pathname, sync]);
+  useEffect(() => {
+    if (!autoOpen || autoOpened.current || availability.kind !== "allowed") return;
+    autoOpened.current = true;
+    if (controller.open(createPlan(), availability)) sync();
+  }, [autoOpen, availability, controller, createPlan, sync]);
   useEffect(() => () => controller.invalidate(undefined), [controller]);
 
   if (availability.kind === "hidden") return null;

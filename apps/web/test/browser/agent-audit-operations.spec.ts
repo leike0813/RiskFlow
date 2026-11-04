@@ -339,7 +339,7 @@ test("纯系统管理员在三条业务窄读口同形失败，在运维面照�
   await gotoSpa(page, withProject("/overview", { tab: "todo" }));
   const engineeringMenu = page.locator("details.app-engineering-menu");
   await openDetails(engineeringMenu);
-  await expect(engineeringMenu.getByText("无权访问该工程")).toBeVisible();
+  await expect(engineeringMenu.getByText(/无法访问.*工程/)).toBeVisible();
   await expect(
     page
       .locator('[data-review-queue-section="true"]')
@@ -988,25 +988,80 @@ test("运维读取面按真实事实呈现：健康给出组件状态与缺席�
   }
 });
 
-test("系统管理确认取消释放口令且不产生写请求", async ({ page }) => {
+test("系统管理表单直接确认：取消零写、单次提交且工程草稿跨目录刷新保持", async ({ page }) => {
   await loginAdministrator(page, "/ops/access");
   const commands: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/api/v1/administration/commands"))
       commands.push(request.postData() ?? "");
   });
-  await page.getByLabel("登录名", { exact: true }).fill("cancelled-confirmation");
-  await page.getByLabel("姓名", { exact: true }).fill("取消确认");
-  await page.getByLabel("初始口令", { exact: true }).fill("Riskflow-Cancel-2030!");
+
+  const stamp = `ip02-${Date.now().toString(36)}`;
+  const loginName = `${stamp}-account`;
+  const displayName = `IP-02 确认 ${stamp}`;
+  const projectId = `${stamp}-manual-project`;
+  const password = "Riskflow-Cancel-2030!";
+
+  await page.getByLabel("工程标识", { exact: true }).fill(projectId);
+  await page.locator("#pjwf-initial-manager").selectOption(server.operatorAccountId);
+  await page.getByLabel("登录名", { exact: true }).fill(loginName);
+  await page.getByLabel("姓名", { exact: true }).fill(displayName);
+  await page.getByLabel("初始口令", { exact: true }).fill(password);
   await page.getByRole("button", { name: "创建账号", exact: true }).click();
-  await page.getByRole("button", { name: "确认创建账号", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog).not.toContainText("Riskflow-Cancel-2030!");
+  await expect(dialog).not.toContainText(password);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel("初始口令", { exact: true })).toHaveValue("");
   expect(commands).toEqual([]);
+
+  await page.getByLabel("初始口令", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
+  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "取消", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(page.getByRole("cell", { name: new RegExp(displayName) })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(commands).toHaveLength(1);
+  expect(JSON.parse(commands[0] ?? "{}").payload).toMatchObject({
+    kind: "create-account",
+    loginName,
+  });
+  await expect(page.locator("#pjwf-project-id")).toHaveValue(projectId);
+  await expect(page.locator("#pjwf-initial-manager")).toHaveValue(server.operatorAccountId);
+  await expect(
+    page.locator("#pjwf-initial-manager option").filter({ hasText: displayName }),
+  ).toHaveCount(1);
+
+  await page.getByRole("button", { name: "开通工程", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(commands).toHaveLength(1);
+  await expect(page.locator("#pjwf-project-id")).toHaveValue(projectId);
+  await expect(page.locator("#pjwf-initial-manager")).toHaveValue(server.operatorAccountId);
+
+  await page.getByRole("button", { name: "开通工程", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
+  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(commands).toHaveLength(2);
+  expect(commands.map((command) => JSON.parse(command).payload.kind)).toEqual([
+    "create-account",
+    "open-project",
+  ]);
+  await expect(page.locator("#pjwf-project-id")).not.toHaveValue(projectId);
+  await expect(page.locator("#pjwf-project-id")).toHaveValue(/^project-/);
+  await expect(page.locator("#pjwf-initial-manager")).toHaveValue("");
 });
 
 test("六项系统管理动作在系统管理员会话里逐项真实执行并回到目录核对", async ({ page }) => {

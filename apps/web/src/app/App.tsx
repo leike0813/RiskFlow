@@ -264,6 +264,7 @@ const routeContentFor = (input: {
   context: WebContextV1;
   capabilities?: readonly ModuleCapabilityV1[] | undefined;
   routeContent?: AppPropsV1["routeContent"] | undefined;
+  systemAdministrator?: boolean | undefined;
 }): ReactNode => {
   if (input.resolution.kind === "not-found")
     return <UnavailableRoute title="页面不可用" code="not-found" />;
@@ -289,7 +290,23 @@ const routeContentFor = (input: {
       );
   }
   if (route.contextRequirement !== "none" && input.context.projectId === null)
-    return <PageFrame title={route.title} regions={gateRegion} state={{ kind: "empty" }} />;
+    return (
+      <>
+        <PageFrame title={route.title} regions={gateRegion} state={{ kind: "empty" }} />
+        <section aria-label="开始使用">
+          {input.systemAdministrator === true ? (
+            <>
+              <p>先创建工程负责人账号并开通工程，再由工程负责人登记工程信息和空间区段。</p>
+              <a href="/ops/access">创建账号与开通工程</a>
+            </>
+          ) : (
+            <p>
+              请展开顶部“工程上下文”选择已加入的工程，再从工程页面登记或查看工程信息。没有可选工程时，请联系管理员开通并加入工程。
+            </p>
+          )}
+        </section>
+      </>
+    );
   if (route.render === null) return <UnavailableRoute title={route.title} code="route-missing" />;
   const node =
     input.routeContent?.(input.resolution, input.context) ?? route.render(input.resolution);
@@ -577,6 +594,7 @@ const AppShellBody = ({
                 context,
                 capabilities: props.capabilities,
                 routeContent: props.routeContent,
+                systemAdministrator: props.systemAdministrator,
               })}
             </ReviewOverlay>
           ) : (
@@ -585,6 +603,7 @@ const AppShellBody = ({
               context,
               capabilities: props.capabilities,
               routeContent: props.routeContent,
+              systemAdministrator: props.systemAdministrator,
             })
           )}
         </Fragment>

@@ -171,7 +171,7 @@ const closeConfirmationDialog = async (page) => {
   // 两种都收口到「对话框不再存在」——还在就按取消，仍在提交中就等它落定。
   await expect(async () => {
     if (!(await dialog.isVisible().catch(() => false))) return;
-    const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+    const cancel = dialog.getByRole("button", { name: /^(关闭|取消)$/ });
     if (!(await cancel.isEnabled().catch(() => false))) return;
     await cancel.click({ timeout: 2_000 });
     await expect(dialog).toHaveCount(0);

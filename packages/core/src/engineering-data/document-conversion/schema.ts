@@ -6,6 +6,7 @@ import {
   ContentArtifactRefV1Schema,
   SourceVersionRefV1Schema,
   StructuredDocumentConversionStatisticsV1Schema,
+  StructuredDocumentInputV1Schema,
   type StructuredDocumentConversionStatisticsV1,
 } from "@riskflow/contracts/ports";
 
@@ -32,7 +33,9 @@ const identifierPart = z
   .max(128);
 const nonEmptyIdentifier = IdentifierSchema.max(256);
 
-export const DocumentInputKindV1Schema = z.enum(["docx", "text-pdf", "xlsx", "csv", "ocr-layout"]);
+export const DocumentInputKindV1Schema = z.enum(
+  StructuredDocumentInputV1Schema.options.map((option) => option.shape.kind.value),
+);
 export type DocumentInputKindV1 = z.infer<typeof DocumentInputKindV1Schema>;
 
 export const DocumentCoordinateV1Schema = z.discriminatedUnion("kind", [

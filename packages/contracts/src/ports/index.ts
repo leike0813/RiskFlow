@@ -1269,7 +1269,7 @@ export type EngineeringDataQueryV1 = z.infer<typeof EngineeringDataQueryV1Schema
 
 export const STRUCTURED_DOCUMENT_CONVERSION_SCHEMA_VERSION_V1 = "1" as const;
 export const StructuredDocumentInputV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("text-plain") }),
+  z.strictObject({ kind: z.literal("text-plain"), format: z.enum(["plain", "markdown"]).optional() }),
   z.strictObject({ kind: z.literal("docx") }),
   z.strictObject({ kind: z.literal("text-pdf") }),
   z.strictObject({ kind: z.literal("xlsx") }),

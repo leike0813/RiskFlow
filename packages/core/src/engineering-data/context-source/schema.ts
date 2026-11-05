@@ -176,6 +176,7 @@ export const SourceDeliveryMetadataEnvelopeV1Schema = z.strictObject({
   sourceMetadata: SourceMetadataV1Schema,
   descriptor: SourceDeliveryDescriptorV1Schema,
   applicabilityMetadataSnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+  expectedSourceVersionRef: SourceVersionRefV1Schema.optional(),
 });
 export type SourceDeliveryMetadataEnvelopeV1 = z.infer<
   typeof SourceDeliveryMetadataEnvelopeV1Schema

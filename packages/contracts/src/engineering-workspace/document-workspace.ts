@@ -1,0 +1,93 @@
+import { z } from "zod";
+import { IdentifierSchema, IsoDateTimeSchema } from "../common/index.js";
+import { ProjectRevisionRefV1Schema, SourceVersionRefV1Schema, SpatialScopeRefV1Schema } from "../ports/index.js";
+import { SOURCE_FILE_MAX_BYTES_V1 } from "./source-upload.js";
+
+export const SOURCE_IMPORT_LIMITS_V1 = { maxFiles: 50, maxBatchBytes: 100 * 1024 * 1024, maxFileBytes: SOURCE_FILE_MAX_BYTES_V1, uploadConcurrency: 2, processingConcurrency: 1 } as const;
+const text = z.string().trim().min(1).max(500);
+export const SourceWorkspaceMetadataV1Schema = z.strictObject({
+  name: text.optional(), category: text.optional(), documentType: text.optional(),
+  sourceOrganization: text.optional(), formedAt: IsoDateTimeSchema.optional(), externalVersion: text.optional(),
+  occurredAt: IsoDateTimeSchema.optional(), projectRevisionRef: ProjectRevisionRefV1Schema.optional(), spatialScopeRef: SpatialScopeRefV1Schema.optional(),
+});
+export type SourceWorkspaceMetadataV1 = z.infer<typeof SourceWorkspaceMetadataV1Schema>;
+export const SourceImportStatusV1Schema = z.enum(["draft", "queued", "registering", "parsing", "succeeded", "failed", "discarded"]);
+export const SourceImportItemV1Schema = z.strictObject({
+  itemId: IdentifierSchema, fileName: text, mediaType: text, byteLength: z.number().int().nonnegative().max(SOURCE_FILE_MAX_BYTES_V1),
+  metadata: SourceWorkspaceMetadataV1Schema, status: SourceImportStatusV1Schema,
+  uploaded: z.boolean(), sourceVersionRef: SourceVersionRefV1Schema.optional(),
+  error: z.strictObject({ code: text, message: text.optional() }).optional(),
+});
+export type SourceImportItemV1 = z.infer<typeof SourceImportItemV1Schema>;
+export const SourceImportBatchV1Schema = z.strictObject({
+  batchId: IdentifierSchema, revision: z.number().int().positive(),
+  createdAt: IsoDateTimeSchema, updatedAt: IsoDateTimeSchema,
+  items: z.array(SourceImportItemV1Schema).max(SOURCE_IMPORT_LIMITS_V1.maxFiles),
+});
+export type SourceImportBatchV1 = z.infer<typeof SourceImportBatchV1Schema>;
+const batchTarget = { batchId: IdentifierSchema, expectedRevision: z.number().int().positive() };
+const itemIds = z.array(IdentifierSchema).min(1).max(50);
+export const SourceImportCommandPayloadV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("create-batch"), batchId: IdentifierSchema, files: z.array(z.strictObject({ itemId: IdentifierSchema, fileName: text, mediaType: text, byteLength: z.number().int().positive().max(SOURCE_FILE_MAX_BYTES_V1) })).min(1).max(50) }),
+  z.strictObject({ kind: z.literal("stage-file"), batchId: IdentifierSchema, itemId: IdentifierSchema, contentBase64: z.string().min(4).max(4 * Math.ceil(SOURCE_FILE_MAX_BYTES_V1 / 3)) }),
+  z.strictObject({ kind: z.literal("update-items"), ...batchTarget, items: z.array(z.strictObject({ itemId: IdentifierSchema, metadata: SourceWorkspaceMetadataV1Schema })).min(1).max(50) }),
+  z.strictObject({ kind: z.literal("discard-items"), ...batchTarget, itemIds }),
+  z.strictObject({ kind: z.literal("commit-batch"), ...batchTarget, itemIds, parse: z.boolean() }),
+  z.strictObject({ kind: z.literal("retry-items"), ...batchTarget, itemIds }),
+  z.strictObject({ kind: z.literal("revise-source"), sourceVersionRef: SourceVersionRefV1Schema, metadata: SourceWorkspaceMetadataV1Schema }),
+]);
+const commandEnvelope = { schemaVersion: z.literal("1"), commandId: IdentifierSchema, idempotencyKey: IdentifierSchema, issuedAt: IsoDateTimeSchema };
+export const SourceImportCommandV1Schema = z.strictObject({ ...commandEnvelope, payload: SourceImportCommandPayloadV1Schema });
+export type SourceImportCommandV1 = z.infer<typeof SourceImportCommandV1Schema>;
+export const SourceImportQueryV1Schema = z.strictObject({ queryId: IdentifierSchema, requestedAt: IsoDateTimeSchema, payload: z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("list"), cursor: text.optional() }),
+  z.strictObject({ kind: z.literal("batch"), batchId: IdentifierSchema }),
+]) });
+export type SourceImportQueryV1 = z.infer<typeof SourceImportQueryV1Schema>;
+export const SourceImportResultV1Schema = z.strictObject({ kind: z.literal("succeeded"), result: z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("batch"), batch: SourceImportBatchV1Schema }),
+  z.strictObject({ kind: z.literal("batches"), batches: z.array(SourceImportBatchV1Schema).max(50), nextCursor: text.optional() }),
+  z.strictObject({ kind: z.literal("revision"), sourceVersionRef: SourceVersionRefV1Schema }),
+]) });
+export type SourceImportResultV1 = z.infer<typeof SourceImportResultV1Schema>;
+
+const sourceTarget = { sourceVersionRef: SourceVersionRefV1Schema };
+export const SourceDocumentQueryV1Schema = z.strictObject({ queryId: IdentifierSchema, requestedAt: IsoDateTimeSchema, payload: z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("library"), cursor: text.optional(), search: z.string().trim().max(200).optional(), status: z.enum(["all", "registered", "parsed"]).optional() }),
+  z.strictObject({ kind: z.literal("versions"), sourceItemId: IdentifierSchema, cursor: text.optional() }),
+  z.strictObject({ kind: z.literal("metadata"), ...sourceTarget }),
+  z.strictObject({ kind: z.literal("content"), ...sourceTarget, cursor: text.optional(), sourceSegmentId: text.optional(), tableId: text.optional(), rowOffset: z.number().int().nonnegative().optional() }),
+  z.strictObject({ kind: z.literal("original-structure"), ...sourceTarget, cursor: text.optional(), tableId: text.optional(), rowOffset: z.number().int().nonnegative().optional() }),
+]) });
+export type SourceDocumentQueryV1 = z.infer<typeof SourceDocumentQueryV1Schema>;
+export const SourceDocumentCellV1Schema = z.strictObject({ row: z.number().int().positive(), column: z.number().int().positive(), rowSpan: z.number().int().positive(), columnSpan: z.number().int().positive(), text: z.string() });
+export const SourceDocumentBlockV1Schema = z.strictObject({
+  blockId: text, kind: z.enum(["heading", "paragraph", "code", "table", "caption"]), text: z.string(), sequence: z.number().int().nonnegative(),
+  headingPath: z.array(z.string()), sourceSegmentId: text.optional(), pageNumber: z.number().int().positive().optional(),
+  level: z.number().int().min(1).max(6).optional(), locatorLabel: text.optional(),
+  coordinate: z.strictObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional(),
+  table: z.strictObject({ tableId: text, rowCount: z.number().int().nonnegative(), columnCount: z.number().int().nonnegative(), rowOffset: z.number().int().nonnegative(), cells: z.array(SourceDocumentCellV1Schema), nextRowOffset: z.number().int().nonnegative().optional() }).optional(),
+});
+export type SourceDocumentBlockV1 = z.infer<typeof SourceDocumentBlockV1Schema>;
+export const SourceDocumentLibraryItemV1Schema = z.strictObject({
+  sourceItemId: IdentifierSchema, sourceVersionRef: SourceVersionRefV1Schema, versionSequence: z.number().int().positive(),
+  previousSourceVersionRef: SourceVersionRefV1Schema.optional(), name: text, category: text,
+  metadata: SourceWorkspaceMetadataV1Schema, fileName: text.optional(), mediaType: text.optional(), byteLength: z.number().int().nonnegative().optional(),
+  parseStatus: z.enum(["registered", "parsed", "failed"]), sourceSegmentCount: z.number().int().nonnegative().optional(),
+});
+export type SourceDocumentLibraryItemV1 = z.infer<typeof SourceDocumentLibraryItemV1Schema>;
+export const SourceDocumentResultV1Schema = z.strictObject({ kind: z.literal("succeeded"), result: z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("library"), items: z.array(SourceDocumentLibraryItemV1Schema).max(50), nextCursor: text.optional() }),
+  z.strictObject({ kind: z.literal("versions"), items: z.array(SourceDocumentLibraryItemV1Schema).max(50), nextCursor: text.optional() }),
+  z.strictObject({ kind: z.literal("metadata"), item: SourceDocumentLibraryItemV1Schema }),
+  z.strictObject({ kind: z.literal("content"), sourceVersionRef: SourceVersionRefV1Schema, blocks: z.array(SourceDocumentBlockV1Schema).max(50), nextCursor: text.optional(), totalBlocks: z.number().int().nonnegative(), state: z.enum(["ready", "not-parsed", "failed"]), originalStructure: z.boolean() }),
+]) });
+export type SourceDocumentResultV1 = z.infer<typeof SourceDocumentResultV1Schema>;
+export interface SourceWorkspaceSessionV1 { readonly projectId: string; readonly sessionToken: string }
+export interface SourceImportsPortV1 {
+  execute(request: SourceImportCommandV1 & SourceWorkspaceSessionV1): Promise<SourceImportResultV1>;
+  read(request: SourceImportQueryV1 & SourceWorkspaceSessionV1): Promise<SourceImportResultV1>;
+}
+export interface SourceDocumentsPortV1 {
+  read(request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1): Promise<SourceDocumentResultV1>;
+}

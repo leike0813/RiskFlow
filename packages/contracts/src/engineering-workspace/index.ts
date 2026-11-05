@@ -1,6 +1,7 @@
 import { z } from "zod";
 export * from "./source-upload.js";
 export * from "./source-processing.js";
+export * from "./document-workspace.js";
 
 import {
   AuditInfoSchema,

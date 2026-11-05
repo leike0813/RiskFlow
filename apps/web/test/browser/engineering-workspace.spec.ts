@@ -776,6 +776,9 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
   await page.getByRole("checkbox", { name: `选择 ${noteFile}`, exact: true }).check();
   await submitImportBatch(page, "source-imports/commands", 1, async () => {
     await page.getByRole("button", { name: "登记并解析", exact: true }).click();
+    await expect(confirmationDialog(page)).toContainText(tableFile);
+    await expect(confirmationDialog(page)).toContainText(noteFile);
+    await expect(confirmationDialog(page)).toContainText(rootSpatial.name);
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
 

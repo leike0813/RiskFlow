@@ -588,10 +588,40 @@ function Workspace() {
   const draftItems = batch?.items.filter((entry) => entry.status === "draft") ?? [];
   const selectedDrafts = draftItems.filter((entry) => selected.includes(entry.itemId));
   const selectedMetadata = selectedDrafts.map((entry) => mergeMetadata(entry.metadata, metadata));
+  const scopeIds = [
+    ...new Set(
+      [
+        ...selectedMetadata,
+        ...(item ? [mergeMetadata(item.metadata, metadata)] : []),
+        ...(batch?.items
+          .filter((entry) => entry.status === "failed")
+          .map((entry) => entry.metadata) ?? []),
+      ].flatMap((entry) =>
+        entry.spatialScopeRef ? [entry.spatialScopeRef.reference.entityId] : [],
+      ),
+    ),
+  ];
+  const confirmationScopes = usePageQuery(
+    async (id, signal) =>
+      Promise.all(
+        scopeIds.map(async (scopeId) => {
+          const context = await readEngineeringWorkspaceContext(id, { scopeId }, signal);
+          if (!context.spatial) throw new Error("SOURCE_SCOPE_UNAVAILABLE");
+          return { scopeId, name: context.spatial.name };
+        }),
+      ),
+    [scopeIds.join("|")],
+  );
+  const scopeNames = new Map(
+    confirmationScopes.state.kind === "ready"
+      ? confirmationScopes.state.value.map((entry) => [entry.scopeId, entry.name])
+      : [],
+  );
   const canCommitSelected =
     selectedDrafts.length > 0 &&
     selectedDrafts.every((entry) => entry.uploaded) &&
-    selectedMetadata.every(metadataComplete);
+    selectedMetadata.every(metadataComplete) &&
+    confirmationScopes.state.kind === "ready";
 
   useEffect(() => {
     const editable = new Set(draftItems.map((entry) => entry.itemId));
@@ -732,6 +762,35 @@ function Workspace() {
     if (!first) throw new Error("COMMAND_REQUIRED");
     const targetRef =
       first.payload.kind === "revise-source" ? first.payload.sourceVersionRef : undefined;
+    const affectedFiles = new Map<
+      string,
+      { fileName: string; byteLength?: number; metadata: SourceWorkspaceMetadataV1 }
+    >();
+    for (const command of prepared.commands) {
+      const payload = command.payload;
+      if (payload.kind === "update-items")
+        for (const update of payload.items) {
+          const entry = batch?.items.find((entry) => entry.itemId === update.itemId);
+          if (entry) affectedFiles.set(entry.itemId, { ...entry, metadata: update.metadata });
+        }
+      if ("itemIds" in payload)
+        for (const id of payload.itemIds) {
+          const entry = batch?.items.find((entry) => entry.itemId === id);
+          if (entry && !affectedFiles.has(id)) affectedFiles.set(id, entry);
+        }
+      if (payload.kind === "revise-source" && item)
+        affectedFiles.set(item.sourceItemId, {
+          fileName: item.fileName ?? item.name,
+          ...(item.byteLength === undefined ? {} : { byteLength: item.byteLength }),
+          metadata: mergeMetadata(item.metadata, payload.metadata),
+        });
+    }
+    const fileSummary = [...affectedFiles.values()]
+      .map(
+        (entry) =>
+          `${entry.fileName}${entry.byteLength === undefined ? "" : ` · ${entry.byteLength} 字节`} · 覆盖区段：${entry.metadata.spatialScopeRef ? (scopeNames.get(entry.metadata.spatialScopeRef.reference.entityId) ?? "待核对") : "尚未填写"}`,
+      )
+      .join("；");
     return {
       confirmationId: `confirm-${first.commandId}`,
       operationId: "engineering-data.source-import",
@@ -748,7 +807,7 @@ function Workspace() {
         impact:
           prepared.files && prepared.files.length > 0
             ? prepared.files.map((file) => `${file.name} · ${file.size} 字节`).join("；")
-            : target,
+            : fileSummary || target,
       },
       externalEffects: [prepared.files && prepared.files.length > 0 ? "保存到待整理列表" : action],
       impact: "standard",
@@ -1694,7 +1753,7 @@ function Workspace() {
                   item.name,
                 );
               },
-              writable && Boolean(item) && dirty,
+              writable && Boolean(item) && dirty && confirmationScopes.state.kind === "ready",
             )
           ) : (
             <>

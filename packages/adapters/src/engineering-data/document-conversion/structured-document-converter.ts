@@ -89,7 +89,7 @@ type ConversionRow = {
   command_kind: string;
   source_version_ref: JsonColumn;
   source_artifact_ref: JsonColumn;
-  input_kind: "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout";
+  input_kind: "text-plain" | "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout";
   media_type: string;
   conversion_policy_ref: JsonColumn;
   quality_policy_ref: JsonColumn;
@@ -118,6 +118,14 @@ type ConversionDatabase = PostgresDatabase & {
 type ConversionTransaction = Transaction<ConversionDatabase>;
 
 const COMMAND_KIND = "engineering-data.structured-document-conversion.v1";
+// 当前授权在入口重查；审计快照变化不改变已确认转换的业务身份。
+const conversionPayload = ({
+  authorization,
+  ...payload
+}: StructuredDocumentConversionCommandV1) => {
+  void authorization;
+  return payload;
+};
 /** 失败诊断摘要的读取上限：与 HTTP 体积上限一致，正文不整体返回。 */
 const DIAGNOSTIC_READ_LIMIT_BYTES = 1_048_576;
 const recordCommandId = (conversionId: string): string => `${conversionId}:record`;
@@ -1344,7 +1352,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
     record: StructuredDocumentConversionRecordV1,
   ): Promise<StructuredDocumentConversionRecordV1> {
     const key = `${command.projectId}\u0000${COMMAND_KIND}\u0000${command.idempotencyKey}`;
-    const hash = sha256CanonicalJson(command);
+    const hash = sha256CanonicalJson(conversionPayload(command));
     if (this.#db === undefined || this.#transactionUnit === undefined) {
       const prior = this.#memoryRecords.get(key);
       if (prior !== undefined && prior.hash !== hash) throw new Error("idempotency conflict");
@@ -1354,7 +1362,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
     }
     const db = this.#db;
     const transactionUnit = this.#transactionUnit;
-    const atomic = atomicCommand(command, command, record.commandId);
+    const atomic = atomicCommand(command, conversionPayload(command), record.commandId);
     await transactionUnit.execute(atomic, async (context) => {
       const transaction = getPostgresTransaction(context) as unknown as ConversionTransaction;
       await transaction
@@ -1408,7 +1416,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
 
   async #readExisting(command: StructuredDocumentConversionCommandV1): Promise<ExistingConversion> {
     const key = `${command.projectId}\u0000${COMMAND_KIND}\u0000${command.idempotencyKey}`;
-    const hash = sha256CanonicalJson(command);
+    const hash = sha256CanonicalJson(conversionPayload(command));
     if (this.#db === undefined) {
       const prior = this.#memoryRecords.get(key);
       if (prior === undefined) return {};
@@ -1436,7 +1444,10 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       .where("idempotency_key", "=", command.idempotencyKey)
       .executeTakeFirst();
     if (receipt === undefined) return {};
-    if (receipt.payload_sha256 !== hash) {
+    if (
+      receipt.payload_sha256 !== hash &&
+      receipt.payload_sha256 !== sha256CanonicalJson(command)
+    ) {
       return {
         conflict: true,
         error: ModuleErrorV1Schema.parse({

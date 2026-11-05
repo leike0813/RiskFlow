@@ -611,7 +611,7 @@ test("资料目录可从接入表单取消后确认文件，并读回目录与�
 
   const runId = Date.now().toString(36);
   const sourceName = `首份接入资料-${runId}`;
-  const originalText = `# 首份真实资料\n\n工程资料浏览器接入验收 ${runId}\n`;
+  const originalText = ["# 首份真实资料", "", `工程资料浏览器接入验收 ${runId}`, ""].join("\n");
   const fileName = `first-source-${runId}.md`;
   await uploadCard.locator('input[type="file"]').setInputFiles({
     name: fileName,
@@ -666,6 +666,69 @@ test("资料目录可从接入表单取消后确认文件，并读回目录与�
   await expect(row).toContainText("已登记");
   await expect(row).toContainText("未清洗");
 
+  const tasksCard = page.locator("section.card", {
+    has: page.getByRole("heading", { name: "接入任务", exact: true }),
+  });
+  const sourceSelect = tasksCard.getByRole("combobox", { name: "资料", exact: true });
+  const processingRead = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/source-processing/queries")) return false;
+    return (
+      response.request().postDataJSON().payload.sourceVersionRef.reference.entityId ===
+      sourceVersionRef.reference.entityId
+    );
+  });
+  await sourceSelect.selectOption({ label: `${sourceName} · UI-IP04` });
+  const processingResponse = await processingRead;
+  expect(processingResponse.status()).toBe(200);
+  const processingView = (await processingResponse.json()).result;
+  const processingCard = tasksCard.locator("section.card", {
+    has: page.getByRole("heading", { name: "资料处理", exact: true }),
+  });
+  await expect(processingCard).toBeVisible({ timeout: 30_000 });
+  await expect(processingCard).toContainText("可以解析");
+
+  const processingCommands = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/source-processing/commands")
+    )
+      processingCommands.push(request);
+  });
+  const parseButton = processingCard.getByRole("button", { name: "确认解析", exact: true });
+  await parseButton.click();
+  await expect(dialog(page)).toContainText(sourceName);
+  await dialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(processingCommands).toHaveLength(0);
+
+  const parsed = await submitCommand(page, "source-processing/commands", () =>
+    parseButton
+      .click()
+      .then(() => dialog(page).getByRole("button", { name: "确认提交", exact: true }).click()),
+  );
+  expect(processingCommands).toHaveLength(1);
+  const parseRequest = processingCommands[0].postDataJSON();
+  expect(parseRequest.payload.kind).toBe("parse");
+  expect(parseRequest.payload.sourceVersionRef).toEqual(sourceVersionRef);
+  expect(parseRequest.payload.conversionPolicyRef).toEqual(processingView.conversionPolicyRef);
+  expect(parseRequest.payload.qualityPolicyRef).toEqual(processingView.qualityPolicyRef);
+  expect(parseRequest.payload.converterDeploymentRef).toEqual(
+    processingView.converterDeploymentRef,
+  );
+  expect(parsed.conversionRef.kind).toBe("structured-document-conversion");
+  await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await expect(row).toContainText("解析通过", { timeout: 30_000 });
+  await expect(processingCard.getByText("解析完成", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(processingCard.getByText(/配置清洗策略.*模型.*任务运行服务/)).toBeVisible();
+  expect(
+    processingCommands.filter((request) => request.postDataJSON().payload.kind === "clean"),
+  ).toHaveLength(0);
+
   const detailLink = uploadCard.getByRole("link", { name: "查看已登记资料", exact: true });
   await expect(detailLink).toHaveAttribute(
     "href",
@@ -678,7 +741,11 @@ test("资料目录可从接入表单取消后确认文件，并读回目录与�
   expect(new URL(page.url()).searchParams.get("version")).toBe(
     sourceVersionRef.reference.versionId,
   );
-  await expect(page.getByText("该资料版本尚无解析后的资料段集合")).toBeVisible();
+  await expect(page.getByText("该资料版本尚无解析后的资料段集合")).toHaveCount(0);
+  const segmentCount = page.locator(".pjdd-meta-row", { hasText: "资料段数" }).locator("dd");
+  await expect(segmentCount).toContainText(/\d+ 段/);
+  await expect(page.locator(".pjdd-segments > li")).toHaveCount(2);
+  await expect(page.getByText(/配置清洗策略.*模型.*任务运行服务/)).toBeVisible();
 
   await page.locator(".pjdd-original > summary").click();
   await expect(page.getByRole("link", { name: "下载原件", exact: true })).toBeVisible({

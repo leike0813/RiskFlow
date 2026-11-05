@@ -14,15 +14,17 @@ contracts `StructuredDocumentInputV1Schema`追加text-plain，core DocumentInput
 
 ### D-02 处理接缝与冻结确认
 
-新增contracts engineering-workspace `source-processing.ts` 与core窄session port。`POST /api/v1/projects/:projectId/source-processing/queries`请求`{queryId,requestedAt,payload:{sourceVersionRef}}`；结果`{kind:"succeeded",result:{sourceVersionRef,sourceName,projectRevisionRef,spatialScopeRefs,conversionPolicyRef,conversion:record|null,parse:{available:boolean,reason:enum},cleaning:{available:boolean,reason:enum,policyRef?:VersionReference}}}`。reason封闭为ready/unsupported-format/mineru-not-configured/already-parsed/parse-required/cleaning-not-configured。视图只返回已授权资料元数据/精确转换，不内联正文或开放工件接口。
+新增contracts engineering-workspace `source-processing.ts` 与core窄session port。`POST /api/v1/projects/:projectId/source-processing/queries`请求`{queryId,requestedAt,payload:{sourceVersionRef}}`；结果`{kind:"succeeded",result:{sourceVersionRef,sourceName,projectRevisionRef,spatialScopeRefs,conversionPolicyRef,qualityPolicyRef,converterDeploymentRef,conversion:record|null,parse:{available:boolean,reason:enum},cleaning:{available:boolean,reason:enum,policyRef?:VersionReference}}}`。reason封闭为ready/unsupported-format/mineru-not-configured/already-parsed/parse-required/cleaning-not-configured。视图只返回已授权资料元数据/精确转换，不内联正文或开放工件接口。
 
-命令同路径`/commands`请求`{schemaVersion:"1",commandId,idempotencyKey,issuedAt,payload}`，payload联合：`{kind:"parse",sourceVersionRef,conversionPolicyRef}`、`{kind:"clean",sourceVersionRef,conversionRef,policyRef}`、`{kind:"complete-cleaning",sourceVersionRef,agentTaskRef}`。响应直接复用StructuredDocumentConversionResult或EngineeringFreezeResult（同既有kind）；浏览器按动作校验结果。可选 `sourceProcessing` port及唯一系统目录/OpenAPI同步。
+命令同路径`/commands`请求`{schemaVersion:"1",commandId,idempotencyKey,issuedAt,payload}`，payload联合：`{kind:"parse",sourceVersionRef,conversionPolicyRef,qualityPolicyRef,converterDeploymentRef}`、`{kind:"clean",sourceVersionRef,conversionRef,policyRef}`、`{kind:"complete-cleaning",sourceVersionRef,agentTaskRef}`。响应直接复用StructuredDocumentConversionResult或EngineeringFreezeResult（同既有kind）；浏览器按动作校验结果。可选 `sourceProcessing` port及唯一系统目录/OpenAPI同步。
 
 ### D-03 服务组合及权限
 
 adapter服务先按session+路径工程授权原 `engineering-data.register-source-delivery`（parse写）或 `engineering-data.identification-preparation`/`complete-identification-preparation`（clean freeze）；来源由精确sourceVersionRef读取，未找到/越权安全拒绝。读视图使用source-catalog，当前源范围随C06核对。内部工件媒体类型从登记manifest解析，非客户端猜测。parse映射text/plain→text-plain、text/csv→csv、XLSX→xlsx、PDF→text-pdf、DOCX→docx、PNG/JPEG→ocr-layout（现有MinerU适配）；缺MinerU返回就绪缺项，不回退。
 
-转换请求使用当前部署resource/quality/converter refs、确认policy相等；conversionId/run/thread从工程与幂等键稳定派生，deadline按issuedAt加120秒。复用原convert、工件/事务/审计/同键冲突，不重读原件计算摘要。清洗配置仅来自完整宿主原resolveProject(projectId).policies.cleaning；基础返回未配置。clean核对成功conversionRef和策略，用原source工程/空间及单资料freeze；原BUSINESS_BLOCKED含data-cleaning-task-incomplete时客户端把精确任务引用显示为已发起，不当完成。complete只调用原冻结完成分支，仍复验任务、当前权限及预算。单资料模式不携带监测截止点。
+转换请求使用当前部署resource/quality/converter refs、确认三项版本相等；conversionId/run/thread从工程与幂等键稳定派生，deadline按issuedAt加120秒。复用原convert、工件/事务/审计/同键冲突，不重读原件计算摘要。转换幂等内容只移除每次当前授权产生的新审计快照，保留主体、全部确认输入、版本和时间；旧完整命令摘要仍可按原等值重放，新动作权限照常重查。清洗配置仅来自完整宿主原resolveProject(projectId).policies.cleaning；基础返回未配置。clean核对成功conversionRef和策略，用原source工程/空间及单资料freeze；原BUSINESS_BLOCKED含data-cleaning-task-incomplete时客户端把精确任务引用显示为已发起，不当完成。complete只调用原冻结完成分支，仍复验任务、当前权限及预算，并核对任务拥有当前source授权，不能把其它资料任务认领到本资料。单资料模式不携带监测截止点。
+
+来源中的空间引用是业务修订，不能直接用作C06授权版本。入口复用文件接入的readCurrentSpatialScopeRef，按空间实体解析当前授权引用，再按所选来源及其空间范围签发实际操作上下文；空间缺席或不在当前有效范围即拒绝。业务修订不变更权限版本。
 
 ### D-04 Web复用确认与当前事实
 
@@ -30,7 +32,7 @@ adapter服务先按session+路径工程授权原 `engineering-data.register-sour
 
 ### D-05 部署、读取和迁移
 
-基础/完整API注入同一sourceProcessing，已有documentConverter复用。清洗store缺席时workspace仍读取conversion/segments/monitoring，只有清洗/准备部分按装配读取，不用空C15 store伪造清洗成功；缺席由处理视图明确说明。仅新增000062扩展`structured_document_conversions_input_ck`为追加text-plain，down在存在text-plain记录时自然拒绝，不删除记录。更新发布示例及相关测试finalMigrationVersion；正式迁移使用原migrator角色，保留数据及旧清单。
+基础/完整API注入同一sourceProcessing，已有documentConverter复用。基础宿主另以 `engineeringDataRead: Pick<EngineeringDataPortV1,"read">` 装配原registry.read；原工程数据query路由支持该可选读口或完整engineeringData激活，调用同一read逻辑，不因读取资料段开放apply/freeze写端点。清洗store缺席时workspace仍读取conversion/segments/monitoring，只有清洗/准备部分按装配读取，不用空C15 store伪造清洗成功；缺席由处理视图明确说明。仅新增000062扩展`structured_document_conversions_input_ck`为追加text-plain，down在存在text-plain记录时自然拒绝，不删除记录。更新发布示例及相关测试finalMigrationVersion；正式迁移使用原migrator角色，保留数据及旧清单。
 
 ### D-06 所有权与验收
 

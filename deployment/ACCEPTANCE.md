@@ -6,6 +6,8 @@
 
 ## 当前接入
 
+资料登记后可在目录选中来源或精确详情确认“启动解析”，核查正式转换、资料段、原件和版本。UTF-8纯文本（含按原文保存的Markdown）、CSV/XLSX可确定性处理；PDF/图片/DOCX仍要求受控MinerU。只在已装配清洗策略、模型和任务运行服务时确认启动清洗，并按实际任务完成准备；未装配时核对缺项提示，不把解析成功算作清洗完成。000062追加纯文本类型约束，升级保留原账号、工程和资料；真实UI步骤不得由后台转换代办。
+
 项目默认业务 LLM 为 `MiniMax-M3.1-Flash`。2026-10-30 r10/r11 验收完成，change 12/12 tasks 完成，结论为 PASS_WITH_QUALITY_LIMITATIONS。r10 五工序识别完成，17 组人工复核通过 1、拒绝 16，形成 1 条正式风险；原评分预算失败及父运行失败终态保留。修复重复证据导致的输入超限与历史复核等待投影后，r11 对同一风险显式补充已登记、同工程同空间的合成施工日志，新运行完成真实 Flash 评分（stable/2 分）、确定性 P=3.2、C=2、矩阵 level-3，形成一条正式评估与四条预警；重放不重复调用或记录。正式记录保留模型候选、接受集、证据、规则/权重/矩阵及审计引用，详见[本轮验证](../openspec/changes/archive/2026-10-30-adopt-minimax-flash-default-and-revalidate/verification.md)与[交接](../openspec/changes/archive/2026-10-30-adopt-minimax-flash-default-and-revalidate/handoff.md)。缺现场依据时模型仍可能过度推断；合成小样本不证明真实工程准确率，需甲方复核资料及评分审阅策略。本机三能力、正式处置建议与检索七项质量门的历史结果单独保留，本次未声明新处置执行反馈、GPU 或禁网验收通过。
 
 2026-10-17当前任务17/19，运行v173/000059；真实桌面全部14场景由完整批次13项与SSE定向结果分别闭合，可见Chrome正式确认/拒权/跨页追溯及同次functional PASS已取证。原失败报告保留，未声称单次完整14项或最终monolithic verify exit0。详见[本轮批量收口](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)及[112 Requirement/213 Scenario索引](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/scenario-index-2026-10-17.md)。固定Git检查点及最终verification仍未完成，C38未计通过。

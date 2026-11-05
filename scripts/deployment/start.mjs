@@ -19,6 +19,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   SourceOriginalReaderV1,
   SourceFileUploadServiceV1,
+  SourceProcessingServiceV1,
 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../packages/adapters/dist/engineering-data/workspace/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
@@ -2473,8 +2474,28 @@ export const createDeploymentApiV1 = async (input) => {
   const { access, artifactStore, authorizationScope, transactionUnit, config } = foundation;
   let app;
   try {
+    const sourceProcessing = new SourceProcessingServiceV1({
+      access,
+      source: foundation.contextSource,
+      converter: foundation.documentConverter,
+      artifactStore,
+      readManifest: foundation.readArtifactManifest,
+      conversionPolicyRef: config.documentConversion.resourcePolicy.policyRef,
+      qualityPolicyRef: config.documentConversion.qualityPolicyRef,
+      converterDeploymentRef: config.documentConversion.converterDeploymentRef,
+      mineruConfigured: !administrationOnly && config.documentConversion.mineru !== null,
+      ...(administrationOnly
+        ? {}
+        : {
+            cleaningPolicyRef: (projectId) =>
+              host.policies.resolveProject(projectId).policies.cleaning.policyRef,
+            getTask: (ref) => host.tasks.getTask(ref),
+          }),
+    });
     const ports = administrationOnly
       ? {
+          sourceProcessing,
+          engineeringDataRead: { read: (query) => foundation.contextSource.read(query) },
           sourceFileUpload: new SourceFileUploadServiceV1({
             access,
             source: foundation.contextSource,
@@ -2516,6 +2537,7 @@ export const createDeploymentApiV1 = async (input) => {
           }),
         }
       : createDeploymentApiPortsV1({
+          sourceProcessing,
           sourceFileUpload: new SourceFileUploadServiceV1({
             access,
             source: foundation.contextSource,

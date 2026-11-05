@@ -124,7 +124,7 @@ describe("C11/C12 工程工作区窄读适配器", () => {
     expect(result.result.spatial).toBeNull();
   });
 
-  it("基础维护不依赖清洗 reader，缺少处理依赖时不伪造空处理结果", async () => {
+  it("基础维护不依赖清洗 reader，处理读取仍拒绝未登记来源", async () => {
     const query = {
       queryId: "basic-workspace-read",
       requestedAt: now,
@@ -147,7 +147,7 @@ describe("C11/C12 工程工作区窄读适配器", () => {
           },
         },
       }),
-    ).toMatchObject({ kind: "failed", error: { code: "TERMINAL_FAILURE" } });
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
   });
 
   it("修订后当前修订可读，历史修订按精确版本保留且不改写当前", async () => {

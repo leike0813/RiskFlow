@@ -663,7 +663,7 @@ describe("生产 checkpointer 基础连接", () => {
         config: deploymentConfig,
         secrets: {},
         policies: { downstreamAuthorization: {} },
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
       }),
     ).rejects.toThrow("DEPLOYMENT_DATABASE_SECRET_MISSING");
   });
@@ -672,7 +672,7 @@ describe("生产 checkpointer 基础连接", () => {
       config: deploymentConfig,
       secrets: {},
       role,
-      finalMigrationVersion: "000061",
+      finalMigrationVersion: "000062",
     };
     await expect(createDeploymentFoundationV1(input)).rejects.toThrow(
       "DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED",
@@ -2884,7 +2884,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2903,7 +2903,7 @@ describe("部署基础输入装配", () => {
         [config.database.rolePasswordSecretIds.appRoleName]: postgres.app.password,
         [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
       };
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000061" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000062" });
       expect(host.capability).toBe("administration");
       await host.listen({ host: "127.0.0.1", port: 0 });
       const initialProjects = await postgres.adminPool.query(
@@ -3123,7 +3123,7 @@ describe("部署基础输入装配", () => {
       });
       expect(scopes.statusCode).toBe(200);
       const scope = scopes.json().result.items[0].scopeRef;
-      const spatial = await workspace(
+      let spatial = await workspace(
         "initial-spatial-revision",
         {
           kind: "spatial",
@@ -3144,6 +3144,25 @@ describe("部署基础输入装配", () => {
         scopeId: scope.entityId,
       });
       expect(spatialRead.json()).toMatchObject({ result: { spatial: { name: "合成入站区段" } } });
+      spatial = await workspace(
+        "second-spatial-business-revision",
+        {
+          kind: "spatial",
+          spatialScopeRef: spatial.json().result.revision.spatialScopeRef,
+          projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+          expectedVersion: spatial.json().result.revision.spatialScopeRef.reference,
+          name: "合成入站区段（修订）",
+          worksiteLocation: "合成工点",
+          applicabilityOverrides: {},
+          status: "active",
+          effectivePeriod: { validFrom: now },
+        },
+        "commands",
+      );
+      expect(spatial.statusCode).toBe(200);
+      expect(spatial.json().result.revision.spatialScopeRef.reference.versionId).not.toBe(
+        scope.versionId,
+      );
       const administrator = await host.app.inject({
         method: "POST",
         url: "/api/v1/session/login",
@@ -3311,6 +3330,147 @@ describe("部署基础输入装配", () => {
       const original = await host.app.inject({ method: "GET", url: originalUrl, headers });
       expect(original.statusCode).toBe(200);
       expect(original.body).toBe(sourceText);
+      const processingRead = () =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/source-processing/queries",
+          headers,
+          payload: {
+            queryId: "first-processing-read",
+            requestedAt: now,
+            payload: { sourceVersionRef: sourceRef },
+          },
+        });
+      const processingBefore = await processingRead();
+      expect(processingBefore.statusCode, JSON.stringify(processingBefore.json())).toBe(200);
+      expect(processingBefore.json().result.parse).toMatchObject({
+        available: true,
+        reason: "ready",
+      });
+      const parseView = processingBefore.json().result;
+      const parseCommand = {
+        schemaVersion: "1",
+        commandId: "first-source-parse",
+        idempotencyKey: "first-source-parse",
+        issuedAt: now,
+        payload: {
+          kind: "parse",
+          sourceVersionRef: sourceRef,
+          conversionPolicyRef: parseView.conversionPolicyRef,
+          qualityPolicyRef: parseView.qualityPolicyRef,
+          converterDeploymentRef: parseView.converterDeploymentRef,
+        },
+      };
+      const process = (
+        payload = parseCommand,
+        cookie = headers.cookie,
+        projectId = "first-project",
+      ) =>
+        host.app.inject({
+          method: "POST",
+          url: `/api/v1/projects/${projectId}/source-processing/commands`,
+          headers: { ...headers, cookie },
+          payload,
+        });
+      const parsed = await process();
+      expect(parsed.statusCode).toBe(200);
+      expect(parsed.json().kind).toBe("succeeded");
+      const parseReplay = await process();
+      expect(parseReplay.json().result).toEqual(parsed.json().result);
+      const changedParse = await process({
+        ...parseCommand,
+        issuedAt: new Date(Date.parse(now) + 1).toISOString(),
+      });
+      expect(changedParse.json()).toMatchObject({
+        kind: "failed",
+        error: { code: "IDEMPOTENCY_CONFLICT" },
+      });
+      const processingAfter = await processingRead();
+      expect(processingAfter.json().result.parse.reason).toBe("already-parsed");
+      expect(processingAfter.json().result.cleaning).toMatchObject({
+        available: false,
+        reason: "cleaning-not-configured",
+      });
+      expect((await process(parseCommand, adminCookie)).statusCode).toBe(404);
+      expect((await process(parseCommand, headers.cookie, "other-project")).statusCode).toBe(404);
+      expect((await process({ ...parseCommand, actorId: "forged" })).statusCode).toBe(400);
+      expect(
+        (
+          await process({
+            ...parseCommand,
+            payload: {
+              ...parseCommand.payload,
+              conversionPolicyRef: { entityId: "stale", versionId: "1" },
+            },
+          })
+        ).statusCode,
+      ).toBe(409);
+      const cleanMissing = await process({
+        ...parseCommand,
+        commandId: "first-clean",
+        idempotencyKey: "first-clean",
+        payload: {
+          kind: "clean",
+          sourceVersionRef: sourceRef,
+          conversionRef: parsed.json().result.conversionRef,
+          policyRef: { entityId: "missing", versionId: "1" },
+        },
+      });
+      expect(cleanMissing.statusCode).toBe(422);
+      const ingestion = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/engineering-workspace/queries",
+        headers,
+        payload: {
+          queryId: "first-processing-ingestion",
+          requestedAt: now,
+          payload: { kind: "ingestion", subject: sourceRef, pageSize: 50 },
+        },
+      });
+      expect(ingestion.statusCode).toBe(200);
+      expect(ingestion.json().result.items.map((item) => item.stage)).toEqual(
+        expect.arrayContaining(["conversion", "segments"]),
+      );
+      const segments = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/queries/engineering-data.source-segments",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          queryId: "first-parsed-segments",
+          requestedAt: now,
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [sourceRef],
+          payload: { sourceSegmentSetRef: parsed.json().result.sourceSegmentSetRef },
+        },
+      });
+      expect(segments.statusCode).toBe(200);
+      expect(segments.json().kind).toBe("succeeded");
+      const segmentBody = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/queries/engineering-data.read-result",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          queryId: "first-parsed-segment-body",
+          requestedAt: now,
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [sourceRef],
+          payload: { queryResultRef: segments.json().result.queryResultRef },
+        },
+      });
+      expect(segmentBody.statusCode).toBe(200);
+      expect(JSON.stringify(segmentBody.json())).toContain("line:");
+      const { down: revertPlainText } =
+        await import("../../packages/adapters/src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts");
+      const { createPostgresRuntime } =
+        await import("../../packages/adapters/src/postgres/index.ts");
+      const migrationProbe = createPostgresRuntime(postgres.admin);
+      try {
+        await expect(revertPlainText(migrationProbe.db)).rejects.toThrow();
+      } finally {
+        await migrationProbe.close();
+      }
       expect(
         (
           await host.app.inject({
@@ -3323,6 +3483,9 @@ describe("部署基础输入装配", () => {
       const openapi = await host.app.inject({ method: "GET", url: "/api/v1/openapi.json" });
       expect(
         openapi.json().paths["/api/v1/projects/{projectId}/source-files"].post.requestBody,
+      ).toBeDefined();
+      expect(
+        openapi.json().paths["/api/v1/projects/{projectId}/source-processing/commands"].post,
       ).toBeDefined();
     } finally {
       await host?.close();
@@ -3376,7 +3539,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -3416,7 +3579,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
       });
       expect(
         host.registry
@@ -3780,7 +3943,7 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([
@@ -3908,7 +4071,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000061");
+    expect(input.finalMigrationVersion).toBe("000062");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

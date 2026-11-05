@@ -11,6 +11,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { IngestionFacts } from "./project/IngestionFacts";
+import { SourceProcessingActions } from "./project/SourceProcessingActions";
 import { SourceUploadForm } from "./project/SourceUploadForm";
 import {
   DocumentCoverage,
@@ -21,6 +22,7 @@ import {
 import {
   listSourceCatalog,
   type CleaningAvailability,
+  type SourceCatalogItemView,
   type SourceCatalogPageView,
   type SourceParseStatus,
 } from "../api/operations";
@@ -145,12 +147,21 @@ function DocumentListContent() {
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [cursor, setCursor] = useState<string | undefined>();
-  const [sourceKey, setSourceKey] = useState("");
+  const [selectedSource, setSelectedSource] = useState<SourceCatalogItemView>();
+  const [processingRevision, setProcessingRevision] = useState(0);
   const { state, retry } = usePageQuery<SourceCatalogPageView>(
     (projectId, signal) =>
       listSourceCatalog(projectId, cursor === undefined ? {} : { cursor }, signal),
     [cursor],
   );
+  const selectedKey =
+    selectedSource === undefined ? "" : JSON.stringify(selectedSource.sourceVersionRef);
+  const catalogItems = state.kind === "ready" ? state.value.items : [];
+  const optionItems =
+    selectedSource === undefined ||
+    catalogItems.some((item) => JSON.stringify(item.sourceVersionRef) === selectedKey)
+      ? catalogItems
+      : [selectedSource, ...catalogItems];
 
   return (
     <>
@@ -224,33 +235,51 @@ function DocumentListContent() {
                   }))}
                 />
               </Card>
-              <Card simpleDisclosure disclosureRequired={sourceKey !== ""} title="接入任务">
-                <label>
-                  资料
-                  <select
-                    value={sourceKey}
-                    onChange={(event) => setSourceKey(event.currentTarget.value)}
-                  >
-                    <option value="">选择资料查看接入过程</option>
-                    {page.items.map((item) => (
-                      <option
-                        key={JSON.stringify(item.sourceVersionRef)}
-                        value={JSON.stringify(item.sourceVersionRef)}
-                      >
-                        {item.sourceName ?? "名称未登记"} · {item.externalVersion ?? "版本未登记"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {page.items
-                  .filter((item) => JSON.stringify(item.sourceVersionRef) === sourceKey)
-                  .map((item) => (
-                    <IngestionFacts key={sourceKey} subject={item.sourceVersionRef} />
-                  ))}
-              </Card>
             </>
           )}
         </PageStateView>
+
+        <Card simpleDisclosure disclosureRequired={selectedSource !== undefined} title="接入任务">
+          <label>
+            资料
+            <select
+              value={selectedKey}
+              onChange={(event) => {
+                const item = optionItems.find(
+                  (candidate) =>
+                    JSON.stringify(candidate.sourceVersionRef) === event.currentTarget.value,
+                );
+                setSelectedSource(item);
+              }}
+            >
+              <option value="">选择资料查看接入过程</option>
+              {optionItems.map((item) => (
+                <option
+                  key={JSON.stringify(item.sourceVersionRef)}
+                  value={JSON.stringify(item.sourceVersionRef)}
+                >
+                  {item.sourceName ?? "名称未登记"} · {item.externalVersion ?? "版本未登记"}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedSource === undefined ? null : (
+            <SourceProcessingActions
+              key={`processing:${selectedKey}`}
+              sourceVersionRef={selectedSource.sourceVersionRef}
+              onChanged={() => {
+                setProcessingRevision((value) => value + 1);
+                retry();
+              }}
+            />
+          )}
+          {selectedSource === undefined ? null : (
+            <IngestionFacts
+              key={`facts:${selectedKey}:${processingRevision}`}
+              subject={selectedSource.sourceVersionRef}
+            />
+          )}
+        </Card>
       </div>
     </>
   );

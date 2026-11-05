@@ -3944,6 +3944,19 @@ describe("CH-4 工程工作区专用接缝", () => {
       payload: {},
     });
     expect(missingUpload.statusCode).toBe(404);
+    for (const suffix of ["queries", "commands"]) {
+      expect(paths[`/api/v1/projects/{projectId}/source-processing/${suffix}`]).toBeUndefined();
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/v1/projects/project/source-processing/${suffix}`,
+            headers: cookieHeaders,
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+    }
 
     const active = buildWithPorts(workspacePorts([]));
     const activeDocument = await active.inject({

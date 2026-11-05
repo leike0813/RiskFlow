@@ -533,7 +533,7 @@ describe("部署 strict Schema", () => {
       },
       artifacts: [artifact],
       configTemplateRefs: ["config-template-primary"],
-      finalMigrationVersion: "000061",
+      finalMigrationVersion: "000062",
       operationsManualRef: "manual-operations",
     };
     expect(() => ReleaseManifestV1Schema.parse(manifest)).toThrow();
@@ -1092,7 +1092,7 @@ describe("显式初始化", () => {
           config: withoutKey(baseConfig(), "purpose"),
           migrationConnection: postgres.admin,
           migrationRoot: postgres.productionMigrationRoot,
-          finalMigrationVersion: "000061",
+          finalMigrationVersion: "000062",
           loginPasswords,
           checkpointerConnection,
         } as never),
@@ -1103,12 +1103,12 @@ describe("显式初始化", () => {
         // 初始化是显式部署动作，使用高权限连接；运行主体不得复用。
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
         loginPasswords,
         checkpointerConnection,
         initialAdministrator,
       });
-      expect(first.currentMigrationVersion).toBe("000061");
+      expect(first.currentMigrationVersion).toBe("000062");
       expect(first.initialAdministratorCreated).toBe(true);
       expect(first.createdLoginRoles).toEqual([
         "ip02_migrator_login",
@@ -1129,8 +1129,8 @@ describe("显式初始化", () => {
         );
         try {
           await expect(
-            assertCompatibleMigrationVersion(runtime.db as unknown as Kysely<unknown>, "000061"),
-          ).resolves.toBe("000061");
+            assertCompatibleMigrationVersion(runtime.db as unknown as Kysely<unknown>, "000062"),
+          ).resolves.toBe("000062");
           const privileges = await sql<{ canWrite: boolean; canReadLock: boolean }>`SELECT
             has_table_privilege(current_user, 'business._riskflow_migration', 'INSERT,UPDATE,DELETE') AS "canWrite",
             has_table_privilege(current_user, 'business._riskflow_migration_lock', 'SELECT') AS "canReadLock"`.execute(
@@ -1171,7 +1171,7 @@ describe("显式初始化", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000061",
+        finalMigrationVersion: "000062",
         loginPasswords: { ...loginPasswords, checkpointerRoleName: "changed-secret" },
         checkpointerConnection,
         initialAdministrator: {
@@ -1180,7 +1180,7 @@ describe("显式初始化", () => {
         },
       });
       expect(replay.appliedMigrations).toEqual([]);
-      expect(replay.currentMigrationVersion).toBe("000061");
+      expect(replay.currentMigrationVersion).toBe("000062");
       expect(replay.initialAdministratorCreated).toBe(false);
       const accounts = await postgres.adminPool.query<{ count: string }>(
         "SELECT count(*)::text AS count FROM business.local_accounts",

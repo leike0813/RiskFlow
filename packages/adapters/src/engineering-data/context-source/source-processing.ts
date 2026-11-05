@@ -1,0 +1,342 @@
+import { createHash } from "node:crypto";
+import { TextDecoder } from "node:util";
+import {
+  SourceProcessingViewV1Schema,
+  type SourceProcessingViewV1,
+} from "@riskflow/contracts/engineering-workspace";
+import {
+  ModuleErrorV1Schema,
+  ContentArtifactRefV1Schema,
+  type AgentTaskRefV1,
+  type ModuleBranchV1,
+  type SourceVersionRefV1,
+  type StructuredDocumentInputV1,
+} from "@riskflow/contracts/ports";
+import type { VersionReference } from "@riskflow/contracts/common";
+import type { AgentTaskSnapshotV1 } from "@riskflow/core/agent-runtime";
+import { CleaningPreparationManifestV1Schema } from "@riskflow/core/engineering-data/cleaning";
+import {
+  ArtifactReadRequestV1Schema,
+  makeArtifactError,
+  type ArtifactStoreV1,
+  type ArtifactManifestReaderV1,
+} from "@riskflow/core/artifacts";
+import {
+  SourceDeliveryMetadataEnvelopeV1Schema,
+  type SourceProcessingPortV1,
+} from "@riskflow/core/engineering-data/context-source";
+import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
+import type { StructuredDocumentConversionAdapter } from "../document-conversion/structured-document-converter.js";
+import type { PostgresEngineeringContextSourceRegistry } from "./postgres-engineering-context-source-registry.js";
+
+interface Options {
+  readonly access: PostgresLocalIdentityAccess;
+  readonly source: PostgresEngineeringContextSourceRegistry;
+  readonly converter: StructuredDocumentConversionAdapter;
+  readonly artifactStore: ArtifactStoreV1;
+  readonly readManifest: ArtifactManifestReaderV1;
+  readonly conversionPolicyRef: VersionReference;
+  readonly qualityPolicyRef: VersionReference;
+  readonly converterDeploymentRef: VersionReference;
+  readonly mineruConfigured: boolean;
+  readonly cleaningPolicyRef?: (projectId: string) => VersionReference | undefined;
+  readonly getTask?: (ref: AgentTaskRefV1) => Promise<AgentTaskSnapshotV1 | undefined>;
+}
+
+const same = (a: VersionReference, b: VersionReference) =>
+  a.entityId === b.entityId && a.versionId === b.versionId;
+const inputKinds: Readonly<Record<string, StructuredDocumentInputV1["kind"]>> = {
+  "text/plain": "text-plain",
+  "text/csv": "csv",
+  "application/csv": "csv",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/pdf": "text-pdf",
+  "image/png": "ocr-layout",
+  "image/jpeg": "ocr-layout",
+};
+const denied = () => makeArtifactError("ARTIFACT_ACCESS_DENIED", "source-processing.target");
+const stale = (id: string, ref: SourceVersionRefV1) =>
+  ModuleErrorV1Schema.parse({
+    code: "STALE_VERSION",
+    category: "concurrency",
+    retryable: false,
+    stageCode: "source-processing.version",
+    occurredAt: new Date().toISOString(),
+    causalRunId: id,
+    targetRef: ref,
+  });
+const blocked = (id: string, ref: SourceVersionRefV1, kind: string) =>
+  ModuleErrorV1Schema.parse({
+    code: "BUSINESS_BLOCKED",
+    category: "business-blocked",
+    retryable: false,
+    stageCode: "source-processing.configuration",
+    occurredAt: new Date().toISOString(),
+    causalRunId: id,
+    blockerKind: kind,
+    blockerRef: ref,
+  });
+
+/** 入口解析来源和部署事实，处理及事务仍由转换/C15拥有。 */
+export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
+  constructor(private readonly options: Options) {}
+
+  async #resolve(
+    request: { projectId: string; sessionToken: string },
+    ref: SourceVersionRefV1,
+    id: string,
+    at: string,
+    branch: ModuleBranchV1,
+  ) {
+    const source = await this.options.source.readSourceVersion(request.projectId, ref);
+    // 来源保存业务修订；授权消费同一空间实体的当前访问版本。
+    const scopes = await Promise.all(
+      (source?.spatialScopeRefs ?? []).map((scope) =>
+        this.options.access.readCurrentSpatialScopeRef(request.projectId, scope.reference.entityId),
+      ),
+    );
+    const decision = await this.options.access.authorize({
+      invocationId: id,
+      projectId: request.projectId,
+      branch,
+      requestedSpatialScopeRefs: scopes.filter((scope) => scope !== undefined),
+      requestedSourceVersionRefs: [ref],
+      requestedAt: at,
+      invocation: { kind: "human-session", sessionToken: request.sessionToken },
+    });
+    if (
+      source === undefined ||
+      source.accessStatus !== "ready" ||
+      scopes.some((scope) => scope === undefined) ||
+      decision.redacted
+    )
+      throw denied();
+    const manifest = await this.options.readManifest(request.projectId, source.sourceArtifactRef);
+    if (manifest === undefined) throw denied();
+    const mediaType = manifest.mediaType.split(";")[0]!.trim().toLowerCase();
+    return { source, authorization: decision.context, mediaType, inputKind: inputKinds[mediaType] };
+  }
+
+  async read(request: Parameters<SourceProcessingPortV1["read"]>[0]) {
+    const ref = request.payload.sourceVersionRef;
+    const { source, authorization, inputKind } = await this.#resolve(
+      request,
+      ref,
+      request.queryId,
+      request.requestedAt,
+      "engineering-data.source-catalog",
+    );
+    const metadataManifest = await this.options.readManifest(
+      request.projectId,
+      source.metadataArtifactRef,
+    );
+    if (metadataManifest === undefined) throw denied();
+    const handle = await this.options.artifactStore.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: request.queryId,
+        idempotencyKey: request.queryId,
+        projectId: request.projectId,
+        actorId: authorization.actorId,
+        authorization,
+        artifactRef: source.metadataArtifactRef,
+        requestedAt: request.requestedAt,
+        purposeCode: metadataManifest.purposeCode,
+        requiredCapability: "engineering-data.read",
+      }),
+    );
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of handle.content) {
+      size += chunk.byteLength;
+      if (size > 1_048_576)
+        throw makeArtifactError("ARTIFACT_TOO_LARGE", "source-processing.metadata");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    const envelope = SourceDeliveryMetadataEnvelopeV1Schema.parse(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))),
+    );
+    const conversion =
+      (
+        await this.options.converter.listBySourceVersion({
+          projectId: request.projectId,
+          sourceVersionRef: ref,
+          limit: 1,
+        })
+      )[0] ?? null;
+    const parsed = conversion?.status === "succeeded";
+    const requiresMineru =
+      inputKind !== undefined && ["docx", "text-pdf", "ocr-layout"].includes(inputKind);
+    const reason: SourceProcessingViewV1["parse"]["reason"] = parsed
+      ? "already-parsed"
+      : inputKind === undefined
+        ? "unsupported-format"
+        : requiresMineru && !this.options.mineruConfigured
+          ? "mineru-not-configured"
+          : "ready";
+    const policy = this.options.cleaningPolicyRef?.(request.projectId);
+    return {
+      kind: "succeeded" as const,
+      result: SourceProcessingViewV1Schema.parse({
+        sourceVersionRef: ref,
+        sourceName: envelope.sourceItemName,
+        projectRevisionRef: source.projectRevisionRef,
+        spatialScopeRefs: source.spatialScopeRefs,
+        conversionPolicyRef: this.options.conversionPolicyRef,
+        qualityPolicyRef: this.options.qualityPolicyRef,
+        converterDeploymentRef: this.options.converterDeploymentRef,
+        conversion,
+        parse: { available: reason === "ready", reason },
+        cleaning: {
+          available: parsed && policy !== undefined,
+          reason: !parsed
+            ? "parse-required"
+            : policy === undefined
+              ? "cleaning-not-configured"
+              : "ready",
+          ...(policy === undefined ? {} : { policyRef: policy }),
+        },
+      }),
+    };
+  }
+
+  async execute(request: Parameters<SourceProcessingPortV1["execute"]>[0]) {
+    const p = request.payload;
+    const branch =
+      p.kind === "parse"
+        ? "engineering-data.register-source-delivery"
+        : p.kind === "clean"
+          ? "engineering-data.identification-preparation"
+          : "engineering-data.complete-identification-preparation";
+    const { source, authorization, mediaType, inputKind } = await this.#resolve(
+      request,
+      p.sourceVersionRef,
+      request.commandId,
+      request.issuedAt,
+      branch,
+    );
+    if (p.kind === "parse") {
+      if (
+        !same(p.conversionPolicyRef, this.options.conversionPolicyRef) ||
+        !same(p.qualityPolicyRef, this.options.qualityPolicyRef) ||
+        !same(p.converterDeploymentRef, this.options.converterDeploymentRef)
+      )
+        throw stale(request.commandId, p.sourceVersionRef);
+      if (inputKind === undefined)
+        throw blocked(request.commandId, p.sourceVersionRef, "unsupported-format");
+      if (["docx", "text-pdf", "ocr-layout"].includes(inputKind) && !this.options.mineruConfigured)
+        throw blocked(request.commandId, p.sourceVersionRef, "mineru-not-configured");
+      const key = createHash("sha256")
+        .update(JSON.stringify([request.projectId, request.idempotencyKey]))
+        .digest("hex");
+      return this.options.converter.convert({
+        schemaVersion: "1",
+        conversionId: `source-parse-${key}`,
+        idempotencyKey: request.idempotencyKey,
+        runId: `source-parse-${key}`,
+        threadId: `source-parse-${key}`,
+        issuedAt: request.issuedAt,
+        deadlineAt: new Date(Date.parse(request.issuedAt) + 120_000).toISOString(),
+        projectId: request.projectId,
+        actorId: authorization.actorId,
+        authorization,
+        sourceVersionRef: p.sourceVersionRef,
+        sourceArtifactRef: source.sourceArtifactRef,
+        mediaType,
+        input: { kind: inputKind },
+        conversionPolicyRef: p.conversionPolicyRef,
+        qualityPolicyRef: this.options.qualityPolicyRef,
+        converterDeploymentRef: this.options.converterDeploymentRef,
+      });
+    }
+    const policy = this.options.cleaningPolicyRef?.(request.projectId);
+    if (policy === undefined)
+      throw blocked(request.commandId, p.sourceVersionRef, "cleaning-not-configured");
+    const base = {
+      commandId: request.commandId,
+      idempotencyKey: request.idempotencyKey,
+      issuedAt: request.issuedAt,
+      projectId: request.projectId,
+      actorId: authorization.actorId,
+      authorization,
+    };
+    if (p.kind === "clean") {
+      if (!same(p.policyRef, policy)) throw stale(request.commandId, p.sourceVersionRef);
+      const conversion = await this.options.converter.readRecordByRef(
+        request.projectId,
+        p.conversionRef,
+      );
+      if (
+        conversion === undefined ||
+        conversion.projectId !== request.projectId ||
+        !same(conversion.sourceVersionRef.reference, p.sourceVersionRef.reference)
+      )
+        throw denied();
+      if (conversion.status !== "succeeded")
+        throw blocked(request.commandId, p.sourceVersionRef, "parse-required");
+      return this.options.source.freeze({
+        ...base,
+        kind: "identification-preparation",
+        payload: {
+          projectRevisionRef: source.projectRevisionRef,
+          spatialScopeRefs: source.spatialScopeRefs,
+          sourceVersionRefs: [p.sourceVersionRef],
+          dataProcessingPolicyRef: policy,
+        },
+      });
+    }
+    const task = await this.options.getTask?.(p.agentTaskRef);
+    if (
+      task === undefined ||
+      task.envelope.projectId !== request.projectId ||
+      task.envelope.actorId !== authorization.actorId ||
+      task.envelope.taskType !== "data-cleaning" ||
+      !task.envelope.authorization.sourceAccessGrantRefs.some(
+        (grant) => grant.reference.entityId === source.sourceAccessGrantRef?.reference.entityId,
+      )
+    )
+      throw denied();
+    const frozenInputRef = ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef);
+    const frozenManifest = await this.options.readManifest(request.projectId, frozenInputRef);
+    if (frozenManifest === undefined) throw denied();
+    const frozenHandle = await this.options.artifactStore.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: `${request.commandId}:cleaning-input`,
+        idempotencyKey: request.idempotencyKey,
+        projectId: request.projectId,
+        actorId: authorization.actorId,
+        authorization,
+        artifactRef: task.envelope.frozenInputRef,
+        requestedAt: request.issuedAt,
+        purposeCode: frozenManifest.purposeCode,
+        requiredCapability: "engineering-data.freeze",
+      }),
+    );
+    const pieces: Uint8Array[] = [];
+    let length = 0;
+    for await (const piece of frozenHandle.content) {
+      length += piece.byteLength;
+      if (length > 1_048_576)
+        throw makeArtifactError("ARTIFACT_TOO_LARGE", "source-processing.cleaning-input");
+      pieces.push(piece);
+    }
+    await frozenHandle.completed;
+    const frozen = CleaningPreparationManifestV1Schema.parse(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(pieces))),
+    );
+    if (
+      !frozen.documents.some((document) =>
+        same(document.sourceVersionRef.reference, p.sourceVersionRef.reference),
+      )
+    )
+      throw denied();
+    return this.options.source.freeze({
+      ...base,
+      kind: "complete-identification-preparation",
+      payload: { agentTaskRef: p.agentTaskRef },
+    });
+  }
+}

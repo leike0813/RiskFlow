@@ -32,6 +32,7 @@ const XML_OPTIONS = {
 } as const;
 
 const mediaTypes: Record<DocumentInputKindV1, readonly string[]> = {
+  "text-plain": ["text/plain"],
   docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
   "text-pdf": ["application/pdf"],
   xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
@@ -1207,12 +1208,54 @@ export const parseCsv = (
   return base(context, blocks, bytes.byteLength);
 };
 
+export const parseTextPlain = (
+  bytes: Uint8Array,
+  context: DocumentParserContextV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): ParsedDocumentV1 => {
+  ensureContext(context);
+  const policy = parseResourcePolicy(configuredPolicy);
+  const text = bytesText(bytes, policy.maxInputBytes);
+  const blocks: NormalizedBlockV1[] = [];
+  const lines = text.split(/\r\n|\n|\r/u);
+  for (const [index, line] of lines.entries()) {
+    if (line.trim().length === 0) continue;
+    if (line.length > 200_000) {
+      throw new DocumentParserError("OUTPUT_LIMIT_EXCEEDED", "text line exceeds block field limit");
+    }
+    const lineNumber = index + 1;
+    pushBlock(
+      blocks,
+      {
+        blockId: blockId("text-plain-line", lineNumber),
+        kind: "paragraph",
+        text: line,
+        headingPath: ["document"],
+        locator: {
+          kind: "record",
+          dataset: "text-plain",
+          stableRecordKey: `line:${lineNumber}`,
+        },
+        chapterId: "document",
+        segmentId: `line_${lineNumber}`,
+      },
+      policy,
+    );
+  }
+  if (blocks.length === 0) {
+    throw new DocumentParserError("FORMAT_INVALID", "text document has no content");
+  }
+  return base(context, blocks, bytes.byteLength);
+};
+
 export const parseStructuredDocument = async (
   bytes: Uint8Array,
   context: DocumentParserContextV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
 ): Promise<ParsedDocumentV1> => {
   switch (context.inputKind) {
+    case "text-plain":
+      return parseTextPlain(bytes, context, configuredPolicy);
     case "docx":
       return parseDocx(bytes, context, configuredPolicy);
     case "text-pdf":

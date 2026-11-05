@@ -5,8 +5,13 @@ import { ArtifactStoreError } from "@riskflow/core/artifacts";
 import {
   SourceFileUploadRequestV1Schema,
   SourceFileUploadResultV1Schema,
+  SourceProcessingQueryV1Schema,
+  SourceProcessingReadResultV1Schema,
+  SourceProcessingCommandV1Schema,
+  SourceProcessingCommandResultV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import type { SourceFileUploadPortV1 } from "@riskflow/core/engineering-data/context-source";
+import type { SourceProcessingPortV1 } from "@riskflow/core/engineering-data/context-source";
 
 import {
   ApplicableRuleSetAssemblyCommandV1Schema,
@@ -505,8 +510,10 @@ export type QualityProjectionCandidateSelectionV1 =
 
 export interface ApiPortsV1 {
   readonly sourceFileUpload?: SourceFileUploadPortV1;
+  readonly sourceProcessing?: SourceProcessingPortV1;
   readonly sourceOriginal?: SourceOriginalReadPortV1;
   readonly engineeringData?: EngineeringDataPortV1;
+  readonly engineeringDataRead?: Pick<EngineeringDataPortV1, "read">;
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
   /** C19 组装窄端口：独立注入位，未注入时对应命令分支不激活。 */
   readonly applicableRuleSetAssembly?: ApplicableRuleSetAssemblyPortV1;
@@ -756,7 +763,8 @@ const invokeEngineeringFreeze: HttpInvokerV1 = (ports, request) =>
   ports.engineeringData?.freeze(request as EngineeringFreezeCommandV1) ??
   missingPort("engineeringData");
 const invokeEngineeringRead: HttpInvokerV1 = (ports, request) =>
-  ports.engineeringData?.read(request as EngineeringDataQueryV1) ?? missingPort("engineeringData");
+  (ports.engineeringDataRead ?? ports.engineeringData)?.read(request as EngineeringDataQueryV1) ??
+  missingPort("engineeringData");
 const invokeKnowledgeGovern: HttpInvokerV1 = (ports, request) =>
   ports.knowledgeModeling?.govern(request as KnowledgeGovernanceCommandV1) ??
   missingPort("knowledgeModeling");
@@ -943,7 +951,10 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
       ["engineering-data.monitoring-snapshot-query", "monitoring-snapshot"],
       ["engineering-data.evidence-access", "evidence-access"],
     ],
-  ),
+  ).map((entry) => ({
+    ...entry,
+    activationPortKeys: [...entry.activationPortKeys, "engineeringDataRead" as const],
+  })),
   ...commandRoutes(
     KnowledgeGovernanceCommandV1Schema,
     KnowledgeGovernanceResultV1Schema,
@@ -1877,6 +1888,8 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "source-processing-read"
+  | "source-processing-command"
   | "source-file-upload"
   | "administration-identity"
   | "administration-queries"
@@ -1904,6 +1917,28 @@ export type HttpSystemRouteEntryV1 = Readonly<{
 }>;
 
 export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = Object.freeze([
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-processing/queries",
+    kind: "source-processing-read" as const,
+    operationId: "engineering-data.source-processing-read",
+    requestSchema: SourceProcessingQueryV1Schema,
+    resultSchema: SourceProcessingReadResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceProcessing"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-processing/commands",
+    kind: "source-processing-command" as const,
+    operationId: "engineering-data.source-processing-command",
+    requestSchema: SourceProcessingCommandV1Schema,
+    resultSchema: SourceProcessingCommandResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceProcessing"] as const,
+  }),
   Object.freeze({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/sources/:sourceId/versions/:versionId/original",

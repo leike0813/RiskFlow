@@ -13,6 +13,10 @@ import {
   AccessCommandResultV1Schema,
   SourceFileUploadRequestV1Schema,
   SourceFileUploadResultV1Schema,
+  SourceProcessingQueryV1Schema,
+  SourceProcessingReadResultV1Schema,
+  SourceProcessingCommandV1Schema,
+  SourceProcessingCommandResultV1Schema,
   SOURCE_FILE_HTTP_MAX_BYTES_V1,
   SOURCE_FILE_MAX_BYTES_V1,
   EngineeringWorkspaceCommandRequestV1Schema,
@@ -557,6 +561,31 @@ const runSystem = async (input: {
   if (sessionError !== undefined) return sessionError;
   input.reply.header("cache-control", "no-store");
   try {
+    if (
+      input.entry.kind === "source-processing-read" ||
+      input.entry.kind === "source-processing-command"
+    ) {
+      const processing = input.ports.sourceProcessing;
+      if (processing === undefined)
+        throw new HttpTransportError(notFound(input.requestId, input.now));
+      const scope = { sessionToken: token as string, projectId: pathProjectId(input.request) };
+      if (input.entry.kind === "source-processing-read") {
+        const result = SourceProcessingReadResultV1Schema.parse(
+          await processing.read({
+            ...SourceProcessingQueryV1Schema.parse(input.request.body),
+            ...scope,
+          }),
+        );
+        return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
+      }
+      const result = SourceProcessingCommandResultV1Schema.parse(
+        await processing.execute({
+          ...SourceProcessingCommandV1Schema.parse(input.request.body),
+          ...scope,
+        }),
+      );
+      return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
+    }
     if (input.entry.kind === "source-file-upload") {
       const upload = input.ports.sourceFileUpload;
       if (upload === undefined) throw new HttpTransportError(notFound(input.requestId, input.now));

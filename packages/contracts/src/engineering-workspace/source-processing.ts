@@ -22,6 +22,8 @@ export const SourceProcessingViewV1Schema = z.strictObject({
   projectRevisionRef: ProjectRevisionRefV1Schema,
   spatialScopeRefs: z.array(SpatialScopeRefV1Schema).min(1),
   conversionPolicyRef: VersionReferenceSchema,
+  qualityPolicyRef: VersionReferenceSchema,
+  converterDeploymentRef: VersionReferenceSchema,
   conversion: StructuredDocumentConversionRecordV1Schema.nullable(),
   parse: z.strictObject({
     available: z.boolean(),
@@ -47,6 +49,8 @@ export const SourceProcessingCommandV1Schema = z.strictObject({
       kind: z.literal("parse"),
       sourceVersionRef: SourceVersionRefV1Schema,
       conversionPolicyRef: VersionReferenceSchema,
+      qualityPolicyRef: VersionReferenceSchema,
+      converterDeploymentRef: VersionReferenceSchema,
     }),
     z.strictObject({
       kind: z.literal("clean"),

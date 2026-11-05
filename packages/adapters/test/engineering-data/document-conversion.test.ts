@@ -5,10 +5,12 @@ import { strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
   DocumentParserError,
   parseCsv,
   parseDocx,
   parseStructuredDocument,
+  parseTextPlain,
   parseTextPdf,
   parseXlsx,
   StructuredDocumentConversionAdapter,
@@ -64,7 +66,7 @@ const source = {
 };
 
 const context = (
-  inputKind: "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout",
+  inputKind: "text-plain" | "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout",
   mediaType: string,
 ) => ({
   source,
@@ -425,6 +427,110 @@ describe("structured document format adapters", () => {
     ).toBe("EMBEDDED_OBJECT_UNSUPPORTED");
   });
 
+  it("parses UTF-8 plain text by real line number and preserves Markdown literally", async () => {
+    const literalMarkdown = "  [链接](https://example.test/风险) <b>盾构</b>\t";
+    const parsed = await parseStructuredDocument(
+      new TextEncoder().encode(`# 风险原文\r\n\r\n${literalMarkdown}\n  保存  空格  \r隧道 🚇\n`),
+      context("text-plain", "text/plain"),
+    );
+    expect(
+      parsed.blocks.map(({ text, kind, headingPath, locator, chapterId, segmentId }) => ({
+        text,
+        kind,
+        headingPath,
+        locator,
+        chapterId,
+        segmentId,
+      })),
+    ).toEqual([
+      {
+        text: "# 风险原文",
+        kind: "paragraph",
+        headingPath: ["document"],
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:1" },
+        chapterId: "document",
+        segmentId: "line_1",
+      },
+      {
+        text: literalMarkdown,
+        kind: "paragraph",
+        headingPath: ["document"],
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:3" },
+        chapterId: "document",
+        segmentId: "line_3",
+      },
+      {
+        text: "  保存  空格  ",
+        kind: "paragraph",
+        headingPath: ["document"],
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:4" },
+        chapterId: "document",
+        segmentId: "line_4",
+      },
+      {
+        text: "隧道 🚇",
+        kind: "paragraph",
+        headingPath: ["document"],
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:5" },
+        chapterId: "document",
+        segmentId: "line_5",
+      },
+    ]);
+    expect(parsed.blocks.every((block) => block.coordinate === undefined)).toBe(true);
+    expect(parsed.blocks.every((block) => block.confidence === undefined)).toBe(true);
+    expect(parsed).not.toHaveProperty("pageExtents");
+  });
+
+  it.each([
+    ["empty", new Uint8Array()],
+    ["whitespace-only", new TextEncoder().encode(" \r\n\t\n\u00a0")],
+  ])("rejects %s plain text without a partial success", (_name, bytes) => {
+    expect(codeOf(() => parseTextPlain(bytes, context("text-plain", "text/plain")))).toBe(
+      "FORMAT_INVALID",
+    );
+  });
+
+  it("rejects invalid UTF-8 plain text", () => {
+    expect(
+      codeOf(() =>
+        parseTextPlain(new Uint8Array([0x66, 0x80]), context("text-plain", "text/plain")),
+      ),
+    ).toBe("INPUT_ENCODING_INVALID");
+  });
+
+  it("enforces plain-text input, output-block and line field limits", () => {
+    expect(
+      codeOf(() =>
+        parseTextPlain(new TextEncoder().encode("abc"), context("text-plain", "text/plain"), {
+          ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+          maxInputBytes: 2,
+        }),
+      ),
+    ).toBe("INPUT_LIMIT_EXCEEDED");
+    expect(
+      codeOf(() =>
+        parseTextPlain(
+          new TextEncoder().encode("一\n二\n三"),
+          context("text-plain", "text/plain"),
+          { ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1, maxOutputBlocks: 2 },
+        ),
+      ),
+    ).toBe("OUTPUT_LIMIT_EXCEEDED");
+    const maximum = parseTextPlain(
+      new TextEncoder().encode("x".repeat(200_000)),
+      context("text-plain", "text/plain"),
+    );
+    expect(maximum.blocks[0]?.text).toHaveLength(200_000);
+    expect(
+      codeOf(() =>
+        parseTextPlain(
+          new TextEncoder().encode("x".repeat(200_001)),
+          context("text-plain", "text/plain"),
+        ),
+      ),
+    ).toBe("OUTPUT_LIMIT_EXCEEDED");
+  });
+
   it("lists the conversions of one exact source and projects only the safe failure summary", async () => {
     const authorization = AuthorizationContextV1Schema.parse({
       schemaVersion: "1",
@@ -706,6 +812,19 @@ describe("structured document format adapters", () => {
     expect(first.kind).toBe("succeeded");
     const second = await adapter.convert(command);
     expect(second).toEqual(first);
+    expect(
+      await adapter.convert({
+        ...command,
+        authorization: {
+          ...authorization,
+          authorizationContextRef: {
+            kind: "authorization-context",
+            reference: { entityId: "current-auth", versionId: "1" },
+          },
+          decidedAt: "2030-01-01T00:01:00.000Z",
+        },
+      }),
+    ).toEqual(first);
     expect(openCount).toBe(1);
     expect(putCount).toBe(1);
     expect(segmentCount).toBe(1);

@@ -487,6 +487,9 @@ export const createDeploymentApiPortsV1 = (options) => {
   const reviewTodoRead = createReviewTodoReadService(searchDockOptions);
 
   const ports = {
+    ...(options.sourceProcessing === undefined
+      ? {}
+      : { sourceProcessing: options.sourceProcessing }),
     ...(options.sourceFileUpload === undefined
       ? {}
       : { sourceFileUpload: options.sourceFileUpload }),

@@ -33,6 +33,7 @@ import {
   createPostgresEngineeringContextSourceRegistry,
   SourceOriginalReaderV1,
   SourceFileUploadServiceV1,
+  SourceProcessingServiceV1,
 } from "../../../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresMonitoringStore } from "../../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import {
@@ -5877,6 +5878,17 @@ export const startBusinessBrowserServer = async ({
     const api = buildApi({
       access,
       ports: {
+        sourceProcessing: new SourceProcessingServiceV1({
+          access,
+          source: registry,
+          converter: documentConversion,
+          artifactStore,
+          readManifest: artifactStore.readManifest,
+          conversionPolicyRef,
+          qualityPolicyRef: conversionQualityPolicyRef,
+          converterDeploymentRef: conversionDeploymentRef,
+          mineruConfigured: false,
+        }),
         sourceFileUpload: new SourceFileUploadServiceV1({
           access,
           source: registry,

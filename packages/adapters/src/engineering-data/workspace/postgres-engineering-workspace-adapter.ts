@@ -738,8 +738,6 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
     const payload = request.payload;
     if (payload.kind !== "ingestion")
       return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
-    if (this.#cleaning === undefined)
-      return failed(workspaceError("TERMINAL_FAILURE", request.queryId));
     const limit = pageSizeOf(payload.pageSize);
     const after = cursorFor(request)?.position;
     const subject = payload.subject;
@@ -819,7 +817,7 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
       visibility,
       ...(after === undefined ? {} : { after }),
     };
-    const results = await this.#cleaning.listResultsForSubject(ownedPage);
+    const results = (await this.#cleaning?.listResultsForSubject(ownedPage)) ?? [];
     for (const result of results)
       add({
         stage: "cleaning",
@@ -834,7 +832,7 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
         retainedRatio: result.input.retainedRatio,
         reasonCodes: result.input.reasonCodes,
       });
-    const preparations = await this.#cleaning.listPreparationsForSubject(ownedPage);
+    const preparations = (await this.#cleaning?.listPreparationsForSubject(ownedPage)) ?? [];
     for (const preparation of preparations)
       add({
         stage: "preparation",

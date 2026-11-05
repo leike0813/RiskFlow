@@ -1,7 +1,7 @@
 import { clientError, C09HttpError } from "../api/client";
 import { AgentContextNote } from "../agent/AgentContextNote";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DocumentOriginalView } from "./DocumentOriginalView.js";
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { Card } from "../components/Card";
@@ -19,6 +19,7 @@ import {
   type SourceSegmentSetView,
 } from "../api/operations";
 import { IngestionFacts } from "./project/IngestionFacts";
+import { SourceProcessingActions } from "./project/SourceProcessingActions";
 import {
   DocumentCoverage,
   DOCUMENT_DELIVERY_LABEL,
@@ -67,6 +68,9 @@ function DocumentDetailContent() {
   const requestedVersion = searchParams.get("version");
   const [selectedOffset, setSegmentOffset] = useState<number>();
   const [showOriginal, setShowOriginal] = useState(false);
+  const [processingRevision, setProcessingRevision] = useState(0);
+  const [processingSourceVersionRef, setProcessingSourceVersionRef] =
+    useState<SourceCatalogItemView["sourceVersionRef"]>();
   const { selector } = useEngineering();
 
   const { state, retry } = usePageQuery<DocumentDetailFacts>(
@@ -117,6 +121,14 @@ function DocumentDetailContent() {
     },
     [docId, requestedVersion],
   );
+  const resolvedSourceVersionRef =
+    state.kind === "ready" ? state.value.item.sourceVersionRef : undefined;
+  const resolvedSourceEntityId = resolvedSourceVersionRef?.reference.entityId;
+  const resolvedSourceVersionId = resolvedSourceVersionRef?.reference.versionId;
+  useEffect(() => {
+    if (resolvedSourceVersionRef !== undefined)
+      setProcessingSourceVersionRef(resolvedSourceVersionRef);
+  }, [resolvedSourceEntityId, resolvedSourceVersionId]);
 
   const anchorIndex =
     state.kind === "ready"
@@ -328,7 +340,10 @@ function DocumentDetailContent() {
                 </Card>
 
                 <div className="pjdd-span">
-                  <IngestionFacts subject={item.sourceVersionRef} />
+                  <IngestionFacts
+                    key={`facts:${item.sourceVersionRef.reference.entityId}:${item.sourceVersionRef.reference.versionId}:${processingRevision}`}
+                    subject={item.sourceVersionRef}
+                  />
                 </div>
               </div>
 
@@ -367,6 +382,16 @@ function DocumentDetailContent() {
             </>
           )}
         </PageStateView>
+        {processingSourceVersionRef === undefined ? null : (
+          <SourceProcessingActions
+            key={`processing:${processingSourceVersionRef.reference.entityId}:${processingSourceVersionRef.reference.versionId}`}
+            sourceVersionRef={processingSourceVersionRef}
+            onChanged={() => {
+              setProcessingRevision((value) => value + 1);
+              retry();
+            }}
+          />
+        )}
       </div>
     </>
   );

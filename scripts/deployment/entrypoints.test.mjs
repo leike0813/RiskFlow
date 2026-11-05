@@ -2798,16 +2798,30 @@ describe("交付取证 CLI 入口", () => {
 });
 
 describe("部署基础输入装配", () => {
-  it("无工程安装只加载数据库与认证秘密，不读取业务策略或数据集", async () => {
+  it.each([false, true])("无工程安装按MinerU配置加载最小秘密：%s", async (mineruConfigured) => {
     const root = await mkdtemp(join(tmpdir(), "riskflow-empty-input-"));
     try {
       const config = structuredClone(deploymentConfig);
       config.projectBindings = [];
       config.retrievalQuality.datasets = [];
       config.policyCatalog.filePath = join(root, "not-prepared-policies.json");
+      if (mineruConfigured) {
+        config.documentConversion.mineru = {
+          ...JSON.parse(
+            readFileSync(join(REPO_ROOT, "deployment/mineru-config.example.json"), "utf8"),
+          ),
+          deploymentRef: config.documentConversion.converterDeploymentRef,
+          qualityPolicyRef: config.documentConversion.qualityPolicyRef,
+        };
+        config.database.secretFileRefs.push({
+          secretId: "mineru-token",
+          filePath: join(root, "mineru-token"),
+        });
+      }
       const required = {
         [config.database.rolePasswordSecretIds.appRoleName]: "synthetic-database-password",
         [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
+        ...(mineruConfigured ? { "mineru-token": "synthetic-mineru-token" } : {}),
       };
       for (const secret of config.database.secretFileRefs) {
         secret.filePath = join(root, secret.secretId);
@@ -2828,6 +2842,16 @@ describe("部署基础输入装配", () => {
       expect(loaded.secrets).toEqual(required);
       expect(loaded.policies).toBeUndefined();
       expect(loaded.retrievalDatasets).toBeUndefined();
+      if (mineruConfigured) {
+        await chmod(join(root, "mineru-token"), 0o644);
+        await expect(
+          loadDeploymentFoundationInputV1({
+            role: "api",
+            configFile: join(root, "config.json"),
+            manifestFile: join(root, "manifest.json"),
+          }),
+        ).rejects.toThrow();
+      }
       await expect(
         loadDeploymentFoundationInputV1({
           role: "worker",
@@ -2857,6 +2881,7 @@ describe("部署基础输入装配", () => {
     const postgres = await startPostgresFixture();
     const root = await mkdtemp(join(tmpdir(), "riskflow-empty-administration-"));
     let host;
+    let mineruFetch;
     try {
       const config = structuredClone(deploymentConfig);
       config.models = [];
@@ -3487,8 +3512,68 @@ describe("部署基础输入装配", () => {
       expect(
         openapi.json().paths["/api/v1/projects/{projectId}/source-processing/commands"].post,
       ).toBeDefined();
+      const endpoint = "http://127.0.0.1:9876";
+      config.documentConversion.mineru = {
+        ...JSON.parse(
+          readFileSync(join(REPO_ROOT, "deployment/mineru-config.example.json"), "utf8"),
+        ),
+        deploymentRef: config.documentConversion.converterDeploymentRef,
+        qualityPolicyRef: config.documentConversion.qualityPolicyRef,
+        protocol: "self-hosted-v1",
+        endpoint,
+        credentialRef: null,
+        allowedTransferOrigins: [endpoint],
+      };
+      mineruFetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new globalThis.Response(null, { status: 503 }));
+      await host.close();
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000062" });
+      const pdfUpload = await upload({
+        ...uploadRequest,
+        commandId: "mineru-pdf-upload",
+        idempotencyKey: "mineru-pdf-upload",
+        payload: {
+          ...uploadRequest.payload,
+          fileName: "扫描资料.pdf",
+          mediaType: "application/pdf",
+          contentBase64: readFileSync(
+            join(
+              REPO_ROOT,
+              "packages/adapters/test/fixtures/structured-document-conversion/sample.pdf",
+            ),
+          ).toString("base64"),
+        },
+      });
+      expect(pdfUpload.statusCode).toBe(200);
+      const pdfRef = pdfUpload.json().result.sourceVersionRef;
+      const pdfView = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/source-processing/queries",
+        headers,
+        payload: {
+          queryId: "mineru-pdf-view",
+          requestedAt: now,
+          payload: { sourceVersionRef: pdfRef },
+        },
+      });
+      expect(pdfView.json().result.parse).toMatchObject({ available: true, reason: "ready" });
+      expect(pdfView.json().result.cleaning).toMatchObject({
+        available: false,
+        reason: "parse-required",
+      });
+      const pdfParsed = await process({
+        ...parseCommand,
+        commandId: "mineru-pdf-parse",
+        idempotencyKey: "mineru-pdf-parse",
+        payload: { ...parseCommand.payload, sourceVersionRef: pdfRef },
+      });
+      expect(mineruFetch).toHaveBeenCalledOnce();
+      expect(new globalThis.URL(mineruFetch.mock.calls[0][0]).origin).toBe(endpoint);
+      expect(pdfParsed.json()).toMatchObject({ kind: "failed" });
     } finally {
       await host?.close();
+      mineruFetch?.mockRestore();
       await postgres.close();
       await rm(root, { recursive: true, force: true });
     }

@@ -1461,9 +1461,11 @@ export const loadDeploymentFoundationInputV1 = async ({
     config.database.rolePasswordSecretIds[databaseRoleKey(role)],
     config.auth.hmacSecretId,
   ]);
-  if (!administrationOnly && (role === "api" || role === "worker")) {
+  if (role === "api" || role === "worker") {
     const credentialRef = config.documentConversion.mineru?.credentialRef;
     if (credentialRef !== null && credentialRef !== undefined) ids.add(credentialRef);
+  }
+  if (!administrationOnly && (role === "api" || role === "worker")) {
     ids.add(config.database.rolePasswordSecretIds.checkpointerRoleName);
     for (const model of config.models) {
       if (model.backend === "network-api" && model.config.protocol === "openai-chat") {
@@ -1619,7 +1621,7 @@ export const createDeploymentFoundationV1 = async ({
       resourcePolicy: conversion.resourcePolicy,
       qualityPolicyRef: conversion.qualityPolicyRef,
       converterDeploymentRef: conversion.converterDeploymentRef,
-      ...(administrationOnly || conversion.mineru === null
+      ...(conversion.mineru === null
         ? {}
         : {
             documentServiceParser: createMineruDocumentParser({
@@ -2483,7 +2485,7 @@ export const createDeploymentApiV1 = async (input) => {
       conversionPolicyRef: config.documentConversion.resourcePolicy.policyRef,
       qualityPolicyRef: config.documentConversion.qualityPolicyRef,
       converterDeploymentRef: config.documentConversion.converterDeploymentRef,
-      mineruConfigured: !administrationOnly && config.documentConversion.mineru !== null,
+      mineruConfigured: config.documentConversion.mineru !== null,
       ...(administrationOnly
         ? {}
         : {

@@ -21,12 +21,12 @@
 
 ## 2. 前置条件
 
-启动准备按实际装配区分。`projectBindings` 为空时，API 以管理宿主启动；绑定非空时，API 与 Worker 才使用完整业务宿主。管理宿主不建立业务图、checkpointer 或 MinerU 解析器。
+启动准备按实际装配区分。`projectBindings` 为空时，API 以管理宿主启动；绑定非空时，API 与 Worker 才使用完整业务宿主。管理宿主不建立业务图或 checkpointer；明确配置 MinerU 后可独立解析资料。
 
 - **发布目录与运行时**：从已构建的发布目录启动；本仓库固定 Node `>=24.12.0 <25`（[package.json](../../package.json) 的 `engines`）。
 - **部署配置**：一份本次批准的 [config.example.json](../../deployment/config.example.json) 结构实例，`releaseId`、`instanceId`、`purpose`、`hosts`、`localRoots` 和数据库等字段指向本次现场；当前可启动宿主的 `purpose` 必须是 `synthetic-acceptance`。无工程绑定时，`models`、`projectBindings` 与 `retrievalQuality.datasets` 可以为空，`policyCatalog.filePath` 和 `catalogRef` 仍须填写，但管理 API 不读取策略文件。绑定非空时，模型、策略目录和检索数据集仍须按现场完整配置。
 - **发布清单**：一份本次批准的 [release-manifest.example.json](../../deployment/release-manifest.example.json) 结构实例，内容与部署配置的 `releaseId` 一致。
-- **受限秘密文件**：配置仍按 Schema 登记各角色凭据。无工程绑定的 API 实际只读取 API 数据库角色口令和鉴权 HMAC，不加载 checkpointer、Worker、模型或 MinerU 凭据；完整业务 API/Worker 另行加载各自所需凭据。初始化仍使用正式角色的口令文件。
+- **受限秘密文件**：配置仍按 Schema 登记各角色凭据。无工程绑定的 API 读取 API 数据库角色口令、鉴权 HMAC，以及明确配置的 MinerU 凭据，不加载 checkpointer、Worker 或模型凭据；完整业务 API/Worker 另行加载各自所需凭据。初始化仍使用正式角色的口令文件。
 - **初始化与迁移**：已完成正式数据库角色、迁移账本、checkpointer 装配和初始管理员引导，并使迁移账本最新版本等于本次清单的 `finalMigrationVersion`；初始管理员仍须首次改密。初始化不预置工程或业务成果。
 - **外部依赖**：管理 API 需要 PostgreSQL、配置中的本地工件根，以及准备好的 HTTPS 证书、静态资源和反代配置；Qdrant、模型服务和 Worker 在绑定真实工程后按完整业务装配准备。
 - **受控数据文件**：绑定真实工程时，策略目录（`policyCatalog.filePath`）、工程绑定策略和检索质量数据集位于 `dataRoot` 下的受控路径，不能是临时目录或外部可写位置；管理 API 不加载这些文件。
@@ -59,7 +59,7 @@
 
 部署配置只登记 `secretId` 与 `filePath`，不保存明文。秘密由受限文件加载器按当前进程 UID 校验后读取，不会出现在公开 JSON、浏览器或命令行参数中。各角色只加载自己需要的秘密：
 
-- 无工程绑定的 API 只加载 API 数据库角色口令与鉴权 HMAC。
+- 无工程绑定的 API 加载 API 数据库角色口令、鉴权 HMAC，以及明确配置的 MinerU 转换凭据。
 - 绑定工程后的 API 与 Worker 另加 checkpointer 口令、网络模型凭据，以及配置了 MinerU 时的转换凭据。
 - 迁移与部署运维角色的口令由对应程序单独读取，不进入业务角色进程。
 

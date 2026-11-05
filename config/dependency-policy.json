@@ -299,6 +299,15 @@
       "exitCondition": "更换打包工具或平台安装包验收失败"
     },
     {
+      "name": "markdown-it",
+      "version": "15.0.3",
+      "purpose": "按标题、自然段与表格解析 Markdown，并保留来源行范围",
+      "license": "MIT",
+      "source": "https://github.com/markdown-it/markdown-it",
+      "offline": "按冻结 pnpm 锁文件预置依赖，解析时不联网",
+      "exitCondition": "替换为覆盖相同结构与定位契约的解析器"
+    },
+    {
       "name": "@playwright/test",
       "version": "1.63.0",
       "purpose": "跨页面/跨能力真实浏览器验收（C36 质量评估的可复核证据）",

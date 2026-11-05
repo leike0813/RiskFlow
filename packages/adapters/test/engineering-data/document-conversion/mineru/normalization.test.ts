@@ -160,6 +160,88 @@ describe("MinerU Middle normalization", () => {
     );
   });
 
+  it("keeps real MinerU title levels and reading order without page placeholders", () => {
+    const result = normalizeMineruMiddle(
+      makeMiddle([
+        {
+          type: "doc_title",
+          index: 0,
+          bbox: [0.1, 0.1, 0.9, 0.2],
+          content: [{ type: "text", content: "工程风险报告" }],
+        },
+        {
+          type: "paragraph_title",
+          index: 1,
+          level: 1,
+          bbox: [0.1, 0.2, 0.9, 0.3],
+          content: [{ type: "text", content: "总则" }],
+        },
+        {
+          type: "text",
+          index: 2,
+          bbox: [0.1, 0.3, 0.9, 0.4],
+          content: [{ type: "text", content: "正文一" }],
+        },
+        {
+          type: "paragraph_title",
+          index: 3,
+          level: 2,
+          bbox: [0.1, 0.4, 0.9, 0.5],
+          content: [{ type: "text", content: "风险清单" }],
+        },
+        {
+          type: "text",
+          index: 4,
+          bbox: [0.1, 0.5, 0.9, 0.6],
+          content: [{ type: "text", content: "正文二" }],
+        },
+        {
+          type: "paragraph_title",
+          index: 5,
+          bbox: [0.1, 0.6, 0.9, 0.7],
+          content: [{ type: "text", content: "补充说明" }],
+        },
+        {
+          type: "text",
+          index: 6,
+          bbox: [0.1, 0.7, 0.9, 0.8],
+          content: [{ type: "text", content: "正文三" }],
+        },
+      ]),
+      makeRequest(),
+      makeConfig("self-hosted-v1"),
+      { pageCount: 1 },
+    );
+    const titles = result.parsedDocument.blocks
+      .filter((block) => block.kind === "heading")
+      .map(({ text, headingPath }) => ({ text, headingPath }));
+    expect(titles).toEqual([
+      { text: "工程风险报告", headingPath: ["工程风险报告"] },
+      { text: "总则", headingPath: ["工程风险报告", "总则"] },
+      { text: "风险清单", headingPath: ["工程风险报告", "总则", "风险清单"] },
+      { text: "补充说明", headingPath: ["补充说明"] },
+    ]);
+    expect(result.parsedDocument.blocks.find((block) => block.text === "正文二")).toMatchObject({
+      headingPath: ["工程风险报告", "总则", "风险清单"],
+      locator: {
+        kind: "document",
+        pageNumber: 1,
+        headingPath: ["工程风险报告", "总则", "风险清单"],
+      },
+    });
+    expect(
+      result.parsedDocument.blocks.find((block) => block.text === "正文三")?.headingPath,
+    ).toEqual(["补充说明"]);
+    expect(
+      result.parsedDocument.blocks.some((block) =>
+        block.headingPath.some((value) => /^page_/u.test(value)),
+      ),
+    ).toBe(false);
+    expect(
+      result.parsedDocument.blocks.every((block) => /^[A-Za-z0-9_]+$/u.test(block.chapterId ?? "")),
+    ).toBe(true);
+  });
+
   it.each([
     ['<eq data-value="1">x</eq>', "table-html-inline-attributes"],
     ["<eq><script>x</script></eq>", "table-html-rejected"],

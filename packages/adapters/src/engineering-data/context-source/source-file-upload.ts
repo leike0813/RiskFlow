@@ -1,10 +1,17 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ModuleErrorV1Schema, ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
+import {
+  ModuleErrorV1Schema,
+  ContentArtifactRefV1Schema,
+  type AuthorizationContextV1,
+  type ContentArtifactRefV1,
+  type SourceVersionRefV1,
+} from "@riskflow/contracts/ports";
 import {
   SOURCE_FILE_MAX_BYTES_V1,
   SourceFileUploadRequestV1Schema,
+  type SourceWorkspaceMetadataV1,
 } from "@riskflow/contracts/engineering-workspace";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import { ArtifactPutCommandV1Schema, makeArtifactError } from "@riskflow/core/artifacts";
@@ -24,6 +31,118 @@ interface Options {
 /** 浏览器文件入口只组合 C04/C06/C11，资料版本与访问收口仍由所属领域负责。 */
 export class SourceFileUploadServiceV1 implements SourceFileUploadPortV1 {
   constructor(private readonly options: Options) {}
+
+  async registerFromArtifact(input: {
+    projectId: string;
+    commandId: string;
+    idempotencyKey: string;
+    issuedAt: string;
+    authorization: AuthorizationContextV1;
+    metadata: SourceWorkspaceMetadataV1;
+    sourceArtifactRef: ContentArtifactRefV1;
+    fileName: string;
+    mediaType: string;
+    byteLength: number;
+    sourceItemId?: string;
+    expectedSourceVersionRef?: SourceVersionRefV1;
+  }): Promise<SourceVersionRefV1> {
+    const m = input.metadata;
+    if (!m.projectRevisionRef || !m.spatialScopeRef || !m.name || !m.documentType || !m.occurredAt)
+      throw new TypeError("SOURCE_METADATA_INCOMPLETE");
+    const spatial = await this.options.source.readCurrentSpatialRevision(
+      input.projectId,
+      m.spatialScopeRef.reference.entityId,
+    );
+    if (
+      !spatial ||
+      spatial.spatialScopeRef.reference.versionId !== m.spatialScopeRef.reference.versionId
+    )
+      throw new TypeError("STALE_VERSION");
+    const base = {
+      commandId: input.commandId,
+      idempotencyKey: input.idempotencyKey,
+      issuedAt: input.issuedAt,
+      projectId: input.projectId,
+      actorId: input.authorization.actorId,
+      authorization: input.authorization,
+    };
+    const snapshot = await this.options.source.createApplicabilitySnapshot({
+      ...base,
+      commandId: `${input.commandId}:snapshot`,
+      idempotencyKey: `${input.idempotencyKey}:snapshot`,
+      projectRevisionRef: m.projectRevisionRef,
+      spatialScopeRef: m.spatialScopeRef,
+      formedAt: m.occurredAt,
+    });
+    if (snapshot.kind !== "succeeded") throw snapshot.error;
+    if (snapshot.result.kind !== "applicability-snapshot") throw new TypeError("CONTRACT_INVALID");
+    const envelope = SourceDeliveryMetadataEnvelopeV1Schema.parse({
+      schemaVersion: "1",
+      projectRevisionRef: m.projectRevisionRef,
+      spatialScopeRefs: [m.spatialScopeRef],
+      registeredByAccountId: base.actorId,
+      sourceItemId:
+        input.sourceItemId ??
+        `import-item-${createHash("sha256")
+          .update(JSON.stringify([input.projectId, input.idempotencyKey]))
+          .digest("hex")}`,
+      sourceItemName: m.name,
+      sourceCategory: m.category ?? "engineering-document",
+      sourceMetadata: {
+        documentType: m.documentType,
+        sourceOrganization: m.sourceOrganization,
+        formedAt: m.formedAt,
+        externalVersion: m.externalVersion,
+        worksiteLocation: spatial.worksiteLocation,
+        chainage: spatial.chainage,
+      },
+      descriptor: {
+        kind: "file-upload",
+        originalFileName: input.fileName,
+        contentFingerprint: input.sourceArtifactRef.reference.versionId,
+      },
+      applicabilityMetadataSnapshotRef: snapshot.result.snapshot.snapshotRef,
+      ...(input.expectedSourceVersionRef
+        ? { expectedSourceVersionRef: input.expectedSourceVersionRef }
+        : {}),
+    });
+    const bytes = Buffer.from(JSON.stringify(envelope));
+    const stored = await this.options.artifactStore.put(
+      ArtifactPutCommandV1Schema.parse({
+        schemaVersion: "1",
+        ...base,
+        commandId: `${input.commandId}:metadata`,
+        idempotencyKey: `${input.idempotencyKey}:metadata`,
+        requiredCapability: "engineering-data.write",
+        artifactId: `import-metadata-${createHash("sha256").update(input.idempotencyKey).digest("hex")}`,
+        artifactKind: "content",
+        purposeCode: "engineering-data.register-source-delivery",
+        mediaType: "application/json",
+        parentArtifactRefs: [input.sourceArtifactRef],
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+      }),
+      (async function* () {
+        yield bytes;
+      })(),
+    );
+    const result = await this.options.source.apply({
+      ...base,
+      kind: "register-source-delivery",
+      payload: {
+        sourceConnectionRef: { entityId: "file-upload", versionId: "1" },
+        deliveryKey: `import-${input.idempotencyKey}`,
+        sourceArtifactRef: input.sourceArtifactRef,
+        metadataArtifactRef: ContentArtifactRefV1Schema.parse(stored.artifactRef),
+        occurredAt: m.occurredAt,
+      },
+    });
+    if (result.kind === "failed") throw result.error;
+    if (result.kind !== "succeeded") throw new TypeError("SOURCE_REGISTRATION_WAITING");
+    if (result.result.kind !== "register-source-delivery") throw new TypeError("CONTRACT_INVALID");
+    return result.result.sourceVersionRef;
+  }
 
   async upload(request: Parameters<SourceFileUploadPortV1["upload"]>[0]) {
     const body = SourceFileUploadRequestV1Schema.parse({

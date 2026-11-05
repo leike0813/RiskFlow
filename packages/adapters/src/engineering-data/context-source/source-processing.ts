@@ -82,6 +82,99 @@ const blocked = (id: string, ref: SourceVersionRefV1, kind: string) =>
 export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
   constructor(private readonly options: Options) {}
 
+  async parseAuthorized(request: {
+    projectId: string;
+    commandId: string;
+    idempotencyKey: string;
+    issuedAt: string;
+    authorization: import("@riskflow/contracts/ports").AuthorizationContextV1;
+    sourceVersionRef: SourceVersionRefV1;
+  }) {
+    const source = await this.options.source.readSourceVersion(
+      request.projectId,
+      request.sourceVersionRef,
+    );
+    if (!source) throw denied();
+    const manifest = await this.options.readManifest(request.projectId, source.sourceArtifactRef);
+    if (!manifest) throw denied();
+    const mediaType = manifest.mediaType.split(";")[0]!.trim().toLowerCase();
+    const inputKind = inputKinds[mediaType];
+    if (!inputKind)
+      throw blocked(request.commandId, request.sourceVersionRef, "unsupported-format");
+    if (["docx", "text-pdf", "ocr-layout"].includes(inputKind) && !this.options.mineruConfigured)
+      throw blocked(request.commandId, request.sourceVersionRef, "mineru-not-configured");
+    const key = createHash("sha256")
+      .update(JSON.stringify([request.projectId, request.idempotencyKey]))
+      .digest("hex");
+    const format =
+      inputKind === "text-plain"
+        ? await this.#textFormat(source, request.authorization, request.commandId, request.issuedAt)
+        : undefined;
+    return this.options.converter.convert({
+      schemaVersion: "1",
+      conversionId: `source-parse-${key}`,
+      idempotencyKey: request.idempotencyKey,
+      runId: `source-parse-${key}`,
+      threadId: `source-parse-${key}`,
+      issuedAt: request.issuedAt,
+      deadlineAt: new Date(Date.parse(request.issuedAt) + 120000).toISOString(),
+      projectId: request.projectId,
+      actorId: request.authorization.actorId,
+      authorization: request.authorization,
+      sourceVersionRef: request.sourceVersionRef,
+      sourceArtifactRef: source.sourceArtifactRef,
+      mediaType,
+      input:
+        inputKind === "text-plain" ? { kind: inputKind, format: format! } : { kind: inputKind },
+      conversionPolicyRef: this.options.conversionPolicyRef,
+      qualityPolicyRef: this.options.qualityPolicyRef,
+      converterDeploymentRef: this.options.converterDeploymentRef,
+    });
+  }
+
+  async #textFormat(
+    source: {
+      projectId: string;
+      metadataArtifactRef: import("@riskflow/contracts/ports").ContentArtifactRefV1;
+    },
+    authorization: import("@riskflow/contracts/ports").AuthorizationContextV1,
+    id: string,
+    at: string,
+  ): Promise<"plain" | "markdown"> {
+    const manifest = await this.options.readManifest(source.projectId, source.metadataArtifactRef);
+    if (!manifest) throw denied();
+    const handle = await this.options.artifactStore.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: `${id}:format`,
+        idempotencyKey: `${id}:format`,
+        projectId: source.projectId,
+        actorId: authorization.actorId,
+        authorization,
+        artifactRef: source.metadataArtifactRef,
+        requestedAt: at,
+        purposeCode: manifest.purposeCode,
+        requiredCapability: "engineering-data.write",
+      }),
+    );
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of handle.content) {
+      size += chunk.byteLength;
+      if (size > 1048576)
+        throw makeArtifactError("ARTIFACT_TOO_LARGE", "source-processing.metadata");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    const envelope = SourceDeliveryMetadataEnvelopeV1Schema.parse(
+      JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))),
+    );
+    return envelope.descriptor.kind === "file-upload" &&
+      /\.md$/i.test(envelope.descriptor.originalFileName ?? "")
+      ? "markdown"
+      : "plain";
+  }
+
   async #resolve(
     request: { projectId: string; sessionToken: string },
     ref: SourceVersionRefV1,
@@ -210,7 +303,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         : p.kind === "clean"
           ? "engineering-data.identification-preparation"
           : "engineering-data.complete-identification-preparation";
-    const { source, authorization, mediaType, inputKind } = await this.#resolve(
+    const { source, authorization, inputKind } = await this.#resolve(
       request,
       p.sourceVersionRef,
       request.commandId,
@@ -228,27 +321,13 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         throw blocked(request.commandId, p.sourceVersionRef, "unsupported-format");
       if (["docx", "text-pdf", "ocr-layout"].includes(inputKind) && !this.options.mineruConfigured)
         throw blocked(request.commandId, p.sourceVersionRef, "mineru-not-configured");
-      const key = createHash("sha256")
-        .update(JSON.stringify([request.projectId, request.idempotencyKey]))
-        .digest("hex");
-      return this.options.converter.convert({
-        schemaVersion: "1",
-        conversionId: `source-parse-${key}`,
-        idempotencyKey: request.idempotencyKey,
-        runId: `source-parse-${key}`,
-        threadId: `source-parse-${key}`,
-        issuedAt: request.issuedAt,
-        deadlineAt: new Date(Date.parse(request.issuedAt) + 120_000).toISOString(),
+      return this.parseAuthorized({
         projectId: request.projectId,
-        actorId: authorization.actorId,
+        commandId: request.commandId,
+        idempotencyKey: request.idempotencyKey,
+        issuedAt: request.issuedAt,
         authorization,
         sourceVersionRef: p.sourceVersionRef,
-        sourceArtifactRef: source.sourceArtifactRef,
-        mediaType,
-        input: { kind: inputKind },
-        conversionPolicyRef: p.conversionPolicyRef,
-        qualityPolicyRef: this.options.qualityPolicyRef,
-        converterDeploymentRef: this.options.converterDeploymentRef,
       });
     }
     const policy = this.options.cleaningPolicyRef?.(request.projectId);

@@ -665,6 +665,9 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       source,
       inputKind: command.input.kind,
       mediaType: command.mediaType,
+      ...(command.input.kind === "text-plain" && command.input.format !== undefined
+        ? { format: command.input.format }
+        : {}),
     };
     const document = await parseStructuredDocument(bytes, context, this.#policy);
     return {

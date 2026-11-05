@@ -28,6 +28,8 @@ source_deliveries新增source_name/source_category快照列，迁移从source_it
 
 commit-batch固定metadata及原converter/quality/resource三引用，将engineering.source-import-processing-requested.v1事件与批次提交审计原子写入Outbox。消费者先记录耐久处理项再ack；worker复用WorkerLifecycle按单并发执行，当前120秒预算在单项开始时起算。没有工程模型绑定时允许仅资料处理worker，不能加载模型/checkpointer或启动识别图。
 
+专用资料 Worker 使用 OutboxClaimBatchRequestV1 可选 eventTypes（最多32项）在 SQL 领取前过滤，只领取 engineering.source-import-processing-requested.v1；完整 Worker 仍消费闭合清单。失败沿 Outbox 原冻结退避和租约处理，不确认失败项；停机必须等待已领取资料项收口。
+
 执行授权以已确认命令为causalCommandRef，parentContext保存发起者及有界范围；不得持久化会话Cookie。每项登记和解析都按最新账号/工程/空间/来源权限复验，系统续办不得扩权。成功登记阶段的sourceVersionRef先耐久保存，重投继续解析不重建交付；成功转换回执可重放。失败重试产生显式新attempt，成功项不可重试。Outbox租约只负责投递，处理项租约覆盖120秒执行及收口，过期恢复先查正式回执。
 
 ### D-05 原件/结果阅读

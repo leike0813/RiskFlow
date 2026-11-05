@@ -157,7 +157,9 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
     const extension = extensions[mediaType] ?? "";
     const name = safeName(originalFileName ?? envelope.sourceItemName);
     const fileName =
-      extension !== "" && !name.toLowerCase().endsWith(extension) ? name + extension : name;
+      originalFileName === undefined && extension !== "" && !name.toLowerCase().endsWith(extension)
+        ? name + extension
+        : name;
     const registration = await this.#options.source.readSourceOriginalRegistration({
       queryId: q.queryId,
       projectId: q.projectId,

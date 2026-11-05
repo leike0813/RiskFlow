@@ -70,6 +70,7 @@ export type DocumentParserContextV1 = {
   readonly source: SourceProcessingInputV1;
   readonly inputKind: DocumentInputKindV1;
   readonly mediaType: string;
+  readonly format?: "plain" | "markdown";
 };
 
 export class DocumentParserError extends Error {

@@ -663,7 +663,7 @@ describe("生产 checkpointer 基础连接", () => {
         config: deploymentConfig,
         secrets: {},
         policies: { downstreamAuthorization: {} },
-        finalMigrationVersion: "000062",
+        finalMigrationVersion: "000063",
       }),
     ).rejects.toThrow("DEPLOYMENT_DATABASE_SECRET_MISSING");
   });
@@ -672,7 +672,7 @@ describe("生产 checkpointer 基础连接", () => {
       config: deploymentConfig,
       secrets: {},
       role,
-      finalMigrationVersion: "000062",
+      finalMigrationVersion: "000063",
     };
     await expect(createDeploymentFoundationV1(input)).rejects.toThrow(
       "DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED",
@@ -2852,16 +2852,23 @@ describe("部署基础输入装配", () => {
           }),
         ).rejects.toThrow();
       }
-      await expect(
-        loadDeploymentFoundationInputV1({
-          role: "worker",
-          configFile: join(root, "config.json"),
-          manifestFile: join(root, "manifest.json"),
-        }),
-      ).rejects.toThrow("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
-      await expect(createDeploymentWorkerV1(loaded)).rejects.toThrow(
-        "DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED",
+      if (mineruConfigured) await chmod(join(root, "mineru-token"), 0o600);
+      await writeFile(
+        join(root, config.database.rolePasswordSecretIds.workerRoleName),
+        "synthetic-worker-password",
+        { mode: 0o600 },
       );
+      const workerInput = await loadDeploymentFoundationInputV1({
+        role: "worker",
+        configFile: join(root, "config.json"),
+        manifestFile: join(root, "manifest.json"),
+      });
+      expect(workerInput.secrets).toEqual({
+        ...required,
+        [config.database.rolePasswordSecretIds.workerRoleName]: "synthetic-worker-password",
+      });
+      expect(workerInput.policies).toBeUndefined();
+      expect(workerInput.retrievalDatasets).toBeUndefined();
       await expect(
         createDeploymentApiV1({
           ...loaded,
@@ -2909,7 +2916,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000062",
+        finalMigrationVersion: "000063",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2928,7 +2935,7 @@ describe("部署基础输入装配", () => {
         [config.database.rolePasswordSecretIds.appRoleName]: postgres.app.password,
         [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
       };
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000062" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000063" });
       expect(host.capability).toBe("administration");
       await host.listen({ host: "127.0.0.1", port: 0 });
       const initialProjects = await postgres.adminPool.query(
@@ -3485,7 +3492,223 @@ describe("部署基础输入装配", () => {
         },
       });
       expect(segmentBody.statusCode).toBe(200);
-      expect(JSON.stringify(segmentBody.json())).toContain("line:");
+      expect(segmentBody.json().kind).toBe("succeeded");
+      const importCommand = async (id, payload, cookie = headers.cookie) => {
+        const response = await host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/source-imports/commands",
+          headers: { ...headers, cookie },
+          payload: {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            issuedAt: now,
+            payload,
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json().result;
+      };
+      const documentQuery = async (id, payload, cookie = headers.cookie) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/source-documents/queries",
+          headers: { ...headers, cookie },
+          payload: { queryId: id, requestedAt: new Date().toISOString(), payload },
+        });
+      const batchFiles = [
+        {
+          itemId: "draft-md",
+          fileName: "批量资料.md",
+          mediaType: "text/plain",
+          content: "# 合成章节\n\n独立正文内容。\n\n|项目|数值|\n|---|---|\n|收敛|2.4|",
+        },
+        {
+          itemId: "draft-csv",
+          fileName: "批量监测.csv",
+          mediaType: "text/csv",
+          content: "测点,数值\n合成A,2.4\n合成B,3.1",
+        },
+      ];
+      let draft = (
+        await importCommand("draft-create", {
+          kind: "create-batch",
+          batchId: "http-import-batch",
+          files: batchFiles.map(({ content, ...file }) => ({
+            ...file,
+            byteLength: Buffer.byteLength(content),
+          })),
+        })
+      ).batch;
+      expect(draft.items.every((item) => item.status === "draft" && !item.uploaded)).toBe(true);
+      for (const file of batchFiles)
+        draft = (
+          await importCommand(`stage-${file.itemId}`, {
+            kind: "stage-file",
+            batchId: draft.batchId,
+            itemId: file.itemId,
+            contentBase64: Buffer.from(file.content).toString("base64"),
+          })
+        ).batch;
+      const metadata = {
+        projectRevisionRef: uploadRequest.payload.projectRevisionRef,
+        spatialScopeRef: uploadRequest.payload.spatialScopeRef,
+        occurredAt: now,
+        documentType: "合成导入",
+      };
+      draft = (
+        await importCommand("draft-edit", {
+          kind: "update-items",
+          batchId: draft.batchId,
+          expectedRevision: draft.revision,
+          items: batchFiles.map((file) => ({
+            itemId: file.itemId,
+            metadata: { ...metadata, name: file.fileName },
+          })),
+        })
+      ).batch;
+      const commitPayload = {
+        kind: "commit-batch",
+        batchId: draft.batchId,
+        expectedRevision: draft.revision,
+        itemIds: batchFiles.map((file) => file.itemId),
+        parse: true,
+      };
+      const committed = await importCommand("draft-commit", commitPayload);
+      expect((await importCommand("draft-commit", commitPayload)).batch).toEqual(committed.batch);
+      const parentRow = await postgres.adminPool.query(
+        "SELECT payload FROM business.source_import_jobs WHERE batch_id=$1 LIMIT 1",
+        [draft.batchId],
+      );
+      expect(JSON.stringify(parentRow.rows[0].payload)).not.toContain(headers.cookie);
+      const parent = parentRow.rows[0].payload.parentContext;
+      await postgres.adminPool.query(
+        "UPDATE business.authorization_contexts SET decided_at=clock_timestamp()-interval '10 minutes', expires_at=clock_timestamp()-interval '1 second' WHERE context_id=$1",
+        [parent.authorizationContextRef.reference.entityId],
+      );
+      const loggedOut = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/logout",
+        headers,
+        payload: { schemaVersion: "1" },
+      });
+      expect(loggedOut.statusCode, loggedOut.body).toBe(204);
+      const sourceWorker = await createDeploymentWorkerV1({
+        config,
+        secrets: {
+          ...secrets,
+          [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+        },
+        finalMigrationVersion: "000063",
+      });
+      try {
+        expect(sourceWorker.capability).toBe("source-processing");
+        await sourceWorker.runOnce();
+        await sourceWorker.runOnce();
+        await sourceWorker.runOnce();
+      } finally {
+        expect(await sourceWorker.close()).toMatchObject({ settled: true });
+      }
+      const jobStates = await postgres.adminPool.query(
+        "SELECT status,payload FROM business.source_import_jobs WHERE batch_id=$1 ORDER BY item_id",
+        [draft.batchId],
+      );
+      expect(
+        jobStates.rows.map((row) => row.status),
+        JSON.stringify(jobStates.rows),
+      ).toEqual(["succeeded", "succeeded"]);
+      const managerAgain = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/session/login",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          loginAttemptId: "manager-after-batch",
+          loginName: "first-manager",
+          password: "synthetic-manager-password-changed",
+        },
+      });
+      expect(managerAgain.statusCode).toBe(200);
+      headers.cookie = managerAgain.headers["set-cookie"].split(";")[0];
+      const batchRef = jobStates.rows.find((row) => row.payload.fileName.endsWith(".md")).payload
+        .sourceVersionRef;
+      const bodyResult = await documentQuery("batch-body", {
+        kind: "content",
+        sourceVersionRef: batchRef,
+      });
+      expect(bodyResult.statusCode, bodyResult.body).toBe(200);
+      expect(
+        bodyResult
+          .json()
+          .result.blocks.some(
+            (block) =>
+              block.kind === "table" && block.table.cells.some((cell) => cell.text === "2.4"),
+          ),
+      ).toBe(true);
+      expect(
+        bodyResult.json().result.blocks.some((block) => block.text.includes("独立正文内容")),
+      ).toBe(true);
+      expect(
+        (
+          await documentQuery(
+            "admin-batch-body",
+            { kind: "content", sourceVersionRef: batchRef },
+            adminCookie,
+          )
+        ).statusCode,
+      ).toBe(404);
+      const revision = await importCommand("revise-batch-source", {
+        kind: "revise-source",
+        sourceVersionRef: batchRef,
+        metadata: { name: "修订后的合成资料", category: "revised-category" },
+      });
+      expect(revision.sourceVersionRef).not.toEqual(batchRef);
+      expect(
+        (
+          await importCommand("revise-batch-source", {
+            kind: "revise-source",
+            sourceVersionRef: batchRef,
+            metadata: { name: "修订后的合成资料", category: "revised-category" },
+          })
+        ).sourceVersionRef,
+      ).toEqual(revision.sourceVersionRef);
+      const staleRevision = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/source-imports/commands",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          commandId: "stale-source-revision",
+          idempotencyKey: "stale-source-revision",
+          issuedAt: now,
+          payload: {
+            kind: "revise-source",
+            sourceVersionRef: batchRef,
+            metadata: { name: "陈旧修改" },
+          },
+        },
+      });
+      expect(staleRevision.statusCode).toBe(409);
+      const oldMetadata = await documentQuery("old-batch-metadata", {
+        kind: "metadata",
+        sourceVersionRef: batchRef,
+      });
+      const newMetadata = await documentQuery("new-batch-metadata", {
+        kind: "metadata",
+        sourceVersionRef: revision.sourceVersionRef,
+      });
+      expect(oldMetadata.json().result.item.name).toBe("批量资料.md");
+      expect(newMetadata.json().result.item).toMatchObject({
+        name: "修订后的合成资料",
+        category: "revised-category",
+        parseStatus: "registered",
+      });
+      const revisedOriginal = await host.app.inject({
+        method: "GET",
+        url: `/api/v1/projects/first-project/sources/${revision.sourceVersionRef.reference.entityId}/versions/${revision.sourceVersionRef.reference.versionId}/original`,
+        headers,
+      });
+      expect(revisedOriginal.body).toBe(batchFiles[0].content);
       const { down: revertPlainText } =
         await import("../../packages/adapters/src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts");
       const { createPostgresRuntime } =
@@ -3528,7 +3751,7 @@ describe("部署基础输入装配", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValue(new globalThis.Response(null, { status: 503 }));
       await host.close();
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000062" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000063" });
       const pdfUpload = await upload({
         ...uploadRequest,
         commandId: "mineru-pdf-upload",
@@ -3624,7 +3847,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000062",
+        finalMigrationVersion: "000063",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -3664,7 +3887,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000062",
+        finalMigrationVersion: "000063",
       });
       expect(
         host.registry
@@ -4028,12 +4251,13 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000062",
+        finalMigrationVersion: "000063",
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([
         { processedTasks: 0, settledFailures: 0 },
         0,
+        { processed: 0, succeeded: 0, failed: 0 },
       ]);
       expect(await workerHost.close()).toMatchObject({ settled: true });
       expect(await workerHost.close()).toMatchObject({ settled: true });
@@ -4156,7 +4380,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000062");
+    expect(input.finalMigrationVersion).toBe("000063");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

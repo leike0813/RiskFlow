@@ -43,6 +43,8 @@ import * as assessmentEntrySnapshotMigration from "../../src/postgres/migrations
 import * as derivedKnowledgeReleaseMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
 import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
 import * as traceQueryLinkSnapshotMigration from "../../src/postgres/migrations/workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.js";
+import * as plainTextConversionMigration from "../../src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.js";
+import * as documentWorkspaceMigration from "../../src/postgres/migrations/engineering-data/refactor-engineering-document-workspace/000063_document_workspace.js";
 
 export interface AuthPostgresFixture extends PostgresTestFixture {
   runMigrations(): Promise<void>;
@@ -51,6 +53,20 @@ export interface AuthPostgresFixture extends PostgresTestFixture {
 export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> => {
   const base = await startPostgresFixture();
   const migrationModules = new Map<string, unknown>([
+    [
+      resolve(
+        base.productionMigrationRoot,
+        "engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts",
+      ),
+      plainTextConversionMigration,
+    ],
+    [
+      resolve(
+        base.productionMigrationRoot,
+        "engineering-data/refactor-engineering-document-workspace/000063_document_workspace.ts",
+      ),
+      documentWorkspaceMigration,
+    ],
     [
       resolve(
         base.productionMigrationRoot,

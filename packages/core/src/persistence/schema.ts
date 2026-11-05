@@ -94,6 +94,7 @@ export const OutboxClaimBatchRequestV1Schema = z.strictObject({
   policy: OutboxDeliveryPolicyV1Schema,
   leaseOwner: IdentifierSchema,
   now: IsoDateTimeSchema.optional(),
+  eventTypes: z.array(z.string().min(1)).min(1).max(32).optional(),
 });
 export type OutboxClaimBatchRequestV1 = z.infer<typeof OutboxClaimBatchRequestV1Schema>;
 

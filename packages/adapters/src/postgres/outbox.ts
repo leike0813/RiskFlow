@@ -95,6 +95,9 @@ export class PostgresOutbox implements OutboxV1 {
         const rows = await transaction
           .selectFrom("outbox.events")
           .selectAll()
+          .$if(valid.eventTypes !== undefined, (query) =>
+            query.where("event_type", "in", valid.eventTypes!),
+          )
           .where((expression) =>
             expression.or([
               expression.and([

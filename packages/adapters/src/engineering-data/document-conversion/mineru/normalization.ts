@@ -692,6 +692,41 @@ export const normalizeMineruMiddle = (
   let serviceTextCharacters = 0;
   let tableImageCount = 0;
   const pageSeen = new Set<number>();
+  const headings: Array<{ level: number; title: string }> = [];
+  let unlevelledTitle: string | undefined;
+  const headingLabel = (text: string): string => {
+    let label = "";
+    for (const character of text.trim()) {
+      if (label.length + character.length > 256) break;
+      label += character;
+    }
+    return label || "heading";
+  };
+  const headingPath = (): string[] =>
+    unlevelledTitle === undefined
+      ? headings.length === 0
+        ? ["document"]
+        : headings.map((heading) => heading.title)
+      : [unlevelledTitle];
+  const advanceHeading = (
+    type: "doc_title" | "paragraph_title",
+    text: string,
+    rawLevel: unknown,
+  ): void => {
+    const title = headingLabel(text);
+    const level =
+      Number.isSafeInteger(rawLevel) && (rawLevel as number) > 0 ? (rawLevel as number) : undefined;
+    unlevelledTitle = undefined;
+    if (type === "doc_title") {
+      headings.length = 0;
+      headings.push({ level: 0, title });
+    } else if (level === undefined) {
+      unlevelledTitle = title;
+    } else {
+      while (headings.length > 0 && headings.at(-1)!.level >= level) headings.pop();
+      headings.push({ level, title });
+    }
+  };
   for (let pageArrayIndex = 0; pageArrayIndex < pages.length; pageArrayIndex += 1) {
     const page = record(pages[pageArrayIndex]);
     const pageIndex = page?.page_idx;
@@ -765,18 +800,21 @@ export const normalizeMineruMiddle = (
         text: string,
         bbox: unknown,
         suffix = "",
-      ): NormalizedBlockV1 => ({
-        blockId: `${idBase}${suffix}`,
-        kind,
-        text,
-        chapterId: `page_${pageNumber}`,
-        segmentId: sourceComponent(`region_p${pageNumber}_b${blockIndex + 1}${suffix}`),
-        headingPath: [`page_${pageNumber}`],
-        locator: { kind: "document", pageNumber, headingPath: [`page_${pageNumber}`] },
-        ...(inputKind === "docx"
-          ? {}
-          : { coordinate: pageCoordinate(bbox, extent, pageNumber, location) }),
-      });
+      ): NormalizedBlockV1 => {
+        const path = headingPath();
+        return {
+          blockId: `${idBase}${suffix}`,
+          kind,
+          text,
+          chapterId: sourceComponent(path[0] ?? "document"),
+          segmentId: sourceComponent(`region_p${pageNumber}_b${blockIndex + 1}${suffix}`),
+          headingPath: [...path],
+          locator: { kind: "document", pageNumber, headingPath: [...path] },
+          ...(inputKind === "docx"
+            ? {}
+            : { coordinate: pageCoordinate(bbox, extent, pageNumber, location) }),
+        };
+      };
       const pushText = (kind: "paragraph" | "heading" | "caption", text: string): void => {
         if (text.trim().length === 0) return;
         blocks.push(baseBlock(kind, text, rawBlock.bbox));
@@ -801,10 +839,11 @@ export const normalizeMineruMiddle = (
         ].includes(type)
       ) {
         const text = contentOf(rawBlock, location);
-        pushText(
-          type === "doc_title" || type === "paragraph_title" ? "heading" : "paragraph",
-          text,
-        );
+        if (type === "doc_title" || type === "paragraph_title") {
+          if (text.trim().length === 0) continue;
+          advanceHeading(type, text, rawBlock.level);
+          pushText("heading", text);
+        } else pushText("paragraph", text);
       } else if (type === "list" || type === "index") {
         const flatten = (value: unknown, depth: number): string => {
           if (depth > 32) throw invalid({ issue: "nested-content-depth", location });
@@ -842,13 +881,14 @@ export const normalizeMineruMiddle = (
             inputKind === "docx"
               ? undefined
               : pageCoordinate(rawBlock.bbox, extent, pageNumber, location);
+          const path = headingPath();
           const tableBlock: NormalizedBlockV1 = {
             blockId: `${idBase}-table`,
             kind: "table",
             text: "",
             chapterId: sourceComponent(tableId),
             segmentId: sourceComponent(tableId),
-            headingPath: [`page_${pageNumber}`],
+            headingPath: [...path],
             locator: {
               kind: "table",
               sheet: "mineru",
@@ -890,7 +930,7 @@ export const normalizeMineruMiddle = (
             coordinate,
             policy.maxCells,
             (suffix) => `${idBase}-${suffix}`,
-            [`page_${pageNumber}`],
+            path,
             policy.maxOutputBlocks,
             blocks,
             location,

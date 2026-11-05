@@ -23,6 +23,11 @@ import {
   EngineeringWorkspaceReadRequestV1Schema,
   ProjectWorkspaceAccessCommandRequestV1Schema,
   ProjectWorkspaceAccessReadPayloadV1Schema,
+  SourceImportCommandV1Schema,
+  SourceImportQueryV1Schema,
+  SourceImportResultV1Schema,
+  SourceDocumentQueryV1Schema,
+  SourceDocumentResultV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ProjectionQueryV1Schema,
@@ -562,6 +567,44 @@ const runSystem = async (input: {
   input.reply.header("cache-control", "no-store");
   try {
     if (
+      input.entry.kind === "source-import-command" ||
+      input.entry.kind === "source-import-query" ||
+      input.entry.kind === "source-document-query"
+    ) {
+      const scope = { sessionToken: token as string, projectId: pathProjectId(input.request) };
+      if (input.entry.kind === "source-document-query") {
+        if (!input.ports.sourceDocuments)
+          throw new HttpTransportError(notFound(input.requestId, input.now));
+        return input.reply
+          .code(200)
+          .type(HTTP_JSON_MEDIA_TYPE_V1)
+          .send(
+            SourceDocumentResultV1Schema.parse(
+              await input.ports.sourceDocuments.read({
+                ...SourceDocumentQueryV1Schema.parse(input.request.body),
+                ...scope,
+              }),
+            ),
+          );
+      }
+      if (!input.ports.sourceImports)
+        throw new HttpTransportError(notFound(input.requestId, input.now));
+      const result =
+        input.entry.kind === "source-import-command"
+          ? await input.ports.sourceImports.execute({
+              ...SourceImportCommandV1Schema.parse(input.request.body),
+              ...scope,
+            })
+          : await input.ports.sourceImports.read({
+              ...SourceImportQueryV1Schema.parse(input.request.body),
+              ...scope,
+            });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(SourceImportResultV1Schema.parse(result));
+    }
+    if (
       input.entry.kind === "source-processing-read" ||
       input.entry.kind === "source-processing-command"
     ) {
@@ -1016,7 +1059,9 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
     else
       app.post(
         entry.path,
-        entry.kind === "source-file-upload" ? { bodyLimit: SOURCE_FILE_HTTP_MAX_BYTES_V1 } : {},
+        entry.kind === "source-file-upload" || entry.kind === "source-import-command"
+          ? { bodyLimit: SOURCE_FILE_HTTP_MAX_BYTES_V1 }
+          : {},
         handler,
       );
   }

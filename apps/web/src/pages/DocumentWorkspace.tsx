@@ -1,0 +1,1831 @@
+import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Button, Checkbox, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
+import { SourceVersionRefV1Schema, type SourceVersionRefV1 } from "@riskflow/contracts/ports";
+import {
+  SOURCE_IMPORT_LIMITS_V1,
+  type SourceDocumentBlockV1,
+  type SourceDocumentLibraryItemV1,
+  type SourceImportCommandV1,
+  type SourceImportItemV1,
+  type SourceWorkspaceMetadataV1,
+} from "@riskflow/contracts/engineering-workspace";
+import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { C09_CLIENT_V1 } from "../api/http";
+import {
+  readEngineeringWorkspaceContext,
+  listWorkspaceSpatialScopes,
+} from "../api/engineeringWorkspace";
+import {
+  prepareSourceImport,
+  readSourceDocument,
+  readSourceImports,
+  readUploadBase64,
+  sendSourceImport,
+} from "../api/documentWorkspace";
+import {
+  SOURCE_FILE_ACCEPT_V1,
+  sourceFileIssueV1,
+  sourceFileMediaTypeV1,
+} from "../api/sourceUpload";
+import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
+import { PageStateView } from "../components/PageStateView";
+import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
+import { SourceDocumentContent } from "./SourceDocumentContent";
+import { SourceProcessingActions } from "./project/SourceProcessingActions";
+import "./DocumentWorkspace.css";
+
+const DocumentOriginalView = lazy(async () => ({
+  default: (await import("./DocumentOriginalView")).DocumentOriginalView,
+}));
+
+type WorkspaceView = "original" | "parsed" | "compare";
+type WorkspaceSection = "library" | "drafts" | "tasks";
+type LibraryFilter = "all" | "registered" | "parsed";
+type Reader = "original" | "parsed";
+
+export type ReaderPositionV1 = Readonly<{
+  cursor?: string;
+  table?: Readonly<{ tableId: string; rowOffset: number }>;
+}>;
+export type ReaderPagesV1 = Readonly<Record<Reader, ReaderPositionV1>>;
+type ReaderActionV1 =
+  | Readonly<{ type: "setCursor"; reader: Reader; cursor?: string | undefined }>
+  | Readonly<{ type: "start"; reader: Reader }>
+  | Readonly<{ type: "next"; reader: Reader; cursor?: string | undefined }>
+  | Readonly<{ type: "table"; reader: Reader; tableId: string; rowOffset: number }>
+  | Readonly<{ type: "reset" }>;
+
+export function readerPagesReducer(state: ReaderPagesV1, action: ReaderActionV1): ReaderPagesV1 {
+  if (action.type === "reset") return { original: {}, parsed: {} };
+  const current = state[action.reader];
+  switch (action.type) {
+    case "setCursor":
+      if (current.cursor === action.cursor) return state;
+      return { ...state, [action.reader]: action.cursor ? { cursor: action.cursor } : {} };
+    case "start":
+      return current.cursor === undefined && current.table === undefined
+        ? state
+        : { ...state, [action.reader]: {} };
+    case "next":
+      return { ...state, [action.reader]: action.cursor ? { cursor: action.cursor } : {} };
+    case "table":
+      return {
+        ...state,
+        [action.reader]: {
+          ...(current.cursor === undefined ? {} : { cursor: current.cursor }),
+          table: { tableId: action.tableId, rowOffset: action.rowOffset },
+        },
+      };
+  }
+  return state;
+}
+
+export type PreparedImportV1 = Readonly<{
+  commands: readonly SourceImportCommandV1[];
+  files?: readonly File[];
+}>;
+
+type ImportIdentities = Readonly<{ batchId: string; itemIds: readonly string[] }>;
+
+const importId = (): string => `import-${crypto.randomUUID()}`;
+
+/** Confirm opens with stable item identities; file bytes are read only after submit. */
+export function prepareNewImport(
+  projectId: string,
+  files: readonly File[],
+  identities?: ImportIdentities,
+): PreparedImportV1 {
+  const batchId = identities?.batchId ?? importId();
+  const itemIds = identities?.itemIds ?? files.map(() => `file-${crypto.randomUUID()}`);
+  if (itemIds.length !== files.length) throw new Error("IMPORT_IDENTITIES_MISMATCH");
+  const targets = files.map((file, index) => {
+    const mediaType = sourceFileMediaTypeV1(file.name);
+    if (mediaType === undefined) throw new Error("UNSUPPORTED_FILE_TYPE");
+    return {
+      itemId: itemIds[index]!,
+      fileName: file.name,
+      mediaType,
+      byteLength: file.size,
+    };
+  });
+  const stage = files.map((_, index) =>
+    prepareSourceImport(projectId, {
+      kind: "stage-file",
+      batchId,
+      itemId: itemIds[index]!,
+      contentBase64: "AAAA",
+    }),
+  );
+  return {
+    commands: [
+      prepareSourceImport(projectId, { kind: "create-batch", batchId, files: targets }),
+      ...stage,
+    ],
+    files: [...files],
+  };
+}
+
+export type RecoveryPairV1 = Readonly<{
+  itemId: string;
+  fileName: string;
+  byteLength: number;
+  file: File;
+}>;
+
+type RecoveryMatchV1 = Readonly<{
+  pairs: readonly RecoveryPairV1[];
+  unmatchedFiles: readonly File[];
+  remainingItemIds: readonly string[];
+}>;
+
+/** Recovery matches only the frozen name and byte length, never a newly generated item id. */
+export function matchRecoveryFiles(
+  items: readonly SourceImportItemV1[],
+  files: readonly File[],
+): RecoveryMatchV1 {
+  const available = new Map<string, SourceImportItemV1[]>();
+  for (const item of items) {
+    if (item.status !== "draft" || item.uploaded) continue;
+    const key = `${item.fileName}\u0000${item.byteLength}`;
+    const queue = available.get(key) ?? [];
+    queue.push(item);
+    available.set(key, queue);
+  }
+  const pairs: RecoveryPairV1[] = [];
+  const unmatchedFiles: File[] = [];
+  for (const file of files) {
+    const queue = available.get(`${file.name}\u0000${file.size}`);
+    const item = queue?.shift();
+    if (item === undefined) {
+      unmatchedFiles.push(file);
+      continue;
+    }
+    pairs.push({ itemId: item.itemId, fileName: item.fileName, byteLength: item.byteLength, file });
+  }
+  return {
+    pairs,
+    unmatchedFiles,
+    remainingItemIds: [...available.values()].flatMap((queue) => queue.map((item) => item.itemId)),
+  };
+}
+
+export function prepareRecoveryImport(
+  projectId: string,
+  batchId: string,
+  pairs: readonly RecoveryPairV1[],
+): PreparedImportV1 {
+  return {
+    commands: pairs.map((pair) =>
+      prepareSourceImport(projectId, {
+        kind: "stage-file",
+        batchId,
+        itemId: pair.itemId,
+        contentBase64: "AAAA",
+      }),
+    ),
+    files: pairs.map((pair) => pair.file),
+  };
+}
+
+/** One failed file is recorded and the same worker continues with its remaining queue. */
+export async function uploadStagedFiles(
+  commands: readonly SourceImportCommandV1[],
+  files: readonly File[],
+  send: (command: SourceImportCommandV1) => Promise<unknown>,
+  read: (file: File) => Promise<string>,
+): Promise<readonly string[]> {
+  const uploads = commands.flatMap((command, index) =>
+    command.payload.kind === "stage-file" && files[index] !== undefined
+      ? [{ command, file: files[index]! }]
+      : [],
+  );
+  const failed: string[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < uploads.length) {
+      const upload = uploads[next++];
+      if (upload === undefined) return;
+      try {
+        const contentBase64 = await read(upload.file);
+        if (upload.command.payload.kind !== "stage-file") return;
+        await send({
+          ...upload.command,
+          payload: {
+            kind: "stage-file",
+            batchId: upload.command.payload.batchId,
+            itemId: upload.command.payload.itemId,
+            contentBase64,
+          },
+        });
+      } catch {
+        if (upload.command.payload.kind === "stage-file")
+          failed.push(upload.command.payload.itemId);
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: SOURCE_IMPORT_LIMITS_V1.uploadConcurrency }, () => worker()),
+  );
+  return failed;
+}
+
+/** Empty public fields inherit their existing item value. */
+export function mergeMetadata(
+  original: SourceWorkspaceMetadataV1,
+  changes: SourceWorkspaceMetadataV1,
+): SourceWorkspaceMetadataV1 {
+  const merged = { ...original };
+  for (const key of Object.keys(changes) as (keyof SourceWorkspaceMetadataV1)[]) {
+    const value = changes[key];
+    if (value !== undefined && value !== "") Object.assign(merged, { [key]: value });
+  }
+  return merged;
+}
+
+const metadataComplete = (metadata: SourceWorkspaceMetadataV1): boolean =>
+  Boolean(
+    metadata.name && metadata.documentType && metadata.occurredAt && metadata.spatialScopeRef,
+  );
+
+const STATUS_LABELS = {
+  draft: "待整理",
+  queued: "排队中",
+  registering: "登记中",
+  parsing: "解析中",
+  succeeded: "已完成",
+  failed: "失败",
+  discarded: "已移除",
+} as const;
+const ACTIVE_STATUSES = new Set<SourceImportItemV1["status"]>(["queued", "registering", "parsing"]);
+const refKey = (ref?: SourceVersionRefV1): string =>
+  ref ? `${ref.reference.entityId}@${ref.reference.versionId}` : "";
+const localTime = (value?: string): string => {
+  if (value === undefined) return "";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf())) return "";
+  return new Date(parsed.valueOf() - parsed.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+};
+const parseView = (value: string | null): WorkspaceView =>
+  value === "parsed" || value === "compare" ? value : "original";
+const parseSection = (value: string | null): WorkspaceSection =>
+  value === "drafts" || value === "tasks" ? value : "library";
+const parseFilter = (value: string | null): LibraryFilter =>
+  value === "registered" || value === "parsed" ? value : "all";
+const parsePage = (value: string | null): number | undefined => {
+  const page = Number(value);
+  return Number.isSafeInteger(page) && page > 0 ? page : undefined;
+};
+const isSameSource = (left: SourceVersionRefV1, right: SourceVersionRefV1): boolean =>
+  left.reference.entityId === right.reference.entityId &&
+  left.reference.versionId === right.reference.versionId;
+
+export default function DocumentWorkspace() {
+  const { selector } = useEngineering();
+  return <Workspace key={selector.projectId ?? "none"} />;
+}
+
+function Workspace() {
+  const { selector } = useEngineering();
+  const projectId = selector.projectId;
+  const navigate = useNavigate();
+  const path = useProjectPath();
+  const { docId } = useParams<{ docId: string }>();
+  const [params, setParams] = useSearchParams();
+  const confirmationScope = useProjectConfirmationScope();
+
+  const search = params.get("search") ?? "";
+  const filter = parseFilter(params.get("filter"));
+  const section = parseSection(params.get("section"));
+  const view = parseView(params.get("view"));
+  const page = parsePage(params.get("page"));
+  const segment = params.get("segment") ?? undefined;
+  const libraryCursor = params.get("cursor") ?? undefined;
+  const originalCursor = params.get("originalCursor") ?? undefined;
+  const parsedCursor = params.get("parsedCursor") ?? undefined;
+  const importCursor =
+    section === "library" ? undefined : (params.get("importCursor") ?? undefined);
+  const historyCursor = params.get("historyCursor") ?? undefined;
+  const selectedLibrary = [...new Set(params.getAll("selection"))].slice(0, 50);
+
+  const [revision, setRevision] = useState(0);
+  const [originalRevision, setOriginalRevision] = useState(0);
+  const [scopeCursor, setScopeCursor] = useState<string>();
+  const [maximized, setMaximized] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string>();
+  const [dragging, setDragging] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showProcessing, setShowProcessing] = useState(false);
+  const [showLibrarySelection, setShowLibrarySelection] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [editingFormal, setEditingFormal] = useState(false);
+  const [metadata, setMetadata] = useState<SourceWorkspaceMetadataV1>({});
+  const [dirty, setDirty] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batchId, setBatchId] = useState<string>();
+  const [recovery, setRecovery] = useState<
+    Readonly<{
+      batchId: string;
+      pairs: readonly RecoveryPairV1[];
+    }>
+  >();
+  const [processingRef, setProcessingRef] = useState<SourceVersionRefV1>();
+  const [pendingDiscard, setPendingDiscard] = useState<{ run: () => void }>();
+  const [located, setLocated] = useState<{
+    key: string;
+    highlight: { pageNumber?: number; coordinate?: SourceDocumentBlockV1["coordinate"] };
+  }>();
+  const [readerPages, dispatchReader] = useReducer(readerPagesReducer, {
+    original: originalCursor ? { cursor: originalCursor } : {},
+    parsed: parsedCursor ? { cursor: parsedCursor } : {},
+  } as ReaderPagesV1);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const recoveryInput = useRef<HTMLInputElement>(null);
+  const previousSource = useRef<string | undefined>(undefined);
+  const previousSegment = useRef<string | undefined>(segment);
+  const afterConfirmation = useRef<(() => void) | undefined>(undefined);
+
+  const refresh = (): void => setRevision((value) => value + 1);
+  const updateParams = (change: (next: URLSearchParams) => void): void => {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        change(next);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const setParam = (key: string, value: string | undefined): void =>
+    updateParams((next) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    });
+  const setSelectionParam = (values: readonly string[]): void =>
+    updateParams((next) => {
+      next.delete("selection");
+      for (const value of [...new Set(values)].slice(0, 50)) next.append("selection", value);
+    });
+  const protectDirty = (run: () => void): void => {
+    if (dirty) setPendingDiscard({ run });
+    else run();
+  };
+
+  const sourceRef: SourceVersionRefV1 | undefined = docId
+    ? {
+        kind: "source-version",
+        reference: { entityId: docId, versionId: params.get("version") ?? "1" },
+      }
+    : undefined;
+  const sourceKey = refKey(sourceRef);
+
+  useEffect(() => {
+    if (previousSource.current !== undefined && previousSource.current !== sourceKey)
+      dispatchReader({ type: "reset" });
+    previousSource.current = sourceKey;
+  }, [sourceKey]);
+  useEffect(() => {
+    if (previousSegment.current !== segment) {
+      dispatchReader({ type: "start", reader: "parsed" });
+      previousSegment.current = segment;
+    }
+  }, [segment]);
+  useEffect(() => {
+    dispatchReader({ type: "setCursor", reader: "original", cursor: originalCursor });
+  }, [originalCursor]);
+  useEffect(() => {
+    dispatchReader({ type: "setCursor", reader: "parsed", cursor: parsedCursor });
+  }, [parsedCursor]);
+  useEffect(() => {
+    if (!dirty) return;
+    const before = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", before);
+    return () => window.removeEventListener("beforeunload", before);
+  }, [dirty]);
+
+  const base = usePageQuery(
+    async (id, signal) => {
+      const [access, context, scopes] = await Promise.all([
+        C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
+        readEngineeringWorkspaceContext(id, {}, signal),
+        listWorkspaceSpatialScopes(id, signal, scopeCursor ? { cursor: scopeCursor } : {}),
+      ]);
+      const named = await Promise.all(
+        scopes.items.map(async (scope) => {
+          const business = await readEngineeringWorkspaceContext(
+            id,
+            { scopeId: scope.scopeRef.entityId },
+            signal,
+          );
+          return { ...scope, name: business.spatial?.name ?? "业务区段" };
+        }),
+      );
+      return { access, context, scopes: { ...scopes, items: named } };
+    },
+    [scopeCursor],
+  );
+  const writable =
+    base.state.kind === "ready" &&
+    base.state.value.access.capabilities.includes("engineering-data.write");
+  const library = usePageQuery(
+    async (id, signal) =>
+      readSourceDocument(
+        id,
+        {
+          kind: "library",
+          search: search || undefined,
+          status: filter,
+          ...(libraryCursor ? { cursor: libraryCursor } : {}),
+        },
+        signal,
+      ),
+    [search, filter, libraryCursor, revision],
+  );
+  const imports = usePageQuery(
+    async (id, signal) =>
+      readSourceImports(
+        id,
+        { kind: "list", ...(importCursor ? { cursor: importCursor } : {}) },
+        signal,
+      ),
+    [revision, importCursor],
+  );
+  const batches =
+    imports.state.kind === "ready" && imports.state.value.kind === "batches"
+      ? imports.state.value.batches
+      : [];
+  const batch = batches.find((entry) => entry.batchId === batchId) ?? batches[0];
+  const active = batches.some((entry) =>
+    entry.items.some((item) => ACTIVE_STATUSES.has(item.status)),
+  );
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(refresh, 3000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+
+  const detail = usePageQuery(
+    async (id, signal) =>
+      sourceRef
+        ? readSourceDocument(id, { kind: "metadata", sourceVersionRef: sourceRef }, signal)
+        : null,
+    [sourceKey, revision],
+  );
+  const item =
+    detail.state.kind === "ready" && detail.state.value?.kind === "metadata"
+      ? detail.state.value.item
+      : undefined;
+  const content = usePageQuery(
+    async (id, signal) => {
+      if (!sourceRef || view === "original") return null;
+      const position = readerPages.parsed;
+      return readSourceDocument(
+        id,
+        {
+          kind: "content",
+          sourceVersionRef: sourceRef,
+          ...(position.cursor ? { cursor: position.cursor } : {}),
+          ...(segment && !position.cursor ? { sourceSegmentId: segment } : {}),
+          ...(position.table ?? {}),
+        },
+        signal,
+      );
+    },
+    [
+      sourceKey,
+      view,
+      readerPages.parsed.cursor,
+      readerPages.parsed.table?.tableId,
+      readerPages.parsed.table?.rowOffset,
+      segment,
+      revision,
+    ],
+  );
+  const structural = Boolean(item && /\.(docx|xlsx)$/iu.test(item.fileName ?? ""));
+  const originalStructure = usePageQuery(
+    async (id, signal) => {
+      if (!sourceRef || !structural || view === "parsed") return null;
+      const position = readerPages.original;
+      return readSourceDocument(
+        id,
+        {
+          kind: "original-structure",
+          sourceVersionRef: sourceRef,
+          ...(position.cursor ? { cursor: position.cursor } : {}),
+          ...(position.table ?? {}),
+        },
+        signal,
+      );
+    },
+    [
+      sourceKey,
+      structural,
+      view,
+      readerPages.original.cursor,
+      readerPages.original.table?.tableId,
+      readerPages.original.table?.rowOffset,
+    ],
+  );
+  const history = usePageQuery(
+    async (id, signal) =>
+      showHistory && item
+        ? readSourceDocument(
+            id,
+            {
+              kind: "versions",
+              sourceItemId: item.sourceItemId,
+              ...(historyCursor ? { cursor: historyCursor } : {}),
+            },
+            signal,
+          )
+        : null,
+    [showHistory, item?.sourceItemId, historyCursor, revision],
+  );
+  const items =
+    library.state.kind === "ready" && library.state.value.kind === "library"
+      ? library.state.value.items
+      : [];
+  const selectedLibraryItems = items.filter((entry) =>
+    selectedLibrary.includes(refKey(entry.sourceVersionRef)),
+  );
+  const selectionDetails = usePageQuery(
+    async (id, signal) => {
+      if (!showLibrarySelection) return [];
+      return Promise.all(
+        selectedLibrary.map(async (key) => {
+          const split = key.lastIndexOf("@");
+          const target = SourceVersionRefV1Schema.parse({
+            kind: "source-version",
+            reference: { entityId: key.slice(0, split), versionId: key.slice(split + 1) },
+          });
+          const result = await readSourceDocument(
+            id,
+            { kind: "metadata", sourceVersionRef: target },
+            signal,
+          );
+          if (result.kind !== "metadata") throw new Error("CONTRACT_INVALID");
+          return result.item;
+        }),
+      );
+    },
+    [showLibrarySelection, selectedLibrary.join("|"), revision],
+  );
+  const importsNextCursor =
+    imports.state.kind === "ready" && imports.state.value.kind === "batches"
+      ? imports.state.value.nextCursor
+      : undefined;
+  const historyNextCursor =
+    history.state.kind === "ready" && history.state.value?.kind === "versions"
+      ? history.state.value.nextCursor
+      : undefined;
+  const draftItems = batch?.items.filter((entry) => entry.status === "draft") ?? [];
+  const selectedDrafts = draftItems.filter((entry) => selected.includes(entry.itemId));
+  const selectedMetadata = selectedDrafts.map((entry) => mergeMetadata(entry.metadata, metadata));
+  const canCommitSelected =
+    selectedDrafts.length > 0 &&
+    selectedDrafts.every((entry) => entry.uploaded) &&
+    selectedMetadata.every(metadataComplete);
+
+  useEffect(() => {
+    const editable = new Set(draftItems.map((entry) => entry.itemId));
+    setSelected((current) => {
+      const next = current.filter((itemId) => editable.has(itemId));
+      return next.length === current.length ? current : next;
+    });
+  }, [batch?.batchId, batch?.revision]);
+
+  const closeDiscardPrompt = (): void => setPendingDiscard(undefined);
+  const discardChanges = (): void => {
+    const pending = pendingDiscard;
+    setPendingDiscard(undefined);
+    setDirty(false);
+    setShowEditor(false);
+    setMetadata({});
+    pending?.run();
+  };
+  const closeEditor = (): void => {
+    protectDirty(() => {
+      setShowEditor(false);
+      setDirty(false);
+      setMetadata({});
+    });
+  };
+  const setSection = (next: WorkspaceSection): void => setParam("section", next);
+  const changeSection = (next: WorkspaceSection): void => {
+    protectDirty(() => {
+      setSection(next);
+      setSelected([]);
+    });
+  };
+  const changeView = (next: WorkspaceView): void => {
+    protectDirty(() => setParam("view", next));
+  };
+  const toggleLibrary = (key: string): void => {
+    setSelectionParam(
+      selectedLibrary.includes(key)
+        ? selectedLibrary.filter((value) => value !== key)
+        : [...selectedLibrary, key],
+    );
+  };
+  const documentQuery = (
+    target: SourceVersionRefV1,
+    selections: readonly string[],
+  ): URLSearchParams => {
+    const query = new URLSearchParams();
+    query.set("version", target.reference.versionId);
+    query.set("view", view);
+    if (search) query.set("search", search);
+    if (libraryCursor) query.set("cursor", libraryCursor);
+    if (filter !== "all") query.set("filter", filter);
+    if (section !== "library") query.set("section", section);
+    if (section !== "library" && importCursor) query.set("importCursor", importCursor);
+    for (const value of selections) query.append("selection", value);
+    if (sourceRef && isSameSource(sourceRef, target)) {
+      if (segment) query.set("segment", segment);
+      if (page !== undefined) query.set("page", String(page));
+      if (originalCursor) query.set("originalCursor", originalCursor);
+      if (parsedCursor) query.set("parsedCursor", parsedCursor);
+    }
+    return query;
+  };
+  const go = (entry: SourceDocumentLibraryItemV1): void => {
+    protectDirty(() => {
+      setDirty(false);
+      setShowEditor(false);
+      const targetKey = refKey(entry.sourceVersionRef);
+      const selections = selectedLibrary.includes(targetKey)
+        ? selectedLibrary
+        : [...selectedLibrary, targetKey];
+      setSelectionParam(selections);
+      const query = documentQuery(entry.sourceVersionRef, selections);
+      navigate(
+        path(
+          `/projects/documents/${encodeURIComponent(entry.sourceVersionRef.reference.entityId)}?${query}`,
+        ),
+      );
+    });
+  };
+  const returnToLibrary = (): void => {
+    protectDirty(() => {
+      setDirty(false);
+      setShowEditor(false);
+      const query = new URLSearchParams();
+      if (search) query.set("search", search);
+      if (filter !== "all") query.set("filter", filter);
+      if (section !== "library") query.set("section", section);
+      if (libraryCursor) query.set("cursor", libraryCursor);
+      if (importCursor) query.set("importCursor", importCursor);
+      for (const value of selectedLibrary) query.append("selection", value);
+      const queryText = query.toString();
+      navigate(path(`/projects/documents${queryText ? `?${queryText}` : ""}`));
+    });
+  };
+  const chooseFiles = (incoming: File[]): void => {
+    const issue = incoming.map(sourceFileIssueV1).find(Boolean);
+    if (
+      issue ||
+      incoming.length > SOURCE_IMPORT_LIMITS_V1.maxFiles ||
+      incoming.reduce((total, file) => total + file.size, 0) > SOURCE_IMPORT_LIMITS_V1.maxBatchBytes
+    ) {
+      setFileError(issue ?? "每批最多 50 个文件，合计不超过 100 MiB。");
+      setShowImport(true);
+      return;
+    }
+    setFileError(undefined);
+    setFiles(incoming);
+    setShowImport(true);
+  };
+  const chooseRecoveryFiles = (incoming: File[]): void => {
+    if (!batch) return;
+    const issue = incoming.map(sourceFileIssueV1).find(Boolean);
+    if (issue) {
+      setFileError(issue);
+      return;
+    }
+    const match = matchRecoveryFiles(batch.items, incoming);
+    if (match.pairs.length === 0) {
+      setFileError("没有找到同名、同大小的未上传文件。");
+      return;
+    }
+    setRecovery({ batchId: batch.batchId, pairs: match.pairs });
+    setFileError(
+      match.unmatchedFiles.length > 0
+        ? `${match.unmatchedFiles.length} 个文件与未上传项不匹配，未加入恢复。`
+        : undefined,
+    );
+    setShowRecovery(true);
+  };
+  const plan = (
+    prepared: PreparedImportV1,
+    action: string,
+    target: string,
+  ): CommandConfirmationPlanV1<PreparedImportV1> => {
+    if (!confirmationScope) throw new Error("CONTEXT_REQUIRED");
+    const first = prepared.commands[0];
+    if (!first) throw new Error("COMMAND_REQUIRED");
+    const targetRef =
+      first.payload.kind === "revise-source" ? first.payload.sourceVersionRef : undefined;
+    return {
+      confirmationId: `confirm-${first.commandId}`,
+      operationId: "engineering-data.source-import",
+      scope: confirmationScope,
+      targets: targetRef ? [targetRef] : [],
+      inputVersions: targetRef ? [targetRef.reference] : [],
+      expectedFacts: [action],
+      summary: {
+        action,
+        target,
+        ...(base.state.kind === "ready" && base.state.value.context.project
+          ? { project: base.state.value.context.project.name }
+          : {}),
+        impact:
+          prepared.files && prepared.files.length > 0
+            ? prepared.files.map((file) => `${file.name} · ${file.size} 字节`).join("；")
+            : target,
+      },
+      externalEffects: [prepared.files && prepared.files.length > 0 ? "保存到待整理列表" : action],
+      impact: "standard",
+      commandId: first.commandId,
+      idempotencyKey: first.idempotencyKey,
+      request: prepared,
+    };
+  };
+  const submit = async (confirmed: CommandConfirmationPlanV1<PreparedImportV1>) => {
+    if (!projectId) throw new Error("CONTEXT_REQUIRED");
+    const { commands, files: uploadFiles = [] } = confirmed.request;
+    const stageCommands = commands.filter((command) => command.payload.kind === "stage-file");
+    let revisionRef: SourceVersionRefV1 | undefined;
+    let failedUploads: readonly string[] = [];
+    for (const command of commands) {
+      if (command.payload.kind === "stage-file") continue;
+      const response = await sendSourceImport(projectId, command);
+      if (response.result.kind === "revision") revisionRef = response.result.sourceVersionRef;
+    }
+    if (stageCommands.length > 0) {
+      failedUploads = await uploadStagedFiles(
+        stageCommands,
+        uploadFiles,
+        (command) => sendSourceImport(projectId, command),
+        readUploadBase64,
+      );
+    }
+    afterConfirmation.current = () => {
+      const batchCommand = stageCommands[0];
+      if (batchCommand?.payload.kind === "stage-file") {
+        setBatchId(batchCommand.payload.batchId);
+        setSection("drafts");
+      }
+      setFileError(
+        failedUploads.length > 0
+          ? `${failedUploads.length} 个文件未上传。请选择同名、同大小的原文件恢复。`
+          : undefined,
+      );
+      setSelected([]);
+      setDirty(false);
+      setShowImport(false);
+      setShowRecovery(false);
+      setShowEditor(false);
+      setRecovery(undefined);
+      setFiles([]);
+      setMetadata({});
+      if (revisionRef) {
+        const targetKey = refKey(revisionRef);
+        setSelectionParam([targetKey]);
+        const query = documentQuery(revisionRef, [targetKey]);
+        navigate(
+          path(
+            `/projects/documents/${encodeURIComponent(revisionRef.reference.entityId)}?${query}`,
+          ),
+        );
+      }
+      refresh();
+    };
+    return { kind: "command-result", result: { kind: "source-import-accepted" } } as const;
+  };
+  const batchCommands = (parse: boolean): SourceImportCommandV1[] => {
+    if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
+    const updates = selectedDrafts.map((entry) => ({
+      itemId: entry.itemId,
+      metadata: mergeMetadata(entry.metadata, metadata),
+    }));
+    const command = prepareSourceImport(projectId, {
+      kind: "update-items",
+      batchId: batch.batchId,
+      expectedRevision: batch.revision,
+      items: updates,
+    });
+    return parse
+      ? [
+          command,
+          prepareSourceImport(projectId, {
+            kind: "commit-batch",
+            batchId: batch.batchId,
+            expectedRevision: batch.revision + 1,
+            itemIds: selectedDrafts.map((entry) => entry.itemId),
+            parse: true,
+          }),
+        ]
+      : [command];
+  };
+  const action = (
+    label: string,
+    create: () => CommandConfirmationPlanV1<PreparedImportV1>,
+    enabled = true,
+  ): ReactNode => (
+    <ConfirmButton
+      label={label}
+      availability={
+        enabled && writable
+          ? { kind: "allowed" }
+          : { kind: "unavailable", reason: "context-incomplete" }
+      }
+      requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+      scope={confirmationScope}
+      intentRevision={JSON.stringify([
+        metadata,
+        selected,
+        files.map((file) => [file.name, file.size]),
+        recovery?.pairs.map((pair) => [pair.itemId, pair.fileName, pair.byteLength]),
+        batch?.revision,
+        sourceKey,
+      ])}
+      createPlan={create}
+      submit={submit}
+      onClosed={() => {
+        const complete = afterConfirmation.current;
+        afterConfirmation.current = undefined;
+        complete?.();
+        refresh();
+      }}
+    />
+  );
+  const openEditor = (formal: boolean): void => {
+    setEditingFormal(formal);
+    setMetadata(
+      formal
+        ? mergeMetadata(item?.metadata ?? {}, { category: item?.category })
+        : selectedDrafts.length === 1
+          ? selectedDrafts[0]!.metadata
+          : {},
+    );
+    setDirty(false);
+    setShowEditor(true);
+  };
+  const setField = (key: keyof SourceWorkspaceMetadataV1, value: string): void => {
+    setMetadata((current) => ({ ...current, [key]: value || undefined }));
+    setDirty(true);
+  };
+  const setReaderCursor = (reader: Reader, cursor: string | undefined): void => {
+    if (cursor) dispatchReader({ type: "next", reader, cursor });
+    else dispatchReader({ type: "start", reader });
+    setParam(reader === "original" ? "originalCursor" : "parsedCursor", cursor);
+  };
+  const setReaderTable = (reader: Reader, tableId: string, rowOffset: number): void => {
+    dispatchReader({ type: "table", reader, tableId, rowOffset });
+  };
+  const locate = (block: SourceDocumentBlockV1): void => {
+    const nextSegment = block.sourceSegmentId;
+    const nextPage = block.pageNumber;
+    const key = `${sourceKey}|${nextSegment ?? ""}|${nextPage ?? ""}`;
+    setLocated({
+      key,
+      highlight: {
+        ...(nextPage === undefined ? {} : { pageNumber: nextPage }),
+        ...(block.coordinate === undefined ? {} : { coordinate: block.coordinate }),
+      },
+    });
+    dispatchReader({ type: "start", reader: "parsed" });
+    updateParams((next) => {
+      next.set("view", "compare");
+      next.delete("parsedCursor");
+      if (nextSegment) next.set("segment", nextSegment);
+      else next.delete("segment");
+      if (nextPage === undefined) next.delete("page");
+      else next.set("page", String(nextPage));
+    });
+  };
+  const openProcessing = (target = sourceRef): void => {
+    if (!target) return;
+    setProcessingRef(target);
+    setShowProcessing(true);
+    setShowLibrarySelection(false);
+  };
+
+  const blocks =
+    content.state.kind === "ready" && content.state.value?.kind === "content"
+      ? content.state.value
+      : undefined;
+  const original =
+    originalStructure.state.kind === "ready" && originalStructure.state.value?.kind === "content"
+      ? originalStructure.state.value
+      : undefined;
+  const locationKey = `${sourceKey}|${segment ?? ""}|${page ?? ""}`;
+  const highlight =
+    located?.key === locationKey
+      ? located.highlight
+      : page === undefined
+        ? undefined
+        : { pageNumber: page };
+  const pager = (reader: Reader, nextCursor: string | undefined, label: string): ReactNode => {
+    const position = readerPages[reader];
+    return (
+      <div className="dw-pager" role="group" aria-label={label}>
+        <Button
+          onClick={() => setReaderCursor(reader, undefined)}
+          disabled={!position.cursor && !position.table}
+        >
+          回到开头
+        </Button>
+        <Button onClick={() => setReaderCursor(reader, nextCursor)} disabled={!nextCursor}>
+          下一部分
+        </Button>
+      </div>
+    );
+  };
+  const showOriginal = (): ReactNode => {
+    if (structural) {
+      return (
+        <PageStateView state={originalStructure.state} title="原件结构">
+          {() => (
+            <>
+              <SourceDocumentContent
+                blocks={original?.blocks ?? []}
+                onMoreTable={(tableId, rowOffset) => setReaderTable("original", tableId, rowOffset)}
+              />
+              {pager("original", original?.nextCursor, "原件结构翻页")}
+            </>
+          )}
+        </PageStateView>
+      );
+    }
+    return sourceRef ? (
+      <Suspense fallback={<p role="status">正在打开原件…</p>}>
+        <DocumentOriginalView
+          key={`${sourceKey}-${originalRevision}`}
+          sourceVersionRef={sourceRef}
+          initialPage={page}
+          highlight={highlight}
+        />
+      </Suspense>
+    ) : null;
+  };
+  const showContent = (): ReactNode => (
+    <PageStateView state={content.state} title="解析结果">
+      {() =>
+        blocks?.state === "ready" ? (
+          <>
+            <SourceDocumentContent
+              blocks={blocks.blocks}
+              {...(segment ? { highlightSegmentId: segment } : {})}
+              onLocate={locate}
+              onMoreTable={(tableId, rowOffset) => setReaderTable("parsed", tableId, rowOffset)}
+            />
+            {pager("parsed", blocks.nextCursor, "解析结果翻页")}
+          </>
+        ) : (
+          <Empty
+            description={
+              blocks?.state === "failed"
+                ? "解析失败，可在处理记录中查看并重试。"
+                : "该版本尚未解析。"
+            }
+          >
+            {sourceRef && <Button onClick={() => openProcessing()}>处理与清洗</Button>}
+          </Empty>
+        )
+      }
+    </PageStateView>
+  );
+
+  return (
+    <div
+      className={`dw-workspace${maximized ? " dw-maximized" : ""}`}
+      aria-busy={active}
+      onDragOver={(event) => {
+        if (writable && event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        if (writable) chooseFiles(Array.from(event.dataTransfer.files));
+      }}
+    >
+      <header className="dw-toolbar">
+        <div className="dw-toolbar-title">
+          <h1>工程资料</h1>
+          {active && <span role="status">后台处理中</span>}
+        </div>
+        <div className="dw-toolbar-controls">
+          <Input.Search
+            aria-label="搜索资料"
+            placeholder="搜索资料名称"
+            value={search}
+            allowClear
+            onChange={(event) => {
+              updateParams((next) => {
+                next.delete("cursor");
+                if (event.target.value) next.set("search", event.target.value);
+                else next.delete("search");
+              });
+            }}
+          />
+          <Select<LibraryFilter>
+            aria-label="解析状态筛选"
+            value={filter}
+            onChange={(value) => {
+              updateParams((next) => {
+                next.delete("cursor");
+                if (value === "all") next.delete("filter");
+                else next.set("filter", value);
+              });
+            }}
+            options={[
+              { value: "all", label: "全部状态" },
+              { value: "registered", label: "待解析" },
+              { value: "parsed", label: "已解析" },
+            ]}
+          />
+        </div>
+        <div className="dw-toolbar-actions">
+          <Button
+            onClick={() => {
+              refresh();
+              setOriginalRevision((value) => value + 1);
+            }}
+          >
+            刷新
+          </Button>
+          {writable && (
+            <Button type="primary" onClick={() => fileInput.current?.click()}>
+              导入文件
+            </Button>
+          )}
+          <Button onClick={() => setMaximized((value) => !value)}>
+            {maximized ? "退出最大化" : "最大化阅读"}
+          </Button>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept={SOURCE_FILE_ACCEPT_V1}
+          hidden
+          onChange={(event) => {
+            chooseFiles(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }}
+        />
+        <input
+          ref={recoveryInput}
+          type="file"
+          multiple
+          accept={SOURCE_FILE_ACCEPT_V1}
+          hidden
+          onChange={(event) => {
+            chooseRecoveryFiles(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }}
+        />
+      </header>
+      {dragging && <div className="dw-drop-overlay">释放文件以导入</div>}
+
+      <div className="dw-body">
+        <aside className="dw-library" aria-label="资料导航">
+          <Tabs
+            activeKey={section}
+            onChange={(value) => changeSection(parseSection(value))}
+            items={[
+              { key: "library", label: "资料" },
+              { key: "drafts", label: "待整理" },
+              { key: "tasks", label: "处理任务" },
+            ]}
+          />
+          {section === "library" ? (
+            <PageStateView state={library.state} title="资料列表">
+              {() => (
+                <>
+                  <div className="dw-list-tools">
+                    <Checkbox
+                      checked={items.length > 0 && selectedLibraryItems.length === items.length}
+                      indeterminate={
+                        selectedLibraryItems.length > 0 &&
+                        selectedLibraryItems.length < items.length
+                      }
+                      disabled={items.length === 0}
+                      onChange={(event) =>
+                        setSelectionParam(
+                          event.target.checked
+                            ? items.map((entry) => refKey(entry.sourceVersionRef))
+                            : [],
+                        )
+                      }
+                    >
+                      本页
+                    </Checkbox>
+                    <span>{selectedLibrary.length} 项已选</span>
+                    <Button
+                      size="small"
+                      disabled={selectedLibrary.length === 0}
+                      onClick={() => setShowLibrarySelection(true)}
+                    >
+                      查看已选
+                    </Button>
+                  </div>
+                  {items.length === 0 ? (
+                    <Empty description={search ? "没有匹配的资料" : "暂无资料"} />
+                  ) : (
+                    <ul className="dw-files" aria-label="资料列表">
+                      {items.map((entry) => {
+                        const key = refKey(entry.sourceVersionRef);
+                        const current = sourceKey === key;
+                        return (
+                          <li
+                            key={key}
+                            className={current ? "dw-file-row dw-current" : "dw-file-row"}
+                          >
+                            <Checkbox
+                              aria-label={`选择 ${entry.name}`}
+                              checked={selectedLibrary.includes(key)}
+                              onChange={() => toggleLibrary(key)}
+                            />
+                            <button
+                              type="button"
+                              className="dw-file"
+                              aria-current={current ? "true" : undefined}
+                              onClick={() => go(entry)}
+                            >
+                              <span className="dw-file-type">
+                                {entry.fileName?.split(".").pop()?.toUpperCase() ?? "文档"}
+                              </span>
+                              <span className="dw-file-name">
+                                {entry.name}
+                                <small>
+                                  {entry.fileName ?? entry.category} · 版本 {entry.versionSequence}
+                                </small>
+                              </span>
+                              <Tag>
+                                {entry.parseStatus === "parsed"
+                                  ? "已解析"
+                                  : entry.parseStatus === "failed"
+                                    ? "解析失败"
+                                    : "未解析"}
+                              </Tag>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  <div className="dw-pager">
+                    <Button
+                      size="small"
+                      disabled={!libraryCursor}
+                      onClick={() => setParam("cursor", undefined)}
+                    >
+                      回到开头
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={
+                        !(
+                          library.state.kind === "ready" &&
+                          library.state.value.kind === "library" &&
+                          library.state.value.nextCursor
+                        )
+                      }
+                      onClick={() => {
+                        if (
+                          library.state.kind === "ready" &&
+                          library.state.value.kind === "library" &&
+                          library.state.value.nextCursor
+                        )
+                          setParam("cursor", library.state.value.nextCursor);
+                      }}
+                    >
+                      下一批
+                    </Button>
+                  </div>
+                </>
+              )}
+            </PageStateView>
+          ) : (
+            <PageStateView state={imports.state} title="导入记录">
+              {() =>
+                batches.length === 0 ? (
+                  <Empty description="暂无导入记录" />
+                ) : (
+                  <>
+                    <Select
+                      aria-label="导入批次"
+                      value={batch?.batchId}
+                      onChange={(value) => {
+                        setBatchId(value);
+                        setSelected([]);
+                      }}
+                      options={batches.map((entry) => ({
+                        value: entry.batchId,
+                        label: `${new Date(entry.createdAt).toLocaleString()} · ${entry.items.length} 个文件`,
+                      }))}
+                    />
+                    {fileError && (
+                      <p className="dw-alert" role="alert">
+                        {fileError}
+                      </p>
+                    )}
+                    {batch &&
+                      batch.items.some((entry) => !entry.uploaded && entry.status === "draft") && (
+                        <div className="dw-recovery">
+                          <span>有文件尚未上传。</span>
+                          <Button
+                            onClick={() => recoveryInput.current?.click()}
+                            disabled={!writable}
+                          >
+                            重新选择未上传文件
+                          </Button>
+                        </div>
+                      )}
+                    <div className="dw-list-tools">
+                      <Checkbox
+                        checked={
+                          draftItems.length > 0 &&
+                          draftItems.every((entry) => selected.includes(entry.itemId))
+                        }
+                        indeterminate={
+                          selectedDrafts.length > 0 && selectedDrafts.length < draftItems.length
+                        }
+                        disabled={draftItems.length === 0}
+                        onChange={(event) =>
+                          setSelected(
+                            event.target.checked ? draftItems.map((entry) => entry.itemId) : [],
+                          )
+                        }
+                      >
+                        本批待整理
+                      </Checkbox>
+                      <Button
+                        disabled={selectedDrafts.length === 0 || !writable}
+                        onClick={() => openEditor(false)}
+                      >
+                        编辑信息
+                      </Button>
+                      {action(
+                        "登记并解析",
+                        () => {
+                          if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
+                          return plan(
+                            {
+                              commands: [
+                                prepareSourceImport(projectId, {
+                                  kind: "commit-batch",
+                                  batchId: batch.batchId,
+                                  expectedRevision: batch.revision,
+                                  itemIds: selectedDrafts.map((entry) => entry.itemId),
+                                  parse: true,
+                                }),
+                              ],
+                            },
+                            "登记并解析所选资料",
+                            `${selectedDrafts.length} 个文件`,
+                          );
+                        },
+                        canCommitSelected,
+                      )}
+                    </div>
+                    <ul className="dw-drafts" aria-label="待整理文件">
+                      {batch?.items
+                        .filter((entry) => entry.status !== "discarded")
+                        .map((entry) => {
+                          const editable = entry.status === "draft";
+                          const processing = ACTIVE_STATUSES.has(entry.status);
+                          return (
+                            <li key={entry.itemId}>
+                              <Checkbox
+                                aria-label={
+                                  editable
+                                    ? `选择 ${entry.fileName}`
+                                    : `${entry.fileName} 当前不可选择`
+                                }
+                                checked={selected.includes(entry.itemId)}
+                                disabled={!editable || processing}
+                                onChange={(event) =>
+                                  setSelected((current) =>
+                                    event.target.checked
+                                      ? [...current, entry.itemId]
+                                      : current.filter((id) => id !== entry.itemId),
+                                  )
+                                }
+                              />
+                              <div className="dw-draft-body">
+                                <strong>{entry.metadata.name ?? entry.fileName}</strong>
+                                <small>
+                                  {entry.fileName} · {entry.byteLength} 字节
+                                </small>
+                                <div className="dw-draft-actions">
+                                  <Tag>
+                                    {entry.uploaded ? STATUS_LABELS[entry.status] : "待上传"}
+                                  </Tag>
+                                  {entry.error && (
+                                    <span className="dw-alert" role="alert">
+                                      {entry.error.message ?? entry.error.code}
+                                    </span>
+                                  )}
+                                  {entry.status === "failed" &&
+                                    action(
+                                      "重试",
+                                      () =>
+                                        plan(
+                                          {
+                                            commands: [
+                                              prepareSourceImport(projectId!, {
+                                                kind: "retry-items",
+                                                batchId: batch.batchId,
+                                                expectedRevision: batch.revision,
+                                                itemIds: [entry.itemId],
+                                              }),
+                                            ],
+                                          },
+                                          "重试失败项",
+                                          entry.fileName,
+                                        ),
+                                      writable,
+                                    )}
+                                  {entry.sourceVersionRef && (
+                                    <Button
+                                      type="link"
+                                      onClick={() =>
+                                        go({
+                                          sourceItemId: entry.itemId,
+                                          sourceVersionRef: entry.sourceVersionRef!,
+                                          versionSequence: 1,
+                                          name: entry.metadata.name ?? entry.fileName,
+                                          category:
+                                            entry.metadata.category ?? "engineering-document",
+                                          metadata: entry.metadata,
+                                          fileName: entry.fileName,
+                                          mediaType: entry.mediaType,
+                                          byteLength: entry.byteLength,
+                                          parseStatus: "registered",
+                                        })
+                                      }
+                                    >
+                                      查看资料
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                    </ul>
+                    {selectedDrafts.length > 0 && (
+                      <Space wrap>
+                        {action(
+                          "移除待整理文件",
+                          () =>
+                            plan(
+                              {
+                                commands: [
+                                  prepareSourceImport(projectId!, {
+                                    kind: "discard-items",
+                                    batchId: batch!.batchId,
+                                    expectedRevision: batch!.revision,
+                                    itemIds: selectedDrafts.map((entry) => entry.itemId),
+                                  }),
+                                ],
+                              },
+                              "移除待整理文件",
+                              `${selectedDrafts.length} 个文件`,
+                            ),
+                          writable,
+                        )}
+                      </Space>
+                    )}
+                    <div className="dw-pager" role="group" aria-label="导入批次翻页">
+                      <Button
+                        size="small"
+                        disabled={!importCursor}
+                        onClick={() => setParam("importCursor", undefined)}
+                      >
+                        回到开头
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={!importsNextCursor}
+                        onClick={() => setParam("importCursor", importsNextCursor)}
+                      >
+                        下一批
+                      </Button>
+                    </div>
+                  </>
+                )
+              }
+            </PageStateView>
+          )}
+        </aside>
+
+        <main className="dw-reader">
+          {!sourceRef ? (
+            <div className="dw-welcome">
+              <h2>选择资料开始阅读</h2>
+              <p>可拖入文件导入，或从左侧选择已有资料。</p>
+            </div>
+          ) : (
+            <>
+              <div className="dw-reader-header">
+                <div className="dw-reader-title">
+                  <h2>{item?.name ?? "正在读取资料…"}</h2>
+                  {item && (
+                    <div className="dw-reader-meta">
+                      <span>版本 {item.versionSequence}</span>
+                      <Tag>
+                        {item.parseStatus === "parsed"
+                          ? "已解析"
+                          : item.parseStatus === "failed"
+                            ? "解析失败"
+                            : "未解析"}
+                      </Tag>
+                    </div>
+                  )}
+                </div>
+                <div className="dw-reader-actions">
+                  <Button onClick={returnToLibrary}>返回目录</Button>
+                  <Button disabled={!item || !writable} onClick={() => openEditor(true)}>
+                    资料信息
+                  </Button>
+                  <Button disabled={!item} onClick={() => setShowHistory(true)}>
+                    历史版本
+                  </Button>
+                  <Button onClick={() => openProcessing()}>处理与清洗</Button>
+                </div>
+              </div>
+              <Tabs
+                activeKey={view}
+                onChange={(value) => changeView(parseView(value))}
+                items={[
+                  { key: "original", label: "原件" },
+                  { key: "parsed", label: "解析结果" },
+                  { key: "compare", label: "并排对照" },
+                ]}
+              />
+              <div className={view === "compare" ? "dw-reading dw-compare" : "dw-reading"}>
+                {view !== "parsed" && <section aria-label="原件阅读区">{showOriginal()}</section>}
+                {view !== "original" && (
+                  <section aria-label="解析结果阅读区">{showContent()}</section>
+                )}
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+
+      <Drawer title="导入文件" open={showImport} onClose={() => setShowImport(false)} width={560}>
+        <p className="dw-drawer-copy">确认后保存到待整理列表；取消不会写入。</p>
+        {fileError && (
+          <p className="dw-alert" role="alert">
+            {fileError}
+          </p>
+        )}
+        <ul className="dw-file-queue">
+          {files.map((file, index) => (
+            <li key={`${index}-${file.name}-${file.size}`}>
+              <span>{file.name}</span>
+              <small>{file.size} 字节</small>
+            </li>
+          ))}
+        </ul>
+        {action(
+          "确认导入",
+          () =>
+            plan(prepareNewImport(projectId!, files), "导入待整理文件", `${files.length} 个文件`),
+          files.length > 0 && !fileError,
+        )}
+      </Drawer>
+
+      <Drawer
+        title="恢复未上传文件"
+        open={showRecovery}
+        onClose={() => {
+          setShowRecovery(false);
+          setRecovery(undefined);
+        }}
+        width={520}
+      >
+        <p className="dw-drawer-copy">只接受与待整理项同名、同大小的原文件。</p>
+        {fileError && (
+          <p className="dw-alert" role="alert">
+            {fileError}
+          </p>
+        )}
+        <ul className="dw-file-queue">
+          {recovery?.pairs.map((pair) => (
+            <li key={pair.itemId}>
+              <span>{pair.fileName}</span>
+              <small>{pair.byteLength} 字节</small>
+            </li>
+          ))}
+        </ul>
+        {recovery &&
+          action(
+            "确认恢复",
+            () =>
+              plan(
+                prepareRecoveryImport(projectId!, recovery.batchId, recovery.pairs),
+                "恢复未上传文件",
+                `${recovery.pairs.length} 个文件`,
+              ),
+            recovery.pairs.length > 0,
+          )}
+      </Drawer>
+
+      <Drawer
+        title={editingFormal ? "资料信息" : `整理 ${selectedDrafts.length} 个文件`}
+        open={showEditor}
+        onClose={closeEditor}
+        width={500}
+      >
+        <form className="dw-metadata" onSubmit={(event) => event.preventDefault()}>
+          <p className="dw-drawer-copy">
+            {editingFormal ? "保存后生成新版本，历史版本保持可读。" : "留空字段沿用原值。"}
+          </p>
+          {(editingFormal || selectedDrafts.length === 1) && (
+            <label>
+              资料名称
+              <Input
+                value={metadata.name ?? ""}
+                disabled={!writable}
+                onChange={(event) => setField("name", event.target.value)}
+              />
+            </label>
+          )}
+          <label>
+            资料类别
+            <Input
+              value={metadata.category ?? ""}
+              disabled={!writable}
+              onChange={(event) => setField("category", event.target.value)}
+            />
+          </label>
+          <label>
+            资料类型
+            <Input
+              value={metadata.documentType ?? ""}
+              disabled={!writable}
+              onChange={(event) => setField("documentType", event.target.value)}
+            />
+          </label>
+          <label>
+            来源单位（可选）
+            <Input
+              value={metadata.sourceOrganization ?? ""}
+              disabled={!writable}
+              onChange={(event) => setField("sourceOrganization", event.target.value)}
+            />
+          </label>
+          <label>
+            形成时间（可选）
+            <input
+              type="datetime-local"
+              value={localTime(metadata.formedAt)}
+              disabled={!writable}
+              onChange={(event) =>
+                setField(
+                  "formedAt",
+                  event.target.value ? new Date(event.target.value).toISOString() : "",
+                )
+              }
+            />
+          </label>
+          <label>
+            外部版本（可选）
+            <Input
+              value={metadata.externalVersion ?? ""}
+              disabled={!writable}
+              onChange={(event) => setField("externalVersion", event.target.value)}
+            />
+          </label>
+          <label>
+            交付时间
+            <input
+              type="datetime-local"
+              value={localTime(metadata.occurredAt)}
+              disabled={!writable}
+              onChange={(event) =>
+                setField(
+                  "occurredAt",
+                  event.target.value ? new Date(event.target.value).toISOString() : "",
+                )
+              }
+            />
+          </label>
+          <label>
+            覆盖业务区段
+            <Select
+              aria-label="覆盖业务区段"
+              value={metadata.spatialScopeRef?.reference.entityId}
+              placeholder="选择覆盖区段"
+              disabled={!writable}
+              options={
+                base.state.kind === "ready"
+                  ? base.state.value.scopes.items.map((scope) => ({
+                      value: scope.scopeRef.entityId,
+                      label: scope.name,
+                    }))
+                  : []
+              }
+              onChange={async (scopeId) => {
+                if (!projectId || !scopeId) return;
+                const context = await readEngineeringWorkspaceContext(projectId, { scopeId });
+                if (context.project && context.spatial) {
+                  setMetadata((current) => ({
+                    ...current,
+                    projectRevisionRef: context.project!.projectRevisionRef,
+                    spatialScopeRef: context.spatial!.spatialScopeRef,
+                  }));
+                  setDirty(true);
+                }
+              }}
+            />
+          </label>
+          <Space>
+            <Button disabled={!scopeCursor} onClick={() => setScopeCursor(undefined)}>
+              首批区段
+            </Button>
+            <Button
+              disabled={base.state.kind !== "ready" || !base.state.value.scopes.nextCursor}
+              onClick={() => {
+                if (base.state.kind === "ready") setScopeCursor(base.state.value.scopes.nextCursor);
+              }}
+            >
+              更多区段
+            </Button>
+          </Space>
+        </form>
+        <Space wrap>
+          {editingFormal ? (
+            action(
+              "保存修订",
+              () => {
+                if (!sourceRef || !item) throw new Error("SOURCE_REQUIRED");
+                const revisionMetadata = mergeMetadata(item.metadata, metadata);
+                return plan(
+                  {
+                    commands: [
+                      prepareSourceImport(projectId!, {
+                        kind: "revise-source",
+                        sourceVersionRef: sourceRef,
+                        metadata: revisionMetadata,
+                      }),
+                    ],
+                  },
+                  "保存资料信息修订",
+                  item.name,
+                );
+              },
+              writable && Boolean(item) && dirty,
+            )
+          ) : (
+            <>
+              {action(
+                "保存信息",
+                () =>
+                  plan(
+                    { commands: batchCommands(false) },
+                    "保存待整理信息",
+                    `${selectedDrafts.length} 个文件`,
+                  ),
+                writable && selectedDrafts.length > 0 && dirty,
+              )}
+              {action(
+                "保存并解析",
+                () =>
+                  plan(
+                    { commands: batchCommands(true) },
+                    "登记并解析所选资料",
+                    `${selectedDrafts.length} 个文件`,
+                  ),
+                writable && canCommitSelected,
+              )}
+            </>
+          )}
+        </Space>
+      </Drawer>
+
+      <Drawer title="历史版本" open={showHistory} onClose={() => setShowHistory(false)} width={420}>
+        <PageStateView state={history.state} title="版本历史">
+          {() =>
+            history.state.kind === "ready" && history.state.value?.kind === "versions" ? (
+              <>
+                <ul className="dw-history">
+                  {history.state.value.items.map((entry) => (
+                    <li key={refKey(entry.sourceVersionRef)}>
+                      <Button
+                        type="link"
+                        onClick={() => {
+                          go(entry);
+                          setShowHistory(false);
+                        }}
+                      >
+                        版本 {entry.versionSequence} · {entry.name}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="dw-pager" role="group" aria-label="历史版本翻页">
+                  <Button
+                    size="small"
+                    disabled={!historyCursor}
+                    onClick={() => setParam("historyCursor", undefined)}
+                  >
+                    回到开头
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={!historyNextCursor}
+                    onClick={() => setParam("historyCursor", historyNextCursor)}
+                  >
+                    下一批
+                  </Button>
+                </div>
+              </>
+            ) : null
+          }
+        </PageStateView>
+      </Drawer>
+
+      <Drawer
+        title="处理与清洗"
+        open={showProcessing}
+        onClose={() => setShowProcessing(false)}
+        width={600}
+      >
+        {processingRef && (
+          <SourceProcessingActions sourceVersionRef={processingRef} onChanged={refresh} />
+        )}
+      </Drawer>
+
+      <Drawer
+        title="已选资料"
+        open={showLibrarySelection}
+        onClose={() => setShowLibrarySelection(false)}
+        width={520}
+      >
+        <PageStateView state={selectionDetails.state} title="已选资料">
+          {(entries) =>
+            entries.length === 0 ? (
+              <Empty description="尚未选择资料" />
+            ) : (
+              <ul className="dw-selected-list">
+                {entries.map((entry) => (
+                  <li key={refKey(entry.sourceVersionRef)}>
+                    <div>
+                      <strong>{entry.name}</strong>
+                      <small>{entry.fileName ?? entry.category}</small>
+                    </div>
+                    <Space>
+                      <Button
+                        onClick={() => {
+                          setShowLibrarySelection(false);
+                          go(entry);
+                        }}
+                      >
+                        查看
+                      </Button>
+                      {entry.parseStatus !== "parsed" && (
+                        <Button onClick={() => openProcessing(entry.sourceVersionRef)}>处理</Button>
+                      )}
+                    </Space>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </PageStateView>
+      </Drawer>
+
+      <Modal
+        title="放弃未保存的信息？"
+        open={pendingDiscard !== undefined}
+        okText="放弃修改"
+        cancelText="继续编辑"
+        okButtonProps={{ danger: true }}
+        onOk={discardChanges}
+        onCancel={closeDiscardPrompt}
+      >
+        <p>当前编辑内容尚未保存。</p>
+      </Modal>
+    </div>
+  );
+}

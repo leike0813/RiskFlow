@@ -1,9 +1,23 @@
 .original-view {
-  margin-top: 16px;
-  padding: 20px;
+  padding: 12px;
   background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+}
+.original-file-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.original-located-region {
+  position: absolute;
+  outline: 3px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+  pointer-events: none;
+}
+.original-page-text {
+  font-size: 12px;
+  color: var(--muted-foreground);
 }
 .original-view dl {
   display: grid;

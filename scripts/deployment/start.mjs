@@ -20,6 +20,8 @@ import {
   SourceOriginalReaderV1,
   SourceFileUploadServiceV1,
   SourceProcessingServiceV1,
+  SourceImportServiceV1,
+  SourceDocumentReaderV1,
 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../packages/adapters/dist/engineering-data/workspace/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
@@ -1445,14 +1447,13 @@ export const loadDeploymentFoundationInputV1 = async ({
   const bytes = await readFile(configFile);
   if (bytes.byteLength > 1_048_576) throw new RangeError("DEPLOYMENT_CONFIG_TOO_LARGE");
   const config = DeploymentConfigV1Schema.parse(JSON.parse(bytes.toString("utf8")));
-  if (role === "worker" && config.projectBindings.length === 0)
-    throw new TypeError("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
   if (!manifestFile) throw new TypeError("DEPLOYMENT_RELEASE_MANIFEST_REQUIRED");
   const manifestBytes = await readFile(manifestFile);
   if (manifestBytes.byteLength > 1_048_576) throw new RangeError("DEPLOYMENT_MANIFEST_TOO_LARGE");
   const manifest = ReleaseManifestV1Schema.parse(JSON.parse(manifestBytes.toString("utf8")));
   if (manifest.releaseId !== config.releaseId) throw new TypeError("DEPLOYMENT_RELEASE_MISMATCH");
-  const administrationOnly = role === "api" && config.projectBindings.length === 0;
+  const administrationOnly =
+    (role === "api" || role === "worker") && config.projectBindings.length === 0;
   const policies =
     role === "provision" || administrationOnly ? undefined : await loadDeploymentPoliciesV1(config);
   const retrievalDatasets =
@@ -1461,6 +1462,8 @@ export const loadDeploymentFoundationInputV1 = async ({
     config.database.rolePasswordSecretIds[databaseRoleKey(role)],
     config.auth.hmacSecretId,
   ]);
+  if (role === "worker" && administrationOnly)
+    ids.add(config.database.rolePasswordSecretIds.appRoleName);
   if (role === "api" || role === "worker") {
     const credentialRef = config.documentConversion.mineru?.credentialRef;
     if (credentialRef !== null && credentialRef !== undefined) ids.add(credentialRef);
@@ -2221,6 +2224,9 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
     access: foundation.access,
   });
   const registry = new OutboxDispatchRegistryV1();
+  registry.register("engineering.source-import-processing-requested.v1", "source-import", (event) =>
+    host.sourceImports.consume(event),
+  );
   const bind = (eventType, name, operation) =>
     registry.register(eventType, name, (event, context) =>
       foundation.authorizationScope.runEvent(event, async (source) => {
@@ -2279,12 +2285,101 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
 
 /** Agent 与事件独立有限轮询；长模型调用不占用待投递事件租约。 */
 export const createDeploymentWorkerV1 = async (input) => {
-  if (input.config.projectBindings.length === 0)
-    throw new TypeError("DEPLOYMENT_WORKER_PROJECT_BINDINGS_REQUIRED");
+  if (input.config.projectBindings.length === 0) {
+    const foundation = await createDeploymentFoundationV1({ ...input, role: "api" });
+    const { sourceImports } = createDeploymentDocumentWorkspaceV1(foundation);
+    const outbox = createPostgresOutbox(
+      deploymentConnectionV1(input.config, input.secrets, "worker"),
+    );
+    const events = new WorkerLifecycleV1({
+      pollMs: input.config.worker.pollMs,
+      drainTimeoutMs: 180000,
+      leaseTimeoutMs: 180000,
+      poll: async () =>
+        (
+          await outbox.claimBatch({
+            policy: input.config.outbox,
+            leaseOwner: `${input.config.instanceId}:source-import`,
+            eventTypes: ["engineering.source-import-processing-requested.v1"],
+          })
+        ).events,
+      dispatch: async (batch, { signal }) => {
+        for (const claimed of batch) {
+          if (signal.aborted || Date.parse(claimed.leaseUntil) <= Date.now()) continue;
+          const lease = {
+            eventId: claimed.eventId,
+            leaseOwner: claimed.leaseOwner,
+            leaseToken: claimed.leaseToken,
+          };
+          try {
+            await sourceImports.consume(claimed.event);
+            signal.throwIfAborted();
+            await outbox.acknowledge(lease);
+          } catch (error) {
+            if (signal.aborted || error?.code === "OUTBOX_LEASE_LOST") continue;
+            try {
+              await outbox.recordFailure({
+                ...lease,
+                policy: input.config.outbox,
+                errorCode: error?.code ?? "DEPLOYMENT_EVENT_FAILED",
+                diagnosticRef: error?.diagnosticRef ?? {
+                  kind: "diagnostic-artifact",
+                  reference: {
+                    entityId: `deployment-event:${claimed.eventId}`,
+                    versionId: claimed.leaseToken,
+                  },
+                },
+              });
+            } catch (failure) {
+              if (failure?.code !== "OUTBOX_LEASE_LOST") throw failure;
+            }
+          }
+        }
+      },
+    });
+    const jobs = new WorkerLifecycleV1({
+      pollMs: input.config.worker.pollMs,
+      drainTimeoutMs: 180000,
+      leaseTimeoutMs: 180000,
+      poll: async () => true,
+      dispatch: async () => sourceImports.runOnce(),
+    });
+    let closed = false;
+    return {
+      capability: "source-processing",
+      foundation,
+      sourceImports,
+      events,
+      sourceJobs: jobs,
+      start() {
+        if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
+        events.start();
+        jobs.start();
+      },
+      runOnce() {
+        if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
+        return Promise.all([events.runOnce(), jobs.runOnce()]);
+      },
+      async close() {
+        if (closed) return { settled: true, remaining: 0 };
+        const outcomes = await Promise.all([events.stop(), jobs.stop()]);
+        if (outcomes.some(({ settled }) => !settled))
+          return {
+            settled: false,
+            remaining: outcomes.reduce((count, result) => count + result.remaining, 0),
+          };
+        await outbox.close();
+        await foundation.close();
+        closed = true;
+        return { settled: true, remaining: 0 };
+      },
+    };
+  }
   const host = await createDeploymentGraphsV1({ ...input, role: "worker" });
   let outbox;
   try {
     const { config } = host.foundation;
+    host.sourceImports = createDeploymentDocumentWorkspaceV1(host.foundation).sourceImports;
     const registry = createDeploymentOutboxDispatchV1(host);
     outbox = createPostgresOutbox(deploymentConnectionV1(config, input.secrets, "worker"));
     const runner = createDeploymentAgentRunnerV1(host);
@@ -2367,6 +2462,16 @@ export const createDeploymentWorkerRuntimeV1 = ({ host, outbox, runner, registry
       return processed;
     },
   });
+  const sourceJobs =
+    host.sourceImports === undefined
+      ? undefined
+      : new WorkerLifecycleV1({
+          ...lifecycleOptions,
+          drainTimeoutMs: 180000,
+          leaseTimeoutMs: 180000,
+          poll: async () => true,
+          dispatch: async () => host.sourceImports.runOnce(),
+        });
   let closed = false;
   return {
     host,
@@ -2374,19 +2479,25 @@ export const createDeploymentWorkerRuntimeV1 = ({ host, outbox, runner, registry
     runner,
     agents,
     events,
+    sourceJobs,
     start() {
       if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
       registry.assertReady();
       agents.start();
       events.start();
+      sourceJobs?.start();
     },
     async runOnce() {
       if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
-      return Promise.all([agents.runOnce(), events.runOnce()]);
+      return Promise.all([agents.runOnce(), events.runOnce(), sourceJobs?.runOnce()]);
     },
     async close() {
       if (closed) return { settled: true, remaining: 0 };
-      const outcomes = await Promise.all([agents.stop(), events.stop()]);
+      const outcomes = await Promise.all([
+        agents.stop(),
+        events.stop(),
+        ...(sourceJobs ? [sourceJobs.stop()] : []),
+      ]);
       if (outcomes.some(({ settled }) => !settled))
         return {
           settled: false,
@@ -2467,6 +2578,122 @@ export const createDeploymentSystemOperationsV1 = (options) => {
 };
 
 /** 构造与监听分开；完整真实端口及请求来源作用域就绪后才能显式 listen。 */
+export const createDeploymentDocumentWorkspaceV1 = (foundation) => {
+  const { access, artifactStore, config } = foundation;
+  const upload = new SourceFileUploadServiceV1({
+    access,
+    artifactStore,
+    source: foundation.contextSource,
+  });
+  const processing = new SourceProcessingServiceV1({
+    access,
+    source: foundation.contextSource,
+    converter: foundation.documentConverter,
+    artifactStore,
+    readManifest: foundation.readArtifactManifest,
+    conversionPolicyRef: config.documentConversion.resourcePolicy.policyRef,
+    qualityPolicyRef: config.documentConversion.qualityPolicyRef,
+    converterDeploymentRef: config.documentConversion.converterDeploymentRef,
+    mineruConfigured: config.documentConversion.mineru !== null,
+  });
+  const sourceDocuments = new SourceDocumentReaderV1({
+    db: foundation.runtime.db,
+    access,
+    source: foundation.contextSource,
+    artifactStore,
+    readManifest: foundation.readArtifactManifest,
+    converter: foundation.documentConverter,
+  });
+  const sourceImports = new SourceImportServiceV1({
+    db: foundation.runtime.db,
+    transactionUnit: foundation.transactionUnit,
+    access,
+    artifactStore,
+    conversionRefs: {
+      conversionPolicyRef: config.documentConversion.resourcePolicy.policyRef,
+      qualityPolicyRef: config.documentConversion.qualityPolicyRef,
+      converterDeploymentRef: config.documentConversion.converterDeploymentRef,
+    },
+    register: (request) => upload.registerFromArtifact(request),
+    parse: async (request) => {
+      const result = await processing.parseAuthorized(request);
+      if (result.kind === "failed") throw result.error;
+      if (result.kind !== "succeeded") throw new TypeError("SOURCE_PARSE_NOT_COMPLETED");
+    },
+    authorizeWork: async (request) => {
+      const scopes = request.metadata.spatialScopeRef
+        ? [
+            await access.readCurrentSpatialScopeRef(
+              request.projectId,
+              request.metadata.spatialScopeRef.reference.entityId,
+            ),
+          ]
+        : [];
+      if (scopes.some((scope) => !scope)) throw new TypeError("SOURCE_SCOPE_UNAVAILABLE");
+      return (
+        await access.authorizeSourceImportWork({
+          projectId: request.projectId,
+          batchId: request.batchId,
+          itemId: request.itemId,
+          jobId: request.jobId,
+          invocationId: request.commandId,
+          branch: "engineering-data.register-source-delivery",
+          requestedSpatialScopeRefs: scopes,
+          requestedSourceVersionRefs: request.sourceVersionRef ? [request.sourceVersionRef] : [],
+        })
+      ).context;
+    },
+    revise: async (request) => {
+      if (request.payload.kind !== "revise-source") throw new TypeError("CONTRACT_INVALID");
+      const ref = request.payload.sourceVersionRef;
+      const resolved = await sourceDocuments.read({
+        projectId: request.projectId,
+        sessionToken: request.sessionToken,
+        queryId: `${request.commandId}:metadata`,
+        requestedAt: request.issuedAt,
+        payload: { kind: "metadata", sourceVersionRef: ref },
+      });
+      if (resolved.result.kind !== "metadata") throw new TypeError("CONTRACT_INVALID");
+      const original = await foundation.contextSource.readSourceVersion(request.projectId, ref);
+      if (!original) throw new TypeError("SOURCE_NOT_FOUND");
+      const metadata = { ...resolved.result.item.metadata, ...request.payload.metadata };
+      const scope = metadata.spatialScopeRef
+        ? await access.readCurrentSpatialScopeRef(
+            request.projectId,
+            metadata.spatialScopeRef.reference.entityId,
+          )
+        : undefined;
+      if (!scope) throw new TypeError("SOURCE_SCOPE_UNAVAILABLE");
+      const authorization = (
+        await access.authorize({
+          projectId: request.projectId,
+          invocationId: request.commandId,
+          branch: "engineering-data.register-source-delivery",
+          requestedSpatialScopeRefs: [scope],
+          requestedSourceVersionRefs: [ref],
+          requestedAt: request.issuedAt,
+          invocation: { kind: "human-session", sessionToken: request.sessionToken },
+        })
+      ).context;
+      return upload.registerFromArtifact({
+        projectId: request.projectId,
+        commandId: request.commandId,
+        idempotencyKey: request.idempotencyKey,
+        issuedAt: request.issuedAt,
+        authorization,
+        metadata,
+        sourceArtifactRef: original.sourceArtifactRef,
+        fileName: resolved.result.item.fileName ?? "document",
+        mediaType: resolved.result.item.mediaType ?? "application/octet-stream",
+        byteLength: resolved.result.item.byteLength ?? 0,
+        sourceItemId: original.sourceItemId,
+        expectedSourceVersionRef: ref,
+      });
+    },
+  });
+  return { sourceImports, sourceDocuments };
+};
+
 export const createDeploymentApiV1 = async (input) => {
   const administrationOnly = input.config.projectBindings.length === 0;
   const host = administrationOnly
@@ -2494,7 +2721,7 @@ export const createDeploymentApiV1 = async (input) => {
             getTask: (ref) => host.tasks.getTask(ref),
           }),
     });
-    const ports = administrationOnly
+    const basePorts = administrationOnly
       ? {
           sourceProcessing,
           engineeringDataRead: { read: (query) => foundation.contextSource.read(query) },
@@ -2608,6 +2835,7 @@ export const createDeploymentApiV1 = async (input) => {
             },
           }),
         });
+    const ports = { ...basePorts, ...createDeploymentDocumentWorkspaceV1(foundation) };
     app = buildApi({
       access,
       ports,
@@ -2688,8 +2916,9 @@ export const mainDeploymentV1 = async (args = process.argv.slice(2)) => {
       runtime.start();
       monitor = setInterval(() => {
         if (
-          runtime.agents.backgroundFailure !== null ||
-          runtime.events.backgroundFailure !== null
+          (runtime.agents?.backgroundFailure ?? null) !== null ||
+          runtime.events.backgroundFailure !== null ||
+          (runtime.sourceJobs?.backgroundFailure ?? null) !== null
         ) {
           process.exitCode = 1;
           stop();

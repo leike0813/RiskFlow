@@ -264,6 +264,8 @@ interface SourceItemRow {
 }
 
 interface SourceDeliveryRow {
+  source_name: string;
+  source_category: string;
   source_delivery_id: string;
   version_id: string;
   project_id: string;
@@ -3617,6 +3619,9 @@ export class PostgresEngineeringContextSourceRegistry
     const sourceId = sourceIdFor(command);
     const deliveryRef = sourceDeliveryRefFor(deliveryId);
     const sourceVersionRef = sourceVersionRefFor(sourceId);
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([command.projectId, envelope.sourceItemId])}, 0))`.execute(
+      transaction,
+    );
     const prior = await transaction
       .selectFrom("business.source_versions")
       .selectAll()
@@ -3624,6 +3629,13 @@ export class PostgresEngineeringContextSourceRegistry
       .where("source_item_id", "=", envelope.sourceItemId)
       .orderBy("source_version_sequence", "desc")
       .executeTakeFirst();
+    if (
+      envelope.expectedSourceVersionRef !== undefined &&
+      (prior === undefined ||
+        prior.source_version_id !== envelope.expectedSourceVersionRef.reference.entityId ||
+        prior.version_id !== envelope.expectedSourceVersionRef.reference.versionId)
+    )
+      throw preserveDomainError(moduleError("STALE_VERSION", command.commandId));
     const existingDelivery = await transaction
       .selectFrom("business.source_deliveries")
       .selectAll()
@@ -3658,16 +3670,6 @@ export class PostgresEngineeringContextSourceRegistry
           created_at: sql`clock_timestamp()`,
         })
         .execute();
-    } else if (
-      sourceItem.name !== envelope.sourceItemName ||
-      sourceItem.category !== envelope.sourceCategory
-    ) {
-      throw preserveDomainError(
-        moduleError("BUSINESS_BLOCKED", command.commandId, {
-          blockerRef: ref("source-delivery", deliveryId, "1"),
-          blockerKind: "source-item-identity",
-        }),
-      );
     }
     const sequence = prior === undefined ? 1 : prior.source_version_sequence + 1;
     await transaction
@@ -3678,6 +3680,8 @@ export class PostgresEngineeringContextSourceRegistry
         project_id: command.projectId,
         source_item_id: envelope.sourceItemId,
         delivery_key: command.payload.deliveryKey,
+        source_name: envelope.sourceItemName,
+        source_category: envelope.sourceCategory,
         source_delivery_ref: jsonValue(deliveryRef),
         project_revision_ref: jsonValue(envelope.projectRevisionRef),
         spatial_scope_refs: jsonValue(envelope.spatialScopeRefs),

@@ -82,6 +82,8 @@ import * as assessmentEntrySnapshotMigration from "../../src/postgres/migrations
 import * as derivedKnowledgeReleaseMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
 import * as warningTaskClosureMigration from "../../src/postgres/migrations/warning-response/redesign-warning-response-workspace/000060_warning_task_closure.js";
 import * as traceSnapshotMigration from "../../src/postgres/migrations/workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.js";
+import * as plainTextConversionMigration from "../../src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.js";
+import * as documentWorkspaceMigration from "../../src/postgres/migrations/engineering-data/refactor-engineering-document-workspace/000063_document_workspace.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -604,6 +606,23 @@ const testMigrationManifest = [
       "000061_workflow_fix-visible-functional-acceptance-regressions_trace_query_link_snapshot",
     sequence: 61,
     module: traceSnapshotMigration,
+  },
+  {
+    root: "production",
+    relativePath:
+      "engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts",
+    migrationName: "000062_engineering-data_enable-source-processing-actions_plain_text_conversion",
+    sequence: 62,
+    module: plainTextConversionMigration,
+  },
+  {
+    root: "production",
+    relativePath:
+      "engineering-data/refactor-engineering-document-workspace/000063_document_workspace.ts",
+    migrationName:
+      "000063_engineering-data_refactor-engineering-document-workspace_document_workspace",
+    sequence: 63,
+    module: documentWorkspaceMigration,
   },
   {
     root: "fixture",
@@ -1486,6 +1505,13 @@ describe("PostgreSQL foundation", () => {
     await fixture!.adminPool.query("DELETE FROM outbox.events");
     const firstSeed = await seedCommand(nextId("outbox"), 1);
     const firstPolicy = policy("first", { batchSize: 1 });
+    const unrelated = await outbox!.claimBatch({
+      policy: firstPolicy,
+      leaseOwner: "source-only",
+      now: timestamp,
+      eventTypes: ["engineering.source-import-processing-requested.v1"],
+    });
+    expect(unrelated.events).toHaveLength(0);
     const firstClaim = await outbox!.claimBatch({
       policy: firstPolicy,
       leaseOwner: "worker-one",

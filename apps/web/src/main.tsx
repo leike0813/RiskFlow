@@ -24,6 +24,7 @@ import { readSystemIdentity } from "./api/agentAuditOperations.js";
 import { readMemberProjects } from "./api/engineeringWorkspace.js";
 import { selectorFromSearch } from "./api/context.js";
 import { SessionProvider } from "./api/session.js";
+import { SESSION_REQUIRED_EVENT } from "./api/sessionEvents.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
 import { EvidenceProvider } from "./components/EvidenceDrawer.js";
 import { App } from "./app/App.js";
@@ -212,6 +213,14 @@ const AppRoot = (): ReactNode => {
     restoreSession();
     return () => authGuard.cancel();
   }, [authGuard, restoreSession]);
+  useEffect(() => {
+    const requireSession = () => {
+      authGuard.cancel();
+      setSession({ kind: "anonymous" });
+    };
+    window.addEventListener(SESSION_REQUIRED_EVENT, requireSession);
+    return () => window.removeEventListener(SESSION_REQUIRED_EVENT, requireSession);
+  }, [authGuard]);
   const onLogin = useCallback(
     (input: SessionLoginInputV1): void => {
       const token = authGuard.begin({

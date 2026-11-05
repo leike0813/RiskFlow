@@ -26,7 +26,11 @@ import {
   createRegisteredResourceAuthorizerV1,
 } from "../../../../packages/adapters/dist/auth/index.js";
 import { createContentAddressedArtifactStore } from "../../../../packages/adapters/dist/artifacts/index.js";
-import { createDeploymentAuthorizedArtifactStoreV1 } from "../../../../scripts/deployment/start.mjs";
+import {
+  createDeploymentAuthorizedArtifactStoreV1,
+  createDeploymentDocumentWorkspaceV1,
+} from "../../../../scripts/deployment/start.mjs";
+import { WorkerLifecycleV1 } from "../../../../scripts/deployment/lifecycle.mjs";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import {
   createAssessmentEntryContextReadPort,
@@ -69,6 +73,7 @@ import { createStructuredDocumentConversionAdapter } from "../../../../packages/
 import { createPostgresEngineeringWorkspaceAdapter } from "../../../../packages/adapters/dist/engineering-data/workspace/index.js";
 import {
   bootstrapPostgresFoundation,
+  createPostgresOutbox,
   createPostgresTransactionUnit,
   runPostgresMigrations,
   setupPostgresCheckpointer,
@@ -5875,6 +5880,89 @@ export const startBusinessBrowserServer = async ({
       now: () => new Date(dashboardClock.value),
     };
 
+    // 资料工作区直接复用生产导入/阅读装配；这里只补该工厂读取的转换配置外形。
+    const documentWorkspace = createDeploymentDocumentWorkspaceV1({
+      access,
+      artifactStore,
+      runtime: appRuntime,
+      transactionUnit,
+      contextSource: registry,
+      documentConverter: documentConversion,
+      readArtifactManifest: artifactStore.readManifest,
+      config: {
+        documentConversion: {
+          resourcePolicy: { policyRef: conversionPolicyRef },
+          qualityPolicyRef: conversionQualityPolicyRef,
+          converterDeploymentRef: conversionDeploymentRef,
+          mineru: null,
+        },
+      },
+    });
+    const sourceImportOutbox = createPostgresOutbox(roleConfig("riskflow_outbox_worker_login"));
+    const sourceImportPolicy = {
+      policyRef: versionRef("demo-browser-source-import-outbox"),
+      batchSize: 16,
+      leaseDurationMs: 180_000,
+      baseDelayMs: 100,
+      maxDelayMs: 1_000,
+      maxAttempts: 3,
+    };
+    const sourceImportEvents = new WorkerLifecycleV1({
+      pollMs: 100,
+      drainTimeoutMs: 10_000,
+      leaseTimeoutMs: 180_000,
+      poll: async () =>
+        (
+          await sourceImportOutbox.claimBatch({
+            policy: sourceImportPolicy,
+            leaseOwner: "demo-browser-source-import",
+            eventTypes: ["engineering.source-import-processing-requested.v1"],
+          })
+        ).events,
+      dispatch: async (batch, { signal }) => {
+        for (const claimed of batch) {
+          if (signal.aborted || Date.parse(claimed.leaseUntil) <= Date.now()) continue;
+          const lease = {
+            eventId: claimed.eventId,
+            leaseOwner: claimed.leaseOwner,
+            leaseToken: claimed.leaseToken,
+          };
+          try {
+            await documentWorkspace.sourceImports.consume(claimed.event);
+            signal.throwIfAborted();
+            await sourceImportOutbox.acknowledge(lease);
+          } catch (error) {
+            if (signal.aborted || error?.code === "OUTBOX_LEASE_LOST") continue;
+            await sourceImportOutbox.recordFailure({
+              ...lease,
+              policy: sourceImportPolicy,
+              errorCode: String(error?.code ?? "SOURCE_IMPORT_EVENT_FAILED").slice(0, 200),
+              diagnosticRef: {
+                kind: "diagnostic-artifact",
+                reference: {
+                  entityId: `demo-browser-source-import:${claimed.eventId}`,
+                  versionId: claimed.leaseToken,
+                },
+              },
+            });
+          }
+        }
+      },
+    });
+    const sourceImportJobs = new WorkerLifecycleV1({
+      pollMs: 100,
+      drainTimeoutMs: 10_000,
+      leaseTimeoutMs: 180_000,
+      poll: async () => true,
+      dispatch: async () => documentWorkspace.sourceImports.runOnce(),
+    });
+    sourceImportEvents.start();
+    sourceImportJobs.start();
+    closeables.push(async () => {
+      await Promise.all([sourceImportEvents.stop(), sourceImportJobs.stop()]);
+      await sourceImportOutbox.close();
+    });
+
     const api = buildApi({
       access,
       ports: {
@@ -5889,6 +5977,8 @@ export const startBusinessBrowserServer = async ({
           converterDeploymentRef: conversionDeploymentRef,
           mineruConfigured: false,
         }),
+        sourceImports: documentWorkspace.sourceImports,
+        sourceDocuments: documentWorkspace.sourceDocuments,
         sourceFileUpload: new SourceFileUploadServiceV1({
           access,
           source: registry,

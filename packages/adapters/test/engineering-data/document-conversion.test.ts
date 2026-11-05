@@ -15,6 +15,7 @@ import {
   parseXlsx,
   StructuredDocumentConversionAdapter,
 } from "../../src/engineering-data/document-conversion/index.js";
+import { convertParsedDocument } from "@riskflow/core/engineering-data/document-conversion";
 import type {
   ArtifactPutCommandV1,
   ArtifactPutResultV1,
@@ -68,10 +69,12 @@ const source = {
 const context = (
   inputKind: "text-plain" | "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout",
   mediaType: string,
+  format?: "plain" | "markdown",
 ) => ({
   source,
   inputKind,
   mediaType,
+  ...(format === undefined ? {} : { format }),
 });
 
 const minimalTextPdf = (text: string): Uint8Array => {
@@ -427,58 +430,161 @@ describe("structured document format adapters", () => {
     ).toBe("EMBEDDED_OBJECT_UNSUPPORTED");
   });
 
-  it("parses UTF-8 plain text by real line number and preserves Markdown literally", async () => {
+  it("parses UTF-8 plain text by natural paragraph and preserves real line ranges", async () => {
     const literalMarkdown = "  [链接](https://example.test/风险) <b>盾构</b>\t";
     const parsed = await parseStructuredDocument(
-      new TextEncoder().encode(`# 风险原文\r\n\r\n${literalMarkdown}\n  保存  空格  \r隧道 🚇\n`),
+      new TextEncoder().encode(`# 风险原文\r\n\r\n${literalMarkdown}\n\n  保存  空格  \r隧道 🚇\n`),
       context("text-plain", "text/plain"),
     );
     expect(
-      parsed.blocks.map(({ text, kind, headingPath, locator, chapterId, segmentId }) => ({
-        text,
-        kind,
-        headingPath,
-        locator,
-        chapterId,
-        segmentId,
-      })),
+      parsed.blocks.map(
+        ({ text, kind, headingPath, locator, coordinate, chapterId, segmentId }) => ({
+          text,
+          kind,
+          headingPath,
+          locator,
+          coordinate,
+          chapterId,
+          segmentId,
+        }),
+      ),
     ).toEqual([
       {
         text: "# 风险原文",
         kind: "paragraph",
         headingPath: ["document"],
-        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:1" },
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "lines:1-1" },
+        coordinate: { kind: "record", dataset: "text-plain", row: 1 },
         chapterId: "document",
-        segmentId: "line_1",
+        segmentId: "lines_1_1",
       },
       {
         text: literalMarkdown,
         kind: "paragraph",
         headingPath: ["document"],
-        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:3" },
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "lines:3-3" },
+        coordinate: { kind: "record", dataset: "text-plain", row: 3 },
         chapterId: "document",
-        segmentId: "line_3",
+        segmentId: "lines_3_3",
       },
       {
-        text: "  保存  空格  ",
+        text: "  保存  空格  \n隧道 🚇",
         kind: "paragraph",
         headingPath: ["document"],
-        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:4" },
+        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "lines:5-6" },
+        coordinate: { kind: "record", dataset: "text-plain", row: 5 },
         chapterId: "document",
-        segmentId: "line_4",
-      },
-      {
-        text: "隧道 🚇",
-        kind: "paragraph",
-        headingPath: ["document"],
-        locator: { kind: "record", dataset: "text-plain", stableRecordKey: "line:5" },
-        chapterId: "document",
-        segmentId: "line_5",
+        segmentId: "lines_5_6",
       },
     ]);
-    expect(parsed.blocks.every((block) => block.coordinate === undefined)).toBe(true);
     expect(parsed.blocks.every((block) => block.confidence === undefined)).toBe(true);
     expect(parsed).not.toHaveProperty("pageExtents");
+  });
+
+  it("parses Markdown only when the context selects it and keeps headings, list, code and pipe tables", () => {
+    const sourceText = [
+      "# 工程概要",
+      "",
+      "第一自然段",
+      "续行",
+      "",
+      "## 风险清单",
+      "",
+      "- 清单一",
+      "  - 子项",
+      "",
+      "```ts",
+      "const risk = 1;",
+      "```",
+      "",
+      "| 指标 | 值 |",
+      "| --- | --- |",
+      "| 风险 | [链接](https://example.test/private) <script>alert(1)</script> |",
+    ].join("\n");
+    const bytes = new TextEncoder().encode(sourceText);
+    const plain = parseTextPlain(bytes, context("text-plain", "text/plain"));
+    expect(plain.blocks[0]).toMatchObject({ kind: "paragraph", text: "# 工程概要" });
+
+    const parsed = parseTextPlain(bytes, context("text-plain", "text/plain", "markdown"));
+    expect(
+      parsed.blocks
+        .filter((block) => block.kind === "heading")
+        .map(({ text, headingPath }) => ({
+          text,
+          headingPath,
+        })),
+    ).toEqual([
+      { text: "工程概要", headingPath: ["工程概要"] },
+      { text: "风险清单", headingPath: ["工程概要", "风险清单"] },
+    ]);
+    expect(parsed.blocks.find((block) => block.text === "第一自然段\n续行")).toMatchObject({
+      kind: "paragraph",
+      headingPath: ["工程概要"],
+      locator: { kind: "record", dataset: "markdown", stableRecordKey: "lines:3-4" },
+      coordinate: { kind: "record", dataset: "markdown", row: 3 },
+    });
+    expect(
+      parsed.blocks
+        .filter((block) => block.kind === "paragraph" && block.text.trimStart().startsWith("-"))
+        .map((block) => block.text),
+    ).toEqual(["- 清单一", "  - 子项"]);
+    expect(parsed.blocks.find((block) => block.text === "const risk = 1;")).toMatchObject({
+      kind: "paragraph",
+      locator: { kind: "record", dataset: "markdown", stableRecordKey: "lines:11-13" },
+    });
+    const table = parsed.blocks.find((block) => block.kind === "table");
+    expect(table).toMatchObject({
+      headingPath: ["工程概要", "风险清单"],
+      locator: {
+        kind: "table",
+        sheet: "markdown",
+        rowRange: { start: 1, end: 2 },
+        columnRange: { start: 1, end: 2 },
+      },
+    });
+    expect(parsed.blocks.find((block) => block.row === 2 && block.column === 2)).toMatchObject({
+      kind: "cell",
+      text: "链接 <script>alert(1)</script>",
+      coordinate: { kind: "cell", sheet: "markdown", row: 2, column: 2 },
+    });
+    expect(parsed.blocks.some((block) => block.text.includes("example.test/private"))).toBe(false);
+    expect(
+      parsed.blocks
+        .filter((block) => block.locator.kind === "record")
+        .every(
+          (block) =>
+            block.locator.kind === "record" &&
+            block.locator.dataset === "markdown" &&
+            /^lines:[1-9][0-9]*-[1-9][0-9]*$/u.test(block.locator.stableRecordKey),
+        ),
+    ).toBe(true);
+  });
+
+  it("keeps Markdown source blocks separate from 512-code-point text blocks", () => {
+    const body = "😀".repeat(513);
+    const parsed = parseTextPlain(
+      new TextEncoder().encode(body),
+      context("text-plain", "text/plain", "markdown"),
+    );
+    expect(parsed.blocks).toHaveLength(1);
+    expect(Array.from(parsed.blocks[0]!.text)).toHaveLength(513);
+    expect(parsed.blocks[0]).toMatchObject({
+      locator: { kind: "record", dataset: "markdown", stableRecordKey: "lines:1-1" },
+      coordinate: { kind: "record", dataset: "markdown", row: 1 },
+    });
+
+    const normalized = convertParsedDocument(parsed, { strategyVersion: "markdown-chunk-test-v1" });
+    const chunks = normalized.document.textBlocks.filter(
+      (block) => block.sourceBlockId === parsed.blocks[0]!.blockId,
+    );
+    expect(chunks.map((block) => Array.from(block.text).length)).toEqual([512, 1]);
+    expect(normalized.document.sourceSegments).toHaveLength(1);
+    expect(normalized.document.sourceSegments[0]).toMatchObject({
+      locator: { kind: "record", dataset: "markdown", stableRecordKey: "lines:1-1" },
+    });
+    expect(normalized.document.sourceSegments[0]!.sourceSegmentId).toMatch(
+      /^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$/u,
+    );
   });
 
   it.each([
@@ -498,7 +604,7 @@ describe("structured document format adapters", () => {
     ).toBe("INPUT_ENCODING_INVALID");
   });
 
-  it("enforces plain-text input, output-block and line field limits", () => {
+  it("enforces plain-text input, block and paragraph field limits", () => {
     expect(
       codeOf(() =>
         parseTextPlain(new TextEncoder().encode("abc"), context("text-plain", "text/plain"), {
@@ -510,7 +616,7 @@ describe("structured document format adapters", () => {
     expect(
       codeOf(() =>
         parseTextPlain(
-          new TextEncoder().encode("一\n二\n三"),
+          new TextEncoder().encode("一\n\n二\n\n三"),
           context("text-plain", "text/plain"),
           { ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1, maxOutputBlocks: 2 },
         ),

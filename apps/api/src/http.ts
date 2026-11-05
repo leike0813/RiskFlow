@@ -10,7 +10,18 @@ import {
   SourceProcessingCommandV1Schema,
   SourceProcessingCommandResultV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
-import type { SourceFileUploadPortV1 } from "@riskflow/core/engineering-data/context-source";
+import type {
+  SourceFileUploadPortV1,
+  SourceImportsPortV1,
+  SourceDocumentsPortV1,
+} from "@riskflow/core/engineering-data/context-source";
+import {
+  SourceImportCommandV1Schema,
+  SourceImportQueryV1Schema,
+  SourceImportResultV1Schema,
+  SourceDocumentQueryV1Schema,
+  SourceDocumentResultV1Schema,
+} from "@riskflow/contracts/engineering-workspace";
 import type { SourceProcessingPortV1 } from "@riskflow/core/engineering-data/context-source";
 
 import {
@@ -509,6 +520,8 @@ export type QualityProjectionCandidateSelectionV1 =
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
 export interface ApiPortsV1 {
+  readonly sourceImports?: SourceImportsPortV1;
+  readonly sourceDocuments?: SourceDocumentsPortV1;
   readonly sourceFileUpload?: SourceFileUploadPortV1;
   readonly sourceProcessing?: SourceProcessingPortV1;
   readonly sourceOriginal?: SourceOriginalReadPortV1;
@@ -1888,6 +1901,9 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "source-import-command"
+  | "source-import-query"
+  | "source-document-query"
   | "source-processing-read"
   | "source-processing-command"
   | "source-file-upload"
@@ -2081,6 +2097,39 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceFileUpload"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-imports/commands",
+    kind: "source-import-command" as const,
+    operationId: "engineering-data.source-import",
+    requestSchema: SourceImportCommandV1Schema,
+    resultSchema: SourceImportResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceImports"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-imports/queries",
+    kind: "source-import-query" as const,
+    operationId: "engineering-data.source-import-read",
+    requestSchema: SourceImportQueryV1Schema,
+    resultSchema: SourceImportResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceImports"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-documents/queries",
+    kind: "source-document-query" as const,
+    operationId: "engineering-data.source-document-read",
+    requestSchema: SourceDocumentQueryV1Schema,
+    resultSchema: SourceDocumentResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceDocuments"] as const,
   }),
   Object.freeze({
     method: "POST" as const,

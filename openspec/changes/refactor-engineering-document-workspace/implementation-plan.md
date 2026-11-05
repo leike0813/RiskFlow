@@ -6,16 +6,16 @@
 
 ## 2. 复用与接缝
 
-| IP-ID | 现有符号 | 复用 |
-|---|---|---|
-| IP-01 | SourceFileUploadPayloadV1/SourceProcessingPortV1 | 新增唯一工作区Schema与端口，不复制版本模型 |
-| IP-02 | SourceFileUploadServiceV1/registry.apply/TransactionUnit | 从原件引用登记、修订；批次与审计幂等 |
-| IP-03 | StructuredDocumentConversionAdapter/SourceOriginalReaderV1 | 有界受权正文及原件结构视图 |
-| IP-04 | parseTextPlain/parseDocx/normalizeMineruMiddle | 语义段、真实标题与定位 |
-| IP-05 | OutboxDispatchRegistryV1/WorkerLifecycleV1 | 后台投递、处理回执与基础worker |
-| IP-06 | DocumentListPage/DocumentDetailPage/ConfirmButton/DocumentOriginalView | 同屏工作区、导入编辑与对照 |
-| IP-07 | HTTP/session/projectPath | 登录恢复、下载名、保持上下文 |
-| IP-08 | 本轮可见Chrome与evidence | 旧版本阅读与新流程逐步核验 |
+| IP-ID | 现有符号                                                               | 复用                                       |
+| ----- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| IP-01 | SourceFileUploadPayloadV1/SourceProcessingPortV1                       | 新增唯一工作区Schema与端口，不复制版本模型 |
+| IP-02 | SourceFileUploadServiceV1/registry.apply/TransactionUnit               | 从原件引用登记、修订；批次与审计幂等       |
+| IP-03 | StructuredDocumentConversionAdapter/SourceOriginalReaderV1             | 有界受权正文及原件结构视图                 |
+| IP-04 | parseTextPlain/parseDocx/normalizeMineruMiddle                         | 语义段、真实标题与定位                     |
+| IP-05 | OutboxDispatchRegistryV1/WorkerLifecycleV1                             | 后台投递、处理回执与基础worker             |
+| IP-06 | DocumentListPage/DocumentDetailPage/ConfirmButton/DocumentOriginalView | 同屏工作区、导入编辑与对照                 |
+| IP-07 | HTTP/session/projectPath                                               | 登录恢复、下载名、保持上下文               |
+| IP-08 | 本轮可见Chrome与evidence                                               | 旧版本阅读与新流程逐步核验                 |
 
 ## 3. 代码变更映射及文件所有权
 
@@ -30,6 +30,10 @@
 
 上述目录下必要barrel、映射类型与现有测试允许同步；未列公共能力、依赖或数据语义改变须升级。
 
+IP-05 的专用资料事件领取同步涉及 packages/core/src/persistence/schema.ts 的可选 eventTypes、adapters/src/postgres/outbox.ts SQL过滤及现有Outbox测试；IP-08同步deployment/release-manifest.example.json和初始化测试到实际迁移000063。会话所有者位于apps/web/src/main.tsx，401通知集中api/sessionEvents.ts，按D-08实现。以上是已批准专用资料worker和会话恢复的具体施工接缝。
+
+IP-04 按D-06在config/dependency-policy.json登记已批准的markdown-it 15.0.3及许可、离线方式和退出条件，与包清单和锁文件保持一致。
+
 ## 4. 调用与副作用顺序
 
 确认→严格Schema→当前授权/草稿所有者→有界读取→TransactionUnit幂等→状态、审计和Outbox原子提交。内容先写C04引用后收口；失败引用交原有孤儿回收，不伪造成业务成功。后台登记成功先存精确引用再解析；网络未知状态先读命令回执。修订先读预期版本再追加，不能覆盖历史。
@@ -40,7 +44,7 @@
 
 ## 6. 验证与完成条件
 
-IP-01/02/03/05：pnpm exec vitest run packages/adapters/test/engineering-data/context-source；API现有http-shell测试、部署entrypoints测试。IP-04：原document-conversion及mineru测试。IP-06/07：pnpm exec vitest run apps/web/test；pnpm exec playwright test -c apps/web/playwright.config.ts；必要定向配置先核实存在。全域：pnpm typecheck、pnpm build、定向ESLint/Prettier、git diff --check、openspec validate refactor-engineering-document-workspace --strict。不为固定文案或CSS新增断言。
+IP-01/02/03/05：pnpm exec vitest run packages/adapters/test/engineering-data/context-source；API现有http-shell测试、部署entrypoints测试。IP-04：原document-conversion及mineru测试。IP-06/07：pnpm exec vitest run apps/web/test；pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/engineering-workspace.spec.ts。配置实际位于仓库根目录。全域：pnpm typecheck、pnpm build、定向ESLint/Prettier、git diff --check、openspec validate refactor-engineering-document-workspace --strict。不为固定文案或CSS新增断言。
 
 ## 7. 交付与升级
 

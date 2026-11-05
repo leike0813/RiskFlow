@@ -38,6 +38,7 @@ import type { PostgresDatabase } from "../../../src/postgres/types.js";
 import * as contextSourceMigration from "../../../src/postgres/migrations/engineering-data/deliver-engineering-context-and-source-registry/000008_engineering_context_source_registry.js";
 import * as externalRiskEventRegistrationMigration from "../../../src/postgres/migrations/engineering-data/implement-external-risk-event-registration/000036_external_risk_event_registration.js";
 import * as readQueryResultsMigration from "../../../src/postgres/migrations/engineering-data/implement-engineering-data-read-branches/000024_engineering_data_read_query_results.js";
+import * as documentWorkspaceMigration from "../../../src/postgres/migrations/engineering-data/refactor-engineering-document-workspace/000063_document_workspace.js";
 import * as assessmentEntryCatalogCursorKeysMigration from "../../../src/postgres/migrations/engineering-data/fix-assessment-entry-read-seam/000055_assessment_entry_catalog_cursor_keys.js";
 import {
   CONTEXT_SOURCE_TEST_TIMESTAMP,
@@ -336,7 +337,8 @@ describe("C11 PostgreSQL context/source registry", () => {
     expect(privilegeResult.rows[0]).toEqual({ app: true, worker: false, checkpointer: false });
     const migratorRuntime = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
     try {
-      // 000055 只增列/索引，000036 持有 000008 工程表外键，回退按依赖反向执行。
+      // 先回退资料快照列，再按外键依赖回退工程表。
+      await documentWorkspaceMigration.down(migratorRuntime.db);
       await assessmentEntryCatalogCursorKeysMigration.down(migratorRuntime.db);
       await externalRiskEventRegistrationMigration.down(migratorRuntime.db);
       await contextSourceMigration.down(migratorRuntime.db);
@@ -347,6 +349,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       await contextSourceMigration.up(migratorRuntime.db);
       await externalRiskEventRegistrationMigration.up(migratorRuntime.db);
       await assessmentEntryCatalogCursorKeysMigration.up(migratorRuntime.db);
+      await documentWorkspaceMigration.up(migratorRuntime.db);
     } finally {
       await migratorRuntime.close();
     }

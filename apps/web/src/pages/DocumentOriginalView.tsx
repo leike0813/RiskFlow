@@ -10,15 +10,29 @@ import {
 } from "@riskflow/contracts/ports";
 import { readSourceOriginalBytes, sourceOriginalPath, submitQuery } from "../api/client.js";
 import { useEngineering } from "../api/engineering.js";
-import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { KindRef } from "../api/operations.js";
 import "./DocumentOriginalView.css";
 
 GlobalWorkerOptions.workerSrc = pdfWorker;
 
-function PdfOriginal({ bytes }: { readonly bytes: Uint8Array }) {
-  const [searchParams] = useSearchParams();
-  const initialPage = Number(searchParams.get("page") ?? 1);
+interface OriginalHighlight {
+  readonly pageNumber?: number | undefined;
+  readonly coordinate?:
+    | { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+    | undefined;
+}
+
+function PdfOriginal({
+  bytes,
+  selectedPage,
+  highlight,
+}: {
+  readonly bytes: Uint8Array;
+  readonly selectedPage?: number | undefined;
+  readonly highlight?: OriginalHighlight | undefined;
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialPage = selectedPage ?? Number(searchParams.get("page") ?? 1);
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(
     Number.isSafeInteger(initialPage) && initialPage >= 1 ? initialPage : 1,
@@ -27,7 +41,23 @@ function PdfOriginal({ bytes }: { readonly bytes: Uint8Array }) {
   const [error, setError] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [text, setText] = useState("");
+  const [region, setRegion] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }>();
   const textContainer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selectedPage === undefined || !document) return;
+    setPage(Math.max(1, Math.min(selectedPage, document.numPages)));
+  }, [selectedPage, document]);
+  useEffect(() => {
+    if (!document || searchParams.get("page") === String(page)) return;
+    const query = new URLSearchParams(searchParams);
+    query.set("page", String(page));
+    setSearchParams(query, { replace: true });
+  }, [document, page, searchParams, setSearchParams]);
   useEffect(() => {
     const task = getDocument({
       data: bytes.slice(),
@@ -62,6 +92,22 @@ function PdfOriginal({ bytes }: { readonly bytes: Uint8Array }) {
       .then(async (value) => {
         if (!active || canvas.current === null) return;
         const viewport = value.getViewport({ scale: zoom });
+        const box = highlight?.pageNumber === page ? highlight.coordinate : undefined;
+        if (box) {
+          const [a, b, c, d, e, f] = viewport.transform;
+          const x = value.view[0]! + box.x;
+          const y = value.view[3]! - box.y;
+          const x0 = a! * x + c! * y + e!;
+          const y0 = b! * x + d! * y + f!;
+          const x1 = a! * (x + box.width) + c! * (y - box.height) + e!;
+          const y1 = b! * (x + box.width) + d! * (y - box.height) + f!;
+          setRegion({
+            left: Math.min(x0!, x1!),
+            top: Math.min(y0!, y1!),
+            width: Math.abs(x1! - x0!),
+            height: Math.abs(y1! - y0!),
+          });
+        } else setRegion(undefined);
         const target = canvas.current;
         target.width = viewport.width;
         target.height = viewport.height;
@@ -97,7 +143,7 @@ function PdfOriginal({ bytes }: { readonly bytes: Uint8Array }) {
       active = false;
       cancel?.();
     };
-  }, [document, page, zoom]);
+  }, [document, page, zoom, highlight]);
   if (error) return <p role="alert">原件预览失败，可下载原文件查看。</p>;
   return (
     <div>
@@ -124,19 +170,31 @@ function PdfOriginal({ bytes }: { readonly bytes: Uint8Array }) {
         <div className="original-pdf-page">
           <canvas ref={canvas} aria-label={`原件第 ${page} 页`} />
           <div ref={textContainer} className="textLayer" />
+          {region && (
+            <div
+              className="original-located-region"
+              style={region}
+              aria-label="所选资料段的原件位置"
+            />
+          )}
         </div>
-        {text === "" ? null : (
-          <details>
-            <summary>本页文本</summary>
-            <p>{text}</p>
-          </details>
-        )}
+        <span className="original-page-text" aria-live="polite">
+          {text === "" ? "本页无可选择文字" : "可直接选择本页文字"}
+        </span>
       </div>
     </div>
   );
 }
 
-export function DocumentOriginalView({ sourceVersionRef }: { readonly sourceVersionRef: KindRef }) {
+export function DocumentOriginalView({
+  sourceVersionRef,
+  initialPage,
+  highlight,
+}: {
+  readonly sourceVersionRef: KindRef;
+  readonly initialPage?: number | undefined;
+  readonly highlight?: OriginalHighlight | undefined;
+}) {
   const { selector } = useEngineering();
   const [info, setInfo] = useState<SourceOriginalInfoV1>();
   const [url, setUrl] = useState<string>();
@@ -209,27 +267,14 @@ export function DocumentOriginalView({ sourceVersionRef }: { readonly sourceVers
         <p>{error === undefined ? "正在读取原件信息…" : "无法读取原件，请检查权限或稍后重试。"}</p>
       ) : (
         <>
-          <dl>
-            <dt>文件</dt>
-            <dd>{info.originalFileName ?? `${info.sourceName}（未登记原文件名）`}</dd>
-            <dt>类型与大小</dt>
-            <dd>
-              {info.mediaType} · {info.byteLength} 字节
-            </dd>
-          </dl>
-          <dl>
-            <dt>登记账号</dt>
-            <dd>
-              <TechnicalDetails items={[{ label: "登记账号", value: info.registeredBy }]} />
-            </dd>
-            <dt>登记时间</dt>
-            <dd>{info.registeredAt}</dd>
-            <dt>来源</dt>
-            <dd>{info.deliveryKind === "file-upload" ? "上传原件" : "导入快照"}</dd>
-          </dl>
-          <a href={href} download>
-            下载原件
-          </a>
+          <div className="original-file-bar">
+            <span>
+              {info.originalFileName ?? info.sourceName} · {info.byteLength.toLocaleString()} 字节
+            </span>
+            <a href={href} download>
+              下载原件
+            </a>
+          </div>
           {info.previewKind === "download" ? <p>此格式请下载原文件，使用本机软件打开。</p> : null}
           {error !== undefined ? (
             <p role="alert">无法预览原件，请下载原文件查看。</p>
@@ -262,7 +307,7 @@ export function DocumentOriginalView({ sourceVersionRef }: { readonly sourceVers
               </div>
             </div>
           ) : info.previewKind === "pdf" && pdfBytes !== undefined ? (
-            <PdfOriginal bytes={pdfBytes} />
+            <PdfOriginal bytes={pdfBytes} selectedPage={initialPage} highlight={highlight} />
           ) : null}
         </>
       )}

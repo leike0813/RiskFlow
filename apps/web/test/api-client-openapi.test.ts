@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { postQuery } from "../src/api/client.js";
+import { postQuery, postRaw } from "../src/api/client.js";
+import { SESSION_REQUIRED_EVENT } from "../src/api/sessionEvents.js";
 import {
   prepareStartAssessment,
   readIdentificationRun,
@@ -7,6 +8,32 @@ import {
 } from "../src/api/operations.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+
+it("both HTTP clients notify the session owner on expiry and retain ordinary access denials", async () => {
+  const target = Object.assign(new EventTarget(), {
+    location: { pathname: "/projects/documents" },
+  });
+  const expired = vi.fn();
+  target.addEventListener(SESSION_REQUIRED_EVENT, expired);
+  vi.stubGlobal("window", target);
+  try {
+    const signal = new AbortController().signal;
+    const client = createC09Client({ fetcher: async () => new Response("", { status: 401 }) });
+    await expect(client.introspectSession(signal)).rejects.toBeInstanceOf(C09HttpError);
+    vi.stubGlobal("fetch", async () => new Response("", { status: 401 }));
+    await expect(
+      postRaw({ path: "/api/v1/projects/p/source-documents/queries", body: {} }),
+    ).rejects.toBeDefined();
+    expect(expired).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("fetch", async () => new Response("", { status: 403 }));
+    await expect(
+      postRaw({ path: "/api/v1/projects/p/source-documents/queries", body: {} }),
+    ).rejects.toBeDefined();
+    expect(expired).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 import {
   C37_SYSTEM_OPERATION_IDS_V1,
@@ -960,7 +987,13 @@ describe("评分复核窄读与修订命令", () => {
           reason: "现场检查记录显示支护完好",
           coveredRequirements: [0],
         }),
-        "IND-3": scoringDraftOf({ levelId: "", baseScore: "", judgedValue:"", reason:"", evidenceIds:[] }),
+        "IND-3": scoringDraftOf({
+          levelId: "",
+          baseScore: "",
+          judgedValue: "",
+          reason: "",
+          evidenceIds: [],
+        }),
       },
     });
     expect(revised.ok).toBe(true);
@@ -977,10 +1010,23 @@ describe("评分复核窄读与修订命令", () => {
     const recoverable = buildScoringRevision({
       context: scoringContextFixture,
       candidate: scoringCandidateFixture,
-      drafts:{"IND-3":scoringDraftOf({levelId:"L1",baseScore:"85",judgedValue:"",reason:"复核原资料并补充本项工程依据",evidenceIds:["E2"],coveredRequirements:[0]})},
+      drafts: {
+        "IND-3": scoringDraftOf({
+          levelId: "L1",
+          baseScore: "85",
+          judgedValue: "",
+          reason: "复核原资料并补充本项工程依据",
+          evidenceIds: ["E2"],
+          coveredRequirements: [0],
+        }),
+      },
     });
     expect(recoverable.ok).toBe(true);
-    expect(recoverable.items[0]).toMatchObject({indicatorId:"IND-3",levelId:"L1",baseScore:85});
+    expect(recoverable.items[0]).toMatchObject({
+      indicatorId: "IND-3",
+      levelId: "L1",
+      baseScore: 85,
+    });
 
     const withoutEvidence = buildScoringRevision({
       context: scoringContextFixture,

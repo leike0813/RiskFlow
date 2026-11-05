@@ -105,6 +105,7 @@ import {
   SourceVersionRefV1Schema,
   SourceAccessGrantRefV1Schema,
   type SpatialScopeRefV1,
+  SpatialScopeRefV1Schema,
   type WorkflowRunRefV1,
   WorkflowRunRefV1Schema,
   CommandCausalRefV1Schema,
@@ -267,6 +268,16 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     readonly requestedAt: string;
   }): Promise<AuthorizationDecisionV1>;
   readonly systemAdministration: SystemAdministrationPortV1;
+  authorizeSourceImportWork(input: {
+    projectId: string;
+    batchId: string;
+    itemId: string;
+    jobId: string;
+    invocationId: string;
+    branch: "engineering-data.register-source-delivery" | "engineering-data.source-catalog";
+    requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
+    requestedSourceVersionRefs: readonly SourceVersionRefV1[];
+  }): Promise<AuthorizationDecisionV1>;
   /** 工程工作区访问维护端口：经理作用域的目录与四类修改动作（design D-04）。 */
   readonly projectWorkspaceAccess: ProjectWorkspaceAccessPortV1;
   /**
@@ -4819,6 +4830,136 @@ export const createPostgresLocalIdentityAccess = (
 
   return {
     systemAdministration,
+    async authorizeSourceImportWork(input) {
+      return db.transaction().execute(async (transaction) => {
+        const tx = transaction as unknown as AccessDb;
+        const jobs = await sql<{
+          owner_id: string;
+          payload: unknown;
+        }>`SELECT owner_id, payload FROM business.source_import_jobs WHERE job_id=${input.jobId} AND batch_id=${input.batchId} AND item_id=${input.itemId} AND project_id=${input.projectId} AND status IN ('queued','running','registering','parsing') LIMIT 1`.execute(
+          tx,
+        );
+        const job = jobs.rows[0];
+        if (!job) throw authorizationDenied("source-import.cause", input.branch);
+        const cause = z
+          .object({
+            parentContext: AuthorizationContextV1Schema,
+            causalCommandRef: CommandCausalRefV1Schema,
+            metadata: z.object({ spatialScopeRef: SpatialScopeRefV1Schema }),
+            sourceVersionRef: SourceVersionRefV1Schema.optional(),
+          })
+          .safeParse(job.payload);
+        if (
+          !cause.success ||
+          cause.data.parentContext.actorId !== job.owner_id ||
+          cause.data.parentContext.projectId !== input.projectId
+        )
+          throw authorizationDenied("source-import.parent", input.branch);
+        const parent = cause.data.parentContext;
+        const causalCommandRef = cause.data.causalCommandRef;
+        const storedParent = await loadStoredContext(tx, parent.authorizationContextRef);
+        if (
+          storedParent?.context === undefined ||
+          storedParent.row.branch !== "engineering-data.register-source-delivery" ||
+          parent.invocation.kind !== "human" ||
+          sha256CanonicalJson(storedParent.context) !== sha256CanonicalJson(parent) ||
+          sha256CanonicalJson(causalCommandRef.authorizationContextRef) !==
+            sha256CanonicalJson(parent.authorizationContextRef)
+        )
+          throw authorizationDenied("source-import.parent", input.branch);
+        const receipts = await sql<{
+          command_id: string;
+        }>`SELECT command_id FROM business.command_receipts WHERE project_id=${input.projectId} AND actor_ref=${job.owner_id} AND command_id=${causalCommandRef.commandId} AND command_kind IN ('engineering-data.source-import.commit-batch.v1','engineering-data.source-import.retry-items.v1') AND completed_at IS NOT NULL AND authorization_context_ref=${JSON.stringify(parent.authorizationContextRef)}::jsonb LIMIT 1`.execute(
+          tx,
+        );
+        if (receipts.rows.length !== 1)
+          throw authorizationDenied("source-import.receipt", input.branch);
+        if (
+          input.branch !== "engineering-data.register-source-delivery" ||
+          input.requestedSpatialScopeRefs.length !== 1 ||
+          input.requestedSpatialScopeRefs[0]!.reference.entityId !==
+            cause.data.metadata.spatialScopeRef.reference.entityId ||
+          sha256CanonicalJson(input.requestedSourceVersionRefs) !==
+            sha256CanonicalJson(cause.data.sourceVersionRef ? [cause.data.sourceVersionRef] : [])
+        )
+          throw authorizationDenied("source-import.scope", input.branch);
+        const current = await evaluateCurrentAccess(
+          tx,
+          job.owner_id,
+          input.projectId,
+          input.branch,
+          input.requestedSpatialScopeRefs,
+          input.requestedSourceVersionRefs,
+          "source-import.current",
+        );
+        const snapshot = storedParent.row.revision_snapshot;
+        if (
+          typeof snapshot !== "object" ||
+          snapshot === null ||
+          Array.isArray(snapshot) ||
+          ("accountSecurityVersion" in snapshot &&
+            snapshot.accountSecurityVersion !== current.account.security_version)
+        )
+          throw makeAccessError("SESSION_REVOKED", "source-import.account", clock);
+        const parentScopes = parent.spatialScopeRefs.flatMap((scope) => {
+          const node = current.scopeNodes.find(
+            (node) => node.scopeId === scope.reference.entityId && node.status === "active",
+          );
+          return node ? [scopeRef(node.scopeId, node.revisionId)] : [];
+        });
+        if (!allSpatialScopesCovered(parentScopes, current.spatialScopeRefs, current.scopeNodes))
+          throw authorizationDenied("source-import.scope", input.branch);
+        const now = nowDate(clock);
+        const context = AuthorizationContextV1Schema.parse({
+          schemaVersion: "1",
+          authorizationContextRef: contextRef(randomId("authorization-context"), "1"),
+          actorId: job.owner_id,
+          projectId: input.projectId,
+          grantedCapabilities: [branchCapability(input.branch)],
+          spatialScopeRefs: current.spatialScopeRefs,
+          sourceAccessGrantRefs: current.sourceAccessGrantRefs,
+          authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+          decidedAt: iso(now),
+          invocation: {
+            kind: "system",
+            systemActorId: job.owner_id,
+            reasonCode: "confirmed-source-import",
+          },
+          causalCommandRef,
+        });
+        await persistAuthorizationContext(
+          tx,
+          context,
+          job.owner_id,
+          input.invocationId,
+          input.branch,
+          jsonValue({
+            accountSecurityVersion: current.account.security_version,
+            projectAccessVersion: current.project.access_version,
+            membershipRevisionId: current.membership.revisionId,
+            scopeRevisionIds: current.scopeNodes.map((node) => node.revisionId),
+            sourceAccessGrantRefs: current.sourceAccessGrantRefs.map((grant) => grant.reference),
+            sourceVersionRefs: input.requestedSourceVersionRefs,
+            causalCommandRef,
+          }),
+          parent.authorizationContextRef.reference.entityId,
+          null,
+          new Date(now.getTime() + CONTEXT_TTL_MS),
+          now,
+        );
+        await appendSecurityAudit(
+          tx,
+          securityAudit("authorize", "success", "AUTHORIZED", now, {
+            subject_ref: job.owner_id,
+            project_ref: input.projectId,
+            request_ref: input.invocationId,
+            context_ref: jsonValue(context.authorizationContextRef),
+            policy_ref: jsonValue(ACCESS_POLICY_REF_V1),
+          }),
+        );
+        return { context, contextRef: context.authorizationContextRef, redacted: current.redacted };
+      });
+    },
     projectWorkspaceAccess: { read: workspaceAccessRead, execute: workspaceAccessExecute },
     projectAccessPresentation,
     executeDeploymentProjectAccess,

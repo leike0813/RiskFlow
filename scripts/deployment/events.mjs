@@ -21,6 +21,7 @@ export const BACKGROUND_CONSUMER = "background-consumer";
  * 新增或遗漏事件都会在注册时被拒绝，保持清单与实现同源。
  */
 export const CLOSED_OUTBOX_EVENT_TYPES_V1 = Object.freeze([
+  "engineering.source-import-processing-requested.v1",
   "knowledge.identification-basis-published.v1",
   "warning.warning-recorded.v1",
   "review.review-resolved.v1",
@@ -38,6 +39,7 @@ export const CLOSED_OUTBOX_EVENT_TYPES_V1 = Object.freeze([
 
 /** 每个事件对应的消费者名；稳定身份用于重投与幂等。 */
 export const OUTBOX_CONSUMER_NAMES_V1 = Object.freeze({
+  "engineering.source-import-processing-requested.v1": "source-import",
   "knowledge.identification-basis-published.v1": "projection",
   "warning.warning-recorded.v1": "warning-notification",
   "review.review-resolved.v1": "identification-recovery",

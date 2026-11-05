@@ -17,6 +17,9 @@ CW-UI-0013～0022及真实D01～D04验收证明资料接入仍是表单堆砌，
 ### Modified Capabilities
 
 - `engineering-data/structured-document-conversion`：自然段及Markdown结构定位。
+- `web/engineering-and-knowledge-ui`：资料列表与阅读器同屏、明确操作入口。
+- `platform/offline-private-deployment-and-operations`：无工程模型绑定的资料处理 Worker。
+- `platform/postgresql-outbox-checkpoint-foundation`：专用 Worker 在领取前按事件类型过滤。
 
 ## Impact
 

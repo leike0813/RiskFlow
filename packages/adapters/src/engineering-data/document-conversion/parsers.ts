@@ -18,6 +18,7 @@ import {
   type DocumentParserContextV1,
   parseResourcePolicy,
 } from "./schema.js";
+import { parseMarkdown } from "./markdown.js";
 
 const { Workbook } = exceljs;
 const CDATA_KEY = "__cdata";
@@ -32,7 +33,7 @@ const XML_OPTIONS = {
 } as const;
 
 const mediaTypes: Record<DocumentInputKindV1, readonly string[]> = {
-  "text-plain": ["text/plain"],
+  "text-plain": ["text/plain", "text/markdown"],
   docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
   "text-pdf": ["application/pdf"],
   xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
@@ -1216,32 +1217,57 @@ export const parseTextPlain = (
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   const text = bytesText(bytes, policy.maxInputBytes);
+  if (context.format === "markdown") {
+    const blocks = parseMarkdown(text, policy);
+    if (blocks.length === 0) {
+      throw new DocumentParserError("FORMAT_INVALID", "markdown document has no content");
+    }
+    return base(context, blocks, bytes.byteLength);
+  }
   const blocks: NormalizedBlockV1[] = [];
   const lines = text.split(/\r\n|\n|\r/u);
-  for (const [index, line] of lines.entries()) {
-    if (line.trim().length === 0) continue;
-    if (line.length > 200_000) {
-      throw new DocumentParserError("OUTPUT_LIMIT_EXCEEDED", "text line exceeds block field limit");
+  let paragraphStart: number | undefined;
+  let paragraphLines: string[] = [];
+  const flushParagraph = (endLine: number): void => {
+    if (paragraphStart === undefined) return;
+    const paragraph = paragraphLines.join("\n");
+    if (paragraph.length > 200_000) {
+      throw new DocumentParserError(
+        "OUTPUT_LIMIT_EXCEEDED",
+        "text paragraph exceeds block field limit",
+      );
     }
-    const lineNumber = index + 1;
     pushBlock(
       blocks,
       {
-        blockId: blockId("text-plain-line", lineNumber),
+        blockId: blockId("text-plain-lines", paragraphStart, endLine),
         kind: "paragraph",
-        text: line,
+        text: paragraph,
         headingPath: ["document"],
         locator: {
           kind: "record",
           dataset: "text-plain",
-          stableRecordKey: `line:${lineNumber}`,
+          stableRecordKey: `lines:${paragraphStart}-${endLine}`,
         },
+        coordinate: { kind: "record", dataset: "text-plain", row: paragraphStart },
         chapterId: "document",
-        segmentId: `line_${lineNumber}`,
+        segmentId: `lines_${paragraphStart}_${endLine}`,
       },
       policy,
     );
+    paragraphStart = undefined;
+    paragraphLines = [];
+  };
+  for (const [index, line] of lines.entries()) {
+    const lineNumber = index + 1;
+    if (line.trim().length === 0) {
+      flushParagraph(lineNumber - 1);
+      continue;
+    }
+    paragraphStart ??= lineNumber;
+    paragraphLines.push(line);
   }
+  flushParagraph(lines.length);
   if (blocks.length === 0) {
     throw new DocumentParserError("FORMAT_INVALID", "text document has no content");
   }

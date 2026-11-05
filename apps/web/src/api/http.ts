@@ -13,6 +13,7 @@ import type {
 } from "@riskflow/contracts/ports";
 
 import { createSseClient } from "./sse.js";
+import { notifySessionRequired } from "./sessionEvents.js";
 import {
   decodeSafeHttpError,
   isDateString,
@@ -610,6 +611,7 @@ const wireBody = (operation: C09OperationV1<unknown, unknown>, request: unknown)
 };
 
 const responseFailure = async (response: Response): Promise<never> => {
+  notifySessionRequired(response.status);
   const requestId = requestIdFromResponse(response);
   const body = await readResponseBody(response);
   const error = decodeSafeHttpError(body, requestId);

@@ -118,6 +118,8 @@ interface SourceVersionRow {
 }
 
 interface SourceDeliveryRow {
+  source_name: string;
+  source_category: string;
   occurred_at: TimestampColumn;
   source_delivery_id: string;
   project_id: string;
@@ -608,7 +610,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           "version.version_id",
           "version.source_id",
           "version.recorded_at",
-          "item.name",
+          "delivery.source_name as name",
           sql<string | null>`${documentType}`.as("document_type"),
           sql<string | null>`${sourceOrganization}`.as("source_organization"),
           sql<string | null>`${externalVersion}`.as("external_version"),
@@ -623,7 +625,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           sql<SqlBool>`(
             position(lower(${keyword}) in lower(version.source_id)) > 0
             OR position(lower(${keyword}) in lower(version.version_id)) > 0
-            OR position(lower(${keyword}) in lower(item.name)) > 0
+            OR position(lower(${keyword}) in lower(delivery.source_name)) > 0
             OR position(lower(${keyword}) in lower(${documentType})) > 0
             OR position(lower(${keyword}) in lower(${sourceOrganization})) > 0
             OR position(lower(${keyword}) in lower(${externalVersion})) > 0
@@ -1243,8 +1245,8 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
             .select([
               "version.source_version_id",
               "version.version_id",
-              "item.name",
-              "item.category",
+              "delivery.source_name as name",
+              "delivery.source_category as category",
               "version.access_status",
               "version.spatial_scope_refs",
               "delivery.occurred_at",

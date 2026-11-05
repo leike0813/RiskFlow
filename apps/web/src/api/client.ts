@@ -1,5 +1,6 @@
 import { C09HttpError, HTTP_JSON_MEDIA_TYPE_V1, makeSafeHttpError, type C09Fetch } from "./http.js";
 import type { HttpErrorCodeV1 } from "./errors.js";
+import { notifySessionRequired } from "./sessionEvents";
 
 /**
  * 迁入页面按语义给出错误码，这里做一次受控收敛：
@@ -184,6 +185,7 @@ const requestJson = async (input: {
   }
   const body = await readJsonBody(response);
   if (!response.ok) {
+    notifySessionRequired(response.status);
     const code = errorCodeFor(response.status, body);
     throw new C09HttpError(
       makeSafeHttpError({
@@ -227,11 +229,13 @@ export const readSourceOriginalBytes = async (input: {
     if (input.signal.aborted) throw error;
     throw clientError("TRANSIENT_FAILURE", true);
   }
-  if (!response.ok)
+  if (!response.ok) {
+    notifySessionRequired(response.status);
     throw clientError(
       errorCodeFor(response.status, await readJsonBody(response)),
       response.status === 503,
     );
+  }
   return response.blob();
 };
 

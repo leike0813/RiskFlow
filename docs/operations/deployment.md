@@ -6,11 +6,11 @@
 
 ## 1. 当前可启动范围
 
-| 项目 | 现状 |
-| --- | --- |
-| 可启动宿主 | 仅 `purpose: "synthetic-acceptance"` 的合置本地工件存储（C04）宿主 |
-| `production` purpose | 配置 Schema 接受该值，但装配时直接抛 `DEPLOYMENT_REMOTE_ARTIFACT_CONFIGURATION_REQUIRED` |
-| 完整三 VM 宿主 | 需要完整 mTLS 与远程工件服务装配，当前未开放，归最终离线/平台交付（C38）的 F-03 |
+| 项目                                  | 现状                                                                                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 可启动宿主                            | 仅 `purpose: "synthetic-acceptance"` 的合置本地工件存储（C04）宿主                                                |
+| `production` purpose                  | 配置 Schema 接受该值，但装配时直接抛 `DEPLOYMENT_REMOTE_ARTIFACT_CONFIGURATION_REQUIRED`                          |
+| 完整三 VM 宿主                        | 需要完整 mTLS 与远程工件服务装配，当前未开放，归最终离线/平台交付（C38）的 F-03                                   |
 | [systemd/](../../deployment/systemd/) | 交付模板；`riskflow-artifacts.service` 指向仓库中不存在的 `scripts/serve-artifacts.mjs`，不能据此声称三 VM 可运行 |
 
 `createDeploymentFoundationV1` 在 [启动入口](../../scripts/deployment/start.mjs) 中显式拒绝非 `synthetic-acceptance` 的 purpose。配置通过 Schema 校验不等于可以启动；不能通过删除该检查、修改 purpose 或伪造清单迁移号来开放生产宿主。
@@ -21,7 +21,7 @@
 
 ## 2. 前置条件
 
-启动准备按实际装配区分。`projectBindings` 为空时，API 以管理宿主启动；绑定非空时，API 与 Worker 才使用完整业务宿主。管理宿主不建立业务图或 checkpointer；明确配置 MinerU 后可独立解析资料。
+启动准备按实际装配区分。`projectBindings` 为空时，API 以管理宿主启动，Worker 仅消费已确认资料导入事件并执行资料登记/解析；绑定非空时，API 与 Worker 使用完整业务宿主。基础宿主不建立业务图或 checkpointer；明确配置 MinerU 后可独立解析 PDF、图片及 DOCX。
 
 - **发布目录与运行时**：从已构建的发布目录启动；本仓库固定 Node `>=24.12.0 <25`（[package.json](../../package.json) 的 `engines`）。
 - **部署配置**：一份本次批准的 [config.example.json](../../deployment/config.example.json) 结构实例，`releaseId`、`instanceId`、`purpose`、`hosts`、`localRoots` 和数据库等字段指向本次现场；当前可启动宿主的 `purpose` 必须是 `synthetic-acceptance`。无工程绑定时，`models`、`projectBindings` 与 `retrievalQuality.datasets` 可以为空，`policyCatalog.filePath` 和 `catalogRef` 仍须填写，但管理 API 不读取策略文件。绑定非空时，模型、策略目录和检索数据集仍须按现场完整配置。
@@ -35,9 +35,9 @@
 
 ## 3. 部署配置与发布清单
 
-| 文件 | 关键内容 |
-| --- | --- |
-| [部署配置示例](../../deployment/config.example.json) | 本次实例身份、服务地址与存储根、角色化秘密文件；模型、工程绑定和检索数据集按装配可空，管理启动不加载策略文件 |
+| 文件                                                           | 关键内容                                                                                                                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [部署配置示例](../../deployment/config.example.json)           | 本次实例身份、服务地址与存储根、角色化秘密文件；模型、工程绑定和检索数据集按装配可空，管理启动不加载策略文件                                                             |
 | [发布清单示例](../../deployment/release-manifest.example.json) | `releaseId`、`codeCommit`、`createdAt`、`serverCompatibility`、`desktopCompatibility`、`artifacts`、`configTemplateRefs`、`finalMigrationVersion`、`operationsManualRef` |
 
 两份文件都按严格 Schema 解析，单文件上限 1 MiB。`releaseId` 不一致时启动直接以 `DEPLOYMENT_RELEASE_MISMATCH` 失败。示例中的全零哈希、`byteLength: 0`、示例 `releaseId` 和示例路径只表示字段形状，替换为真实发布后仍须逐项核验摘要、架构、许可证和 SBOM，不能把示例当协议资格或发布证据。
@@ -51,8 +51,11 @@
 启动时 `assertCompatibleMigrationVersion` 读取迁移账本的最新迁移名，并要求其六位序号**恰好等于**清单的 `finalMigrationVersion`。版本落后或超前都会拒绝启动。因此：
 
 - 迁移目标来自本次清单，不是仓库里的最高迁移号，也不能继续把历史 `000059` 当作固定部署目标；该编号只解释当时批次的派生发布来源。
-- 清单示例当前写 `000062`；实际值必须随本次代码发布冻结，并对齐当前数据库版本。
-- `000062` 仅扩展纯文本转换类型约束。已有账号、来源版本和原件不重建；存在纯文本转换后不得回退到不支持该类型的数据库版本。
+- 清单示例当前写 `000063`；实际值必须随本次代码发布冻结，并对齐当前数据库版本。
+- `000063` 增加待整理批次、后台处理项及资料名称/类别的版本快照。升级前备份，迁移保留已有账号、来源版本、段集合及原件；产生新批次后不得破坏性回退。基础 Worker 需要应用库、Outbox Worker 与鉴权秘密，以及实际配置的 MinerU 凭据，不需要模型或 checkpointer 凭据。
+
+资料工作区支持拖放或多选导入，经确认保存为创建者在当前工程内的待整理文件。补充名称、类型、交付时间与覆盖区段后再确认登记和解析；已上传并确认的批次在客户端退出后由 Worker 继续处理，未上传文件需重新选择后续传。每批最多 50 文件、100 MiB，单文件 10 MiB。信息修订追加新版本，历史结果保持原版本；新版本需另行解析。DOCX 原件预览展示内容结构，固定版式通过下载原件核对。
+
 - 不要通过修改清单迁移号绕过启动拒绝；版本不兼容时按原运维手册构造匹配副本。
 
 ## 5. 服务端受限秘密

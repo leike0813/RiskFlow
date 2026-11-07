@@ -1,8 +1,11 @@
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 
 import {
+  bindParsedDocumentBody,
+  DraftParsedDocumentBodyV1Schema,
   ParsedDocumentV1Schema,
   type DocumentPageExtentV1,
+  type DraftParsedDocumentBodyV1,
   type NormalizedBlockV1,
   type ParsedDocumentV1,
   type UnrecognizedTableImageRefV1,
@@ -15,7 +18,7 @@ import {
   type DocumentServiceParserRequestV1,
 } from "../structured-document-converter.js";
 import type { MineruConfigV1 } from "./schema.js";
-import type { MineruSourceInfoV1 } from "./source.js";
+import type { MineruParserContextV1, MineruSourceInfoV1 } from "./source.js";
 
 type UnknownRecord = Record<string, unknown>;
 type TypedRecord = UnknownRecord & { readonly type: string };
@@ -393,7 +396,7 @@ const normalizeWhitespace = (text: string): string => text.replace(/\s/gu, "");
 
 const attachDocxStructure = (
   blocks: NormalizedBlockV1[],
-  source: ParsedDocumentV1,
+  source: Pick<DraftParsedDocumentBodyV1, "blocks">,
   location: string,
 ): NormalizedBlockV1[] => {
   const sourceText = source.blocks.filter(
@@ -427,7 +430,7 @@ const attachDocxStructure = (
       sourceOffset += normalizeWhitespace(sourceText[sourceIndex]!.text).length;
       sourceIndex += 1;
     }
-    const overlaps: ParsedDocumentV1["blocks"][number][] = [];
+    const overlaps: DraftParsedDocumentBodyV1["blocks"][number][] = [];
     let index = sourceIndex;
     let cursor = sourceOffset;
     while (index < sourceText.length && cursor < end) {
@@ -439,7 +442,7 @@ const attachDocxStructure = (
     }
     if (overlaps.length === 0)
       throw invalid({ issue: "docx-source-association-missing", location });
-    const signature = (item: ParsedDocumentV1["blocks"][number]): string =>
+    const signature = (item: DraftParsedDocumentBodyV1["blocks"][number]): string =>
       `${item.kind}|${item.headingPath.join("/")}|${JSON.stringify(item.locator)}`;
     if (new Set(overlaps.map(signature)).size !== 1)
       throw invalid({ issue: "docx-source-association-ambiguous", location });
@@ -589,13 +592,13 @@ const attachDocxStructure = (
   return mapped;
 };
 
-export const normalizeMineruMiddle = (
+export const normalizeMineruMiddleBody = (
   middle: unknown,
-  request: DocumentServiceParserRequestV1,
+  request: MineruParserContextV1,
   config: MineruConfigV1,
   sourceInfo: MineruSourceInfoV1,
   resolveImage?: TableImageResolver,
-): { parsedDocument: ParsedDocumentV1; diagnostic: JsonValue } => {
+): { parsedBody: DraftParsedDocumentBodyV1; title?: string; diagnostic: JsonValue } => {
   const root = record(middle);
   if (root === undefined || !Array.isArray(root.pages) || root.pages.length === 0) {
     throw invalid({ issue: "document-shape" });
@@ -624,7 +627,7 @@ export const normalizeMineruMiddle = (
       : typeof mineruExtension?.tier === "string"
         ? mineruExtension.tier
         : null;
-  const inputKind = request.command.input.kind;
+  const inputKind = request.inputKind;
   if (config.protocol === "self-hosted-v1") {
     const expectedTier = inputKind === "docx" ? "flash" : "standard";
     if (producerVersion !== "4.0.12" || tier !== expectedTier) {
@@ -1087,22 +1090,12 @@ export const normalizeMineruMiddle = (
   const candidate = {
     schemaVersion: "1" as const,
     inputKind,
-    sourceVersionRef: request.source.sourceVersionRef,
-    sourceArtifactRef: request.source.sourceArtifactRef,
-    sourceId: request.source.sourceId,
-    spatialScopeRefs: request.source.spatialScopeRefs,
-    metadata: {
-      projectId: request.source.projectId,
-      sourceId: request.source.sourceId,
-      sourceItemId: request.source.sourceItemId,
-      mediaType: request.command.mediaType,
-      ...(typeof metadata?.title === "string" ? { title: metadata.title } : {}),
-    },
+    mediaType: request.mediaType,
     blocks: normalizedBlocks,
     ...(inputKind === "docx" ? {} : { pageExtents }),
     inputBytes: request.bytes.byteLength,
   };
-  const parsed = ParsedDocumentV1Schema.safeParse(candidate);
+  const parsed = DraftParsedDocumentBodyV1Schema.safeParse(candidate);
   if (!parsed.success) {
     const firstIssue = parsed.error.issues[0];
     throw invalid({
@@ -1133,5 +1126,43 @@ export const normalizeMineruMiddle = (
       missingKeyFields,
     },
   };
-  return { parsedDocument: parsed.data, diagnostic };
+  const title = typeof metadata?.title === "string" ? metadata.title : undefined;
+  return {
+    parsedBody: parsed.data,
+    ...(title === undefined ? {} : { title }),
+    diagnostic,
+  };
+};
+
+/** 保留旧正式解析出口；正文构造与草稿共用。 */
+export const normalizeMineruMiddle = (
+  middle: unknown,
+  request: DocumentServiceParserRequestV1,
+  config: MineruConfigV1,
+  sourceInfo: MineruSourceInfoV1,
+  resolveImage?: TableImageResolver,
+): { parsedDocument: ParsedDocumentV1; diagnostic: JsonValue } => {
+  const normalized = normalizeMineruMiddleBody(
+    middle,
+    {
+      inputKind: request.command.input.kind,
+      mediaType: request.command.mediaType,
+      bytes: request.bytes,
+      resourcePolicy: request.resourcePolicy,
+    },
+    config,
+    sourceInfo,
+    resolveImage,
+  );
+  const parsedDocument = bindParsedDocumentBody(normalized.parsedBody, request.source);
+  return {
+    parsedDocument:
+      normalized.title === undefined
+        ? parsedDocument
+        : ParsedDocumentV1Schema.parse({
+            ...parsedDocument,
+            metadata: { ...parsedDocument.metadata, title: normalized.title },
+          }),
+    diagnostic: normalized.diagnostic,
+  };
 };

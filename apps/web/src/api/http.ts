@@ -24,7 +24,12 @@ import {
   safeErrorCode,
 } from "./errors.js";
 import type { HttpErrorCodeV1, SafeHttpErrorV1 } from "./errors.js";
-import { deriveOpenApiAvailability, type OpenApiAvailabilityV1 } from "./openapi.js";
+import {
+  C09RouteUnavailableError,
+  deriveOpenApiAvailability,
+  isRouteUnavailableResponse,
+  type OpenApiAvailabilityV1,
+} from "./openapi.js";
 import {
   HTTP_JSON_MEDIA_TYPE_V1,
   HTTP_SCHEMA_VERSION_V1,
@@ -673,7 +678,19 @@ const requestJson = async (input: {
     if (input.signal.aborted) throw input.signal.reason ?? error;
     throw new C09HttpError(makeSafeHttpError({ code: "TRANSIENT_FAILURE", retryable: true }));
   }
-  if (!response.ok) await responseFailure(response);
+  if (!response.ok) {
+    if (
+      await isRouteUnavailableResponse({
+        status: response.status,
+        method: input.method,
+        path: input.path,
+        fetcher: input.fetcher,
+        signal: input.signal,
+      })
+    )
+      throw new C09RouteUnavailableError(input.method, input.path);
+    await responseFailure(response);
+  }
   return { response, body: await readResponseBody(response) };
 };
 

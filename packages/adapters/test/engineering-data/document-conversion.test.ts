@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
   DocumentParserError,
+  parseDraftDocument,
   parseCsv,
   parseDocx,
   parseStructuredDocument,
@@ -15,7 +16,11 @@ import {
   parseXlsx,
   StructuredDocumentConversionAdapter,
 } from "../../src/engineering-data/document-conversion/index.js";
-import { convertParsedDocument } from "@riskflow/core/engineering-data/document-conversion";
+import {
+  bindParsedDocumentBody,
+  convertParsedDocument,
+  DraftParsedDocumentBodyV1Schema,
+} from "@riskflow/core/engineering-data/document-conversion";
 import type {
   ArtifactPutCommandV1,
   ArtifactPutResultV1,
@@ -134,6 +139,31 @@ const docxInput = context(
 );
 
 describe("structured document format adapters", () => {
+  it("parses an unregistered draft body and binds it without rewriting parsed blocks", async () => {
+    const bytes = new TextEncoder().encode("测点,值\nP1,1.2\n");
+    const draft = await parseDraftDocument({
+      draftRef: { batchId: "batch_1", itemId: "item_1" },
+      projectId: "project_1",
+      sourceArtifactRef: source.sourceArtifactRef,
+      bytes,
+      mediaType: "text/csv",
+      fileName: "观测.csv",
+    });
+    expect(DraftParsedDocumentBodyV1Schema.parse(draft.parsedBody)).toEqual(draft.parsedBody);
+    expect(draft.parsedBody).not.toHaveProperty("sourceVersionRef");
+
+    const bound = bindParsedDocumentBody(draft.parsedBody, source);
+    const converted = convertParsedDocument(bound, { strategyVersion: "draft-bind-test" });
+
+    expect(bound.blocks).toEqual(draft.parsedBody.blocks);
+    expect(bound.sourceVersionRef).toEqual(source.sourceVersionRef);
+    expect(converted.document.sourceSegments.length).toBeGreaterThan(0);
+    expect(converted.jsonLd.metadata).toMatchObject({
+      projectId: "project_1",
+      mediaType: "text/csv",
+    });
+  });
+
   it("preserves horizontal and vertical DOCX cell spans and rejects orphan continuations", async () => {
     const entries = unzipSync(await fixture("sample.docx"));
     const makeTable = (merge: string) =>

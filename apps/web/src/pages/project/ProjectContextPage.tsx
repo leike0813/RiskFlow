@@ -19,6 +19,7 @@ import {
   type WorkspaceSpatialScopeView,
 } from "../../api/engineeringWorkspace";
 import { clientError } from "../../api/client";
+import { notifyProjectDirectoryChanged } from "../../api/context";
 import type {
   CommandConfirmationPlanV1,
   CommandConfirmationScopeV1,
@@ -72,6 +73,25 @@ const scopeRef = (entityId: string, versionId: string): KindRefView => ({
   kind: "spatial-scope",
   reference: { entityId, versionId },
 });
+
+/** 只接受数值米或 K 公里+米桩号；空串表示未填，非法写法返回 null。 */
+export const chainageMeters = (value: string): number | null | undefined => {
+  const input = value.trim();
+  if (input === "") return undefined;
+  const k = /^K(\d+)\+(\d{1,3}(?:\.\d+)?)$/u.exec(input);
+  const meters =
+    k === null
+      ? /^\d+(?:\.\d+)?$/u.test(input)
+        ? Number(input)
+        : null
+      : Number(k[1]) * 1000 + Number(k[2]);
+  return meters !== null &&
+    Number.isFinite(meters) &&
+    meters >= 0 &&
+    meters <= Number.MAX_SAFE_INTEGER
+    ? meters
+    : null;
+};
 
 /** 单个 URL 参数：重复或空值视为不可定位，不猜测其中一项。 */
 const singleParam = (
@@ -515,7 +535,10 @@ function ProjectRevisionForm({
           await sendEngineeringWorkspaceRevision(frozen.request);
           return { kind: "command-result", result: { kind: "engineering-workspace" } };
         }}
-        onSucceeded={onSucceeded}
+        onSucceeded={() => {
+          notifyProjectDirectoryChanged({ projectId, name: name.trim() });
+          onSucceeded();
+        }}
       />
     </Card>
   );
@@ -699,14 +722,16 @@ function SpatialRevision({
 
   const from = toIso(validFrom);
   const to = toIso(validTo);
-  const start = chainageStart.trim() === "" ? undefined : Number(chainageStart);
-  const end = chainageEnd.trim() === "" ? undefined : Number(chainageEnd);
+  const start = chainageMeters(chainageStart);
+  const end = chainageMeters(chainageEnd);
+  const startInvalid = start === null;
+  const endInvalid = end === null;
   const issues: string[] = [];
   if (name.trim() === "") issues.push("请填写区段名称");
   if (worksiteLocation.trim() === "") issues.push("请填写工点位置");
   if ((start === undefined) !== (end === undefined)) issues.push("里程起止必须同时填写");
-  if (start !== undefined && (!Number.isFinite(start) || !Number.isFinite(end ?? Number.NaN)))
-    issues.push("里程必须是数字");
+  if (startInvalid || endInvalid)
+    issues.push("里程格式不正确。请填写数值米（如 1200）或 K 桩号（如 K1+200）");
   else if (start !== undefined && end !== undefined && end <= start)
     issues.push("终止里程必须大于起始里程");
   if (from === null) issues.push("生效时间格式不正确");
@@ -819,6 +844,9 @@ function SpatialRevision({
 
   return (
     <div data-form="spatial-revision">
+      <p id="pjwf-chainage-help" className="pjwf-note">
+        里程单位为米。可填数值米（如 1200），也可填 K 桩号（如 K1+200，即 1200 米）。
+      </p>
       <div className="pjwf-form">
         <div className="pjwf-field">
           <label htmlFor="pjwf-scope-name">区段名称</label>
@@ -851,6 +879,8 @@ function SpatialRevision({
           <input
             id="pjwf-chainage-start"
             value={chainageStart}
+            aria-describedby="pjwf-chainage-help"
+            aria-invalid={touched && startInvalid}
             disabled={readOnly}
             onChange={(event) => {
               setTouched(true);
@@ -863,6 +893,8 @@ function SpatialRevision({
           <input
             id="pjwf-chainage-end"
             value={chainageEnd}
+            aria-describedby="pjwf-chainage-help"
+            aria-invalid={touched && endInvalid}
             disabled={readOnly}
             onChange={(event) => {
               setTouched(true);

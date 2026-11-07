@@ -1,0 +1,195 @@
+.mjimp-page > .card + .card {
+  margin-top: var(--space-3);
+}
+
+.mjimp-toolbar,
+.mjimp-selected-source,
+.mjimp-preview-summary,
+.mjimp-commit,
+.mjimp-section-heading,
+.mjimp-analyze {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.mjimp-toolbar {
+  margin-bottom: var(--space-3);
+}
+
+.mjimp-selected-source,
+.mjimp-section-heading {
+  justify-content: space-between;
+}
+
+.mjimp-selected-source > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mjimp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-5);
+}
+
+.mjimp-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.mjimp-field .ant-select,
+.mjimp-field .ant-input-number {
+  width: 100%;
+}
+
+.mjimp-input {
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--text-md);
+}
+
+.mjimp-form-note {
+  align-self: end;
+  grid-column: 1 / -1;
+}
+
+.mjimp-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.mjimp-empty-action {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mjimp-related-sources,
+.mjimp-analyze {
+  margin-top: var(--space-4);
+}
+
+.mjimp-related-sources > strong {
+  display: block;
+  margin-bottom: var(--space-2);
+}
+
+.mjimp-related-sources ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mjimp-related-sources li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.mjimp-alert,
+.mjimp-preview,
+.mjimp-job-detail,
+.mjimp-baseline {
+  margin-top: var(--space-4);
+}
+
+.mjimp-conversion-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mjimp-conversion-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.mjimp-error-list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.mjimp-preview-summary {
+  margin-bottom: var(--space-3);
+}
+
+.mjimp-preview-table {
+  margin-bottom: var(--space-3);
+}
+
+.mjimp-preview-table .ant-table-cell {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.mjimp-commit {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.mjimp-job-detail {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.mjimp-baseline {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.mjimp-baseline h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+}
+
+.mjimp-link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+.mjimp-link-button:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+@media (max-width: 48rem) {
+  .mjimp-page > .card + .card {
+    margin-top: var(--space-2);
+  }
+
+  .mjimp-form-grid,
+  .mjimp-conversion-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

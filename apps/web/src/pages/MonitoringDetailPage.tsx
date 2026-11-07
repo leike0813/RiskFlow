@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Button, Drawer, Empty, Input, Select, Space, Table, Tag } from "antd";
+import {
+  MonitoringCalculationSettingsV1Schema,
+  type MonitoringCalculationSettingsV1,
+} from "@riskflow/contracts/engineering-workspace";
+import type {
+  MonitoringBatchRefV1,
+  MonitoringSeriesRefV1,
+  MonitoringSnapshotRefV1,
+} from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
+import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { KpiCard } from "../components/KpiCard";
@@ -10,6 +21,7 @@ import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { TrendLine } from "../charts/TrendLine";
+import { C09_CLIENT_V1 } from "../api/http";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   listMonitoringSeries,
@@ -26,6 +38,19 @@ import {
   type KindRefView,
   type WorkspacePageView,
 } from "../api/engineeringWorkspace";
+import {
+  listMonitoringSamples,
+  listMonitoringPolicies,
+  prepareFreezeMonitoringSnapshotCommand,
+  prepareRegisterMonitoringPolicyCommand,
+  sendMonitoringWorkspaceCommand,
+  type MonitoringSamplePositionV1,
+  type MonitoringSampleView,
+  type PreparedMonitoringWorkspaceCommandV1,
+} from "../api/monitoringWorkspace";
+import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
+import type { WebActionAvailabilityV1 } from "../shared/actions";
+import MonitoringImport, { localDateTimeToIso } from "./MonitoringImport";
 import { PROJECT_NAVIGATION_ITEMS_V1 } from "./project/projectNavigation";
 import "./MonitoringDetailPage.css";
 
@@ -96,7 +121,7 @@ const seriesColumns: DataTableColumn[] = [
   },
 ];
 
-const batchColumns: DataTableColumn[] = [
+const batchColumns = (onOpenSamples: (ref: MonitoringBatchRefV1) => void): DataTableColumn[] => [
   {
     key: "window",
     title: "数据时间窗",
@@ -117,6 +142,21 @@ const batchColumns: DataTableColumn[] = [
   },
   { key: "sampleCount", title: "样本量", width: 90, align: "right" },
   { key: "occurredAt", title: "登记时间", width: 170 },
+  {
+    key: "samples",
+    title: "样本",
+    width: 100,
+    render: (row) => {
+      const ref = row.monitoringBatchRef as KindRefView | undefined;
+      return ref?.kind === "monitoring-batch" ? (
+        <Button size="small" onClick={() => onOpenSamples(ref as MonitoringBatchRefV1)}>
+          查看样本
+        </Button>
+      ) : (
+        "—"
+      );
+    },
+  },
 ];
 
 type MonitoringSnapshotSelection =
@@ -128,7 +168,78 @@ type MonitoringSnapshotSelection =
       readonly matched: boolean;
     };
 
+type PolicyFieldKey = keyof MonitoringCalculationSettingsV1;
+type PolicyDraft = Record<PolicyFieldKey, string>;
+export type MonitoringPolicyDraftV1 = PolicyDraft;
+type MonitoringPolicyView = Readonly<{
+  policyRef: { readonly entityId: string; readonly versionId: string };
+  settings: MonitoringCalculationSettingsV1;
+}>;
+type MonitoringMeasurementTransformView = Readonly<{
+  kind: "baseline-difference";
+  baselineValue: number;
+  baselineUnit: string;
+  direction: "baseline-minus-reading" | "reading-minus-baseline";
+}>;
+type PolicyParse =
+  | Readonly<{ ok: true; value: MonitoringCalculationSettingsV1 }>
+  | Readonly<{ ok: false; errors: readonly string[] }>;
+
+const POLICY_FIELDS: readonly Readonly<{
+  key: PolicyFieldKey;
+  label: string;
+  hint: string;
+}>[] = [
+  { key: "windowDurationMs", label: "窗口时长（毫秒）", hint: "正整数" },
+  { key: "intervalMs", label: "采样间隔（毫秒）", hint: "正整数" },
+  { key: "maxInterpolationGapMs", label: "最大插值间隔（毫秒）", hint: "非负整数" },
+  { key: "slopeWindowSize", label: "斜率窗口样本数", hint: "整数，至少 2" },
+  { key: "accelerationWindowSize", label: "加速度窗口样本数", hint: "整数，至少 3" },
+  { key: "frequencyWindowSize", label: "频率窗口样本数", hint: "整数，至少 2" },
+  { key: "anomalyBaselineSize", label: "异常基线样本数", hint: "正整数" },
+  { key: "anomalyScaleFloor", label: "异常尺度下限", hint: "大于 0" },
+  { key: "frequencyPowerFloor", label: "频率功率下限", hint: "不小于 0" },
+  { key: "minimumCoverageRatio", label: "最小覆盖率", hint: "0 到 1" },
+  { key: "maxFrequencySamples", label: "最大频率样本数", hint: "正整数，最多 512" },
+];
+
+const emptyPolicyDraft = (): PolicyDraft =>
+  Object.fromEntries(POLICY_FIELDS.map((field) => [field.key, ""])) as PolicyDraft;
+
+const unavailableAction: WebActionAvailabilityV1 = {
+  kind: "unavailable",
+  reason: "context-incomplete",
+};
+
+const formatSampleNumber = (value: number): string =>
+  Number.isFinite(value) ? Number(value.toPrecision(10)).toString() : "—";
+
+export const parseMonitoringPolicyDraft = (draft: MonitoringPolicyDraftV1): PolicyParse => {
+  const errors: string[] = [];
+  const candidate = Object.fromEntries(
+    POLICY_FIELDS.map((field) => {
+      const raw = draft[field.key].trim();
+      const value = Number(raw);
+      if (raw === "" || !Number.isFinite(value)) errors.push("请填写有效的“" + field.label + "”。");
+      return [field.key, value];
+    }),
+  );
+  if (errors.length > 0) return { ok: false, errors };
+  const parsed = MonitoringCalculationSettingsV1Schema.safeParse(candidate);
+  if (!parsed.success)
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message),
+    };
+  return { ok: true, value: parsed.data };
+};
+
 export default function MonitoringDetailPage() {
+  const { seriesId } = useParams<{ seriesId: string }>();
+  return seriesId === "import" ? <MonitoringImport /> : <MonitoringDetailView />;
+}
+
+function MonitoringDetailView() {
   const { seriesId } = useParams<{ seriesId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -143,6 +254,26 @@ export default function MonitoringDetailPage() {
   const snapshotMismatch = (snapshotId === null) !== (snapshotVersion === null);
 
   const projectKey = selector.projectId ?? "";
+  const confirmationScope = useProjectConfirmationScope();
+  const [snapshotRevision, setSnapshotRevision] = useState(0);
+  const [policyRevision, setPolicyRevision] = useState(0);
+  const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
+  const [policyId, setPolicyId] = useState("");
+  const [policyVersionId, setPolicyVersionId] = useState("");
+  const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(emptyPolicyDraft);
+  const [policyErrors, setPolicyErrors] = useState<readonly string[]>([]);
+  const [selectedPolicyKey, setSelectedPolicyKey] = useState("");
+  const [cutoff, setCutoff] = useState("");
+  const [freezeError, setFreezeError] = useState<string>();
+  const [sampleBatchRef, setSampleBatchRef] = useState<MonitoringBatchRefV1>();
+  const [sampleAfter, setSampleAfter] = useState<MonitoringSamplePositionV1>();
+  const [sampleHistory, setSampleHistory] = useState<
+    readonly (MonitoringSamplePositionV1 | undefined)[]
+  >([]);
+  const frozenSnapshot = useRef<MonitoringSnapshotRefV1 | undefined>(undefined);
+  const lastPolicyRef = useRef<
+    { readonly entityId: string; readonly versionId: string } | undefined
+  >(undefined);
 
   // 列表续页游标绑定当前工程；切工程即失效，不把上一工程的游标带过来。
   const [listPaging, setListPaging] = useState<{
@@ -223,7 +354,7 @@ export default function MonitoringDetailPage() {
         snapshotCatalogCursor === undefined ? {} : { cursor: snapshotCatalogCursor },
       );
     },
-    [seriesId, seriesVersion, snapshotCatalogCursor],
+    [seriesId, seriesVersion, snapshotCatalogCursor, snapshotRevision],
   );
 
   // 所选快照直接按 URL 引用读取；来源由服务端从目标登记恢复，客户端不从目录页拼装。
@@ -263,6 +394,87 @@ export default function MonitoringDetailPage() {
         ?.releaseRef ?? null
     );
   }, []);
+
+  const access = usePageQuery(
+    (projectId, signal) => C09_CLIENT_V1.readProjectAccessPresentation(projectId, signal),
+    [],
+  );
+  const exactSeriesRef: MonitoringSeriesRefV1 | null =
+    seriesId === undefined || seriesVersion === null
+      ? null
+      : {
+          kind: "monitoring-series",
+          reference: { entityId: seriesId, versionId: seriesVersion },
+        };
+  const policies = usePageQuery(
+    async (projectId, signal) =>
+      exactSeriesRef === null ? null : listMonitoringPolicies(projectId, exactSeriesRef, signal),
+    [seriesId, seriesVersion, policyRevision],
+  );
+  const samples = usePageQuery(
+    async (projectId, signal) =>
+      sampleBatchRef === undefined
+        ? null
+        : listMonitoringSamples(projectId, sampleBatchRef, sampleAfter, signal),
+    [
+      sampleBatchRef?.reference.entityId,
+      sampleBatchRef?.reference.versionId,
+      sampleAfter?.sampledAt,
+      sampleAfter?.sampleVersionId,
+    ],
+  );
+  const policyItems =
+    policies.state.kind === "ready" && policies.state.value !== null
+      ? policies.state.value.policies
+      : [];
+  const selectedPolicy = policyItems.find(
+    (item) => item.policyRef.entityId + "@" + item.policyRef.versionId === selectedPolicyKey,
+  );
+  const policySettings = parseMonitoringPolicyDraft(policyDraft);
+  const policyRef =
+    policyId.trim() === "" || policyVersionId.trim() === ""
+      ? undefined
+      : { entityId: policyId.trim(), versionId: policyVersionId.trim() };
+  const writable =
+    access.state.kind === "ready" &&
+    access.state.value.capabilities.includes("engineering-data.write");
+  const writeAvailability: WebActionAvailabilityV1 =
+    access.state.kind === "error"
+      ? { kind: "unavailable", reason: "context-incomplete" }
+      : access.state.kind !== "ready"
+        ? { kind: "checking" }
+        : !writable
+          ? {
+              kind: "forbidden",
+              requiredPermission: {
+                kind: "business",
+                capability: "engineering-data.write",
+              },
+            }
+          : confirmationScope === undefined
+            ? { kind: "unavailable", reason: "context-incomplete" }
+            : { kind: "allowed" };
+  const cutoffIso = localDateTimeToIso(cutoff);
+  const registerAvailability: WebActionAvailabilityV1 =
+    writeAvailability.kind === "allowed" && policySettings.ok && policyRef !== undefined
+      ? writeAvailability
+      : writeAvailability.kind === "allowed"
+        ? unavailableAction
+        : writeAvailability;
+  const freezeAvailability: WebActionAvailabilityV1 =
+    writeAvailability.kind === "allowed" && selectedPolicy !== undefined && cutoffIso !== undefined
+      ? writeAvailability
+      : writeAvailability.kind === "allowed"
+        ? unavailableAction
+        : writeAvailability;
+
+  const submitPrepared = async (request: PreparedMonitoringWorkspaceCommandV1) => {
+    const result = await sendMonitoringWorkspaceCommand(request);
+    if (result.kind === "snapshot") frozenSnapshot.current = result.monitoringSnapshotRef;
+    if (request.command.payload.kind === "register-policy")
+      lastPolicyRef.current = request.command.payload.policyRef;
+    return { kind: "command-result" as const, result: { kind: result.kind } };
+  };
 
   const renderThreshold = () => {
     const state = threshold.state;
@@ -307,11 +519,19 @@ export default function MonitoringDetailPage() {
   };
 
   const loadedDetail = detail.state.kind === "ready" ? detail.state.value : null;
+  const measurementTransform =
+    loadedDetail === null
+      ? undefined
+      : (
+          loadedDetail as typeof loadedDetail & {
+            readonly measurementTransform?: MonitoringMeasurementTransformView;
+          }
+        ).measurementTransform;
 
   return (
     <>
       <div className="page">
-        <header className="page-header">
+        <header className="page-header pjmon-page-header">
           <div>
             <h1 className="page-title">
               {loadedDetail?.monitoringObject ?? (seriesId === undefined ? "监测数据" : "监测序列")}
@@ -322,6 +542,11 @@ export default function MonitoringDetailPage() {
                 : `${loadedDetail.monitoringIndicator} · 单位 ${loadedDetail.canonicalUnit}`}
             </p>
           </div>
+          {seriesId === undefined && (
+            <Link className="pjmon-action" to={projectPath("/projects/monitoring/import")}>
+              导入监测数据
+            </Link>
+          )}
         </header>
 
         <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
@@ -349,7 +574,17 @@ export default function MonitoringDetailPage() {
                   </div>
                   <Card title="监测序列">
                     {page.items.length === 0 ? (
-                      <div className="pjmon-empty">当前页无登记监测序列</div>
+                      <div className="pjmon-empty pjmon-empty-action">
+                        <span>
+                          当前页无登记监测序列。可从已解析的 CSV 或 XLSX 建立第一批监测数据。
+                        </span>
+                        <Link
+                          className="pjmon-action"
+                          to={projectPath("/projects/monitoring/import")}
+                        >
+                          导入监测数据
+                        </Link>
+                      </div>
                     ) : (
                       <DataTable
                         columns={seriesColumns}
@@ -426,6 +661,187 @@ export default function MonitoringDetailPage() {
                   </div>
 
                   <Card title="当前知识阈值">{renderThreshold()}</Card>
+
+                  <Card
+                    title="计算策略与快照生成"
+                    extra={
+                      <Space wrap>
+                        <Link
+                          className="pjmon-action"
+                          to={projectPath(
+                            "/projects/monitoring/import?series=" +
+                              encodeURIComponent(facts.monitoringSeriesRef.reference.entityId) +
+                              "&version=" +
+                              encodeURIComponent(facts.monitoringSeriesRef.reference.versionId),
+                          )}
+                        >
+                          为此序列导入新批次
+                        </Link>
+                        <Button onClick={() => setPolicyDrawerOpen(true)}>登记计算策略</Button>
+                      </Space>
+                    }
+                  >
+                    <p className="pjmon-note">
+                      策略数值由当前操作者填写并确认；系统只固定计算算法版本。生成快照前需显式选择已有策略和截止时间。
+                    </p>
+                    <PageStateView
+                      state={policies.state}
+                      title="可用计算策略"
+                      emptyMessage="该序列尚无计算策略；批次仍可读取，冻结快照前需先登记策略。"
+                      onRetry={policies.retry}
+                    >
+                      {(value) =>
+                        value === null ? null : value.policies.length === 0 ? (
+                          <Empty description="该序列尚无计算策略；仅登记策略不会自动生成快照。" />
+                        ) : (
+                          <Table<MonitoringPolicyView>
+                            columns={[
+                              {
+                                title: "策略版本",
+                                key: "policyRef",
+                                render: (_value, policy) =>
+                                  policy.policyRef.entityId + "@" + policy.policyRef.versionId,
+                              },
+                              {
+                                title: "窗口 / 间隔",
+                                key: "window",
+                                render: (_value, policy) =>
+                                  policy.settings.windowDurationMs +
+                                  " / " +
+                                  policy.settings.intervalMs +
+                                  " 毫秒",
+                              },
+                              {
+                                title: "覆盖率下限",
+                                key: "coverage",
+                                render: (_value, policy) =>
+                                  (policy.settings.minimumCoverageRatio * 100).toFixed(1) + "%",
+                              },
+                              {
+                                title: "选择",
+                                key: "select",
+                                width: 110,
+                                render: (_value, policy) => {
+                                  const key =
+                                    policy.policyRef.entityId + "@" + policy.policyRef.versionId;
+                                  return selectedPolicyKey === key ? (
+                                    <Tag color="processing">已选择</Tag>
+                                  ) : (
+                                    <Button size="small" onClick={() => setSelectedPolicyKey(key)}>
+                                      选择策略
+                                    </Button>
+                                  );
+                                },
+                              },
+                            ]}
+                            dataSource={value.policies}
+                            rowKey={(policy) =>
+                              policy.policyRef.entityId + "@" + policy.policyRef.versionId
+                            }
+                            pagination={false}
+                            scroll={{ x: "max-content" }}
+                          />
+                        )
+                      }
+                    </PageStateView>
+                    <div className="pjmon-freeze">
+                      <label className="pjmon-field">
+                        <span>冻结快照使用策略</span>
+                        <Select
+                          value={selectedPolicyKey || null}
+                          placeholder="选择已登记策略"
+                          options={policyItems.map((policy) => ({
+                            value: policy.policyRef.entityId + "@" + policy.policyRef.versionId,
+                            label: policy.policyRef.entityId + "@" + policy.policyRef.versionId,
+                          }))}
+                          onChange={(value) => {
+                            setSelectedPolicyKey(value ?? "");
+                            setFreezeError(undefined);
+                          }}
+                        />
+                      </label>
+                      <label className="pjmon-field">
+                        <span>监测截止时间</span>
+                        <input
+                          className="pjmon-input"
+                          type="datetime-local"
+                          value={cutoff}
+                          onChange={(event) => {
+                            setCutoff(event.target.value);
+                            setFreezeError(undefined);
+                          }}
+                        />
+                      </label>
+                      <ConfirmButton
+                        label="冻结监测快照"
+                        availability={freezeAvailability}
+                        requiredPermission={{
+                          kind: "business",
+                          capability: "engineering-data.freeze",
+                        }}
+                        createPlan={() => {
+                          const projectId = selector.projectId;
+                          if (
+                            projectId === null ||
+                            exactSeriesRef === null ||
+                            selectedPolicy === undefined ||
+                            cutoffIso === undefined ||
+                            confirmationScope === undefined
+                          )
+                            throw new Error("FREEZE_INPUT_REQUIRED");
+                          const request = prepareFreezeMonitoringSnapshotCommand(
+                            projectId,
+                            exactSeriesRef,
+                            selectedPolicy.policyRef,
+                            cutoffIso,
+                          );
+                          return {
+                            confirmationId: "confirm-freeze-" + request.command.commandId,
+                            operationId: "engineering-data.monitoring-freeze-snapshot",
+                            scope: confirmationScope,
+                            targets: [exactSeriesRef],
+                            inputVersions: [exactSeriesRef.reference],
+                            expectedFacts: ["冻结该截止点的策略、批次、样本与计算特征"],
+                            summary: {
+                              action: "冻结监测快照",
+                              target:
+                                exactSeriesRef.reference.entityId +
+                                "@" +
+                                exactSeriesRef.reference.versionId,
+                              ...(loadedDetail === null
+                                ? {}
+                                : { project: loadedDetail.monitoringObject }),
+                              impact: "截止点之后补录的数据不会改变本次快照。",
+                            },
+                            externalEffects: ["登记不可变监测快照与审计记录"],
+                            impact: "high",
+                            commandId: request.command.commandId,
+                            idempotencyKey: request.command.idempotencyKey,
+                            request,
+                          } satisfies CommandConfirmationPlanV1<PreparedMonitoringWorkspaceCommandV1>;
+                        }}
+                        submit={(plan) => submitPrepared(plan.request)}
+                        scope={confirmationScope}
+                        intentRevision={selectedPolicyKey + ":" + cutoff}
+                        onSucceeded={() => {
+                          const snapshotRef = frozenSnapshot.current;
+                          if (snapshotRef === undefined) {
+                            setFreezeError("未取得已冻结快照引用，请刷新快照目录核对。");
+                            return;
+                          }
+                          const next = new URLSearchParams(searchParams);
+                          next.set("snapshot", snapshotRef.reference.entityId);
+                          next.set("snapshotVersion", snapshotRef.reference.versionId);
+                          setSearchParams(next, { replace: true });
+                          setSnapshotRevision((value) => value + 1);
+                        }}
+                      />
+                    </div>
+                    {cutoff.trim() !== "" && cutoffIso === undefined && (
+                      <p className="pjmon-note">截止时间格式无效，请重新填写。</p>
+                    )}
+                    {freezeError === undefined ? null : <p className="pjmon-note">{freezeError}</p>}
+                  </Card>
 
                   <PageStateView
                     state={snapshots.state}
@@ -680,7 +1096,11 @@ export default function MonitoringDetailPage() {
 
                   <Card title="批次与快照登记事实">
                     <DataTable
-                      columns={batchColumns}
+                      columns={batchColumns((ref) => {
+                        setSampleBatchRef(ref);
+                        setSampleAfter(undefined);
+                        setSampleHistory([]);
+                      })}
                       rows={facts.batches.map((batch) => ({ ...batch }))}
                     />
                     {facts.batches.length === 0 && (
@@ -721,6 +1141,292 @@ export default function MonitoringDetailPage() {
             }
           </PageStateView>
         )}
+
+        <Drawer
+          title={
+            sampleBatchRef === undefined
+              ? "批次样本"
+              : "批次样本 · " + sampleBatchRef.reference.entityId
+          }
+          width={1180}
+          open={sampleBatchRef !== undefined}
+          onClose={() => setSampleBatchRef(undefined)}
+          footer={
+            <Space>
+              <Button
+                disabled={sampleHistory.length === 0}
+                onClick={() => {
+                  const history = [...sampleHistory];
+                  const previous = history.pop();
+                  setSampleHistory(history);
+                  setSampleAfter(previous);
+                }}
+              >
+                上一页
+              </Button>
+              <Button
+                disabled={
+                  samples.state.kind !== "ready" ||
+                  samples.state.value === null ||
+                  samples.state.value.next === undefined
+                }
+                onClick={() => {
+                  if (samples.state.kind !== "ready" || samples.state.value === null) return;
+                  const next = samples.state.value.next;
+                  if (next === undefined) return;
+                  setSampleHistory((current) => [...current, sampleAfter]);
+                  setSampleAfter(next);
+                }}
+              >
+                下一页
+              </Button>
+            </Space>
+          }
+        >
+          <p className="pjmon-note">
+            每页最多 50 个真实样本；V3
+            样本分别显示原始来源值、更正后的有效输入与确定性规范值，来源可用时间与报告质量保持原样。
+          </p>
+          <p className="pjmon-note">
+            {measurementTransform === undefined
+              ? "本序列未配置基准差值：规范值仅为来源值按登记换算规则转换后的值。"
+              : "基准公式：" +
+                (measurementTransform.direction === "baseline-minus-reading"
+                  ? "基准值减观测值"
+                  : "观测值减基准值") +
+                "；基准 " +
+                formatSampleNumber(measurementTransform.baselineValue) +
+                " " +
+                measurementTransform.baselineUnit +
+                "。"}
+          </p>
+          <PageStateView
+            state={samples.state}
+            title="批次样本"
+            emptyMessage="该批次尚无样本"
+            onRetry={samples.retry}
+          >
+            {(value) =>
+              value === null ? null : (
+                <Table<MonitoringSampleView>
+                  columns={[
+                    {
+                      title: "观测时间",
+                      dataIndex: "sampledAt",
+                      key: "sampledAt",
+                      width: 190,
+                    },
+                    {
+                      title: "样本键",
+                      dataIndex: "sourceSampleKey",
+                      key: "sourceSampleKey",
+                    },
+                    {
+                      title: "原始来源值",
+                      key: "original",
+                      width: 170,
+                      render: (_value, sample) =>
+                        sample.sourceProvenance === undefined
+                          ? "—"
+                          : sample.sourceProvenance.original.value +
+                            " " +
+                            sample.sourceProvenance.original.unit,
+                    },
+                    {
+                      title: "有效值",
+                      key: "effective",
+                      width: 150,
+                      render: (_value, sample) =>
+                        formatSampleNumber(sample.value) + " " + sample.unit,
+                    },
+                    {
+                      title: "规范值",
+                      key: "canonical",
+                      render: (_value, sample) =>
+                        formatSampleNumber(sample.canonicalValue) + " " + sample.canonicalUnit,
+                    },
+                    {
+                      title: "来源可用时间",
+                      key: "availableAt",
+                      width: 190,
+                      render: (_value, sample) => sample.sourceMetadata?.availableAt ?? "—",
+                    },
+                    {
+                      title: "报告质量",
+                      key: "quality",
+                      render: (_value, sample) => sample.sourceMetadata?.reportedQuality ?? "—",
+                    },
+                    {
+                      title: "仪器 / 观测人",
+                      key: "sourceActors",
+                      render: (_value, sample) =>
+                        [sample.sourceMetadata?.instrument, sample.sourceMetadata?.operator]
+                          .filter(
+                            (entry): entry is string => entry !== undefined && entry.trim() !== "",
+                          )
+                          .join(" / ") || "—",
+                    },
+                    {
+                      title: "证据",
+                      key: "evidence",
+                      width: 170,
+                      render: (_value, sample) =>
+                        sample.evidenceReferences[0] === undefined
+                          ? "—"
+                          : sample.evidenceReferences[0].locator.sourceSegmentId +
+                            (sample.evidenceReferences.length > 1
+                              ? " 等 " + sample.evidenceReferences.length + " 处"
+                              : ""),
+                    },
+                  ]}
+                  dataSource={value.items}
+                  rowKey={(sample) =>
+                    sample.sampleVersionRef.reference.entityId +
+                    "@" +
+                    sample.sampleVersionRef.reference.versionId
+                  }
+                  pagination={false}
+                  scroll={{ x: "max-content" }}
+                  locale={{ emptyText: "该批次尚无样本" }}
+                />
+              )
+            }
+          </PageStateView>
+        </Drawer>
+
+        <Drawer
+          title="登记计算策略"
+          width={720}
+          open={policyDrawerOpen}
+          onClose={() => setPolicyDrawerOpen(false)}
+          footer={
+            <Space>
+              <Button onClick={() => setPolicyDrawerOpen(false)}>关闭</Button>
+              <ConfirmButton
+                label="确认登记计算策略"
+                availability={registerAvailability}
+                requiredPermission={{
+                  kind: "business",
+                  capability: "engineering-data.write",
+                }}
+                createPlan={() => {
+                  const projectId = selector.projectId;
+                  if (
+                    projectId === null ||
+                    exactSeriesRef === null ||
+                    !policySettings.ok ||
+                    policyRef === undefined ||
+                    confirmationScope === undefined
+                  )
+                    throw new Error("POLICY_INPUT_REQUIRED");
+                  const request = prepareRegisterMonitoringPolicyCommand(
+                    projectId,
+                    exactSeriesRef,
+                    policyRef,
+                    policySettings.value,
+                  );
+                  return {
+                    confirmationId: "confirm-policy-" + request.command.commandId,
+                    operationId: "engineering-data.monitoring-register-policy",
+                    scope: confirmationScope,
+                    targets: [exactSeriesRef],
+                    inputVersions: [policyRef],
+                    expectedFacts: ["登记不可变计算策略版本", "固定系统算法版本与技术参数"],
+                    summary: {
+                      action: "登记监测计算策略",
+                      target: policyRef.entityId + "@" + policyRef.versionId,
+                      ...(loadedDetail === null ? {} : { project: loadedDetail.monitoringObject }),
+                    },
+                    externalEffects: ["新增计算策略版本与审计记录；不会自动冻结快照"],
+                    impact: "standard",
+                    commandId: request.command.commandId,
+                    idempotencyKey: request.command.idempotencyKey,
+                    request,
+                  } satisfies CommandConfirmationPlanV1<PreparedMonitoringWorkspaceCommandV1>;
+                }}
+                submit={(plan) => submitPrepared(plan.request)}
+                scope={confirmationScope}
+                intentRevision={JSON.stringify({
+                  policyId,
+                  policyVersionId,
+                  policyDraft,
+                })}
+                onSucceeded={() => {
+                  const registered = lastPolicyRef.current;
+                  if (registered !== undefined)
+                    setSelectedPolicyKey(registered.entityId + "@" + registered.versionId);
+                  setPolicyRevision((value) => value + 1);
+                }}
+              />
+            </Space>
+          }
+        >
+          <p className="pjmon-note">
+            技术字段必须由操作者填写。系统会固定算法版本；登记策略不会自动生成快照。
+          </p>
+          <div className="pjmon-form-grid">
+            <label className="pjmon-field">
+              <span>策略标识 *</span>
+              <Input
+                value={policyId}
+                onChange={(event) => {
+                  setPolicyId(event.target.value);
+                  setPolicyErrors([]);
+                }}
+              />
+            </label>
+            <label className="pjmon-field">
+              <span>策略版本 *</span>
+              <Input
+                value={policyVersionId}
+                onChange={(event) => {
+                  setPolicyVersionId(event.target.value);
+                  setPolicyErrors([]);
+                }}
+              />
+            </label>
+          </div>
+          <div className="pjmon-policy-fields">
+            {POLICY_FIELDS.map((field) => (
+              <label className="pjmon-field" key={field.key}>
+                <span>{field.label} *</span>
+                <Input
+                  inputMode="decimal"
+                  value={policyDraft[field.key]}
+                  onChange={(event) => {
+                    setPolicyDraft((current) => ({
+                      ...current,
+                      [field.key]: event.target.value,
+                    }));
+                    setPolicyErrors([]);
+                  }}
+                />
+                <small>{field.hint}</small>
+              </label>
+            ))}
+          </div>
+          <Space className="pjmon-policy-check">
+            <Button
+              onClick={() =>
+                setPolicyErrors([
+                  ...(policySettings.ok ? [] : policySettings.errors),
+                  ...(policyRef === undefined ? ["请填写策略标识和策略版本。"] : []),
+                ])
+              }
+            >
+              检查字段
+            </Button>
+          </Space>
+          {policyErrors.length > 0 && (
+            <div className="pjmon-errors" role="alert">
+              <ul>
+                {policyErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Drawer>
       </div>
     </>
   );

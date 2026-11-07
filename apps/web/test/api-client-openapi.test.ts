@@ -47,6 +47,7 @@ import {
   type C09Fetch,
 } from "../src/api/http.js";
 import {
+  C09RouteUnavailableError,
   deriveOpenApiAvailability,
   intersectOperationAvailability,
   normalizeOpenApiPath,
@@ -293,6 +294,35 @@ describe("C10 C09 HTTP 与 OpenAPI 边界", () => {
         availability,
       ),
     ).toEqual([]);
+  });
+
+  it("distinguishes an OpenAPI-absent route from an object 404", async () => {
+    const document = {
+      openapi: "3.1.0",
+      paths: {
+        "/api/v1/projects/{projectId}/queries/projection.query": { post: {} },
+        "/api/v1/openapi.json": { get: {} },
+      },
+    };
+    const fetcher: C09Fetch = async (input) =>
+      String(input) === "/api/v1/openapi.json"
+        ? new Response(JSON.stringify(document), { status: 200 })
+        : new Response("", { status: 404 });
+
+    await expect(
+      postRaw({
+        path: "/api/v1/projects/project-1/queries/projection.search",
+        body: {},
+        fetcher,
+      }),
+    ).rejects.toBeInstanceOf(C09RouteUnavailableError);
+    await expect(
+      postRaw({
+        path: "/api/v1/projects/project-1/queries/projection.query",
+        body: {},
+        fetcher,
+      }),
+    ).rejects.toMatchObject({ error: { code: "NOT_FOUND" } });
   });
 
   it("uses same-origin JSON requests and never exposes a token or arbitrary URL", async () => {

@@ -543,6 +543,20 @@ describe("network API model gateway", () => {
       .completeStructured({ ...request, maxContextTokens: 16 }, schema)
       .catch((value: unknown) => value);
     expect(contextRejected).toMatchObject({ code: "MODEL_CONTEXT_EXCEEDED" });
+    const deploymentRejected = await gateway(fetcher, [
+      { ...chatDeployment(), contextWindowTokens: 1_024, maxOutputTokens: 512 },
+    ])
+      .completeStructured(
+        {
+          ...request,
+          messages: [{ role: "user", content: "x".repeat(2_048) }],
+          maxContextTokens: 1_048_576,
+          maxOutputTokens: 128,
+        },
+        schema,
+      )
+      .catch((value: unknown) => value);
+    expect(deploymentRejected).toMatchObject({ code: "MODEL_CONTEXT_EXCEEDED" });
     expect(fetcher.calls).toHaveLength(0);
   });
 

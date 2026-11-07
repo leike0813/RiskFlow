@@ -190,6 +190,17 @@ export const DocumentMetadataV1Schema = z.strictObject({
 });
 export type DocumentMetadataV1 = z.infer<typeof DocumentMetadataV1Schema>;
 
+/** 草稿正文只表达解析事实，不携带正式资料版本、授权或来源身份。 */
+export const DraftParsedDocumentBodyV1Schema = z.strictObject({
+  schemaVersion: z.literal(DOCUMENT_CONVERSION_SCHEMA_VERSION_V1),
+  inputKind: DocumentInputKindV1Schema,
+  mediaType: nonEmptyIdentifier,
+  blocks: z.array(NormalizedBlockV1Schema).min(1).max(DOCUMENT_CONVERSION_MAX_BLOCKS),
+  pageExtents: pageExtentsSchema.optional(),
+  inputBytes: safeInteger.nonnegative(),
+});
+export type DraftParsedDocumentBodyV1 = z.infer<typeof DraftParsedDocumentBodyV1Schema>;
+
 export const ParsedDocumentV1Schema = z.strictObject({
   schemaVersion: z.literal(DOCUMENT_CONVERSION_SCHEMA_VERSION_V1),
   inputKind: DocumentInputKindV1Schema,

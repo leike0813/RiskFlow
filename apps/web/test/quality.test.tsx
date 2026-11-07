@@ -188,7 +188,10 @@ describe("C36 质量评估页面", () => {
     };
     const forbidden = await load(fetcher);
     expect(forbidden).toEqual({ kind: "forbidden", requiredCapability: "projection.query" });
-    expect(calls).toHaveLength(1);
+    // 404 后会读取一次同源 OpenAPI 以区分「路由失活」与「对象无权」；这里只断言业务读确实发生。
+    expect(calls.some((call) => String(call.input).endsWith("/queries/projection.query"))).toBe(
+      true,
+    );
     const html = renderPage(qualityPageView(forbidden as QualityPageStateV1, REVISION_REF));
     expect(html).toContain('data-page-state="forbidden"');
   });

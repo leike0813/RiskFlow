@@ -305,6 +305,9 @@ test("工程上下文可取消、按当前输入确认追加并保留真实版�
 
   // 页面刷新后的事实必须来自服务端新修订，版本由服务端递增而不是页面计算。
   await expect(factValue(projectFacts, "工程名称")).toHaveText(appendedName, { timeout: 30_000 });
+  await expect(page.locator(".app-engineering-menu > summary")).toHaveText(appendedName, {
+    timeout: 30_000,
+  });
   await expect(factValue(projectFacts, "业务版本")).toHaveText(
     `${server.projectId}@${revision.projectRevisionRef.reference.versionId}`,
     { timeout: 30_000 },
@@ -642,7 +645,7 @@ test("授权空间可新建与修订，并能选择目录页外的真实空间",
   expect(scopeAfter.scopeRef).not.toEqual(scopeBefore.scopeRef);
 });
 
-test("资料工作区取消导入零写、批量登记解析并保留原件、表格与历史修订", async ({ page }) => {
+test("资料工作区取消导入零写、批量草稿自动解析并保留原件、表格与历史修订", async ({ page }) => {
   page.setDefaultTimeout(15_000);
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
   await selectProject(page);
@@ -662,8 +665,6 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
     "",
   ].join("\n");
   const noteText = ["# 附注资料", "", `同批待整理资料 ${runId}`, ""].join("\n");
-  const sourceName = `资料工作区主表-${runId}`;
-  const noteName = `资料工作区附注-${runId}`;
   const revisedName = `资料工作区主表修订-${runId}`;
   const draftList = page.getByRole("list", { name: "待整理文件" });
 
@@ -735,13 +736,19 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
   expect(rootSpatial.spatialScopeRef.reference.entityId).toBe(rootScope.scopeRef.entityId);
   if (rootSpatial.name === undefined) throw new Error("root spatial name is missing");
 
-  const saveDraftMetadata = async (fileName, name) => {
+  const saveDraftMetadata = async (fileName, documentType) => {
     const row = draftList.getByRole("listitem").filter({ hasText: fileName });
     const checkbox = row.getByRole("checkbox", { name: `选择 ${fileName}`, exact: true });
     await checkbox.check();
     await page.getByRole("button", { name: "编辑信息", exact: true }).click();
-    await page.getByLabel("资料名称", { exact: true }).fill(name);
-    await page.getByLabel("资料类型", { exact: true }).fill("施工记录");
+    // 名称默认完整文件名；资料类型是固定分类，只能从统一选项里选，不能自由填写。
+    await expect(page.getByLabel("资料名称", { exact: true })).toHaveValue(fileName);
+    await page.getByLabel("资料类型", { exact: true }).click();
+    await page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(documentType.label, { exact: true })
+      .last()
+      .click();
     await page.getByLabel("交付时间", { exact: true }).fill("2026-11-04T10:00");
     const scopeResponse = page.waitForResponse((response) => {
       if (
@@ -764,13 +771,25 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
     });
     await closeConfirmation(page);
     expect(saved.kind).toBe("batch");
-    expect(saved.batch.items.find((item) => item.fileName === fileName)?.metadata.name).toBe(name);
-    await expect(row.getByText(name, { exact: true })).toBeVisible({ timeout: 30_000 });
+    const savedItem = saved.batch.items.find((item) => item.fileName === fileName);
+    expect(savedItem?.metadata.name).toBe(fileName);
+    expect(savedItem?.metadata.documentType).toBe(documentType.value);
+    await expect(row.getByText(fileName, { exact: true })).toBeVisible({ timeout: 30_000 });
     if (await checkbox.isChecked()) await checkbox.uncheck();
   };
 
-  await saveDraftMetadata(tableFile, sourceName);
-  await saveDraftMetadata(noteFile, noteName);
+  await saveDraftMetadata(tableFile, { label: "监测原始记录", value: "monitoring-observations" });
+  await saveDraftMetadata(noteFile, { label: "工程与空间条件", value: "engineering-context" });
+
+  // 草稿在确认上传后自动解析，不需要人工触发登记并解析。
+  for (const fileName of [tableFile, noteFile]) {
+    await expect(
+      draftList
+        .getByRole("listitem")
+        .filter({ hasText: fileName })
+        .getByText("解析完成", { exact: true }),
+    ).toBeVisible({ timeout: 90_000 });
+  }
 
   await page.getByRole("checkbox", { name: `选择 ${tableFile}`, exact: true }).check();
   await page.getByRole("checkbox", { name: `选择 ${noteFile}`, exact: true }).check();
@@ -801,7 +820,7 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
   const tableDraft = draftList.getByRole("listitem").filter({ hasText: tableFile });
   await expect(tableDraft.getByText("已完成", { exact: true })).toBeVisible({ timeout: 30_000 });
   await tableDraft.getByRole("button", { name: "查看资料", exact: true }).click();
-  await expect(page.getByRole("heading", { name: sourceName, level: 2 })).toBeVisible({
+  await expect(page.getByRole("heading", { name: tableFile, level: 2 })).toBeVisible({
     timeout: 30_000,
   });
   const originalVersionPath = new URL(page.url()).pathname;
@@ -823,16 +842,16 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
   const libraryEntry = page
     .getByRole("list", { name: "资料列表" })
     .getByRole("button")
-    .filter({ hasText: sourceName })
+    .filter({ hasText: tableFile })
     .first();
   await expect(libraryEntry).toBeVisible({ timeout: 30_000 });
   await libraryEntry.click();
-  await expect(page.getByRole("heading", { name: sourceName, level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: tableFile, level: 2 })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(originalVersionPath);
 
   await page.getByRole("button", { name: "资料信息", exact: true }).click();
   const nameField = page.getByLabel("资料名称", { exact: true });
-  await expect(nameField).toHaveValue(sourceName);
+  await expect(nameField).toHaveValue(tableFile);
   await nameField.fill(revisedName);
   const revised = await submitCommand(page, "source-imports/commands", async () => {
     await page.getByRole("button", { name: "保存修订", exact: true }).click();
@@ -850,8 +869,8 @@ test("资料工作区取消导入零写、批量登记解析并保留原件、�
   await expect(
     page.getByRole("button", { name: `版本 2 · ${revisedName}`, exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: `版本 1 · ${sourceName}`, exact: true }).click();
-  await expect(page.getByRole("heading", { name: sourceName, level: 2 })).toBeVisible();
+  await page.getByRole("button", { name: `版本 1 · ${tableFile}`, exact: true }).click();
+  await expect(page.getByRole("heading", { name: tableFile, level: 2 })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(originalVersionPath);
   page.off("request", captureWrite);
 });
@@ -902,7 +921,343 @@ test("监测详情按精确序列读取并提供快照选择", async ({ page }) 
   await expect(page.getByRole("heading", { name: "地表沉降监测点", level: 1 })).toBeVisible();
   // 无版本旧地址由所属目录窄解析后写回精确版本，刷新仍重建同一目标。
   await expect(page).toHaveURL(/version=/, { timeout: 30_000 });
-  await expect(page.getByText("监测快照")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测快照", exact: true })).toBeVisible();
+});
+
+test("监测导入经资料智能整理核对、固定分类与单位换算登记批次、策略和快照", async ({ page }) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(15_000);
+  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  await selectProject(page);
+  await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible();
+
+  const runId = Date.now().toString(36);
+  const readingsFile = `monitor-readings-${runId}.csv`;
+  const baselineFile = `monitor-baseline-${runId}.csv`;
+  const readingsText = [
+    "sample_key,point_id,sampled_at,value,unit,available_at,quality",
+    "s1,GS-01,2026-01-01T00:00:06Z,11.9996,m,2026-01-01T00:00:06Z,待复核",
+    "s2,GS-01,2026-01-01T00:00:07Z,11.9995,m,2026-01-01T00:00:07Z,正常",
+  ].join("\n");
+  const baselineText = ["point_id,baseline,unit", "GS-01,12,m"].join("\n");
+  const draftList = page.getByRole("list", { name: "待整理文件" });
+
+  const choose = async (label, value, root = page) => {
+    await root.getByLabel(label).filter({ visible: true }).last().click();
+    await page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(value, { exact: true })
+      .last()
+      .click();
+    await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
+  };
+
+  // 只准备合成 CSV；草稿解析、资料理解、监测事实、策略与快照全部经可见 UI 和正式接缝生成。
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "导入文件", exact: true }).click();
+  await (
+    await chooser
+  ).setFiles([
+    { name: readingsFile, mimeType: "text/csv", buffer: Buffer.from(readingsText, "utf8") },
+    { name: baselineFile, mimeType: "text/csv", buffer: Buffer.from(baselineText, "utf8") },
+  ]);
+  await submitImportBatch(page, "source-imports/commands", 3, async () => {
+    await page.getByRole("button", { name: "确认导入", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  await expect(draftList.getByRole("listitem").filter({ hasText: readingsFile })).toBeVisible({
+    timeout: 60_000,
+  });
+  // 草稿确认上传后自动解析；这里不点“登记并解析”。
+  await expect(
+    draftList
+      .getByRole("listitem")
+      .filter({ hasText: readingsFile })
+      .getByText("解析完成", { exact: true }),
+  ).toBeVisible({ timeout: 90_000 });
+
+  const rootScope = (await readAllScopes(page)).find(
+    (item) => item.parentScopeRef === undefined && item.status === "active",
+  );
+  if (rootScope === undefined) throw new Error("active root scope is missing");
+  const rootSpatial = await readSpatialRevision(page, rootScope.scopeRef.entityId);
+  if (rootSpatial.name === undefined) throw new Error("root spatial name is missing");
+
+  const setDraftMetadata = async (fileName, documentType) => {
+    const row = draftList.getByRole("listitem").filter({ hasText: fileName });
+    const checkbox = row.getByRole("checkbox", { name: `选择 ${fileName}`, exact: true });
+    await checkbox.check();
+    await page.getByRole("button", { name: "编辑信息", exact: true }).click();
+    // 名称默认完整文件名；资料类型只能从统一固定选项中选择。
+    await expect(page.getByLabel("资料名称", { exact: true })).toHaveValue(fileName);
+    await page.getByLabel("资料类型", { exact: true }).click();
+    await page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(documentType.label, { exact: true })
+      .last()
+      .click();
+    await page.getByLabel("交付时间", { exact: true }).fill("2026-01-01T00:00");
+    const scopeResponse = page.waitForResponse((response) => {
+      if (
+        response.request().method() !== "POST" ||
+        new URL(response.url()).pathname !==
+          `/api/v1/projects/${server.projectId}/engineering-workspace/queries`
+      )
+        return false;
+      return response.request().postDataJSON()?.payload?.scopeId === rootScope.scopeRef.entityId;
+    });
+    await page.getByLabel("覆盖业务区段", { exact: true }).click();
+    await page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(rootSpatial.name, { exact: true })
+      .click();
+    expect((await scopeResponse).status()).toBe(200);
+    const saved = await submitCommand(page, "source-imports/commands", async () => {
+      await page.getByRole("button", { name: "保存信息", exact: true }).click();
+      await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    });
+    await closeConfirmation(page);
+    expect(saved.kind).toBe("batch");
+    expect(
+      saved.batch.items.find((item) => item.fileName === fileName)?.metadata.documentType,
+    ).toBe(documentType.value);
+    if (await checkbox.isChecked()) await checkbox.uncheck();
+  };
+
+  await setDraftMetadata(readingsFile, {
+    label: "监测原始记录",
+    value: "monitoring-observations",
+  });
+  await setDraftMetadata(baselineFile, { label: "初始观测", value: "monitoring-baseline" });
+
+  // 批次解析收口后自动启动资料理解；完成后从待整理项直接核对，不走固定字段映射表单。
+  await expect(
+    draftList
+      .getByRole("listitem")
+      .filter({ hasText: readingsFile })
+      .getByText("理解待核对", { exact: true }),
+  ).toBeVisible({ timeout: 120_000 });
+  await draftList
+    .getByRole("listitem")
+    .filter({ hasText: readingsFile })
+    .getByRole("button", { name: "核对整理结果", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "资料智能整理", level: 2 })).toBeVisible({
+    timeout: 30_000,
+  });
+  const currentUrl = new URL(page.url());
+  expect(currentUrl.searchParams.get("return")).toBe("documents");
+  const workspaceId = currentUrl.searchParams.get("ingestion");
+  if (workspaceId === null) throw new Error("source ingestion workspace is missing from the URL");
+
+  let pendingReads = 0;
+  const delayWorkspace = async (route) => {
+    const query = route.request().postDataJSON();
+    if (
+      query.payload?.kind !== "workspace" ||
+      query.payload.workspaceId !== workspaceId ||
+      pendingReads >= 6
+    ) {
+      await route.continue();
+      return;
+    }
+    pendingReads++;
+    const response = await route.fetch();
+    const body = await response.json();
+    body.result.workspace.status = "running";
+    delete body.result.workspace.plan;
+    await route.fulfill({ response, json: body });
+  };
+  await page.route("**/source-ingestion/queries", delayWorkspace);
+  await page.reload();
+  const selectedSources = page.getByLabel("当前整理资料", { exact: true });
+  await expect(selectedSources).toContainText(readingsFile);
+  await expect(selectedSources).toContainText(baselineFile);
+  await expect(page.getByText("尚未选择监测资料", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存核对方案", exact: true })).toBeVisible({
+    timeout: 45_000,
+  });
+  expect(pendingReads).toBe(6);
+  await page.unroute("**/source-ingestion/queries", delayWorkspace);
+  await page.getByRole("button", { name: "返回资料选择", exact: true }).click();
+  await page.getByRole("button", { name: "恢复已有整理任务", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "已有整理任务", exact: true });
+  await history
+    .getByRole("row")
+    .filter({ hasText: readingsFile })
+    .getByRole("button", { name: "打开整理结果", exact: true })
+    .click();
+  await expect(page.getByLabel("当前整理资料", { exact: true })).toContainText(readingsFile);
+  expect(new URL(page.url()).searchParams.get("ingestion")).toBe(workspaceId);
+
+  // 原件与解析正文可读；分类来自固定枚举，并用正式读面核对服务端保存的精确方案。
+  const originalPane = page.getByRole("region", { name: "原件与解析正文" });
+  await expect(originalPane.locator("pre")).toContainText("sample_key,point_id,sampled_at", {
+    timeout: 30_000,
+  });
+  const readIngestion = async () => {
+    const response = await postJson(
+      page,
+      `/api/v1/projects/${server.projectId}/source-ingestion/queries`,
+      {
+        queryId: `ingestion-${runId}-${++rawSequence}`,
+        requestedAt: new Date().toISOString(),
+        payload: { kind: "workspace", workspaceId },
+      },
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.kind, JSON.stringify(response.body)).toBe("succeeded");
+    return response.body.result.workspace;
+  };
+  const reviewWorkspace = await readIngestion();
+  expect(reviewWorkspace.status).toBe("review");
+  const typeBySource = Object.fromEntries(
+    reviewWorkspace.sources.map((source) => [
+      source.fileName,
+      reviewWorkspace.plan.documents.find((document) => document.sourceKey === source.sourceKey)
+        ?.documentType,
+    ]),
+  );
+  expect(typeBySource).toEqual({
+    [readingsFile]: "monitoring-observations",
+    [baselineFile]: "monitoring-baseline",
+  });
+
+  await page.getByRole("button", { name: "保存核对方案", exact: true }).click();
+  await expect(page.getByText("校验通过", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "确认资料整理结果", exact: true }).click();
+  const reviewDialog = confirmationDialog(page);
+  await expect(reviewDialog).toContainText(readingsFile);
+  await reviewDialog.getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+  const confirmed = await submitCommand(page, "source-ingestion/commands", () =>
+    reviewDialog.getByRole("button", { name: "确认提交", exact: true }).click(),
+  );
+  await closeConfirmation(page);
+  expect(confirmed.kind).toBe("workspace");
+  expect(confirmed.workspace.status).toBe("confirmed");
+  expect(confirmed.workspace.preparedArtifactRef).toBeTruthy();
+
+  // 整理结果固定后才进入测点设置：序列、指标、换算与基准都由工程人员明确确认。
+  await expect(page.getByText("资料整理结果已固定", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await choose("监测所属区段", rootSpatial.name);
+  const groupRow = page.getByRole("row").filter({
+    has: page.getByRole("button", { name: "编辑设置", exact: true }),
+  });
+  await expect(groupRow).toContainText("GS-01");
+  await groupRow.getByRole("button", { name: "编辑设置", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "测点设置", exact: true });
+  const seriesId = `browser-monitor-${runId}`;
+  for (const [label, value] of [
+    ["序列标识 *", seriesId],
+    ["拟定修订版本 *", "1"],
+    ["监测对象 *", "GS-01"],
+    ["参数码 *", "cumulative-settlement"],
+    ["规范单位 *", "mm"],
+  ])
+    await editor.getByLabel(label, { exact: true }).fill(value);
+  await expect(editor.getByLabel("有效起始时间 *", { exact: true })).not.toHaveValue("");
+  await choose("监测指标 *", "地表沉降", editor);
+  await editor.getByRole("button", { name: "添加换算", exact: true }).click();
+  await editor.getByLabel("来源单位 *", { exact: true }).fill("m");
+  await editor.getByLabel("比例 *", { exact: true }).fill("1000");
+  await editor.getByLabel("偏移 *", { exact: true }).fill("0");
+  await editor.getByRole("button", { name: "应用设置", exact: true }).click();
+  await expect(groupRow).toContainText("1 条");
+  await page.getByRole("button", { name: "核验测点设置", exact: true }).click();
+  await expect(page.getByText("核验通过，可以确认导入。", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await page.getByRole("button", { name: "确认导入这批监测数据", exact: true }).click();
+  const importDialog = confirmationDialog(page);
+  await importDialog.getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+  const committed = await submitCommand(page, "monitoring-workspace/commands", () =>
+    importDialog.getByRole("button", { name: "确认提交", exact: true }).click(),
+  );
+  await closeConfirmation(page);
+  expect(committed.kind).toBe("job");
+  await expect
+    .poll(
+      async () => {
+        const read = await postJson(
+          page,
+          `/api/v1/projects/${server.projectId}/monitoring-workspace/queries`,
+          {
+            queryId: `monitor-job-${runId}-${++rawSequence}`,
+            requestedAt: new Date().toISOString(),
+            payload: { kind: "job", jobId: committed.job.jobId },
+          },
+        );
+        expect(read.status, JSON.stringify(read.body)).toBe(200);
+        return read.body.result.job.items[0].status;
+      },
+      { timeout: 90_000 },
+    )
+    .toBe("succeeded");
+  await expect(page.getByRole("link", { name: "打开监测序列", exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await page.getByRole("link", { name: "打开监测序列", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "GS-01", level: 1 })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "查看样本", exact: true }).first().click();
+  const sampleDrawer = page.getByRole("dialog", { name: /^批次样本/u });
+  const firstSample = sampleDrawer.getByRole("row").filter({ hasText: "s1" });
+  await expect(firstSample).toContainText("11.9996 m");
+  await expect(firstSample).toContainText("0.4 mm");
+  await expect(firstSample).toContainText("待复核");
+  await page.keyboard.press("Escape");
+  await expect(sampleDrawer).not.toBeVisible();
+
+  // 旧策略路径仍可用：登记计算策略后冻结快照，快照引用新导入的 V3 样本。
+  await page.getByRole("button", { name: "登记计算策略", exact: true }).click();
+  const policy = page.getByRole("dialog", { name: "登记计算策略", exact: true });
+  await policy.getByLabel("策略标识 *", { exact: true }).fill(`browser-policy-${runId}`);
+  await policy.getByLabel("策略版本 *", { exact: true }).fill("1");
+  for (const [label, value] of [
+    ["窗口时长（毫秒） *", "10000"],
+    ["采样间隔（毫秒） *", "1000"],
+    ["最大插值间隔（毫秒） *", "2000"],
+    ["斜率窗口样本数 *", "2"],
+    ["加速度窗口样本数 *", "3"],
+    ["频率窗口样本数 *", "2"],
+    ["异常基线样本数 *", "2"],
+    ["异常尺度下限 *", "0.1"],
+    ["频率功率下限 *", "0"],
+    ["最小覆盖率 *", "0.1"],
+    ["最大频率样本数 *", "32"],
+  ])
+    await policy.getByLabel(label).fill(value);
+  await submitCommand(page, "monitoring-workspace/commands", async () => {
+    await policy.getByRole("button", { name: "确认登记计算策略", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  await closeConfirmation(page);
+  await policy.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(policy).not.toBeVisible();
+  await page.getByLabel("监测截止时间", { exact: true }).fill("2026-01-02T00:00");
+  const frozen = await submitCommand(page, "monitoring-workspace/commands", async () => {
+    await page.getByRole("button", { name: "冻结监测快照", exact: true }).click();
+    await confirmationDialog(page).getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  await closeConfirmation(page);
+  expect(frozen.kind).toBe("snapshot");
+  await expect(page).toHaveURL(/snapshot=/u);
+
+  // 监测返回目标贯穿导入入口：回到导入页仍可直接返回资料目录。
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "导入监测数据", level: 1 })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("link", { name: "返回资料目录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(new URL(page.url()).pathname).toBe("/projects/documents");
 });
 
 test("工程开通入口在没有当前工程时仍然可达", async ({ page }) => {

@@ -104,7 +104,9 @@ const definition = (
       supportedTriggerModes: ["embedded", "interactive"],
       allowedToolRefs: [toolRef],
       resultFamilies:
-        taskType === "data-cleaning" || taskType === "assessment-scoring"
+        taskType === "data-cleaning" ||
+        taskType === "assessment-scoring" ||
+        taskType === "source-ingestion"
           ? ["content-artifact"]
           : taskType === "knowledge-authoring"
             ? ["knowledge-revision"]
@@ -172,12 +174,14 @@ describe("agent runtime core", () => {
           "response-recommendation",
           "calibration-suggestion",
           "assessment-scoring",
+          "source-ingestion",
         ] as AgentTaskTypeV1[]
       ).map(definition),
     );
     registry.assertComplete();
-    expect(registry.values()).toHaveLength(6);
+    expect(registry.values()).toHaveLength(7);
     expect(registry.has("retrieval-review")).toBe(true);
+    expect(registry.has("source-ingestion")).toBe(true);
     expect(AgentTaskRefV1Schema.safeParse({ ...startCommand.payload, extra: true }).success).toBe(
       false,
     );
@@ -213,6 +217,10 @@ describe("agent runtime core", () => {
       {
         taskType: "calibration-suggestion",
         primaryRef: contractRef("calibration-suggestion", "calibration"),
+      },
+      {
+        taskType: "source-ingestion",
+        primaryRef: artifact("content-artifact", "source-ingestion"),
       },
     ];
     for (const { taskType, primaryRef } of taskTypes) {

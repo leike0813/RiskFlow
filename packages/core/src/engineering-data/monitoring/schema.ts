@@ -17,13 +17,25 @@ import {
   ProjectRevisionRefV1Schema,
   QueryResultRefV1Schema,
   SourceAccessGrantRefV1Schema,
+  SourceIngestionWorkspaceRefV1Schema,
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   ModuleErrorV1Schema,
+  type AuthorizationContextV1,
+  type SourceIngestionWorkspaceRefV1,
 } from "@riskflow/contracts/ports";
 import { MonitoringIndicatorSchema } from "@riskflow/contracts/vocabulary";
-import { MonitoringSampleVersionRefV1Schema } from "@riskflow/contracts/engineering-workspace";
+import {
+  MonitoringSampleVersionRefV1Schema,
+  SourceIngestionBaselineResultV1Schema,
+  SourceIngestionLocationV1Schema,
+  SourceIngestionObservationV1Schema,
+} from "@riskflow/contracts/engineering-workspace";
+import {
+  MonitoringMeasurementTransformV1Schema,
+  MonitoringSourceMetadataV2Schema,
+} from "@riskflow/contracts/engineering-workspace";
 import type { ModuleErrorV1 } from "@riskflow/contracts/ports";
 
 const finiteNumber = z.number().finite();
@@ -93,6 +105,7 @@ const monitoringSeriesRevisionShapeV1 = {
   parameterCode: text,
   canonicalUnit: unit,
   unitConversions: uniqueBy(MonitoringUnitConversionV1Schema, (value) => value.fromUnit, 32),
+  measurementTransform: MonitoringMeasurementTransformV1Schema.optional(),
   effectivePeriod: z.strictObject({
     validFrom: IsoDateTimeSchema,
     validTo: IsoDateTimeSchema.optional(),
@@ -173,6 +186,57 @@ export const MonitoringSampleInputV1Schema = z.strictObject({
   evidenceReferences: uniqueBy(EvidenceReferenceSchema, evidenceKey, 128, 1),
 });
 export type MonitoringSampleInputV1 = z.infer<typeof MonitoringSampleInputV1Schema>;
+export const MonitoringSampleInputV2Schema = MonitoringSampleInputV1Schema.extend({
+  sourceMetadata: MonitoringSourceMetadataV2Schema,
+});
+export type MonitoringSampleInputV2 = z.infer<typeof MonitoringSampleInputV2Schema>;
+
+export const MonitoringSourceProvenanceV3Schema = z.strictObject({
+  preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
+  reviewRef: VersionReferenceSchema,
+  original: z.strictObject({
+    value: z.string().max(200_000),
+    unit: z.string().max(500),
+    observedAt: z.string().max(500),
+  }),
+  origins: uniqueBy(SourceIngestionLocationV1Schema, (value) => JSON.stringify(value), 32, 1),
+  correctionIds: uniqueBy(IdentifierSchema, (value) => value, 256),
+  baseline: SourceIngestionBaselineResultV1Schema.optional(),
+});
+export type MonitoringSourceProvenanceV3 = z.infer<typeof MonitoringSourceProvenanceV3Schema>;
+
+/** 已确认的 source-ingestion prepared 工件；由宿主注入的读取器返回。 */
+export const MonitoringPreparedSourceV1Schema = z.strictObject({
+  sourceKey: IdentifierSchema,
+  sourceVersionRef: SourceVersionRefV1Schema,
+});
+export type MonitoringPreparedSourceV1 = z.infer<typeof MonitoringPreparedSourceV1Schema>;
+export const MonitoringPreparedImportV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  workspaceRef: SourceIngestionWorkspaceRefV1Schema,
+  reviewRef: VersionReferenceSchema,
+  sources: z.array(MonitoringPreparedSourceV1Schema).min(1).max(50),
+  rows: z.array(SourceIngestionObservationV1Schema).max(100_000),
+  baselines: z.array(SourceIngestionBaselineResultV1Schema).max(50),
+});
+export type MonitoringPreparedImportV1 = z.infer<typeof MonitoringPreparedImportV1Schema>;
+export interface MonitoringPreparedImportReadRequestV1 {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly authorization: AuthorizationContextV1;
+  readonly workspaceRef: SourceIngestionWorkspaceRefV1;
+}
+export type MonitoringPreparedImportReadResultV1 = MonitoringPreparedImportV1 | undefined;
+export interface MonitoringPreparedImportReaderV1 {
+  readPrepared(
+    request: MonitoringPreparedImportReadRequestV1,
+  ): Promise<MonitoringPreparedImportReadResultV1>;
+}
+export const MonitoringSampleInputV3Schema = MonitoringSampleInputV2Schema.extend({
+  sourceSampleKey: z.string().trim().min(1).max(500),
+  sourceProvenance: MonitoringSourceProvenanceV3Schema,
+});
+export type MonitoringSampleInputV3 = z.infer<typeof MonitoringSampleInputV3Schema>;
 
 export const MonitoringSampleArtifactEnvelopeV1Schema = z.strictObject({
   schemaVersion: z.literal(MONITORING_SCHEMA_VERSION_V1),
@@ -187,6 +251,27 @@ export const MonitoringSampleArtifactEnvelopeV1Schema = z.strictObject({
 });
 export type MonitoringSampleArtifactEnvelopeV1 = z.infer<
   typeof MonitoringSampleArtifactEnvelopeV1Schema
+>;
+export const MonitoringSampleArtifactEnvelopeV2Schema =
+  MonitoringSampleArtifactEnvelopeV1Schema.extend({ schemaVersion: z.literal("2") });
+export const MonitoringSampleArtifactEnvelopeV3Schema =
+  MonitoringSampleArtifactEnvelopeV1Schema.extend({
+    schemaVersion: z.literal("3"),
+    preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
+    reviewRef: VersionReferenceSchema,
+    sources: uniqueBy(
+      z.strictObject({
+        sourceKey: IdentifierSchema,
+        sourceVersionRef: SourceVersionRefV1Schema,
+        sourceSegmentSetRef: SourceSegmentSetRefV1Schema,
+      }),
+      (value) => value.sourceKey,
+      50,
+      1,
+    ),
+  });
+export type MonitoringSampleArtifactEnvelopeV3 = z.infer<
+  typeof MonitoringSampleArtifactEnvelopeV3Schema
 >;
 export const MonitoringSampleArtifactV1Schema = MonitoringSampleArtifactEnvelopeV1Schema;
 export type MonitoringSampleArtifactV1 = MonitoringSampleArtifactEnvelopeV1;
@@ -241,8 +326,24 @@ export const MonitoringSampleVersionV1Schema = z.strictObject({
   sourceVersionRef: SourceVersionRefV1Schema,
   sourceSegmentSetRef: SourceSegmentSetRefV1Schema,
   recordedAt: IsoDateTimeSchema,
+  sourceMetadata: MonitoringSourceMetadataV2Schema.optional(),
 });
 export type MonitoringSampleVersionV1 = z.infer<typeof MonitoringSampleVersionV1Schema>;
+export const MonitoringStoredSourceMetadataV3Schema = MonitoringSourceMetadataV2Schema.extend({
+  sourceProvenance: MonitoringSourceProvenanceV3Schema,
+});
+export type MonitoringStoredSourceMetadataV3 = z.infer<
+  typeof MonitoringStoredSourceMetadataV3Schema
+>;
+export const MonitoringSampleVersionV3Schema = MonitoringSampleVersionV1Schema.omit({
+  sourceSampleKey: true,
+  sourceMetadata: true,
+}).extend({
+  sourceSampleKey: z.string().trim().min(1).max(500),
+  sourceMetadata: MonitoringSourceMetadataV2Schema,
+  sourceProvenance: MonitoringSourceProvenanceV3Schema,
+});
+export type MonitoringSampleVersionV3 = z.infer<typeof MonitoringSampleVersionV3Schema>;
 
 const algorithmVersions = z.strictObject({
   alignment: IdentifierSchema,
@@ -521,6 +622,7 @@ export const ReviseMonitoringSeriesCommandV1Schema = z
     parameterCode: text,
     canonicalUnit: unit,
     unitConversions: uniqueBy(MonitoringUnitConversionV1Schema, (value) => value.fromUnit, 32),
+    measurementTransform: MonitoringMeasurementTransformV1Schema.optional(),
     effectivePeriod: z.strictObject({
       validFrom: IsoDateTimeSchema,
       validTo: IsoDateTimeSchema.optional(),

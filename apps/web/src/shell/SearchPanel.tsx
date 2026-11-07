@@ -13,6 +13,7 @@ import {
 import { projectPathWithSelector } from "../api/context.js";
 import { useEngineeringOptional } from "../api/engineering.js";
 import { C09HttpError } from "../api/http.js";
+import { C09RouteUnavailableError } from "../api/openapi.js";
 import { readSearch, searchItemPath, type SearchRequestV1 } from "../api/searchDock.js";
 import { WEB_NAVIGATION_V1 } from "./navigation.js";
 import "./SearchPanel.css";
@@ -78,7 +79,7 @@ export const searchResultIndexForKeyV1 = (
   return undefined;
 };
 
-type SearchPanelStateV1 =
+export type SearchPanelStateV1 =
   | Readonly<{ kind: "idle" }>
   | Readonly<{ kind: "loading" }>
   | Readonly<{ kind: "ready"; value: SearchReadSuccessV1 }>
@@ -95,11 +96,13 @@ const stateOfResult = (result: SearchReadResultV1): SearchPanelStateV1 => {
   return { kind: "unavailable", code: "CONTRACT_INVALID" };
 };
 
-/** 无权与不存在一律收口为 forbidden，不区分二者以免泄露目标存在性。 */
-const stateOfError = (error: unknown): SearchPanelStateV1 => {
+/** OpenAPI 缺路由为 unavailable；活动路由上的无权与不存在仍保持 forbidden 同形。 */
+export const searchPanelStateFromErrorV1 = (error: unknown): SearchPanelStateV1 => {
+  if (error instanceof C09RouteUnavailableError) return { kind: "unavailable", code: error.code };
   if (error instanceof C09HttpError) {
     const code = error.error.code;
-    if (code === "NOT_FOUND" || code === "AUTHENTICATION_REQUIRED") return { kind: "forbidden" };
+    if (code === "NOT_FOUND") return { kind: "forbidden" };
+    if (code === "AUTHENTICATION_REQUIRED") return { kind: "unavailable", code };
     return { kind: "error", code };
   }
   return { kind: "error", code: "TERMINAL_FAILURE" };
@@ -200,7 +203,7 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
       },
       (error: unknown) => {
         if (controller.signal.aborted || current !== generation.current) return;
-        setState(stateOfError(error));
+        setState(searchPanelStateFromErrorV1(error));
         setActiveIndex(-1);
       },
     );

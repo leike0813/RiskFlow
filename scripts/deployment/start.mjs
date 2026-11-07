@@ -66,6 +66,7 @@ import {
   createDeploymentCalibrationAgentV1,
 } from "./composition/assessment.mjs";
 import { createDeploymentCalibrationTaskPortV1 } from "./composition/calibration-task.mjs";
+import { createDeploymentSourceIngestionV1 } from "./composition/source-ingestion.mjs";
 import {
   createDeploymentRiskFlowV1,
   createDeploymentHumanDecisionFeedbackV1,
@@ -112,6 +113,7 @@ import { governedReleaseResolutionInvocationId } from "../../packages/adapters/d
 import { SingleBindingV1 } from "./runtime.mjs";
 import { buildApi } from "../../apps/api/dist/index.js";
 import { createDeploymentApiPortsV1 } from "./composition/api-ports.mjs";
+import { createDeploymentBasicReadPortsV1 } from "./composition/basic-read-ports.mjs";
 import {
   ApiLifecycleV1,
   WorkerLifecycleV1,
@@ -142,7 +144,10 @@ import {
   createPostgresExternalRiskInputFactsReader,
 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresStandardizedRiskInputFactsReader } from "../../packages/adapters/dist/identification/read/index.js";
-import { createPostgresMonitoringStore } from "../../packages/adapters/dist/engineering-data/monitoring/index.js";
+import {
+  createPostgresMonitoringStore,
+  MonitoringWorkspaceServiceV1,
+} from "../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import { createPostgresRunEventReaderV1 } from "../../packages/adapters/dist/workflow/index.js";
 import {
   createStructuredDocumentConversionAdapter,
@@ -1455,7 +1460,9 @@ export const loadDeploymentFoundationInputV1 = async ({
   const administrationOnly =
     (role === "api" || role === "worker") && config.projectBindings.length === 0;
   const policies =
-    role === "provision" || administrationOnly ? undefined : await loadDeploymentPoliciesV1(config);
+    role === "provision" || (administrationOnly && config.sourceIngestionBindings.length === 0)
+      ? undefined
+      : await loadDeploymentPoliciesV1(config);
   const retrievalDatasets =
     policies === undefined ? undefined : await loadDeploymentRetrievalDatasetsV1(config, policies);
   const ids = new Set([
@@ -1468,8 +1475,11 @@ export const loadDeploymentFoundationInputV1 = async ({
     const credentialRef = config.documentConversion.mineru?.credentialRef;
     if (credentialRef !== null && credentialRef !== undefined) ids.add(credentialRef);
   }
-  if (!administrationOnly && (role === "api" || role === "worker")) {
-    ids.add(config.database.rolePasswordSecretIds.checkpointerRoleName);
+  if (
+    (!administrationOnly || config.sourceIngestionBindings.length > 0) &&
+    (role === "api" || role === "worker")
+  ) {
+    if (!administrationOnly) ids.add(config.database.rolePasswordSecretIds.checkpointerRoleName);
     for (const model of config.models) {
       if (model.backend === "network-api" && model.config.protocol === "openai-chat") {
         ids.add(model.config.credentialRef);
@@ -2153,6 +2163,7 @@ export const createDeploymentAgentRunnerV1 = (host) => {
       identity: `${task.envelope.agentTaskRef.reference.entityId}:settled`,
     });
   };
+  const existingModelStep = assessment.modelStep;
   const runner = createAgentRuntimeRunner({
     store: tasks,
     registry,
@@ -2161,7 +2172,14 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     maxConcurrentTasks: foundation.config.worker.maxConcurrency,
     modelGateway,
     artifactStore: foundation.artifactStore,
-    ...assessment.modelStep,
+    renderModelStep: (task, ...args) =>
+      task.envelope.taskType === "source-ingestion"
+        ? host.sourceIngestionRuntime.modelStep.renderModelStep(task, ...args)
+        : existingModelStep.renderModelStep(task, ...args),
+    interpretModelStep: (response, task, ...args) =>
+      task.envelope.taskType === "source-ingestion"
+        ? host.sourceIngestionRuntime.modelStep.interpretModelStep(response, task, ...args)
+        : existingModelStep.interpretModelStep(response, task, ...args),
     persistArtifact,
     runTask: foundation.authorizationScope.runTask,
     onAction: foundation.authorizationScope.setTaskAction,
@@ -2227,6 +2245,9 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
   registry.register("engineering.source-import-processing-requested.v1", "source-import", (event) =>
     host.sourceImports.consume(event),
   );
+  registry.register("engineering.monitoring-import-requested.v1", "monitoring-import", (event) =>
+    host.monitoringWorkspace.consume(event),
+  );
   const bind = (eventType, name, operation) =>
     registry.register(eventType, name, (event, context) =>
       foundation.authorizationScope.runEvent(event, async (source) => {
@@ -2286,8 +2307,39 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
 /** Agent 与事件独立有限轮询；长模型调用不占用待投递事件租约。 */
 export const createDeploymentWorkerV1 = async (input) => {
   if (input.config.projectBindings.length === 0) {
-    const foundation = await createDeploymentFoundationV1({ ...input, role: "api" });
-    const { sourceImports } = createDeploymentDocumentWorkspaceV1(foundation);
+    let taskStore;
+    const foundation = await createDeploymentFoundationV1({
+      ...input,
+      role: "api",
+      registeredTaskReader: (...args) => taskStore?.getTask(...args),
+    });
+    const policies =
+      input.policies ??
+      (input.config.sourceIngestionBindings?.length
+        ? await loadDeploymentPoliciesV1(input.config)
+        : undefined);
+    const { sourceImports, monitoringWorkspace, sourceIngestion, sourceIngestionRuntime } =
+      createDeploymentDocumentWorkspaceV1(foundation, { secrets: input.secrets, policies });
+    taskStore = sourceIngestionRuntime.tasks;
+    const agentRunner = input.config.sourceIngestionBindings?.length
+      ? createAgentRuntimeRunner({
+          store: taskStore,
+          registry: sourceIngestionRuntime.registry,
+          workerId: input.config.instanceId,
+          leaseDurationMs: input.config.worker.leaseTimeoutMs,
+          maxConcurrentTasks: input.config.worker.maxConcurrency,
+          modelGateway: createDeploymentModelGatewayV1({
+            config: input.config,
+            secrets: input.secrets,
+            access: foundation.access,
+            artifactStore: foundation.artifactStore,
+            readArtifactManifest: foundation.readArtifactManifest,
+          }),
+          artifactStore: foundation.artifactStore,
+          ...sourceIngestionRuntime.modelStep,
+          persistArtifact: (value) => sourceIngestion.persistAgentArtifact(value),
+        })
+      : undefined;
     const outbox = createPostgresOutbox(
       deploymentConnectionV1(input.config, input.secrets, "worker"),
     );
@@ -2300,7 +2352,10 @@ export const createDeploymentWorkerV1 = async (input) => {
           await outbox.claimBatch({
             policy: input.config.outbox,
             leaseOwner: `${input.config.instanceId}:source-import`,
-            eventTypes: ["engineering.source-import-processing-requested.v1"],
+            eventTypes: [
+              "engineering.source-import-processing-requested.v1",
+              "engineering.monitoring-import-requested.v1",
+            ],
           })
         ).events,
       dispatch: async (batch, { signal }) => {
@@ -2312,7 +2367,11 @@ export const createDeploymentWorkerV1 = async (input) => {
             leaseToken: claimed.leaseToken,
           };
           try {
-            await sourceImports.consume(claimed.event);
+            await (
+              claimed.event.eventType === "engineering.monitoring-import-requested.v1"
+                ? monitoringWorkspace
+                : sourceImports
+            ).consume(claimed.event);
             signal.throwIfAborted();
             await outbox.acknowledge(lease);
           } catch (error) {
@@ -2342,27 +2401,47 @@ export const createDeploymentWorkerV1 = async (input) => {
       drainTimeoutMs: 180000,
       leaseTimeoutMs: 180000,
       poll: async () => true,
-      dispatch: async () => sourceImports.runOnce(),
+      dispatch: async () => {
+        const result = await sourceImports.runOnce();
+        await sourceIngestion.runOnce();
+        await monitoringWorkspace.runOnce();
+        return result;
+      },
     });
+    const agents = agentRunner
+      ? new WorkerLifecycleV1({
+          pollMs: input.config.worker.pollMs,
+          drainTimeoutMs: input.config.worker.drainTimeoutMs,
+          leaseTimeoutMs: input.config.worker.leaseTimeoutMs,
+          poll: async () => true,
+          dispatch: async () => agentRunner.runOnce(),
+        })
+      : undefined;
     let closed = false;
     return {
       capability: "source-processing",
       foundation,
       sourceImports,
+      monitoringWorkspace,
       events,
       sourceJobs: jobs,
       start() {
         if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
         events.start();
         jobs.start();
+        agents?.start();
       },
       runOnce() {
         if (closed) throw new TypeError("DEPLOYMENT_WORKER_CLOSED");
-        return Promise.all([events.runOnce(), jobs.runOnce()]);
+        return Promise.all([events.runOnce(), jobs.runOnce(), agents?.runOnce()]);
       },
       async close() {
         if (closed) return { settled: true, remaining: 0 };
-        const outcomes = await Promise.all([events.stop(), jobs.stop()]);
+        const outcomes = await Promise.all([
+          events.stop(),
+          jobs.stop(),
+          ...(agents ? [agents.stop()] : []),
+        ]);
         if (outcomes.some(({ settled }) => !settled))
           return {
             settled: false,
@@ -2379,7 +2458,15 @@ export const createDeploymentWorkerV1 = async (input) => {
   let outbox;
   try {
     const { config } = host.foundation;
-    host.sourceImports = createDeploymentDocumentWorkspaceV1(host.foundation).sourceImports;
+    Object.assign(
+      host,
+      createDeploymentDocumentWorkspaceV1(host.foundation, {
+        secrets: input.secrets,
+        policies: host.policies,
+        registry: host.registry,
+        tasks: host.tasks,
+      }),
+    );
     const registry = createDeploymentOutboxDispatchV1(host);
     outbox = createPostgresOutbox(deploymentConnectionV1(config, input.secrets, "worker"));
     const runner = createDeploymentAgentRunnerV1(host);
@@ -2470,7 +2557,12 @@ export const createDeploymentWorkerRuntimeV1 = ({ host, outbox, runner, registry
           drainTimeoutMs: 180000,
           leaseTimeoutMs: 180000,
           poll: async () => true,
-          dispatch: async () => host.sourceImports.runOnce(),
+          dispatch: async () => {
+            const result = await host.sourceImports.runOnce();
+            await host.sourceIngestion?.runOnce();
+            await host.monitoringWorkspace?.runOnce();
+            return result;
+          },
         });
   let closed = false;
   return {
@@ -2578,7 +2670,7 @@ export const createDeploymentSystemOperationsV1 = (options) => {
 };
 
 /** 构造与监听分开；完整真实端口及请求来源作用域就绪后才能显式 listen。 */
-export const createDeploymentDocumentWorkspaceV1 = (foundation) => {
+export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {}) => {
   const { access, artifactStore, config } = foundation;
   const upload = new SourceFileUploadServiceV1({
     access,
@@ -2604,11 +2696,21 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation) => {
     readManifest: foundation.readArtifactManifest,
     converter: foundation.documentConverter,
   });
-  const sourceImports = new SourceImportServiceV1({
+  let sourceImports;
+  const ingestion = createDeploymentSourceIngestionV1({
+    foundation,
+    ...agentOptions,
+    upload,
+    processing,
+    getDraft: (...args) => sourceImports.getDraft(...args),
+  });
+  sourceImports = new SourceImportServiceV1({
     db: foundation.runtime.db,
     transactionUnit: foundation.transactionUnit,
     access,
     artifactStore,
+    parseDraft: ingestion.parseDraft,
+    onDraftBatchParsed: ingestion.onDraftBatchParsed,
     conversionRefs: {
       conversionPolicyRef: config.documentConversion.resourcePolicy.policyRef,
       qualityPolicyRef: config.documentConversion.qualityPolicyRef,
@@ -2691,7 +2793,24 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation) => {
       });
     },
   });
-  return { sourceImports, sourceDocuments };
+  const monitoringWorkspace = new MonitoringWorkspaceServiceV1({
+    db: foundation.runtime.db,
+    transactionUnit: foundation.transactionUnit,
+    access,
+    source: foundation.contextSource,
+    converter: foundation.documentConverter,
+    artifactStore,
+    readManifest: foundation.readArtifactManifest,
+    monitoring: foundation.monitoringStore,
+    readPrepared: (request) => ingestion.sourceIngestion.readPrepared(request),
+  });
+  return {
+    sourceImports,
+    sourceDocuments,
+    monitoringWorkspace,
+    sourceIngestion: ingestion.sourceIngestion,
+    sourceIngestionRuntime: ingestion,
+  };
 };
 
 export const createDeploymentApiV1 = async (input) => {
@@ -2723,6 +2842,7 @@ export const createDeploymentApiV1 = async (input) => {
     });
     const basePorts = administrationOnly
       ? {
+          ...createDeploymentBasicReadPortsV1(foundation).ports,
           sourceProcessing,
           engineeringDataRead: { read: (query) => foundation.contextSource.read(query) },
           sourceFileUpload: new SourceFileUploadServiceV1({
@@ -2835,7 +2955,17 @@ export const createDeploymentApiV1 = async (input) => {
             },
           }),
         });
-    const ports = { ...basePorts, ...createDeploymentDocumentWorkspaceV1(foundation) };
+    const documentWorkspace = createDeploymentDocumentWorkspaceV1(foundation, {
+      secrets: input.secrets,
+      policies: host.policies ?? input.policies,
+      registry: host.registry,
+      tasks: host.tasks,
+    });
+    const ports = {
+      ...basePorts,
+      ...documentWorkspace,
+      agentTaskRead: host.tasks ?? documentWorkspace.sourceIngestionRuntime.tasks,
+    };
     app = buildApi({
       access,
       ports,

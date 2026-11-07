@@ -150,8 +150,10 @@
   justify-content: center;
 }
 
-.dw-file-row.dw-current {
+.dw-file-row.dw-current,
+.dw-drafts > li.dw-current {
   background: var(--blue-soft);
+  box-shadow: inset 0 0 0 1px var(--blue);
 }
 
 .dw-file {
@@ -351,7 +353,21 @@
   min-width: 0;
 }
 
-.dw-draft-body > strong {
+.dw-draft-read {
+  display: block;
+  width: 100%;
+  padding: var(--space-2);
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.dw-draft-read:not(:disabled):hover {
+  background: var(--surface-subtle);
+}
+
+.dw-draft-read strong {
   display: block;
   min-width: 0;
 }
@@ -362,6 +378,15 @@
 
 .dw-draft-actions .ant-tag {
   margin-inline-end: 0;
+}
+
+.dw-original-file-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  overflow-wrap: anywhere;
 }
 
 .dw-drawer-copy {
@@ -396,6 +421,12 @@
 .dw-metadata label {
   display: grid;
   gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.dw-field-note {
   color: var(--text-2);
   font-size: var(--text-sm);
   line-height: var(--text-sm-lh);

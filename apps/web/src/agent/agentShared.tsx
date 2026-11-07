@@ -34,6 +34,7 @@ export const AGENT_TASK_TYPE_LABELS: Readonly<Record<string, string>> = {
   "response-recommendation": "处置建议组合排序",
   "calibration-suggestion": "偏差超限后的校准建议候选",
   "assessment-scoring": "评估指标辅助评分",
+  "source-ingestion": "中文资料整理",
 };
 
 export const AGENT_TRIGGER_MODE_LABELS: Readonly<Record<string, string>> = {

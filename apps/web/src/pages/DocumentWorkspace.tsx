@@ -5,11 +5,13 @@ import { SourceVersionRefV1Schema, type SourceVersionRefV1 } from "@riskflow/con
 import {
   SOURCE_IMPORT_LIMITS_V1,
   type SourceDocumentBlockV1,
-  type SourceDocumentLibraryItemV1,
   type SourceImportCommandV1,
   type SourceImportItemV1,
+  type SourceIngestionWorkspaceV1,
   type SourceWorkspaceMetadataV1,
 } from "@riskflow/contracts/engineering-workspace";
+import type { SourceDocumentTypeV1 } from "@riskflow/contracts/vocabulary";
+import { sourceOriginalPath } from "../api/client";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { C09_CLIENT_V1 } from "../api/http";
 import {
@@ -23,6 +25,7 @@ import {
   readUploadBase64,
   sendSourceImport,
 } from "../api/documentWorkspace";
+import { readSourceIngestionWorkspace } from "../api/sourceIngestion";
 import {
   SOURCE_FILE_ACCEPT_V1,
   sourceFileIssueV1,
@@ -32,6 +35,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import { SourceDocumentContent } from "./SourceDocumentContent";
+import { documentTypeOptions } from "./SourceIngestionReview";
 import { SourceProcessingActions } from "./project/SourceProcessingActions";
 import "./DocumentWorkspace.css";
 
@@ -84,6 +88,7 @@ export function readerPagesReducer(state: ReaderPagesV1, action: ReaderActionV1)
 export type PreparedImportV1 = Readonly<{
   commands: readonly SourceImportCommandV1[];
   files?: readonly File[];
+  metadataBaseline?: readonly Pick<SourceImportItemV1, "itemId" | "metadata">[];
 }>;
 
 type ImportIdentities = Readonly<{ batchId: string; itemIds: readonly string[] }>;
@@ -243,9 +248,37 @@ export function mergeMetadata(
   return merged;
 }
 
+export const withDocumentFileName = (
+  metadata: SourceWorkspaceMetadataV1,
+  fileName: string,
+): SourceWorkspaceMetadataV1 =>
+  metadata.name === undefined || metadata.name.trim() === ""
+    ? { ...metadata, name: fileName }
+    : metadata;
+
+const PARSE_STATUS_LABEL: Record<NonNullable<SourceImportItemV1["parseStatus"]>, string> = {
+  queued: "解析排队",
+  running: "解析中",
+  succeeded: "解析完成",
+  failed: "解析失败",
+};
+
+const UNDERSTANDING_STATUS_LABEL: Record<SourceIngestionWorkspaceV1["status"], string> = {
+  "configuration-missing": "理解未配置",
+  pending: "理解排队",
+  running: "理解中",
+  review: "理解待核对",
+  confirmed: "整理已确认",
+  failed: "理解失败",
+};
+
 const metadataComplete = (metadata: SourceWorkspaceMetadataV1): boolean =>
   Boolean(
-    metadata.name && metadata.documentType && metadata.occurredAt && metadata.spatialScopeRef,
+    metadata.name &&
+    metadata.documentType &&
+    metadata.occurredAt &&
+    metadata.projectRevisionRef &&
+    metadata.spatialScopeRef,
   );
 
 const STATUS_LABELS = {
@@ -282,6 +315,25 @@ const isSameSource = (left: SourceVersionRefV1, right: SourceVersionRefV1): bool
   left.reference.entityId === right.reference.entityId &&
   left.reference.versionId === right.reference.versionId;
 
+/** 资料列表与详情共用同一组导航状态，监测返回目标在其中不丢失。 */
+export const documentWorkspaceParams = (input: {
+  readonly search: string;
+  readonly filter: LibraryFilter;
+  readonly section: WorkspaceSection;
+  readonly libraryCursor?: string | undefined;
+  readonly importCursor?: string | undefined;
+  readonly returnTarget?: string | undefined;
+}): URLSearchParams => {
+  const query = new URLSearchParams();
+  if (input.search) query.set("search", input.search);
+  if (input.filter !== "all") query.set("filter", input.filter);
+  if (input.section !== "library") query.set("section", input.section);
+  if (input.libraryCursor) query.set("cursor", input.libraryCursor);
+  if (input.importCursor) query.set("importCursor", input.importCursor);
+  if (input.returnTarget === "monitoring-import") query.set("return", "monitoring-import");
+  return query;
+};
+
 export default function DocumentWorkspace() {
   const { selector } = useEngineering();
   return <Workspace key={selector.projectId ?? "none"} />;
@@ -302,6 +354,7 @@ function Workspace() {
   const view = parseView(params.get("view"));
   const page = parsePage(params.get("page"));
   const segment = params.get("segment") ?? undefined;
+  const returnToMonitoring = params.get("return") === "monitoring-import";
   const libraryCursor = params.get("cursor") ?? undefined;
   const originalCursor = params.get("originalCursor") ?? undefined;
   const parsedCursor = params.get("parsedCursor") ?? undefined;
@@ -462,14 +515,50 @@ function Workspace() {
       ? imports.state.value.batches
       : [];
   const batch = batches.find((entry) => entry.batchId === batchId) ?? batches[0];
-  const active = batches.some((entry) =>
-    entry.items.some((item) => ACTIVE_STATUSES.has(item.status)),
+  /** 只读当前批次引用的整理工作区；不罗列全库，超过一页的整理任务同样可见。 */
+  const batchIngestionIds = [
+    ...new Set(
+      (batch?.items ?? [])
+        .map((entry) => entry.ingestionRef?.reference.entityId)
+        .filter((value): value is string => value !== undefined),
+    ),
+  ];
+  const ingestionWorkspaces = usePageQuery(
+    async (id, signal) =>
+      Promise.all(
+        batchIngestionIds.map((workspaceId) =>
+          readSourceIngestionWorkspace(id, workspaceId, signal),
+        ),
+      ),
+    [batchIngestionIds.join("|"), revision],
   );
+  const ingestionByWorkspaceId = new Map(
+    (ingestionWorkspaces.state.kind === "ready" ? ingestionWorkspaces.state.value : []).map(
+      (workspace) => [workspace.workspaceId, workspace] as const,
+    ),
+  );
+  const understandingFor = (entry: SourceImportItemV1): SourceIngestionWorkspaceV1 | undefined =>
+    entry.ingestionRef === undefined
+      ? undefined
+      : ingestionByWorkspaceId.get(entry.ingestionRef.reference.entityId);
+  const active =
+    batches.some((entry) =>
+      entry.items.some(
+        (item) =>
+          ACTIVE_STATUSES.has(item.status) ||
+          item.parseStatus === "queued" ||
+          item.parseStatus === "running",
+      ),
+    ) ||
+    (ingestionWorkspaces.state.kind === "ready" &&
+      ingestionWorkspaces.state.value.some(
+        (workspace) => workspace.status === "pending" || workspace.status === "running",
+      ));
   useEffect(() => {
-    if (!active) return;
+    if (!active || showEditor) return;
     const timer = window.setInterval(refresh, 3000);
     return () => window.clearInterval(timer);
-  }, [active]);
+  }, [active, showEditor]);
 
   const detail = usePageQuery(
     async (id, signal) =>
@@ -587,7 +676,9 @@ function Workspace() {
       : undefined;
   const draftItems = batch?.items.filter((entry) => entry.status === "draft") ?? [];
   const selectedDrafts = draftItems.filter((entry) => selected.includes(entry.itemId));
-  const selectedMetadata = selectedDrafts.map((entry) => mergeMetadata(entry.metadata, metadata));
+  const selectedMetadata = selectedDrafts.map((entry) =>
+    withDocumentFileName(mergeMetadata(entry.metadata, metadata), entry.fileName),
+  );
   const scopeIds = [
     ...new Set(
       [
@@ -624,12 +715,13 @@ function Workspace() {
     confirmationScopes.state.kind === "ready";
 
   useEffect(() => {
+    if (imports.state.kind !== "ready") return;
     const editable = new Set(draftItems.map((entry) => entry.itemId));
     setSelected((current) => {
       const next = current.filter((itemId) => editable.has(itemId));
       return next.length === current.length ? current : next;
     });
-  }, [batch?.batchId, batch?.revision]);
+  }, [batch?.batchId, batch?.revision, imports.state.kind]);
 
   const closeDiscardPrompt = (): void => setPendingDiscard(undefined);
   const discardChanges = (): void => {
@@ -668,14 +760,16 @@ function Workspace() {
     target: SourceVersionRefV1,
     selections: readonly string[],
   ): URLSearchParams => {
-    const query = new URLSearchParams();
+    const query = documentWorkspaceParams({
+      search,
+      filter,
+      section,
+      libraryCursor,
+      importCursor,
+      returnTarget: returnToMonitoring ? "monitoring-import" : undefined,
+    });
     query.set("version", target.reference.versionId);
     query.set("view", view);
-    if (search) query.set("search", search);
-    if (libraryCursor) query.set("cursor", libraryCursor);
-    if (filter !== "all") query.set("filter", filter);
-    if (section !== "library") query.set("section", section);
-    if (section !== "library" && importCursor) query.set("importCursor", importCursor);
     for (const value of selections) query.append("selection", value);
     if (sourceRef && isSameSource(sourceRef, target)) {
       if (segment) query.set("segment", segment);
@@ -685,20 +779,13 @@ function Workspace() {
     }
     return query;
   };
-  const go = (entry: SourceDocumentLibraryItemV1): void => {
+  const go = (target: SourceVersionRefV1): void => {
     protectDirty(() => {
       setDirty(false);
       setShowEditor(false);
-      const targetKey = refKey(entry.sourceVersionRef);
-      const selections = selectedLibrary.includes(targetKey)
-        ? selectedLibrary
-        : [...selectedLibrary, targetKey];
-      setSelectionParam(selections);
-      const query = documentQuery(entry.sourceVersionRef, selections);
+      const query = documentQuery(target, selectedLibrary);
       navigate(
-        path(
-          `/projects/documents/${encodeURIComponent(entry.sourceVersionRef.reference.entityId)}?${query}`,
-        ),
+        path(`/projects/documents/${encodeURIComponent(target.reference.entityId)}?${query}`),
       );
     });
   };
@@ -706,12 +793,14 @@ function Workspace() {
     protectDirty(() => {
       setDirty(false);
       setShowEditor(false);
-      const query = new URLSearchParams();
-      if (search) query.set("search", search);
-      if (filter !== "all") query.set("filter", filter);
-      if (section !== "library") query.set("section", section);
-      if (libraryCursor) query.set("cursor", libraryCursor);
-      if (importCursor) query.set("importCursor", importCursor);
+      const query = documentWorkspaceParams({
+        search,
+        filter,
+        section,
+        libraryCursor,
+        importCursor,
+        returnTarget: returnToMonitoring ? "monitoring-import" : undefined,
+      });
       for (const value of selectedLibrary) query.append("selection", value);
       const queryText = query.toString();
       navigate(path(`/projects/documents${queryText ? `?${queryText}` : ""}`));
@@ -813,7 +902,17 @@ function Workspace() {
       impact: "standard",
       commandId: first.commandId,
       idempotencyKey: first.idempotencyKey,
-      request: prepared,
+      request: {
+        ...prepared,
+        ...(prepared.commands.some((command) => command.payload.kind === "update-items")
+          ? {
+              metadataBaseline: selectedDrafts.map(({ itemId, metadata }) => ({
+                itemId,
+                metadata,
+              })),
+            }
+          : {}),
+      },
     };
   };
   const submit = async (confirmed: CommandConfirmationPlanV1<PreparedImportV1>) => {
@@ -822,9 +921,40 @@ function Workspace() {
     const stageCommands = commands.filter((command) => command.payload.kind === "stage-file");
     let revisionRef: SourceVersionRefV1 | undefined;
     let failedUploads: readonly string[] = [];
-    for (const command of commands) {
+    let updatedBatch: { batchId: string; revision: number } | undefined;
+    for (let command of commands) {
       if (command.payload.kind === "stage-file") continue;
+      if (command.payload.kind === "update-items" && confirmed.request.metadataBaseline) {
+        const current = await readSourceImports(projectId, {
+          kind: "batch",
+          batchId: command.payload.batchId,
+        });
+        if (current.kind !== "batch") throw new Error("BATCH_REQUIRED");
+        for (const original of confirmed.request.metadataBaseline) {
+          const latest = current.batch.items.find((entry) => entry.itemId === original.itemId);
+          if (
+            latest?.status !== "draft" ||
+            JSON.stringify(latest.metadata) !== JSON.stringify(original.metadata)
+          )
+            throw new Error("SOURCE_METADATA_CHANGED");
+        }
+        // 技术解析更新批次修订；只有业务信息未变时才沿用用户已确认的编辑。
+        command = {
+          ...command,
+          payload: { ...command.payload, expectedRevision: current.batch.revision },
+        };
+      }
+      if (
+        command.payload.kind === "commit-batch" &&
+        command.payload.batchId === updatedBatch?.batchId
+      )
+        command = {
+          ...command,
+          payload: { ...command.payload, expectedRevision: updatedBatch.revision },
+        };
       const response = await sendSourceImport(projectId, command);
+      if (command.payload.kind === "update-items" && response.result.kind === "batch")
+        updatedBatch = response.result.batch;
       if (response.result.kind === "revision") revisionRef = response.result.sourceVersionRef;
     }
     if (stageCommands.length > 0) {
@@ -872,7 +1002,7 @@ function Workspace() {
     if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
     const updates = selectedDrafts.map((entry) => ({
       itemId: entry.itemId,
-      metadata: mergeMetadata(entry.metadata, metadata),
+      metadata: withDocumentFileName(mergeMetadata(entry.metadata, metadata), entry.fileName),
     }));
     const command = prepareSourceImport(projectId, {
       kind: "update-items",
@@ -925,17 +1055,31 @@ function Workspace() {
       }}
     />
   );
+  /** 选定区段后按当前工程上下文补齐修订引用；资料自身的业务事实仍由用户填写。 */
+  const applyScope = async (scopeId: string): Promise<void> => {
+    if (!projectId) return;
+    const context = await readEngineeringWorkspaceContext(projectId, { scopeId });
+    if (!context.project || !context.spatial) return;
+    setMetadata((current) => ({
+      ...current,
+      projectRevisionRef: context.project!.projectRevisionRef,
+      spatialScopeRef: context.spatial!.spatialScopeRef,
+    }));
+    setDirty(true);
+  };
   const openEditor = (formal: boolean): void => {
     setEditingFormal(formal);
-    setMetadata(
-      formal
-        ? mergeMetadata(item?.metadata ?? {}, { category: item?.category })
-        : selectedDrafts.length === 1
-          ? selectedDrafts[0]!.metadata
-          : {},
-    );
+    const initial = formal
+      ? mergeMetadata(item?.metadata ?? {}, {})
+      : selectedDrafts.length === 1
+        ? selectedDrafts[0]!.metadata
+        : {};
+    setMetadata(initial);
     setDirty(false);
     setShowEditor(true);
+    const scopeId = initial.spatialScopeRef?.reference.entityId;
+    if (!formal && scopeId !== undefined && initial.projectRevisionRef === undefined)
+      void applyScope(scopeId);
   };
   const setField = (key: keyof SourceWorkspaceMetadataV1, value: string): void => {
     setMetadata((current) => ({ ...current, [key]: value || undefined }));
@@ -1010,18 +1154,38 @@ function Workspace() {
   };
   const showOriginal = (): ReactNode => {
     if (structural) {
+      const downloadHref =
+        projectId && sourceRef
+          ? `${sourceOriginalPath(
+              projectId,
+              sourceRef.reference.entityId,
+              sourceRef.reference.versionId,
+            )}?disposition=attachment`
+          : undefined;
       return (
-        <PageStateView state={originalStructure.state} title="原件结构">
-          {() => (
-            <>
-              <SourceDocumentContent
-                blocks={original?.blocks ?? []}
-                onMoreTable={(tableId, rowOffset) => setReaderTable("original", tableId, rowOffset)}
-              />
-              {pager("original", original?.nextCursor, "原件结构翻页")}
-            </>
+        <>
+          {downloadHref && (
+            <div className="dw-original-file-bar">
+              <span>{item?.fileName ?? item?.name}</span>
+              <a href={downloadHref} download={item?.fileName}>
+                下载原件
+              </a>
+            </div>
           )}
-        </PageStateView>
+          <PageStateView state={originalStructure.state} title="原件结构">
+            {() => (
+              <>
+                <SourceDocumentContent
+                  blocks={original?.blocks ?? []}
+                  onMoreTable={(tableId, rowOffset) =>
+                    setReaderTable("original", tableId, rowOffset)
+                  }
+                />
+                {pager("original", original?.nextCursor, "原件结构翻页")}
+              </>
+            )}
+          </PageStateView>
+        </>
       );
     }
     return sourceRef ? (
@@ -1088,6 +1252,11 @@ function Workspace() {
           {active && <span role="status">后台处理中</span>}
         </div>
         <div className="dw-toolbar-controls">
+          {returnToMonitoring && (
+            <Button onClick={() => navigate(path("/projects/monitoring/import"))}>
+              返回监测导入
+            </Button>
+          )}
           <Input.Search
             aria-label="搜索资料"
             placeholder="搜索资料名称"
@@ -1223,8 +1392,8 @@ function Workspace() {
                             <button
                               type="button"
                               className="dw-file"
-                              aria-current={current ? "true" : undefined}
-                              onClick={() => go(entry)}
+                              aria-current={current ? "page" : undefined}
+                              onClick={() => go(entry.sourceVersionRef)}
                             >
                               <span className="dw-file-type">
                                 {entry.fileName?.split(".").pop()?.toUpperCase() ?? "文档"}
@@ -1369,8 +1538,14 @@ function Workspace() {
                         .map((entry) => {
                           const editable = entry.status === "draft";
                           const processing = ACTIVE_STATUSES.has(entry.status);
+                          const understanding = understandingFor(entry);
+                          const reviewable = Boolean(entry.sourceVersionRef ?? entry.ingestionRef);
+                          const current =
+                            entry.sourceVersionRef !== undefined &&
+                            sourceRef !== undefined &&
+                            isSameSource(sourceRef, entry.sourceVersionRef);
                           return (
-                            <li key={entry.itemId}>
+                            <li key={entry.itemId} className={current ? "dw-current" : undefined}>
                               <Checkbox
                                 aria-label={
                                   editable
@@ -1388,13 +1563,56 @@ function Workspace() {
                                 }
                               />
                               <div className="dw-draft-body">
-                                <strong>{entry.metadata.name ?? entry.fileName}</strong>
-                                <small>
-                                  {entry.fileName} · {entry.byteLength} 字节
-                                </small>
+                                <button
+                                  type="button"
+                                  className="dw-draft-read"
+                                  aria-current={current ? "page" : undefined}
+                                  aria-label={`${entry.sourceVersionRef ? "阅读" : "查看解析与整理"} ${entry.metadata.name ?? entry.fileName}`}
+                                  disabled={!reviewable}
+                                  onClick={() => {
+                                    if (entry.sourceVersionRef) go(entry.sourceVersionRef);
+                                    else if (entry.ingestionRef)
+                                      navigate(
+                                        path(
+                                          `/projects/monitoring/import?ingestion=${encodeURIComponent(entry.ingestionRef.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
+                                        ),
+                                      );
+                                  }}
+                                >
+                                  <strong>{entry.metadata.name ?? entry.fileName}</strong>
+                                  <small>
+                                    {entry.fileName} · {entry.byteLength} 字节
+                                  </small>
+                                </button>
                                 <div className="dw-draft-actions">
                                   <Tag>
                                     {entry.uploaded ? STATUS_LABELS[entry.status] : "待上传"}
+                                  </Tag>
+                                  {entry.parseStatus && (
+                                    <Tag
+                                      color={entry.parseStatus === "failed" ? "error" : "default"}
+                                    >
+                                      {PARSE_STATUS_LABEL[entry.parseStatus]}
+                                    </Tag>
+                                  )}
+                                  <Tag
+                                    color={
+                                      understanding?.status === "failed"
+                                        ? "error"
+                                        : understanding?.status === "confirmed"
+                                          ? "success"
+                                          : understanding?.status === "review"
+                                            ? "warning"
+                                            : "default"
+                                    }
+                                  >
+                                    {understanding === undefined
+                                      ? entry.ingestionRef === undefined
+                                        ? "理解未启动"
+                                        : ingestionWorkspaces.state.kind === "loading"
+                                          ? "理解状态读取中"
+                                          : "理解状态未载入"
+                                      : UNDERSTANDING_STATUS_LABEL[understanding.status]}
                                   </Tag>
                                   {entry.error && (
                                     <span className="dw-alert" role="alert">
@@ -1422,25 +1640,22 @@ function Workspace() {
                                       writable,
                                     )}
                                   {entry.sourceVersionRef && (
+                                    <Button type="link" onClick={() => go(entry.sourceVersionRef!)}>
+                                      查看资料
+                                    </Button>
+                                  )}
+                                  {entry.ingestionRef && (
                                     <Button
                                       type="link"
                                       onClick={() =>
-                                        go({
-                                          sourceItemId: entry.itemId,
-                                          sourceVersionRef: entry.sourceVersionRef!,
-                                          versionSequence: 1,
-                                          name: entry.metadata.name ?? entry.fileName,
-                                          category:
-                                            entry.metadata.category ?? "engineering-document",
-                                          metadata: entry.metadata,
-                                          fileName: entry.fileName,
-                                          mediaType: entry.mediaType,
-                                          byteLength: entry.byteLength,
-                                          parseStatus: "registered",
-                                        })
+                                        navigate(
+                                          path(
+                                            `/projects/monitoring/import?ingestion=${encodeURIComponent(entry.ingestionRef!.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef!.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
+                                          ),
+                                        )
                                       }
                                     >
-                                      查看资料
+                                      核对整理结果
                                     </Button>
                                   )}
                                 </div>
@@ -1623,35 +1838,40 @@ function Workspace() {
             <label>
               资料名称
               <Input
-                value={metadata.name ?? ""}
+                aria-label="资料名称"
+                value={
+                  metadata.name ??
+                  (editingFormal
+                    ? (item?.name ?? item?.fileName ?? "")
+                    : (selectedDrafts[0]?.fileName ?? ""))
+                }
                 disabled={!writable}
                 onChange={(event) => setField("name", event.target.value)}
               />
+              <small className="dw-field-note">未填写时沿用原文件名。</small>
             </label>
           )}
           <label>
-            资料类别
-            <Input
-              value={metadata.category ?? ""}
+            资料类型（必填）
+            <Select<SourceDocumentTypeV1>
+              aria-label="资料类型"
+              virtual={false}
+              value={(metadata.documentType as SourceDocumentTypeV1 | undefined) ?? null}
               disabled={!writable}
-              onChange={(event) => setField("category", event.target.value)}
+              options={documentTypeOptions(metadata.documentType)}
+              onChange={(value) => setField("documentType", value)}
             />
+            <small className="dw-field-note">请选择最贴近资料内容的分类。</small>
           </label>
           <label>
-            资料类型
-            <Input
-              value={metadata.documentType ?? ""}
-              disabled={!writable}
-              onChange={(event) => setField("documentType", event.target.value)}
-            />
-          </label>
-          <label>
-            来源单位（可选）
+            资料提供单位（可选）
             <Input
               value={metadata.sourceOrganization ?? ""}
+              placeholder="填写资料来源或编制单位"
               disabled={!writable}
               onChange={(event) => setField("sourceOrganization", event.target.value)}
             />
+            <small className="dw-field-note">填写提供或编制这份资料的单位。</small>
           </label>
           <label>
             形成时间（可选）
@@ -1668,16 +1888,21 @@ function Workspace() {
             />
           </label>
           <label>
-            外部版本（可选）
+            来源文件版次（可选）
             <Input
               value={metadata.externalVersion ?? ""}
+              placeholder="填写原文件自带的版次"
               disabled={!writable}
               onChange={(event) => setField("externalVersion", event.target.value)}
             />
+            <small className="dw-field-note">
+              仅记录来源文件版次，与系统自动生成的资料版本分开。
+            </small>
           </label>
           <label>
-            交付时间
+            交付时间（必填）
             <input
+              aria-label="交付时间"
               type="datetime-local"
               value={localTime(metadata.occurredAt)}
               disabled={!writable}
@@ -1688,6 +1913,7 @@ function Workspace() {
                 )
               }
             />
+            <small className="dw-field-note">按资料实际交付时间填写；系统不推断交付时间。</small>
           </label>
           <label>
             覆盖业务区段
@@ -1704,17 +1930,9 @@ function Workspace() {
                     }))
                   : []
               }
-              onChange={async (scopeId) => {
-                if (!projectId || !scopeId) return;
-                const context = await readEngineeringWorkspaceContext(projectId, { scopeId });
-                if (context.project && context.spatial) {
-                  setMetadata((current) => ({
-                    ...current,
-                    projectRevisionRef: context.project!.projectRevisionRef,
-                    spatialScopeRef: context.spatial!.spatialScopeRef,
-                  }));
-                  setDirty(true);
-                }
+              onChange={(scopeId) => {
+                if (!scopeId) return;
+                void applyScope(scopeId);
               }}
             />
           </label>
@@ -1738,7 +1956,10 @@ function Workspace() {
               "保存修订",
               () => {
                 if (!sourceRef || !item) throw new Error("SOURCE_REQUIRED");
-                const revisionMetadata = mergeMetadata(item.metadata, metadata);
+                const revisionMetadata = withDocumentFileName(
+                  mergeMetadata(item.metadata, metadata),
+                  item.fileName ?? item.name,
+                );
                 return plan(
                   {
                     commands: [
@@ -1793,7 +2014,7 @@ function Workspace() {
                       <Button
                         type="link"
                         onClick={() => {
-                          go(entry);
+                          go(entry.sourceVersionRef);
                           setShowHistory(false);
                         }}
                       >
@@ -1857,7 +2078,7 @@ function Workspace() {
                       <Button
                         onClick={() => {
                           setShowLibrarySelection(false);
-                          go(entry);
+                          go(entry.sourceVersionRef);
                         }}
                       >
                         查看

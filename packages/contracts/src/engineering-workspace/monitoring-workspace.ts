@@ -1,0 +1,311 @@
+import { z } from "zod";
+import {
+  SourceIngestionLocationV1Schema,
+  SourceIngestionBaselineResultV1Schema,
+} from "./source-metadata.js";
+import {
+  EvidenceReferenceSchema,
+  IdentifierSchema,
+  IsoDateTimeSchema,
+  VersionReferenceSchema,
+} from "../common/index.js";
+import { MonitoringIndicatorSchema } from "../vocabulary/index.js";
+import {
+  MonitoringBatchRefV1Schema,
+  MonitoringSeriesRefV1Schema,
+  MonitoringSnapshotRefV1Schema,
+  SourceIngestionWorkspaceRefV1Schema,
+  ProjectRevisionRefV1Schema,
+  SourceVersionRefV1Schema,
+  SpatialScopeRefV1Schema,
+} from "../ports/index.js";
+
+const text = z.string().trim().min(1).max(500);
+const unit = z.string().regex(/^[\x21-\x7e]{1,32}$/u);
+const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const samplePosition = z.strictObject({
+  sampledAt: IsoDateTimeSchema,
+  sampleVersionId: IdentifierSchema,
+});
+export const MONITORING_WORKSPACE_LIMITS_V1 = {
+  series: 50,
+  samples: 100_000,
+  previewRows: 50,
+} as const;
+
+export const MonitoringSourceMetadataV2Schema = z.strictObject({
+  availableAt: IsoDateTimeSchema,
+  sourceRecordedAt: IsoDateTimeSchema.optional(),
+  reportedQuality: text.optional(),
+  instrument: text.optional(),
+  operator: text.optional(),
+  note: z.string().max(4000).optional(),
+});
+export type MonitoringSourceMetadataV2 = z.infer<typeof MonitoringSourceMetadataV2Schema>;
+const sampleView = z.strictObject({
+  sampleVersionRef: z.strictObject({
+    kind: z.literal("monitoring-sample-version"),
+    reference: VersionReferenceSchema,
+  }),
+  sourceSampleKey: IdentifierSchema,
+  sampledAt: IsoDateTimeSchema,
+  value: z.number().finite(),
+  unit,
+  canonicalValue: z.number().finite(),
+  canonicalUnit: unit,
+  sourceMetadata: MonitoringSourceMetadataV2Schema.optional(),
+  sourceProvenance: z
+    .strictObject({
+      preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
+      reviewRef: VersionReferenceSchema,
+      original: z.strictObject({ value: z.string(), unit: z.string(), observedAt: z.string() }),
+      origins: z.array(SourceIngestionLocationV1Schema).min(1).max(32),
+      correctionIds: z.array(IdentifierSchema).max(256),
+      baseline: SourceIngestionBaselineResultV1Schema.optional(),
+    })
+    .optional(),
+  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(128),
+});
+export const MonitoringMeasurementTransformV1Schema = z.strictObject({
+  kind: z.literal("baseline-difference"),
+  baselineValue: z.number().finite(),
+  baselineUnit: unit,
+  direction: z.enum(["baseline-minus-reading", "reading-minus-baseline"]),
+  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(128),
+});
+export type MonitoringMeasurementTransformV1 = z.infer<
+  typeof MonitoringMeasurementTransformV1Schema
+>;
+export const MonitoringCalculationSettingsV1Schema = z.strictObject({
+  windowDurationMs: positive,
+  intervalMs: positive,
+  maxInterpolationGapMs: z.number().int().nonnegative(),
+  slopeWindowSize: positive.min(2),
+  accelerationWindowSize: positive.min(3),
+  frequencyWindowSize: positive.min(2),
+  anomalyBaselineSize: positive,
+  anomalyScaleFloor: z.number().finite().positive(),
+  frequencyPowerFloor: z.number().finite().nonnegative(),
+  minimumCoverageRatio: z.number().min(0).max(1),
+  maxFrequencySamples: positive.max(512),
+});
+export type MonitoringCalculationSettingsV1 = z.infer<typeof MonitoringCalculationSettingsV1Schema>;
+export const MonitoringTableSelectionV1Schema = z.strictObject({
+  sourceVersionRef: SourceVersionRefV1Schema,
+  tableId: text,
+});
+export type MonitoringTableSelectionV1 = z.infer<typeof MonitoringTableSelectionV1Schema>;
+export const MonitoringColumnMappingV1Schema = z.strictObject({
+  sourceSampleKey: positive,
+  pointId: positive,
+  sampledAt: positive,
+  value: positive,
+  unit: positive,
+  availableAt: positive.optional(),
+  sourceRecordedAt: positive.optional(),
+  reportedQuality: positive.optional(),
+  instrument: positive.optional(),
+  operator: positive.optional(),
+  note: positive.optional(),
+});
+export type MonitoringColumnMappingV1 = z.infer<typeof MonitoringColumnMappingV1Schema>;
+export const MonitoringBaselineSelectionV1Schema = z.strictObject({
+  table: MonitoringTableSelectionV1Schema,
+  row: positive,
+  column: positive,
+  unit,
+  direction: z.enum(["baseline-minus-reading", "reading-minus-baseline"]),
+});
+export const MonitoringSeriesSetupV1Schema = z.strictObject({
+  pointId: text,
+  monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  expectedVersion: z.union([VersionReferenceSchema, z.literal("none")]),
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+  spatialScopeRef: SpatialScopeRefV1Schema,
+  monitoringObject: text,
+  monitoringIndicator: MonitoringIndicatorSchema,
+  parameterCode: text,
+  canonicalUnit: unit,
+  unitConversions: z
+    .array(
+      z.strictObject({
+        fromUnit: unit,
+        scale: z
+          .number()
+          .finite()
+          .refine((v) => v !== 0),
+        offset: z.number().finite(),
+      }),
+    )
+    .max(32),
+  validFrom: IsoDateTimeSchema,
+  baseline: MonitoringBaselineSelectionV1Schema.optional(),
+});
+export type MonitoringSeriesSetupV1 = z.infer<typeof MonitoringSeriesSetupV1Schema>;
+export const MonitoringImportRequestV1Schema = z.strictObject({
+  table: MonitoringTableSelectionV1Schema,
+  headerRow: positive,
+  columns: MonitoringColumnMappingV1Schema,
+  availableAt: IsoDateTimeSchema.optional(),
+  groups: z.array(MonitoringSeriesSetupV1Schema).min(1).max(50),
+  excludedPointIds: z.array(text).max(1000),
+});
+export type MonitoringImportRequestV1 = z.infer<typeof MonitoringImportRequestV1Schema>;
+
+export const MonitoringPreparedSeriesSetupV1Schema = MonitoringSeriesSetupV1Schema.omit({
+  baseline: true,
+});
+export type MonitoringPreparedSeriesSetupV1 = z.infer<typeof MonitoringPreparedSeriesSetupV1Schema>;
+export const MonitoringPreparedImportRequestV1Schema = z.strictObject({
+  workspaceRef: SourceIngestionWorkspaceRefV1Schema,
+  groups: z.array(MonitoringPreparedSeriesSetupV1Schema).min(1).max(50),
+  excludedPointIds: z.array(text).max(1000),
+});
+export type MonitoringPreparedImportRequestV1 = z.infer<
+  typeof MonitoringPreparedImportRequestV1Schema
+>;
+
+export const MonitoringImportItemV1Schema = z.strictObject({
+  pointId: text,
+  status: z.enum(["queued", "running", "succeeded", "failed"]),
+  monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  monitoringBatchRef: MonitoringBatchRefV1Schema.optional(),
+  errorCode: text.optional(),
+});
+export const MonitoringImportJobV1Schema = z.strictObject({
+  jobId: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+  items: z.array(MonitoringImportItemV1Schema).max(50),
+});
+export type MonitoringImportJobV1 = z.infer<typeof MonitoringImportJobV1Schema>;
+export const MonitoringWorkspaceQueryV1Schema = z.strictObject({
+  queryId: IdentifierSchema,
+  requestedAt: IsoDateTimeSchema,
+  payload: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("preview-prepared"),
+      input: MonitoringPreparedImportRequestV1Schema,
+    }),
+    z.strictObject({ kind: z.literal("preview"), input: MonitoringImportRequestV1Schema }),
+    z.strictObject({ kind: z.literal("jobs") }),
+    z.strictObject({ kind: z.literal("job"), jobId: IdentifierSchema }),
+    z.strictObject({
+      kind: z.literal("policies"),
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+    }),
+    z.strictObject({
+      kind: z.literal("samples"),
+      monitoringBatchRef: MonitoringBatchRefV1Schema,
+      after: samplePosition.optional(),
+    }),
+  ]),
+});
+export type MonitoringWorkspaceQueryV1 = z.infer<typeof MonitoringWorkspaceQueryV1Schema>;
+export const MonitoringWorkspaceCommandV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  commandId: IdentifierSchema,
+  idempotencyKey: IdentifierSchema,
+  issuedAt: IsoDateTimeSchema,
+  payload: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("commit-import"),
+      jobId: IdentifierSchema,
+      input: MonitoringImportRequestV1Schema,
+    }),
+    z.strictObject({
+      kind: z.literal("commit-prepared-import"),
+      jobId: IdentifierSchema,
+      input: MonitoringPreparedImportRequestV1Schema,
+    }),
+    z.strictObject({ kind: z.literal("retry-import"), jobId: IdentifierSchema }),
+    z.strictObject({ kind: z.literal("revise-series"), setup: MonitoringSeriesSetupV1Schema }),
+    z.strictObject({
+      kind: z.literal("register-policy"),
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+      policyRef: VersionReferenceSchema,
+      settings: MonitoringCalculationSettingsV1Schema,
+    }),
+    z.strictObject({
+      kind: z.literal("freeze-snapshot"),
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+      availabilityPolicyRef: VersionReferenceSchema,
+      cutoff: IsoDateTimeSchema,
+    }),
+  ]),
+});
+export type MonitoringWorkspaceCommandV1 = z.infer<typeof MonitoringWorkspaceCommandV1Schema>;
+export const MonitoringWorkspaceResultV1Schema = z.strictObject({
+  kind: z.literal("succeeded"),
+  result: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("preview"),
+      valid: z.boolean(),
+      sampleCount: z.number().int().nonnegative(),
+      groups: z
+        .array(z.strictObject({ pointId: text, sampleCount: z.number().int().nonnegative() }))
+        .max(50),
+      issues: z
+        .array(
+          z.strictObject({
+            row: z.number().int().nonnegative(),
+            code: text,
+            pointId: text.optional(),
+          }),
+        )
+        .max(50),
+      rows: z
+        .array(
+          z.strictObject({
+            row: positive,
+            pointId: z.string(),
+            sampledAt: z.string(),
+            value: z.string(),
+            unit: z.string(),
+            canonicalValue: z.number().finite().optional(),
+            canonicalUnit: unit.optional(),
+            availableAt: z.string(),
+          }),
+        )
+        .max(50),
+    }),
+    z.strictObject({ kind: z.literal("jobs"), jobs: z.array(MonitoringImportJobV1Schema).max(50) }),
+    z.strictObject({ kind: z.literal("job"), job: MonitoringImportJobV1Schema }),
+    z.strictObject({
+      kind: z.literal("policies"),
+      policies: z
+        .array(
+          z.strictObject({
+            policyRef: VersionReferenceSchema,
+            settings: MonitoringCalculationSettingsV1Schema,
+          }),
+        )
+        .max(50),
+    }),
+    z.strictObject({
+      kind: z.literal("samples"),
+      monitoringBatchRef: MonitoringBatchRefV1Schema,
+      items: z.array(sampleView).max(50),
+      next: samplePosition.optional(),
+    }),
+    z.strictObject({ kind: z.literal("series"), monitoringSeriesRef: MonitoringSeriesRefV1Schema }),
+    z.strictObject({ kind: z.literal("policy"), policyRef: VersionReferenceSchema }),
+    z.strictObject({
+      kind: z.literal("snapshot"),
+      monitoringSnapshotRef: MonitoringSnapshotRefV1Schema,
+    }),
+  ]),
+});
+export type MonitoringWorkspaceResultV1 = z.infer<typeof MonitoringWorkspaceResultV1Schema>;
+export interface MonitoringWorkspaceSessionV1 {
+  readonly projectId: string;
+  readonly sessionToken: string;
+}
+export interface MonitoringWorkspacePortV1 {
+  read(
+    request: MonitoringWorkspaceQueryV1 & MonitoringWorkspaceSessionV1,
+  ): Promise<MonitoringWorkspaceResultV1>;
+  execute(
+    request: MonitoringWorkspaceCommandV1 & MonitoringWorkspaceSessionV1,
+  ): Promise<MonitoringWorkspaceResultV1>;
+}

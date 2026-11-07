@@ -69,7 +69,12 @@ import { createPostgresScoringRulesAdapter } from "../../../../packages/adapters
 import { createAssessmentGraphComposition } from "../../../../apps/worker/dist/assessment/index.js";
 import { createRiskFlowGraphComposition } from "../../../../apps/worker/dist/risk-flow/index.js";
 import { createPostgresDataCleaningComposition } from "../../../../apps/worker/dist/engineering-data/cleaning/index.js";
-import { createStructuredDocumentConversionAdapter } from "../../../../packages/adapters/dist/engineering-data/document-conversion/index.js";
+import { createAgentRuntimeRunner } from "../../../../apps/worker/dist/agent-runtime/index.js";
+import {
+  createStructuredDocumentConversionAdapter,
+  DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+} from "../../../../packages/adapters/dist/engineering-data/document-conversion/index.js";
+import { SourceIngestionPolicyV1Schema } from "../../../../packages/core/dist/engineering-data/source-ingestion/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../../../packages/adapters/dist/engineering-data/workspace/index.js";
 import {
   bootstrapPostgresFoundation,
@@ -259,6 +264,224 @@ const kindRef = (kind, entityId, versionId = "1") => ({
   reference: { entityId, versionId },
 });
 const versionRef = (entityId, versionId = "1") => ({ entityId, versionId });
+
+/**
+ * 合成资料整理模型网关（浏览器验收专用，待甲方复核）。
+ *
+ * 它只按真实 C08 runner 喂进来的已读观察作答：先用只读目录/表格工具读真实行列，
+ * 再提交带定位的整理方案，方案里的行列与基准位置全部来自读到的单元格。
+ * 部署、版本与原始响应引用都带 synthetic 前缀，与真实 MiniMax 证据明确区分；
+ * 任务的收口仍由真实 C08 runner、真实 source-ingestion 组合与确定性执行器完成。
+ */
+const SYNTHETIC_SOURCE_INGESTION_MODEL = "synthetic-source-ingestion-model";
+const SOURCE_INGESTION_COLUMN_SEMANTICS = Object.freeze({
+  sample_key: "sample-key",
+  point_id: "point-id",
+  sampled_at: "observed-at",
+  value: "value",
+  unit: "unit",
+  available_at: "available-at",
+  quality: "quality",
+});
+
+/** 已读表格视图：表头文本、单元格位置与行列范围都来自真实解析结果。 */
+const readSourceIngestionTable = (observation) => {
+  observation = {
+    ...observation,
+    cells: observation.cells.map((cell) =>
+      Array.isArray(cell) ? { row: cell[0], column: cell[1], text: cell[2] } : cell,
+    ),
+  };
+  const table = observation.tables[0];
+  if (table === undefined) return undefined;
+  const headerByColumn = new Map();
+  for (const cell of observation.cells) {
+    if (cell.row === 1) headerByColumn.set(cell.column, cell.text.trim());
+  }
+  const columnByHeader = new Map();
+  for (const [column, text] of headerByColumn) columnByHeader.set(text, column);
+  const cellAt = (row, column) =>
+    observation.cells.find((cell) => cell.row === row && cell.column === column)?.text.trim();
+  const rowByValue = (column, value) => {
+    for (let row = 2; row <= table.rowCount; row += 1)
+      if (cellAt(row, column) === value) return row;
+    return undefined;
+  };
+  return {
+    tableId: table.tableId,
+    rowCount: table.rowCount,
+    columnCount: table.columnCount,
+    headerByColumn,
+    columnByHeader,
+    cellAt,
+    rowByValue,
+  };
+};
+
+/** 按真实读到的表格生成整理方案：观测表负责列语义，基准表负责基准位置。 */
+const buildSyntheticIngestionPlan = (sources, observations) => {
+  const views = sources.map((source) => {
+    const slice = observations.find(
+      (entry) =>
+        entry.kind === "read-source-ingestion-slice" && entry.sourceKey === source.sourceKey,
+    );
+    if (slice === undefined)
+      throw new Error(`合成资料整理网关没有读到来源 ${source.sourceKey} 的表格`);
+    return { source, view: readSourceIngestionTable(slice.observation) };
+  });
+  const readings = views.find((entry) => entry.view?.columnByHeader.has("value") === true);
+  const baseline = views.find((entry) => entry.view?.columnByHeader.has("baseline") === true);
+  const baselines = [];
+  const baselinePoints = new Set();
+  if (readings !== undefined && baseline !== undefined) {
+    const readingsPointColumn = readings.view.columnByHeader.get("point_id");
+    const baselinePointColumn = baseline.view.columnByHeader.get("point_id");
+    const baselineValueColumn = baseline.view.columnByHeader.get("baseline");
+    const baselineUnitColumn = baseline.view.columnByHeader.get("unit");
+    for (let row = 2; row <= readings.view.rowCount; row += 1) {
+      const pointId = readings.view.cellAt(row, readingsPointColumn);
+      if (pointId === undefined || pointId === "") continue;
+      // 同一测点只有一条基准方案：多行观测共用同一初始观测基准。
+      if (baselinePoints.has(pointId)) continue;
+      const baselineRow = baseline.view.rowByValue(baselinePointColumn, pointId);
+      if (baselineRow === undefined) continue;
+      baselinePoints.add(pointId);
+      baselines.push({
+        pointId,
+        method: "single",
+        values: [
+          {
+            kind: "cell",
+            sourceKey: baseline.source.sourceKey,
+            tableId: baseline.view.tableId,
+            row: baselineRow,
+            column: baselineValueColumn,
+          },
+        ],
+        unitSource: {
+          kind: "cell",
+          sourceKey: baseline.source.sourceKey,
+          tableId: baseline.view.tableId,
+          row: baselineRow,
+          column: baselineUnitColumn,
+        },
+        direction: "baseline-minus-reading",
+      });
+    }
+  }
+  return {
+    schemaVersion: "1",
+    documents: views.map((entry) => ({
+      sourceKey: entry.source.sourceKey,
+      // 固定分类：带观测值列的是监测原始记录，带基准列的是初始观测，其余按技术文件归类。
+      documentType:
+        entry === readings
+          ? "monitoring-observations"
+          : entry === baseline
+            ? "monitoring-baseline"
+            : "technical-reference",
+      evidence: [],
+    })),
+    tables:
+      readings === undefined
+        ? []
+        : [
+            {
+              sourceKey: readings.source.sourceKey,
+              tableId: readings.view.tableId,
+              headerRows: [1],
+              dataRows: { start: 2, end: readings.view.rowCount },
+              layout: "long",
+              columns: [...readings.view.headerByColumn.entries()].map(([column, text]) => ({
+                column,
+                semantic: SOURCE_INGESTION_COLUMN_SEMANTICS[text] ?? "ignore",
+              })),
+              baselines,
+            },
+          ],
+    issues: [],
+    corrections: [],
+  };
+};
+
+/** 合成网关的一次模型回合：先读目录，再读表格页，最后提交带定位的方案。 */
+const nextSyntheticIngestionAction = (sources, observations) => {
+  const cataloged = new Set(
+    observations
+      .filter((entry) => entry.kind === "read-source-ingestion-catalog")
+      .map((entry) => entry.sourceKey),
+  );
+  for (const source of sources) {
+    if (!cataloged.has(source.sourceKey))
+      return { kind: "read-source-ingestion-catalog", sourceKey: source.sourceKey };
+  }
+  const sliced = new Set(
+    observations
+      .filter((entry) => entry.kind === "read-source-ingestion-slice")
+      .map((entry) => entry.sourceKey),
+  );
+  for (const source of sources) {
+    if (sliced.has(source.sourceKey)) continue;
+    const catalog = observations.find(
+      (entry) =>
+        entry.kind === "read-source-ingestion-catalog" && entry.sourceKey === source.sourceKey,
+    );
+    const tableId = catalog?.observation.tables[0]?.tableId;
+    if (catalog === undefined)
+      throw new Error(`合成资料整理网关没有读到来源 ${source.sourceKey} 的目录`);
+    // 没有表格的资料只读正文块：同样是一次受权观察，方案里不生成表格方案。
+    return {
+      kind: "read-source-ingestion-slice",
+      sourceKey: source.sourceKey,
+      ...(tableId === undefined ? {} : { tableId }),
+    };
+  }
+  return {
+    kind: "submit-ingestion-plan",
+    plan: buildSyntheticIngestionPlan(sources, observations),
+  };
+};
+
+const createSyntheticSourceIngestionGateway = () => ({
+  async completeStructured(request, outputSchema) {
+    const payload = request.messages
+      .map((message) => {
+        try {
+          return JSON.parse(message.content);
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((value) => value !== undefined && Array.isArray(value.sources))
+      .at(-1);
+    if (payload === undefined) throw new Error("合成资料整理网关没有收到冻结来源清单");
+    const value = outputSchema.parse(
+      nextSyntheticIngestionAction(payload.sources ?? [], payload.completedObservations ?? []),
+    );
+    return {
+      schemaVersion: "1",
+      invocationId: request.invocationId,
+      modelDeploymentRef: request.modelDeploymentRef,
+      serverBuildRef: versionRef("synthetic-source-ingestion-build"),
+      modelVersionRef: versionRef("synthetic-source-ingestion-model-version"),
+      usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      rawResponseRef: {
+        kind: "diagnostic-artifact",
+        reference: versionRef(`synthetic-source-ingestion-raw-${request.invocationId}`),
+      },
+      promptTemplateRef: request.promptTemplateRef,
+      outputSchemaRef: request.outputSchemaRef,
+      value,
+      finishReason: "stop",
+    };
+  },
+  async embed() {
+    throw new Error("合成资料整理网关不提供 embedding");
+  },
+  async streamConversation() {
+    throw new Error("合成资料整理网关不提供会话流");
+  },
+});
 
 /** 证据引用：A 为工程内共享资料，B 为仅系统管理员可见的受限资料（脱敏两态演示）。 */
 const evidenceFor = (sourceVersionRef, sourceSegmentId) => ({
@@ -5880,23 +6103,86 @@ export const startBusinessBrowserServer = async ({
       now: () => new Date(dashboardClock.value),
     };
 
-    // 资料工作区直接复用生产导入/阅读装配；这里只补该工厂读取的转换配置外形。
-    const documentWorkspace = createDeploymentDocumentWorkspaceV1({
-      access,
-      artifactStore,
-      runtime: appRuntime,
+    // ---- 资料理解（source-ingestion）：真实部署接线 + 合成验收模型网关 ----
+    //
+    // 策略正文取自部署示例并替换为合成模型部署引用，真实 MiniMax 证据与本合成网关
+    // 由此可区分；任务的读取、校验、候选与收口仍走真实 C08 runner 与真实组合根。
+    const sourceIngestionPolicyExample = JSON.parse(
+      await readFile(
+        resolve(REPOSITORY_ROOT, "deployment/source-ingestion-policy.example.json"),
+        "utf8",
+      ),
+    );
+    const sourceIngestionPolicy = SourceIngestionPolicyV1Schema.parse({
+      ...sourceIngestionPolicyExample,
+      budgetPolicy: {
+        ...sourceIngestionPolicyExample.budgetPolicy,
+        modelDeploymentRef: versionRef(SYNTHETIC_SOURCE_INGESTION_MODEL, "fixture-v1"),
+      },
+    });
+    const sourceIngestionRegistry = new AgentTaskDefinitionRegistry();
+    const sourceIngestionTasks = new PostgresAgentTaskAdapter({
+      db: appRuntime.db,
+      registry: sourceIngestionRegistry,
       transactionUnit,
-      contextSource: registry,
-      documentConverter: documentConversion,
-      readArtifactManifest: artifactStore.readManifest,
-      config: {
-        documentConversion: {
-          resourcePolicy: { policyRef: conversionPolicyRef },
-          qualityPolicyRef: conversionQualityPolicyRef,
-          converterDeploymentRef: conversionDeploymentRef,
-          mineru: null,
+      artifactStore,
+      referenceGuard: artifactStore.referenceGuard,
+      authorization: access,
+    });
+    // 资料工作区直接复用生产导入/阅读装配；配置外形按部署契约给全，资料理解按工程绑定。
+    const documentWorkspace = createDeploymentDocumentWorkspaceV1(
+      {
+        access,
+        artifactStore,
+        runtime: appRuntime,
+        transactionUnit,
+        contextSource: registry,
+        documentConverter: documentConversion,
+        monitoringStore,
+        referenceGuard: artifactStore.referenceGuard,
+        readArtifactManifest: artifactStore.readManifest,
+        config: {
+          documentConversion: {
+            resourcePolicy: {
+              ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+              policyRef: conversionPolicyRef,
+            },
+            qualityPolicyRef: conversionQualityPolicyRef,
+            converterDeploymentRef: conversionDeploymentRef,
+            mineru: null,
+          },
+          sourceIngestionBindings: [
+            { projectId: PROJECT_ID, policyRef: sourceIngestionPolicy.policyRef },
+          ],
         },
       },
+      {
+        secrets: {},
+        policies: {
+          reader: {
+            resolve: ({ projectId, policyType, policyRef }) =>
+              projectId === PROJECT_ID &&
+              policyType === "source-ingestion" &&
+              policyRef.entityId === sourceIngestionPolicy.policyRef.entityId &&
+              policyRef.versionId === sourceIngestionPolicy.policyRef.versionId
+                ? sourceIngestionPolicy
+                : undefined,
+          },
+        },
+        registry: sourceIngestionRegistry,
+        tasks: sourceIngestionTasks,
+      },
+    );
+    const sourceIngestionRunner = createAgentRuntimeRunner({
+      store: sourceIngestionTasks,
+      registry: sourceIngestionRegistry,
+      workerId: "demo-browser-source-ingestion",
+      leaseDurationMs: 180_000,
+      maxConcurrentTasks: 1,
+      modelGateway: createSyntheticSourceIngestionGateway(),
+      artifactStore,
+      ...documentWorkspace.sourceIngestionRuntime.modelStep,
+      persistArtifact: (input) => documentWorkspace.sourceIngestion.persistAgentArtifact(input),
     });
     const sourceImportOutbox = createPostgresOutbox(roleConfig("riskflow_outbox_worker_login"));
     const sourceImportPolicy = {
@@ -5916,7 +6202,10 @@ export const startBusinessBrowserServer = async ({
           await sourceImportOutbox.claimBatch({
             policy: sourceImportPolicy,
             leaseOwner: "demo-browser-source-import",
-            eventTypes: ["engineering.source-import-processing-requested.v1"],
+            eventTypes: [
+              "engineering.source-import-processing-requested.v1",
+              "engineering.monitoring-import-requested.v1",
+            ],
           })
         ).events,
       dispatch: async (batch, { signal }) => {
@@ -5928,7 +6217,11 @@ export const startBusinessBrowserServer = async ({
             leaseToken: claimed.leaseToken,
           };
           try {
-            await documentWorkspace.sourceImports.consume(claimed.event);
+            await (
+              claimed.event.eventType === "engineering.monitoring-import-requested.v1"
+                ? documentWorkspace.monitoringWorkspace
+                : documentWorkspace.sourceImports
+            ).consume(claimed.event);
             signal.throwIfAborted();
             await sourceImportOutbox.acknowledge(lease);
           } catch (error) {
@@ -5954,7 +6247,13 @@ export const startBusinessBrowserServer = async ({
       drainTimeoutMs: 10_000,
       leaseTimeoutMs: 180_000,
       poll: async () => true,
-      dispatch: async () => documentWorkspace.sourceImports.runOnce(),
+      dispatch: async () => {
+        await documentWorkspace.sourceImports.runOnce();
+        await documentWorkspace.monitoringWorkspace.runOnce();
+        // 资料理解任务与导入作业同属一轮有限轮询：草稿解析收口后自动起任务，
+        // 同一轮再由真实 C08 runner 领取执行。
+        await sourceIngestionRunner.runOnce();
+      },
     });
     sourceImportEvents.start();
     sourceImportJobs.start();
@@ -5979,6 +6278,8 @@ export const startBusinessBrowserServer = async ({
         }),
         sourceImports: documentWorkspace.sourceImports,
         sourceDocuments: documentWorkspace.sourceDocuments,
+        monitoringWorkspace: documentWorkspace.monitoringWorkspace,
+        sourceIngestion: documentWorkspace.sourceIngestion,
         sourceFileUpload: new SourceFileUploadServiceV1({
           access,
           source: registry,

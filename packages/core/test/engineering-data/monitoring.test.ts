@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   MonitoringAvailabilityPolicyV1Schema,
+  MonitoringSampleArtifactEnvelopeV1Schema,
+  MonitoringSampleArtifactEnvelopeV2Schema,
+  MonitoringSampleArtifactEnvelopeV3Schema,
+  MonitoringSampleInputV1Schema,
+  MonitoringSampleInputV2Schema,
+  MonitoringSampleInputV3Schema,
+  MonitoringSampleVersionV3Schema,
+  MonitoringStoredSourceMetadataV3Schema,
   MonitoringSeriesReadResultV1Schema,
   MonitoringSeriesRevisionReadV1Schema,
   MonitoringSeriesRevisionV1Schema,
@@ -9,7 +17,9 @@ import {
   alignMonitoringSamples,
   computeMonitoringFeatures,
   convertMonitoringValue,
+  normalizeMonitoringMeasurement,
 } from "../../src/engineering-data/monitoring/index.js";
+import { MonitoringSourceMetadataV2Schema } from "@riskflow/contracts/engineering-workspace";
 
 const seriesRef = {
   kind: "monitoring-series" as const,
@@ -95,6 +105,86 @@ describe("C14 monitoring features", () => {
     expect(convertMonitoringValue(2, "cm", "mm", [{ fromUnit: "cm", scale: 10, offset: 0 }])).toBe(
       20,
     );
+  });
+
+  it("keeps baseline normalization raw and separates V1 and V2 artifacts strictly", () => {
+    const transform = {
+      kind: "baseline-difference" as const,
+      baselineValue: 1_000,
+      baselineUnit: "mm",
+      direction: "baseline-minus-reading" as const,
+      evidenceReferences: sampleEvidence,
+    };
+    expect(
+      normalizeMonitoringMeasurement(
+        100.1,
+        "cm",
+        "mm",
+        [{ fromUnit: "cm", scale: 10, offset: 0 }],
+        transform,
+      ),
+    ).toBe(-1);
+    expect(
+      normalizeMonitoringMeasurement(1, "m", "mm", [{ fromUnit: "m", scale: 1_000, offset: 0 }], {
+        ...transform,
+        baselineValue: 2,
+        baselineUnit: "m",
+        direction: "reading-minus-baseline",
+      }),
+    ).toBe(-1_000);
+
+    const envelope = {
+      schemaVersion: "1" as const,
+      mediaType: "application/x-ndjson" as const,
+      monitoringSeriesRef: seriesRef,
+      projectRevisionRef: {
+        kind: "project-revision" as const,
+        reference: { entityId: "project-1", versionId: "1" },
+      },
+      spatialScopeRef: scopeRef,
+      sourceVersionRef: {
+        kind: "source-version" as const,
+        reference: sampleEvidence[0]!.sourceVersion,
+      },
+      sourceSegmentSetRef: {
+        kind: "source-segment-set" as const,
+        reference: { entityId: "source-1", versionId: "1" },
+      },
+      productionStrategyRef: { entityId: "monitoring-production", versionId: "1" },
+      sampleCount: 1,
+    };
+    const v1Sample = sampleAt(1, 10);
+    const sourceMetadata = {
+      availableAt: "2030-01-01T00:00:03.000Z",
+      reportedQuality: "verified",
+    };
+    expect(MonitoringSampleArtifactEnvelopeV1Schema.safeParse(envelope).success).toBe(true);
+    expect(
+      MonitoringSampleArtifactEnvelopeV2Schema.safeParse({
+        ...envelope,
+        schemaVersion: "2",
+      }).success,
+    ).toBe(true);
+    expect(
+      MonitoringSampleArtifactEnvelopeV1Schema.safeParse({
+        ...envelope,
+        unexpected: true,
+      }).success,
+    ).toBe(false);
+    expect(MonitoringSampleInputV1Schema.safeParse(v1Sample).success).toBe(true);
+    expect(MonitoringSampleInputV1Schema.safeParse({ ...v1Sample, sourceMetadata }).success).toBe(
+      false,
+    );
+    expect(MonitoringSampleInputV2Schema.safeParse(v1Sample).success).toBe(false);
+    expect(MonitoringSampleInputV2Schema.safeParse({ ...v1Sample, sourceMetadata }).success).toBe(
+      true,
+    );
+    expect(
+      MonitoringSampleInputV2Schema.safeParse({
+        ...v1Sample,
+        sourceMetadata: { ...sourceMetadata, unexpected: true },
+      }).success,
+    ).toBe(false);
   });
 
   it.each([
@@ -341,5 +431,121 @@ describe("C14 monitoring series reader contract", () => {
     expect(
       ReadMonitoringSeriesRevisionQueryV1Schema.safeParse({ ...query, unexpected: true }).success,
     ).toBe(false);
+  });
+});
+
+describe("C14 monitoring V3 prepared provenance", () => {
+  const provenance = {
+    preparedWorkspaceRef: {
+      kind: "source-ingestion-workspace" as const,
+      reference: { entityId: "ingestion-1", versionId: "3" },
+    },
+    reviewRef: { entityId: "review-1", versionId: "1" },
+    original: { value: "12.5", unit: "mm", observedAt: "2030-01-01 00:00:00" },
+    origins: [{ kind: "cell" as const, sourceKey: "s1", tableId: "t1", row: 2, column: 4 }],
+    correctionIds: ["correction-1"],
+  };
+  const sample = {
+    sourceSampleKey: "prepared-1",
+    sampledAt: "2030-01-01T00:00:01.000Z",
+    value: 12.5,
+    unit: "mm",
+    evidenceReferences: sampleEvidence,
+    sourceMetadata: { availableAt: "2030-01-01T00:00:01.000Z" },
+  };
+  const envelope = {
+    schemaVersion: "3",
+    mediaType: "application/x-ndjson",
+    monitoringSeriesRef: seriesRef,
+    projectRevisionRef: {
+      kind: "project-revision" as const,
+      reference: { entityId: "project-1", versionId: "1" },
+    },
+    spatialScopeRef: scopeRef,
+    sourceVersionRef: {
+      kind: "source-version" as const,
+      reference: { entityId: "source-1", versionId: "1" },
+    },
+    sourceSegmentSetRef: {
+      kind: "source-segment-set" as const,
+      reference: { entityId: "source-1", versionId: "1" },
+    },
+    productionStrategyRef: { entityId: "monitoring-prepared-import", versionId: "1" },
+    sampleCount: 1,
+    preparedWorkspaceRef: provenance.preparedWorkspaceRef,
+    reviewRef: provenance.reviewRef,
+    sources: [
+      {
+        sourceKey: "s1",
+        sourceVersionRef: {
+          kind: "source-version" as const,
+          reference: { entityId: "source-1", versionId: "1" },
+        },
+        sourceSegmentSetRef: {
+          kind: "source-segment-set" as const,
+          reference: { entityId: "source-1", versionId: "1" },
+        },
+      },
+    ],
+  };
+
+  it("keeps V1 and V2 semantics unchanged", () => {
+    expect(MonitoringSampleArtifactEnvelopeV2Schema.safeParse(envelope).success).toBe(false);
+    expect(
+      MonitoringSampleInputV2Schema.safeParse({ ...sample, sourceProvenance: provenance }).success,
+    ).toBe(false);
+    expect(MonitoringSampleInputV1Schema.safeParse(sample).success).toBe(false);
+  });
+
+  it("keeps raw value, position, corrections and effective input in one V3 sample", () => {
+    expect(MonitoringSampleArtifactEnvelopeV3Schema.safeParse(envelope).success).toBe(true);
+    const parsed = MonitoringSampleInputV3Schema.parse({ ...sample, sourceProvenance: provenance });
+    expect(parsed.sourceProvenance.original.value).toBe("12.5");
+    expect(parsed.sourceProvenance.correctionIds).toEqual(["correction-1"]);
+    expect(parsed.sourceProvenance.origins[0]).toMatchObject({ sourceKey: "s1", row: 2 });
+    expect(parsed.value).toBe(12.5);
+    expect(MonitoringSampleInputV3Schema.safeParse(sample).success).toBe(false);
+    expect(
+      MonitoringSampleInputV3Schema.safeParse({
+        ...sample,
+        sourceProvenance: { ...provenance, origins: [] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("stores the V3 provenance next to the available time without changing V2 metadata", () => {
+    const stored = MonitoringStoredSourceMetadataV3Schema.parse({
+      ...sample.sourceMetadata,
+      sourceProvenance: provenance,
+    });
+    expect(stored.availableAt).toBe("2030-01-01T00:00:01.000Z");
+    expect(stored.sourceProvenance.original.unit).toBe("mm");
+    expect(MonitoringSourceMetadataV2Schema.safeParse(stored).success).toBe(false);
+    expect(
+      MonitoringSampleVersionV3Schema.safeParse({
+        sampleVersionRef: {
+          kind: "monitoring-sample-version",
+          reference: { entityId: "sample-1", versionId: "1" },
+        },
+        monitoringBatchRef: {
+          kind: "monitoring-batch",
+          reference: { entityId: "batch-1", versionId: "1" },
+        },
+        monitoringSeriesRef: seriesRef,
+        sourceSampleKey: "prepared-1",
+        sampledAt: "2030-01-01T00:00:01.000Z",
+        value: 12.5,
+        unit: "mm",
+        canonicalValue: 12.5,
+        canonicalUnit: "mm",
+        relationKind: "original",
+        evidenceReferences: sampleEvidence,
+        sourceVersionRef: envelope.sourceVersionRef,
+        sourceSegmentSetRef: envelope.sourceSegmentSetRef,
+        recordedAt: "2030-01-01T00:00:02.000Z",
+        sourceMetadata: sample.sourceMetadata,
+        sourceProvenance: provenance,
+      }).success,
+    ).toBe(true);
   });
 });

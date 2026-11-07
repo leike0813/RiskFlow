@@ -1,11 +1,17 @@
 import { sha256CanonicalJson } from "../../persistence/canonical-json.js";
 
-import { makeSourceSegmentId, parseSourceSegmentId } from "../context-source/schema.js";
+import {
+  makeSourceSegmentId,
+  parseSourceSegmentId,
+  SourceProcessingInputV1Schema,
+  type SourceProcessingInputV1,
+} from "../context-source/schema.js";
 import { SourceSegmentIdV1Schema } from "@riskflow/contracts/engineering-workspace";
 import {
   CONTROLLED_JSON_LD_CONTEXT_V1,
   DOCUMENT_CONVERSION_SCHEMA_VERSION_V1,
   DocumentConversionStatisticsV1Schema,
+  DraftParsedDocumentBodyV1Schema,
   NormalizedDocumentResultV1Schema,
   NormalizedDocumentV1Schema,
   ParsedDocumentV1Schema,
@@ -14,6 +20,7 @@ import {
   type ComplianceIssueV1,
   type ComplianceReportV1,
   type DocumentConversionStatisticsV1,
+  type DraftParsedDocumentBodyV1,
   type NormalizedBlockV1,
   type NormalizedDocumentResultV1,
   type NormalizedDocumentV1,
@@ -26,6 +33,32 @@ import {
   type TableFieldV1,
   type TextBlockV1,
 } from "./schema.js";
+
+/** 将已验证的草稿正文绑定到正式来源；只重建身份字段，不改写解析块。 */
+export const bindParsedDocumentBody = (
+  bodyInput: DraftParsedDocumentBodyV1,
+  sourceInput: SourceProcessingInputV1,
+): ParsedDocumentV1 => {
+  const body = DraftParsedDocumentBodyV1Schema.parse(bodyInput);
+  const source = SourceProcessingInputV1Schema.parse(sourceInput);
+  return ParsedDocumentV1Schema.parse({
+    schemaVersion: DOCUMENT_CONVERSION_SCHEMA_VERSION_V1,
+    inputKind: body.inputKind,
+    sourceVersionRef: source.sourceVersionRef,
+    sourceArtifactRef: source.sourceArtifactRef,
+    sourceId: source.sourceId,
+    spatialScopeRefs: source.spatialScopeRefs,
+    metadata: {
+      projectId: source.projectId,
+      sourceId: source.sourceId,
+      sourceItemId: source.sourceItemId,
+      mediaType: body.mediaType,
+    },
+    blocks: body.blocks,
+    ...(body.pageExtents === undefined ? {} : { pageExtents: body.pageExtents }),
+    inputBytes: body.inputBytes,
+  });
+};
 
 export interface DocumentConversionStrategyV1 {
   readonly strategyVersion: string;

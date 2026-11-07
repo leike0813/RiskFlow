@@ -4,9 +4,13 @@ import {
   DOCUMENT_CONVERSION_MAX_BLOCKS,
   ParsedDocumentV1Schema,
   type DocumentInputKindV1,
+  type DraftParsedDocumentBodyV1,
   type ParsedDocumentV1,
 } from "@riskflow/core/engineering-data/document-conversion";
 import type { SourceProcessingInputV1 } from "@riskflow/core/engineering-data/context-source";
+import type { ArtifactRefV1 } from "@riskflow/core/artifacts";
+import type { JsonValue } from "@riskflow/core/persistence";
+import type { ContentArtifactRefV1 } from "@riskflow/contracts/ports";
 
 const positiveSafeInteger = z.number().int().positive().safe();
 
@@ -66,12 +70,79 @@ export const DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1 = Object.freeze(
   }),
 );
 
-export type DocumentParserContextV1 = {
-  readonly source: SourceProcessingInputV1;
+export type DocumentParserInputV1 = {
   readonly inputKind: DocumentInputKindV1;
   readonly mediaType: string;
   readonly format?: "plain" | "markdown";
 };
+
+export type DocumentParserContextV1 = DocumentParserInputV1 & {
+  readonly source: SourceProcessingInputV1;
+};
+
+export type DraftDocumentParserContextV1 = DocumentParserInputV1 & {
+  readonly draftRef: Readonly<{ batchId: string; itemId: string }>;
+  readonly projectId: string;
+  readonly sourceArtifactRef: ContentArtifactRefV1;
+  readonly fileName: string;
+};
+
+export interface DocumentServiceRawHttpResponseV1 {
+  readonly attempt: number;
+  readonly httpStatus: number;
+  readonly maxBytes: number;
+  readonly bytes: Uint8Array;
+  readonly trace: JsonValue;
+}
+
+export interface PersistedDocumentServiceRawResponseV1 {
+  readonly artifactRef: ArtifactRefV1;
+  readonly bytes: Uint8Array;
+}
+
+export type PersistDocumentServiceRawResponseV1 = (
+  response: DocumentServiceRawHttpResponseV1,
+) => Promise<PersistedDocumentServiceRawResponseV1>;
+
+export interface DraftDocumentServiceParserRequestV1 {
+  readonly kind: "draft";
+  readonly draftRef: Readonly<{ batchId: string; itemId: string }>;
+  readonly projectId: string;
+  readonly sourceArtifactRef: ContentArtifactRefV1;
+  readonly inputKind: DraftParsedDocumentBodyV1["inputKind"];
+  readonly mediaType: string;
+  readonly fileName: string;
+  readonly bytes: Uint8Array;
+  readonly deadlineAt: string;
+  readonly resourcePolicy: DocumentConversionResourcePolicyV1;
+  readonly signal: AbortSignal | undefined;
+  readonly persistRawResponse: PersistDocumentServiceRawResponseV1;
+}
+
+export interface DraftDocumentServiceParserOutcomeV1 {
+  readonly parsedBody: DraftParsedDocumentBodyV1;
+  readonly additionalParentArtifactRefs: readonly ArtifactRefV1[];
+  readonly diagnostic: JsonValue;
+}
+
+export interface DraftDocumentServiceParserV1 {
+  parseDraft(
+    request: DraftDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1>;
+}
+
+export interface ParseDraftDocumentInputV1 {
+  readonly draftRef: Readonly<{ batchId: string; itemId: string }>;
+  readonly projectId: string;
+  readonly sourceArtifactRef: ContentArtifactRefV1;
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+  readonly fileName: string;
+  readonly resourcePolicy?: DocumentConversionResourcePolicyV1;
+  readonly documentServiceParser?: DraftDocumentServiceParserV1;
+  readonly signal?: AbortSignal;
+  readonly persistRawResponse?: PersistDocumentServiceRawResponseV1;
+}
 
 export class DocumentParserError extends Error {
   readonly code: string;

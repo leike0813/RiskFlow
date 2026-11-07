@@ -10,3 +10,4 @@ export * from "./retrieval/index.js";
 export * from "./risk-flow/index.js";
 export * from "./scoring-rules/runtime.js";
 export * from "./warning/index.js";
+export * from "./engineering-data/source-ingestion/index.js";

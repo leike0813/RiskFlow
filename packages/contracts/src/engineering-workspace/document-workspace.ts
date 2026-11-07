@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { IdentifierSchema, IsoDateTimeSchema } from "../common/index.js";
 import {
-  ProjectRevisionRefV1Schema,
   SourceVersionRefV1Schema,
-  SpatialScopeRefV1Schema,
+  ContentArtifactRefV1Schema,
+  SourceIngestionWorkspaceRefV1Schema,
 } from "../ports/index.js";
+import { SourceWorkspaceMetadataV1Schema } from "./source-metadata.js";
+export {
+  SourceWorkspaceMetadataV1Schema,
+  type SourceWorkspaceMetadataV1,
+} from "./source-metadata.js";
 import {
   SOURCE_FILE_MAX_BYTES_V1,
   SOURCE_FILE_MEDIA_TYPES_V1,
@@ -19,18 +24,6 @@ export const SOURCE_IMPORT_LIMITS_V1 = {
   processingConcurrency: 1,
 } as const;
 const text = z.string().trim().min(1).max(500);
-export const SourceWorkspaceMetadataV1Schema = z.strictObject({
-  name: SourceFileUploadPayloadV1Schema.shape.sourceItemName.optional(),
-  category: SourceFileUploadPayloadV1Schema.shape.sourceCategory.optional(),
-  documentType: SourceFileUploadPayloadV1Schema.shape.documentType.optional(),
-  sourceOrganization: SourceFileUploadPayloadV1Schema.shape.sourceOrganization,
-  formedAt: IsoDateTimeSchema.optional(),
-  externalVersion: text.optional(),
-  occurredAt: IsoDateTimeSchema.optional(),
-  projectRevisionRef: ProjectRevisionRefV1Schema.optional(),
-  spatialScopeRef: SpatialScopeRefV1Schema.optional(),
-});
-export type SourceWorkspaceMetadataV1 = z.infer<typeof SourceWorkspaceMetadataV1Schema>;
 export const SourceImportStatusV1Schema = z.enum([
   "draft",
   "queued",
@@ -48,6 +41,9 @@ export const SourceImportItemV1Schema = z.strictObject({
   metadata: SourceWorkspaceMetadataV1Schema,
   status: SourceImportStatusV1Schema,
   uploaded: z.boolean(),
+  parseStatus: z.enum(["queued", "running", "succeeded", "failed"]).optional(),
+  parsedBodyRef: ContentArtifactRefV1Schema.optional(),
+  ingestionRef: SourceIngestionWorkspaceRefV1Schema.optional(),
   sourceVersionRef: SourceVersionRefV1Schema.optional(),
   error: z.strictObject({ code: text, message: text.optional() }).optional(),
 });

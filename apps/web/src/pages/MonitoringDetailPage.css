@@ -1,4 +1,10 @@
 /* 监测序列详情页布局 */
+.pjmon-page-header {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
 .pjmon-chart-row {
   margin-bottom: var(--space-2);
 }
@@ -19,6 +25,13 @@
   color: var(--text-2);
   font-size: var(--text-sm);
   text-align: center;
+}
+
+.pjmon-empty-action {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .pjmon-head {
@@ -95,4 +108,76 @@
 .pjmon-action:hover {
   border-color: var(--blue);
   color: var(--blue);
+}
+
+.pjmon-freeze {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) auto;
+  align-items: end;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.pjmon-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.pjmon-field .ant-select {
+  width: 100%;
+}
+
+.pjmon-field small {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.pjmon-input {
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--text-md);
+}
+
+.pjmon-form-grid,
+.pjmon-policy-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.pjmon-policy-check {
+  margin-top: var(--space-4);
+}
+
+.pjmon-errors {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--error);
+  border-radius: var(--radius-sm);
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: var(--text-sm);
+}
+
+.pjmon-errors ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+@media (max-width: 48rem) {
+  .pjmon-freeze {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -5,17 +5,28 @@ import { parse as parseCsvRecords } from "csv-parse/sync";
 import { XMLParser } from "fast-xml-parser";
 import { unzipSync } from "fflate";
 
+import { ArtifactRefV1Schema } from "@riskflow/core/artifacts";
+import { IdentifierSchema } from "@riskflow/contracts/common";
+import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
+
 import {
+  bindParsedDocumentBody,
+  DraftParsedDocumentBodyV1Schema,
   type NormalizedBlockV1,
   type ParsedDocumentV1,
   type DocumentInputKindV1,
+  type DraftParsedDocumentBodyV1,
 } from "@riskflow/core/engineering-data/document-conversion";
 
 import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
   DocumentParserError,
   type DocumentConversionResourcePolicyV1,
+  type DocumentParserInputV1,
   type DocumentParserContextV1,
+  type DraftDocumentServiceParserOutcomeV1,
+  type DraftDocumentParserContextV1,
+  type ParseDraftDocumentInputV1,
   parseResourcePolicy,
 } from "./schema.js";
 import { parseMarkdown } from "./markdown.js";
@@ -41,7 +52,7 @@ const mediaTypes: Record<DocumentInputKindV1, readonly string[]> = {
   "ocr-layout": ["application/json", "application/vnd.riskflow.ocr-layout+json"],
 };
 
-const ensureContext = (context: DocumentParserContextV1): void => {
+const ensureContext = (context: DocumentParserInputV1): void => {
   if (!mediaTypes[context.inputKind].includes(context.mediaType)) {
     throw new DocumentParserError("MEDIA_TYPE_UNSUPPORTED", "media type does not match input kind");
   }
@@ -58,28 +69,17 @@ const bytesText = (bytes: Uint8Array, maxBytes: number): string => {
 };
 
 const base = (
-  context: DocumentParserContextV1,
+  context: DocumentParserInputV1,
   blocks: readonly NormalizedBlockV1[],
   inputBytes: number,
-): ParsedDocumentV1 => {
-  const value = {
-    schemaVersion: "1" as const,
+): DraftParsedDocumentBodyV1 =>
+  DraftParsedDocumentBodyV1Schema.parse({
+    schemaVersion: "1",
     inputKind: context.inputKind,
-    sourceVersionRef: context.source.sourceVersionRef,
-    sourceArtifactRef: context.source.sourceArtifactRef,
-    sourceId: context.source.sourceId,
-    spatialScopeRefs: context.source.spatialScopeRefs,
-    metadata: {
-      projectId: context.source.projectId,
-      sourceId: context.source.sourceId,
-      sourceItemId: context.source.sourceItemId,
-      mediaType: context.mediaType,
-    },
+    mediaType: context.mediaType,
     blocks: [...blocks],
     inputBytes,
-  };
-  return value;
-};
+  });
 
 const blockId = (kind: string, ...parts: readonly (string | number)[]): string =>
   `${kind}-${parts.map((part) => String(part).replace(/[^A-Za-z0-9_]/gu, "_")).join("-")}`;
@@ -477,11 +477,11 @@ const pushBlock = (
   blocks.push(block);
 };
 
-export const parseDocx = (
+const parseDocxBody = (
   bytes: Uint8Array,
-  context: DocumentParserContextV1,
+  context: DocumentParserInputV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
-): ParsedDocumentV1 => {
+): DraftParsedDocumentBodyV1 => {
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   if (bytes.byteLength > policy.maxInputBytes) {
@@ -718,6 +718,13 @@ export const parseDocx = (
   return base(context, blocks, bytes.byteLength);
 };
 
+export const parseDocx = (
+  bytes: Uint8Array,
+  context: DocumentParserContextV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): ParsedDocumentV1 =>
+  bindParsedDocumentBody(parseDocxBody(bytes, context, configuredPolicy), context.source);
+
 const stableComponent = (value: string, fallback: string): string => {
   const normalized = value
     .trim()
@@ -726,11 +733,11 @@ const stableComponent = (value: string, fallback: string): string => {
   return normalized.length > 0 ? normalized : fallback;
 };
 
-export const parseTextPdf = async (
+const parseTextPdfBody = async (
   bytes: Uint8Array,
-  context: DocumentParserContextV1,
+  context: DocumentParserInputV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
-): Promise<ParsedDocumentV1> => {
+): Promise<DraftParsedDocumentBodyV1> => {
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   if (bytes.byteLength > policy.maxInputBytes) {
@@ -827,6 +834,13 @@ export const parseTextPdf = async (
   }
   return base(context, blocks, bytes.byteLength);
 };
+
+export const parseTextPdf = async (
+  bytes: Uint8Array,
+  context: DocumentParserContextV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): Promise<ParsedDocumentV1> =>
+  bindParsedDocumentBody(await parseTextPdfBody(bytes, context, configuredPolicy), context.source);
 
 type ScalarValue = string | number | boolean | null;
 
@@ -1004,11 +1018,11 @@ const preflightCsv = (text: string, policy: DocumentConversionResourcePolicyV1):
   }
 };
 
-export const parseXlsx = async (
+const parseXlsxBody = async (
   bytes: Uint8Array,
-  context: DocumentParserContextV1,
+  context: DocumentParserInputV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
-): Promise<ParsedDocumentV1> => {
+): Promise<DraftParsedDocumentBodyV1> => {
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   if (bytes.byteLength > policy.maxInputBytes) {
@@ -1119,11 +1133,18 @@ export const parseXlsx = async (
   return base(context, blocks, bytes.byteLength);
 };
 
-export const parseCsv = (
+export const parseXlsx = async (
   bytes: Uint8Array,
   context: DocumentParserContextV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
-): ParsedDocumentV1 => {
+): Promise<ParsedDocumentV1> =>
+  bindParsedDocumentBody(await parseXlsxBody(bytes, context, configuredPolicy), context.source);
+
+const parseCsvBody = (
+  bytes: Uint8Array,
+  context: DocumentParserInputV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): DraftParsedDocumentBodyV1 => {
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   const text = bytesText(bytes, policy.maxInputBytes);
@@ -1209,11 +1230,18 @@ export const parseCsv = (
   return base(context, blocks, bytes.byteLength);
 };
 
-export const parseTextPlain = (
+export const parseCsv = (
   bytes: Uint8Array,
   context: DocumentParserContextV1,
   configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
-): ParsedDocumentV1 => {
+): ParsedDocumentV1 =>
+  bindParsedDocumentBody(parseCsvBody(bytes, context, configuredPolicy), context.source);
+
+const parseTextPlainBody = (
+  bytes: Uint8Array,
+  context: DocumentParserInputV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): DraftParsedDocumentBodyV1 => {
   ensureContext(context);
   const policy = parseResourcePolicy(configuredPolicy);
   const text = bytesText(bytes, policy.maxInputBytes);
@@ -1272,6 +1300,165 @@ export const parseTextPlain = (
     throw new DocumentParserError("FORMAT_INVALID", "text document has no content");
   }
   return base(context, blocks, bytes.byteLength);
+};
+
+export const parseTextPlain = (
+  bytes: Uint8Array,
+  context: DocumentParserContextV1,
+  configuredPolicy: DocumentConversionResourcePolicyV1 = DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+): ParsedDocumentV1 =>
+  bindParsedDocumentBody(parseTextPlainBody(bytes, context, configuredPolicy), context.source);
+
+const DRAFT_PARSE_DEADLINE_MS = 120_000;
+const draftInputKinds: Readonly<
+  Record<string, { readonly kind: DocumentInputKindV1; readonly format?: "plain" | "markdown" }>
+> = {
+  "text/plain": { kind: "text-plain", format: "plain" },
+  "text/markdown": { kind: "text-plain", format: "markdown" },
+  "text/csv": { kind: "csv" },
+  "application/csv": { kind: "csv" },
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": { kind: "xlsx" },
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": { kind: "docx" },
+  "application/pdf": { kind: "text-pdf" },
+  "image/png": { kind: "ocr-layout" },
+  "image/jpeg": { kind: "ocr-layout" },
+};
+
+export const parseDraftStructuredDocumentBody = async (
+  bytes: Uint8Array,
+  context: DocumentParserInputV1,
+  policy: DocumentConversionResourcePolicyV1,
+): Promise<DraftParsedDocumentBodyV1> => {
+  switch (context.inputKind) {
+    case "text-plain":
+      return parseTextPlainBody(bytes, context, policy);
+    case "docx":
+      return parseDocxBody(bytes, context, policy);
+    case "text-pdf":
+      return parseTextPdfBody(bytes, context, policy);
+    case "xlsx":
+      return parseXlsxBody(bytes, context, policy);
+    case "csv":
+      return parseCsvBody(bytes, context, policy);
+    case "ocr-layout":
+      throw new DocumentParserError(
+        "OCR_DELEGATED_TO_C13",
+        "OCR layout conversion is owned by C13",
+      );
+  }
+};
+
+/** 从真实原件与草稿身份解析正文；不登记、不生成正式资料版本。 */
+export const parseDraftDocument = async (
+  input: ParseDraftDocumentInputV1,
+): Promise<DraftDocumentServiceParserOutcomeV1> => {
+  const draftRef = input.draftRef;
+  if (
+    typeof draftRef !== "object" ||
+    draftRef === null ||
+    !IdentifierSchema.safeParse(draftRef.batchId).success ||
+    !IdentifierSchema.safeParse(draftRef.itemId).success ||
+    !IdentifierSchema.safeParse(input.projectId).success ||
+    typeof input.mediaType !== "string" ||
+    typeof input.fileName !== "string" ||
+    input.fileName.trim().length === 0 ||
+    input.fileName.length > 512 ||
+    // eslint-disable-next-line no-control-regex -- 草稿文件名必须拒绝路径和控制字符。
+    /[\u0000-\u001f\u007f/\\]/u.test(input.fileName)
+  ) {
+    throw new DocumentParserError("DRAFT_INPUT_INVALID", "draft parser input is invalid");
+  }
+  const sourceArtifact = ContentArtifactRefV1Schema.safeParse(input.sourceArtifactRef);
+  if (!sourceArtifact.success || !(input.bytes instanceof Uint8Array)) {
+    throw new DocumentParserError("DRAFT_INPUT_INVALID", "draft parser input is invalid");
+  }
+  const mediaType = input.mediaType.trim().toLowerCase();
+  const definition = draftInputKinds[mediaType];
+  if (definition === undefined) {
+    throw new DocumentParserError("MEDIA_TYPE_UNSUPPORTED", "draft media type is not supported");
+  }
+  const policy = parseResourcePolicy(input.resourcePolicy);
+  if (input.bytes.byteLength === 0 || input.bytes.byteLength > policy.maxInputBytes) {
+    throw new DocumentParserError(
+      "INPUT_LIMIT_EXCEEDED",
+      "input exceeds policy limit",
+      false,
+      undefined,
+      input.bytes.byteLength,
+    );
+  }
+  const format =
+    definition.kind === "text-plain"
+      ? mediaType === "text/markdown" || /\.md$/iu.test(input.fileName)
+        ? "markdown"
+        : "plain"
+      : definition.format;
+  const context: DraftDocumentParserContextV1 = {
+    draftRef: { batchId: draftRef.batchId, itemId: draftRef.itemId },
+    projectId: input.projectId,
+    sourceArtifactRef: sourceArtifact.data,
+    fileName: input.fileName,
+    inputKind: definition.kind,
+    mediaType,
+    ...(format === undefined ? {} : { format }),
+  };
+  if (!["docx", "text-pdf", "ocr-layout"].includes(definition.kind)) {
+    const parsedBody = await parseDraftStructuredDocumentBody(input.bytes, context, policy);
+    return {
+      parsedBody,
+      additionalParentArtifactRefs: [],
+      diagnostic: { schemaVersion: "1", parser: definition.kind, draftRef: context.draftRef },
+    };
+  }
+  if (input.documentServiceParser === undefined) {
+    throw new DocumentParserError(
+      "MINERU_DEPLOYMENT_NOT_FOUND",
+      "document service parser is not configured",
+    );
+  }
+  if (input.persistRawResponse === undefined) {
+    throw new DocumentParserError(
+      "MINERU_ARTIFACT_PERSISTENCE_FAILED",
+      "draft document service requires durable raw responses",
+      true,
+    );
+  }
+  const outcome = await input.documentServiceParser.parseDraft({
+    kind: "draft",
+    draftRef: context.draftRef,
+    projectId: context.projectId,
+    sourceArtifactRef: context.sourceArtifactRef,
+    inputKind: context.inputKind,
+    mediaType: context.mediaType,
+    fileName: context.fileName,
+    bytes: input.bytes,
+    deadlineAt: new Date(Date.now() + DRAFT_PARSE_DEADLINE_MS).toISOString(),
+    resourcePolicy: policy,
+    signal: input.signal,
+    persistRawResponse: input.persistRawResponse,
+  });
+  const parsedBody = DraftParsedDocumentBodyV1Schema.safeParse(outcome.parsedBody);
+  if (
+    !parsedBody.success ||
+    parsedBody.data.inputKind !== definition.kind ||
+    parsedBody.data.mediaType !== mediaType ||
+    parsedBody.data.inputBytes !== input.bytes.byteLength
+  ) {
+    throw new DocumentParserError(
+      "PARSED_DOCUMENT_BODY_MISMATCH",
+      "document service body does not match the draft input",
+    );
+  }
+  const parents = outcome.additionalParentArtifactRefs.map((reference) =>
+    ArtifactRefV1Schema.parse(reference),
+  );
+  return {
+    parsedBody: parsedBody.data,
+    additionalParentArtifactRefs: parents,
+    diagnostic: JSON.parse(
+      JSON.stringify(outcome.diagnostic),
+    ) as DraftDocumentServiceParserOutcomeV1["diagnostic"],
+  };
 };
 
 export const parseStructuredDocument = async (

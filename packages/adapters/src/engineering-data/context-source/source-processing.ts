@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TextDecoder } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 import {
   SourceProcessingViewV1Schema,
   type SourceProcessingViewV1,
@@ -13,6 +14,7 @@ import {
   type StructuredDocumentInputV1,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
+import { SourceIngestionDraftBodyV1Schema } from "@riskflow/core/engineering-data/source-ingestion";
 import type { AgentTaskSnapshotV1 } from "@riskflow/core/agent-runtime";
 import { CleaningPreparationManifestV1Schema } from "@riskflow/core/engineering-data/cleaning";
 import {
@@ -89,6 +91,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     issuedAt: string;
     authorization: import("@riskflow/contracts/ports").AuthorizationContextV1;
     sourceVersionRef: SourceVersionRefV1;
+    parsedBodyRef?: import("@riskflow/contracts/ports").ContentArtifactRefV1;
   }) {
     const source = await this.options.source.readSourceVersion(
       request.projectId,
@@ -110,26 +113,73 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
       inputKind === "text-plain"
         ? await this.#textFormat(source, request.authorization, request.commandId, request.issuedAt)
         : undefined;
-    return this.options.converter.convert({
-      schemaVersion: "1",
-      conversionId: `source-parse-${key}`,
-      idempotencyKey: request.idempotencyKey,
-      runId: `source-parse-${key}`,
-      threadId: `source-parse-${key}`,
-      issuedAt: request.issuedAt,
-      deadlineAt: new Date(Date.parse(request.issuedAt) + 120000).toISOString(),
-      projectId: request.projectId,
-      actorId: request.authorization.actorId,
-      authorization: request.authorization,
-      sourceVersionRef: request.sourceVersionRef,
-      sourceArtifactRef: source.sourceArtifactRef,
-      mediaType,
-      input:
-        inputKind === "text-plain" ? { kind: inputKind, format: format! } : { kind: inputKind },
-      conversionPolicyRef: this.options.conversionPolicyRef,
-      qualityPolicyRef: this.options.qualityPolicyRef,
-      converterDeploymentRef: this.options.converterDeploymentRef,
-    });
+    let control: import("../document-conversion/structured-document-converter.js").StructuredDocumentConversionControlV1 =
+      {};
+    if (request.parsedBodyRef) {
+      const handle = await this.options.artifactStore.open(
+        ArtifactReadRequestV1Schema.parse({
+          schemaVersion: "1",
+          requestId: request.commandId + ":draft-body",
+          idempotencyKey: request.commandId + ":draft-body",
+          projectId: request.projectId,
+          actorId: request.authorization.actorId,
+          requestedAt: request.issuedAt,
+          artifactRef: request.parsedBodyRef,
+          purposeCode: "source-ingestion-draft-body",
+          requiredCapability: "engineering-data.write",
+          authorization: request.authorization,
+        }),
+      );
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of handle.content) {
+        size += chunk.byteLength;
+        if (size > 16 * 1024 * 1024) throw denied();
+        chunks.push(Buffer.from(chunk));
+      }
+      await handle.completed;
+      const draft = SourceIngestionDraftBodyV1Schema.parse(
+        JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      );
+      if (
+        draft.projectId !== request.projectId ||
+        !isDeepStrictEqual(draft.sourceArtifactRef, source.sourceArtifactRef) ||
+        !same(draft.conversionPolicyRef, this.options.conversionPolicyRef) ||
+        !same(draft.qualityPolicyRef, this.options.qualityPolicyRef) ||
+        !same(draft.converterDeploymentRef, this.options.converterDeploymentRef)
+      )
+        throw denied();
+      control = {
+        parsedBody: draft.parsedBody,
+        additionalParentArtifactRefs: [
+          request.parsedBodyRef,
+          ...draft.additionalParentArtifactRefs,
+        ],
+      };
+    }
+    return this.options.converter.convert(
+      {
+        schemaVersion: "1",
+        conversionId: `source-parse-${key}`,
+        idempotencyKey: request.idempotencyKey,
+        runId: `source-parse-${key}`,
+        threadId: `source-parse-${key}`,
+        issuedAt: request.issuedAt,
+        deadlineAt: new Date(Date.parse(request.issuedAt) + 120000).toISOString(),
+        projectId: request.projectId,
+        actorId: request.authorization.actorId,
+        authorization: request.authorization,
+        sourceVersionRef: request.sourceVersionRef,
+        sourceArtifactRef: source.sourceArtifactRef,
+        mediaType,
+        input:
+          inputKind === "text-plain" ? { kind: inputKind, format: format! } : { kind: inputKind },
+        conversionPolicyRef: this.options.conversionPolicyRef,
+        qualityPolicyRef: this.options.qualityPolicyRef,
+        converterDeploymentRef: this.options.converterDeploymentRef,
+      },
+      control,
+    );
   }
 
   async #textFormat(

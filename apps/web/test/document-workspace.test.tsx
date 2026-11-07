@@ -2,14 +2,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SourceImportItemV1 } from "@riskflow/contracts/engineering-workspace";
 
+import { C09HttpError } from "../src/api/http.js";
+import { readSourceIngestionOriginal } from "../src/api/sourceIngestion";
 import {
+  documentWorkspaceParams,
   matchRecoveryFiles,
   mergeMetadata,
   prepareNewImport,
   prepareRecoveryImport,
   readerPagesReducer,
   uploadStagedFiles,
+  withDocumentFileName,
 } from "../src/pages/DocumentWorkspace";
+import { documentTypeOptions } from "../src/pages/SourceIngestionReview";
 
 const item = (
   itemId: string,
@@ -28,6 +33,24 @@ const item = (
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+const originalPage = (value: {
+  readonly byteLength: number;
+  readonly contentBase64: string;
+  readonly nextOffset?: number;
+}): Response =>
+  new Response(
+    JSON.stringify({
+      kind: "succeeded",
+      result: {
+        kind: "source-original",
+        fileName: "监测记录.txt",
+        mediaType: "text/plain",
+        ...value,
+      },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
 
 describe("工程资料工作区局部交互", () => {
   it("打开导入确认时冻结批次和项目标识，未提交不发出写入", () => {
@@ -142,5 +165,89 @@ describe("工程资料工作区局部交互", () => {
       documentType: "log",
       category: "monitoring-report",
     });
+  });
+
+  it("资料名称缺省时回退原文件名，固定分类保留旧值但不再扩展选项", () => {
+    expect(withDocumentFileName({}, "监测记录.xlsx")).toEqual({ name: "监测记录.xlsx" });
+    expect(withDocumentFileName({ name: "现场记录" }, "监测记录.xlsx")).toEqual({
+      name: "现场记录",
+    });
+
+    const current = documentTypeOptions("旧版自由类型");
+    expect(current[0]).toEqual({
+      value: "旧版自由类型",
+      label: "旧版自由类型（历史值）",
+      disabled: true,
+    });
+    expect(current.filter((entry) => !entry.disabled).map((entry) => entry.value)).not.toContain(
+      "旧版自由类型",
+    );
+  });
+
+  it("资料目录与详情共用导航状态并保留监测返回目标", () => {
+    const query = documentWorkspaceParams({
+      search: "监测",
+      filter: "parsed",
+      section: "drafts",
+      importCursor: "cursor-1",
+      returnTarget: "monitoring-import",
+    });
+    expect(query.get("return")).toBe("monitoring-import");
+    expect(query.get("section")).toBe("drafts");
+    expect(query.get("importCursor")).toBe("cursor-1");
+    expect(query.get("search")).toBe("监测");
+
+    const plain = documentWorkspaceParams({
+      search: "",
+      filter: "all",
+      section: "library",
+    });
+    expect(plain.toString()).toBe("");
+  });
+
+  it("原件按 nextOffset 严格前进地读取并合成完整字节", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        readonly payload: { readonly offset?: number };
+      };
+      return (body.payload.offset ?? 0) === 0
+        ? originalPage({ byteLength: 6, contentBase64: "YWJj", nextOffset: 3 })
+        : originalPage({ byteLength: 6, contentBase64: "ZGVm" });
+    });
+
+    const original = await readSourceIngestionOriginal("project-1", "workspace-1", "source-1");
+
+    expect(await original.blob.text()).toBe("abcdef");
+    expect(original.fileName).toBe("监测记录.txt");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("偏移不前进或页数超限时拒绝返回不完整原件", async () => {
+    const stalled = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        originalPage({ byteLength: 6, contentBase64: "YWJj", nextOffset: 0 }),
+      );
+    await expect(
+      readSourceIngestionOriginal("project-1", "workspace-1", "source-1"),
+    ).rejects.toBeInstanceOf(C09HttpError);
+    expect(stalled).toHaveBeenCalledTimes(1);
+
+    stalled.mockClear();
+    stalled.mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        readonly payload: { readonly offset?: number };
+      };
+      const offset = body.payload.offset ?? 0;
+      return originalPage({
+        byteLength: 100,
+        contentBase64: "YQ==",
+        nextOffset: offset + 1,
+      });
+    });
+    await expect(
+      readSourceIngestionOriginal("project-1", "workspace-1", "source-1"),
+    ).rejects.toBeInstanceOf(C09HttpError);
+    expect(stalled).toHaveBeenCalledTimes(40);
   });
 });

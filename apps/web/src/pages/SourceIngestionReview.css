@@ -1,0 +1,336 @@
+.sir-review {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.sir-heading,
+.sir-toolbar,
+.sir-actions,
+.sir-field-heading,
+.sir-location-empty,
+.sir-preview-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.sir-heading h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+}
+
+.sir-note {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  overflow-wrap: anywhere;
+}
+
+.sir-source-list,
+.sir-columns,
+.sir-corrections,
+.sir-issue-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sir-source-row,
+.sir-column-row,
+.sir-corrections > li,
+.sir-issue-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(13rem, 22rem);
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.sir-source-row > span,
+.sir-column-row > div,
+.sir-correction-copy,
+.sir-issue-list > li > div {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.sir-source-row small,
+.sir-column-row small,
+.sir-issue-list small,
+.sir-correction-copy span {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.sir-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.sir-field-grid--plan {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.sir-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.sir-field--wide {
+  flex: 1 1 30rem;
+  width: 100%;
+}
+
+.sir-field .ant-select,
+.sir-field .ant-input-number {
+  width: 100%;
+}
+
+.sir-location-editor,
+.sir-location-empty {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.sir-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.sir-pane {
+  min-width: 0;
+}
+
+.sir-pane h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+}
+
+.sir-original,
+.sir-parsed {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-bottom: var(--space-5);
+}
+
+.sir-parsed h4 {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+}
+
+.sir-original-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.sir-original-text {
+  max-height: 26rem;
+  padding: var(--space-3);
+  overflow: auto;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sir-original-image {
+  max-width: 100%;
+  height: auto;
+}
+
+.sir-original-pdf {
+  width: 100%;
+  min-height: 26rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.sir-original-error {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+.sir-blocks {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 26rem;
+  overflow: auto;
+}
+
+.sir-blocks article {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.sir-blocks p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sir-table-scroll {
+  max-width: 100%;
+  max-height: 34rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.sir-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sir-source-table,
+.sir-preview-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.sir-source-table th,
+.sir-source-table td,
+.sir-preview-table th,
+.sir-preview-table td {
+  min-width: 7rem;
+  max-width: 24rem;
+  padding: var(--space-2);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sir-source-table thead th,
+.sir-preview-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-subtle);
+}
+
+.sir-source-table tbody th,
+.sir-preview-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--card);
+}
+
+.sir-preview-table caption {
+  padding: var(--space-3);
+  color: var(--text-2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.sir-issue-list > li {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.sir-issue-list > li > ul {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--text-2);
+}
+
+.sir-corrections > li {
+  align-items: start;
+}
+
+.sir-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: var(--space-4);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.sir-actions > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.sir-review button:focus-visible,
+.sir-review a:focus-visible,
+.sir-review [tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 78rem) {
+  .sir-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 48rem) {
+  .sir-source-row,
+  .sir-column-row,
+  .sir-corrections > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sir-source-row .ant-select,
+  .sir-column-row .ant-select {
+    width: 100%;
+  }
+
+  .sir-actions {
+    position: static;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sir-review *,
+  .sir-review *::before,
+  .sir-review *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

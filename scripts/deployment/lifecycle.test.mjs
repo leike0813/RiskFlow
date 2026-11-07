@@ -85,6 +85,8 @@ describe("Outbox 事件闭合清单", () => {
     const registry = new OutboxDispatchRegistryV1();
     expect(registry.missingConsumers()).toEqual([
       "engineering.inputs-ready.v1",
+      "engineering.monitoring-import-requested.v1",
+      "engineering.source-import-processing-requested.v1",
       "identification.risk-record-accepted.v1",
       "knowledge.identification-basis-published.v1",
       "review.review-resolved.v1",

@@ -1,16 +1,24 @@
+import { createHash } from "node:crypto";
+
 import { ArtifactRefV1Schema, type ArtifactRefV1 } from "@riskflow/core/artifacts";
 import type { JsonValue } from "@riskflow/core/persistence";
-import { UnrecognizedTableImageRefV1Schema } from "@riskflow/core/engineering-data/document-conversion";
+import {
+  bindParsedDocumentBody,
+  ParsedDocumentV1Schema,
+  UnrecognizedTableImageRefV1Schema,
+} from "@riskflow/core/engineering-data/document-conversion";
 
 import {
   DocumentServiceParserError,
+  type DraftDocumentServiceParserOutcomeV1,
+  type DraftDocumentServiceParserRequestV1,
   type DocumentServiceParserOutcomeV1,
   type DocumentServiceParserRequestV1,
 } from "../structured-document-converter.js";
 import { readDocumentPackage } from "../parsers.js";
-import { preflightMineruSource } from "./source.js";
-import { normalizeMineruMiddle, type TableImageResolver } from "./normalization.js";
-import { normalizeOfficialMineruLayout } from "./official-normalization.js";
+import { preflightMineruSourceBody, type MineruParserContextV1 } from "./source.js";
+import { normalizeMineruMiddleBody, type TableImageResolver } from "./normalization.js";
+import { normalizeOfficialMineruLayoutBody } from "./official-normalization.js";
 import {
   MINERU_ERROR_CODES_V1,
   MINERU_OFFICIAL_TRANSFER_ORIGINS,
@@ -45,11 +53,8 @@ const sameRef = (
   right: { entityId: string; versionId: string },
 ) => left.entityId === right.entityId && left.versionId === right.versionId;
 
-const sourceFormat = (
-  request: DocumentServiceParserRequestV1,
-): { extension: string; scanned: boolean } => {
-  const { kind } = request.command.input;
-  const media = request.command.mediaType;
+const sourceFormat = (request: MineruParserContextV1): { extension: string; scanned: boolean } => {
+  const { inputKind: kind, mediaType: media } = request;
   if (
     kind === "docx" &&
     media === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -156,29 +161,48 @@ export interface CreateMineruDocumentParserOptionsV1 {
   readonly fetch?: typeof fetch;
 }
 
+interface MineruExecutionRequestV1 extends MineruParserContextV1 {
+  readonly operationId: string;
+  readonly deadlineAt: string;
+  readonly signal: AbortSignal | undefined;
+  readonly persistRawResponse: (response: {
+    readonly attempt: number;
+    readonly httpStatus: number;
+    readonly maxBytes: number;
+    readonly bytes: Uint8Array;
+    readonly trace: JsonValue;
+  }) => Promise<{ readonly artifactRef: ArtifactRefV1; readonly bytes: Uint8Array }>;
+  readonly draftIdentity?:
+    | {
+        readonly draftRef: Readonly<{ batchId: string; itemId: string }>;
+        readonly projectId: string;
+        readonly sourceArtifactRef: DraftDocumentServiceParserRequestV1["sourceArtifactRef"];
+      }
+    | undefined;
+}
+
 export const createMineruDocumentParser = (
   options: CreateMineruDocumentParserOptionsV1,
-): { parse(request: DocumentServiceParserRequestV1): Promise<DocumentServiceParserOutcomeV1> } => {
+): {
+  parse(request: DocumentServiceParserRequestV1): Promise<DocumentServiceParserOutcomeV1>;
+  parseDraft(
+    request: DraftDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1>;
+} => {
   const config = MineruConfigV1Schema.parse(options.config);
   const fetchImpl = options.fetch ?? fetch;
   const slots = new RequestSlots(config.maxConcurrentRequests);
   const token =
     config.credentialRef === null ? undefined : options.credentials?.[config.credentialRef];
 
-  const parse = async (
-    request: DocumentServiceParserRequestV1,
-  ): Promise<DocumentServiceParserOutcomeV1> => {
-    const { command } = request;
+  const execute = async (
+    request: MineruExecutionRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1 & { readonly title?: string }> => {
+    const { operationId, deadlineAt } = request;
     const startedAt = new Date().toISOString();
     const state: ResponseBudget & { taskId?: string } = { consumed: 0, sequence: 0, pollCount: 0 };
     const isOfficial = config.protocol === "official-v4";
     let remoteCancellationAttempted = false;
-    if (
-      !sameRef(command.converterDeploymentRef, config.deploymentRef) ||
-      !sameRef(command.qualityPolicyRef, config.qualityPolicyRef)
-    ) {
-      throw failure("deploymentMismatch");
-    }
     if (config.credentialRef !== null && (token === undefined || token.trim() === "")) {
       throw failure("deploymentMismatch", { credential: "missing" });
     }
@@ -190,8 +214,8 @@ export const createMineruDocumentParser = (
         maxInputBytes: inputLimit,
       });
     }
-    if (!/^[A-Za-z0-9_.-]{1,128}$/u.test(command.conversionId)) throw failure("inputInvalid");
-    const deadline = Date.parse(command.deadlineAt);
+    if (!/^[A-Za-z0-9_.-]{1,128}$/u.test(operationId)) throw failure("inputInvalid");
+    const deadline = Date.parse(deadlineAt);
     const remainingMs = deadline - Date.now();
     if (!Number.isFinite(remainingMs) || remainingMs <= 0) throw failure("timeout");
     const deadlineController = new AbortController();
@@ -211,7 +235,7 @@ export const createMineruDocumentParser = (
     const parents: ArtifactRefV1[] = [];
     try {
       if (control.signal.aborted) throw controlFailure(control);
-      const sourceInfo = await preflightMineruSource(request);
+      const sourceInfo = await preflightMineruSourceBody(request);
       if (
         sourceInfo.pageCount !== undefined &&
         sourceInfo.pageCount > request.resourcePolicy.maxPdfPages
@@ -332,14 +356,14 @@ export const createMineruDocumentParser = (
       let taskIdentity: string;
       if (isOfficial) {
         const base = new URL(config.endpoint);
-        const fileName = `${command.conversionId}.${file.extension}`;
+        const fileName = `${operationId}.${file.extension}`;
         const created = await jsonRequest(
           new URL("/api/v4/file-urls/batch", base).toString(),
           {
             method: "POST",
             headers: requestHeaders(true),
             body: JSON.stringify({
-              files: [{ name: fileName, data_id: command.conversionId, is_ocr: file.scanned }],
+              files: [{ name: fileName, data_id: operationId, is_ocr: file.scanned }],
               model_version: "vlm",
               enable_table: true,
               enable_formula: true,
@@ -421,7 +445,7 @@ export const createMineruDocumentParser = (
             throw failure("protocolInvalid", { stage: "official.batch.poll" });
           }
           const result = record(results[0]);
-          if (result?.data_id !== command.conversionId || result.file_name !== fileName) {
+          if (result?.data_id !== operationId || result.file_name !== fileName) {
             throw failure("protocolInvalid", { stage: "official.batch.identity" });
           }
           if (result.state === "failed")
@@ -484,10 +508,10 @@ export const createMineruDocumentParser = (
           if (matches.length !== 1 || name === undefined || !/\.(?:png|jpe?g)$/iu.test(name))
             throw failure("protocolInvalid", { stage: "official.table-image-entry" });
           const mediaType = /\.png$/iu.test(name) ? "image/png" : "image/jpeg";
-          await preflightMineruSource({
+          await preflightMineruSourceBody({
             ...request,
             bytes: entries[name]!,
-            command: { ...command, mediaType },
+            mediaType,
           });
           images.set(
             src,
@@ -506,7 +530,7 @@ export const createMineruDocumentParser = (
         };
       } else {
         const base = new URL(config.endpoint);
-        const fileName = `${command.conversionId}.${file.extension}`;
+        const fileName = `${operationId}.${file.extension}`;
         const submitUrl = new URL("/v1/tasks", base);
         submitUrl.searchParams.set("filename", fileName);
         submitUrl.searchParams.set("tier", file.extension === "docx" ? "flash" : "standard");
@@ -582,13 +606,17 @@ export const createMineruDocumentParser = (
 
       if (control.signal.aborted) throw controlFailure(control);
       const normalized = isOfficial
-        ? normalizeOfficialMineruLayout(middle, request, config, sourceInfo, resolveTableImage)
-        : normalizeMineruMiddle(middle, request, config, sourceInfo);
+        ? normalizeOfficialMineruLayoutBody(middle, request, config, sourceInfo, resolveTableImage)
+        : normalizeMineruMiddleBody(middle, request, config, sourceInfo);
       if (control.signal.aborted) throw controlFailure(control);
+      const title =
+        "title" in normalized && typeof normalized.title === "string"
+          ? normalized.title
+          : undefined;
       return {
-        parsedDocument: normalized.parsedDocument,
+        parsedBody: normalized.parsedBody,
+        ...(title === undefined ? {} : { title }),
         additionalParentArtifactRefs: parents,
-        additionalEvidenceReferences: [],
         diagnostic: json({
           schemaVersion: "1",
           protocol: config.protocol,
@@ -602,6 +630,13 @@ export const createMineruDocumentParser = (
           startedAt,
           finishedAt: new Date().toISOString(),
           remoteCancellationConfirmed: false,
+          ...(request.draftIdentity === undefined
+            ? {}
+            : {
+                draftRef: request.draftIdentity.draftRef,
+                projectId: request.draftIdentity.projectId,
+                sourceArtifactRef: request.draftIdentity.sourceArtifactRef,
+              }),
           normalization: normalized.diagnostic,
         }),
       };
@@ -712,7 +747,66 @@ export const createMineruDocumentParser = (
     }
   };
 
-  return { parse };
+  const parse = async (
+    request: DocumentServiceParserRequestV1,
+  ): Promise<DocumentServiceParserOutcomeV1> => {
+    const { command } = request;
+    if (
+      !sameRef(command.converterDeploymentRef, config.deploymentRef) ||
+      !sameRef(command.qualityPolicyRef, config.qualityPolicyRef)
+    ) {
+      throw failure("deploymentMismatch");
+    }
+    const result = await execute({
+      operationId: command.conversionId,
+      deadlineAt: command.deadlineAt,
+      inputKind: command.input.kind,
+      mediaType: command.mediaType,
+      bytes: request.bytes,
+      resourcePolicy: request.resourcePolicy,
+      signal: request.signal,
+      persistRawResponse: request.persistRawResponse,
+    });
+    const bound = bindParsedDocumentBody(result.parsedBody, request.source);
+    return {
+      parsedDocument:
+        result.title === undefined
+          ? bound
+          : ParsedDocumentV1Schema.parse({
+              ...bound,
+              metadata: { ...bound.metadata, title: result.title },
+            }),
+      additionalParentArtifactRefs: result.additionalParentArtifactRefs,
+      additionalEvidenceReferences: [],
+      diagnostic: result.diagnostic,
+    };
+  };
+
+  const parseDraft = async (
+    request: DraftDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1> => {
+    const operationId = `draft_${createHash("sha256")
+      .update(JSON.stringify([request.draftRef, request.projectId, request.sourceArtifactRef]))
+      .digest("hex")
+      .slice(0, 48)}`;
+    return execute({
+      operationId,
+      deadlineAt: request.deadlineAt,
+      inputKind: request.inputKind,
+      mediaType: request.mediaType,
+      bytes: request.bytes,
+      resourcePolicy: request.resourcePolicy,
+      signal: request.signal,
+      persistRawResponse: request.persistRawResponse,
+      draftIdentity: {
+        draftRef: request.draftRef,
+        projectId: request.projectId,
+        sourceArtifactRef: request.sourceArtifactRef,
+      },
+    });
+  };
+
+  return { parse, parseDraft };
 };
 
 const controlFailure = (control: RequestControl): DocumentServiceParserError =>

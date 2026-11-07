@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1",
+  "policyRef": { "entityId": "source-ingestion-policy", "versionId": "v3" },
+  "definitionRef": { "entityId": "source-ingestion-definition", "versionId": "v3" },
+  "toolPolicyRef": { "entityId": "source-ingestion-tools", "versionId": "v1" },
+  "incrementSchemaRef": { "entityId": "source-ingestion-plan", "versionId": "v1" },
+  "validationPolicyRef": { "entityId": "source-ingestion-validation", "versionId": "v1" },
+  "catalogToolRef": { "entityId": "read-source-ingestion-catalog", "versionId": "v1" },
+  "sliceToolRef": { "entityId": "read-source-ingestion-slice", "versionId": "v1" },
+  "maxOutputTokensPerInvocation": 16384,
+  "budgetPolicy": {
+    "schemaVersion": "1",
+    "policyRef": { "entityId": "source-ingestion-budget", "versionId": "v3" },
+    "modelDeploymentRef": {
+      "entityId": "minimax-chat-acceptance",
+      "versionId": "flash-20261029-v1"
+    },
+    "promptTemplateRef": { "entityId": "source-ingestion-prompt", "versionId": "v2" },
+    "toolPolicyRef": { "entityId": "source-ingestion-tools", "versionId": "v1" },
+    "maxModelInvocations": 16,
+    "maxToolInvocations": 256,
+    "maxContextTokens": 1048576,
+    "maxInputBytes": 8388608,
+    "maxOutputTokens": 131072,
+    "maxOutputBytes": 2097152,
+    "maxCandidates": 3,
+    "maxObjects": 65536,
+    "maxSupplementarySearches": 0,
+    "maxCorrections": 2,
+    "maxTransientRetries": 1,
+    "maxConcurrentActions": 1,
+    "maxWallClockMs": 1800000
+  }
+}

@@ -32,6 +32,7 @@ import { safeErrorFields } from "../shared/page-shells/PageFrame.js";
 import { PageFrame, type PageRegionV1 } from "../shared/page-shells/PageFrame.js";
 import type { SessionChangePasswordInputV1, SessionLoginInputV1 } from "../api/http.js";
 import { useAgentDockContribution } from "../agent/AgentDock.js";
+import { projectPathWithSelector, selectorForProject } from "../api/context.js";
 
 export type AppPropsV1 = Readonly<{
   pathname?: string;
@@ -293,7 +294,7 @@ const routeContentFor = (input: {
     return (
       <>
         <PageFrame title={route.title} regions={gateRegion} state={{ kind: "empty" }} />
-        <section aria-label="开始使用">
+        <section className="app-start-guide" aria-label="开始使用">
           {input.systemAdministrator === true ? (
             <>
               <p>先创建工程负责人账号并开通工程，再由工程负责人登记工程信息和空间区段。</p>
@@ -533,9 +534,19 @@ const AppShellBody = ({
   const navigate = (routeId: string): void => {
     const target = registry.byId(routeId);
     if (target === undefined || target.path.includes(":")) return;
-    if (inRouter) routerNavigate?.(target.path);
+    const targetPath =
+      target.section === null
+        ? target.path
+        : projectPathWithSelector(
+            target.path,
+            selectorForProject(
+              context.projectId,
+              routerSearch ?? (typeof window === "undefined" ? "" : window.location.search),
+            ),
+          );
+    if (inRouter) routerNavigate?.(targetPath);
     else {
-      if (typeof window !== "undefined") window.history.pushState({}, "", target.path);
+      if (typeof window !== "undefined") window.history.pushState({}, "", targetPath);
       setSelfPathname(target.path);
     }
   };

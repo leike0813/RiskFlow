@@ -4,8 +4,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DocumentServiceParserError } from "../../../../src/engineering-data/document-conversion/structured-document-converter.js";
 import { createMineruDocumentParser } from "../../../../src/engineering-data/document-conversion/mineru/index.js";
+import { parseDraftDocument } from "../../../../src/engineering-data/document-conversion/index.js";
 import { MineruConfigV1Schema } from "../../../../src/engineering-data/document-conversion/mineru/schema.js";
-import { makeConfig, makeRequest, makeServiceHarness, middle, rawRef } from "./fixture.js";
+import {
+  makeConfig,
+  makeRequest,
+  makeServiceHarness,
+  middle,
+  pdfBytes,
+  rawRef,
+} from "./fixture.js";
 
 const jsonResponse = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status });
@@ -291,6 +299,86 @@ describe("MinerU transport protocols", () => {
     expect(
       outcome.parsedDocument.blocks.some((block) => block.text.includes("transport fixture")),
     ).toBe(true);
+  });
+
+  it("parses a typed draft and binds it to a formal source without a second parser call", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/v1/tasks?")) {
+        expect(init?.method).toBe("POST");
+        return jsonResponse({ task_id: "draft-task", status: "queued" }, 202);
+      }
+      if (url.endsWith("/v1/tasks/draft-task"))
+        return jsonResponse({ task_id: "draft-task", status: "completed" });
+      return jsonResponse({
+        task_id: "draft-task",
+        status: "completed",
+        files: [{ status: "completed", content: { middle_json: middle } }],
+      });
+    });
+    const harness = makeServiceHarness({
+      fetch,
+      command: { input: { kind: "text-pdf" } },
+    });
+    const formalParse = vi.spyOn(harness.documentServiceParser, "parse");
+    const draft = await parseDraftDocument({
+      draftRef: { batchId: "batch_1", itemId: "item_1" },
+      projectId: "project_1",
+      sourceArtifactRef: harness.command.sourceArtifactRef,
+      bytes: pdfBytes,
+      mediaType: "application/pdf",
+      fileName: "监测资料.pdf",
+      documentServiceParser: harness.documentServiceParser,
+      persistRawResponse: makeRequest().persistRawResponse,
+    });
+    expect(draft.parsedBody).not.toHaveProperty("sourceVersionRef");
+    expect(draft.diagnostic).toMatchObject({
+      draftRef: { batchId: "batch_1", itemId: "item_1" },
+      projectId: "project_1",
+      sourceArtifactRef: harness.command.sourceArtifactRef,
+    });
+    const parserCalls = fetch.mock.calls.length;
+
+    const result = await harness.adapter.convert(harness.command, {
+      parsedBody: draft.parsedBody,
+    });
+
+    expect(result.kind).toBe("succeeded");
+    expect(formalParse).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(parserCalls);
+    expect(harness.registered).toHaveLength(1);
+  });
+
+  it("refuses a draft body that does not match the formal source instead of reparsing", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const harness = makeServiceHarness({
+      fetch,
+      command: { input: { kind: "text-pdf" } },
+    });
+    const formalParse = vi.spyOn(harness.documentServiceParser, "parse");
+
+    const result = await harness.adapter.convert(harness.command, {
+      parsedBody: {
+        schemaVersion: "1",
+        inputKind: "text-pdf",
+        mediaType: "text/csv",
+        blocks: [
+          {
+            blockId: "block_1",
+            kind: "paragraph",
+            text: "错源正文",
+            headingPath: ["document"],
+            locator: { kind: "document", pageNumber: 1, headingPath: ["document"] },
+          },
+        ],
+        inputBytes: pdfBytes.byteLength,
+      },
+    });
+
+    expect(result).toMatchObject({ kind: "failed", error: { code: "TERMINAL_FAILURE" } });
+    expect(formalParse).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(harness.registered).toHaveLength(0);
   });
 
   it("refuses insecure official signed transfer URLs before sending them", async () => {

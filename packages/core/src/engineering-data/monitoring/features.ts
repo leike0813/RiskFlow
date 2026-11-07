@@ -11,6 +11,7 @@ import {
   type MonitoringUnitConversionV1,
 } from "./schema.js";
 import type { MonitoringSampleVersionRefV1 } from "@riskflow/contracts/engineering-workspace";
+import type { MonitoringMeasurementTransformV1 } from "@riskflow/contracts/engineering-workspace";
 
 export interface MonitoringFeatureSampleV1 {
   readonly sampledAt: string | number | Date;
@@ -71,6 +72,27 @@ export const convertMonitoringValue = (
 };
 
 export const convertUnit = convertMonitoringValue;
+
+/** 先统一单位，再按冻结基准方向计算；原始读数由样本另行保留。 */
+export const normalizeMonitoringMeasurement = (
+  value: number,
+  fromUnit: string,
+  canonicalUnit: string,
+  conversions: readonly MonitoringUnitConversionV1[],
+  transform?: MonitoringMeasurementTransformV1,
+): number => {
+  const reading = convertMonitoringValue(value, fromUnit, canonicalUnit, conversions);
+  if (transform === undefined) return reading;
+  const baseline = convertMonitoringValue(
+    transform.baselineValue,
+    transform.baselineUnit,
+    canonicalUnit,
+    conversions,
+  );
+  return finite(
+    transform.direction === "baseline-minus-reading" ? baseline - reading : reading - baseline,
+  );
+};
 
 const normalizeSamples = (
   input: readonly MonitoringFeatureSampleV1[],

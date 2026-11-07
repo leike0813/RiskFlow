@@ -221,7 +221,15 @@ const tableWindow = (cells: readonly DocumentTableCell[], rowOffset: number) => 
     rowCount,
     columnCount,
     rowOffset: offset,
-    cells: cells.filter((cell) => cell.row <= end && cell.row + cell.rowSpan - 1 > offset),
+    cells: cells
+      .filter((cell) => cell.row <= end && cell.row + cell.rowSpan - 1 > offset)
+      .map(({ row, column, rowSpan, columnSpan, text }) => ({
+        row,
+        column,
+        rowSpan,
+        columnSpan,
+        text,
+      })),
     ...(end < rowCount ? { nextRowOffset: end } : {}),
   };
 };

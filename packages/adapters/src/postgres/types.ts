@@ -89,6 +89,21 @@ export interface ConsumerReceiptRow {
 }
 
 export interface PostgresDatabase {
+  "business.source_ingestion_workspaces": {
+    workspace_id: string;
+    project_id: string;
+    owner_id: string;
+    revision: number;
+    status: string;
+    input_artifact_ref: JsonColumn;
+    agent_task_ref: JsonColumn | null;
+    plan_artifact_ref: JsonColumn | null;
+    review_artifact_ref: JsonColumn | null;
+    prepared_artifact_ref: JsonColumn | null;
+    error: JsonColumn | null;
+    created_at: TimestampColumn;
+    updated_at: TimestampColumn;
+  };
   "business.source_import_batches": {
     batch_id: string;
     project_id: string;
@@ -112,6 +127,19 @@ export interface PostgresDatabase {
     updated_at: TimestampColumn;
   };
   "business.command_receipts": CommandReceiptRow;
+  "business.monitoring_import_jobs": {
+    job_id: string;
+    project_id: string;
+    actor_id: string;
+    input: JsonColumn;
+    items: JsonColumn;
+    status: string;
+    created_at: TimestampColumn;
+    updated_at: TimestampColumn;
+    lease_until: TimestampColumn | null;
+    lease_owner: string | null;
+    attempt: number;
+  };
   "audit.entries": AuditEntryRow;
   "outbox.events": OutboxEventRow;
   "outbox.consumer_receipts": ConsumerReceiptRow;

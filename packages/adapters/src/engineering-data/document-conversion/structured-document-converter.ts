@@ -16,9 +16,12 @@ import {
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
 import {
+  bindParsedDocumentBody,
   convertParsedDocument,
+  DraftParsedDocumentBodyV1Schema,
   DocumentConversionValidationError,
   type DocumentConversionStrategyV1,
+  type DraftParsedDocumentBodyV1,
   type NormalizedDocumentResultV1,
   type ParsedDocumentV1,
 } from "@riskflow/core/engineering-data/document-conversion";
@@ -72,11 +75,24 @@ import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
   DocumentParserError,
   parseResourcePolicy,
+  type DocumentServiceRawHttpResponseV1,
   type DocumentConversionResourcePolicyV1,
   type DocumentParserContextV1,
+  type PersistedDocumentServiceRawResponseV1,
+  type PersistDocumentServiceRawResponseV1,
 } from "./schema.js";
 import { parseStructuredDocument } from "./parsers.js";
 import { MINERU_ERROR_CODES_V1 } from "./mineru/schema.js";
+
+export type {
+  DocumentServiceRawHttpResponseV1,
+  DraftDocumentServiceParserOutcomeV1,
+  DraftDocumentServiceParserRequestV1,
+  DraftDocumentServiceParserV1,
+  ParseDraftDocumentInputV1,
+  PersistedDocumentServiceRawResponseV1,
+  PersistDocumentServiceRawResponseV1,
+} from "./schema.js";
 
 type JsonColumn = JsonValue;
 type Timestamp = Date | string;
@@ -384,23 +400,6 @@ type ExistingConversion =
 const usesDocumentService = (kind: string): boolean =>
   kind === "docx" || kind === "text-pdf" || kind === "ocr-layout";
 
-export interface DocumentServiceRawHttpResponseV1 {
-  readonly attempt: number;
-  readonly httpStatus: number;
-  readonly maxBytes: number;
-  readonly bytes: Uint8Array;
-  readonly trace: JsonValue;
-}
-
-export interface PersistedDocumentServiceRawResponseV1 {
-  readonly artifactRef: ArtifactRefV1;
-  readonly bytes: Uint8Array;
-}
-
-export type PersistDocumentServiceRawResponseV1 = (
-  response: DocumentServiceRawHttpResponseV1,
-) => Promise<PersistedDocumentServiceRawResponseV1>;
-
 export interface DocumentServiceParserRequestV1 {
   readonly command: StructuredDocumentConversionCommandV1;
   readonly source: SourceProcessingInputV1;
@@ -457,6 +456,8 @@ export class DocumentServiceParserError extends DocumentParserError {
 
 export interface StructuredDocumentConversionControlV1 {
   readonly signal?: AbortSignal;
+  readonly parsedBody?: DraftParsedDocumentBodyV1;
+  readonly additionalParentArtifactRefs?: readonly ArtifactRefV1[];
 }
 
 export interface StructuredDocumentConversionAdapterOptionsV1 {
@@ -606,10 +607,54 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
     }
 
     let parsedDocument: DocumentServiceParserOutcomeV1;
-    try {
-      parsedDocument = await this.#parseDocument(command, source, bytes, control);
-    } catch (error) {
-      return this.#finishFailure(command, source, startedAt, "parse", error, [], bytes.byteLength);
+    if (control.parsedBody === undefined) {
+      try {
+        parsedDocument = await this.#parseDocument(command, source, bytes, control);
+      } catch (error) {
+        return this.#finishFailure(
+          command,
+          source,
+          startedAt,
+          "parse",
+          error,
+          [],
+          bytes.byteLength,
+        );
+      }
+    } else {
+      try {
+        const body = DraftParsedDocumentBodyV1Schema.parse(control.parsedBody);
+        if (
+          body.inputKind !== command.input.kind ||
+          body.mediaType !== command.mediaType ||
+          body.inputBytes !== bytes.byteLength
+        ) {
+          throw new DocumentParserError(
+            "PARSED_DOCUMENT_BODY_MISMATCH",
+            "parsed draft body does not match the formal source input",
+          );
+        }
+        parsedDocument = {
+          parsedDocument: bindParsedDocumentBody(body, source),
+          additionalParentArtifactRefs: control.additionalParentArtifactRefs ?? [],
+          additionalEvidenceReferences: [],
+          diagnostic: {
+            schemaVersion: SCHEMA_VERSION,
+            parser: command.input.kind,
+            source: "draft-body",
+          },
+        };
+      } catch (error) {
+        return this.#finishFailure(
+          command,
+          source,
+          startedAt,
+          "parse",
+          error,
+          [],
+          bytes.byteLength,
+        );
+      }
     }
     return this.#finalizeParsedDocument(
       command,
@@ -690,7 +735,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       if (!usesDocumentService(command.input.kind)) return;
       const failure = control.signal?.aborted
         ? MINERU_ERROR_CODES_V1.aborted
-        : Date.now() >= Date.parse(command.deadlineAt)
+        : control.parsedBody === undefined && Date.now() >= Date.parse(command.deadlineAt)
           ? MINERU_ERROR_CODES_V1.timeout
           : undefined;
       if (failure !== undefined) {

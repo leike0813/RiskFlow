@@ -883,6 +883,25 @@ export class AgentRuntimeRunner {
           previousObservationArtifactRef = ArtifactRefV1Schema.parse(
             recorded.observationArtifactRef,
           );
+          if (pendingTool === undefined) {
+            const intent = (await this.#readJson(
+              currentTask,
+              actionId,
+              completed.intentArtifactRef,
+              "agent-action-intent",
+              operationController.signal,
+            )) as { toolRef: unknown; input: unknown };
+            const recoveredToolRef = VersionReferenceSchema.parse(intent.toolRef);
+            this.#options.registry.assertToolAllowed(
+              taskRef.taskType,
+              recoveredToolRef,
+              taskRef.toolPolicyRef,
+            );
+            pendingTool = {
+              toolRef: recoveredToolRef,
+              input: this.#options.registry.parseAction(taskRef.taskType, intent.input),
+            };
+          }
           if (pendingTool !== undefined)
             completedToolCalls.push({
               toolRef: pendingTool.toolRef,
@@ -1423,7 +1442,12 @@ export class AgentRuntimeRunner {
           recovering = false;
           continue;
         }
-        if (continueAfterTool) {
+        if (
+          continueAfterTool ||
+          (actionType === "domain-tool" &&
+            outcome.kind === "completed" &&
+            outcome.resultRef === undefined)
+        ) {
           if (outcome.kind !== "completed")
             throw new AgentRuntimeError(
               outcome.error ??
@@ -1449,10 +1473,12 @@ export class AgentRuntimeRunner {
           intentRecorded = false;
           clearAction();
           // 成功完成的工具事实在清除待执行配对前入列，供后续模型步与恢复复用。
-          if (pendingTool !== undefined)
+          const observedTool =
+            pendingTool ?? (toolRef === undefined ? undefined : { toolRef, input: typedToolInput });
+          if (observedTool !== undefined)
             completedToolCalls.push({
-              toolRef: pendingTool.toolRef,
-              input: pendingTool.input,
+              toolRef: observedTool.toolRef,
+              input: observedTool.input,
               observationArtifactRef: outcome.resultArtifactRef ?? evidenceRef,
             });
           previousObservationArtifactRef = outcome.resultArtifactRef ?? evidenceRef;

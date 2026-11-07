@@ -148,6 +148,10 @@ const IdentificationBasisPublishedPayloadV1Schema = z
 
 export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
   eventSchema(
+    "engineering.monitoring-import-requested.v1",
+    z.strictObject({ jobId: IdentifierSchema }),
+  ),
+  eventSchema(
     "engineering.source-import-processing-requested.v1",
     z.strictObject({
       batchId: IdentifierSchema,

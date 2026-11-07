@@ -663,7 +663,7 @@ describe("生产 checkpointer 基础连接", () => {
         config: deploymentConfig,
         secrets: {},
         policies: { downstreamAuthorization: {} },
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
       }),
     ).rejects.toThrow("DEPLOYMENT_DATABASE_SECRET_MISSING");
   });
@@ -672,7 +672,7 @@ describe("生产 checkpointer 基础连接", () => {
       config: deploymentConfig,
       secrets: {},
       role,
-      finalMigrationVersion: "000063",
+      finalMigrationVersion: "000065",
     };
     await expect(createDeploymentFoundationV1(input)).rejects.toThrow(
       "DEPLOYMENT_CHECKPOINT_VALIDATOR_REQUIRED",
@@ -2916,7 +2916,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2935,7 +2935,7 @@ describe("部署基础输入装配", () => {
         [config.database.rolePasswordSecretIds.appRoleName]: postgres.app.password,
         [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
       };
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000063" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000065" });
       expect(host.capability).toBe("administration");
       await host.listen({ host: "127.0.0.1", port: 0 });
       const initialProjects = await postgres.adminPool.query(
@@ -3527,7 +3527,8 @@ describe("部署基础输入装配", () => {
           itemId: "draft-csv",
           fileName: "批量监测.csv",
           mediaType: "text/csv",
-          content: "测点,数值\n合成A,2.4\n合成B,3.1",
+          content:
+            "sample_key,point_id,sampled_at,value,unit,available_at,quality,baseline\nsup-1,SUP-01,2026-01-01T00:00:06Z,6199.2,mm,2026-01-01T00:00:06Z,待复核,6200\nsup-2,SUP-01,2026-01-01T00:00:07Z,6199.1,mm,2026-01-01T00:00:07Z,正常,6200\nsup-3,SUP-01,2026-01-01T00:00:08Z,6199,mm,2026-01-01T00:00:11Z,待复核,6200",
         },
       ];
       let draft = (
@@ -3550,6 +3551,35 @@ describe("部署基础输入装配", () => {
             contentBase64: Buffer.from(file.content).toString("base64"),
           })
         ).batch;
+      const draftWorker = await createDeploymentWorkerV1({
+        config,
+        secrets: {
+          ...secrets,
+          [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+        },
+        finalMigrationVersion: "000065",
+      });
+      try {
+        for (let round = 0; round < 5; round++) await draftWorker.runOnce();
+      } finally {
+        await draftWorker.close();
+      }
+      const parsedDraftResponse = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/source-imports/queries",
+        headers,
+        payload: {
+          queryId: "parsed-draft",
+          requestedAt: new Date().toISOString(),
+          payload: { kind: "batch", batchId: draft.batchId },
+        },
+      });
+      expect(parsedDraftResponse.statusCode, parsedDraftResponse.body).toBe(200);
+      draft = parsedDraftResponse.json().result.batch;
+      expect(
+        draft.items.map((item) => item.parseStatus),
+        JSON.stringify(draft.items),
+      ).toEqual(["succeeded", "succeeded"]);
       const metadata = {
         projectRevisionRef: uploadRequest.payload.projectRevisionRef,
         spatialScopeRef: uploadRequest.payload.spatialScopeRef,
@@ -3577,7 +3607,7 @@ describe("部署基础输入装配", () => {
       const committed = await importCommand("draft-commit", commitPayload);
       expect((await importCommand("draft-commit", commitPayload)).batch).toEqual(committed.batch);
       const parentRow = await postgres.adminPool.query(
-        "SELECT payload FROM business.source_import_jobs WHERE batch_id=$1 LIMIT 1",
+        "SELECT payload FROM business.source_import_jobs WHERE batch_id=$1 AND attempt > 0 LIMIT 1",
         [draft.batchId],
       );
       expect(JSON.stringify(parentRow.rows[0].payload)).not.toContain(headers.cookie);
@@ -3599,7 +3629,7 @@ describe("部署基础输入装配", () => {
           ...secrets,
           [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
         },
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
       });
       try {
         expect(sourceWorker.capability).toBe("source-processing");
@@ -3610,7 +3640,7 @@ describe("部署基础输入装配", () => {
         expect(await sourceWorker.close()).toMatchObject({ settled: true });
       }
       const jobStates = await postgres.adminPool.query(
-        "SELECT status,payload FROM business.source_import_jobs WHERE batch_id=$1 ORDER BY item_id",
+        "SELECT status,payload FROM business.source_import_jobs WHERE batch_id=$1 AND attempt > 0 ORDER BY item_id",
         [draft.batchId],
       );
       expect(
@@ -3630,6 +3660,222 @@ describe("部署基础输入装配", () => {
       });
       expect(managerAgain.statusCode).toBe(200);
       headers.cookie = managerAgain.headers["set-cookie"].split(";")[0];
+      const monitorSource = jobStates.rows.find((row) => row.payload.fileName.endsWith(".csv"))
+        .payload.sourceVersionRef;
+      const monitorTable = await documentQuery("monitor-table", {
+        kind: "content",
+        sourceVersionRef: monitorSource,
+      });
+      expect(monitorTable.statusCode, monitorTable.body).toBe(200);
+      const tableId = monitorTable.json().result.blocks.find((b) => b.kind === "table")
+        .table.tableId;
+      const monitoringInput = {
+        table: { sourceVersionRef: monitorSource, tableId },
+        headerRow: 1,
+        columns: {
+          sourceSampleKey: 1,
+          pointId: 2,
+          sampledAt: 3,
+          value: 4,
+          unit: 5,
+          availableAt: 6,
+          reportedQuality: 7,
+        },
+        excludedPointIds: [],
+        groups: [
+          {
+            pointId: "SUP-01",
+            monitoringSeriesRef: {
+              kind: "monitoring-series",
+              reference: { entityId: "http-sup-01", versionId: "1" },
+            },
+            expectedVersion: "none",
+            projectRevisionRef: metadata.projectRevisionRef,
+            spatialScopeRef: metadata.spatialScopeRef,
+            monitoringObject: "SUP-01",
+            monitoringIndicator: "支护结构变形",
+            parameterCode: "cumulative-convergence",
+            canonicalUnit: "mm",
+            unitConversions: [],
+            validFrom: "2026-01-01T00:00:00Z",
+            baseline: {
+              table: { sourceVersionRef: monitorSource, tableId },
+              row: 2,
+              column: 8,
+              unit: "mm",
+              direction: "baseline-minus-reading",
+            },
+          },
+        ],
+      };
+      const monitorRequest = async (id, payload, kind = "commands", cookie = headers.cookie) => {
+        const response = await host.app.inject({
+          method: "POST",
+          url: `/api/v1/projects/first-project/monitoring-workspace/${kind}`,
+          headers: { ...headers, cookie },
+          payload:
+            kind === "commands"
+              ? { schemaVersion: "1", commandId: id, idempotencyKey: id, issuedAt: now, payload }
+              : { queryId: id, requestedAt: now, payload },
+        });
+        return response;
+      };
+      const preview = await monitorRequest(
+        "monitor-preview",
+        { kind: "preview", input: monitoringInput },
+        "queries",
+      );
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json().result).toMatchObject({ kind: "preview", valid: true, sampleCount: 3 });
+      expect(
+        (
+          await postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.monitoring_batches",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      const monitorPayload = {
+        kind: "commit-import",
+        jobId: "http-monitor-job",
+        input: monitoringInput,
+      };
+      const monitorCommit = await monitorRequest("monitor-commit", monitorPayload);
+      expect(monitorCommit.statusCode, monitorCommit.body).toBe(200);
+      expect((await monitorRequest("monitor-commit", monitorPayload)).json()).toEqual(
+        monitorCommit.json(),
+      );
+      const monitorAnonymous = await monitorRequest(
+        "monitor-forbidden",
+        { kind: "job", jobId: monitorPayload.jobId },
+        "queries",
+        adminCookie,
+      );
+      expect(monitorAnonymous.statusCode).toBe(404);
+      const monitorWorker = await createDeploymentWorkerV1({
+        config,
+        secrets: {
+          ...secrets,
+          [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+        },
+        finalMigrationVersion: "000065",
+      });
+      const failBatchOnce = vi
+        .spyOn(monitorWorker.foundation.monitoringStore, "registerBatch")
+        .mockRejectedValueOnce(new Error("synthetic-worker-stop-after-series"));
+      try {
+        // Outbox 可重复投递，重启后的任务仍从同一固定来源继续。
+        await monitorWorker.runOnce();
+        await monitorWorker.runOnce();
+      } finally {
+        await monitorWorker.close();
+      }
+      failBatchOnce.mockRestore();
+      const failedJob = await monitorRequest(
+        "monitor-failed",
+        { kind: "job", jobId: monitorPayload.jobId },
+        "queries",
+      );
+      expect(failedJob.json().result.job.items).toMatchObject([{ status: "failed" }]);
+      expect(
+        (
+          await postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.monitoring_batches WHERE series_id='http-sup-01'",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      const retry = await monitorRequest("monitor-retry", {
+        kind: "retry-import",
+        jobId: monitorPayload.jobId,
+      });
+      expect(retry.statusCode, retry.body).toBe(200);
+      const resumedWorker = await createDeploymentWorkerV1({
+        config,
+        secrets: {
+          ...secrets,
+          [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+        },
+        finalMigrationVersion: "000065",
+      });
+      try {
+        await resumedWorker.runOnce();
+        await resumedWorker.runOnce();
+      } finally {
+        await resumedWorker.close();
+      }
+      const monitorJob = await monitorRequest(
+        "monitor-result",
+        { kind: "job", jobId: monitorPayload.jobId },
+        "queries",
+      );
+      expect(monitorJob.statusCode, monitorJob.body).toBe(200);
+      expect(monitorJob.json().result.job.items, monitorJob.body).toMatchObject([
+        { status: "succeeded" },
+      ]);
+      const storedSamples = await postgres.adminPool.query(
+        "SELECT value,canonical_value,source_metadata FROM business.monitoring_sample_versions WHERE series_id='http-sup-01' ORDER BY sampled_at",
+      );
+      expect(storedSamples.rows).toHaveLength(3);
+      expect(Number(storedSamples.rows[0].value)).toBe(6199.2);
+      expect(Number(storedSamples.rows[0].canonical_value)).toBeCloseTo(0.8);
+      expect(storedSamples.rows[0].source_metadata.reportedQuality).toBe("待复核");
+      const samples = await monitorRequest(
+        "monitor-samples",
+        {
+          kind: "samples",
+          monitoringBatchRef: monitorJob.json().result.job.items[0].monitoringBatchRef,
+        },
+        "queries",
+      );
+      expect(samples.statusCode, samples.body).toBe(200);
+      expect(samples.json().result.items).toHaveLength(3);
+      expect(samples.json().result.items[0]).toMatchObject({
+        value: 6199.2,
+        canonicalUnit: "mm",
+        sourceMetadata: { reportedQuality: "待复核" },
+      });
+      expect(samples.json().result.items[0].canonicalValue).toBeCloseTo(0.8);
+      const monitorSeries = monitoringInput.groups[0].monitoringSeriesRef;
+      const policyRef = { entityId: "http-monitor-policy", versionId: "1" };
+      const policy = await monitorRequest("monitor-policy", {
+        kind: "register-policy",
+        monitoringSeriesRef: monitorSeries,
+        policyRef,
+        settings: {
+          windowDurationMs: 10000,
+          intervalMs: 1000,
+          maxInterpolationGapMs: 2000,
+          slopeWindowSize: 2,
+          accelerationWindowSize: 3,
+          frequencyWindowSize: 2,
+          anomalyBaselineSize: 2,
+          anomalyScaleFloor: 0.1,
+          frequencyPowerFloor: 0,
+          minimumCoverageRatio: 0.1,
+          maxFrequencySamples: 32,
+        },
+      });
+      expect(policy.statusCode, policy.body).toBe(200);
+      const policies = await monitorRequest(
+        "monitor-policies",
+        { kind: "policies", monitoringSeriesRef: monitorSeries },
+        "queries",
+      );
+      expect(policies.json().result.policies[0].policyRef).toEqual(policyRef);
+      const frozen = await monitorRequest("monitor-freeze", {
+        kind: "freeze-snapshot",
+        monitoringSeriesRef: monitorSeries,
+        availabilityPolicyRef: policyRef,
+        cutoff: "2026-01-01T00:00:10Z",
+      });
+      expect(frozen.statusCode, frozen.body).toBe(200);
+      expect(frozen.json().result.kind).toBe("snapshot");
+      expect(
+        (
+          await postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.monitoring_batches WHERE series_id='http-sup-01'",
+          )
+        ).rows[0].count,
+      ).toBe(1);
       const batchRef = jobStates.rows.find((row) => row.payload.fileName.endsWith(".md")).payload
         .sourceVersionRef;
       const bodyResult = await documentQuery("batch-body", {
@@ -3751,7 +3997,7 @@ describe("部署基础输入装配", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValue(new globalThis.Response(null, { status: 503 }));
       await host.close();
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000063" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000065" });
       const pdfUpload = await upload({
         ...uploadRequest,
         commandId: "mineru-pdf-upload",
@@ -3847,7 +4093,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -3887,7 +4133,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
       });
       expect(
         host.registry
@@ -4251,7 +4497,7 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000063",
+        finalMigrationVersion: "000065",
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([
@@ -4380,7 +4626,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000063");
+    expect(input.finalMigrationVersion).toBe("000065");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

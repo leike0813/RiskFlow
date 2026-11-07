@@ -60,6 +60,10 @@
       "types": "./dist/engineering-data/cleaning/index.d.ts",
       "import": "./dist/engineering-data/cleaning/index.js"
     },
+    "./engineering-data/source-ingestion": {
+      "types": "./dist/engineering-data/source-ingestion/index.d.ts",
+      "import": "./dist/engineering-data/source-ingestion/index.js"
+    },
     "./assessment-config": {
       "types": "./dist/assessment-config/index.d.ts",
       "import": "./dist/assessment-config/index.js"

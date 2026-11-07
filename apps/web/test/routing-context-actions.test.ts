@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes.js";
+import { projectPathWithSelector, selectorForProject } from "../src/api/context.js";
 import {
   applyWebPathAliasV1,
   BASE_WEB_ROUTE_CONTRIBUTIONS_V1,
@@ -28,13 +29,18 @@ import {
   isSearchShortcutV1,
   searchRequestForV1,
   searchResultIndexForKeyV1,
+  searchPanelStateFromErrorV1,
 } from "../src/shell/SearchPanel.js";
+import { pageStateForQueryErrorV1 } from "../src/api/engineering.js";
+import { C09HttpError, makeSafeHttpError } from "../src/api/http.js";
+import { C09RouteUnavailableError } from "../src/api/openapi.js";
 import {
   parseAssessmentMatrixSelection,
   parseAssessmentRecordsSelection,
   parseAssessmentStartSelection,
   triggerFactText,
 } from "../src/pages/assessmentShared.js";
+import { chainageMeters } from "../src/pages/project/ProjectContextPage.js";
 
 describe("冻结触发事实的可读说明", () => {
   it.each([
@@ -71,6 +77,34 @@ describe("冻结触发事实的可读说明", () => {
       { riskLevelId: "frozen-level", riskLevelOrdinal: 3 },
     );
     expect(text.actual).toContain("3");
+  });
+});
+
+describe("OpenAPI 失活路由的页面状态", () => {
+  it("缺路由为 unavailable，对象 404 保持权限同形，认证失败不冒充缺权", () => {
+    expect(pageStateForQueryErrorV1(new C09RouteUnavailableError("POST", "/missing"))).toEqual({
+      kind: "unavailable",
+      reasons: [{ code: "ROUTE_UNAVAILABLE" }],
+    });
+    expect(
+      pageStateForQueryErrorV1(
+        new C09HttpError(makeSafeHttpError({ code: "NOT_FOUND", retryable: false })),
+      ),
+    ).toMatchObject({ kind: "forbidden" });
+    expect(
+      pageStateForQueryErrorV1(
+        new C09HttpError(makeSafeHttpError({ code: "AUTHENTICATION_REQUIRED" })),
+      ),
+    ).toMatchObject({ kind: "error", error: { code: "AUTHENTICATION_REQUIRED" } });
+    expect(searchPanelStateFromErrorV1(new C09RouteUnavailableError("POST", "/missing"))).toEqual({
+      kind: "unavailable",
+      code: "ROUTE_UNAVAILABLE",
+    });
+    expect(
+      searchPanelStateFromErrorV1(
+        new C09HttpError(makeSafeHttpError({ code: "NOT_FOUND", retryable: false })),
+      ),
+    ).toEqual({ kind: "forbidden" });
   });
 });
 import {
@@ -298,6 +332,53 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(invokeWebAction(action({ kind: "blocked", reasons: [] }))).toBe(false);
     expect(invokeWebAction(action({ kind: "allowed" }))).toBe(true);
     expect(calls).toBe(1);
+  });
+});
+
+describe("工程里程与导航上下文", () => {
+  it.each([
+    ["1200", 1200],
+    ["1200.5", 1200.5],
+    ["K1+200", 1200],
+    ["K1+200.5", 1200.5],
+    ["K0+000", 0],
+  ])("把 %s 归一为米", (input, expected) => {
+    expect(chainageMeters(input)).toBe(expected);
+  });
+
+  it.each(["-1", "1e3", "K1+1000", "K1 + 200", "K1+2x", "1200米"])(
+    "拒绝不支持的里程写法 %s",
+    (input) => expect(chainageMeters(input)).toBeNull(),
+  );
+
+  it("全局业务导航只保留当前工程的完整修订", () => {
+    const target = new URL(
+      projectPathWithSelector(
+        "/overview",
+        selectorForProject(
+          "project-1",
+          "?project=project-1&revision=project-1%40v7&riskId=risk-1&tab=runs",
+        ),
+      ),
+      "https://example.invalid",
+    );
+    expect(target.pathname).toBe("/overview");
+    expect(target.searchParams.get("project")).toBe("project-1");
+    expect(target.searchParams.get("revision")).toBe("project-1@v7");
+    expect(target.searchParams.has("riskId")).toBe(false);
+    expect(target.searchParams.has("tab")).toBe(false);
+  });
+
+  it("不把另一工程的修订带到当前工程", () => {
+    const target = new URL(
+      projectPathWithSelector(
+        "/overview",
+        selectorForProject("project-1", "?project=project-2&revision=project-2%40v7"),
+      ),
+      "https://example.invalid",
+    );
+    expect(target.searchParams.get("project")).toBe("project-1");
+    expect(target.searchParams.has("revision")).toBe(false);
   });
 });
 

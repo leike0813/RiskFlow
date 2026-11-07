@@ -1,8 +1,11 @@
 import { inflateSync } from "node:zlib";
 
-import type {
-  DocumentPageExtentV1,
-  ParsedDocumentV1,
+import {
+  bindParsedDocumentBody,
+  type DocumentInputKindV1,
+  type DocumentPageExtentV1,
+  type DraftParsedDocumentBodyV1,
+  type ParsedDocumentV1,
 } from "@riskflow/core/engineering-data/document-conversion";
 import type { JsonValue } from "@riskflow/core/persistence";
 
@@ -16,12 +19,19 @@ import {
   DocumentServiceParserError,
   type DocumentServiceParserRequestV1,
 } from "../structured-document-converter.js";
-import { parseDocx } from "../parsers.js";
+import { parseDraftStructuredDocumentBody } from "../parsers.js";
+
+export interface MineruParserContextV1 {
+  readonly inputKind: DocumentInputKindV1;
+  readonly mediaType: string;
+  readonly bytes: Uint8Array;
+  readonly resourcePolicy: DocumentConversionResourcePolicyV1;
+}
 
 export interface MineruSourceInfoV1 {
   readonly pageCount?: number;
   readonly pageExtents?: readonly DocumentPageExtentV1[];
-  readonly docx?: ParsedDocumentV1;
+  readonly docx?: DraftParsedDocumentBodyV1 | ParsedDocumentV1;
 }
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const;
@@ -313,8 +323,8 @@ const pdfPageCount = async (
   }
 };
 
-export const preflightMineruSource = async (
-  request: DocumentServiceParserRequestV1,
+export const preflightMineruSourceBody = async (
+  request: MineruParserContextV1,
 ): Promise<MineruSourceInfoV1> => {
   const policy = parseResourcePolicy(
     request.resourcePolicy ?? DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
@@ -325,7 +335,7 @@ export const preflightMineruSource = async (
       maximum: policy.maxInputBytes,
     });
   }
-  const mediaType = request.command.mediaType;
+  const mediaType = request.mediaType;
   if (mediaType === "application/pdf") {
     return { pageCount: await pdfPageCount(request.bytes, policy) };
   }
@@ -341,13 +351,12 @@ export const preflightMineruSource = async (
   }
   if (
     mediaType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" &&
-    request.command.input.kind === "docx"
+    request.inputKind === "docx"
   ) {
     try {
-      const docx = parseDocx(
+      const docx = await parseDraftStructuredDocumentBody(
         request.bytes,
         {
-          source: request.source,
           inputKind: "docx",
           mediaType,
         },
@@ -364,4 +373,19 @@ export const preflightMineruSource = async (
     }
   }
   throw sourceFailure("MINERU_INPUT_INVALID", { issue: "unsupported-media-type", mediaType });
+};
+
+/** 旧正式入口保留 ParsedDocumentV1 返回值；传输与预检复用草稿正文。 */
+export const preflightMineruSource = async (
+  request: DocumentServiceParserRequestV1,
+): Promise<MineruSourceInfoV1> => {
+  const source = await preflightMineruSourceBody({
+    inputKind: request.command.input.kind,
+    mediaType: request.command.mediaType,
+    bytes: request.bytes,
+    resourcePolicy: request.resourcePolicy,
+  });
+  return source.docx === undefined || "sourceVersionRef" in source.docx
+    ? source
+    : { ...source, docx: bindParsedDocumentBody(source.docx, request.source) };
 };

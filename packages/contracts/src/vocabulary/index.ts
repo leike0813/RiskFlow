@@ -39,6 +39,8 @@ export const MONITORING_INDICATOR_VALUES = [
   "泥水压力",
   "注浆压力",
   "盾构姿态参数",
+  "管线沉降",
+  "建构筑物沉降",
 ] as const;
 
 export const RISK_MECHANISM_TYPE_VALUES = [
@@ -231,3 +233,43 @@ export type DataCleaningDispositionV1 = z.infer<typeof DataCleaningDispositionV1
 export const DATA_CLEANING_REJECTION_CLASS_V1_VALUES = ["repairable", "terminal"] as const;
 export const DataCleaningRejectionClassV1Schema = z.enum(DATA_CLEANING_REJECTION_CLASS_V1_VALUES);
 export type DataCleaningRejectionClassV1 = z.infer<typeof DataCleaningRejectionClassV1Schema>;
+
+export const SOURCE_DOCUMENT_TYPES_V1 = [
+  { value: "engineering-context", label: "工程与空间条件" },
+  { value: "geotechnical-environment", label: "地质与环境调查" },
+  { value: "equipment-components", label: "设备与构件" },
+  { value: "construction-handover", label: "施工组织与交接" },
+  { value: "monitoring-layout", label: "监测布置与测点" },
+  { value: "monitoring-baseline", label: "初始观测" },
+  { value: "monitoring-observations", label: "监测原始记录" },
+  { value: "inspection", label: "检查与巡检" },
+  { value: "personnel-operations", label: "人员与作业" },
+  { value: "resources-logistics", label: "资源与物流" },
+  { value: "technical-reference", label: "技术标准与管理文件" },
+  { value: "other", label: "其他" },
+] as const;
+export const SourceDocumentTypeV1Schema = z.enum(
+  SOURCE_DOCUMENT_TYPES_V1.map((entry) => entry.value),
+);
+export type SourceDocumentTypeV1 = z.infer<typeof SourceDocumentTypeV1Schema>;
+
+export const SOURCE_COLUMN_SEMANTICS_V1 = [
+  { value: "sample-key", label: "样本编号" },
+  { value: "point-id", label: "测点编号" },
+  { value: "observed-at", label: "观测时间" },
+  { value: "date", label: "观测日期" },
+  { value: "time", label: "观测时刻" },
+  { value: "value", label: "原始观测值" },
+  { value: "unit", label: "原始计量单位" },
+  { value: "available-at", label: "来源可用时间" },
+  { value: "recorded-at", label: "来源记录时间" },
+  { value: "quality", label: "报告质量" },
+  { value: "instrument", label: "仪器" },
+  { value: "operator", label: "观测人" },
+  { value: "note", label: "备注" },
+  { value: "ignore", label: "不导入" },
+] as const;
+export const SourceColumnSemanticV1Schema = z.enum(
+  SOURCE_COLUMN_SEMANTICS_V1.map((entry) => entry.value),
+);
+export type SourceColumnSemanticV1 = z.infer<typeof SourceColumnSemanticV1Schema>;

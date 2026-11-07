@@ -52,6 +52,11 @@ interface InternalBatchStateV1 {
   readonly private: {
     readonly artifactRefs: Readonly<Record<string, ContentArtifactRefV1>>;
     readonly parentContext: AuthorizationContextV1;
+    readonly draftAutoAnalysis?: {
+      readonly status: string;
+      readonly generation: string;
+      readonly workspaceId?: string;
+    };
   };
 }
 
@@ -154,6 +159,22 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
           request.invocationId,
           "engineering-data.write",
           request.requestedAt ?? now(),
+        );
+        return AuthorizationDecisionV1Schema.parse({
+          context,
+          contextRef: context.authorizationContextRef,
+          redacted: false,
+        });
+      },
+      authorizeBusinessAction: async (
+        request: Parameters<PostgresLocalIdentityAccess["authorizeBusinessAction"]>[0],
+      ) => {
+        const context = authorization(
+          request.actorId,
+          request.invocationId,
+          request.capability === "engineering-data.read"
+            ? "engineering-data.read"
+            : "engineering-data.write",
         );
         return AuthorizationDecisionV1Schema.parse({
           context,
@@ -900,5 +921,236 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         .where("batch_id", "=", batchId)
         .executeTakeFirst(),
     ).toBeUndefined();
+  });
+
+  it("retries a failed draft parse and durably starts one automatic analysis", async () => {
+    registerCalls = [];
+    parseCalls = [];
+    failParseRef = undefined;
+    const batchId = nextId("draft-queue-batch");
+    const bodyRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "draft-parsed-body", versionId: "b".repeat(64) },
+    };
+    let parseAttempts = 0;
+    const analyses: Array<{ workspaceId: string; itemIds: readonly string[] }> = [];
+    let interruptAnalysis = true;
+    service = makeService({
+      parseDraft: async () => {
+        parseAttempts += 1;
+        if (parseAttempts === 1) {
+          const failure = new Error("draft parse failed") as Error & { code: string };
+          failure.code = "DRAFT_PARSE_FAILED";
+          throw failure;
+        }
+        return bodyRef;
+      },
+      onDraftBatchParsed: async (input) => {
+        analyses.push({
+          workspaceId: input.workspaceId,
+          itemIds: input.batch.items.map((item) => item.itemId),
+        });
+        if (interruptAnalysis) {
+          interruptAnalysis = false;
+          throw new Error("analysis interrupted");
+        }
+        return {
+          kind: "source-ingestion-workspace" as const,
+          reference: { entityId: input.workspaceId, versionId: "1" },
+        };
+      },
+    }).service;
+    await createAndStage(batchId, [{ itemId: "draft-item", name: "draft.txt", content: "draft" }]);
+    for (const event of await eventsFor(batchId)) await service.consume(event);
+    expect((await service.runOnce()).failed).toBe(1);
+    let batch = await currentBatch(batchId);
+    expect(batch.items[0]).toMatchObject({
+      status: "draft",
+      parseStatus: "failed",
+      error: { code: "DRAFT_PARSE_FAILED" },
+    });
+    expect(analyses).toHaveLength(0);
+    const draft = await service.getDraft(projectId, "owner-a", batchId, "draft-item");
+    expect(draft.item.parseStatus).toBe("failed");
+    expect(draft.sourceArtifactRef.kind).toBe("content-artifact");
+    await expect(
+      service.getDraft(projectId, "owner-b", batchId, "draft-item"),
+    ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+    await service.execute(
+      command({
+        kind: "retry-items",
+        batchId,
+        expectedRevision: batch.revision,
+        itemIds: ["draft-item"],
+      }),
+    );
+    const retryJob = await fixture.runtime.db
+      .selectFrom("business.source_import_jobs")
+      .selectAll()
+      .where("batch_id", "=", batchId)
+      .orderBy("attempt", "desc")
+      .executeTakeFirstOrThrow();
+    const retryEvent = (await eventsFor(batchId)).find(
+      (event) => event.payload.jobId === retryJob.job_id,
+    );
+    expect(retryEvent).toBeDefined();
+    await service.consume(retryEvent!);
+    expect((await service.runOnce()).succeeded).toBe(1);
+    batch = await currentBatch(batchId);
+    expect(batch.items[0]).toMatchObject({
+      status: "draft",
+      parseStatus: "succeeded",
+      parsedBodyRef: bodyRef,
+    });
+    expect(batch.items[0]?.ingestionRef).toBeUndefined();
+    expect(analyses).toHaveLength(1);
+    const workspaceId = analyses[0]!.workspaceId;
+    service = makeService({
+      parseDraft: async () => bodyRef,
+      onDraftBatchParsed: async (input) => {
+        analyses.push({
+          workspaceId: input.workspaceId,
+          itemIds: input.batch.items.map((item) => item.itemId),
+        });
+        return {
+          kind: "source-ingestion-workspace" as const,
+          reference: { entityId: input.workspaceId, versionId: "1" },
+        };
+      },
+    }).service;
+    await service.runOnce();
+    batch = await currentBatch(batchId);
+    expect(analyses).toHaveLength(2);
+    expect(analyses[1]?.workspaceId).toBe(workspaceId);
+    expect(batch.items[0]?.ingestionRef).toEqual({
+      kind: "source-ingestion-workspace",
+      reference: { entityId: workspaceId, versionId: "1" },
+    });
+    const stored = await fixture.runtime.db
+      .selectFrom("business.source_import_batches")
+      .selectAll()
+      .where("batch_id", "=", batchId)
+      .executeTakeFirstOrThrow();
+    const marker = (stored.state as unknown as InternalBatchStateV1).private.draftAutoAnalysis;
+    expect(marker?.status).toBe("completed");
+    expect(marker?.workspaceId).toBe(workspaceId);
+    service = makeService({
+      parseDraft: async () => bodyRef,
+      onDraftBatchParsed: async (input) => {
+        analyses.push({
+          workspaceId: input.workspaceId,
+          itemIds: input.batch.items.map((item) => item.itemId),
+        });
+        return undefined;
+      },
+    }).service;
+    await service.runOnce();
+    expect(analyses).toHaveLength(2);
+  });
+
+  it("refuses a formal commit while the draft parse is still running", async () => {
+    registerCalls = [];
+    parseCalls = [];
+    const batchId = nextId("draft-commit-batch");
+    const bodyRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "draft-commit-body", versionId: "c".repeat(64) },
+    };
+    let entered: (() => void) | undefined;
+    let release: ((ref: ContentArtifactRefV1) => void) | undefined;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const bodyPromise = new Promise<ContentArtifactRefV1>((resolve) => {
+      release = resolve;
+    });
+    service = makeService({
+      parseDraft: async () => {
+        entered?.();
+        return bodyPromise;
+      },
+    }).service;
+    await createAndStage(batchId, [{ itemId: "draft-item", name: "draft.txt", content: "draft" }]);
+    const batch = await currentBatch(batchId);
+    await service.execute(
+      command({
+        kind: "update-items",
+        batchId,
+        expectedRevision: batch.revision,
+        items: [{ itemId: "draft-item", metadata: metadata("草稿正文") }],
+      }),
+    );
+    for (const event of await eventsFor(batchId)) await service.consume(event);
+    const running = service.runOnce();
+    await enteredPromise;
+    const active = await currentBatch(batchId);
+    expect(active.items[0]?.parseStatus).toBe("running");
+    await expect(
+      service.execute(
+        command({
+          kind: "commit-batch",
+          batchId,
+          expectedRevision: active.revision,
+          itemIds: ["draft-item"],
+          parse: true,
+        }),
+      ),
+    ).rejects.toThrow("SOURCE_IMPORT_DRAFT_PARSE_ACTIVE");
+    release?.(bodyRef);
+    await running;
+    expect((await currentBatch(batchId)).items[0]).toMatchObject({
+      parseStatus: "succeeded",
+    });
+  });
+
+  it("keeps an expired draft parse lease from overwriting the current worker state", async () => {
+    registerCalls = [];
+    parseCalls = [];
+    const batchId = nextId("draft-lease-batch");
+    const bodyA: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "draft-body-a", versionId: "a".repeat(64) },
+    };
+    const bodyB: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "draft-body-b", versionId: "b".repeat(64) },
+    };
+    let entered: (() => void) | undefined;
+    let release: ((ref: ContentArtifactRefV1) => void) | undefined;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const bodyPromise = new Promise<ContentArtifactRefV1>((resolve) => {
+      release = resolve;
+    });
+    const workerA = makeService({
+      parseDraft: async () => {
+        entered?.();
+        return bodyPromise;
+      },
+    }).service;
+    const workerB = makeService({ parseDraft: async () => bodyB }).service;
+    service = workerA;
+    await createAndStage(batchId, [{ itemId: "draft-item", name: "draft.txt", content: "draft" }]);
+    for (const event of await eventsFor(batchId)) await workerA.consume(event);
+    const stale = workerA.runOnce();
+    await enteredPromise;
+    await fixture.runtime.db
+      .updateTable("business.source_import_jobs")
+      .set({ lease_until: new Date(Date.now() - 1000) })
+      .where("batch_id", "=", batchId)
+      .execute();
+    expect((await workerB.runOnce()).succeeded).toBe(1);
+    release?.(bodyA);
+    await stale;
+    const draft = await workerA.getDraft(projectId, "owner-a", batchId, "draft-item");
+    expect(draft.item.parsedBodyRef).toEqual(bodyB);
+    const job = await fixture.runtime.db
+      .selectFrom("business.source_import_jobs")
+      .selectAll()
+      .where("batch_id", "=", batchId)
+      .executeTakeFirstOrThrow();
+    expect(job.status).toBe("succeeded");
+    expect((job.payload as unknown as { parsedBodyRef?: unknown }).parsedBodyRef).toEqual(bodyB);
   });
 });

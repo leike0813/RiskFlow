@@ -2996,10 +2996,15 @@ export class PostgresAgentTaskAdapter
       );
     const now = IsoDateTimeSchema.parse(input.now ?? this.#now());
     const nowDate = new Date(now);
+    const executableTaskTypes = this.#registry
+      .values()
+      .map((definition) => definition.metadata.taskType);
+    if (executableTaskTypes.length === 0) return undefined;
     try {
       const rows = await this.#db
         .selectFrom("business.agent_tasks")
         .selectAll()
+        .where("task_type", "in", executableTaskTypes)
         .where("status", "in", [...activeStatuses])
         .where("cancel_requested", "=", false)
         .orderBy("updated_at", "asc")

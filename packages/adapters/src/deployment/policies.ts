@@ -70,6 +70,10 @@ import {
   type ScoringRulesPolicyV1,
 } from "@riskflow/core/scoring-rules";
 import { ReportExportPolicyV1Schema, type ReportExportPolicyV1 } from "@riskflow/core/workflow";
+import {
+  SourceIngestionPolicyV1Schema,
+  type SourceIngestionPolicyV1,
+} from "@riskflow/core/engineering-data/source-ingestion";
 
 /**
  * C37 D-20：只读、不可变的 DeploymentPolicyCatalogV1。
@@ -86,6 +90,7 @@ import { ReportExportPolicyV1Schema, type ReportExportPolicyV1 } from "@riskflow
 
 /** catalog 支持的策略类型；每一类都绑定原 core Schema，不另设字段。 */
 export const DEPLOYMENT_POLICY_TYPE_V1_VALUES = [
+  "source-ingestion",
   "cleaning",
   "knowledge-validation",
   "hybrid-retrieval",
@@ -112,6 +117,7 @@ export type DeploymentPolicyPurposeV1 = z.infer<typeof DeploymentPolicyPurposeV1
 
 /** 解析入口返回的运行接口正文；预算引用版持久正文在解析时归一为这里的类型。 */
 export interface DeploymentPolicyBodyByTypeV1 {
+  readonly "source-ingestion": SourceIngestionPolicyV1;
   readonly cleaning: DataCleaningPolicy;
   readonly "knowledge-validation": IdentificationKnowledgeValidationPolicyV1;
   readonly "hybrid-retrieval": HybridRetrievalPolicyV1;
@@ -295,6 +301,7 @@ export const CalibrationValidationPolicyV2Schema = z
 export type CalibrationValidationPolicyV2 = z.infer<typeof CalibrationValidationPolicyV2Schema>;
 
 const entrySchemas = [
+  catalogEntrySchema("source-ingestion", SourceIngestionPolicyV1Schema),
   catalogEntrySchema("cleaning", z.union([DataCleaningPolicySchema, DataCleaningPolicyV3Schema])),
   catalogEntrySchema(
     "knowledge-validation",

@@ -1,9 +1,9 @@
 /**
  * C37 D-17：工程选择器只由 URL 表达。
  *
- * 本模块是纯函数：只解析与拼装 `?project=…&revision=…`，不持有会话、不发起请求、
- * 也不提供第二套工程上下文。会话与工程上下文状态分别由 `app/state.ts` 与
- * `AppShell` 唯一拥有。
+ * 本模块只解析与拼装 `?project=…&revision=…`，并发出工程目录刷新通知；
+ * 不持有会话、不发起请求，也不提供第二套工程上下文。会话与工程上下文状态分别由
+ * `app/state.ts` 与 `AppShell` 唯一拥有。
  */
 
 export interface EngineeringSelector {
@@ -11,6 +11,19 @@ export interface EngineeringSelector {
   readonly revisionId: string | null;
   readonly assessmentSources?: string;
 }
+
+/** 工程业务名称保存后，宿主重新读取其有界成员工程目录。 */
+export const PROJECT_DIRECTORY_REFRESH_EVENT = "riskflow-project-directory-refresh";
+export type ProjectDirectoryUpdateV1 = Readonly<{ projectId: string; name: string }>;
+
+export const notifyProjectDirectoryChanged = (update: ProjectDirectoryUpdateV1): void => {
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent<ProjectDirectoryUpdateV1>(PROJECT_DIRECTORY_REFRESH_EVENT, {
+        detail: update,
+      }),
+    );
+};
 
 /**
  * 只解析属于所选工程的修订：完整 `<projectId>@<versionId>` 必须工程一致；
@@ -48,6 +61,19 @@ export const selectorFromSearch = (search: string): EngineeringSelector => {
       : {}),
     projectId: normalizedProject,
     revisionId: revisionForProject(normalizedProject, params.getAll("revision")),
+  };
+};
+
+/** 页面上下文优先；只有 URL 明示的是同一工程时才沿用完整修订。 */
+export const selectorForProject = (
+  contextProjectId: string | null,
+  search: string,
+): Pick<EngineeringSelector, "projectId" | "revisionId"> => {
+  const fromUrl = selectorFromSearch(search);
+  const projectId = contextProjectId ?? fromUrl.projectId;
+  return {
+    projectId,
+    revisionId: projectId !== null && fromUrl.projectId === projectId ? fromUrl.revisionId : null,
   };
 };
 

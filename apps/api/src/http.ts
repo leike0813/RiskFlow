@@ -9,6 +9,14 @@ import {
   SourceProcessingReadResultV1Schema,
   SourceProcessingCommandV1Schema,
   SourceProcessingCommandResultV1Schema,
+  MonitoringWorkspaceQueryV1Schema,
+  MonitoringWorkspaceCommandV1Schema,
+  MonitoringWorkspaceResultV1Schema,
+  SourceIngestionCommandV1Schema,
+  SourceIngestionQueryV1Schema,
+  SourceIngestionResultV1Schema,
+  type SourceIngestionPortV1,
+  type MonitoringWorkspacePortV1,
 } from "@riskflow/contracts/engineering-workspace";
 import type {
   SourceFileUploadPortV1,
@@ -520,7 +528,9 @@ export type QualityProjectionCandidateSelectionV1 =
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
 export interface ApiPortsV1 {
+  readonly monitoringWorkspace?: MonitoringWorkspacePortV1;
   readonly sourceImports?: SourceImportsPortV1;
+  readonly sourceIngestion?: SourceIngestionPortV1;
   readonly sourceDocuments?: SourceDocumentsPortV1;
   readonly sourceFileUpload?: SourceFileUploadPortV1;
   readonly sourceProcessing?: SourceProcessingPortV1;
@@ -1901,6 +1911,10 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "source-ingestion-command"
+  | "source-ingestion-query"
+  | "monitoring-workspace-query"
+  | "monitoring-workspace-command"
   | "source-import-command"
   | "source-import-query"
   | "source-document-query"
@@ -1933,6 +1947,28 @@ export type HttpSystemRouteEntryV1 = Readonly<{
 }>;
 
 export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = Object.freeze([
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/monitoring-workspace/queries",
+    kind: "monitoring-workspace-query" as const,
+    operationId: "monitoring-workspace.read",
+    requestSchema: MonitoringWorkspaceQueryV1Schema,
+    resultSchema: MonitoringWorkspaceResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["monitoringWorkspace"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/monitoring-workspace/commands",
+    kind: "monitoring-workspace-command" as const,
+    operationId: "monitoring-workspace.execute",
+    requestSchema: MonitoringWorkspaceCommandV1Schema,
+    resultSchema: MonitoringWorkspaceResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["monitoringWorkspace"] as const,
+  }),
   Object.freeze({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-processing/queries",
@@ -2097,6 +2133,28 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceFileUpload"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-ingestion/commands",
+    kind: "source-ingestion-command" as const,
+    operationId: "engineering-data.source-ingestion",
+    requestSchema: SourceIngestionCommandV1Schema,
+    resultSchema: SourceIngestionResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceIngestion"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/source-ingestion/queries",
+    kind: "source-ingestion-query" as const,
+    operationId: "engineering-data.source-ingestion-read",
+    requestSchema: SourceIngestionQueryV1Schema,
+    resultSchema: SourceIngestionResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["sourceIngestion"] as const,
   }),
   Object.freeze({
     method: "POST" as const,

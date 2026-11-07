@@ -1,14 +1,18 @@
 import { z } from "@riskflow/core/model";
-import type { ParsedDocumentV1 } from "@riskflow/core/engineering-data/document-conversion";
+import {
+  bindParsedDocumentBody,
+  type DraftParsedDocumentBodyV1,
+  type ParsedDocumentV1,
+} from "@riskflow/core/engineering-data/document-conversion";
 import type { JsonValue } from "@riskflow/core/persistence";
 
 import {
   DocumentServiceParserError,
   type DocumentServiceParserRequestV1,
 } from "../structured-document-converter.js";
-import { normalizeMineruMiddle, type TableImageResolver } from "./normalization.js";
+import { normalizeMineruMiddleBody, type TableImageResolver } from "./normalization.js";
 import type { MineruConfigV1 } from "./schema.js";
-import type { MineruSourceInfoV1 } from "./source.js";
+import type { MineruParserContextV1, MineruSourceInfoV1 } from "./source.js";
 
 const number = z.number().finite();
 const box = z.tuple([number, number, number, number]);
@@ -94,18 +98,18 @@ const invalid = (detail: string): never => {
 };
 
 /** 官网 v4 实测布局映射到共享规范化输入；协议身份仍保留官网版本。 */
-export const normalizeOfficialMineruLayout = (
+export const normalizeOfficialMineruLayoutBody = (
   value: unknown,
-  request: DocumentServiceParserRequestV1,
+  request: MineruParserContextV1,
   config: MineruConfigV1,
   source: MineruSourceInfoV1,
   resolveImage?: TableImageResolver,
-): { parsedDocument: ParsedDocumentV1; diagnostic: JsonValue } => {
+): { parsedBody: DraftParsedDocumentBodyV1; diagnostic: JsonValue } => {
   const parsed = layout.safeParse(value);
   if (!parsed.success) return invalid("layout-schema");
   const document = parsed.data;
   if (document.pdf_info.length > request.resourcePolicy.maxPdfPages) return invalid("page-budget");
-  const office = request.command.input.kind === "docx";
+  const office = request.inputKind === "docx";
   if ((document._backend === "office") !== office) return invalid("backend-input-mismatch");
   let observedBlocks = 0;
   let observedInputBlocks = 0;
@@ -238,7 +242,7 @@ export const normalizeOfficialMineruLayout = (
     };
     return { page_idx: page.page_idx, blocks: selectedBlocks.map((item) => mapBlock(item, 0)) };
   });
-  const normalized = normalizeMineruMiddle(
+  const normalized = normalizeMineruMiddleBody(
     {
       schema: "docvortex.middle",
       schema_version: "2.0",
@@ -267,7 +271,7 @@ export const normalizeOfficialMineruLayout = (
     resolveImage,
   );
   return {
-    parsedDocument: normalized.parsedDocument,
+    parsedBody: normalized.parsedBody,
     diagnostic: {
       normalization: normalized.diagnostic,
       sourceFormat: "official-layout-3.4.4",
@@ -284,5 +288,30 @@ export const normalizeOfficialMineruLayout = (
       blockConfidence: "not-provided",
       perCellGeometry: "not-provided",
     },
+  };
+};
+
+export const normalizeOfficialMineruLayout = (
+  value: unknown,
+  request: DocumentServiceParserRequestV1,
+  config: MineruConfigV1,
+  source: MineruSourceInfoV1,
+  resolveImage?: TableImageResolver,
+): { parsedDocument: ParsedDocumentV1; diagnostic: JsonValue } => {
+  const normalized = normalizeOfficialMineruLayoutBody(
+    value,
+    {
+      inputKind: request.command.input.kind,
+      mediaType: request.command.mediaType,
+      bytes: request.bytes,
+      resourcePolicy: request.resourcePolicy,
+    },
+    config,
+    source,
+    resolveImage,
+  );
+  return {
+    parsedDocument: bindParsedDocumentBody(normalized.parsedBody, request.source),
+    diagnostic: normalized.diagnostic,
   };
 };

@@ -1,5 +1,6 @@
 import { C09HttpError, HTTP_JSON_MEDIA_TYPE_V1, makeSafeHttpError, type C09Fetch } from "./http.js";
 import type { HttpErrorCodeV1 } from "./errors.js";
+import { C09RouteUnavailableError, isRouteUnavailableResponse } from "./openapi.js";
 import { notifySessionRequired } from "./sessionEvents";
 
 /**
@@ -185,6 +186,16 @@ const requestJson = async (input: {
   }
   const body = await readJsonBody(response);
   if (!response.ok) {
+    if (
+      await isRouteUnavailableResponse({
+        status: response.status,
+        method: input.method,
+        path: input.path,
+        fetcher: input.fetcher,
+        signal: input.signal,
+      })
+    )
+      throw new C09RouteUnavailableError(input.method, input.path);
     notifySessionRequired(response.status);
     const code = errorCodeFor(response.status, body);
     throw new C09HttpError(

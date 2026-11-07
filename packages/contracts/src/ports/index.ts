@@ -77,6 +77,9 @@ export type SourceDeliveryRefV1 = z.infer<typeof SourceDeliveryRefV1Schema>;
 export const SourceVersionRefV1Schema = versionedRef("source-version");
 export type SourceVersionRefV1 = z.infer<typeof SourceVersionRefV1Schema>;
 
+export const SourceIngestionWorkspaceRefV1Schema = versionedRef("source-ingestion-workspace");
+export type SourceIngestionWorkspaceRefV1 = z.infer<typeof SourceIngestionWorkspaceRefV1Schema>;
+
 export const SourceSegmentSetRefV1Schema = versionedRef("source-segment-set");
 export type SourceSegmentSetRefV1 = z.infer<typeof SourceSegmentSetRefV1Schema>;
 
@@ -330,6 +333,7 @@ export const AgentTaskTypeV1Schema = z.enum([
   "response-recommendation",
   "calibration-suggestion",
   "assessment-scoring",
+  "source-ingestion",
 ]);
 export type AgentTaskTypeV1 = z.infer<typeof AgentTaskTypeV1Schema>;
 
@@ -487,6 +491,7 @@ export const AssessmentSourceFieldFactsV1Schema = z
   });
 
 export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
+  SourceIngestionWorkspaceRefV1Schema,
   AuthorizationContextRefV1Schema,
   ProjectRevisionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -937,6 +942,13 @@ const refineAgentTaskCompletedResult = (
 };
 
 const AgentTaskCompletedResultV1Schema = z.union([
+  z.strictObject({
+    ...agentTaskResultBase,
+    status: z.literal("completed"),
+    agentTaskRef: agentTaskRefForType("source-ingestion"),
+    incrementRef: ContentArtifactRefV1Schema,
+    validationRef: ValidationSnapshotRefV1Schema.optional(),
+  }),
   z.strictObject({
     ...agentTaskResultBase,
     status: z.literal("completed"),

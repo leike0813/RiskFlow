@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
-import type { Kysely, Selectable, Transaction } from "kysely";
+import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import { z } from "zod";
 
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
@@ -27,10 +27,12 @@ import {
   ContentArtifactRefV1Schema,
   ModuleErrorV1Schema,
   SourceVersionRefV1Schema,
+  SourceIngestionWorkspaceRefV1Schema,
   type AuthorizationContextV1,
   type CommandCausalRefV1,
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
+  type SourceIngestionWorkspaceRefV1,
 } from "@riskflow/contracts/ports";
 import {
   ArtifactPutCommandV1Schema,
@@ -53,6 +55,8 @@ import type { PostgresDatabase } from "../../postgres/types.js";
 export const SOURCE_IMPORT_JOB_LEASE_MS_V1 = 180_000;
 export const SOURCE_IMPORT_PROCESSING_EVENT_TYPE_V1 =
   "engineering.source-import-processing-requested.v1" as const;
+// 草稿解析与正式登记共享 (batch,item,attempt) 唯一键，草稿使用独立负数命名空间。
+const SOURCE_IMPORT_DRAFT_ATTEMPT_BASE_V1 = -1_000_000;
 
 export interface SourceImportAuthorizeWorkInputV1 {
   readonly projectId: string;
@@ -79,6 +83,23 @@ export interface SourceImportServiceOptionsV1 {
   readonly access: PostgresLocalIdentityAccess;
   readonly artifactStore: ArtifactStoreV1;
   readonly conversionRefs: SourceImportConversionRefsV1;
+  readonly parseDraft?: (input: {
+    projectId: string;
+    ownerId: string;
+    batchId: string;
+    itemId: string;
+    fileName: string;
+    mediaType: string;
+    sourceArtifactRef: ContentArtifactRefV1;
+    authorization: AuthorizationContextV1;
+    commandId: string;
+  }) => Promise<ContentArtifactRefV1>;
+  readonly onDraftBatchParsed?: (input: {
+    projectId: string;
+    ownerId: string;
+    workspaceId: string;
+    batch: SourceImportBatchV1;
+  }) => Promise<SourceIngestionWorkspaceRefV1 | undefined>;
   readonly register: (input: {
     readonly projectId: string;
     readonly commandId: string;
@@ -99,6 +120,7 @@ export interface SourceImportServiceOptionsV1 {
     readonly authorization: AuthorizationContextV1;
     readonly sourceVersionRef: SourceVersionRefV1;
     readonly expectedRefs: SourceImportConversionRefsV1;
+    readonly parsedBodyRef?: ContentArtifactRefV1;
   }) => Promise<void>;
   readonly revise: (
     request: SourceImportCommandV1 & SourceWorkspaceSessionV1,
@@ -114,12 +136,25 @@ export interface SourceImportRunOnceResultV1 {
   readonly failed: number;
 }
 
+export interface SourceImportDraftV1 {
+  readonly item: SourceImportItemV1;
+  readonly sourceArtifactRef: ContentArtifactRefV1;
+}
+
+const draftAutoAnalysis = z.strictObject({
+  status: z.enum(["pending", "completed"]),
+  generation: z.string().min(1),
+  workspaceId: z.string().min(1).optional(),
+  completedAt: z.iso.datetime({ offset: true }).optional(),
+});
+
 const storedBatchState = z
   .strictObject({
     batch: SourceImportBatchV1Schema,
     private: z.strictObject({
       artifactRefs: z.record(z.string(), ContentArtifactRefV1Schema),
       parentContext: AuthorizationContextV1Schema,
+      draftAutoAnalysis: draftAutoAnalysis.optional(),
     }),
   })
   .superRefine((value, context) => {
@@ -166,6 +201,7 @@ const conversionRefs = z.strictObject({
 
 const jobPayload = z.strictObject({
   schemaVersion: z.literal("1"),
+  mode: z.enum(["register", "draft-parse"]).optional(),
   batchId: z.string().min(1),
   itemId: z.string().min(1),
   jobId: z.string().min(1),
@@ -181,10 +217,16 @@ const jobPayload = z.strictObject({
   parentContext: AuthorizationContextV1Schema,
   causalCommandRef: CommandCausalRefV1Schema,
   sourceVersionRef: SourceVersionRefV1Schema.optional(),
+  parsedBodyRef: ContentArtifactRefV1Schema.optional(),
   registerWork: workAuthorization.optional(),
   parseWork: workAuthorization.optional(),
 });
 type JobPayloadV1 = z.infer<typeof jobPayload>;
+interface ClaimedJobV1 {
+  payload: JobPayloadV1;
+  readonly jobId: string;
+  leaseUntil: Date;
+}
 
 const storedJobStatus = z.enum(["queued", "ready", "running", "succeeded", "failed"]);
 
@@ -196,6 +238,38 @@ const cursorSchema = z.strictObject({
 const jsonValue = (value: unknown): never => value as never;
 const hash = (...parts: readonly string[]): string =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const draftAutoGeneration = (batchId: string, revision: number): string =>
+  "draft-auto-" + hash(batchId, String(revision)).slice(0, 40);
+const draftAnalysisItems = (batch: SourceImportBatchV1): readonly SourceImportItemV1[] =>
+  batch.items
+    .filter(
+      (item) =>
+        item.uploaded && item.parseStatus === "succeeded" && item.parsedBodyRef !== undefined,
+    )
+    .sort((left, right) => left.itemId.localeCompare(right.itemId));
+const draftAnalysisId = (
+  projectId: string,
+  ownerId: string,
+  batchId: string,
+  items: readonly SourceImportItemV1[],
+): string =>
+  "source-ingestion-auto-" +
+  hash(
+    projectId,
+    ownerId,
+    batchId,
+    ...items.map((item) =>
+      JSON.stringify({ itemId: item.itemId, parsedBodyRef: item.parsedBodyRef }),
+    ),
+  ).slice(0, 40);
+const draftParseActive = (item: SourceImportItemV1): boolean =>
+  item.parseStatus === "queued" || item.parseStatus === "running";
+const draftBatchTerminal = (batch: SourceImportBatchV1): boolean =>
+  batch.items.every(
+    (item) => item.uploaded && (item.parseStatus === "succeeded" || item.parseStatus === "failed"),
+  );
+const leaseTime = (value: Date | string): number =>
+  value instanceof Date ? value.getTime() : new Date(value).getTime();
 const jobIdFor = (batchId: string, itemId: string, attempt: number): string =>
   "source-import-job-" + hash(batchId, itemId, String(attempt)).slice(0, 40);
 const eventIdFor = (batchId: string, itemId: string, attempt: number): string =>
@@ -424,6 +498,22 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     });
   }
 
+  /** 草稿原件读取只认精确的工程与创建者；不通过公开查询暴露其它归属。 */
+  async getDraft(
+    projectId: string,
+    ownerId: string,
+    batchId: string,
+    itemId: string,
+  ): Promise<SourceImportDraftV1> {
+    const row = await this.#readOwnedBatchRow(projectId, ownerId, batchId);
+    if (row === undefined) throw accessDenied();
+    const state = this.#stateFromRow(row);
+    const item = state.batch.items.find((candidate) => candidate.itemId === itemId);
+    const sourceArtifactRef = state.private.artifactRefs[itemId];
+    if (item === undefined || sourceArtifactRef === undefined) throw accessDenied();
+    return { item, sourceArtifactRef };
+  }
+
   /** Outbox 消费者只把每个已提交项推进为可执行，并在同一事务内形成耐久事实。 */
   async consume(event: DomainEventV1): Promise<ConsumerResultV1> {
     const parsed = DomainEventV1Schema.parse(event);
@@ -464,15 +554,22 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     if (this.#running) return { processed: 0, succeeded: 0, failed: 0 };
     this.#running = true;
     try {
+      await this.#runDraftAutoAnalysis();
       const claimed = await this.#claimNextJob();
       if (claimed === undefined) return { processed: 0, succeeded: 0, failed: 0 };
       try {
-        await this.#processJob(claimed.payload);
-        await this.#finishJob(claimed.payload, undefined);
-        return { processed: 1, succeeded: 1, failed: 0 };
+        await this.#processJob(claimed);
+        const finished = await this.#finishJob(claimed, undefined);
+        await this.#runDraftAutoAnalysis();
+        return finished
+          ? { processed: 1, succeeded: 1, failed: 0 }
+          : { processed: 0, succeeded: 0, failed: 0 };
       } catch (error) {
-        await this.#finishJob(claimed.payload, errorCode(error));
-        return { processed: 1, succeeded: 0, failed: 1 };
+        const finished = await this.#finishJob(claimed, errorCode(error));
+        await this.#runDraftAutoAnalysis();
+        return finished
+          ? { processed: 1, succeeded: 0, failed: 1 }
+          : { processed: 0, succeeded: 0, failed: 0 };
       }
     } finally {
       this.#running = false;
@@ -589,7 +686,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             fileName: file.fileName,
             mediaType: file.mediaType,
             byteLength: file.byteLength,
-            metadata: {},
+            metadata: { name: file.fileName },
             status: "draft",
             uploaded: false,
           })),
@@ -686,7 +783,13 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             revision: state.batch.revision + 1,
             updatedAt: new Date().toISOString(),
             items: state.batch.items.map((value) =>
-              value.itemId === p.itemId ? { ...value, uploaded: true } : value,
+              value.itemId === p.itemId
+                ? {
+                    ...value,
+                    uploaded: true,
+                    ...(this.options.parseDraft ? { parseStatus: "queued" as const } : {}),
+                  }
+                : value,
             ),
           },
           private: {
@@ -695,8 +798,71 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
               ...state.private.artifactRefs,
               [p.itemId]: artifactRef,
             },
+            ...(this.options.parseDraft
+              ? {
+                  draftAutoAnalysis: {
+                    status: "pending" as const,
+                    generation: draftAutoGeneration(p.batchId, state.batch.revision + 1),
+                  },
+                }
+              : {}),
           },
         };
+        if (this.options.parseDraft) {
+          const jobId = "source-import-draft-" + hash(p.batchId, p.itemId).slice(0, 40);
+          const payload: JobPayloadV1 = {
+            schemaVersion: "1",
+            mode: "draft-parse",
+            batchId: p.batchId,
+            itemId: p.itemId,
+            jobId,
+            projectId: command.projectId,
+            ownerId: authorization.actorId,
+            metadata: current.metadata,
+            sourceArtifactRef: artifactRef,
+            fileName: current.fileName,
+            mediaType: current.mediaType,
+            byteLength: current.byteLength,
+            parse: true,
+            conversionRefs: this.options.conversionRefs,
+            parentContext: authorization,
+            causalCommandRef: {
+              kind: "command",
+              commandId: command.commandId,
+              authorizationContextRef: authorization.authorizationContextRef,
+            },
+          };
+          await transaction
+            .insertInto("business.source_import_jobs")
+            .values({
+              job_id: jobId,
+              batch_id: p.batchId,
+              item_id: p.itemId,
+              project_id: command.projectId,
+              owner_id: authorization.actorId,
+              attempt: SOURCE_IMPORT_DRAFT_ATTEMPT_BASE_V1,
+              status: "queued",
+              payload: jsonValue(payload),
+              lease_until: null,
+              created_at: command.issuedAt,
+              updated_at: command.issuedAt,
+            })
+            .execute();
+          await this.#writeState(transaction, row, next);
+          return this.#commit(command, authorization, p.batchId, next.batch.revision, [
+            processingEvent(
+              command,
+              authorization,
+              auditIdFor(command.commandId),
+              p.batchId,
+              p.itemId,
+              jobId,
+              SOURCE_IMPORT_DRAFT_ATTEMPT_BASE_V1,
+              artifactRef,
+              String(next.batch.revision),
+            ),
+          ]);
+        }
         await this.#writeState(transaction, row, next);
         return this.#commit(command, authorization, p.batchId, next.batch.revision);
       },
@@ -837,6 +1003,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             !metadataComplete(item.metadata)
           )
             throw incomplete();
+          if (draftParseActive(item)) throw invalidState("DRAFT_PARSE_ACTIVE");
         },
       );
     const auditId = auditIdFor(command.commandId);
@@ -873,6 +1040,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             !metadataComplete(item.metadata)
           )
             throw incomplete();
+          if (draftParseActive(item)) throw invalidState("DRAFT_PARSE_ACTIVE");
         }
         const events: DomainEventV1[] = [];
         const nextRevision = state.batch.revision + 1;
@@ -896,6 +1064,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             mediaType: item.mediaType,
             byteLength: item.byteLength,
             parse: p.parse,
+            ...(item.parsedBodyRef ? { parsedBodyRef: item.parsedBodyRef } : {}),
             conversionRefs: this.options.conversionRefs,
             parentContext: authorization,
             causalCommandRef: {
@@ -974,7 +1143,11 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         p.expectedRevision,
         p.itemIds,
         (item) => {
-          if (item.status !== "failed") throw invalidState("ITEM_NOT_FAILED");
+          if (
+            item.status !== "failed" &&
+            !(item.status === "draft" && item.parseStatus === "failed")
+          )
+            throw invalidState("ITEM_NOT_FAILED");
         },
       );
     const auditId = auditIdFor(command.commandId);
@@ -997,7 +1170,13 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         const ids = new Set(p.itemIds);
         const selected = state.batch.items.filter((item) => ids.has(item.itemId));
         if (selected.length !== ids.size) throw accessDenied();
-        if (selected.some((item) => item.status !== "failed"))
+        if (
+          selected.some(
+            (item) =>
+              item.status !== "failed" &&
+              !(item.status === "draft" && item.parseStatus === "failed"),
+          )
+        )
           throw invalidState("ITEM_NOT_FAILED");
         const jobs = await transaction
           .selectFrom("business.source_import_jobs")
@@ -1009,6 +1188,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         const latest = new Map<string, (typeof jobs)[number]>();
         for (const job of jobs) if (!latest.has(job.item_id)) latest.set(job.item_id, job);
         const events: DomainEventV1[] = [];
+        const draftRetryItemIds = new Set<string>();
         const nextRevision = state.batch.revision + 1;
         const now = new Date().toISOString();
         for (const item of selected) {
@@ -1016,25 +1196,40 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
           if (previous === undefined || previous.status !== "failed")
             throw invalidState("JOB_NOT_FAILED");
           const previousPayload = parseJob(previous.payload);
+          const isDraft = previousPayload.mode === "draft-parse";
+          if (isDraft && (item.status !== "draft" || item.parseStatus !== "failed"))
+            throw invalidState("ITEM_NOT_FAILED");
           const attempt = previous.attempt + 1;
           const jobId = jobIdFor(p.batchId, item.itemId, attempt);
-          const payload: JobPayloadV1 = {
-            ...previousPayload,
-            jobId,
-            parentContext: authorization,
-            causalCommandRef: {
-              kind: "command",
-              commandId: command.commandId,
-              authorizationContextRef: authorization.authorizationContextRef,
-            },
-            ...(previousPayload.sourceVersionRef === undefined
-              ? {}
-              : { sourceVersionRef: previousPayload.sourceVersionRef }),
-            ...(previousPayload.sourceVersionRef === undefined && "registerWork" in previousPayload
-              ? { registerWork: previousPayload.registerWork }
-              : {}),
-            parseWork: undefined,
+          const causalCommandRef = {
+            kind: "command" as const,
+            commandId: command.commandId,
+            authorizationContextRef: authorization.authorizationContextRef,
           };
+          const payload: JobPayloadV1 = isDraft
+            ? {
+                ...previousPayload,
+                jobId,
+                parentContext: authorization,
+                causalCommandRef,
+                parsedBodyRef: undefined,
+                parseWork: undefined,
+              }
+            : {
+                ...previousPayload,
+                jobId,
+                parentContext: authorization,
+                causalCommandRef,
+                ...(previousPayload.sourceVersionRef === undefined
+                  ? {}
+                  : { sourceVersionRef: previousPayload.sourceVersionRef }),
+                ...(previousPayload.sourceVersionRef === undefined &&
+                "registerWork" in previousPayload
+                  ? { registerWork: previousPayload.registerWork }
+                  : {}),
+                parseWork: undefined,
+              };
+          if (isDraft) draftRetryItemIds.add(item.itemId);
           await transaction
             .insertInto("business.source_import_jobs")
             .values({
@@ -1072,10 +1267,25 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             revision: state.batch.revision + 1,
             updatedAt: now,
             items: state.batch.items.map((item) =>
-              ids.has(item.itemId) ? { ...item, status: "queued", error: undefined } : item,
+              ids.has(item.itemId)
+                ? draftRetryItemIds.has(item.itemId)
+                  ? { ...item, parseStatus: "queued" as const, error: undefined }
+                  : { ...item, status: "queued" as const, error: undefined }
+                : item,
             ),
           },
-          private: { ...state.private, parentContext: authorization },
+          private: {
+            ...state.private,
+            parentContext: authorization,
+            ...(draftRetryItemIds.size > 0
+              ? {
+                  draftAutoAnalysis: {
+                    status: "pending" as const,
+                    generation: draftAutoGeneration(p.batchId, nextRevision),
+                  },
+                }
+              : {}),
+          },
         };
         await this.#writeState(transaction, row, next);
         return this.#commit(command, authorization, p.batchId, next.batch.revision, events);
@@ -1255,8 +1465,16 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       const item = state.batch.items.find((candidate) => candidate.itemId === row.item_id);
       if (item === undefined) throw invalidState("JOB_ITEM_MISSING");
       const itemStatus = payload.sourceVersionRef === undefined ? "registering" : "parsing";
-      if (row.status === "ready" && item.status !== "queued") throw invalidState("ITEM_NOT_QUEUED");
-      if (row.status === "running" && item.status !== "registering" && item.status !== "parsing")
+      if (payload.mode === "draft-parse" && item.status !== "draft")
+        throw invalidState("ITEM_NOT_DRAFT");
+      if (payload.mode !== "draft-parse" && row.status === "ready" && item.status !== "queued")
+        throw invalidState("ITEM_NOT_QUEUED");
+      if (
+        payload.mode !== "draft-parse" &&
+        row.status === "running" &&
+        item.status !== "registering" &&
+        item.status !== "parsing"
+      )
         throw invalidState("ITEM_NOT_RUNNING");
       await transaction
         .updateTable("business.source_import_jobs")
@@ -1273,7 +1491,9 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             value.itemId === row.item_id
               ? {
                   ...value,
-                  status: itemStatus,
+                  ...(payload.mode === "draft-parse"
+                    ? { parseStatus: "running" as const }
+                    : { status: itemStatus }),
                   sourceVersionRef: payload.sourceVersionRef,
                   error: undefined,
                 }
@@ -1282,12 +1502,54 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         },
       };
       await this.#writeState(transaction, batch, next);
-      return { payload, jobId: row.job_id };
+      return { payload, jobId: row.job_id, leaseUntil };
     });
   }
 
-  async #processJob(payload: JobPayloadV1) {
-    let current = payload;
+  async #processJob(claim: ClaimedJobV1) {
+    let current = claim.payload;
+    if (claim.payload.mode === "draft-parse") {
+      if (!this.options.parseDraft) throw invalidState("DRAFT_PARSER_UNAVAILABLE");
+      if (!sameConversionRefs(claim.payload.conversionRefs, this.options.conversionRefs))
+        throw invalidState("CONFIGURATION_DRIFT");
+      const decision = await this.options.access.authorizeBusinessAction({
+        invocationId: claim.jobId + ":parse",
+        projectId: claim.payload.projectId,
+        actorId: claim.payload.ownerId,
+        capability: "engineering-data.write",
+        branch: "engineering-data.register-source-delivery",
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      if (decision.redacted) throw accessDenied();
+      const parsedBodyRef = ContentArtifactRefV1Schema.parse(
+        await this.options.parseDraft({
+          projectId: claim.payload.projectId,
+          ownerId: claim.payload.ownerId,
+          batchId: claim.payload.batchId,
+          itemId: claim.payload.itemId,
+          fileName: claim.payload.fileName,
+          mediaType: claim.payload.mediaType,
+          sourceArtifactRef: claim.payload.sourceArtifactRef,
+          authorization: decision.context,
+          commandId: claim.jobId,
+        }),
+      );
+      const updated = await this.options.db
+        .updateTable("business.source_import_jobs")
+        .set({
+          payload: jsonValue({ ...claim.payload, parsedBodyRef }),
+          updated_at: new Date(),
+        })
+        .where("job_id", "=", claim.jobId)
+        .where("status", "=", "running")
+        .where("lease_until", "=", claim.leaseUntil)
+        .returning("job_id")
+        .executeTakeFirst();
+      if (updated === undefined) throw invalidState("JOB_LEASE_LOST");
+      claim.payload = { ...claim.payload, parsedBodyRef };
+      return;
+    }
     if (
       current.parentContext.actorId !== current.ownerId ||
       current.parentContext.projectId !== current.projectId
@@ -1298,7 +1560,8 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         const commandId =
           "source-import-register-" + hash(current.batchId, current.itemId).slice(0, 40);
         const work = await this.#authorizeWork(current, "register", commandId);
-        current = await this.#persistWork(current, "registerWork", work);
+        current = await this.#persistWork(current, "registerWork", work, claim.leaseUntil);
+        claim.payload = current;
       } else {
         await this.#verifyPersistedWork(current, "register", current.registerWork);
       }
@@ -1317,7 +1580,14 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
           byteLength: current.byteLength,
         }),
       );
-      current = await this.#persistSourceVersion(current, sourceVersionRef);
+      const persisted = await this.#persistSourceVersion(
+        current,
+        sourceVersionRef,
+        claim.leaseUntil,
+      );
+      current = persisted.payload;
+      claim.payload = current;
+      claim.leaseUntil = persisted.leaseUntil;
     }
     if (!current.parse) return;
     if (!sameConversionRefs(current.conversionRefs, this.options.conversionRefs))
@@ -1326,7 +1596,8 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       const commandId =
         "source-import-parse-" + hash(current.batchId, current.itemId, current.jobId).slice(0, 40);
       const work = await this.#authorizeWork(current, "parse", commandId);
-      current = await this.#persistWork(current, "parseWork", work);
+      current = await this.#persistWork(current, "parseWork", work, claim.leaseUntil);
+      claim.payload = current;
     } else {
       await this.#verifyPersistedWork(current, "parse", current.parseWork);
     }
@@ -1339,6 +1610,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       authorization: work.authorization,
       sourceVersionRef: current.sourceVersionRef!,
       expectedRefs: current.conversionRefs,
+      ...(current.parsedBodyRef ? { parsedBodyRef: current.parsedBodyRef } : {}),
     });
   }
 
@@ -1415,6 +1687,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     payload: JobPayloadV1,
     field: "registerWork" | "parseWork",
     work: WorkAuthorizationV1,
+    leaseUntil: Date,
   ) {
     return this.options.db.transaction().execute(async (transaction) => {
       const row = await transaction
@@ -1422,41 +1695,50 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         .selectAll()
         .where("job_id", "=", payload.jobId)
         .where("status", "=", "running")
+        .where("lease_until", "=", leaseUntil)
         .forUpdate()
         .executeTakeFirst();
-      if (row === undefined) throw invalidState("JOB_NOT_RUNNING");
+      if (row === undefined) throw invalidState("JOB_LEASE_LOST");
       const stored = parseJob(row.payload);
       const next: JobPayloadV1 = { ...stored, [field]: work };
       await transaction
         .updateTable("business.source_import_jobs")
         .set({ payload: jsonValue(next), updated_at: new Date() })
         .where("job_id", "=", row.job_id)
+        .where("lease_until", "=", leaseUntil)
         .execute();
       return next;
     });
   }
 
-  async #persistSourceVersion(payload: JobPayloadV1, sourceVersionRef: SourceVersionRefV1) {
+  async #persistSourceVersion(
+    payload: JobPayloadV1,
+    sourceVersionRef: SourceVersionRefV1,
+    leaseUntil: Date,
+  ) {
     const now = new Date();
-    const leaseUntil = new Date(now.getTime() + SOURCE_IMPORT_JOB_LEASE_MS_V1);
+    const nextLeaseUntil = new Date(now.getTime() + SOURCE_IMPORT_JOB_LEASE_MS_V1);
     return this.options.db.transaction().execute(async (transaction) => {
       const row = await transaction
         .selectFrom("business.source_import_jobs")
         .selectAll()
         .where("job_id", "=", payload.jobId)
+        .where("status", "=", "running")
+        .where("lease_until", "=", leaseUntil)
         .forUpdate()
         .executeTakeFirst();
-      if (row === undefined || row.status !== "running") throw invalidState("JOB_NOT_RUNNING");
+      if (row === undefined) throw invalidState("JOB_LEASE_LOST");
       const stored = parseJob(row.payload);
       const nextPayload: JobPayloadV1 = { ...stored, sourceVersionRef };
       await transaction
         .updateTable("business.source_import_jobs")
         .set({
           payload: jsonValue(nextPayload),
-          lease_until: leaseUntil,
+          lease_until: nextLeaseUntil,
           updated_at: now,
         })
         .where("job_id", "=", row.job_id)
+        .where("lease_until", "=", leaseUntil)
         .execute();
       const batch = await transaction
         .selectFrom("business.source_import_batches")
@@ -1480,20 +1762,26 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         },
       };
       await this.#writeState(transaction, batch, next);
-      return nextPayload;
+      return { payload: nextPayload, leaseUntil: nextLeaseUntil };
     });
   }
 
-  async #finishJob(payload: JobPayloadV1, failureCode: string | undefined) {
+  async #finishJob(claim: ClaimedJobV1, failureCode: string | undefined): Promise<boolean> {
     const now = new Date();
-    await this.options.db.transaction().execute(async (transaction) => {
+    return this.options.db.transaction().execute(async (transaction) => {
       const row = await transaction
         .selectFrom("business.source_import_jobs")
         .selectAll()
-        .where("job_id", "=", payload.jobId)
+        .where("job_id", "=", claim.jobId)
         .forUpdate()
         .executeTakeFirst();
-      if (row === undefined || row.status === "succeeded") return;
+      if (row === undefined || row.status === "succeeded") return false;
+      if (
+        row.status !== "running" ||
+        row.lease_until === null ||
+        leaseTime(row.lease_until) !== claim.leaseUntil.getTime()
+      )
+        return false;
       const stored = parseJob(row.payload);
       const finalPayload: JobPayloadV1 = failureCode === undefined ? stored : { ...stored };
       await transaction
@@ -1505,6 +1793,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
           updated_at: now,
         })
         .where("job_id", "=", row.job_id)
+        .where("lease_until", "=", claim.leaseUntil)
         .execute();
       const batch = await transaction
         .selectFrom("business.source_import_batches")
@@ -1526,7 +1815,16 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
             item.itemId === row.item_id
               ? {
                   ...item,
-                  status: failureCode === undefined ? "succeeded" : "failed",
+                  ...(stored.mode === "draft-parse"
+                    ? {
+                        parseStatus:
+                          failureCode === undefined ? ("succeeded" as const) : ("failed" as const),
+                        ...(stored.parsedBodyRef ? { parsedBodyRef: stored.parsedBodyRef } : {}),
+                      }
+                    : {
+                        status:
+                          failureCode === undefined ? ("succeeded" as const) : ("failed" as const),
+                      }),
                   sourceVersionRef: stored.sourceVersionRef,
                   ...(failureCode === undefined
                     ? { error: undefined }
@@ -1537,6 +1835,117 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         },
       };
       await this.#writeState(transaction, batch, next);
+      return true;
+    });
+  }
+
+  /**
+   * 扫描已终态的新草稿批次并幂等触发资料理解。
+   * 只有带私有标记的新批次会进入扫描，历史批次不会因补齐回调而被重放。
+   */
+  async #runDraftAutoAnalysis(): Promise<void> {
+    const callback = this.options.onDraftBatchParsed;
+    if (callback === undefined) return;
+    const rows = await this.options.db
+      .selectFrom("business.source_import_batches")
+      .selectAll()
+      .where(
+        sql<boolean>`
+          ${sql.ref("state")} #>> '{private,draftAutoAnalysis,status}' = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(${sql.ref("state")} #> '{batch,items}') AS draft_item
+            WHERE COALESCE((draft_item ->> 'uploaded')::boolean, false) IS DISTINCT FROM true
+               OR COALESCE(draft_item ->> 'parseStatus', '') NOT IN ('succeeded', 'failed')
+          )
+        `,
+      )
+      .orderBy("updated_at", "asc")
+      .orderBy("batch_id", "asc")
+      .limit(50)
+      .execute();
+    for (const row of rows) {
+      const state = this.#stateFromRow(row);
+      const marker = state.private.draftAutoAnalysis;
+      if (marker === undefined || marker.status !== "pending") continue;
+      if (!draftBatchTerminal(state.batch)) continue;
+      const items = draftAnalysisItems(state.batch);
+      const workspaceId =
+        items.length === 0
+          ? undefined
+          : draftAnalysisId(row.project_id, row.owner_id, row.batch_id, items);
+      let ingestionRef: SourceIngestionWorkspaceRefV1 | undefined;
+      if (items.length > 0) {
+        try {
+          const result = await callback({
+            projectId: row.project_id,
+            ownerId: row.owner_id,
+            workspaceId: workspaceId!,
+            batch: state.batch,
+          });
+          ingestionRef =
+            result === undefined ? undefined : SourceIngestionWorkspaceRefV1Schema.parse(result);
+        } catch {
+          continue;
+        }
+      }
+      await this.#completeDraftAutoAnalysis(row, marker.generation, workspaceId, ingestionRef);
+      return;
+    }
+  }
+
+  /** 写入自动处理结果：成功项保存整理引用，其余情况只保存内部完成标记。 */
+  async #completeDraftAutoAnalysis(
+    row: BatchRow,
+    generation: string,
+    workspaceId: string | undefined,
+    ingestionRef: SourceIngestionWorkspaceRefV1 | undefined,
+  ): Promise<void> {
+    await this.options.db.transaction().execute(async (transaction) => {
+      const locked = await transaction
+        .selectFrom("business.source_import_batches")
+        .selectAll()
+        .where("batch_id", "=", row.batch_id)
+        .where("project_id", "=", row.project_id)
+        .where("owner_id", "=", row.owner_id)
+        .forUpdate()
+        .executeTakeFirst();
+      if (locked === undefined) return;
+      const state = this.#stateFromRow(locked);
+      const marker = state.private.draftAutoAnalysis;
+      if (marker === undefined || marker.status !== "pending" || marker.generation !== generation)
+        return;
+      if (!draftBatchTerminal(state.batch)) return;
+      const items = draftAnalysisItems(state.batch);
+      const currentWorkspaceId =
+        items.length === 0
+          ? undefined
+          : draftAnalysisId(locked.project_id, locked.owner_id, locked.batch_id, items);
+      if (currentWorkspaceId !== workspaceId) return;
+      const analyzed = new Set(items.map((item) => item.itemId));
+      const now = new Date().toISOString();
+      const next: StoredBatchStateV1 = {
+        ...state,
+        batch: {
+          ...state.batch,
+          revision: state.batch.revision + 1,
+          updatedAt: now,
+          items: state.batch.items.map((item) =>
+            ingestionRef !== undefined && analyzed.has(item.itemId)
+              ? { ...item, ingestionRef }
+              : item,
+          ),
+        },
+        private: {
+          ...state.private,
+          draftAutoAnalysis: {
+            status: "completed",
+            generation,
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+            completedAt: now,
+          },
+        },
+      };
+      await this.#writeState(transaction, locked, next);
     });
   }
 }

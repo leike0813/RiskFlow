@@ -174,6 +174,53 @@ const adminPasswordChanged = "admin-password-changed-v1";
 const managerPassword = "manager-password-v1";
 const managerPasswordChanged = "manager-password-changed-v1";
 
+it("only claims task types registered by the current host before queue pagination", async () => {
+  const fixture = await startArtifactFixture();
+  const options = {
+    db: fixture.runtime.db,
+    transactionUnit: fixture.transactionUnit,
+    artifactStore: fixture.store,
+    referenceGuard: fixture.registry,
+  };
+  const shared = new PostgresAgentTaskAdapter({ ...options, registry: definition });
+  const cleaningOnly = new PostgresAgentTaskAdapter({
+    ...options,
+    registry: new AgentTaskDefinitionRegistry([cleaningDefinition]),
+  });
+  try {
+    const other = await shared.startTask({
+      ...startCommand,
+      commandId: "other-type",
+      idempotencyKey: "other-type",
+      payload: { ...startCommand.payload, taskType: "calibration-suggestion" },
+    });
+    const wanted = await shared.startTask({
+      ...startCommand,
+      commandId: "wanted-type",
+      idempotencyKey: "wanted-type",
+    });
+    expect(other.kind).toBe("succeeded");
+    expect(wanted.kind).toBe("succeeded");
+    if (other.kind !== "succeeded" || wanted.kind !== "succeeded") return;
+    const claim = await cleaningOnly.claim({
+      workerId: "source-host",
+      leaseDurationMs: 30_000,
+      now: "2030-01-01T00:00:01.000Z",
+    });
+    expect(claim?.task.envelope.agentTaskRef).toEqual(wanted.result.agentTaskRef);
+    expect((await shared.getTask(other.result.agentTaskRef))?.state.status).toBe("pending");
+    expect(
+      await cleaningOnly.claim({
+        workerId: "source-host",
+        leaseDurationMs: 30_000,
+        now: "2030-01-01T00:00:02.000Z",
+      }),
+    ).toBeUndefined();
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);
+
 describe("postgres agent runtime adapter", () => {
   let fixture: ArtifactTestFixture;
   let adapter: PostgresAgentTaskAdapter;

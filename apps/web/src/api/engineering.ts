@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { C09HttpError, makeSafeHttpError } from "./http.js";
+import { C09RouteUnavailableError } from "./openapi.js";
 import {
   projectPathWithSelector,
   selectorFromSearch,
@@ -75,6 +76,21 @@ export type EngineeringPageState<T> = PageLoadStateV1<T>;
  */
 export type PageState<T> = EngineeringPageState<T>;
 
+/** 页面读失败只区分真实对象 404、已声明路由失活和其它传输/业务失败。 */
+export const pageStateForQueryErrorV1 = <T>(error: unknown): EngineeringPageState<T> => {
+  if (error instanceof C09RouteUnavailableError)
+    return { kind: "unavailable", reasons: [{ code: error.code }] };
+  if (error instanceof C09HttpError && error.error.code === "NOT_FOUND")
+    return { kind: "forbidden", requiredCapability: FORBIDDEN_CAPABILITY };
+  return {
+    kind: "error",
+    error: makeSafeHttpError({
+      code: error instanceof C09HttpError ? error.error.code : "TERMINAL_FAILURE",
+      retryable: error instanceof C09HttpError ? error.error.retryable : false,
+    }),
+  };
+};
+
 /**
  * 无权态只呈现「需要哪项能力」，不透露对象是否存在。
  * 该能力来自页面自身分支，不从服务端错误推断。
@@ -87,7 +103,7 @@ const FORBIDDEN_CAPABILITY = "engineering-data.read" as const;
  * - 无工程时为 idle（引导空态），不发请求；
  * - 工程或依赖变化即取消在途请求并重建查询；
  * - 迟到的旧响应不得覆盖新上下文（用序列号判定）；
- * - `NOT_FOUND` 与认证类失败收口为 forbidden，不当作普通错误。
+ * - OpenAPI 已明确缺路由时收口为 unavailable；其余 `NOT_FOUND` 保持权限同形。
  */
 export const usePageQuery = <T>(
   query: (projectId: string, signal: AbortSignal) => Promise<T>,
@@ -127,19 +143,7 @@ export const usePageQuery = <T>(
       (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof DOMException && error.name === "AbortError") return;
-        const code = error instanceof C09HttpError ? error.error.code : "TERMINAL_FAILURE";
-        // 无权与不存在一律收口为 forbidden，不区分二者以免泄露存在性。
-        if (code === "NOT_FOUND" || code === "AUTHENTICATION_REQUIRED") {
-          settle({ kind: "forbidden", requiredCapability: FORBIDDEN_CAPABILITY });
-          return;
-        }
-        settle({
-          kind: "error",
-          error: makeSafeHttpError({
-            code,
-            retryable: error instanceof C09HttpError ? error.error.retryable : false,
-          }),
-        });
+        settle(pageStateForQueryErrorV1<T>(error));
       },
     );
     return () => {

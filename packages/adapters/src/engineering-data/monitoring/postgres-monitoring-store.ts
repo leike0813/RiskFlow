@@ -29,15 +29,21 @@ import {
 } from "@riskflow/core/persistence";
 import {
   computeMonitoringFeatures,
-  convertMonitoringValue,
+  normalizeMonitoringMeasurement,
   type MonitoringFeatureSampleV1,
 } from "@riskflow/core/engineering-data/monitoring";
 import {
   MonitoringAvailabilityPolicyV1Schema,
   MonitoringBatchV1Schema,
   MonitoringSampleArtifactEnvelopeV1Schema,
+  MonitoringSampleArtifactEnvelopeV2Schema,
+  MonitoringSampleArtifactEnvelopeV3Schema,
   MonitoringSampleInputV1Schema,
+  MonitoringSampleInputV2Schema,
+  MonitoringSampleInputV3Schema,
+  MonitoringSampleVersionV3Schema,
   MonitoringSampleVersionV1Schema,
+  MonitoringStoredSourceMetadataV3Schema,
   MonitoringSnapshotQueryV1Schema,
   MonitoringSnapshotV1Schema,
   MonitoringSeriesRevisionReadV1Schema,
@@ -49,8 +55,12 @@ import {
   type MonitoringAvailabilityPolicyV1,
   type MonitoringBatchV1,
   type MonitoringSampleArtifactEnvelopeV1,
+  type MonitoringSampleArtifactEnvelopeV3,
   type MonitoringSampleInputV1,
+  type MonitoringSampleInputV2,
+  type MonitoringSampleInputV3,
   type MonitoringSampleVersionV1,
+  type MonitoringSampleVersionV3,
   type MonitoringSnapshotV1,
   type MonitoringSeriesReaderV1,
   type MonitoringSeriesReadResultV1,
@@ -125,6 +135,7 @@ interface MonitoringSeriesRevisionRow {
   parameter_code: string;
   canonical_unit: string;
   unit_conversions: JsonColumn;
+  measurement_transform: JsonColumn | null;
   effective_period: JsonColumn;
   recorded_at: TimestampColumn;
   actor_id: string;
@@ -184,6 +195,7 @@ interface MonitoringSampleVersionRow {
   source_version_ref: JsonColumn;
   source_segment_set_ref: JsonColumn;
   recorded_at: TimestampColumn;
+  source_metadata: JsonColumn | null;
   persisted_at: TimestampColumn;
 }
 
@@ -418,6 +430,20 @@ const sourceVersionRefsFromJson = (values: readonly unknown[]): SourceVersionRef
   return [...refs.values()];
 };
 
+const evidenceSourceVersionRefs = (
+  evidenceReferences: readonly EvidenceReference[],
+): SourceVersionRefV1[] =>
+  sourceVersionRefsFromJson(
+    evidenceReferences.map((evidence) => ({
+      kind: "source-version",
+      reference: evidence.sourceVersion,
+    })),
+  );
+
+const measurementTransformSourceVersionRefs = (
+  transform: { readonly evidenceReferences: readonly EvidenceReference[] } | undefined,
+): SourceVersionRefV1[] => evidenceSourceVersionRefs(transform?.evidenceReferences ?? []);
+
 const ref = <T extends ContractReferenceV1["kind"]>(kind: T, entityId: string, versionId: string) =>
   ({ kind, reference: { entityId, versionId } }) as Extract<ContractReferenceV1, { kind: T }>;
 
@@ -596,10 +622,23 @@ const latestSample = (
     return row.sample_version_id > latest.sample_version_id ? row : latest;
   }, undefined);
 
-type NormalizedMonitoringSampleV1 = MonitoringSampleInputV1 & { readonly canonicalValue: number };
+type NormalizedMonitoringSampleV1 =
+  | (MonitoringSampleInputV1 & { readonly canonicalValue: number })
+  | (MonitoringSampleInputV2 & { readonly canonicalValue: number })
+  | (MonitoringSampleInputV3 & { readonly canonicalValue: number });
+
+const sampleSourceMetadata = (sample: NormalizedMonitoringSampleV1) =>
+  "sourceMetadata" in sample ? sample.sourceMetadata : undefined;
+
+type MonitoringSampleArtifactEnvelopeV1OrV2OrV3 =
+  | MonitoringSampleArtifactEnvelopeV1
+  | (Omit<MonitoringSampleArtifactEnvelopeV1, "schemaVersion"> & {
+      readonly schemaVersion: "2";
+    })
+  | MonitoringSampleArtifactEnvelopeV3;
 
 interface SampleArtifactReadV1 {
-  readonly envelope: MonitoringSampleArtifactEnvelopeV1;
+  readonly envelope: MonitoringSampleArtifactEnvelopeV1OrV2OrV3;
   readonly samples: readonly NormalizedMonitoringSampleV1[];
   readonly fingerprint: string;
 }
@@ -676,7 +715,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         valid,
         "engineering-data.write",
         [valid.spatialScopeRef],
-        [],
+        measurementTransformSourceVersionRefs(valid.measurementTransform),
       );
       const verified = { ...valid, actorId: decision.context.actorId };
       const atomic = atomicCommand(verified, "engineering-data.monitoring-series.v1", verified);
@@ -719,7 +758,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         valid,
         "engineering-data.write",
         [series.spatialScopeRef],
-        [],
+        measurementTransformSourceVersionRefs(series.measurementTransform),
       );
       const verified = { ...valid, actorId: decision.context.actorId };
       const atomic = atomicCommand(verified, "engineering-data.monitoring-policy.v1", verified);
@@ -769,7 +808,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         valid,
         "engineering-data.write",
         [revision.spatialScopeRef],
-        [],
+        measurementTransformSourceVersionRefs(revision.measurementTransform),
       );
       const verified = { ...valid, actorId: decision.context.actorId };
       const artifact = await this.#readSampleArtifact(verified, revision);
@@ -777,7 +816,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         verified,
         "engineering-data.write",
         [revision.spatialScopeRef],
-        [artifact.envelope.sourceVersionRef],
+        sourceVersionRefsFromJson([
+          ...(artifact.envelope.schemaVersion === "3"
+            ? artifact.envelope.sources.map((source) => source.sourceVersionRef)
+            : [artifact.envelope.sourceVersionRef]),
+          ...measurementTransformSourceVersionRefs(revision.measurementTransform),
+        ]),
       );
       const atomic = atomicCommand(verified, "engineering-data.register-monitoring-batch.v1", {
         command: verified,
@@ -864,12 +908,13 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
               verified,
               "engineering-data.freeze",
               [revision.spatialScopeRef],
-              sourceVersionRefsFromJson(
-                [...sourceRowsByTime.values()]
+              sourceVersionRefsFromJson([
+                ...[...sourceRowsByTime.values()]
                   .map((rows) => latestSample(rows))
                   .filter((row): row is MonitoringSampleVersionRow => row !== undefined)
                   .map((row) => row.source_version_ref),
-              ),
+                ...measurementTransformSourceVersionRefs(revision.measurementTransform),
+              ]),
             );
           } catch (error) {
             if (error instanceof AccessServiceError) {
@@ -933,12 +978,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
       if (snapshot === undefined)
         return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", valid.queryId) };
-      const sourceVersionRefs = sourceVersionRefsFromJson(
-        snapshot.evidenceReferences.map((evidence) => ({
-          kind: "source-version",
-          reference: evidence.sourceVersion,
-        })),
-      );
+      const sourceVersionRefs = evidenceSourceVersionRefs(snapshot.evidenceReferences);
       const decision = await this.#verify(
         { ...valid, commandId: valid.queryId },
         "engineering-data.read",
@@ -1018,12 +1058,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         { ...parsed.data, commandId: parsed.data.invocationId },
         "engineering-data.read",
         snapshot.authorizationSnapshot.spatialScopeRefs,
-        sourceVersionRefsFromJson(
-          snapshot.evidenceReferences.map((evidence) => ({
-            kind: "source-version",
-            reference: evidence.sourceVersion,
-          })),
-        ),
+        evidenceSourceVersionRefs(snapshot.evidenceReferences),
         // C32：目录只读面的调用方持有 `engineering-data.read-result` 精确上下文，复验必须使用
         // 调用方真实 branch（C06 上下文按 branch+invocation 绑定）；默认保持既有语义。
         options?.verifyBranch,
@@ -1080,7 +1115,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         { ...valid, commandId: valid.queryId },
         "engineering-data.read",
         [revision.spatialScopeRef],
-        [],
+        measurementTransformSourceVersionRefs(revision.measurementTransform),
       );
       // 操作者身份只能取自 C06 已验证的授权上下文，载荷 actor 仅是一致性声明。
       const verified = { ...valid, actorId: decision.context.actorId };
@@ -1104,6 +1139,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           parameterCode: revision.parameterCode,
           canonicalUnit: revision.canonicalUnit,
           unitConversions: revision.unitConversions,
+          ...(revision.measurementTransform === undefined
+            ? {}
+            : { measurementTransform: revision.measurementTransform }),
           effectivePeriod: revision.effectivePeriod,
           recordedAt: revision.recordedAt,
           ...(revision.previousRevisionRef === undefined
@@ -1142,6 +1180,107 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     return revision?.spatialScopeRef;
   }
 
+  /** 服务端工作区读取精确序列定义；调用方已完成当前工程与空间授权。 */
+  async readSeriesDefinition(
+    projectId: string,
+    monitoringSeriesRef: MonitoringSeriesRefV1,
+  ): Promise<MonitoringSeriesRevisionV1 | undefined> {
+    return this.#readSeriesRevision(projectId, monitoringSeriesRef);
+  }
+
+  /** 服务端工作区读取序列的不可变策略版本。 */
+  async listAvailabilityPolicies(
+    projectId: string,
+    monitoringSeriesRef: MonitoringSeriesRefV1,
+  ): Promise<readonly MonitoringAvailabilityPolicyV1[]> {
+    const rows = await this.#db
+      .selectFrom("business.monitoring_availability_policies")
+      .select("policy")
+      .where("project_id", "=", projectId)
+      .where("monitoring_series_ref", "=", jsonValue(monitoringSeriesRef))
+      .orderBy("recorded_at", "desc")
+      .limit(50)
+      .execute();
+    return rows.map((row) => MonitoringAvailabilityPolicyV1Schema.parse(row.policy));
+  }
+
+  /** 服务端工作区读取精确批次定义；调用方已复验当前批次与序列来源权限。 */
+  async readBatchDefinition(
+    projectId: string,
+    monitoringBatchRef: MonitoringBatchRefV1,
+  ): Promise<MonitoringBatchV1 | undefined> {
+    return this.#readBatch(projectId, monitoringBatchRef);
+  }
+
+  /** 服务端工作区按精确批次分页读取不可变样本；最多接受 51 供调用方探测下一页。 */
+  async listSamplesByBatch(input: {
+    readonly projectId: string;
+    readonly monitoringBatchRef: MonitoringBatchRefV1;
+    readonly after?: {
+      readonly sampledAt: string;
+      readonly sampleVersionId: string;
+    };
+    readonly limit: number;
+  }): Promise<readonly (MonitoringSampleVersionV1 | MonitoringSampleVersionV3)[]> {
+    if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 51) {
+      throw new RangeError("monitoring sample page size must be between 1 and 51");
+    }
+    let query = this.#db
+      .selectFrom("business.monitoring_sample_versions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("monitoring_batch_ref", "=", jsonValue(input.monitoringBatchRef));
+    if (input.after !== undefined) {
+      const after = input.after;
+      query = query.where(sql<boolean>`(sampled_at > ${after.sampledAt}::timestamptz OR
+        (sampled_at = ${after.sampledAt}::timestamptz AND
+          sample_version_id COLLATE "C" > ${after.sampleVersionId} COLLATE "C"))`);
+    }
+    const rows = await query
+      .orderBy("sampled_at", "asc")
+      .orderBy(sql`sample_version_id COLLATE "C"`)
+      .limit(input.limit)
+      .execute();
+    return rows.map((row) => {
+      const common = {
+        sampleVersionRef: row.sample_version_ref,
+        monitoringBatchRef: row.monitoring_batch_ref,
+        monitoringSeriesRef: row.monitoring_series_ref,
+        sourceSampleKey: row.source_sample_key,
+        sampledAt: asIso(row.sampled_at),
+        value: row.value,
+        unit: row.unit,
+        canonicalValue: row.canonical_value,
+        canonicalUnit: row.canonical_unit,
+        ...(row.previous_sample_version_id === null
+          ? {}
+          : { previousSampleVersionRef: sampleRefFor(row.previous_sample_version_id, "1") }),
+        relationKind: row.relation_kind,
+        evidenceReferences: row.evidence_references,
+        sourceVersionRef: row.source_version_ref,
+        sourceSegmentSetRef: row.source_segment_set_ref,
+        recordedAt: asIso(row.recorded_at),
+      };
+      if (row.source_metadata !== null) {
+        const stored = MonitoringStoredSourceMetadataV3Schema.safeParse(
+          jsonData(row.source_metadata),
+        );
+        if (stored.success) {
+          const { sourceProvenance, ...sourceMetadata } = stored.data;
+          return MonitoringSampleVersionV3Schema.parse({
+            ...common,
+            sourceMetadata,
+            sourceProvenance,
+          });
+        }
+      }
+      return MonitoringSampleVersionV1Schema.parse({
+        ...common,
+        ...(row.source_metadata === null ? {} : { sourceMetadata: jsonData(row.source_metadata) }),
+      });
+    });
+  }
+
   /**
    * 精确序列的批次目录（design D-06）。
    *
@@ -1171,11 +1310,11 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
     if (input.after !== undefined) {
       const after = input.after;
-      query = query.where(sql<boolean>`occurred_at < ${after.recordedAt}::timestamptz OR
+      query = query.where(sql<boolean>`(occurred_at < ${after.recordedAt}::timestamptz OR
         (occurred_at = ${after.recordedAt}::timestamptz AND
           ((batch_id COLLATE "C", version_id COLLATE "C") >
             (${after.entityId} COLLATE "C", ${after.versionId} COLLATE "C") OR
-            (batch_id = ${after.entityId} AND version_id = ${after.versionId} AND ${"monitoring-batch" > after.stage})))`);
+            (batch_id = ${after.entityId} AND version_id = ${after.versionId} AND ${"monitoring-batch" > after.stage}))))`);
     }
     const rows = await query
       .orderBy("occurred_at", "desc")
@@ -1220,11 +1359,11 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
     if (input.after !== undefined) {
       const after = input.after;
-      query = query.where(sql<boolean>`cutoff < ${after.recordedAt}::timestamptz OR
+      query = query.where(sql<boolean>`(cutoff < ${after.recordedAt}::timestamptz OR
         (cutoff = ${after.recordedAt}::timestamptz AND
           ((snapshot_id COLLATE "C", version_id COLLATE "C") >
             (${after.entityId} COLLATE "C", ${after.versionId} COLLATE "C") OR
-            (snapshot_id = ${after.entityId} AND version_id = ${after.versionId} AND ${"monitoring-snapshot" > after.stage})))`);
+            (snapshot_id = ${after.entityId} AND version_id = ${after.versionId} AND ${"monitoring-snapshot" > after.stage}))))`);
     }
     const rows = await query
       .orderBy("cutoff", "desc")
@@ -1337,6 +1476,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     if (decision.context.actorId !== command.actorId) {
       throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
     }
+    if (requestedSourceVersionRefs.length > 0 && decision.redacted) {
+      throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
+    }
     return decision;
   }
 
@@ -1417,6 +1559,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         parameter_code: command.parameterCode,
         canonical_unit: command.canonicalUnit,
         unit_conversions: jsonValue(command.unitConversions),
+        measurement_transform:
+          command.measurementTransform === undefined
+            ? null
+            : jsonValue(command.measurementTransform),
         effective_period: jsonValue(command.effectivePeriod),
         recorded_at: command.issuedAt,
         actor_id: command.actorId,
@@ -1536,60 +1682,90 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         authorization: command.authorization,
       }),
     );
-    const sourceVersion = await db
-      .selectFrom("business.source_versions")
-      .select([
-        "source_version_id",
-        "version_id",
-        "project_id",
-        "project_revision_ref",
-        "spatial_scope_refs",
-        "access_status",
-        "source_access_grant_ref",
-      ])
-      .where("project_id", "=", command.projectId)
-      .where("source_version_id", "=", artifact.envelope.sourceVersionRef.reference.entityId)
-      .where("version_id", "=", artifact.envelope.sourceVersionRef.reference.versionId)
-      .executeTakeFirst();
-    const segmentSet = await db
-      .selectFrom("business.source_segment_sets")
-      .selectAll()
-      .where("project_id", "=", command.projectId)
-      .where("source_segment_set_id", "=", artifact.envelope.sourceSegmentSetRef.reference.entityId)
-      .where("version_id", "=", artifact.envelope.sourceSegmentSetRef.reference.versionId)
-      .executeTakeFirst();
+    const sources =
+      artifact.envelope.schemaVersion === "3"
+        ? artifact.envelope.sources
+        : [
+            {
+              sourceKey: "primary",
+              sourceVersionRef: artifact.envelope.sourceVersionRef,
+              sourceSegmentSetRef: artifact.envelope.sourceSegmentSetRef,
+            },
+          ];
+    const allowedEvidence = new Map<
+      string,
+      { sourceVersionRef: SourceVersionRefV1; segmentId: string }
+    >();
+    const primarySource = JSON.stringify(artifact.envelope.sourceVersionRef.reference);
     if (
-      sourceVersion === undefined ||
-      segmentSet === undefined ||
-      sourceVersion.access_status !== "ready"
-    ) {
-      throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
-    }
-    if (
-      !hasVersionRef(sourceVersion.project_revision_ref, artifact.envelope.projectRevisionRef) ||
-      !hasVersionRefInArray(sourceVersion.spatial_scope_refs, artifact.envelope.spatialScopeRef)
-    ) {
-      throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
-    }
-    if (segmentSet.source_version_id !== sourceVersion.source_version_id) {
+      !sources.some((source) => JSON.stringify(source.sourceVersionRef.reference) === primarySource)
+    )
       throw domainFailure(
         moduleError("BUSINESS_BLOCKED", command.commandId, artifact.envelope.sourceSegmentSetRef),
       );
+    for (const source of sources) {
+      const sourceVersion = await db
+        .selectFrom("business.source_versions")
+        .select([
+          "source_version_id",
+          "version_id",
+          "project_id",
+          "project_revision_ref",
+          "spatial_scope_refs",
+          "access_status",
+          "source_access_grant_ref",
+        ])
+        .where("project_id", "=", command.projectId)
+        .where("source_version_id", "=", source.sourceVersionRef.reference.entityId)
+        .where("version_id", "=", source.sourceVersionRef.reference.versionId)
+        .executeTakeFirst();
+      const segmentSet = await db
+        .selectFrom("business.source_segment_sets")
+        .selectAll()
+        .where("project_id", "=", command.projectId)
+        .where("source_segment_set_id", "=", source.sourceSegmentSetRef.reference.entityId)
+        .where("version_id", "=", source.sourceSegmentSetRef.reference.versionId)
+        .executeTakeFirst();
+      if (
+        sourceVersion === undefined ||
+        segmentSet === undefined ||
+        sourceVersion.access_status !== "ready" ||
+        !hasVersionRef(sourceVersion.project_revision_ref, artifact.envelope.projectRevisionRef) ||
+        (JSON.stringify(source.sourceVersionRef.reference) === primarySource &&
+          !hasVersionRefInArray(
+            sourceVersion.spatial_scope_refs,
+            artifact.envelope.spatialScopeRef,
+          ))
+      ) {
+        throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
+      }
+      if (segmentSet.source_version_id !== sourceVersion.source_version_id) {
+        throw domainFailure(
+          moduleError("BUSINESS_BLOCKED", command.commandId, source.sourceSegmentSetRef),
+        );
+      }
+      const evidenceSegments = await db
+        .selectFrom("business.source_segments")
+        .select(["source_segment_id"])
+        .where("project_id", "=", command.projectId)
+        .where("source_segment_set_id", "=", segmentSet.source_segment_set_id)
+        .execute();
+      for (const evidence of evidenceSegments) {
+        allowedEvidence.set(
+          evidenceKey({
+            sourceVersion: source.sourceVersionRef.reference,
+            locator: { sourceSegmentId: evidence.source_segment_id },
+          }),
+          {
+            sourceVersionRef: source.sourceVersionRef,
+            segmentId: evidence.source_segment_id,
+          },
+        );
+      }
     }
-    const evidenceSegments = await db
-      .selectFrom("business.source_segments")
-      .select(["source_segment_id"])
-      .where("project_id", "=", command.projectId)
-      .where("source_segment_set_id", "=", segmentSet.source_segment_set_id)
-      .execute();
-    const segmentIds = new Set(evidenceSegments.map((row) => row.source_segment_id));
     for (const sample of artifact.samples) {
       if (
-        sample.evidenceReferences.some(
-          (evidence) =>
-            !sameVersion(evidence.sourceVersion, artifact.envelope.sourceVersionRef.reference) ||
-            !segmentIds.has(evidence.locator.sourceSegmentId),
-        )
+        sample.evidenceReferences.some((evidence) => !allowedEvidence.has(evidenceKey(evidence)))
       ) {
         throw domainFailure(
           moduleError("BUSINESS_BLOCKED", command.commandId, artifact.envelope.sourceSegmentSetRef),
@@ -1811,7 +1987,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       const old = latestSample(existingByTime.get(Date.parse(sample.sampledAt)) ?? []);
       const sampleId = `${batchId}:${sample.sourceSampleKey}`;
       const sampleRef = sampleRefFor(sampleId, "1");
-      const sampleVersion = MonitoringSampleVersionV1Schema.parse({
+      const common = {
         sampleVersionRef: sampleRef,
         monitoringBatchRef: batch.monitoringBatchRef,
         monitoringSeriesRef: revision.monitoringSeriesRef,
@@ -1827,7 +2003,23 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         sourceVersionRef: batch.sourceVersionRef,
         sourceSegmentSetRef: batch.sourceSegmentSetRef,
         recordedAt,
-      });
+      };
+      const sourceMetadata = sampleSourceMetadata(sample);
+      const sampleVersion =
+        "sourceProvenance" in sample
+          ? MonitoringSampleVersionV3Schema.parse({
+              ...common,
+              sourceMetadata,
+              sourceProvenance: sample.sourceProvenance,
+            })
+          : MonitoringSampleVersionV1Schema.parse({
+              ...common,
+              ...(sourceMetadata === undefined ? {} : { sourceMetadata }),
+            });
+      const storedSourceMetadata =
+        "sourceProvenance" in sampleVersion && sampleVersion.sourceMetadata !== undefined
+          ? { ...sampleVersion.sourceMetadata, sourceProvenance: sampleVersion.sourceProvenance }
+          : sampleVersion.sourceMetadata;
       await db
         .insertInto("business.monitoring_sample_versions")
         .values({
@@ -1852,6 +2044,8 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           source_version_ref: jsonValue(sampleVersion.sourceVersionRef),
           source_segment_set_ref: jsonValue(sampleVersion.sourceSegmentSetRef),
           recorded_at: sampleVersion.recordedAt,
+          source_metadata:
+            storedSourceMetadata === undefined ? null : jsonValue(storedSourceMetadata),
           persisted_at: sql`clock_timestamp()`,
         } satisfies InsertObject<MonitoringDatabase, "business.monitoring_sample_versions">)
         .execute();
@@ -1929,9 +2123,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     const evidenceReferences = selected.flatMap(
       (sample) => sample.evidence_references as unknown as EvidenceReference[],
     );
+    const baselineEvidence = revision.measurementTransform?.evidenceReferences ?? [];
     const uniqueEvidence = [
       ...new Map(
-        evidenceReferences.map((evidence) => [
+        [...evidenceReferences, ...baselineEvidence].map((evidence) => [
           `${evidence.sourceVersion.entityId}/${evidence.sourceVersion.versionId}/${evidence.locator.sourceSegmentId}`,
           evidence,
         ]),
@@ -2100,6 +2295,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
               batches.map((batch) => batch.batch_id),
             )
             .where("recorded_at", "<=", recordedAt)
+            .where(
+              sql<boolean>`(source_metadata IS NULL OR
+                (source_metadata->>'availableAt')::timestamptz <= ${cutoff}::timestamptz)`,
+            )
             .execute();
     return { batches, samples };
   }
@@ -2205,14 +2404,29 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     let buffer = "";
     let totalBytes = 0;
     let previousTimestamp: number | undefined;
-    let envelope: MonitoringSampleArtifactEnvelopeV1 | undefined;
+    let envelope: MonitoringSampleArtifactEnvelopeV1OrV2OrV3 | undefined;
+    let sampleSchemaVersion: "1" | "2" | "3" = "1";
     const parseLine = (line: string, lineBytes: number): void => {
       const normalizedLine = line.endsWith("\r") ? line.slice(0, -1) : line;
       if (normalizedLine.length === 0) throw new RangeError("empty monitoring artifact line");
       const value: unknown = JSON.parse(normalizedLine);
       if (envelope === undefined) {
         if (lineBytes > 64 * 1024) throw new RangeError("monitoring envelope exceeds 64 KiB");
-        envelope = MonitoringSampleArtifactEnvelopeV1Schema.parse(value);
+        const schemaVersion =
+          typeof value === "object" &&
+          value !== null &&
+          !Array.isArray(value) &&
+          "schemaVersion" in value
+            ? value.schemaVersion
+            : undefined;
+        const parsedEnvelope =
+          schemaVersion === "3"
+            ? MonitoringSampleArtifactEnvelopeV3Schema.parse(value)
+            : schemaVersion === "2"
+              ? MonitoringSampleArtifactEnvelopeV2Schema.parse(value)
+              : MonitoringSampleArtifactEnvelopeV1Schema.parse(value);
+        envelope = parsedEnvelope;
+        sampleSchemaVersion = parsedEnvelope.schemaVersion;
         if (
           !sameVersion(
             envelope.monitoringSeriesRef.reference,
@@ -2232,7 +2446,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       }
       if (lineBytes > 16 * 1024) throw new RangeError("monitoring sample exceeds 16 KiB");
       if (samples.length >= 100_000) throw new RangeError("monitoring sample count exceeds limit");
-      const sample = MonitoringSampleInputV1Schema.parse(value);
+      const sample =
+        sampleSchemaVersion === "3"
+          ? MonitoringSampleInputV3Schema.parse(value)
+          : sampleSchemaVersion === "2"
+            ? MonitoringSampleInputV2Schema.parse(value)
+            : MonitoringSampleInputV1Schema.parse(value);
       if (sourceSampleKeys.has(sample.sourceSampleKey)) {
         throw new RangeError("monitoring sample source key is duplicated");
       }
@@ -2245,11 +2464,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       const to = Date.parse(command.payload.window.to);
       if (sampledAt < from || sampledAt >= to)
         throw new RangeError("monitoring sample is outside batch window");
-      const canonicalValue = convertMonitoringValue(
+      const canonicalValue = normalizeMonitoringMeasurement(
         sample.value,
         sample.unit,
         revision.canonicalUnit,
         revision.unitConversions,
+        revision.measurementTransform,
       );
       samples.push({ ...sample, canonicalValue });
     };
@@ -2271,24 +2491,43 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     buffer += decoder.decode();
     if (buffer.length > 0) parseLine(buffer, encoder.encode(buffer).byteLength);
     await handle.completed;
-    if (envelope === undefined || envelope.sampleCount !== samples.length)
+    const validEnvelope = envelope;
+    if (validEnvelope === undefined || validEnvelope.sampleCount !== samples.length)
       throw new RangeError("monitoring sample count mismatch");
     const fingerprint = sha256CanonicalJson({
-      monitoringSeriesRef: envelope.monitoringSeriesRef,
-      sourceVersionRef: envelope.sourceVersionRef,
-      sourceSegmentSetRef: envelope.sourceSegmentSetRef,
+      monitoringSeriesRef: validEnvelope.monitoringSeriesRef,
+      sourceVersionRef: validEnvelope.sourceVersionRef,
+      sourceSegmentSetRef: validEnvelope.sourceSegmentSetRef,
+      ...(validEnvelope.schemaVersion === "3"
+        ? {
+            preparedWorkspaceRef: validEnvelope.preparedWorkspaceRef,
+            reviewRef: validEnvelope.reviewRef,
+            sources: validEnvelope.sources,
+          }
+        : {}),
       window: command.payload.window,
       relation: command.payload.relation,
       samples: samples.map((sample) => ({
         sourceSampleKey: sample.sourceSampleKey,
         sampledAt: sample.sampledAt,
+        ...(validEnvelope.schemaVersion === "2" || validEnvelope.schemaVersion === "3"
+          ? {
+              schemaVersion: validEnvelope.schemaVersion,
+              value: sample.value,
+              unit: sample.unit,
+              sourceMetadata: sampleSourceMetadata(sample),
+            }
+          : {}),
+        ...(validEnvelope.schemaVersion === "3" && "sourceProvenance" in sample
+          ? { sourceProvenance: sample.sourceProvenance }
+          : {}),
         canonicalValue: sample.canonicalValue,
         evidenceReferences: [...sample.evidenceReferences].sort((left, right) =>
           evidenceKey(left).localeCompare(evidenceKey(right)),
         ),
       })),
     });
-    return { envelope, samples, fingerprint };
+    return { envelope: validEnvelope, samples, fingerprint };
   }
 
   async #readSeriesRevision(
@@ -2323,6 +2562,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       parameterCode: row.parameter_code,
       canonicalUnit: row.canonical_unit,
       unitConversions: row.unit_conversions,
+      ...(row.measurement_transform === null
+        ? {}
+        : { measurementTransform: jsonData(row.measurement_transform) }),
       effectivePeriod: row.effective_period,
       recordedAt: asIso(row.recorded_at),
       ...(row.previous_revision_id === null
@@ -2331,7 +2573,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
             previousRevisionRef: ref(
               "monitoring-series",
               row.series_id,
-              row.previous_revision_id.split(":").at(-1) ?? "1",
+              row.previous_revision_id.slice(row.series_id.length + 1),
             ),
           }),
       audit: {
@@ -2399,7 +2641,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           monitoringSeriesRef: ref(
             "monitoring-series",
             row.series_id,
-            row.series_revision_id.split(":").at(-1) ?? "1",
+            row.series_revision_id.slice(row.series_id.length + 1),
           ),
           projectRevisionRef: row.project_revision_ref,
           spatialScopeRef: row.spatial_scope_ref,

@@ -19,6 +19,7 @@ import type {
 import { bootstrapInitialSystemAdministrator } from "../../../src/auth/index.js";
 import { createPostgresRuntime } from "../../../src/postgres/pool.js";
 import * as monitoringMigration from "../../../src/postgres/migrations/engineering-data/deliver-monitoring-batches-snapshots-and-features/000011_monitoring_batches_snapshots_features.js";
+import * as monitoringWorkspaceMigration from "../../../src/postgres/migrations/engineering-data/repair-engineering-ingestion-acceptance-gaps/000064_monitoring_workspace.js";
 import { startMonitoringFixture, type MonitoringPostgresFixture } from "./fixture.js";
 
 const now = "2030-01-01T00:00:00.000Z";
@@ -52,8 +53,10 @@ describe("C14 PostgreSQL monitoring store", () => {
     fixture = await startMonitoringFixture({ now: () => new Date(now) });
     const migrator = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
     try {
+      await monitoringWorkspaceMigration.down(migrator.db);
       await monitoringMigration.down(migrator.db);
       await monitoringMigration.up(migrator.db);
+      await monitoringWorkspaceMigration.up(migrator.db);
     } finally {
       await migrator.db.destroy();
     }
@@ -766,6 +769,663 @@ describe("C14 PostgreSQL monitoring store", () => {
     expect(emptyRow.rows).toEqual([{ availability: "unavailable" }]);
   });
 
+  it("persists V2 source metadata, filters late availability, and authorizes baseline evidence", async () => {
+    const seriesRef = {
+      kind: "monitoring-series" as const,
+      reference: { entityId: "c14-baseline-series", versionId: "revision:1" },
+    };
+    const baselineSourceRef = {
+      kind: "source-version" as const,
+      reference: { entityId: "c14-baseline-source", versionId: "1" },
+    };
+    const baselineEvidence = {
+      locator: { sourceSegmentId: "c14-baseline-source-segment" },
+      sourceVersion: baselineSourceRef.reference,
+    };
+    const sampleEvidence = {
+      locator: { sourceSegmentId: `${sourceVersionRef.reference.entityId}-chapter_1-segment_1` },
+      sourceVersion: sourceVersionRef.reference,
+    };
+    const sourceAccessAuthorization = await authorization(
+      "c14-baseline-source-access",
+      "engineering-data.register-source-delivery",
+    );
+    const measurementTransform = {
+      kind: "baseline-difference" as const,
+      baselineValue: 1_000,
+      baselineUnit: "mm",
+      direction: "baseline-minus-reading" as const,
+      evidenceReferences: [baselineEvidence],
+    };
+    const seriesCommand = (commandId: string, authorizationContext: AuthorizationContextV1) => ({
+      commandId,
+      idempotencyKey: commandId,
+      projectId,
+      actorId: managerId,
+      issuedAt: now,
+      authorization: authorizationContext,
+      monitoringSeriesRef: seriesRef,
+      expectedVersion: "none" as const,
+      projectRevisionRef,
+      spatialScopeRef,
+      monitoringObject: "sensor-baseline",
+      monitoringIndicator: "地表沉降" as const,
+      parameterCode: "settlement-cumulative",
+      canonicalUnit: "mm",
+      unitConversions: [{ fromUnit: "cm", scale: 10, offset: 0 }],
+      measurementTransform,
+      effectivePeriod: { validFrom: now },
+    });
+    expect(
+      await fixture.monitoringStore.reviseSeries(
+        seriesCommand(
+          "c14-baseline-series-without-source",
+          await authorization(
+            "c14-baseline-series-without-source",
+            "engineering-data.register-monitoring-batch",
+            [sourceVersionRef],
+          ),
+        ),
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(
+      await fixture.access.administerProject({
+        kind: "revise-source-access",
+        projectId,
+        commandId: "c14-baseline-source-access",
+        idempotencyKey: "c14-baseline-source-access",
+        expectedVersion: "none",
+        authorizationContextRef: sourceAccessAuthorization.authorizationContextRef,
+        sourceVersionRef: baselineSourceRef,
+        visibility: "project-shared",
+        allowedAccountIds: [],
+        spatialScopeRefs: [spatialScopeRef],
+        registeredByAccountId: managerId,
+      }),
+    ).toMatchObject({ kind: "source-access" });
+    const setBaselineVisibility = async (visibility: "project-shared" | "restricted") =>
+      fixture.postgres.adminPool.query(
+        "UPDATE business.source_access_policy_revisions SET visibility = $4 WHERE revision_id = (SELECT current_revision_id FROM business.source_access_policies WHERE project_id = $1 AND source_entity_id = $2 AND source_version_id = $3)",
+        [
+          projectId,
+          baselineSourceRef.reference.entityId,
+          baselineSourceRef.reference.versionId,
+          visibility,
+        ],
+      );
+    const seriesAuthorization = await authorization(
+      "c14-baseline-series",
+      "engineering-data.register-monitoring-batch",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    const revised = await fixture.monitoringStore.reviseSeries(
+      seriesCommand("c14-baseline-series", seriesAuthorization),
+    );
+    expect(revised).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "series-revision", revision: { measurementTransform } },
+    });
+    if (revised.kind !== "succeeded" || revised.result.kind !== "series-revision") return;
+    expect(await fixture.monitoringStore.readSeriesDefinition(projectId, seriesRef)).toEqual(
+      revised.result.revision,
+    );
+
+    const policyRef = { entityId: "c14-baseline-policy", versionId: "1" };
+    const policyAuthorization = await authorization(
+      "c14-baseline-policy",
+      "engineering-data.register-monitoring-batch",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    expect(
+      await fixture.monitoringStore.registerAvailabilityPolicy({
+        commandId: "c14-baseline-policy",
+        idempotencyKey: "c14-baseline-policy",
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: policyAuthorization,
+        policy: {
+          availabilityPolicyRef: policyRef,
+          projectId,
+          monitoringSeriesRef: seriesRef,
+          windowDurationMs: 10_000,
+          intervalMs: 1_000,
+          maxInterpolationGapMs: 2_000,
+          slopeWindowSize: 5,
+          accelerationWindowSize: 5,
+          frequencyWindowSize: 5,
+          anomalyBaselineSize: 2,
+          anomalyScaleFloor: 0.1,
+          frequencyPowerFloor: 0,
+          minimumCoverageRatio: 0.5,
+          maxFrequencySamples: 32,
+          algorithmVersions: {
+            alignment: "a1",
+            slope: "s1",
+            acceleration: "g1",
+            frequency: "f1",
+            anomaly: "n1",
+          },
+          recordedAt: now,
+          audit: { actorId: managerId, action: "policy", recordedAt: now },
+        },
+      }),
+    ).toMatchObject({ kind: "succeeded", result: { kind: "availability-policy" } });
+    const policies = await fixture.monitoringStore.listAvailabilityPolicies(projectId, seriesRef);
+    expect(policies).toHaveLength(1);
+    expect(policies[0]?.availabilityPolicyRef).toEqual(policyRef);
+
+    const at = (second: number) => `2030-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
+    const received = [
+      { second: 6, value: 99, availableAt: at(6) },
+      { second: 7, value: 100, availableAt: at(7) },
+      { second: 8, value: 100.1, availableAt: at(8) },
+      { second: 9, value: 99.8, availableAt: at(9) },
+      { second: 10, value: 100.2, availableAt: at(11) },
+    ].map((sample) => ({
+      sourceSampleKey: `baseline-${sample.second}`,
+      sampledAt: at(sample.second),
+      value: sample.value,
+      unit: "cm",
+      evidenceReferences: [sampleEvidence],
+      sourceMetadata: {
+        availableAt: sample.availableAt,
+        sourceRecordedAt: at(sample.second),
+        reportedQuality: "verified",
+        instrument: "settlement-rule",
+        operator: "field-team",
+        note: `sample-${sample.second}`,
+      },
+    }));
+    const envelope = {
+      schemaVersion: "2" as const,
+      mediaType: "application/x-ndjson" as const,
+      monitoringSeriesRef: seriesRef,
+      projectRevisionRef,
+      spatialScopeRef,
+      sourceVersionRef,
+      sourceSegmentSetRef,
+      productionStrategyRef: { entityId: "monitoring-production", versionId: "1" },
+      sampleCount: received.length,
+    };
+    const register = async (
+      id: string,
+      isolationEnvelope: object,
+      sampleLines: readonly object[],
+      authorizationContext: AuthorizationContextV1,
+    ) => {
+      const stored = await fixture.artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: `${id}-put`,
+          idempotencyKey: `${id}-put`,
+          projectId,
+          actorId: managerId,
+          issuedAt: now,
+          authorization: authorizationContext,
+          requiredCapability: "engineering-data.write",
+          artifactId: id,
+          artifactKind: "content",
+          purposeCode: "engineering-data.register-monitoring-batch",
+          mediaType: "application/x-ndjson",
+          parentArtifactRefs: [],
+          evidenceReferences: [sampleEvidence],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield new TextEncoder().encode(
+            [isolationEnvelope, ...sampleLines].map((line) => JSON.stringify(line)).join("\n"),
+          );
+        })(),
+      );
+      return fixture.registry.apply({
+        commandId: id,
+        idempotencyKey: id,
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: authorizationContext,
+        kind: "register-monitoring-batch",
+        payload: {
+          monitoringSeriesRef: seriesRef,
+          deliveryKey: id,
+          sampleArtifactRef: stored.artifactRef,
+          window: { from: at(5), to: at(11) },
+          relation: { kind: "original" },
+        },
+      });
+    };
+    const batchAuthorization = await authorization(
+      "c14-baseline-batch",
+      "engineering-data.register-monitoring-batch",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    const batchResult = await register(
+      "c14-baseline-batch",
+      envelope,
+      received,
+      batchAuthorization,
+    );
+    expect(batchResult).toMatchObject({ kind: "succeeded" });
+    if (batchResult.kind !== "succeeded" || batchResult.result.kind !== "register-monitoring-batch")
+      return;
+    const batchRef = batchResult.result.monitoringBatchRef;
+    expect(await fixture.monitoringStore.readBatchDefinition(projectId, batchRef)).toMatchObject({
+      monitoringBatchRef: batchRef,
+      monitoringSeriesRef: seriesRef,
+      sourceVersionRef,
+    });
+    const firstPage = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: batchRef,
+      limit: 2,
+    });
+    expect(firstPage.map((sample) => sample.sourceSampleKey)).toEqual(["baseline-6", "baseline-7"]);
+    expect(firstPage[0]?.sourceMetadata?.availableAt).toBe(at(6));
+    const nextPage = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: batchRef,
+      after: {
+        sampledAt: firstPage[1]!.sampledAt,
+        sampleVersionId: firstPage[1]!.sampleVersionRef.reference.entityId,
+      },
+      limit: 2,
+    });
+    expect(nextPage.map((sample) => sample.sourceSampleKey)).toEqual(["baseline-8", "baseline-9"]);
+    const after = { sampledAt: at(0), sampleVersionId: "sample" };
+    expect(
+      await fixture.monitoringStore.listSamplesByBatch({
+        projectId: "another-project",
+        monitoringBatchRef: batchRef,
+        after,
+        limit: 51,
+      }),
+    ).toEqual([]);
+    const unknownBatchRef = {
+      ...batchRef,
+      reference: { ...batchRef.reference, versionId: "unknown" },
+    };
+    expect(
+      await fixture.monitoringStore.listSamplesByBatch({
+        projectId,
+        monitoringBatchRef: unknownBatchRef,
+        after,
+        limit: 51,
+      }),
+    ).toEqual([]);
+    expect(
+      await fixture.monitoringStore.listSamplesByBatch({
+        projectId,
+        monitoringBatchRef: batchRef,
+        limit: 51,
+      }),
+    ).toHaveLength(5);
+    await expect(
+      fixture.monitoringStore.listSamplesByBatch({
+        projectId,
+        monitoringBatchRef: batchRef,
+        limit: 52,
+      }),
+    ).rejects.toThrow(RangeError);
+
+    const storedSamples = await fixture.postgres.adminPool.query<{
+      source_sample_key: string;
+      series_revision_id: string;
+      value: number;
+      unit: string;
+      canonical_value: number;
+      source_metadata: Record<string, unknown>;
+    }>(
+      "SELECT source_sample_key, series_revision_id, value, unit, canonical_value, source_metadata FROM business.monitoring_sample_versions WHERE project_id = $1 AND series_id = $2 ORDER BY sampled_at",
+      [projectId, seriesRef.reference.entityId],
+    );
+    expect(storedSamples.rows.map((row) => row.canonical_value)).toEqual([10, 0, -1, 2, -2]);
+    expect(storedSamples.rows.map((row) => row.series_revision_id)).toEqual(
+      Array(5).fill("c14-baseline-series:revision:1"),
+    );
+    expect(storedSamples.rows[2]).toMatchObject({
+      source_sample_key: "baseline-8",
+      value: 100.1,
+      unit: "cm",
+      source_metadata: {
+        availableAt: at(8),
+        sourceRecordedAt: at(8),
+        reportedQuality: "verified",
+        instrument: "settlement-rule",
+        operator: "field-team",
+        note: "sample-8",
+      },
+    });
+
+    expect(
+      await register(
+        "c14-baseline-v2-missing-metadata",
+        envelope,
+        received.map((sample) => ({
+          sourceSampleKey: sample.sourceSampleKey,
+          sampledAt: sample.sampledAt,
+          value: sample.value,
+          unit: sample.unit,
+          evidenceReferences: sample.evidenceReferences,
+        })),
+        await authorization(
+          "c14-baseline-v2-missing-metadata",
+          "engineering-data.register-monitoring-batch",
+          [sourceVersionRef, baselineSourceRef],
+        ),
+      ),
+    ).toMatchObject({ kind: "failed" });
+    expect(
+      await register(
+        "c14-baseline-v1-with-metadata",
+        { ...envelope, schemaVersion: "1" },
+        received,
+        await authorization(
+          "c14-baseline-v1-with-metadata",
+          "engineering-data.register-monitoring-batch",
+          [sourceVersionRef, baselineSourceRef],
+        ),
+      ),
+    ).toMatchObject({ kind: "failed" });
+
+    const freeze = (id: string, authorizationContext: AuthorizationContextV1) =>
+      fixture.registry.freeze({
+        commandId: id,
+        idempotencyKey: id,
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: authorizationContext,
+        kind: "monitoring-snapshot",
+        payload: {
+          monitoringSeriesRef: seriesRef,
+          cutoff: at(10),
+          availabilityPolicyRef: policyRef,
+        },
+      });
+    await setBaselineVisibility("restricted");
+    expect(
+      await freeze(
+        "c14-baseline-freeze-without-source",
+        await authorization(
+          "c14-baseline-freeze-without-source",
+          "engineering-data.monitoring-snapshot",
+          [sourceVersionRef],
+        ),
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    await setBaselineVisibility("project-shared");
+    const freezeAuthorization = await authorization(
+      "c14-baseline-freeze",
+      "engineering-data.monitoring-snapshot",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    const frozen = await freeze("c14-baseline-freeze", freezeAuthorization);
+    expect(frozen).toMatchObject({ kind: "succeeded" });
+    if (frozen.kind !== "succeeded") return;
+
+    const queryId = "c14-baseline-query";
+    const queryAuthorization = await authorization(
+      queryId,
+      "engineering-data.monitoring-snapshot-query",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    const read = await fixture.registry.read({
+      queryId,
+      projectId,
+      actorId: managerId,
+      requestedAt: now,
+      authorization: queryAuthorization,
+      kind: "monitoring-snapshot",
+      payload: { monitoringSnapshotRef: frozen.result.monitoringSnapshotRef },
+    });
+    expect(read).toMatchObject({ kind: "succeeded" });
+    if (read.kind !== "succeeded") return;
+    const resolved = await fixture.monitoringStore.resolveSnapshotQuery({
+      queryResultRef: read.result.queryResultRef,
+      invocationId: queryId,
+      projectId,
+      actorId: managerId,
+      requestedAt: now,
+      authorization: queryAuthorization,
+    });
+    if (resolved.kind !== "succeeded" || resolved.result.kind !== "snapshot-query") return;
+    expect(resolved.result.query.snapshot.sampleVersionRefs).toHaveLength(4);
+    expect(resolved.result.query.snapshot.evidenceReferences).toContainEqual(baselineEvidence);
+    expect(
+      resolved.result.query.snapshot.sampleVersionRefs.some((sample) =>
+        sample.reference.entityId.includes("baseline-10"),
+      ),
+    ).toBe(false);
+
+    const seriesReadId = "c14-baseline-series-read";
+    const readAuthorization = await authorization(
+      seriesReadId,
+      "engineering-data.monitoring-snapshot-query",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    expect(
+      await fixture.monitoringStore.readSeriesRevision({
+        queryId: seriesReadId,
+        projectId,
+        actorId: managerId,
+        requestedAt: now,
+        authorization: readAuthorization,
+        monitoringSeriesRef: seriesRef,
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+    const nextSeries = await fixture.monitoringStore.reviseSeries({
+      ...seriesCommand(
+        "c14-baseline-next-revision",
+        await authorization(
+          "c14-baseline-next-revision",
+          "engineering-data.register-monitoring-batch",
+          [sourceVersionRef, baselineSourceRef],
+        ),
+      ),
+      monitoringSeriesRef: {
+        ...seriesRef,
+        reference: { ...seriesRef.reference, versionId: "revision:2" },
+      },
+      expectedVersion: seriesRef.reference,
+    });
+    expect(nextSeries).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "series-revision", revision: { previousRevisionRef: seriesRef } },
+    });
+    await setBaselineVisibility("restricted");
+    expect(
+      await fixture.monitoringStore.resolveSnapshotQuery({
+        queryResultRef: read.result.queryResultRef,
+        invocationId: queryId,
+        projectId,
+        actorId: managerId,
+        requestedAt: now,
+        authorization: queryAuthorization,
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(
+      await fixture.monitoringStore.readSeriesRevision({
+        queryId: seriesReadId,
+        projectId,
+        actorId: managerId,
+        requestedAt: now,
+        authorization: readAuthorization,
+        monitoringSeriesRef: seriesRef,
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+  });
+
+  it("registers V3 prepared samples with provenance and rejects unregistered sources", async () => {
+    const seriesRef = {
+      kind: "monitoring-series" as const,
+      reference: { entityId: "c14-v3-series", versionId: "1" },
+    };
+    const seriesAuth = await authorization(
+      "c14-v3-series",
+      "engineering-data.register-monitoring-batch",
+      [sourceVersionRef],
+    );
+    expect(
+      await fixture.monitoringStore.reviseSeries({
+        commandId: "c14-v3-series",
+        idempotencyKey: "c14-v3-series",
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: seriesAuth,
+        monitoringSeriesRef: seriesRef,
+        expectedVersion: "none",
+        projectRevisionRef,
+        spatialScopeRef,
+        monitoringObject: "prepared sensor",
+        monitoringIndicator: "地表沉降",
+        parameterCode: "settlement-prepared",
+        canonicalUnit: "mm",
+        unitConversions: [],
+        effectivePeriod: { validFrom: now },
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+    const evidence = {
+      locator: { sourceSegmentId: `${sourceVersionRef.reference.entityId}-chapter_1-segment_1` },
+      sourceVersion: sourceVersionRef.reference,
+    };
+    const provenance = {
+      preparedWorkspaceRef: {
+        kind: "source-ingestion-workspace" as const,
+        reference: { entityId: "ingestion-v3", versionId: "2" },
+      },
+      reviewRef: { entityId: "review-v3", versionId: "1" },
+      original: { value: "12.5", unit: "mm", observedAt: "2030-01-01 00:00:00" },
+      origins: [{ kind: "cell" as const, sourceKey: "s1", tableId: "table", row: 1, column: 1 }],
+      correctionIds: ["correction-v3"],
+    };
+    const sample = {
+      sourceSampleKey: "prepared-1",
+      sampledAt: "2030-01-01T00:00:01.000Z",
+      value: 12.5,
+      unit: "mm",
+      sourceMetadata: { availableAt: "2030-01-01T00:00:01.000Z" },
+      sourceProvenance: provenance,
+      evidenceReferences: [evidence],
+    };
+    const register = async (
+      id: string,
+      sources: readonly unknown[],
+    ): Promise<Awaited<ReturnType<typeof fixture.registry.apply>>> => {
+      const envelope = {
+        schemaVersion: "3",
+        mediaType: "application/x-ndjson",
+        monitoringSeriesRef: seriesRef,
+        projectRevisionRef,
+        spatialScopeRef,
+        sourceVersionRef,
+        sourceSegmentSetRef,
+        productionStrategyRef: { entityId: "monitoring-prepared-import", versionId: "1" },
+        sampleCount: 1,
+        preparedWorkspaceRef: provenance.preparedWorkspaceRef,
+        reviewRef: provenance.reviewRef,
+        sources,
+      };
+      const batchAuthorization = await authorization(
+        `${id}-auth`,
+        "engineering-data.register-monitoring-batch",
+        [sourceVersionRef],
+      );
+      const stored = await fixture.artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: `${id}-put`,
+          idempotencyKey: `${id}-put`,
+          projectId,
+          actorId: managerId,
+          issuedAt: now,
+          authorization: batchAuthorization,
+          requiredCapability: "engineering-data.write",
+          artifactId: id,
+          artifactKind: "content",
+          purposeCode: "engineering-data.register-monitoring-batch",
+          mediaType: "application/x-ndjson",
+          parentArtifactRefs: [],
+          evidenceReferences: [evidence],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield new TextEncoder().encode(
+            [envelope, sample].map((line) => JSON.stringify(line)).join("\n"),
+          );
+        })(),
+      );
+      return fixture.registry.apply({
+        commandId: id,
+        idempotencyKey: id,
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: batchAuthorization,
+        kind: "register-monitoring-batch",
+        payload: {
+          monitoringSeriesRef: seriesRef,
+          deliveryKey: id,
+          sampleArtifactRef: stored.artifactRef,
+          window: { from: "2030-01-01T00:00:00.000Z", to: "2030-01-01T00:00:02.000Z" },
+          relation: { kind: "original" },
+        },
+      });
+    };
+    const registered = await register("c14-v3-batch", [
+      { sourceKey: "s1", sourceVersionRef, sourceSegmentSetRef },
+    ]);
+    expect(registered).toMatchObject({ kind: "succeeded" });
+    if (registered.kind !== "succeeded" || registered.result.kind !== "register-monitoring-batch")
+      return;
+    const stored = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: registered.result.monitoringBatchRef,
+      limit: 10,
+    });
+    expect(stored[0]).toMatchObject({
+      sourceSampleKey: "prepared-1",
+      value: 12.5,
+      canonicalValue: 12.5,
+      sourceMetadata: { availableAt: "2030-01-01T00:00:01.000Z" },
+      sourceProvenance: {
+        original: { value: "12.5", unit: "mm", observedAt: "2030-01-01 00:00:00" },
+        correctionIds: ["correction-v3"],
+        preparedWorkspaceRef: provenance.preparedWorkspaceRef,
+      },
+    });
+    expect(
+      await register("c14-v3-batch-missing-source", [
+        { sourceKey: "s1", sourceVersionRef, sourceSegmentSetRef },
+        {
+          sourceKey: "s2",
+          sourceVersionRef: {
+            kind: "source-version",
+            reference: { entityId: "missing-source", versionId: "1" },
+          },
+          sourceSegmentSetRef: {
+            kind: "source-segment-set",
+            reference: { entityId: "missing-segments", versionId: "1" },
+          },
+        },
+      ]),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+  });
+
+  it("refuses schema downgrade after V2 monitoring facts have been registered", async () => {
+    const migrator = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
+    try {
+      await expect(monitoringWorkspaceMigration.down(migrator.db)).rejects.toMatchObject({
+        code: "P0001",
+      });
+    } finally {
+      await migrator.close();
+    }
+  });
+
   it("reads one exact series revision with bounded fields, independent access audits, and stable denials", async () => {
     const seriesRef = {
       kind: "monitoring-series" as const,
@@ -853,9 +1513,10 @@ describe("C14 PostgreSQL monitoring store", () => {
       revisions: number;
       events: number;
     }>(
-      `SELECT (SELECT count(*)::int FROM business.monitoring_series) AS series,
-              (SELECT count(*)::int FROM business.monitoring_series_revisions) AS revisions,
-              (SELECT count(*)::int FROM outbox.events WHERE event_type LIKE 'engineering.%') AS events`,
+      `SELECT (SELECT count(*)::int FROM business.monitoring_series WHERE project_id = $1 AND series_id = 'c14-series') AS series,
+              (SELECT count(*)::int FROM business.monitoring_series_revisions WHERE project_id = $1 AND series_id = 'c14-series') AS revisions,
+              (SELECT count(*)::int FROM outbox.events WHERE project_id = $1 AND event_type LIKE 'engineering.%') AS events`,
+      [projectId],
     );
     expect(facts.rows).toEqual([{ series: 1, revisions: 1, events: 0 }]);
     // 其它工程已存在同版本序列修订，读取仍必须与"缺失/版本不匹配"同构拒绝。
@@ -1220,7 +1881,8 @@ describe("C14 PostgreSQL monitoring store", () => {
         availabilityPolicyRef: { entityId: "c14-policy", versionId: "1" },
       },
     });
-    if (freezeControl.kind !== "succeeded") throw new Error("binding freeze control failed");
+    if (freezeControl.kind !== "succeeded")
+      throw new Error(`binding freeze control failed: ${JSON.stringify(freezeControl)}`);
     const bindingSnapshotRef = freezeControl.result.monitoringSnapshotRef;
     expect(
       (

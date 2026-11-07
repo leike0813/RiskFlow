@@ -22,7 +22,11 @@ import {
 import { readEngineeringContext } from "./api/operations.js";
 import { readSystemIdentity } from "./api/agentAuditOperations.js";
 import { readMemberProjects } from "./api/engineeringWorkspace.js";
-import { selectorFromSearch } from "./api/context.js";
+import {
+  PROJECT_DIRECTORY_REFRESH_EVENT,
+  selectorForProject,
+  type ProjectDirectoryUpdateV1,
+} from "./api/context.js";
 import { SessionProvider } from "./api/session.js";
 import { SESSION_REQUIRED_EVENT } from "./api/sessionEvents.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
@@ -156,6 +160,8 @@ const AppRoot = (): ReactNode => {
       ? memberProjectPosition?.cursor
       : undefined;
   const [memberProjectTick, setMemberProjectTick] = useState(0);
+  const [projectDirectoryUpdate, setProjectDirectoryUpdate] =
+    useState<ProjectDirectoryUpdateV1 | null>(null);
   useEffect(() => {
     setMemberProjectPage(null);
     setMemberProjectFailed(false);
@@ -172,8 +178,25 @@ const AppRoot = (): ReactNode => {
     );
     return () => controller.abort();
   }, [memberSessionKey, memberProjectCursor, memberProjectTick]);
+  useEffect(() => setProjectDirectoryUpdate(null), [memberSessionKey]);
+  useEffect(() => {
+    const refresh = (event: Event): void => {
+      const detail = (event as CustomEvent<ProjectDirectoryUpdateV1>).detail;
+      if (
+        typeof detail?.projectId === "string" &&
+        detail.projectId !== "" &&
+        typeof detail.name === "string" &&
+        detail.name !== ""
+      )
+        setProjectDirectoryUpdate(detail);
+      setMemberProjectPosition(undefined);
+      setMemberProjectTick((value) => value + 1);
+    };
+    window.addEventListener(PROJECT_DIRECTORY_REFRESH_EVENT, refresh);
+    return () => window.removeEventListener(PROJECT_DIRECTORY_REFRESH_EVENT, refresh);
+  }, []);
   const [authGuard] = useState(createRequestRevisionGuard);
-  const [selection] = useState(() => readProjectSelection(window.location.search));
+  const selection = useMemo(() => readProjectSelection(search), [search]);
   const initialProjectId = selection.projectIds[0] ?? null;
   // 宿主持有的工程上下文镜像：初值来自 URL，之后由 App 的真实 reducer 驱动。
   // 它不是第二套状态——每次变更都由 App 算出后回传，二者始终一致。
@@ -421,6 +444,24 @@ const AppRoot = (): ReactNode => {
     }),
     [session, onLogin, onChangePassword, restoreSession],
   );
+  const projectOptions = useMemo(() => {
+    const options = (memberProjects?.items ?? []).map((item) => ({
+      projectId: item.projectId,
+      label: item.name ?? "工程名称未登记",
+    }));
+    if (projectDirectoryUpdate === null) return options;
+    const updated = options.map((option) =>
+      option.projectId === projectDirectoryUpdate.projectId
+        ? { ...option, label: projectDirectoryUpdate.name }
+        : option,
+    );
+    return updated.some((option) => option.projectId === projectDirectoryUpdate.projectId)
+      ? updated
+      : [
+          { projectId: projectDirectoryUpdate.projectId, label: projectDirectoryUpdate.name },
+          ...updated,
+        ];
+  }, [memberProjects, projectDirectoryUpdate]);
 
   return (
     <ViewModeProvider
@@ -431,6 +472,7 @@ const AppRoot = (): ReactNode => {
         <SessionProvider value={sessionContextValue}>
           <EngineeringGate
             context={webContext}
+            search={search}
             canReadBusiness={session.kind === "authenticated"}
             canUseAgentTask={
               capabilities.kind === "ready" && capabilities.capabilities.includes("agent-task.read")
@@ -456,12 +498,7 @@ const AppRoot = (): ReactNode => {
                     }
                   : undefined
               }
-              projectOptions={
-                memberProjects?.items.map((item) => ({
-                  projectId: item.projectId,
-                  label: item.name ?? "工程名称未登记",
-                })) ?? []
-              }
+              projectOptions={projectOptions}
               projectOptionsFailed={memberProjectFailed}
               projectOptionsMore={
                 memberProjectFailed
@@ -501,11 +538,13 @@ const AppRoot = (): ReactNode => {
  */
 const EngineeringGate = ({
   context,
+  search,
   canReadBusiness,
   canUseAgentTask,
   children,
 }: {
   readonly context: WebContextV1;
+  readonly search: string;
   /** 只有正式会话才允许发起业务读；受限/改密前不得有任何业务查询。 */
   readonly canReadBusiness: boolean;
   /** 当前工程是否已获准 `agent-task.read`；未就绪或被拒都按不发起读取处理。 */
@@ -516,25 +555,11 @@ const EngineeringGate = ({
   // 不能再经 usePageQuery（那会反过来要求已存在的 Provider）。
   // 工程来源有两条：URL 自带的 `?project=`，以及用户在上下文栏按标识直接进入。
   // 两条都要驱动同一次 context-read；只看 URL 会让「按标识进入」后页面永远停在引导态。
-  // 选择器只看 `?project=`：资料来源声明改了工程也没变，不订阅 popstate 就永远停在旧声明上。
-  const [search, setSearch] = useState(() =>
-    typeof window === "undefined" ? "" : window.location.search,
+  // Router 的 location 是 URL 真源；只有明示同一工程的 URL 修订才并入选择器。
+  const selector = useMemo(
+    () => selectorForProject(context.projectId, search),
+    [context.projectId, search],
   );
-  useEffect(() => {
-    if (typeof window === "undefined") return undefined;
-    const onPopState = (): void => setSearch(window.location.search);
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-  const selector = useMemo(() => {
-    const fromUrl = selectorFromSearch(search);
-    const projectId = context.projectId ?? fromUrl.projectId;
-    return {
-      ...fromUrl,
-      projectId,
-      revisionId: context.projectId === null ? fromUrl.revisionId : null,
-    };
-  }, [context.projectId, search]);
   const [state, setState] = useState<EngineeringPageState<EngineeringContextReadViewV1>>({
     kind: "idle",
   });

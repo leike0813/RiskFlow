@@ -3982,3 +3982,172 @@ describe("CH-4 工程工作区专用接缝", () => {
     );
   });
 });
+
+describe("监测工作区 HTTP 接缝", () => {
+  const jsonHeaders = { "content-type": "application/json", origin: ORIGIN };
+  const cookieHeaders = {
+    ...jsonHeaders,
+    cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token`,
+  };
+  const buildWithPorts = (ports: ApiPortsV1) =>
+    buildApi({
+      access: accessStub(),
+      ports,
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      idGenerator: () => "request-id",
+    });
+
+  it("仅从 Cookie 与路径注入会话工程，并发布同源 OpenAPI 操作", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const app = buildWithPorts({
+      monitoringWorkspace: {
+        read: async (request) => {
+          seen.push({ kind: "read", request });
+          return { kind: "succeeded", result: { kind: "jobs", jobs: [] } };
+        },
+        execute: async (request) => {
+          seen.push({ kind: "execute", request });
+          return {
+            kind: "succeeded",
+            result: {
+              kind: "job",
+              job: { jobId: "job-1", createdAt: NOW, updatedAt: NOW, items: [] },
+            },
+          };
+        },
+      },
+    });
+
+    const query = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/monitoring-workspace/queries",
+      headers: cookieHeaders,
+      payload: { queryId: "query-1", requestedAt: NOW, payload: { kind: "jobs" } },
+    });
+    expect(query.statusCode, query.body).toBe(200);
+    expect(seen[0]).toMatchObject({
+      kind: "read",
+      request: { projectId: "project", sessionToken: "opaque-token" },
+    });
+    expect(seen[0]?.request).not.toHaveProperty("authorization");
+    expect(seen[0]?.request).not.toHaveProperty("actorId");
+
+    const command = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/monitoring-workspace/commands",
+      headers: cookieHeaders,
+      payload: {
+        schemaVersion: "1",
+        commandId: "command-1",
+        idempotencyKey: "command-1",
+        issuedAt: NOW,
+        payload: { kind: "retry-import", jobId: "job-1" },
+      },
+    });
+    expect(command.statusCode, command.body).toBe(200);
+    expect(seen[1]).toMatchObject({
+      kind: "execute",
+      request: { projectId: "project", sessionToken: "opaque-token" },
+    });
+    expect(seen[1]?.request).toMatchObject({ schemaVersion: "1" });
+
+    const document = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
+    const paths = document.json().paths as Record<string, Record<string, { operationId: string }>>;
+    expect(
+      paths["/api/v1/projects/{projectId}/monitoring-workspace/queries"]?.post?.operationId,
+    ).toBe("monitoring-workspace.read");
+    expect(
+      paths["/api/v1/projects/{projectId}/monitoring-workspace/commands"]?.post?.operationId,
+    ).toBe("monitoring-workspace.execute");
+    await app.close();
+  });
+
+  it("缺端口不激活路由，严格 body 在触达端口前拒绝伪造身份", async () => {
+    const missing = buildWithPorts({});
+    const absent = await missing.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/monitoring-workspace/queries",
+      headers: cookieHeaders,
+      payload: { queryId: "query-1", requestedAt: NOW, payload: { kind: "jobs" } },
+    });
+    expect(absent.statusCode).toBe(404);
+    const missingDocument = await missing.inject({ method: "GET", url: "/api/v1/openapi.json" });
+    expect(
+      missingDocument.json().paths["/api/v1/projects/{projectId}/monitoring-workspace/queries"],
+    ).toBeUndefined();
+    await missing.close();
+
+    let calls = 0;
+    const app = buildWithPorts({
+      monitoringWorkspace: {
+        read: async () => {
+          calls += 1;
+          return { kind: "succeeded", result: { kind: "jobs", jobs: [] } };
+        },
+        execute: async () => {
+          calls += 1;
+          throw new Error("unused");
+        },
+      },
+    });
+    const forged = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/monitoring-workspace/queries",
+      headers: cookieHeaders,
+      payload: {
+        queryId: "query-1",
+        requestedAt: NOW,
+        payload: { kind: "jobs", actorId: "other" },
+      },
+    });
+    expect(forged.statusCode).toBe(400);
+    expect(calls).toBe(0);
+    await app.close();
+  });
+});
+
+describe("资料理解 HTTP 接缝", () => {
+  it("按 Cookie 与路径限定来源工作区并拒绝正文伪造身份", async () => {
+    const seen: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      ports: {
+        sourceIngestion: {
+          read: async (request) => {
+            seen.push(request);
+            return { kind: "succeeded", result: { kind: "list", items: [] } };
+          },
+          execute: async () => {
+            throw new Error("unused");
+          },
+        },
+      },
+    });
+    const headers = {
+      origin: ORIGIN,
+      "content-type": "application/json",
+      cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token`,
+    };
+    const payload = { queryId: "ingestion-http", requestedAt: NOW, payload: { kind: "list" } };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/source-ingestion/queries",
+      headers,
+      payload,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(seen[0]).toMatchObject({ projectId: "project", sessionToken: "opaque-token" });
+    const forged = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/source-ingestion/queries",
+      headers,
+      payload: { ...payload, projectId: "other", sessionToken: "forged" },
+    });
+    expect(forged.statusCode).toBe(400);
+    expect(seen).toHaveLength(1);
+    await app.close();
+  });
+});

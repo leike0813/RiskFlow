@@ -9,6 +9,19 @@ export type OpenApiAvailabilityV1 = Readonly<{
   routes: readonly OpenApiRouteKeyV1[];
 }>;
 
+/** 服务端 OpenAPI 中明确不存在的路由。对象 404 与无权仍沿 C09HttpError 处理。 */
+export class C09RouteUnavailableError extends Error {
+  readonly code = "ROUTE_UNAVAILABLE" as const;
+
+  constructor(
+    readonly method: OpenApiMethodV1,
+    readonly path: string,
+  ) {
+    super("ROUTE_UNAVAILABLE");
+    this.name = "C09RouteUnavailableError";
+  }
+}
+
 type OpenApiOperationLikeV1 = Readonly<{
   method: OpenApiMethodV1;
   path: string;
@@ -93,3 +106,45 @@ export const intersectOperationAvailability = <TOperation extends OpenApiOperati
 
 export const openApiRouteKey = (route: OpenApiRouteKeyV1): string =>
   `${route.method} ${route.normalizedPath}`;
+
+const pathMatchesTemplate = (template: string, path: string): boolean => {
+  const templateParts = template.split("/");
+  const pathParts = path.split("/");
+  return (
+    templateParts.length === pathParts.length &&
+    templateParts.every((part, index) =>
+      part.startsWith(":") ? (pathParts[index]?.length ?? 0) > 0 : part === pathParts[index],
+    )
+  );
+};
+
+/** 只在服务返回 404 后读取同源 OpenAPI；读取失败保留原 404，不据此推断权限。 */
+export const isRouteUnavailableResponse = async (input: {
+  readonly status: number;
+  readonly method: OpenApiMethodV1;
+  readonly path: string;
+  readonly fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  readonly signal?: AbortSignal;
+}): Promise<boolean> => {
+  if (input.status !== 404 || input.path === "/api/v1/openapi.json") return false;
+  try {
+    const response = await input.fetcher("/api/v1/openapi.json", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { accept: "application/json" },
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+    if (!response.ok) return false;
+    const routes = deriveOpenApiAvailability(await response.json()).routes;
+    return (
+      routes.length > 0 &&
+      !routes.some(
+        (route) =>
+          route.method === input.method && pathMatchesTemplate(route.normalizedPath, input.path),
+      )
+    );
+  } catch {
+    return false;
+  }
+};

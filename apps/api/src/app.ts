@@ -26,8 +26,14 @@ import {
   SourceImportCommandV1Schema,
   SourceImportQueryV1Schema,
   SourceImportResultV1Schema,
+  SourceIngestionCommandV1Schema,
+  SourceIngestionQueryV1Schema,
+  SourceIngestionResultV1Schema,
   SourceDocumentQueryV1Schema,
   SourceDocumentResultV1Schema,
+  MonitoringWorkspaceQueryV1Schema,
+  MonitoringWorkspaceCommandV1Schema,
+  MonitoringWorkspaceResultV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ProjectionQueryV1Schema,
@@ -566,6 +572,51 @@ const runSystem = async (input: {
   if (sessionError !== undefined) return sessionError;
   input.reply.header("cache-control", "no-store");
   try {
+    if (
+      input.entry.kind === "source-ingestion-command" ||
+      input.entry.kind === "source-ingestion-query"
+    ) {
+      const port = input.ports.sourceIngestion;
+      if (!port) throw new HttpTransportError(notFound(input.requestId, input.now));
+      const scope = { sessionToken: token as string, projectId: pathProjectId(input.request) };
+      const result =
+        input.entry.kind === "source-ingestion-command"
+          ? await port.execute({
+              ...SourceIngestionCommandV1Schema.parse(input.request.body),
+              ...scope,
+            })
+          : await port.read({
+              ...SourceIngestionQueryV1Schema.parse(input.request.body),
+              ...scope,
+            });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(SourceIngestionResultV1Schema.parse(result));
+    }
+    if (
+      input.entry.kind === "monitoring-workspace-query" ||
+      input.entry.kind === "monitoring-workspace-command"
+    ) {
+      const workspace = input.ports.monitoringWorkspace;
+      if (workspace === undefined)
+        throw new HttpTransportError(notFound(input.requestId, input.now));
+      const scope = { sessionToken: token as string, projectId: pathProjectId(input.request) };
+      const result =
+        input.entry.kind === "monitoring-workspace-command"
+          ? await workspace.execute({
+              ...MonitoringWorkspaceCommandV1Schema.parse(input.request.body),
+              ...scope,
+            })
+          : await workspace.read({
+              ...MonitoringWorkspaceQueryV1Schema.parse(input.request.body),
+              ...scope,
+            });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(MonitoringWorkspaceResultV1Schema.parse(result));
+    }
     if (
       input.entry.kind === "source-import-command" ||
       input.entry.kind === "source-import-query" ||

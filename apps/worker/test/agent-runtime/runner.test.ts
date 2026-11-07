@@ -1143,133 +1143,163 @@ describe("agent runtime worker", () => {
     expect(store.calls).toContain("complete-task");
   });
 
-  it("rebuilds completed tool calls from recorded evidence without re-executing the tool", async () => {
-    const requestRef = {
-      kind: "diagnostic-artifact" as const,
-      reference: { entityId: "model-result-1", versionId: `sha256:${"d".repeat(64)}` },
-    };
-    const observationRef = {
-      kind: "content-artifact" as const,
-      reference: { entityId: "observed-1", versionId: `sha256:${"e".repeat(64)}` },
-    };
-    const secondRequestRef = {
-      kind: "diagnostic-artifact" as const,
-      reference: { entityId: "model-result-2", versionId: `sha256:${"f".repeat(64)}` },
-    };
-    const secondObservationRef = {
-      kind: "content-artifact" as const,
-      reference: { entityId: "observed-2", versionId: `sha256:${"0".repeat(64)}` },
-    };
-    const encoder = new TextEncoder();
-    const toolRequestBytes = encoder.encode(
-      JSON.stringify({
-        disposition: "tool-request",
-        toolRef,
-        toolInput: { operation: "candidate" },
-      }),
-    );
-    const recorded = new Map<string, Uint8Array>([
-      [requestRef.reference.versionId, toolRequestBytes],
-      [
-        observationRef.reference.versionId,
-        encoder.encode(JSON.stringify({ observationArtifactRef: observationRef })),
-      ],
-      [secondRequestRef.reference.versionId, toolRequestBytes],
-      [
-        secondObservationRef.reference.versionId,
-        encoder.encode(JSON.stringify({ observationArtifactRef: secondObservationRef })),
-      ],
-    ]);
-    const artifactStore = {
-      open: async (request: { artifactRef: { reference: { versionId: string } } }) => ({
-        manifest: {} as never,
-        content: (async function* () {
-          yield recorded.get(request.artifactRef.reference.versionId)!;
-        })(),
-        completed: Promise.resolve({} as never),
-      }),
-    } as unknown as ArtifactStoreV1;
-    const recordedActions = [
-      { status: "completed", actionType: "model-invocation", resultArtifactRef: requestRef },
-      { status: "completed", actionType: "domain-tool", resultArtifactRef: observationRef },
-      { status: "completed", actionType: "model-invocation", resultArtifactRef: secondRequestRef },
-      { status: "completed", actionType: "domain-tool", resultArtifactRef: secondObservationRef },
-    ] as unknown as AgentTaskActionV1[];
-    const gateway = {
-      completeStructured: vi.fn(async (request) => ({
-        schemaVersion: "1" as const,
-        invocationId: request.invocationId,
-        modelDeploymentRef: request.modelDeploymentRef,
-        serverBuildRef: { entityId: "server", versionId: "1" },
-        modelVersionRef: { entityId: "model-version", versionId: "1" },
-        usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-        rawResponseRef: artifact,
-        promptTemplateRef: request.promptTemplateRef,
-        outputSchemaRef: request.outputSchemaRef,
-        value: { operation: "candidate" },
-        finishReason: "stop" as const,
-      })),
-    } as unknown as ModelGatewayPortV1;
-    const executeStep = vi.fn(async () => ({
-      observationArtifactRef: artifact,
-      effect: "none" as const,
-    }));
-    const renderModelStep = vi.fn(() => ({
-      messages: [{ role: "user" as const, content: "continue" }],
-      maxOutputTokens: 3,
-    }));
-    const interpretModelStep = vi.fn().mockReturnValueOnce({
-      kind: "completed",
-      candidate: {
-        schemaVersion: "1",
-        taskRef,
-        candidateVersion: 1,
-        parentCandidateVersion: 0,
-        candidateArtifactRef: artifact,
-        incrementArtifactRef: artifact,
-        disposition: "pending",
-        createdAt: "2030-01-01T00:00:02.000Z",
-      },
-      candidatePayload: { operation: "candidate" },
-      increment: { operation: "candidate" },
-    });
-    const store = makeStore({
-      async findAction() {
-        return recordedActions.shift();
-      },
-    });
-    const runner = new AgentRuntimeRunner({
-      store,
-      registry: new AgentTaskDefinitionRegistry([definition(executeStep)]),
-      workerId: "worker-1",
-      leaseDurationMs: 30_000,
-      maxConcurrentTasks: 1,
-      modelGateway: gateway,
-      renderModelStep,
-      interpretModelStep,
-      persistArtifact: async () => artifact,
-      artifactStore,
-      now: () => "2030-01-01T00:00:01.000Z",
-    });
-
-    expect(await runner.runOnce()).toBe(1);
-    expect(executeStep).not.toHaveBeenCalled();
-    // 只登记新的模型步，两次已记录的工具调用不重新预留动作。
-    expect(store.calls.filter((call) => call === "reserve")).toHaveLength(1);
-    expect(renderModelStep).toHaveBeenCalledOnce();
-    expect(renderModelStep.mock.calls[0]?.[2]).toEqual({
-      previousObservationArtifactRef: secondObservationRef,
-      completedToolCalls: [
-        { toolRef, input: { operation: "candidate" }, observationArtifactRef: observationRef },
-        {
+  it.each([false, true])(
+    "rebuilds completed tool calls without re-execution (host reads: %s)",
+    async (hostReads) => {
+      const requestRef = {
+        kind: "diagnostic-artifact" as const,
+        reference: { entityId: "model-result-1", versionId: `sha256:${"d".repeat(64)}` },
+      };
+      const observationRef = {
+        kind: "content-artifact" as const,
+        reference: { entityId: "observed-1", versionId: `sha256:${"e".repeat(64)}` },
+      };
+      const secondRequestRef = {
+        kind: "diagnostic-artifact" as const,
+        reference: { entityId: "model-result-2", versionId: `sha256:${"f".repeat(64)}` },
+      };
+      const secondObservationRef = {
+        kind: "content-artifact" as const,
+        reference: { entityId: "observed-2", versionId: `sha256:${"0".repeat(64)}` },
+      };
+      const encoder = new TextEncoder();
+      const toolRequestBytes = encoder.encode(
+        JSON.stringify({
+          disposition: "tool-request",
           toolRef,
           input: { operation: "candidate" },
-          observationArtifactRef: secondObservationRef,
+          toolInput: { operation: "candidate" },
+        }),
+      );
+      const recorded = new Map<string, Uint8Array>([
+        [requestRef.reference.versionId, toolRequestBytes],
+        [
+          observationRef.reference.versionId,
+          encoder.encode(JSON.stringify({ observationArtifactRef: observationRef })),
+        ],
+        [secondRequestRef.reference.versionId, toolRequestBytes],
+        [
+          secondObservationRef.reference.versionId,
+          encoder.encode(JSON.stringify({ observationArtifactRef: secondObservationRef })),
+        ],
+      ]);
+      const artifactStore = {
+        open: async (request: { artifactRef: { reference: { versionId: string } } }) => ({
+          manifest: {} as never,
+          content: (async function* () {
+            yield recorded.get(request.artifactRef.reference.versionId)!;
+          })(),
+          completed: Promise.resolve({} as never),
+        }),
+      } as unknown as ArtifactStoreV1;
+      const recordedActions = [
+        ...(hostReads
+          ? []
+          : [
+              {
+                status: "completed",
+                actionType: "model-invocation",
+                resultArtifactRef: requestRef,
+              },
+            ]),
+        {
+          status: "completed",
+          actionType: "domain-tool",
+          resultArtifactRef: observationRef,
+          intentArtifactRef: requestRef,
         },
-      ],
-    });
-    expect(store.calls).toContain("complete-task");
-  });
+        ...(hostReads
+          ? []
+          : [
+              {
+                status: "completed",
+                actionType: "model-invocation",
+                resultArtifactRef: secondRequestRef,
+              },
+            ]),
+        {
+          status: "completed",
+          actionType: "domain-tool",
+          resultArtifactRef: secondObservationRef,
+          intentArtifactRef: secondRequestRef,
+        },
+      ] as unknown as AgentTaskActionV1[];
+      const gateway = {
+        completeStructured: vi.fn(async (request) => ({
+          schemaVersion: "1" as const,
+          invocationId: request.invocationId,
+          modelDeploymentRef: request.modelDeploymentRef,
+          serverBuildRef: { entityId: "server", versionId: "1" },
+          modelVersionRef: { entityId: "model-version", versionId: "1" },
+          usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          rawResponseRef: artifact,
+          promptTemplateRef: request.promptTemplateRef,
+          outputSchemaRef: request.outputSchemaRef,
+          value: { operation: "candidate" },
+          finishReason: "stop" as const,
+        })),
+      } as unknown as ModelGatewayPortV1;
+      const executeStep = vi.fn(async () => ({
+        observationArtifactRef: artifact,
+        effect: "none" as const,
+      }));
+      const renderModelStep = vi.fn(() => ({
+        messages: [{ role: "user" as const, content: "continue" }],
+        maxOutputTokens: 3,
+      }));
+      const interpretModelStep = vi.fn().mockReturnValueOnce({
+        kind: "completed",
+        candidate: {
+          schemaVersion: "1",
+          taskRef,
+          candidateVersion: 1,
+          parentCandidateVersion: 0,
+          candidateArtifactRef: artifact,
+          incrementArtifactRef: artifact,
+          disposition: "pending",
+          createdAt: "2030-01-01T00:00:02.000Z",
+        },
+        candidatePayload: { operation: "candidate" },
+        increment: { operation: "candidate" },
+      });
+      const store = makeStore({
+        async findAction() {
+          return recordedActions.shift();
+        },
+      });
+      const runner = new AgentRuntimeRunner({
+        store,
+        registry: new AgentTaskDefinitionRegistry([definition(executeStep)]),
+        workerId: "worker-1",
+        leaseDurationMs: 30_000,
+        maxConcurrentTasks: 1,
+        modelGateway: gateway,
+        renderModelStep,
+        interpretModelStep,
+        persistArtifact: async () => artifact,
+        artifactStore,
+        now: () => "2030-01-01T00:00:01.000Z",
+      });
+
+      expect(await runner.runOnce()).toBe(1);
+      expect(executeStep).not.toHaveBeenCalled();
+      // 只登记新的模型步，两次已记录的工具调用不重新预留动作。
+      expect(store.calls.filter((call) => call === "reserve")).toHaveLength(1);
+      expect(renderModelStep).toHaveBeenCalledOnce();
+      expect(renderModelStep.mock.calls[0]?.[2]).toEqual({
+        previousObservationArtifactRef: secondObservationRef,
+        completedToolCalls: [
+          { toolRef, input: { operation: "candidate" }, observationArtifactRef: observationRef },
+          {
+            toolRef,
+            input: { operation: "candidate" },
+            observationArtifactRef: secondObservationRef,
+          },
+        ],
+      });
+      expect(store.calls).toContain("complete-task");
+    },
+  );
 
   it("returns a read-only tool observation to the model before finalizing", async () => {
     const outputSchema = z.strictObject({ operation: z.literal("candidate") });

@@ -262,6 +262,17 @@ button[disabled] {
   font-size: clamp(1.35rem, 2vw, 1.8rem);
 }
 
+.app-start-guide {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.app-start-guide p {
+  margin: 0;
+}
+
 .context-bar {
   display: flex;
   flex-wrap: wrap;

@@ -299,6 +299,15 @@ export const DeploymentConfigV1Schema = z
     health: healthBudget,
     log: logBudget,
     projectBindings: z.array(businessPolicyBinding),
+    sourceIngestionBindings: z
+      .array(
+        z.strictObject({
+          projectId: IdentifierSchema,
+          policyRef: VersionReferenceSchema,
+        }),
+      )
+      .max(256)
+      .default([]),
     retrievalQuality: z.strictObject({
       datasets: z.array(retrievalQualityDataset).max(256),
       containerRuntime: z.string().min(1).max(256),
@@ -306,6 +315,15 @@ export const DeploymentConfigV1Schema = z
     }),
   })
   .superRefine((config, context) => {
+    if (
+      new Set(config.sourceIngestionBindings.map((b) => b.projectId)).size !==
+      config.sourceIngestionBindings.length
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["sourceIngestionBindings"],
+        message: "source ingestion bindings must be unique",
+      });
     if (
       new Set(config.projectBindings.map(({ projectId }) => projectId)).size !==
       config.projectBindings.length

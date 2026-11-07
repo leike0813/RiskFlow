@@ -99,14 +99,14 @@
         "modelId": "MiniMax-M3.1-Flash",
         "capabilities": ["completeStructured", "streamConversation"],
         "contextWindowTokens": 1000000,
-        "maxOutputTokens": 4096,
+        "maxOutputTokens": 16384,
         "structuredOutputMode": "schema-prompt",
         "reasoningEffort": "low",
         "credentialRef": "minimax-api-key",
         "requestTimeoutMs": 120000,
         "streamIdleTimeoutMs": 30000,
         "maxResponseBytes": 1048576,
-        "maxInputBytes": 65536,
+        "maxInputBytes": 524288,
         "maxBatchItems": 1,
         "inputTokenUpperBoundPolicy": { "maxTokensPerInputByte": 1, "requestOverheadTokens": 4096 }
       }
@@ -193,6 +193,7 @@
     "retentionDays": 30,
     "maxFileMb": 64
   },
+  "sourceIngestionBindings": [],
   "projectBindings": [
     {
       "projectId": "project-rail-01",

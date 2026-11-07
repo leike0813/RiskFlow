@@ -10,7 +10,7 @@ import {
   mapStructuredDocumentContentBlocks,
   pageSourceDocumentBlocks,
 } from "../../../src/engineering-data/context-source/source-document-reader.js";
-import { parseDocx } from "../../../src/engineering-data/document-conversion/parsers.js";
+import { parseDocx, parseXlsx } from "../../../src/engineering-data/document-conversion/parsers.js";
 
 const sourceVersionRef = {
   kind: "source-version" as const,
@@ -161,25 +161,60 @@ describe("source document reader projection", () => {
     expect(secondPage[0]!.table?.nextRowOffset).toBeUndefined();
   });
 
-  it("projects a deterministic DOCX parse into headings and merged table rows", async () => {
-    const bytes = new Uint8Array(
-      await readFile(
-        new URL("../../fixtures/structured-document-conversion/sample.docx", import.meta.url),
-      ),
-    );
-    const parsed = parseDocx(bytes, {
-      source,
-      inputKind: "docx",
-      mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
-    const blocks = mapParsedDocumentStructureBlocks(parsed);
-    expect(blocks.some((block) => block.kind === "heading" && block.text === "工序标题")).toBe(
-      true,
-    );
-    const table = blocks.find((block) => block.kind === "table");
-    expect(table?.table?.cells.some((cell) => cell.text === "表格值")).toBe(true);
-    const sequences = blocks.map((block) => block.sequence);
-    expect([...sequences].sort((left, right) => left - right)).toEqual(sequences);
+  it("projects real DOCX and XLSX parses through the complete public page schema", async () => {
+    const fixtures = [
+      {
+        fileName: "sample.docx",
+        inputKind: "docx" as const,
+        mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        expectedText: "表格值",
+      },
+      {
+        fileName: "sample.xlsx",
+        inputKind: "xlsx" as const,
+        mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        expectedText: "指标",
+      },
+    ];
+
+    for (const fixture of fixtures) {
+      const bytes = new Uint8Array(
+        await readFile(
+          new URL(
+            `../../fixtures/structured-document-conversion/${fixture.fileName}`,
+            import.meta.url,
+          ),
+        ),
+      );
+      const parsed =
+        fixture.inputKind === "docx"
+          ? parseDocx(bytes, { source, inputKind: fixture.inputKind, mediaType: fixture.mediaType })
+          : await parseXlsx(bytes, {
+              source,
+              inputKind: fixture.inputKind,
+              mediaType: fixture.mediaType,
+            });
+      const blocks = mapParsedDocumentStructureBlocks(parsed);
+      const page = pageSourceDocumentBlocks(blocks, {
+        sourceVersionRef,
+        state: "ready",
+        originalStructure: true,
+      });
+
+      SourceDocumentResultV1Schema.parse({
+        kind: "succeeded",
+        result: {
+          kind: "content",
+          sourceVersionRef,
+          blocks: page.blocks,
+          totalBlocks: blocks.length,
+          state: "ready",
+          originalStructure: true,
+        },
+      });
+      const tableCells = page.blocks.flatMap((block) => block.table?.cells ?? []);
+      expect(tableCells.some((cell) => cell.text === fixture.expectedText)).toBe(true);
+    }
   });
 
   it("bounds the response page by block count and serialized size", () => {

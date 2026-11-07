@@ -189,6 +189,8 @@ export const makeServiceHarness = (options: {
   readonly bytes?: Uint8Array;
   readonly denySource?: boolean;
   readonly failRawReadback?: boolean;
+  readonly command?: Partial<ReturnType<typeof makeRequest>["command"]>;
+  readonly documentServiceParser?: ReturnType<typeof createMineruDocumentParser>;
 }) => {
   const bytes = options.bytes ?? pdfBytes;
   const inputDigest = createHash("sha256").update(bytes).digest("hex");
@@ -204,6 +206,7 @@ export const makeServiceHarness = (options: {
     converterDeploymentRef:
       options.config?.deploymentRef ?? baseRequest.command.converterDeploymentRef,
     qualityPolicyRef: options.config?.qualityPolicyRef ?? baseRequest.command.qualityPolicyRef,
+    ...options.command,
   });
   const artifacts = new Map<string, { bytes: Uint8Array; manifest: ArtifactManifestV1 }>();
   const events: string[] = [];
@@ -368,12 +371,24 @@ export const makeServiceHarness = (options: {
     },
   } as unknown as EngineeringContextSourceRegistryV1;
   const config = options.config ?? makeConfig("self-hosted-v1");
+  const documentServiceParser =
+    options.documentServiceParser ?? createMineruDocumentParser({ config, fetch: options.fetch });
   const adapter = new StructuredDocumentConversionAdapter({
     contextSource,
     artifactStore,
     qualityPolicyRef: command.qualityPolicyRef,
     converterDeploymentRef: command.converterDeploymentRef,
-    documentServiceParser: createMineruDocumentParser({ config, fetch: options.fetch }),
+    documentServiceParser,
   });
-  return { adapter, command, artifactStore, puts, opens, events, registered, artifacts };
+  return {
+    adapter,
+    command,
+    documentServiceParser,
+    artifactStore,
+    puts,
+    opens,
+    events,
+    registered,
+    artifacts,
+  };
 };

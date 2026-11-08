@@ -7,11 +7,11 @@
 
 ## 1. 拓扑与入口
 
-| VM      | 运行内容                                                                               | 业务用户可达       |
-| ------- | -------------------------------------------------------------------------------------- | ------------------ |
+| VM      | 运行内容                                                                                      | 业务用户可达       |
+| ------- | --------------------------------------------------------------------------------------------- | ------------------ |
 | 推理 VM | 默认 LLM 调用 MiniMax 网络 API；本地 LLM 按专项批准配置，辅助 NVIDIA GPU 运行 MinerU 专用模型 | 否                 |
-| 应用 VM | Web、API、Worker、Caddy HTTPS                                                          | **是（唯一入口）** |
-| 数据 VM | PostgreSQL、Qdrant、不可变工件                                                         | 否                 |
+| 应用 VM | Web、API、Worker、Caddy HTTPS                                                                 | **是（唯一入口）** |
+| 数据 VM | PostgreSQL、Qdrant、不可变工件                                                                | 否                 |
 
 ## 2. 日常启停
 
@@ -52,7 +52,23 @@ Agent预算在策略目录`budgetPolicies`唯一登记。清洗V3、知识编制
 }
 ```
 
-数值为编写目录的示例，实际任务使用本工程批准的预算。候选生成成员保留`policyRef/outputSchemaRef/budgetPolicyRef`并设`schemaVersion: "2"`，预算正文只写在上述目录项。其他Agent的目录正文复用`AgentTaskBudgetPolicyV1`，包括模型、提示、工具及数值上限，子策略保留业务参数和预算引用。
+数值为编写目录的示例，实际任务使用本工程批准的预算。候选生成成员保留`policyRef/outputSchemaRef/budgetPolicyRef`并设`schemaVersion: "2"`，预算正文只写在上述目录项。其他Agent的目录正文复用`AgentTaskBudgetPolicySchema`（V1/V2），包括模型、提示、工具及数值上限，子策略保留业务参数和预算引用。
+
+新任务预算使用`schemaVersion: "2"`：`maxTurns`是日常主控，`maxWeightedTokens`与冻结的`outputTokenWeight`口径作为宽松兜底，并引用同一目录中的统一 harness 策略。harness 以`policyType: "agent-harness"`登记，正文结构见[agent-harness-policy.example.json](agent-harness-policy.example.json)；当前发布让所有任务/profile 共用同一版本，同一引用只允许一份一致正文，V2 预算引用缺失或同一引用正文冲突时装配期失败。初始矩阵如下，数值是待真实验收校准的起点，不是当前实例已启用的证据：
+
+| profile                                     | maxTurns | maxWeightedTokens |
+| ------------------------------------------- | -------: | ----------------: |
+| 资料接入 `source-ingestion`                 |        3 |           1048576 |
+| 数据清洗 `data-cleaning`                    |        4 |           2097152 |
+| 工序/机理知识编制 `knowledge-authoring`     |        4 |           2097152 |
+| 评分规则编制（knowledge-authoring profile） |        3 |           1048576 |
+| 检索审阅 `retrieval-review`                 |        3 |            524288 |
+| 风险候选生成 RI-S57                         |        3 |            524288 |
+| 辅助评分 `assessment-scoring`               |        2 |            524288 |
+| 处置建议 `response-recommendation`          |        3 |            524288 |
+| 校准建议 `calibration-suggestion`           |        3 |            524288 |
+
+累计量按`输入 token + outputTokenWeight × 生成 token`计，初始权重统一为 4。`maxGeneratedTokensPerLoop`（当前 131072）只是单次响应的生成保险丝，不承诺单次可用输出；实际请求仍取端点登记的生成上限、剩余上下文与任务剩余加权额度中的最小值，例如网络示例的单次生成上限是 16384。端点 `tokenAccounting` 只在能如实登记时填写，未知计量按台账质量保守结算，不记为零。旧 V1 策略与台账继续按原字段执行和展示，加载时不为历史任务补默认新额度；任务详情只读展示已用/最大 turn、累计加权 token 与计量质量，不提供配置表单或对话正文。修改示例文件不等于激活实例，策略发布与当前验收实例切换另行执行。
 
 官网 hybrid 的原页定位使用 `preproc_blocks`，段落合并后的 `para_blocks` 不作为第二份正文。没有原页块却带跨页标记时明确拒绝；公式原始 LaTeX 保留于规范化正文，不执行或计算。合成验收使用 `references/acceptance/mineru-v2/manifest.json` 的新投影及源字段清单，历史 V1 文件保留；新投影路径不表示已登记生产资料版本。
 
@@ -183,13 +199,13 @@ node scripts/deployment/reproject-retrieval.mjs --job /受限目录/reprojection
 
 任务completed与等待它的父运行completed分别取证。当前Worker完成内嵌任务后，不自动发送父运行完成通知；有权运维/验收驱动须读取C08正式agentTaskResultRef及C34父运行当前stateVersion.versionId，再沿既有workflow.resume-run提交agent-task-completed原因，保存原命令及回执。不得用任务completed代替父运行终态，也不重开旧失败任务。实机命令/回执及同发布SIGTERM/count0边界见[本轮收口](../openspec/changes/archive/2026-10-18-complete-private-deployment-functional-acceptance/evidence/batch-closeout-d189-d190-2026-10-17.md)。客户端关窗后重开时，先确保API就绪；会话自省失败沿产品恢复按钮重试，不能把无登录框当成已登录。
 
-| 现象                     | 首先检查                                             |
-| ------------------------ | ---------------------------------------------------- |
-| 入口 404 / 白屏          | caddy 是否在运行；`/api/*` 未匹配时是否仍是 404 JSON |
-| 业务页停在「权限检查中」 | 会话自省是否成功；证书是否被本机信任                 |
+| 现象                     | 首先检查                                                               |
+| ------------------------ | ---------------------------------------------------------------------- |
+| 入口 404 / 白屏          | caddy 是否在运行；`/api/*` 未匹配时是否仍是 404 JSON                   |
+| 业务页停在「权限检查中」 | 会话自省是否成功；证书是否被本机信任                                   |
 | 就绪检查失败             | 按装配检查：管理 API 看 API、数据库、工件根；完整业务另含模型与 Worker |
-| 副本不可用               | 是否完成了清单消费与 descriptor 耐久发布             |
-| 桌面客户端无法连接       | 私有 CA 是否进入系统信任链；不得关闭证书校验         |
+| 副本不可用               | 是否完成了清单消费与 descriptor 耐久发布                               |
+| 桌面客户端无法连接       | 私有 CA 是否进入系统信任链；不得关闭证书校验                           |
 
 日志只含稳定状态、原因码、引用与计数；不记录正文、秘密、URL、宿主路径或思维链。
 业务审计以 PostgreSQL 只追加记录为准，普通日志不能替代。

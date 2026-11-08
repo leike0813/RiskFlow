@@ -4,7 +4,7 @@ import {
   SourceIngestionPlanV1Schema,
   SourceIngestionSourceV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
-import { AgentTaskBudgetPolicyV1Schema } from "../../agent-runtime/schema.js";
+import { AgentTaskBudgetPolicySchema } from "../../agent-runtime/schema.js";
 import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import { DraftParsedDocumentBodyV1Schema } from "../document-conversion/schema.js";
 import { ArtifactRefV1Schema } from "../../artifacts/schema.js";
@@ -33,7 +33,7 @@ export const SourceIngestionPolicyV1Schema = z.strictObject({
   catalogToolRef: VersionReferenceSchema,
   sliceToolRef: VersionReferenceSchema,
   maxOutputTokensPerInvocation: z.number().int().positive().optional(),
-  budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+  budgetPolicy: AgentTaskBudgetPolicySchema,
 });
 export type SourceIngestionPolicyV1 = z.infer<typeof SourceIngestionPolicyV1Schema>;
 

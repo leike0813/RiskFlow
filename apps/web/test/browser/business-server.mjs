@@ -29,6 +29,7 @@ import { createContentAddressedArtifactStore } from "../../../../packages/adapte
 import {
   createDeploymentAuthorizedArtifactStoreV1,
   createDeploymentDocumentWorkspaceV1,
+  createDeploymentToolObservationReaderV1,
 } from "../../../../scripts/deployment/start.mjs";
 import { WorkerLifecycleV1 } from "../../../../scripts/deployment/lifecycle.mjs";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
@@ -75,6 +76,7 @@ import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
 } from "../../../../packages/adapters/dist/engineering-data/document-conversion/index.js";
 import { SourceIngestionPolicyV1Schema } from "../../../../packages/core/dist/engineering-data/source-ingestion/index.js";
+import { AgentHarnessPolicyV1Schema } from "../../../../packages/core/dist/agent-runtime/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../../../packages/adapters/dist/engineering-data/workspace/index.js";
 import {
   bootstrapPostgresFoundation,
@@ -6120,6 +6122,14 @@ export const startBusinessBrowserServer = async ({
         modelDeploymentRef: versionRef(SYNTHETIC_SOURCE_INGESTION_MODEL, "fixture-v1"),
       },
     });
+    const agentHarnessPolicyExample = AgentHarnessPolicyV1Schema.parse(
+      JSON.parse(
+        await readFile(
+          resolve(REPOSITORY_ROOT, "deployment/agent-harness-policy.example.json"),
+          "utf8",
+        ),
+      ),
+    );
     const sourceIngestionRegistry = new AgentTaskDefinitionRegistry();
     const sourceIngestionTasks = new PostgresAgentTaskAdapter({
       db: appRuntime.db,
@@ -6181,6 +6191,24 @@ export const startBusinessBrowserServer = async ({
       maxConcurrentTasks: 1,
       modelGateway: createSyntheticSourceIngestionGateway(),
       artifactStore,
+      readToolObservation: createDeploymentToolObservationReaderV1({
+        artifactStore,
+        readArtifactManifest: artifactStore.readManifest,
+      }),
+      resolveHarnessPolicy: (reference) => {
+        if (
+          reference.entityId !== agentHarnessPolicyExample.policyRef.entityId ||
+          reference.versionId !== agentHarnessPolicyExample.policyRef.versionId
+        )
+          throw new Error("DEMO_HARNESS_POLICY_MISSING");
+        return agentHarnessPolicyExample;
+      },
+      modelContextLimits: () => ({
+        maxInputTokens: 60_000,
+        maxInputBytes: 262_144,
+        maxMessages: 256,
+        maxOutputTokens: 4_096,
+      }),
       ...documentWorkspace.sourceIngestionRuntime.modelStep,
       persistArtifact: (input) => documentWorkspace.sourceIngestion.persistAgentArtifact(input),
     });

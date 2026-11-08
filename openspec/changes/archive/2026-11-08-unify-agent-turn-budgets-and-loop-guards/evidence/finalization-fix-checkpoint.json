@@ -1,0 +1,36 @@
+{
+  "recordedAt": "2026-11-08T01:27:03.137Z",
+  "head": "9bc170462ead049003c6e303950b80f923ebd78a",
+  "implementationCommitted": false,
+  "acceptedRelease": "cw-round2-turn-budget-v2-c22df0fddb31",
+  "postAcceptanceFix": "W-01：RI-S57生成限额原响应引用沿原outcome、执行台账与blockerRef传播",
+  "fixedProductSnapshotSha256": "95d34e85cf221e85bfc322aea2aa1e617beb37aa2124b7f62b78d5bf8d728af7",
+  "newProductFiles": [
+    {
+      "file": "deployment/agent-harness-policy.example.json",
+      "sha256": "f442f78d6175c387f4ea33d507cdef1b6dc4ae196dcd6ac192673f101bb25924"
+    },
+    {
+      "file": "packages/adapters/src/postgres/migrations/agent-task/unify-agent-turn-budgets-and-loop-guards/000066_agent_turn_execution.ts",
+      "sha256": "5b6f86ef18fabfaac9ba3cb744ac5e3506e9b182f8cb3ea9168bccc9a630df55"
+    },
+    {
+      "file": "packages/adapters/src/postgres/migrations/risk-identification/unify-agent-turn-budgets-and-loop-guards/000067_risk_candidate_generation_execution.ts",
+      "sha256": "e41c84d5b1ac007d55e7a56a822efb9a0070210ad3bbc21f30ba1768064f5c9a"
+    },
+    {
+      "file": "packages/adapters/test/agent-runtime/migration-idempotency.test.ts",
+      "sha256": "36976594424fe9b8776304f1a8f17b9da8612cbfe8e33997e35a657094e16948"
+    },
+    {
+      "file": "packages/core/src/agent-runtime/context.ts",
+      "sha256": "89028d9717c39c083d0e47ee647ab4823d928c48feee076bb2ee90c5099e2db6"
+    },
+    {
+      "file": "packages/core/src/agent-runtime/tool-loop-guard.ts",
+      "sha256": "1d8a72da0c7d5a8e4b2a2116e2429581591ddb76f0bf5279839410f87810ff21"
+    }
+  ],
+  "liveInstanceIncludesFinalizationFix": false,
+  "tests": "worker runtime17 + core75 = 92 passed; four regression cases failed before fix"
+}

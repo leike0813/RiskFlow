@@ -6,8 +6,13 @@ import { sql, type Kysely, type SqlBool, type Transaction } from "kysely";
 import {
   AgentCommandProposalV1Schema,
   AgentTaskActionV1Schema,
-  AgentTaskBudgetPolicyV1Schema,
-  AgentBudgetLedgerV1Schema,
+  AgentTaskBudgetPolicySchema,
+  AgentBudgetLedgerSchema,
+  AgentExecutionStateV1Schema,
+  AgentTranscriptEntryV1Schema,
+  startAgentTurn,
+  type AgentExecutionStateV1,
+  type AgentTranscriptEntryV1,
   AgentTaskEnvelopeV1Schema,
   AgentTaskStateV1Schema,
   AgentBudgetUsageV1Schema,
@@ -61,7 +66,7 @@ import {
   reserveAgentBudget,
   settleAgentBudget,
   transitionAgentTask,
-  type AgentBudgetLedgerV1,
+  type AgentBudgetLedger,
   type AgentBudgetReservationV1,
   type AgentBudgetUsageV1,
   type AgentCandidateVersionV1,
@@ -176,6 +181,7 @@ interface AgentTaskRow {
   budget_policy_ref: JsonColumn;
   budget_policy: JsonColumn;
   budget_ledger: JsonColumn;
+  execution: JsonColumn | null;
   parent_run_ref: JsonColumn;
   frozen_input_ref: JsonColumn;
   authorization_context_ref: JsonColumn;
@@ -204,6 +210,9 @@ interface AgentTaskActionRow {
   action_id: string;
   attempt_number: number;
   sequence: number;
+  turn_number: number | null;
+  loop_number: number | null;
+  prior_action_id: string | null;
   action_type: string;
   status: string;
   idempotency_key: string;
@@ -245,6 +254,7 @@ interface AgentCommandConfirmationRow {
 }
 
 interface AgentRuntimeDatabase extends PostgresDatabase {
+  "business.agent_task_transcript": { agent_task_id: string; sequence: number; entry: JsonColumn };
   "business.agent_tasks": AgentTaskRow;
   "business.agent_task_attempts": AgentTaskAttemptRow;
   "business.agent_task_actions": AgentTaskActionRow;
@@ -408,8 +418,11 @@ const rowSnapshot = (row: AgentTaskRow): AgentTaskSnapshotV1 => {
   return {
     envelope,
     state,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema.parse(row.budget_policy),
-    budgetLedger: AgentBudgetLedgerV1Schema.parse(row.budget_ledger),
+    budgetPolicy: AgentTaskBudgetPolicySchema.parse(row.budget_policy),
+    budgetLedger: AgentBudgetLedgerSchema.parse(row.budget_ledger),
+    ...(row.execution == null
+      ? {}
+      : { execution: AgentExecutionStateV1Schema.parse(row.execution) }),
   };
 };
 
@@ -419,6 +432,9 @@ const actionFromRow = (taskRef: AgentTaskRefV1, row: AgentTaskActionRow): AgentT
     taskRef,
     actionId: row.action_id,
     sequence: row.sequence,
+    ...(row.turn_number == null ? {} : { turnNumber: row.turn_number }),
+    ...(row.loop_number == null ? {} : { loopNumber: row.loop_number }),
+    ...(row.prior_action_id == null ? {} : { priorActionId: row.prior_action_id }),
     actionType: row.action_type,
     status: row.status,
     idempotencyKey: row.idempotency_key,
@@ -461,6 +477,14 @@ const settledActionUsage = (
     ),
   });
 
+type AgentUsageQualityV1 = "reported" | "reserved-upper-bound";
+
+/** 只有全部回执都可靠时记 reported；出现未知计量即 mixed，避免把部分估计冒充实测。 */
+const mergeUsageQuality = (
+  current: AgentUsageQualityV1 | "mixed",
+  next: AgentUsageQualityV1,
+): AgentUsageQualityV1 | "mixed" => (current === next ? current : "mixed");
+
 export interface AgentTaskClaimV1 {
   readonly task: AgentTaskSnapshotV1;
   readonly attemptNumber: number;
@@ -475,6 +499,20 @@ export interface AgentTaskActionReservationV1 {
 }
 
 export interface AgentTaskExecutionStoreV1 {
+  readTranscript?(input: {
+    taskRef: AgentTaskRefV1;
+    afterSequence: number;
+    pageSize: number;
+  }): Promise<AgentTranscriptEntryV1[]>;
+  saveExecution?(input: {
+    taskRef: AgentTaskRefV1;
+    workerId: string;
+    leaseToken: string;
+    execution: AgentExecutionStateV1;
+    entries: AgentTranscriptEntryV1[];
+    expectedSequence: number;
+    now?: string;
+  }): Promise<AgentTaskSnapshotV1>;
   readonly getTask?: (taskRef: AgentTaskRefV1) => Promise<AgentTaskSnapshotV1 | undefined>;
   claim(input: {
     readonly workerId: string;
@@ -512,6 +550,7 @@ export interface AgentTaskExecutionStoreV1 {
     readonly sequence: number;
     readonly idempotencyKey: string;
     readonly intentArtifactRef: AgentTaskActionV1["intentArtifactRef"];
+    readonly priorActionId?: string;
     readonly amount?: Partial<AgentBudgetUsageV1>;
     readonly now?: string;
   }): Promise<AgentTaskActionReservationV1>;
@@ -524,6 +563,9 @@ export interface AgentTaskExecutionStoreV1 {
     readonly resultRef?: ContractReferenceV1;
     readonly resultArtifactRef?: AgentTaskActionV1["resultArtifactRef"];
     readonly usage: AgentBudgetUsageV1;
+    readonly execution?: AgentExecutionStateV1;
+    readonly entries?: AgentTranscriptEntryV1[];
+    readonly usageQuality?: "reported" | "reserved-upper-bound";
     readonly activeWallClockMs?: number;
     readonly now?: string;
   }): Promise<AgentTaskSnapshotV1>;
@@ -542,6 +584,9 @@ export interface AgentTaskExecutionStoreV1 {
     readonly error: AgentStructuredErrorV1;
     readonly resultArtifactRef?: AgentTaskActionV1["resultArtifactRef"];
     readonly usage?: AgentBudgetUsageV1;
+    readonly execution?: AgentExecutionStateV1;
+    readonly entries?: AgentTranscriptEntryV1[];
+    readonly usageQuality?: "reported" | "reserved-upper-bound";
     readonly uncertain?: boolean;
     readonly activeWallClockMs?: number;
     readonly now?: string;
@@ -1100,8 +1145,8 @@ export class PostgresAgentTaskAdapter
       kind: "detail",
       summary,
       budget: AgentTaskBudgetViewV1Schema.parse({
-        policy: AgentTaskBudgetPolicyV1Schema.parse(row.budget_policy),
-        ledger: AgentBudgetLedgerV1Schema.parse(row.budget_ledger),
+        policy: AgentTaskBudgetPolicySchema.parse(row.budget_policy),
+        ledger: AgentBudgetLedgerSchema.parse(row.budget_ledger),
       }),
       actions,
       ...(currentProposal === undefined ? {} : { currentProposal }),
@@ -1764,12 +1809,12 @@ export class PostgresAgentTaskAdapter
     readonly envelope: AgentTaskEnvelopeV1;
     readonly state: AgentTaskStateV1;
     readonly budgetPolicy: AgentTaskDefinitionV1["budgetPolicy"];
-    readonly budgetLedger: AgentBudgetLedgerV1;
+    readonly budgetLedger: AgentBudgetLedger;
   }): Promise<AgentTaskSnapshotV1> {
     const envelope = AgentTaskEnvelopeV1Schema.parse(input.envelope);
     const state = AgentTaskStateV1Schema.parse(input.state);
-    const budgetPolicy = AgentTaskBudgetPolicyV1Schema.parse(input.budgetPolicy);
-    const budgetLedger = AgentBudgetLedgerV1Schema.parse(input.budgetLedger);
+    const budgetPolicy = AgentTaskBudgetPolicySchema.parse(input.budgetPolicy);
+    const budgetLedger = AgentBudgetLedgerSchema.parse(input.budgetLedger);
     if (!agentTaskRefEquals(state.agentTaskRef, envelope.agentTaskRef))
       throw new AgentRuntimeError(
         makeAgentError({
@@ -2710,7 +2755,7 @@ export class PostgresAgentTaskAdapter
       ...(candidate.validation === null
         ? {}
         : { validation: AgentValidationResultV1Schema.parse(candidate.validation) }),
-      usage: AgentBudgetLedgerV1Schema.parse(row.budget_ledger).used,
+      usage: AgentBudgetLedgerSchema.parse(row.budget_ledger).used,
       actionRefs: actions.map((action) => ({
         entityId: action.action_id,
         versionId: String(action.sequence),
@@ -2853,7 +2898,7 @@ export class PostgresAgentTaskAdapter
       terminalStatus: row.status,
       ...(row.error === null ? {} : { error: AgentStructuredErrorV1Schema.parse(row.error) }),
       ...(row.cancel_reason_code === null ? {} : { cancelReasonCode: row.cancel_reason_code }),
-      usage: AgentBudgetLedgerV1Schema.parse(row.budget_ledger).used,
+      usage: AgentBudgetLedgerSchema.parse(row.budget_ledger).used,
       actionRefs: actions.map((action) => ({
         entityId: action.action_id,
         versionId: String(action.sequence),
@@ -3481,6 +3526,7 @@ export class PostgresAgentTaskAdapter
     readonly sequence: number;
     readonly idempotencyKey: string;
     readonly intentArtifactRef: AgentTaskActionV1["intentArtifactRef"];
+    readonly priorActionId?: string;
     readonly amount?: Partial<AgentBudgetUsageV1>;
     readonly now?: string;
   }): Promise<AgentTaskActionReservationV1> {
@@ -3523,8 +3569,8 @@ export class PostgresAgentTaskAdapter
         sequence,
         idempotencyKey,
         intentArtifactRef,
+        priorActionId: input.priorActionId ?? null,
         amount: input.amount ?? {},
-        now,
       },
       issuedAt: now,
     });
@@ -3574,6 +3620,16 @@ export class PostgresAgentTaskAdapter
             now,
           });
         }
+        if (lease.task.budgetPolicy.schemaVersion === "2")
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_INPUT_INVALID",
+              category: "input",
+              stage: "action.reserve.attempt-identity",
+              taskRef,
+              actionId,
+            }),
+          );
         const budget = reserveAgentBudget(lease.task.budgetPolicy, lease.task.budgetLedger, {
           actionType: input.actionType,
           actionId,
@@ -3625,11 +3681,62 @@ export class PostgresAgentTaskAdapter
           now,
         });
       }
+      const priorActionId =
+        input.priorActionId === undefined ? undefined : IdentifierSchema.parse(input.priorActionId);
+      const priorRow =
+        priorActionId === undefined
+          ? undefined
+          : await transaction
+              .selectFrom("business.agent_task_actions")
+              .selectAll()
+              .where("agent_task_id", "=", taskId(taskRef))
+              .where("action_id", "=", priorActionId)
+              .executeTakeFirst();
+      if (priorActionId !== undefined && priorRow === undefined)
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_INPUT_INVALID",
+            category: "input",
+            stage: "action.reserve.prior-action",
+            taskRef,
+            actionId,
+          }),
+        );
+      const priorAction =
+        priorRow === undefined
+          ? undefined
+          : actionFromRow(lease.task.envelope.agentTaskRef, priorRow);
+      if (priorAction !== undefined && priorAction.status !== "failed")
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code:
+              priorAction.status === "uncertain" || priorAction.status === "started"
+                ? "AGENT_ACTION_UNCERTAIN"
+                : "AGENT_INPUT_INVALID",
+            category:
+              priorAction.status === "uncertain" || priorAction.status === "started"
+                ? "action"
+                : "input",
+            retryable: false,
+            stage: "action.reserve.prior-state",
+            taskRef,
+            actionId,
+          }),
+        );
+      const amount =
+        priorAction === undefined
+          ? (input.amount ?? {})
+          : {
+              ...input.amount,
+              ...(priorAction.errorCode === "AGENT_VALIDATION_REJECTED"
+                ? { corrections: priorAction.usage.corrections + 1 }
+                : { transientRetries: priorAction.usage.transientRetries + 1 }),
+            };
       const budget = reserveAgentBudget(lease.task.budgetPolicy, lease.task.budgetLedger, {
         actionType: input.actionType,
         actionId,
         reservationId,
-        amount: input.amount ?? {},
+        amount,
         now,
       });
       const updated = await transaction
@@ -3668,6 +3775,9 @@ export class PostgresAgentTaskAdapter
           action_id: action.actionId,
           attempt_number: lease.attempt.attempt_number,
           sequence: action.sequence,
+          turn_number: lease.task.execution?.turnNumber ?? null,
+          loop_number: lease.task.execution?.loopNumber ?? null,
+          prior_action_id: priorActionId ?? null,
           action_type: action.actionType,
           status: action.status,
           idempotency_key: action.idempotencyKey,
@@ -3738,6 +3848,209 @@ export class PostgresAgentTaskAdapter
       : actionFromRow(rowSnapshot(row).envelope.agentTaskRef, action);
   }
 
+  async readTranscript(input: {
+    taskRef: AgentTaskRefV1;
+    afterSequence: number;
+    pageSize: number;
+  }): Promise<AgentTranscriptEntryV1[]> {
+    if (
+      !Number.isSafeInteger(input.afterSequence) ||
+      !Number.isSafeInteger(input.pageSize) ||
+      input.pageSize < 1 ||
+      input.pageSize > 100
+    )
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_INPUT_INVALID",
+          category: "input",
+          stage: "transcript.page",
+        }),
+      );
+    const rows = await this.#db
+      .selectFrom("business.agent_task_transcript")
+      .select("entry")
+      .where("agent_task_id", "=", taskId(AgentTaskRefV1Schema.parse(input.taskRef)))
+      .where("sequence", ">", input.afterSequence)
+      .orderBy("sequence")
+      .limit(input.pageSize)
+      .execute();
+    return rows.map((row) => AgentTranscriptEntryV1Schema.parse(row.entry));
+  }
+
+  async #appendExecution(
+    transaction: AgentTransaction,
+    current: AgentTaskSnapshotV1,
+    execution: AgentExecutionStateV1,
+    entries: readonly AgentTranscriptEntryV1[],
+    context: TransactionContextV1,
+  ): Promise<void> {
+    const valid = AgentExecutionStateV1Schema.parse(execution);
+    let sequence = current.execution?.lastTranscriptSequence ?? 0;
+    for (const raw of entries) {
+      const entry = AgentTranscriptEntryV1Schema.parse(raw);
+      if (entry.sequence !== sequence + 1 || entry.turnNumber !== valid.turnNumber)
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_STALE_VERSION",
+            category: "concurrency",
+            stage: "transcript.sequence",
+          }),
+        );
+      await this.#assertArtifactUsable(
+        context,
+        current,
+        entry.contentArtifactRef,
+        "agent-transcript",
+      );
+      await transaction
+        .insertInto("business.agent_task_transcript")
+        .values({
+          agent_task_id: taskId(current.envelope.agentTaskRef),
+          sequence: entry.sequence,
+          entry: jsonValue(entry),
+        })
+        .execute();
+      sequence = entry.sequence;
+    }
+    if (valid.lastTranscriptSequence !== sequence)
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_INPUT_INVALID",
+          category: "input",
+          stage: "transcript.cursor",
+        }),
+      );
+  }
+
+  /** 执行游标只属于V2任务；同一turn内推进phase，只有turn+1由saveExecution计入台账。 */
+  #assertExecutionState(
+    current: AgentTaskSnapshotV1,
+    execution: AgentExecutionStateV1,
+    stage: string,
+  ): void {
+    if (current.budgetPolicy.schemaVersion !== "2" || current.budgetLedger.schemaVersion !== "2")
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_POLICY_MISMATCH",
+          category: "policy",
+          stage: `${stage}.version`,
+          taskRef: current.envelope.agentTaskRef,
+        }),
+      );
+    if (execution.turnNumber !== current.budgetLedger.startedTurns)
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_STALE_VERSION",
+          category: "concurrency",
+          stage: `${stage}.turn`,
+          taskRef: current.envelope.agentTaskRef,
+        }),
+      );
+  }
+
+  async saveExecution(input: {
+    taskRef: AgentTaskRefV1;
+    workerId: string;
+    leaseToken: string;
+    execution: AgentExecutionStateV1;
+    entries: AgentTranscriptEntryV1[];
+    expectedSequence: number;
+    now?: string;
+  }): Promise<AgentTaskSnapshotV1> {
+    const now = IsoDateTimeSchema.parse(input.now ?? this.#now());
+    // 幂等载荷排除时钟：崩溃后重放同一游标必须命中回执，而不是产生第二个turn。
+    const payload = {
+      taskRef: input.taskRef,
+      workerId: input.workerId,
+      leaseToken: input.leaseToken,
+      execution: input.execution,
+      entries: input.entries,
+      expectedSequence: input.expectedSequence,
+    };
+    const command = await this.#taskCommand({
+      taskRef: input.taskRef,
+      commandKind: "agent-task.execution",
+      idempotencyKey: commandKey([
+        "agent-execution",
+        taskId(input.taskRef),
+        input.leaseToken,
+        String(input.execution.turnNumber),
+        String(input.execution.loopNumber),
+        input.execution.phase,
+        String(input.execution.lastTranscriptSequence),
+        JSON.stringify(input.execution.currentProjectionRef ?? null),
+      ]),
+      actorId: input.workerId,
+      payload,
+      issuedAt: now,
+    });
+    return this.#leaseTransaction(
+      command,
+      input.taskRef,
+      input.workerId,
+      input.leaseToken,
+      "agent-task.execution",
+      async (transaction, current, _attempt, _now, context) => {
+        if (
+          current.budgetPolicy.schemaVersion !== "2" ||
+          current.budgetLedger.schemaVersion !== "2"
+        )
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_POLICY_MISMATCH",
+              category: "policy",
+              stage: "execution.version",
+            }),
+          );
+        if ((current.execution?.lastTranscriptSequence ?? 0) !== input.expectedSequence)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_STALE_VERSION",
+              category: "concurrency",
+              stage: "execution.cursor",
+            }),
+          );
+        let ledger = current.budgetLedger;
+        if (input.execution.turnNumber !== ledger.startedTurns) {
+          if (
+            input.execution.turnNumber !== ledger.startedTurns + 1 ||
+            (current.execution !== undefined && current.execution.phase !== "turn-finished")
+          )
+            throw new AgentRuntimeError(
+              makeAgentError({
+                code: "AGENT_STALE_VERSION",
+                category: "concurrency",
+                stage: "execution.turn",
+              }),
+            );
+          ledger = startAgentTurn(current.budgetPolicy, ledger, now);
+        }
+        await this.#appendExecution(transaction, current, input.execution, input.entries, context);
+        const updated = await transaction
+          .updateTable("business.agent_tasks")
+          .set({
+            execution: jsonValue(input.execution),
+            budget_ledger: jsonValue(ledger),
+            updated_at: new Date(now),
+          })
+          .where("agent_task_id", "=", taskId(input.taskRef))
+          .where("task_version", "=", current.state.taskVersion)
+          .returning("agent_task_id")
+          .executeTakeFirst();
+        if (updated === undefined)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_STALE_VERSION",
+              category: "concurrency",
+              stage: "execution.cas",
+              taskRef: input.taskRef,
+            }),
+          );
+      },
+      now,
+    );
+  }
+
   async completeAction(input: {
     readonly taskRef: AgentTaskRefV1;
     readonly workerId: string;
@@ -3746,6 +4059,9 @@ export class PostgresAgentTaskAdapter
     readonly resultRef?: ContractReferenceV1;
     readonly resultArtifactRef?: AgentTaskActionV1["resultArtifactRef"];
     readonly usage: AgentBudgetUsageV1;
+    readonly execution?: AgentExecutionStateV1;
+    readonly entries?: AgentTranscriptEntryV1[];
+    readonly usageQuality?: "reported" | "reserved-upper-bound";
     readonly activeWallClockMs?: number;
     readonly now?: string;
   }): Promise<AgentTaskSnapshotV1> {
@@ -3773,7 +4089,9 @@ export class PostgresAgentTaskAdapter
         resultRef: input.resultRef ?? null,
         resultArtifactRef: input.resultArtifactRef ?? null,
         usage: requestedUsage,
-        now,
+        execution: input.execution ?? null,
+        entries: input.entries ?? [],
+        usageQuality: input.usageQuality ?? null,
       },
       issuedAt: now,
     });
@@ -3852,6 +4170,32 @@ export class PostgresAgentTaskAdapter
           now,
           input.activeWallClockMs ?? 0,
         );
+        if (input.execution === undefined && (input.entries?.length ?? 0) > 0)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_INPUT_INVALID",
+              category: "input",
+              stage: "action.complete.entries",
+              taskRef,
+            }),
+          );
+        if (input.execution !== undefined) {
+          this.#assertExecutionState(current, input.execution, "action.complete.execution");
+          await this.#appendExecution(
+            transaction,
+            current,
+            input.execution,
+            input.entries ?? [],
+            context,
+          );
+        }
+        const settled =
+          budget.schemaVersion === "2" && input.usageQuality !== undefined
+            ? {
+                ...budget,
+                usageQuality: mergeUsageQuality(budget.usageQuality, input.usageQuality),
+              }
+            : budget;
         await transaction
           .updateTable("business.agent_task_actions")
           .set({
@@ -3867,7 +4211,11 @@ export class PostgresAgentTaskAdapter
           .execute();
         const updated = await transaction
           .updateTable("business.agent_tasks")
-          .set({ budget_ledger: jsonValue(budget), updated_at: new Date(now) })
+          .set({
+            budget_ledger: jsonValue(settled),
+            updated_at: new Date(now),
+            ...(input.execution === undefined ? {} : { execution: jsonValue(input.execution) }),
+          })
           .where("agent_task_id", "=", taskId(taskRef))
           .where("task_version", "=", current.state.taskVersion)
           .returningAll()
@@ -3967,6 +4315,9 @@ export class PostgresAgentTaskAdapter
     readonly error: AgentStructuredErrorV1;
     readonly resultArtifactRef?: AgentTaskActionV1["resultArtifactRef"];
     readonly usage?: AgentBudgetUsageV1;
+    readonly execution?: AgentExecutionStateV1;
+    readonly entries?: AgentTranscriptEntryV1[];
+    readonly usageQuality?: "reported" | "reserved-upper-bound";
     readonly activeWallClockMs?: number;
     readonly uncertain?: boolean;
     readonly now?: string;
@@ -3999,8 +4350,10 @@ export class PostgresAgentTaskAdapter
         error,
         resultArtifactRef: input.resultArtifactRef ?? null,
         usage: requestedUsage,
+        execution: input.execution ?? null,
+        entries: input.entries ?? [],
+        usageQuality: input.usageQuality ?? null,
         uncertain,
-        now,
       },
       issuedAt: now,
     });
@@ -4039,7 +4392,7 @@ export class PostgresAgentTaskAdapter
             input.resultArtifactRef,
             action.actionType === "domain-tool" ? "agent-tool-observation" : "agent-action-result",
           );
-        const budgetLedger = settleAgentBudget(
+        const settledLedger = settleAgentBudget(
           current.budgetPolicy,
           current.budgetLedger,
           action.reservation,
@@ -4048,12 +4401,45 @@ export class PostgresAgentTaskAdapter
           input.activeWallClockMs ?? 0,
           {
             allowWallClockOverrun: error.code === "AGENT_WALL_CLOCK_EXCEEDED",
-            allowBudgetOverrun: error.category === "budget" && !error.retryable,
+            // V2 终止失败必须如实记录已发生的超额；成功结算仍受预留与任务上限约束。
+            allowBudgetOverrun:
+              current.budgetPolicy.schemaVersion === "2" ||
+              (error.category === "budget" && !error.retryable),
           },
         );
+        if (input.execution === undefined && (input.entries?.length ?? 0) > 0)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_INPUT_INVALID",
+              category: "input",
+              stage: "action.fail.entries",
+              taskRef,
+            }),
+          );
+        if (input.execution !== undefined) {
+          this.#assertExecutionState(current, input.execution, "action.fail.execution");
+          await this.#appendExecution(
+            transaction,
+            current,
+            input.execution,
+            input.entries ?? [],
+            context,
+          );
+        }
+        const budgetLedger =
+          settledLedger.schemaVersion === "2" && input.usageQuality !== undefined
+            ? {
+                ...settledLedger,
+                usageQuality: mergeUsageQuality(settledLedger.usageQuality, input.usageQuality),
+              }
+            : settledLedger;
+        const tokenOverrun =
+          budgetLedger.schemaVersion === "2" &&
+          current.budgetPolicy.schemaVersion === "2" &&
+          budgetLedger.usedWeightedTokens > current.budgetPolicy.maxWeightedTokens;
         const next = transitionAgentTask(
           current.state,
-          uncertain || !error.retryable ? "terminal-failure" : "retryable-failure",
+          uncertain || !error.retryable || tokenOverrun ? "terminal-failure" : "retryable-failure",
           current.state.taskVersion,
           now,
           { error },
@@ -4073,7 +4459,11 @@ export class PostgresAgentTaskAdapter
           .execute();
         const updated = await transaction
           .updateTable("business.agent_tasks")
-          .set({ ...taskStateUpdate(next), budget_ledger: jsonValue(budgetLedger) })
+          .set({
+            ...taskStateUpdate(next),
+            budget_ledger: jsonValue(budgetLedger),
+            ...(input.execution === undefined ? {} : { execution: jsonValue(input.execution) }),
+          })
           .where("agent_task_id", "=", taskId(taskRef))
           .where("task_version", "=", current.state.taskVersion)
           .returning("agent_task_id")

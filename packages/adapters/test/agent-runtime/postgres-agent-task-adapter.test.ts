@@ -2605,3 +2605,673 @@ describe("postgres agent runtime adapter", () => {
     });
   });
 });
+
+/** C08 V2：turn/loop 归属、打回反馈、重试关联与余额耗尽都落在同一执行台账。 */
+describe("postgres agent runtime adapter V2 execution", () => {
+  let fixture: ArtifactTestFixture;
+  let adapter: PostgresAgentTaskAdapter;
+
+  const v2Policy = {
+    schemaVersion: "2" as const,
+    policyRef: ref("cleaning-budget-v2"),
+    modelDeploymentRef: policy.modelDeploymentRef,
+    promptTemplateRef: policy.promptTemplateRef,
+    toolPolicyRef: policy.toolPolicyRef,
+    harnessPolicyRef: ref("agent-harness-policy"),
+    maxTurns: 2,
+    maxWeightedTokens: 1_000,
+    outputTokenWeight: 4,
+    maxCandidates: 1,
+    maxObjects: 5,
+    maxTransientRetries: 2,
+    maxConcurrentActions: 1,
+    maxWallClockMs: 60_000,
+  };
+  const registry = new AgentTaskDefinitionRegistry([
+    { ...cleaningDefinition, budgetPolicy: v2Policy },
+  ]);
+
+  beforeAll(async () => {
+    fixture = await startArtifactFixture();
+    adapter = new PostgresAgentTaskAdapter({
+      db: fixture.runtime.db,
+      registry,
+      transactionUnit: fixture.transactionUnit,
+      artifactStore: fixture.store,
+      referenceGuard: fixture.registry,
+    });
+  }, 180_000);
+
+  afterAll(async () => {
+    await fixture?.close();
+  });
+
+  const putArtifact = async (artifactId: string, purposeCode: string) => {
+    const command = ArtifactPutCommandV1Schema.parse({
+      schemaVersion: "1",
+      commandId: `put-${artifactId}`,
+      idempotencyKey: `put-${artifactId}`,
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      issuedAt: ARTIFACT_TEST_TIMESTAMP,
+      authorization,
+      requiredCapability: "agent-task.start",
+      artifactId,
+      artifactKind: "diagnostic",
+      purposeCode,
+      mediaType: "application/json",
+      parentArtifactRefs: [],
+      evidenceReferences: [],
+      additionalSpatialScopeRefs: [],
+      additionalSourceAccessGrantRefs: [],
+    });
+    const content = new TextEncoder().encode(JSON.stringify({ artifactId, purposeCode }));
+    const result = await fixture.store.put(
+      command,
+      (async function* () {
+        yield content;
+      })(),
+    );
+    return result.artifactRef;
+  };
+
+  const startTask = async (commandId: string) => {
+    const started = await adapter.startTask({
+      ...startCommand,
+      commandId,
+      idempotencyKey: commandId,
+      payload: { ...startCommand.payload, budgetPolicyRef: v2Policy.policyRef },
+    });
+    expect(started.kind).toBe("succeeded");
+    if (started.kind !== "succeeded") throw new Error(commandId);
+    return started.result.agentTaskRef;
+  };
+
+  const claimTask = async (workerId: string, now: string) => {
+    const claim = await adapter.claim({ workerId, leaseDurationMs: 60_000, now });
+    expect(claim).toBeDefined();
+    if (claim === undefined) throw new Error(workerId);
+    return claim;
+  };
+
+  /** 每个用例只读自己的任务：结束租约前的任务必须终态，避免后续claim命中遗留。 */
+  const closeTask = async (
+    taskRef: AgentTaskRefV1,
+    claim: { readonly workerId: string; readonly leaseToken: string },
+    now: string,
+  ) => {
+    await adapter.failTask({
+      taskRef,
+      workerId: claim.workerId,
+      leaseToken: claim.leaseToken,
+      error: makeAgentError({
+        code: "AGENT_INPUT_INVALID",
+        category: "input",
+        retryable: false,
+        stage: "test.cleanup",
+      }),
+      now,
+    });
+  };
+
+  const guardState = { interactions: [] };
+
+  it("只把turn+1计入回合，同一turn的phase推进与重放不重复计数", async () => {
+    const taskRef = await startTask("v2-turn-cursor");
+    const workerId = "worker-v2-turn-cursor";
+    const claim = await claimTask(workerId, "2030-01-01T10:00:01.000Z");
+    expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
+    const base = { taskRef, workerId, leaseToken: claim.leaseToken };
+
+    const first = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 0,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 0,
+      now: "2030-01-01T10:00:02.000Z",
+    });
+    expect(first.budgetLedger).toMatchObject({ schemaVersion: "2", startedTurns: 1 });
+
+    const replay = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 0,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 0,
+      now: "2030-01-01T10:00:02.400Z",
+    });
+    expect(replay.budgetLedger).toMatchObject({ startedTurns: 1 });
+
+    const entry = await putArtifact("v2-turn-cursor-entry", "agent-transcript");
+    const awaitingTool = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 1,
+        phase: "awaiting-tool",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [
+        {
+          sequence: 1,
+          turnNumber: 1,
+          loopNumber: 1,
+          kind: "task-input",
+          contentArtifactRef: entry,
+        },
+      ],
+      expectedSequence: 0,
+      now: "2030-01-01T10:00:03.000Z",
+    });
+    expect(awaitingTool.budgetLedger).toMatchObject({ startedTurns: 1 });
+    expect(awaitingTool.execution).toMatchObject({
+      turnNumber: 1,
+      loopNumber: 1,
+      phase: "awaiting-tool",
+      lastTranscriptSequence: 1,
+    });
+    expect(
+      (await adapter.readTranscript({ taskRef, afterSequence: 0, pageSize: 10 })).map(
+        (item) => item.sequence,
+      ),
+    ).toEqual([1]);
+
+    // 同一游标下替换上下文投影必须得到独立回执，不能与先前phase键冲突。
+    const projection = await putArtifact("v2-turn-cursor-projection", "agent-transcript");
+    const projected = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 1,
+        phase: "awaiting-tool",
+        lastTranscriptSequence: 1,
+        currentProjectionRef: projection,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T10:00:03.200Z",
+    });
+    expect(projected.execution).toMatchObject({ currentProjectionRef: projection });
+    const nextProjection = await putArtifact("v2-turn-cursor-projection-2", "agent-transcript");
+    const reprojected = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 1,
+        phase: "awaiting-tool",
+        lastTranscriptSequence: 1,
+        currentProjectionRef: nextProjection,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T10:00:03.400Z",
+    });
+    expect(reprojected.execution).toMatchObject({ currentProjectionRef: nextProjection });
+
+    await expect(
+      adapter.saveExecution({
+        ...base,
+        execution: {
+          turnNumber: 2,
+          loopNumber: 0,
+          phase: "awaiting-model",
+          lastTranscriptSequence: 1,
+          guardState,
+        },
+        entries: [],
+        expectedSequence: 0,
+        now: "2030-01-01T10:00:03.500Z",
+      }),
+    ).rejects.toMatchObject({ details: { code: "AGENT_STALE_VERSION" } });
+
+    await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 1,
+        phase: "turn-finished",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T10:00:04.000Z",
+    });
+    const second = await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 2,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T10:00:05.000Z",
+    });
+    expect(second.budgetLedger).toMatchObject({ startedTurns: 2 });
+
+    await adapter.saveExecution({
+      ...base,
+      execution: {
+        turnNumber: 2,
+        loopNumber: 0,
+        phase: "turn-finished",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T10:00:06.000Z",
+    });
+    await expect(
+      adapter.saveExecution({
+        ...base,
+        execution: {
+          turnNumber: 3,
+          loopNumber: 0,
+          phase: "awaiting-model",
+          lastTranscriptSequence: 1,
+          guardState,
+        },
+        entries: [],
+        expectedSequence: 1,
+        now: "2030-01-01T10:00:07.000Z",
+      }),
+    ).rejects.toMatchObject({
+      details: { code: "AGENT_BUDGET_EXHAUSTED", category: "budget", reasonCode: "turn-limit" },
+    });
+    await closeTask(taskRef, claim, "2030-01-01T10:00:08.000Z");
+  });
+
+  it("可修复打回在一个事务保存候选反馈、用量质量与执行游标", async () => {
+    const taskRef = await startTask("v2-repair-feedback");
+    const workerId = "worker-v2-repair-feedback";
+    const claim = await claimTask(workerId, "2030-01-01T11:00:01.000Z");
+    expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
+    await adapter.saveExecution({
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 0,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 0,
+      now: "2030-01-01T11:00:02.000Z",
+    });
+    const intent = await putArtifact("v2-repair-intent", "agent-action-intent");
+    const feedback = await putArtifact("v2-repair-feedback-artifact", "agent-action-result");
+    const feedbackTranscript = await putArtifact(
+      "v2-repair-feedback-transcript",
+      "agent-transcript",
+    );
+    const action = {
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:1`,
+      sequence: 1,
+      idempotencyKey: `${taskRef.reference.entityId}:action-key:1`,
+    };
+    const usage = {
+      ...emptyAgentBudgetUsage(),
+      modelInvocations: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      contextTokens: 15,
+    };
+    await adapter.reserveAction({
+      ...action,
+      reservationId: "v2-repair-reservation-1",
+      actionType: "model-invocation",
+      intentArtifactRef: intent,
+      amount: usage,
+      now: "2030-01-01T11:00:03.000Z",
+    });
+    const execution = {
+      turnNumber: 1,
+      loopNumber: 0,
+      phase: "turn-finished" as const,
+      lastTranscriptSequence: 1,
+      guardState,
+    };
+    const entries = [
+      {
+        sequence: 1,
+        turnNumber: 1,
+        loopNumber: 0,
+        kind: "validation-feedback" as const,
+        contentArtifactRef: feedbackTranscript,
+      },
+    ];
+    const completed = await adapter.completeAction({
+      ...action,
+      resultArtifactRef: feedback,
+      usage,
+      execution,
+      entries,
+      usageQuality: "reported",
+      now: "2030-01-01T11:00:04.000Z",
+    });
+    expect(completed.budgetLedger).toMatchObject({
+      schemaVersion: "2",
+      startedTurns: 1,
+      usedWeightedTokens: 30,
+      reservedWeightedTokens: 0,
+      usageQuality: "reported",
+    });
+    expect(completed.execution).toMatchObject({
+      phase: "turn-finished",
+      lastTranscriptSequence: 1,
+    });
+    expect(await adapter.findAction(taskRef, action.actionId)).toMatchObject({
+      status: "completed",
+      turnNumber: 1,
+      loopNumber: 0,
+    });
+
+    const replay = await adapter.completeAction({
+      ...action,
+      resultArtifactRef: feedback,
+      usage,
+      execution,
+      entries,
+      usageQuality: "reported",
+      now: "2030-01-01T11:00:04.500Z",
+    });
+    expect(replay.budgetLedger).toMatchObject({ usedWeightedTokens: 30 });
+    expect(
+      (await adapter.readTranscript({ taskRef, afterSequence: 0, pageSize: 10 })).map(
+        (item) => item.kind,
+      ),
+    ).toEqual(["validation-feedback"]);
+    await closeTask(taskRef, claim, "2030-01-01T11:00:05.000Z");
+  });
+
+  it("失败行动保留原用量，新attempt关联priorActionId并累计重试遥测", async () => {
+    const taskRef = await startTask("v2-retry-link");
+    const workerId = "worker-v2-retry-link";
+    const firstClaim = await claimTask(workerId, "2030-01-01T12:00:01.000Z");
+    expect(firstClaim.task.envelope.agentTaskRef).toEqual(taskRef);
+    await adapter.saveExecution({
+      taskRef,
+      workerId,
+      leaseToken: firstClaim.leaseToken,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 0,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 0,
+      now: "2030-01-01T12:00:02.000Z",
+    });
+    const intent = await putArtifact("v2-retry-intent", "agent-action-intent");
+    const evidence = await putArtifact("v2-retry-failed", "agent-action-result");
+    const evidenceTranscript = await putArtifact("v2-retry-transcript", "agent-transcript");
+    const first = {
+      taskRef,
+      workerId,
+      leaseToken: firstClaim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:1`,
+      sequence: 1,
+      idempotencyKey: `${taskRef.reference.entityId}:action-key:1`,
+    };
+    const usage = {
+      ...emptyAgentBudgetUsage(),
+      modelInvocations: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      contextTokens: 15,
+    };
+    await adapter.reserveAction({
+      ...first,
+      reservationId: "v2-retry-reservation-1",
+      actionType: "model-invocation",
+      intentArtifactRef: intent,
+      amount: usage,
+      now: "2030-01-01T12:00:03.000Z",
+    });
+    const failed = await adapter.failAction({
+      ...first,
+      error: makeAgentError({
+        code: "AGENT_MODEL_FAILURE",
+        category: "model",
+        retryable: true,
+        stage: "test.v2-retry",
+      }),
+      resultArtifactRef: evidence,
+      usage,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "turn-finished",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [
+        {
+          sequence: 1,
+          turnNumber: 1,
+          loopNumber: 0,
+          kind: "assistant",
+          contentArtifactRef: evidenceTranscript,
+        },
+      ],
+      now: "2030-01-01T12:00:04.000Z",
+    });
+    expect(failed.state.status).toBe("retryable-failure");
+    expect(failed.budgetLedger).toMatchObject({ startedTurns: 1, usedWeightedTokens: 30 });
+    expect(failed.execution).toMatchObject({ phase: "turn-finished", lastTranscriptSequence: 1 });
+    expect(await adapter.findAction(taskRef, first.actionId)).toMatchObject({
+      status: "failed",
+      usage,
+    });
+
+    await adapter.releaseLease({
+      taskRef,
+      workerId,
+      leaseToken: firstClaim.leaseToken,
+      now: "2030-01-01T12:00:04.500Z",
+    });
+    const secondClaim = await claimTask(workerId, "2030-01-01T12:00:05.000Z");
+    expect(secondClaim.task.envelope.agentTaskRef).toEqual(taskRef);
+    await adapter.saveExecution({
+      taskRef,
+      workerId,
+      leaseToken: secondClaim.leaseToken,
+      execution: {
+        turnNumber: 2,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 1,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 1,
+      now: "2030-01-01T12:00:06.000Z",
+    });
+
+    await expect(
+      adapter.reserveAction({
+        ...first,
+        leaseToken: secondClaim.leaseToken,
+        reservationId: "v2-retry-reservation-1b",
+        actionType: "model-invocation",
+        intentArtifactRef: intent,
+        amount: usage,
+        now: "2030-01-01T12:00:06.500Z",
+      }),
+    ).rejects.toMatchObject({ details: { code: "AGENT_INPUT_INVALID" } });
+    expect(await adapter.findAction(taskRef, first.actionId)).toMatchObject({
+      status: "failed",
+      usage,
+    });
+
+    const retryIntent = await putArtifact("v2-retry-intent-2", "agent-action-intent");
+    const attempt = await adapter.reserveAction({
+      taskRef,
+      workerId,
+      leaseToken: secondClaim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:2`,
+      sequence: 2,
+      idempotencyKey: `${taskRef.reference.entityId}:action-key:2`,
+      reservationId: "v2-retry-reservation-2",
+      actionType: "model-invocation",
+      intentArtifactRef: retryIntent,
+      priorActionId: first.actionId,
+      amount: { inputTokens: 20, outputTokens: 10, contextTokens: 30 },
+      now: "2030-01-01T12:00:07.000Z",
+    });
+    expect(attempt.reservation.amount.transientRetries).toBe(1);
+    expect(
+      await adapter.findAction(taskRef, `${taskRef.reference.entityId}:action:2`),
+    ).toMatchObject({
+      status: "started",
+      turnNumber: 2,
+      loopNumber: 0,
+      priorActionId: first.actionId,
+    });
+    await closeTask(taskRef, secondClaim, "2030-01-01T12:00:08.000Z");
+  });
+
+  it("余额恰好用尽仍接受该次完成，拒绝后续新domain-tool与模型loop", async () => {
+    const taskRef = await startTask("v2-exhausted");
+    const workerId = "worker-v2-exhausted";
+    const claim = await claimTask(workerId, "2030-01-01T13:00:01.000Z");
+    expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
+    await adapter.saveExecution({
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      execution: {
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        lastTranscriptSequence: 0,
+        guardState,
+      },
+      entries: [],
+      expectedSequence: 0,
+      now: "2030-01-01T13:00:02.000Z",
+    });
+    const intent = await putArtifact("v2-exhaust-intent", "agent-action-intent");
+    const result = await putArtifact("v2-exhaust-result", "agent-action-result");
+    const usage = {
+      ...emptyAgentBudgetUsage(),
+      modelInvocations: 1,
+      inputTokens: 200,
+      outputTokens: 200,
+      contextTokens: 400,
+    };
+    await adapter.reserveAction({
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:1`,
+      sequence: 1,
+      idempotencyKey: `${taskRef.reference.entityId}:action-key:1`,
+      reservationId: "v2-exhaust-reservation-1",
+      actionType: "model-invocation",
+      intentArtifactRef: intent,
+      amount: usage,
+      now: "2030-01-01T13:00:03.000Z",
+    });
+    await adapter.completeAction({
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:1`,
+      resultArtifactRef: result,
+      usage,
+      now: "2030-01-01T13:00:04.000Z",
+    });
+    // 加权恰好等于上限的已完成响应仍可结算，其最终候选由该行动继续确定性校验。
+    expect((await adapter.getTask(taskRef))?.budgetLedger).toMatchObject({
+      usedWeightedTokens: 1_000,
+      reservedWeightedTokens: 0,
+    });
+
+    const toolIntent = await putArtifact("v2-exhaust-tool-intent", "agent-action-intent");
+    await expect(
+      adapter.reserveAction({
+        taskRef,
+        workerId,
+        leaseToken: claim.leaseToken,
+        actionId: `${taskRef.reference.entityId}:action:2`,
+        sequence: 2,
+        idempotencyKey: `${taskRef.reference.entityId}:action-key:2`,
+        reservationId: "v2-exhaust-reservation-2",
+        actionType: "domain-tool",
+        intentArtifactRef: toolIntent,
+        now: "2030-01-01T13:00:05.000Z",
+      }),
+    ).rejects.toMatchObject({
+      details: {
+        code: "AGENT_BUDGET_EXHAUSTED",
+        category: "budget",
+        reasonCode: "task-token-limit",
+      },
+    });
+
+    await expect(
+      adapter.reserveAction({
+        taskRef,
+        workerId,
+        leaseToken: claim.leaseToken,
+        actionId: `${taskRef.reference.entityId}:action:3`,
+        sequence: 3,
+        idempotencyKey: `${taskRef.reference.entityId}:action-key:3`,
+        reservationId: "v2-exhaust-reservation-3",
+        actionType: "model-invocation",
+        intentArtifactRef: toolIntent,
+        amount: { inputTokens: 1, outputTokens: 1 },
+        now: "2030-01-01T13:00:06.000Z",
+      }),
+    ).rejects.toMatchObject({
+      details: {
+        code: "AGENT_BUDGET_EXHAUSTED",
+        category: "budget",
+        reasonCode: "task-token-limit",
+      },
+    });
+
+    // 确定性校验不新耗模型/工具余额，余额恰好为零时仍可登记。
+    const validation = await adapter.reserveAction({
+      taskRef,
+      workerId,
+      leaseToken: claim.leaseToken,
+      actionId: `${taskRef.reference.entityId}:action:4`,
+      sequence: 4,
+      idempotencyKey: `${taskRef.reference.entityId}:action-key:4`,
+      reservationId: "v2-exhaust-reservation-4",
+      actionType: "deterministic-validation",
+      intentArtifactRef: toolIntent,
+      now: "2030-01-01T13:00:06.500Z",
+    });
+    expect(validation.reservation.amount.toolInvocations).toBe(0);
+    await closeTask(taskRef, claim, "2030-01-01T13:00:07.000Z");
+  });
+});

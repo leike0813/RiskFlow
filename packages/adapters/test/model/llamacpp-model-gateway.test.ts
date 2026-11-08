@@ -70,8 +70,49 @@ describe("llama.cpp model gateway", () => {
       "/v1/chat/completions",
     ]);
     expect(JSON.parse(fetcher.calls.at(-1)!.body!).model).toBe(testDeployment.modelAlias);
+    expect(
+      JSON.parse(fetcher.calls.find((call) => call.url.endsWith("/input_tokens"))!.body!)
+        .response_format,
+    ).toMatchObject({
+      type: "json_schema",
+      schema: { type: "object", properties: { risk: { type: "string" } } },
+    });
     expect(store.events).toEqual(["put:start", "put:done"]);
     expect(store.commands[0]!.idempotencyKey).toContain("idempotency-model");
+  });
+
+  it("narrows a wide V2 task allowance to the frozen endpoint generation limit", async () => {
+    const fetcher = new ScriptedFetch();
+    const { gateway } = gatewayWith(fetcher);
+    queueProbe(fetcher);
+    fetcher.enqueue(jsonResponse({ tokens: 5 }));
+    fetcher.enqueue(
+      jsonResponse({
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: '{"risk":"stable"}' },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 5,
+          completion_tokens: 2,
+          total_tokens: 7,
+          completion_tokens_details: { reasoning_tokens: 1 },
+        },
+      }),
+    );
+    const result = await gateway.completeStructured(
+      {
+        ...structuredRequest(),
+        maxOutputTokens: 131072,
+        tokenBudget: { maxWeightedTokens: 524288, outputTokenWeight: 4 },
+      },
+      z.strictObject({ risk: z.string() }),
+    );
+    expect(JSON.parse(fetcher.calls.at(-1)!.body!).max_tokens).toBe(testDeployment.maxOutputTokens);
+    expect(result.usage).toMatchObject({ outputTokens: 2, reasoningTokens: 1 });
   });
 
   it("parses the received response without reopening its saved artifact", async () => {

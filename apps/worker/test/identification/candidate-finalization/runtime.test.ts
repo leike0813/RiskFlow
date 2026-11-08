@@ -315,6 +315,76 @@ const setup = (options: {
 };
 
 describe("C22 RI-S57 model runtime", () => {
+  it("V2 修正保留冻结输入、先前 assistant 回答和校验反馈", async () => {
+    const calls: StructuredCompletionRequestV1[] = [];
+    const store = makeArtifactStore();
+    const original = { candidates: [modelOutput()] };
+    store.open = vi.fn(async () => ({
+      manifest: {} as never,
+      content: (async function* () {
+        yield Buffer.from(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify(original) } }] }),
+        );
+      })(),
+      completed: Promise.resolve({} as never),
+    }));
+    const runtime = createRiskCandidateModelRuntime({
+      artifactStore: store,
+      gateway: {
+        completeStructured: async (request) => {
+          calls.push(request);
+          return structuredResult(request, original) as never;
+        },
+        embed: async () => {
+          throw new Error("unused");
+        },
+      },
+      now: () => new Date("2030-01-01T00:00:30.000Z"),
+    });
+    const outcome = await runtime.generateCandidates(
+      modelRequest({
+        tokenBudget: { maxWeightedTokens: 524288, outputTokenWeight: 4 },
+        repair: {
+          attempt: 2,
+          parentCandidates: [],
+          failures: [],
+          previousRawResponseRefs: [
+            {
+              ...RAW_RESPONSE,
+              reference: { ...RAW_RESPONSE.reference, versionId: `sha256:${"a".repeat(64)}` },
+            },
+          ],
+          outputError: { reasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.schemaInvalid },
+        },
+      }),
+    );
+    expect(outcome.kind).toBe("succeeded");
+    expect(calls[0]!.messages.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(JSON.parse(calls[0]!.messages[2]!.content)).toEqual(original);
+    expect(JSON.parse(calls[0]!.messages[3]!.content).outputError.reasonCode).toBe(
+      CANDIDATE_VALIDATION_REASON_CODES_V1.schemaInvalid,
+    );
+    expect(store.open).toHaveBeenCalledOnce();
+    const replay = await runtime.generateCandidates(
+      modelRequest({
+        replayRawResponseRef: {
+          ...RAW_RESPONSE,
+          reference: { ...RAW_RESPONSE.reference, versionId: `sha256:${"a".repeat(64)}` },
+        },
+      }),
+    );
+    expect(replay.kind).toBe("succeeded");
+    expect(replay.kind === "succeeded" ? replay.usage : undefined).toMatchObject({
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    expect(calls).toHaveLength(1);
+  });
   it.each([1, 4])("模型输入与输出Schema使用冻结候选数量上限 %s", async (maxCandidates) => {
     const observations: { visibleLimit: unknown; atLimit: boolean; overLimit: boolean }[] = [];
     const { runtime } = setup({
@@ -497,6 +567,34 @@ describe("C22 RI-S57 model runtime", () => {
     });
   });
 
+  it.each(["loop-generation-limit", "task-token-quota"])(
+    "preserves the raw response when generation stops at %s",
+    async (stage) => {
+      const { runtime } = setup({
+        completeStructured: async () => {
+          throw new ModelGatewayError(
+            makeModelGatewayError({
+              code: "MODEL_CONTEXT_EXCEEDED",
+              retryable: false,
+              stage: `model.structured.${stage}`,
+              occurredAt: TIMESTAMP,
+              invocationId: INVOCATION,
+              modelDeploymentRef: MODEL_DEPLOYMENT,
+              rawResponseRef: RAW_RESPONSE,
+              counts: { inputTokens: 10, outputTokens: 100, responseBytes: 120 },
+            }),
+          );
+        },
+      });
+      const outcome = await runtime.generateCandidates(modelRequest());
+      expect(outcome).toMatchObject({
+        kind: "generation-limit",
+        rawResponseRef: RAW_RESPONSE,
+        usage: { inputTokens: 10, outputTokens: 100 },
+      });
+    },
+  );
+
   it("surfaces an output-shape violation as a repairable result with the real usage and raw response", async () => {
     const { runtime } = setup({
       completeStructured: (async () => {
@@ -523,12 +621,13 @@ describe("C22 RI-S57 model runtime", () => {
     expect(outcome).not.toHaveProperty("outputs");
     expect(outcome.invocationId).toBe(INVOCATION);
     expect(outcome.rawResponseRef).toEqual(RAW_RESPONSE);
-    expect(outcome.usage).toEqual({
+    expect(outcome.usage).toMatchObject({
       inputTokens: 11,
       outputTokens: 7,
       totalTokens: 18,
       outputBytes: 120,
     });
+    expect(outcome.usage.usageQuality).toBe("reported");
     expect(outcome.elapsedMs).toBe(0);
   });
 

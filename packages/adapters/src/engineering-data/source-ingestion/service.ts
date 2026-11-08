@@ -1090,21 +1090,55 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     const c = this.#taskContext(task);
     const frozen = await this.loadFrozenInput(task);
     await this.#documents(c, frozen);
-    const observations = await this.#observations(task);
-    const match = observations.find((value) => isDeepStrictEqual(value.ref, artifact));
-    if (!match) throw denied();
-    return match.observation;
+    const wrapper = (await this.#open(c, ContentArtifactRefV1Schema.parse(artifact))) as {
+      taskRef: unknown;
+      actionId: string;
+      observation: Record<string, unknown>;
+    };
+    if (!isDeepStrictEqual(wrapper.taskRef, task.envelope.agentTaskRef)) throw denied();
+    const action = (
+      await sql<{ result_artifact_ref: unknown }>`SELECT result_artifact_ref
+      FROM business.agent_task_actions WHERE agent_task_id = ${task.envelope.agentTaskRef.reference.entityId}
+      AND action_id = ${wrapper.actionId} AND action_type = 'domain-tool' AND status = 'completed'`.execute(
+        this.options.db,
+      )
+    ).rows[0];
+    if (!action) throw denied();
+    const evidence = (await this.#open(
+      c,
+      ContentArtifactRefV1Schema.parse(action.result_artifact_ref),
+    )) as {
+      taskRef: unknown;
+      actionId: string;
+      observationArtifactRef: unknown;
+    };
+    if (
+      !isDeepStrictEqual(evidence.taskRef, wrapper.taskRef) ||
+      evidence.actionId !== wrapper.actionId ||
+      !isDeepStrictEqual(evidence.observationArtifactRef, artifact)
+    )
+      throw denied();
+    return wrapper.observation;
   }
 
   async #observations(task: AgentTaskSnapshotV1) {
     const c = this.#taskContext(task);
-    const actions = (
-      await sql<{ action_id: string; result_artifact_ref: unknown }>`
-      SELECT action_id, result_artifact_ref FROM business.agent_task_actions
+    const actions: Array<{ action_id: string; result_artifact_ref: unknown; sequence: number }> =
+      [];
+    let afterSequence = -1;
+    for (;;) {
+      const page = (
+        await sql<{ action_id: string; result_artifact_ref: unknown; sequence: number }>`
+      SELECT action_id, result_artifact_ref, sequence FROM business.agent_task_actions
       WHERE agent_task_id = ${task.envelope.agentTaskRef.reference.entityId}
         AND action_type = 'domain-tool' AND status = 'completed'
-      ORDER BY sequence LIMIT ${task.budgetPolicy.maxToolInvocations}`.execute(this.options.db)
-    ).rows;
+        AND sequence > ${afterSequence}
+      ORDER BY sequence LIMIT 100`.execute(this.options.db)
+      ).rows;
+      actions.push(...page);
+      if (page.length < 100) break;
+      afterSequence = page.at(-1)!.sequence;
+    }
     const values: Array<{
       ref: ContentArtifactRefV1;
       input: SourceIngestionReadActionV1;

@@ -106,6 +106,11 @@ export const ModelInvocationBaseV1Schema = z
   .superRefine(validateInvocationBase);
 export type ModelInvocationBaseV1 = z.infer<typeof ModelInvocationBaseV1Schema>;
 
+export const WeightedTokenBudgetV1Schema = z.strictObject({
+  maxWeightedTokens: positiveSafeInteger,
+  outputTokenWeight: positiveSafeInteger,
+});
+
 export const StructuredCompletionRequestV1Schema = z
   .strictObject({
     ...invocationBaseShape,
@@ -115,6 +120,7 @@ export const StructuredCompletionRequestV1Schema = z
     maxOutputTokens: positiveSafeInteger,
     maxInputTokens: positiveSafeInteger.optional(),
     maxContextTokens: positiveSafeInteger.optional(),
+    tokenBudget: WeightedTokenBudgetV1Schema.optional(),
   })
   .superRefine(validateInvocationBase);
 export type StructuredCompletionRequestV1 = z.infer<typeof StructuredCompletionRequestV1Schema>;
@@ -145,6 +151,7 @@ export const ModelUsageV1Schema = z
     available: z.boolean(),
     inputTokens: nonNegativeSafeInteger.optional(),
     outputTokens: nonNegativeSafeInteger.optional(),
+    reasoningTokens: nonNegativeSafeInteger.optional(),
     totalTokens: nonNegativeSafeInteger.optional(),
   })
   .superRefine((value, context) => {

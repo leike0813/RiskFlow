@@ -17,7 +17,9 @@ import {
   type IdentificationFinalizationCommandV1,
   type IdentificationFinalizationResultV1,
   type IdentificationFinalizationSuccessV1,
+  type IdentificationInputSnapshotRefV1,
   type IdentificationWorkItemRefV1,
+  type ModelContextArtifactSetRefV1,
   type DomainEventRefV1,
   type ModuleErrorV1,
   type ModuleBranchV1,
@@ -34,7 +36,7 @@ import {
   StandardizedRiskRecordEnvelopeSchema,
 } from "@riskflow/contracts/records";
 
-import { ArtifactPutCommandV1Schema } from "../../artifacts/index.js";
+import { ArtifactPutCommandV1Schema, type ArtifactRefV1 } from "../../artifacts/index.js";
 import {
   AtomicCommandV1Schema,
   sha256CanonicalJson,
@@ -44,16 +46,31 @@ import {
 } from "../../persistence/index.js";
 import { authorizationScopeDigest } from "../../retrieval/service.js";
 import type { ModelContextPayloadV1 } from "../context/schema.js";
+import {
+  AgentRuntimeError,
+  reserveAgentTokenQuota,
+  settleAgentTokenQuota,
+  startAgentTurn,
+} from "../../agent-runtime/runtime.js";
+import {
+  AgentBudgetLedgerV2Schema,
+  emptyAgentBudgetUsage,
+  type AgentBudgetLedgerV2,
+  type AgentHarnessPolicyV1,
+  type AgentTaskLimitsV1,
+} from "../../agent-runtime/schema.js";
 
 import {
   CANDIDATE_REPAIRABLE_REASON_CODES_V1,
   CANDIDATE_VALIDATION_CHECK_IDS_V1,
   CANDIDATE_VALIDATION_REASON_CODES_V1,
+  CANDIDATE_GENERATION_STOP_REASON_CODES_V1,
   FORCED_REVIEW_REASON_CODES_V1,
   MERGE_SKIP_REASON_CODE_V1,
   RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1,
   RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
   RiskCandidateFinalizationResultRowV1Schema,
+  RiskCandidateGenerationExecutionV1Schema,
   RiskCandidateSetV1Schema,
   RiskCandidateV1Schema,
   RiskCandidateZeroResultV1Schema,
@@ -67,6 +84,7 @@ import {
   identificationRunRefFor,
   mergePlanRefFor,
   routeDecisionRefFor,
+  riskCandidateGenerationExecutionIdFor,
   validatedCandidateSetRefFor,
   validationSnapshotRefFor,
   zeroResultEntityIdFor,
@@ -88,7 +106,11 @@ import {
   type IdentificationSnapshotV1,
   type MergePlanV1,
   type RiskCandidateFinalizationResultRowV1,
+  type RiskCandidateGenerationBudgetV2,
+  type RiskCandidateGenerationExecutionV1,
+  type RiskCandidateGenerationPolicy,
   type RiskCandidateGenerationPolicyV1,
+  type RiskCandidateGenerationPolicyV2,
   type RiskCandidateMergePolicyV1,
   type RiskCandidateSetV1,
   type RiskCandidateV1,
@@ -104,6 +126,7 @@ import type {
   RiskCandidateFinalizationServiceOptionsV1,
   RiskCandidateFinalizationAuthorizationPortV1,
   RiskCandidateFinalizationResultStoreV1,
+  RiskCandidateGenerationExecutionStoreV1,
   RiskCandidateModelOutcomeV1,
   RiskCandidateModelUsageV1,
   RiskCandidateRepairFeedbackV1,
@@ -328,6 +351,82 @@ const repairBudgetExhausted = (input: {
   input.usage.totalTokens >= input.policy.budget.maxTotalTokens ||
   input.usage.outputBytes >= input.policy.budget.maxOutputBytes ||
   input.usage.elapsedMs >= input.policy.budget.maxWallClockMs;
+
+// ------------------------------------------------- RI-S57 专用 V2 双控与执行台账
+
+/** 专用 V2 策略的三项双控字段与统一 `AgentTaskLimitsV1` 同形，不复制公式。 */
+const generationLimitsOf = (budget: RiskCandidateGenerationBudgetV2): AgentTaskLimitsV1 => ({
+  maxTurns: budget.maxTurns,
+  maxWeightedTokens: budget.maxWeightedTokens,
+  outputTokenWeight: budget.outputTokenWeight,
+});
+
+const generationUsageFromLedger = (ledger: AgentBudgetLedgerV2): RiskCandidateSetV1["usage"] => ({
+  modelInvocations: ledger.used.modelInvocations,
+  inputTokens: ledger.used.inputTokens,
+  outputTokens: ledger.used.outputTokens,
+  totalTokens: ledger.used.inputTokens + ledger.used.outputTokens,
+  outputBytes: ledger.used.outputBytes,
+  elapsedMs: ledger.activeWallClockMs,
+  repairRounds: Math.max(0, ledger.startedTurns - 1),
+});
+
+const initialGenerationLedger = (now: string): AgentBudgetLedgerV2 =>
+  AgentBudgetLedgerV2Schema.parse({
+    schemaVersion: "2",
+    startedTurns: 0,
+    usedWeightedTokens: 0,
+    reservedWeightedTokens: 0,
+    usageQuality: "reported",
+    reserved: emptyAgentBudgetUsage(),
+    used: emptyAgentBudgetUsage(),
+    activeWallClockMs: 0,
+    currentConcurrency: 0,
+    ledgerVersion: 1,
+    changedAt: now,
+  });
+
+/**
+ * D-04 单 loop 执行上限：只以冻结 harness 保险丝与任务剩余加权余额收窄。端点生成上限、
+ * 上下文窗口与真实输入计数由网关按完整协议再收窄，总预算不冒充 `maxOutputTokens`。
+ */
+const generationLoopLimits = (
+  budget: RiskCandidateGenerationBudgetV2,
+  ledger: AgentBudgetLedgerV2,
+  maxGeneratedTokensPerLoop: number,
+): { readonly remaining: number; readonly maxOutputTokens: number } => {
+  const limits = generationLimitsOf(budget);
+  const remaining = Math.max(
+    0,
+    limits.maxWeightedTokens - ledger.usedWeightedTokens - ledger.reservedWeightedTokens,
+  );
+  return {
+    remaining,
+    maxOutputTokens: Math.min(
+      maxGeneratedTokensPerLoop,
+      Math.floor(remaining / limits.outputTokenWeight),
+    ),
+  };
+};
+
+const stopReasonFromAgentError = (error: unknown): string | undefined =>
+  error instanceof AgentRuntimeError && error.details.code === "AGENT_BUDGET_EXHAUSTED"
+    ? error.details.reasonCode
+    : undefined;
+
+/** V2 结算口径：技术失败已发生真实用量时如实带回；无法证明时按预留上界保守记账。 */
+const attemptUsageOf = (outcome: RiskCandidateModelOutcomeV1): RiskCandidateModelUsageV1 => {
+  if (outcome.kind !== "failed") return outcome.usage;
+  return (
+    outcome.usage ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      outputBytes: 0,
+      usageQuality: "reserved-upper-bound",
+    }
+  );
+};
 
 const asContentRef = (reference: VersionReference): ContractReferenceV1 => ({
   kind: CONTENT_REF_KIND,
@@ -1019,7 +1118,7 @@ interface CandidateSetBuildInputV1 {
   readonly modelDeploymentRef: VersionReference;
   readonly promptTemplateRef: VersionReference;
   readonly modelContext: ModelContextPayloadV1;
-  readonly generationPolicy: RiskCandidateGenerationPolicyV1;
+  readonly generationPolicy: RiskCandidateGenerationPolicy;
   readonly candidates: readonly RiskCandidateV1[];
   readonly acceptedCandidates: readonly RiskCandidateV1[];
   readonly candidateArtifactRefs: ReadonlyMap<string, VersionReference>;
@@ -1380,6 +1479,404 @@ export class RiskCandidateFinalizationService {
     return value as T;
   }
 
+  // ---------------------------------------- RI-S57 专用 V2 执行台账（design D-06/D-10）
+
+  #generationExecutionStore(causalRunId: string): RiskCandidateGenerationExecutionStoreV1 {
+    const store = this.#options.executionStore;
+    if (store === undefined) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "generation-execution-store-missing",
+          blockerRef: {
+            kind: CONTENT_REF_KIND,
+            reference: { entityId: causalRunId, versionId: "v1" },
+          },
+        }),
+      );
+    }
+    return store;
+  }
+
+  /** 按生成策略冻结的 `harnessPolicyRef` 精确解析统一 harness 策略，不默认、不回退。 */
+  async #resolveHarnessPolicy(input: {
+    readonly causalRunId: string;
+    readonly policyRef: VersionReference;
+  }): Promise<AgentHarnessPolicyV1> {
+    const reader = this.#options.harnessPolicy;
+    const policy =
+      reader === undefined ? undefined : await reader.read({ policyRef: input.policyRef });
+    if (policy === undefined || !sameRef(policy.policyRef, input.policyRef)) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: input.causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "harness-policy-missing",
+          blockerRef: { kind: CONTENT_REF_KIND, reference: input.policyRef },
+        }),
+      );
+    }
+    return policy;
+  }
+
+  /**
+   * 按稳定执行身份读取专用台账；不存在时给出尚未持久化的初态。已有未结算预留说明上次
+   * 请求效果不可证明，按不确定行动停止，不盲目重发，也不把该预留当成已消耗。
+   */
+  async #openGenerationExecution(input: {
+    readonly causalRunId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly workItemRef: IdentificationWorkItemRefV1;
+    readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
+    readonly modelContextArtifactSetRef: ModelContextArtifactSetRefV1;
+    readonly generationPolicy: RiskCandidateGenerationPolicyV2;
+    readonly now: string;
+  }): Promise<RiskCandidateGenerationExecutionV1> {
+    const executionId = riskCandidateGenerationExecutionIdFor({
+      projectId: input.projectId,
+      workItemEntityId: input.workItemRef.reference.entityId,
+      inputSnapshotEntityId: input.inputSnapshotRef.reference.entityId,
+      generationPolicyEntityId: input.generationPolicy.policyRef.entityId,
+    });
+    const stored = await this.#generationExecutionStore(input.causalRunId).read({
+      projectId: input.projectId,
+      executionId,
+    });
+    if (stored === undefined) {
+      return RiskCandidateGenerationExecutionV1Schema.parse({
+        schemaVersion: RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
+        projectId: input.projectId,
+        executionId,
+        commandId: input.commandId,
+        workItemRef: input.workItemRef,
+        inputSnapshotRef: input.inputSnapshotRef,
+        modelContextArtifactSetRef: input.modelContextArtifactSetRef,
+        generationPolicyRef: input.generationPolicy.policyRef,
+        budgetPolicyRef: input.generationPolicy.budgetPolicyRef,
+        harnessPolicyRef: input.generationPolicy.harnessPolicyRef,
+        ledger: initialGenerationLedger(input.now),
+        turnNumber: 1,
+        loopNumber: 0,
+        phase: "awaiting-model",
+        responseArtifactRefs: [],
+        casVersion: 1,
+      });
+    }
+    if (stored.phase === "turn-finished") {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: input.causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "generation-execution-stopped",
+          blockerRef: stored.responseArtifactRefs.at(-1) ?? stored.workItemRef,
+        }),
+      );
+    }
+    if (stored.ledger.reservedWeightedTokens > 0) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: input.causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "generation-request-uncertain",
+          blockerRef: stored.workItemRef,
+        }),
+      );
+    }
+    return stored;
+  }
+
+  /**
+   * D-01/D-02/D-04/D-06：共享 `startAgentTurn` 同时执行 turn 主控与累计加权兜底，随后按
+   * harness 保险丝与剩余余额收窄本次生成，并把该 loop 可用余额整体预留后再请求模型。
+   * 端点生成上限、上下文窗口与真实输入计数由网关按完整协议再收窄。
+   */
+  async #reserveGenerationLoop(input: {
+    readonly causalRunId: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly commandId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly occurredAt: string;
+    readonly execution: RiskCandidateGenerationExecutionV1;
+    readonly budget: RiskCandidateGenerationBudgetV2;
+    readonly harness: AgentHarnessPolicyV1;
+  }): Promise<{
+    readonly execution: RiskCandidateGenerationExecutionV1;
+    readonly reserved: { readonly inputTokens: number; readonly outputTokens: number };
+    readonly maxOutputTokens: number;
+    readonly tokenBudget: {
+      readonly maxWeightedTokens: number;
+      readonly outputTokenWeight: number;
+    };
+  }> {
+    const limits = generationLimitsOf(input.budget);
+    let turnLedger: AgentBudgetLedgerV2;
+    try {
+      turnLedger = startAgentTurn(limits, input.execution.ledger, input.occurredAt);
+    } catch (error: unknown) {
+      const reasonCode = stopReasonFromAgentError(error);
+      if (reasonCode === undefined) throw error;
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: input.causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: reasonCode,
+          blockerRef: input.execution.workItemRef,
+        }),
+      );
+    }
+    const { remaining, maxOutputTokens } = generationLoopLimits(
+      input.budget,
+      turnLedger,
+      input.harness.maxGeneratedTokensPerLoop,
+    );
+    if (maxOutputTokens < 1) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: input.causalRunId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: CANDIDATE_GENERATION_STOP_REASON_CODES_V1.tokenLimit,
+          blockerRef: input.execution.workItemRef,
+        }),
+      );
+    }
+    // D-06：与 C08 共用 `reserveAgentTokenQuota`，本域只决定本次 loop 的输入/输出上界。
+    const reserved = {
+      inputTokens: Math.max(0, remaining - limits.outputTokenWeight * maxOutputTokens),
+      outputTokens: maxOutputTokens,
+    };
+    const reservedWeightedTokens = reserveAgentTokenQuota(limits, turnLedger, reserved);
+    const ledger = AgentBudgetLedgerV2Schema.parse({
+      ...turnLedger,
+      reserved: {
+        ...turnLedger.reserved,
+        modelInvocations: turnLedger.reserved.modelInvocations + 1,
+        inputTokens: turnLedger.reserved.inputTokens + reserved.inputTokens,
+        outputTokens: turnLedger.reserved.outputTokens + reserved.outputTokens,
+      },
+      reservedWeightedTokens,
+      ledgerVersion: turnLedger.ledgerVersion + 1,
+      changedAt: input.occurredAt,
+    });
+    const execution = await this.#commitGenerationExecution({
+      causalRunId: input.causalRunId,
+      commandKind: "identification.candidate-generation.reserve-loop",
+      commandId: `${input.commandId}:generation:reserve:${turnLedger.startedTurns}`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      authorization: input.authorization,
+      occurredAt: input.occurredAt,
+      execution: RiskCandidateGenerationExecutionV1Schema.parse({
+        ...input.execution,
+        commandId: input.commandId,
+        ledger,
+        turnNumber: turnLedger.startedTurns,
+        loopNumber: 1,
+        phase: "awaiting-model",
+        casVersion: input.execution.casVersion + 1,
+      }),
+      expectedCasVersion: input.execution.casVersion,
+      settle: false,
+    });
+    return {
+      execution,
+      reserved,
+      maxOutputTokens,
+      tokenBudget: {
+        maxWeightedTokens: remaining,
+        outputTokenWeight: limits.outputTokenWeight,
+      },
+    };
+  }
+
+  /**
+   * D-06 结算：实际用量先耐久登记再释放本次预留；未知用量按预留上界保守记账。
+   * 上游超出预留时如实保留已发生消耗并标记超额，由调用方以预算失败收口。
+   */
+  async #settleGenerationLoop(input: {
+    readonly causalRunId: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly commandId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly occurredAt: string;
+    readonly execution: RiskCandidateGenerationExecutionV1;
+    readonly budget: RiskCandidateGenerationBudgetV2;
+    readonly reserved: { readonly inputTokens: number; readonly outputTokens: number };
+    readonly usage: RiskCandidateModelUsageV1;
+    readonly elapsedMs: number;
+    readonly rawResponseRef?: ArtifactRefV1;
+    readonly stopped?: boolean;
+  }): Promise<{
+    readonly execution: RiskCandidateGenerationExecutionV1;
+    readonly overrun: boolean;
+  }> {
+    const limits = generationLimitsOf(input.budget);
+    const knownUsage = (input.usage.usageQuality ?? "reported") === "reported";
+    // D-06：未知用量先归一到预留上界再交共享结算，计量质量另记，不把未知量记作 0。
+    const actual = knownUsage
+      ? { inputTokens: input.usage.inputTokens, outputTokens: input.usage.outputTokens }
+      : { ...input.reserved };
+    let overrun = false;
+    let quota: Pick<AgentBudgetLedgerV2, "usedWeightedTokens" | "reservedWeightedTokens">;
+    try {
+      quota = settleAgentTokenQuota(limits, input.execution.ledger, input.reserved, actual);
+    } catch (error: unknown) {
+      if (!(error instanceof AgentRuntimeError) || error.details.code !== "AGENT_BUDGET_EXHAUSTED")
+        throw error;
+      // 上游超出预留：如实登记已发生消耗后由调用方以预算失败收口。
+      overrun = true;
+      quota = settleAgentTokenQuota(limits, input.execution.ledger, input.reserved, actual, true);
+    }
+    const ledger = AgentBudgetLedgerV2Schema.parse({
+      ...input.execution.ledger,
+      used: {
+        ...input.execution.ledger.used,
+        modelInvocations: input.execution.ledger.used.modelInvocations + 1,
+        inputTokens: input.execution.ledger.used.inputTokens + actual.inputTokens,
+        outputTokens: input.execution.ledger.used.outputTokens + actual.outputTokens,
+        outputBytes: input.execution.ledger.used.outputBytes + input.usage.outputBytes,
+      },
+      reserved: emptyAgentBudgetUsage(),
+      usedWeightedTokens: quota.usedWeightedTokens,
+      reservedWeightedTokens: quota.reservedWeightedTokens,
+      activeWallClockMs: input.execution.ledger.activeWallClockMs + input.elapsedMs,
+      usageQuality:
+        input.execution.ledger.used.modelInvocations === 0
+          ? knownUsage
+            ? "reported"
+            : "reserved-upper-bound"
+          : input.execution.ledger.usageQuality ===
+              (knownUsage ? "reported" : "reserved-upper-bound")
+            ? input.execution.ledger.usageQuality
+            : "mixed",
+      ledgerVersion: input.execution.ledger.ledgerVersion + 1,
+      changedAt: input.occurredAt,
+    });
+    const execution = await this.#commitGenerationExecution({
+      causalRunId: input.causalRunId,
+      commandKind: "identification.candidate-generation.settle-loop",
+      commandId: `${input.commandId}:generation:settle:${input.execution.turnNumber}`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      authorization: input.authorization,
+      occurredAt: input.occurredAt,
+      execution: RiskCandidateGenerationExecutionV1Schema.parse({
+        ...input.execution,
+        commandId: input.commandId,
+        ledger,
+        // 失败响应只保留诊断，不进入成功响应的重放路径。
+        phase: input.stopped === true || overrun ? "turn-finished" : "awaiting-validation",
+        responseArtifactRefs:
+          input.rawResponseRef === undefined
+            ? input.execution.responseArtifactRefs
+            : [...input.execution.responseArtifactRefs, input.rawResponseRef],
+        casVersion: input.execution.casVersion + 1,
+      }),
+      expectedCasVersion: input.execution.casVersion,
+      settle: true,
+    });
+    return { execution, overrun };
+  }
+
+  async #commitGenerationExecution(input: {
+    readonly causalRunId: string;
+    readonly commandKind: string;
+    readonly commandId: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly occurredAt: string;
+    readonly execution: RiskCandidateGenerationExecutionV1;
+    readonly expectedCasVersion: number;
+    readonly settle: boolean;
+  }): Promise<RiskCandidateGenerationExecutionV1> {
+    const store = this.#generationExecutionStore(input.causalRunId);
+    const targetRef: ContractReferenceV1 = input.execution.workItemRef;
+    const version: VersionReference = {
+      entityId: input.execution.executionId,
+      versionId: `cas-${input.execution.casVersion}`,
+    };
+    let conflicted = false;
+    try {
+      await this.#options.transactionUnit.execute(
+        AtomicCommandV1Schema.parse({
+          projectId: input.projectId,
+          commandKind: input.commandKind,
+          commandId: input.commandId,
+          idempotencyKey: input.commandId,
+          payload: {
+            executionId: input.execution.executionId,
+            turnNumber: input.execution.turnNumber,
+            loopNumber: input.execution.loopNumber,
+            phase: input.execution.phase,
+            casVersion: input.execution.casVersion,
+          },
+          actorRef: input.actorId,
+          authorizationContextRef: input.authorization.authorizationContextRef,
+          issuedAt: input.occurredAt,
+        }),
+        async (context: TransactionContextV1): Promise<AtomicCommitV1> => {
+          const outcome = input.settle
+            ? await store.settleLoop(
+                {
+                  projectId: input.projectId,
+                  executionId: input.execution.executionId,
+                  execution: input.execution,
+                  expectedCasVersion: input.expectedCasVersion,
+                },
+                context,
+              )
+            : await store.reserveLoop(
+                {
+                  projectId: input.projectId,
+                  executionId: input.execution.executionId,
+                  execution: input.execution,
+                  expectedCasVersion: input.expectedCasVersion,
+                },
+                context,
+              );
+          if (outcome.kind === "conflict") {
+            conflicted = true;
+            throw new FinalizationTransactionAbort();
+          }
+          return {
+            resultRef: targetRef,
+            audit: {
+              auditEntryId: `${input.commandId}:audit`,
+              projectId: input.projectId,
+              action: input.commandKind,
+              targetRef,
+              actorRef: input.actorId,
+              authorizationContextRef: input.authorization.authorizationContextRef,
+              occurredAt: input.occurredAt,
+              recordedAt: this.#now().toISOString(),
+              version,
+              commandId: input.commandId,
+              idempotencyKey: input.commandId,
+            },
+            events: [],
+          };
+        },
+      );
+    } catch (error: unknown) {
+      if (conflicted) {
+        throw new RiskCandidateFinalizationError(
+          blocked({
+            causalRunId: input.causalRunId,
+            occurredAt: this.#now().toISOString(),
+            blockerKind: "generation-execution-conflict",
+            blockerRef: input.execution.workItemRef,
+          }),
+        );
+      }
+      throw error;
+    }
+    return input.execution;
+  }
+
   /**
    * 正文先入 C04，再以单个 C03 事务登记全部引用行、命令回执、一条事实审计与调用方给定事件；
    * 任一步失败整体回滚，不返回可消费引用，也不留下半份登记。
@@ -1555,7 +2052,7 @@ export class RiskCandidateFinalizationService {
     }[];
     readonly modelDeploymentRef: VersionReference;
     readonly promptTemplateRef: VersionReference;
-    readonly generationPolicy: RiskCandidateGenerationPolicyV1;
+    readonly generationPolicy: RiskCandidateGenerationPolicy;
     readonly rawResponseRef: VersionReference;
     readonly invocationId: string;
     readonly generatedAt: string;
@@ -1793,9 +2290,6 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
-    const deadlineAt = new Date(
-      Date.parse(occurredAt) + generationPolicy.budget.maxWallClockMs,
-    ).toISOString();
     // D-04：模型调用前按工程与命令身份精确预读既有零事实，同载荷回放原引用，异载荷稳定冲突。
     const zeroResultCommandId = `${command.commandId}:candidate-set`;
     const zeroResultDigest = zeroResultRequestDigestFor({
@@ -1837,8 +2331,20 @@ export class RiskCandidateFinalizationService {
         zeroResultRef: priorZeroResult.zeroResultRef,
       };
     }
-    // D-10：JSON/Schema 输出错误是可修正结构错误；在原模型、提示与剩余修正/token/墙钟预算内
-    // 重生成，每次实际响应先结算真实用量与原响应引用，不伪造候选，也不新建第二套重试策略。
+    // D-10：JSON/Schema 输出错误是可修正结构错误。V1 保持原冻结语义，在原模型、提示与剩余
+    // 修正/token/墙钟预算内重生成；V2 让该错误结束本 turn，在下一 turn 沿同一执行台账续接，
+    // 每次实际响应都先结算真实用量与原响应引用，不伪造候选，也不新建第二套重试策略。
+    const generationBudgetV1 =
+      generationPolicy.schemaVersion === "1" ? generationPolicy.budget : undefined;
+    const generationBudgetV2 =
+      generationPolicy.schemaVersion === "2" ? generationPolicy.budget : undefined;
+    const generationHarness =
+      generationPolicy.schemaVersion === "2"
+        ? await this.#resolveHarnessPolicy({
+            causalRunId: command.commandId,
+            policyRef: generationPolicy.harnessPolicyRef,
+          })
+        : undefined;
     const rawResponseRefs: VersionReference[] = [];
     let initialUsage: RiskCandidateSetV1["usage"] = {
       modelInvocations: 0,
@@ -1849,27 +2355,76 @@ export class RiskCandidateFinalizationService {
       elapsedMs: 0,
       repairRounds: 0,
     };
+    let generationExecution =
+      generationPolicy.schemaVersion === "2"
+        ? await this.#openGenerationExecution({
+            causalRunId: command.commandId,
+            projectId: command.projectId,
+            commandId: command.commandId,
+            workItemRef: command.payload.workItemRef,
+            inputSnapshotRef: modelContext.inputSnapshotRef,
+            modelContextArtifactSetRef: modelContextRead.read.modelContextArtifactSetRef,
+            generationPolicy,
+            now: occurredAt,
+          })
+        : undefined;
     let modelOutcome: Extract<RiskCandidateModelOutcomeV1, { kind: "succeeded" }> | undefined;
+    let resumeResponseRef =
+      generationExecution?.phase === "awaiting-validation"
+        ? generationExecution.responseArtifactRefs.at(-1)
+        : undefined;
+    if (generationExecution !== undefined && generationExecution.ledger.used.modelInvocations > 0) {
+      const ledger = generationExecution.ledger;
+      rawResponseRefs.push(...generationExecution.responseArtifactRefs.map((ref) => ref.reference));
+      initialUsage = generationUsageFromLedger(ledger);
+    }
     while (modelOutcome === undefined) {
+      const replayRawResponseRef = resumeResponseRef;
+      resumeResponseRef = undefined;
+      const loop =
+        replayRawResponseRef !== undefined ||
+        generationBudgetV2 === undefined ||
+        generationExecution === undefined
+          ? undefined
+          : await this.#reserveGenerationLoop({
+              causalRunId: command.commandId,
+              projectId: command.projectId,
+              actorId: command.actorId,
+              commandId: command.commandId,
+              authorization: current,
+              occurredAt: this.#now().toISOString(),
+              execution: generationExecution,
+              budget: generationBudgetV2,
+              harness: generationHarness!,
+            });
+      if (loop !== undefined) generationExecution = loop.execution;
+      const attemptAt = this.#now().toISOString();
       const attempt = await options.model.generateCandidates({
+        ...(replayRawResponseRef === undefined ? {} : { replayRawResponseRef }),
         projectId: command.projectId,
         actorId: command.actorId,
         invocationId:
-          initialUsage.modelInvocations === 0
-            ? `${command.commandId}:generate`
-            : `${command.commandId}:generate:${initialUsage.modelInvocations + 1}`,
-        requestedAt: this.#now().toISOString(),
-        deadlineAt,
+          loop !== undefined
+            ? `${command.commandId}:generation:turn:${generationExecution!.turnNumber}:loop:${generationExecution!.loopNumber}`
+            : initialUsage.modelInvocations === 0
+              ? `${command.commandId}:generate`
+              : `${command.commandId}:generate:${initialUsage.modelInvocations + 1}`,
+        requestedAt: attemptAt,
+        deadlineAt: new Date(
+          Date.parse(attemptAt) +
+            Math.max(1, generationPolicy.budget.maxWallClockMs - initialUsage.elapsedMs),
+        ).toISOString(),
         modelContext,
         modelDeploymentRef: command.payload.modelDeploymentRef,
         promptTemplateRef: command.payload.promptTemplateRef,
         outputSchemaRef: generationPolicy.outputSchemaRef,
         budgetPolicyRef: generationPolicy.budgetPolicyRef,
         budget: generationPolicy.budget,
-        maxOutputTokens: Math.max(
-          1,
-          generationPolicy.budget.maxTotalTokens - initialUsage.totalTokens,
-        ),
+        maxOutputTokens:
+          loop === undefined
+            ? Math.max(1, (generationBudgetV1?.maxTotalTokens ?? 1) - initialUsage.totalTokens)
+            : loop.maxOutputTokens,
+        ...(loop === undefined ? {} : { tokenBudget: loop.tokenBudget }),
         authorization: current,
         ...(initialUsage.modelInvocations === 0
           ? {}
@@ -1886,32 +2441,97 @@ export class RiskCandidateFinalizationService {
               },
             }),
       });
+      if (loop !== undefined && generationExecution !== undefined) {
+        const settled = await this.#settleGenerationLoop({
+          causalRunId: command.commandId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          commandId: command.commandId,
+          authorization: current,
+          occurredAt: this.#now().toISOString(),
+          execution: generationExecution,
+          budget: generationBudgetV2!,
+          reserved: loop.reserved,
+          usage: attemptUsageOf(attempt),
+          stopped: attempt.kind === "generation-limit",
+          elapsedMs: attempt.kind === "failed" ? (attempt.elapsedMs ?? 0) : attempt.elapsedMs,
+          ...("rawResponseRef" in attempt && attempt.rawResponseRef !== undefined
+            ? { rawResponseRef: attempt.rawResponseRef }
+            : {}),
+        });
+        generationExecution = settled.execution;
+        if (settled.overrun) {
+          throw new RiskCandidateFinalizationError(
+            blocked({
+              causalRunId: command.commandId,
+              occurredAt: this.#now().toISOString(),
+              blockerKind: CANDIDATE_GENERATION_STOP_REASON_CODES_V1.tokenLimit,
+              blockerRef:
+                ("rawResponseRef" in attempt ? attempt.rawResponseRef : undefined) ??
+                command.payload.workItemRef,
+            }),
+          );
+        }
+      }
       if (attempt.kind === "failed") {
         throw new RiskCandidateFinalizationError(attempt.error);
       }
-      rawResponseRefs.push(attempt.rawResponseRef.reference);
-      initialUsage = accumulateCandidateUsage(initialUsage, attempt, initialUsage.modelInvocations);
-      if (attempt.kind === "succeeded") {
-        modelOutcome = attempt;
-        continue;
-      }
-      if (repairBudgetExhausted({ usage: initialUsage, policy: generationPolicy })) {
+      if (attempt.kind === "generation-limit") {
         throw new RiskCandidateFinalizationError(
           blocked({
             causalRunId: command.commandId,
             occurredAt: this.#now().toISOString(),
-            blockerKind: CANDIDATE_VALIDATION_REASON_CODES_V1.budgetExhausted,
+            blockerKind: attempt.reasonCode,
+            blockerRef: attempt.rawResponseRef ?? command.payload.workItemRef,
+          }),
+        );
+      }
+      if (replayRawResponseRef === undefined) {
+        rawResponseRefs.push(attempt.rawResponseRef.reference);
+        initialUsage = accumulateCandidateUsage(
+          initialUsage,
+          attempt,
+          initialUsage.modelInvocations,
+        );
+      }
+      if (generationExecution !== undefined)
+        initialUsage = generationUsageFromLedger(generationExecution.ledger);
+      if (attempt.kind === "succeeded") {
+        modelOutcome = attempt;
+        continue;
+      }
+      if (
+        generationBudgetV1 !== undefined
+          ? repairBudgetExhausted({
+              usage: initialUsage,
+              policy: generationPolicy as RiskCandidateGenerationPolicyV1,
+            })
+          : generationExecution === undefined ||
+            generationExecution.ledger.startedTurns >= generationBudgetV2!.maxTurns
+      ) {
+        throw new RiskCandidateFinalizationError(
+          blocked({
+            causalRunId: command.commandId,
+            occurredAt: this.#now().toISOString(),
+            blockerKind:
+              generationBudgetV1 === undefined
+                ? CANDIDATE_GENERATION_STOP_REASON_CODES_V1.turnLimit
+                : CANDIDATE_VALIDATION_REASON_CODES_V1.budgetExhausted,
             blockerRef: command.payload.workItemRef,
           }),
         );
       }
     }
     if (
-      generationBudgetExceeded({
-        candidateCount: modelOutcome.outputs.length,
-        usage: initialUsage,
-        policy: generationPolicy,
-      })
+      generationBudgetV1 !== undefined
+        ? generationBudgetExceeded({
+            candidateCount: modelOutcome.outputs.length,
+            usage: initialUsage,
+            policy: generationPolicy as RiskCandidateGenerationPolicyV1,
+          })
+        : modelOutcome.outputs.length > generationBudgetV2!.maxCandidates ||
+          initialUsage.outputBytes > generationBudgetV2!.maxOutputBytes ||
+          initialUsage.elapsedMs > generationBudgetV2!.maxWallClockMs
     ) {
       throw new RiskCandidateFinalizationError(
         blocked({
@@ -2226,6 +2846,32 @@ export class RiskCandidateFinalizationService {
       );
     }
 
+    const generationBudgetV1 =
+      generationPolicy.schemaVersion === "1" ? generationPolicy.budget : undefined;
+    const generationBudgetV2 =
+      generationPolicy.schemaVersion === "2" ? generationPolicy.budget : undefined;
+    const generationHarness =
+      generationPolicy.schemaVersion === "2"
+        ? await this.#resolveHarnessPolicy({
+            causalRunId: command.commandId,
+            policyRef: generationPolicy.harnessPolicyRef,
+          })
+        : undefined;
+    // D-10：可修复修正继承原生成身份，续接同一 turn/loop 与累计预算，不重开任务。
+    let generationExecution =
+      generationPolicy.schemaVersion === "2"
+        ? await this.#openGenerationExecution({
+            causalRunId: command.commandId,
+            projectId: command.projectId,
+            commandId: row.commandId,
+            workItemRef: row.workItemRef,
+            inputSnapshotRef: initialSet.inputSnapshotRef,
+            modelContextArtifactSetRef: initialSet.modelContextArtifactSetRef,
+            generationPolicy,
+            now: occurredAt,
+          })
+        : undefined;
+
     let candidateSet = initialSet;
     let candidateSetRef = command.payload.candidateSetRef;
     let candidateArtifactRefs = await this.#readCandidateArtifactRefs({
@@ -2237,6 +2883,17 @@ export class RiskCandidateFinalizationService {
     });
     let rawResponseRefs = candidateSet.rawResponseRefs.map((ref) => ref.reference);
     let usage = { ...candidateSet.usage };
+    let resumeRepairRef =
+      generationExecution?.phase === "awaiting-validation"
+        ? generationExecution.responseArtifactRefs.findLast(
+            (ref) => !rawResponseRefs.some((prior) => sameRef(prior, ref.reference)),
+          )
+        : undefined;
+    if (resumeRepairRef !== undefined && generationExecution !== undefined) {
+      const ledger = generationExecution.ledger;
+      usage = generationUsageFromLedger(ledger);
+      rawResponseRefs = generationExecution.responseArtifactRefs.map((ref) => ref.reference);
+    }
     let outputError: RiskCandidateRepairFeedbackV1["outputError"];
     let evaluation = evaluateCandidateSet({
       candidateSet,
@@ -2260,7 +2917,18 @@ export class RiskCandidateFinalizationService {
           }),
         );
       }
-      const exhausted = repairBudgetExhausted({ usage, policy: generationPolicy });
+      const exhaustedTurnLimit =
+        resumeRepairRef === undefined &&
+        generationBudgetV2 !== undefined &&
+        (generationExecution === undefined ||
+          generationExecution.ledger.startedTurns >= generationBudgetV2.maxTurns);
+      const exhausted =
+        exhaustedTurnLimit ||
+        (generationBudgetV1 !== undefined &&
+          repairBudgetExhausted({
+            usage,
+            policy: generationPolicy as RiskCandidateGenerationPolicyV1,
+          }));
       const firstFailure = evaluation.entries
         .flatMap((entry) => entry.checks)
         .find((entry) => !entry.passed);
@@ -2270,7 +2938,9 @@ export class RiskCandidateFinalizationService {
             causalRunId: command.commandId,
             occurredAt: this.#now().toISOString(),
             blockerKind: exhausted
-              ? CANDIDATE_VALIDATION_REASON_CODES_V1.budgetExhausted
+              ? exhaustedTurnLimit
+                ? CANDIDATE_GENERATION_STOP_REASON_CODES_V1.turnLimit
+                : CANDIDATE_VALIDATION_REASON_CODES_V1.budgetExhausted
               : (firstFailure?.reasonCode ?? CANDIDATE_VALIDATION_REASON_CODES_V1.schemaInvalid),
             blockerRef: asContentRef(candidateSetRef.reference),
           }),
@@ -2322,10 +2992,33 @@ export class RiskCandidateFinalizationService {
       });
       const round = usage.repairRounds + 1;
       const repairRequestedAt = this.#now().toISOString();
+      const replayRawResponseRef = resumeRepairRef;
+      resumeRepairRef = undefined;
+      const loop =
+        replayRawResponseRef !== undefined ||
+        generationBudgetV2 === undefined ||
+        generationExecution === undefined
+          ? undefined
+          : await this.#reserveGenerationLoop({
+              causalRunId: command.commandId,
+              projectId: command.projectId,
+              actorId: command.actorId,
+              commandId: command.commandId,
+              authorization: revalidated,
+              occurredAt: repairRequestedAt,
+              execution: generationExecution,
+              budget: generationBudgetV2,
+              harness: generationHarness!,
+            });
+      if (loop !== undefined) generationExecution = loop.execution;
       const modelOutcome = await options.model.generateCandidates({
+        ...(replayRawResponseRef === undefined ? {} : { replayRawResponseRef }),
         projectId: command.projectId,
         actorId: command.actorId,
-        invocationId: `${command.commandId}:repair:${round}`,
+        invocationId:
+          loop !== undefined
+            ? `${row.commandId}:generation:turn:${generationExecution!.turnNumber}:loop:${generationExecution!.loopNumber}`
+            : `${command.commandId}:repair:${round}`,
         requestedAt: repairRequestedAt,
         deadlineAt: new Date(
           Date.parse(repairRequestedAt) +
@@ -2337,7 +3030,11 @@ export class RiskCandidateFinalizationService {
         outputSchemaRef: candidateSet.outputSchemaRef,
         budgetPolicyRef: candidateSet.budgetPolicyRef,
         budget: generationPolicy.budget,
-        maxOutputTokens: Math.max(1, generationPolicy.budget.maxTotalTokens - usage.totalTokens),
+        maxOutputTokens:
+          loop === undefined
+            ? Math.max(1, (generationBudgetV1?.maxTotalTokens ?? 1) - usage.totalTokens)
+            : loop.maxOutputTokens,
+        ...(loop === undefined ? {} : { tokenBudget: loop.tokenBudget }),
         authorization: revalidated,
         repair: {
           attempt: round,
@@ -2350,11 +3047,58 @@ export class RiskCandidateFinalizationService {
           })),
         },
       });
+      if (loop !== undefined && generationExecution !== undefined) {
+        const settled = await this.#settleGenerationLoop({
+          causalRunId: command.commandId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          commandId: command.commandId,
+          authorization: revalidated,
+          occurredAt: this.#now().toISOString(),
+          execution: generationExecution,
+          budget: generationBudgetV2!,
+          reserved: loop.reserved,
+          usage: attemptUsageOf(modelOutcome),
+          stopped: modelOutcome.kind === "generation-limit",
+          elapsedMs:
+            modelOutcome.kind === "failed" ? (modelOutcome.elapsedMs ?? 0) : modelOutcome.elapsedMs,
+          ...("rawResponseRef" in modelOutcome && modelOutcome.rawResponseRef !== undefined
+            ? { rawResponseRef: modelOutcome.rawResponseRef }
+            : {}),
+        });
+        generationExecution = settled.execution;
+        if (settled.overrun) {
+          throw new RiskCandidateFinalizationError(
+            blocked({
+              causalRunId: command.commandId,
+              occurredAt: this.#now().toISOString(),
+              blockerKind: CANDIDATE_GENERATION_STOP_REASON_CODES_V1.tokenLimit,
+              blockerRef:
+                ("rawResponseRef" in modelOutcome ? modelOutcome.rawResponseRef : undefined) ??
+                asContentRef(candidateSetRef.reference),
+            }),
+          );
+        }
+      }
       if (modelOutcome.kind === "failed") {
         throw new RiskCandidateFinalizationError(modelOutcome.error);
       }
-      usage = accumulateCandidateUsage(usage, modelOutcome, round);
-      rawResponseRefs = [...rawResponseRefs, modelOutcome.rawResponseRef.reference];
+      if (modelOutcome.kind === "generation-limit") {
+        throw new RiskCandidateFinalizationError(
+          blocked({
+            causalRunId: command.commandId,
+            occurredAt: this.#now().toISOString(),
+            blockerKind: modelOutcome.reasonCode,
+            blockerRef: modelOutcome.rawResponseRef ?? asContentRef(candidateSetRef.reference),
+          }),
+        );
+      }
+      if (replayRawResponseRef === undefined) {
+        usage = accumulateCandidateUsage(usage, modelOutcome, round);
+        rawResponseRefs = [...rawResponseRefs, modelOutcome.rawResponseRef.reference];
+      }
+      if (generationExecution !== undefined)
+        usage = generationUsageFromLedger(generationExecution.ledger);
       if (modelOutcome.kind === "output-schema-invalid") {
         // D-10：本轮响应已按真实用量结算；原循环在原模型/提示与剩余预算内重生成同一批
         // 父候选，不伪造候选，也不把格式错误升级为终态。
@@ -2372,11 +3116,15 @@ export class RiskCandidateFinalizationService {
         );
       }
       if (
-        generationBudgetExceeded({
-          candidateCount: accepted.length + modelOutcome.outputs.length,
-          usage,
-          policy: generationPolicy,
-        })
+        generationBudgetV1 !== undefined
+          ? generationBudgetExceeded({
+              candidateCount: accepted.length + modelOutcome.outputs.length,
+              usage,
+              policy: generationPolicy as RiskCandidateGenerationPolicyV1,
+            })
+          : accepted.length + modelOutcome.outputs.length > generationBudgetV2!.maxCandidates ||
+            usage.outputBytes > generationBudgetV2!.maxOutputBytes ||
+            usage.elapsedMs > generationBudgetV2!.maxWallClockMs
       ) {
         throw new RiskCandidateFinalizationError(
           blocked({

@@ -20,7 +20,16 @@ const modelAliasSchema = z
   );
 const finiteNumber = z.number().refine(Number.isFinite, "must be finite");
 
+const tokenAccounting = z
+  .strictObject({
+    reasoningTokensIncludedInOutput: z.boolean(),
+    generationLimitIncludesReasoning: z.boolean(),
+    cancellation: z.enum(["connection-only", "server-confirmed"]),
+  })
+  .optional();
+
 const networkCommon = {
+  tokenAccounting,
   schemaVersion: z.literal("1"),
   deploymentRef: VersionReferenceSchema,
   serviceContractRef: VersionReferenceSchema,
@@ -152,6 +161,7 @@ const capabilitiesSchema = z
 
 export const LlamaCppDeploymentConfigV1Schema = z
   .strictObject({
+    tokenAccounting,
     schemaVersion: z.literal("1"),
     deploymentRef: VersionReferenceSchema,
     serverBuildRef: VersionReferenceSchema,

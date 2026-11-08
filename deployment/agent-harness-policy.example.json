@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1",
+  "policyRef": { "entityId": "agent-harness-policy", "versionId": "v1" },
+  "maxGeneratedTokensPerLoop": 131072,
+  "toolHistoryWindow": 20,
+  "repeatedObservationThreshold": 4,
+  "repeatedErrorNudgeThreshold": 3,
+  "repeatedErrorStopThreshold": 4,
+  "cycleRepetitions": 3,
+  "contextHighWatermark": 0.8,
+  "contextTargetWatermark": 0.6,
+  "recentLoopsToKeep": 4
+}

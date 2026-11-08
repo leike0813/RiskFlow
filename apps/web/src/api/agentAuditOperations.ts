@@ -268,23 +268,34 @@ const asBudgetUsage = (value: unknown): AgentBudgetUsageView => {
   };
 };
 
-/** 原 C08 预算策略的上限：逐项原样呈现，不合并、不换算成"总 token"之类的虚构数字。 */
+/**
+ * 原 C08 预算策略的上限：逐项原样呈现，不合并、不换算成"总 token"之类的虚构数字。
+ * V1 任务保留原逐项边界；V2 任务取消逐项调用门限，改由 maxTurns 主控、
+ * maxWeightedTokens 兜底，因此两组字段按任务冻结版本各自缺失。
+ */
 export interface AgentBudgetPolicyView {
+  /** 冻结策略版本；V1/V2 按此判别，解析时各自校验本版本必填字段。 */
+  readonly schemaVersion?: "1" | "2";
   readonly policyRef: VersionRef;
-  readonly maxModelInvocations: number;
-  readonly maxToolInvocations: number;
-  readonly maxContextTokens: number;
+  /** V1 逐项上限；V2 任务没有这些字段。 */
+  readonly maxModelInvocations?: number;
+  readonly maxToolInvocations?: number;
+  readonly maxContextTokens?: number;
   readonly maxInputTokens?: number;
   readonly maxOutputTokens?: number;
-  readonly maxInputBytes: number;
-  readonly maxOutputBytes: number;
+  readonly maxInputBytes?: number;
+  readonly maxOutputBytes?: number;
   readonly maxCandidates: number;
   readonly maxObjects: number;
-  readonly maxSupplementarySearches: number;
-  readonly maxCorrections: number;
+  readonly maxSupplementarySearches?: number;
+  readonly maxCorrections?: number;
   readonly maxTransientRetries: number;
   readonly maxConcurrentActions: number;
   readonly maxWallClockMs: number;
+  /** V2 双控：turn 主控与累计加权 token 兜底。 */
+  readonly maxTurns?: number;
+  readonly maxWeightedTokens?: number;
+  readonly outputTokenWeight?: number;
 }
 
 const asOptionalNumber = (value: unknown): number | undefined =>
@@ -292,10 +303,26 @@ const asOptionalNumber = (value: unknown): number | undefined =>
 
 const asBudgetPolicy = (value: unknown): AgentBudgetPolicyView => {
   const record = asRecord(value);
+  const policyRef = asVersionRef(record.policyRef);
+  if (record.schemaVersion === "2")
+    return {
+      schemaVersion: "2",
+      policyRef,
+      maxTurns: asNumber(record.maxTurns),
+      maxWeightedTokens: asNumber(record.maxWeightedTokens),
+      outputTokenWeight: asNumber(record.outputTokenWeight),
+      maxCandidates: asNumber(record.maxCandidates),
+      maxObjects: asNumber(record.maxObjects),
+      maxTransientRetries: asNumber(record.maxTransientRetries),
+      maxConcurrentActions: asNumber(record.maxConcurrentActions),
+      maxWallClockMs: asNumber(record.maxWallClockMs),
+    };
+  if (record.schemaVersion !== "1") throw drift();
   const maxInputTokens = asOptionalNumber(record.maxInputTokens);
   const maxOutputTokens = asOptionalNumber(record.maxOutputTokens);
   return {
-    policyRef: asVersionRef(record.policyRef),
+    schemaVersion: "1",
+    policyRef,
     maxModelInvocations: asNumber(record.maxModelInvocations),
     maxToolInvocations: asNumber(record.maxToolInvocations),
     maxContextTokens: asNumber(record.maxContextTokens),
@@ -326,21 +353,35 @@ export interface AgentBudgetView {
     readonly currentConcurrency: number;
     readonly ledgerVersion: number;
     readonly changedAt: string;
+    /** V2 台账：已启动 turn、累计加权 token 与计量质量。 */
+    readonly startedTurns?: number;
+    readonly usedWeightedTokens?: number;
+    readonly reservedWeightedTokens?: number;
+    readonly usageQuality?: string;
   };
 }
 
 const asBudgetView = (value: unknown): AgentBudgetView => {
   const record = asRecord(value);
   const ledger = asRecord(record.ledger);
+  const base = {
+    used: asBudgetUsage(ledger.used),
+    reserved: asBudgetUsage(ledger.reserved),
+    activeWallClockMs: asNumber(ledger.activeWallClockMs),
+    currentConcurrency: asNumber(ledger.currentConcurrency),
+    ledgerVersion: asNumber(ledger.ledgerVersion),
+    changedAt: asString(ledger.changedAt),
+  };
+  if (ledger.schemaVersion === "1") return { policy: asBudgetPolicy(record.policy), ledger: base };
+  if (ledger.schemaVersion !== "2") throw drift();
   return {
     policy: asBudgetPolicy(record.policy),
     ledger: {
-      used: asBudgetUsage(ledger.used),
-      reserved: asBudgetUsage(ledger.reserved),
-      activeWallClockMs: asNumber(ledger.activeWallClockMs),
-      currentConcurrency: asNumber(ledger.currentConcurrency),
-      ledgerVersion: asNumber(ledger.ledgerVersion),
-      changedAt: asString(ledger.changedAt),
+      ...base,
+      startedTurns: asNumber(ledger.startedTurns),
+      usedWeightedTokens: asNumber(ledger.usedWeightedTokens),
+      reservedWeightedTokens: asNumber(ledger.reservedWeightedTokens),
+      usageQuality: asString(ledger.usageQuality),
     },
   };
 };

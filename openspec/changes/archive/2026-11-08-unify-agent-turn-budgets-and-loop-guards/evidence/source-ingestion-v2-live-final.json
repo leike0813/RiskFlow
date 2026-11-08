@@ -1,0 +1,70 @@
+{
+  "recordedAt": "2026-11-07T18:46:37.532Z",
+  "scope": "隔离PostgreSQL生产组合、真实MiniMax、合成工程CSV；非原案例工程验收",
+  "originalAcceptanceInstanceActivated": false,
+  "status": "completed",
+  "taskId": "agent-task:project-source-ingestion:source-ingestion-start-c258b2aac4f3e9fe070f4478784cb554e725f074",
+  "budgetPolicyRef": {
+    "entityId": "source-ingestion-budget",
+    "versionId": "v4"
+  },
+  "usage": {
+    "startedTurns": 1,
+    "modelLoops": 1,
+    "toolInvocations": 2,
+    "inputTokens": 26993,
+    "outputTokens": 898,
+    "outputTokenWeight": 4,
+    "usedWeightedTokens": 30585,
+    "reservedWeightedTokens": 0,
+    "usageQuality": "reported"
+  },
+  "execution": {
+    "turnNumber": 1,
+    "loopNumber": 1,
+    "phase": "turn-finished",
+    "lastTranscriptSequence": 5
+  },
+  "actions": [
+    {
+      "sequence": 1,
+      "turnNumber": 1,
+      "loopNumber": 0,
+      "type": "domain-tool",
+      "status": "completed"
+    },
+    {
+      "sequence": 2,
+      "turnNumber": 1,
+      "loopNumber": 0,
+      "type": "domain-tool",
+      "status": "completed"
+    },
+    {
+      "sequence": 3,
+      "turnNumber": 1,
+      "loopNumber": 1,
+      "type": "model-invocation",
+      "status": "completed"
+    }
+  ],
+  "acceptedCandidateVersion": 1,
+  "repairFeedback": [],
+  "feedbackScope": "本次真实任务首轮成功，没有触发打回；跨turn反馈与恢复由确定性测试覆盖",
+  "resultRef": {
+    "entityId": "agent-result:agent-task:project-source-ingestion:source-ingestion-start-c258b2aac4f3e9fe070f4478784cb554e725f074",
+    "versionId": "1"
+  },
+  "incrementRef": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "ingestion-8b400599eb3ce23f62431b075f10b3f74ecaff70",
+      "versionId": "sha256:a8e04eef631f3ec021e3b27378cd8974d3970c8c3e5c4ab5c2565b6727701834"
+    }
+  },
+  "limitations": [
+    "报告仅保存非敏感用量与引用，不包含模型内部思维链或工具观察正文",
+    "隔离测试库及工件不能替代生产留存和当前用户逐步UI验收",
+    "模型部署仍使用既有获授权配置；仓库新示例引用未发布到原验收实例"
+  ]
+}

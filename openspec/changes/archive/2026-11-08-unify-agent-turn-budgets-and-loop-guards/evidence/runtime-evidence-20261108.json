@@ -1,0 +1,483 @@
+{
+  "recordedAt": "2026-11-07T18:36:13.654Z",
+  "scope": "隔离PostgreSQL生产组合与真实MiniMax；合成工程输入，非原验收工程",
+  "originalAcceptanceInstanceActivated": false,
+  "sourceIngestion": {
+    "schemaVersion": "1",
+    "scenario": "source-ingestion-v2-live",
+    "recordedAt": "2026-11-07T18:27:27.303Z",
+    "status": "completed",
+    "taskRef": {
+      "kind": "agent-task",
+      "reference": {
+        "entityId": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e",
+        "versionId": "1"
+      },
+      "taskType": "source-ingestion",
+      "triggerMode": "embedded",
+      "modelDeploymentRef": {
+        "entityId": "minimax-chat",
+        "versionId": "2030-01"
+      },
+      "promptTemplateRef": {
+        "entityId": "source-ingestion-prompt",
+        "versionId": "v2"
+      },
+      "toolPolicyRef": {
+        "entityId": "source-ingestion-tools",
+        "versionId": "v1"
+      },
+      "budgetPolicyRef": {
+        "entityId": "source-ingestion-budget",
+        "versionId": "v4"
+      },
+      "incrementSchemaRef": {
+        "entityId": "source-ingestion-plan",
+        "versionId": "v1"
+      },
+      "validationPolicyRef": {
+        "entityId": "source-ingestion-validation",
+        "versionId": "v1"
+      }
+    },
+    "policy": {
+      "schemaVersion": "2",
+      "policyRef": {
+        "entityId": "source-ingestion-budget",
+        "versionId": "v4"
+      },
+      "modelDeploymentRef": {
+        "entityId": "minimax-chat",
+        "versionId": "2030-01"
+      },
+      "promptTemplateRef": {
+        "entityId": "source-ingestion-prompt",
+        "versionId": "v2"
+      },
+      "toolPolicyRef": {
+        "entityId": "source-ingestion-tools",
+        "versionId": "v1"
+      },
+      "harnessPolicyRef": {
+        "entityId": "agent-harness-policy",
+        "versionId": "v1"
+      },
+      "maxTurns": 3,
+      "maxWeightedTokens": 1048576,
+      "outputTokenWeight": 4,
+      "maxCandidates": 3,
+      "maxObjects": 65536,
+      "maxTransientRetries": 1,
+      "maxConcurrentActions": 1,
+      "maxWallClockMs": 1800000
+    },
+    "ledger": {
+      "schemaVersion": "2",
+      "reserved": {
+        "modelInvocations": 0,
+        "toolInvocations": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "contextTokens": 0,
+        "inputBytes": 0,
+        "outputBytes": 0,
+        "candidates": 0,
+        "objects": 0,
+        "supplementarySearches": 0,
+        "corrections": 0,
+        "transientRetries": 0
+      },
+      "used": {
+        "modelInvocations": 1,
+        "toolInvocations": 2,
+        "inputTokens": 26970,
+        "outputTokens": 508,
+        "contextTokens": 27478,
+        "inputBytes": 148121,
+        "outputBytes": 1730,
+        "candidates": 1,
+        "objects": 24,
+        "supplementarySearches": 0,
+        "corrections": 0,
+        "transientRetries": 0
+      },
+      "activeWallClockMs": 5069,
+      "currentConcurrency": 0,
+      "ledgerVersion": 8,
+      "changedAt": "2026-11-07T18:27:27.231Z",
+      "startedTurns": 1,
+      "usedWeightedTokens": 29002,
+      "reservedWeightedTokens": 0,
+      "usageQuality": "reported"
+    },
+    "execution": {
+      "turnNumber": 1,
+      "loopNumber": 1,
+      "phase": "turn-finished",
+      "lastTranscriptSequence": 5,
+      "guardWindowCount": 2
+    },
+    "actions": [
+      {
+        "action_id": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e:action:1",
+        "sequence": 1,
+        "turn_number": 1,
+        "loop_number": 0,
+        "action_type": "domain-tool",
+        "status": "completed",
+        "result_ref": null,
+        "result_artifact_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-1cb12b0916dd64832169ea37eb70336fa5240909",
+            "versionId": "sha256:c419aade2900abf2c7c2db40a2369e4eb44aebc5747f23af28c44556cf06f132"
+          }
+        },
+        "usage": {
+          "objects": 2,
+          "candidates": 0,
+          "inputBytes": 67,
+          "corrections": 0,
+          "inputTokens": 0,
+          "outputBytes": 256,
+          "outputTokens": 0,
+          "contextTokens": 0,
+          "toolInvocations": 1,
+          "modelInvocations": 0,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "error_code": null
+      },
+      {
+        "action_id": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e:action:2",
+        "sequence": 2,
+        "turn_number": 1,
+        "loop_number": 0,
+        "action_type": "domain-tool",
+        "status": "completed",
+        "result_ref": null,
+        "result_artifact_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-fc2b17d5ac68618820d33e5815f3c8189b1ba5e6",
+            "versionId": "sha256:5cd5158fe78d5b3bf49f21aba9008d1b55f24de25f9c37547ee69b7a4b42d56f"
+          }
+        },
+        "usage": {
+          "objects": 15,
+          "candidates": 0,
+          "inputBytes": 83,
+          "corrections": 0,
+          "inputTokens": 0,
+          "outputBytes": 257,
+          "outputTokens": 0,
+          "contextTokens": 0,
+          "toolInvocations": 1,
+          "modelInvocations": 0,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "error_code": null
+      },
+      {
+        "action_id": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e:action:3",
+        "sequence": 3,
+        "turn_number": 1,
+        "loop_number": 1,
+        "action_type": "model-invocation",
+        "status": "completed",
+        "result_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-173fa41b8e32e733c0b8ddfeb5d488d7d1ac8dac",
+            "versionId": "sha256:f0a01fc96f277f119f0a6bf95812dfa3525a90829645da25f38fd5ee5c5e113d"
+          }
+        },
+        "result_artifact_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-54bc224d3ef4a3d6f663c0967b6f31af313b46ca",
+            "versionId": "sha256:a8b0b568537d9f7412d39e26eaa085fecb3dc9177964dbf2e49a491348508bc3"
+          }
+        },
+        "usage": {
+          "objects": 7,
+          "candidates": 1,
+          "inputBytes": 147971,
+          "corrections": 0,
+          "inputTokens": 26970,
+          "outputBytes": 1217,
+          "outputTokens": 508,
+          "contextTokens": 27478,
+          "toolInvocations": 0,
+          "modelInvocations": 1,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "error_code": null
+      }
+    ],
+    "candidates": [
+      {
+        "candidate_version": 1,
+        "parent_candidate_version": 0,
+        "candidate_artifact_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-873cb11168576862e362d6bac412ccdc36402e1c",
+            "versionId": "sha256:f0a01fc96f277f119f0a6bf95812dfa3525a90829645da25f38fd5ee5c5e113d"
+          }
+        },
+        "increment_artifact_ref": {
+          "kind": "content-artifact",
+          "reference": {
+            "entityId": "ingestion-31c867c3016015d7032d2353bbc8ac57d58c49e7",
+            "versionId": "sha256:f0a01fc96f277f119f0a6bf95812dfa3525a90829645da25f38fd5ee5c5e113d"
+          }
+        },
+        "validation": {
+          "items": [],
+          "disposition": "accepted",
+          "validatedAt": "2026-11-07T18:27:20.848Z",
+          "schemaVersion": "1",
+          "validationArtifactRef": {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "ingestion-11ab4cc9bb731ca72ca40f5bc93b40035f6477bb",
+              "versionId": "sha256:eb974a7f5ec1b337afeb736d5f5f55eb466edf8c0efbe67fec328b9db844faf1"
+            }
+          }
+        },
+        "result_ref": {
+          "kind": "agent-task-result",
+          "status": "completed",
+          "reference": {
+            "entityId": "agent-result:agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e",
+            "versionId": "1"
+          },
+          "agentTaskRef": {
+            "kind": "agent-task",
+            "taskType": "source-ingestion",
+            "reference": {
+              "entityId": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e",
+              "versionId": "1"
+            },
+            "triggerMode": "embedded",
+            "toolPolicyRef": {
+              "entityId": "source-ingestion-tools",
+              "versionId": "v1"
+            },
+            "budgetPolicyRef": {
+              "entityId": "source-ingestion-budget",
+              "versionId": "v4"
+            },
+            "promptTemplateRef": {
+              "entityId": "source-ingestion-prompt",
+              "versionId": "v2"
+            },
+            "incrementSchemaRef": {
+              "entityId": "source-ingestion-plan",
+              "versionId": "v1"
+            },
+            "modelDeploymentRef": {
+              "entityId": "minimax-chat",
+              "versionId": "2030-01"
+            },
+            "validationPolicyRef": {
+              "entityId": "source-ingestion-validation",
+              "versionId": "v1"
+            }
+          },
+          "incrementRef": {
+            "kind": "content-artifact",
+            "reference": {
+              "entityId": "ingestion-173fa41b8e32e733c0b8ddfeb5d488d7d1ac8dac",
+              "versionId": "sha256:f0a01fc96f277f119f0a6bf95812dfa3525a90829645da25f38fd5ee5c5e113d"
+            }
+          }
+        },
+        "disposition": "completed",
+        "rejection_class": null
+      }
+    ],
+    "resultRef": {
+      "kind": "agent-task-result",
+      "reference": {
+        "entityId": "agent-result:agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e",
+        "versionId": "1"
+      },
+      "status": "completed",
+      "agentTaskRef": {
+        "kind": "agent-task",
+        "reference": {
+          "entityId": "agent-task:project-source-ingestion:source-ingestion-start-ae59493a4457ffa03d118fec69e96559f674045e",
+          "versionId": "1"
+        },
+        "taskType": "source-ingestion",
+        "triggerMode": "embedded",
+        "modelDeploymentRef": {
+          "entityId": "minimax-chat",
+          "versionId": "2030-01"
+        },
+        "promptTemplateRef": {
+          "entityId": "source-ingestion-prompt",
+          "versionId": "v2"
+        },
+        "toolPolicyRef": {
+          "entityId": "source-ingestion-tools",
+          "versionId": "v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "source-ingestion-budget",
+          "versionId": "v4"
+        },
+        "incrementSchemaRef": {
+          "entityId": "source-ingestion-plan",
+          "versionId": "v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "source-ingestion-validation",
+          "versionId": "v1"
+        }
+      },
+      "incrementRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "ingestion-173fa41b8e32e733c0b8ddfeb5d488d7d1ac8dac",
+          "versionId": "sha256:f0a01fc96f277f119f0a6bf95812dfa3525a90829645da25f38fd5ee5c5e113d"
+        }
+      }
+    }
+  },
+  "gateway": {
+    "scope": "network-model-adapter-smoke",
+    "storage": "isolated-postgres-c04-test-storage",
+    "productionAuthorizationVerified": false,
+    "status": "PASS",
+    "deployments": [
+      {
+        "deploymentRef": {
+          "entityId": "minimax-chat-acceptance",
+          "versionId": "flash-20261107-ingestion-v3"
+        },
+        "serviceContractRef": {
+          "entityId": "minimax-mplan-schema-prompt",
+          "versionId": "v1"
+        },
+        "modelVersionRef": {
+          "entityId": "MiniMax-M3.1-Flash",
+          "versionId": "observed-2026-10-29"
+        }
+      },
+      {
+        "deploymentRef": {
+          "entityId": "ollama-embedding-acceptance",
+          "versionId": "local-embed-20261029-r3"
+        },
+        "serviceContractRef": {
+          "entityId": "ollama-native-embed",
+          "versionId": "0.40.0"
+        },
+        "modelVersionRef": {
+          "entityId": "qwen3-embedding-4b",
+          "versionId": "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
+        }
+      }
+    ],
+    "structured": {
+      "usage": {
+        "available": true,
+        "inputTokens": 257,
+        "outputTokens": 50,
+        "reasoningTokens": 0,
+        "totalTokens": 307
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-structured-model-raw-response",
+            "versionId": "sha256:a85677eedab8362e2b5296f77f65d777de05307e8b4dbdfee30525738ec50778"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "a85677eedab8362e2b5296f77f65d777de05307e8b4dbdfee30525738ec50778"
+          },
+          "byteLength": 842
+        },
+        "verifiedAt": "2026-11-07T18:27:57.845Z"
+      }
+    },
+    "embedding": {
+      "dimensions": 2560,
+      "batchItems": 2,
+      "usage": {
+        "available": true,
+        "inputTokens": 29
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-embedding-model-raw-response",
+            "versionId": "sha256:15f977a67594cc883f96619d2013fa594f30be98f8f9161936b907cc820b72ed"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "15f977a67594cc883f96619d2013fa594f30be98f8f9161936b907cc820b72ed"
+          },
+          "byteLength": 64576
+        },
+        "verifiedAt": "2026-11-07T18:28:01.314Z"
+      }
+    },
+    "stream": {
+      "deltaCount": 7,
+      "usage": {
+        "available": true,
+        "inputTokens": 214,
+        "outputTokens": 48,
+        "reasoningTokens": 0,
+        "totalTokens": 262
+      },
+      "evidence": {
+        "artifactRef": {
+          "kind": "diagnostic-artifact",
+          "reference": {
+            "entityId": "model-network-smoke-stream-model-raw-response",
+            "versionId": "sha256:8627d8b44adfc13c6c93fb0a5b0730d7cd51432c983c31253380ac47e2304203"
+          }
+        },
+        "content": {
+          "hash": {
+            "algorithm": "sha256",
+            "value": "8627d8b44adfc13c6c93fb0a5b0730d7cd51432c983c31253380ac47e2304203"
+          },
+          "byteLength": 2246
+        },
+        "verifiedAt": "2026-11-07T18:28:03.136Z"
+      }
+    }
+  },
+  "firstGatewayAttempt": {
+    "status": "FAIL",
+    "stage": "embedding",
+    "code": "MODEL_SERVICE_UNAVAILABLE",
+    "embeddingEndpoint": "http://192.168.13.11:11434"
+  },
+  "successfulGatewayAttempt": {
+    "embeddingEndpoint": "http://127.0.0.1:11434",
+    "serverVersion": "0.34.1",
+    "basis": "既有deployment/OPERATIONS.md已记录授权本机服务"
+  },
+  "limitations": [
+    "合成工程输入不证明案例材料语义质量",
+    "测试数据库与C04使用隔离临时实例，报告保留用量及正式引用，非生产留存副本",
+    "当前用户UI验收步骤未推进"
+  ]
+}

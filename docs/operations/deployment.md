@@ -90,6 +90,8 @@ MiniMax key 与 MinerU token 是两个独立凭据，不能互相替代。模型
 
 模型、Embedding、MinerU、评分准则和业务定义分别发布。修改评分安全边界时必须按 [评分策略示例](../../deployment/assessment-scoring-policy.example.json) 登记 `assessment-scoring` 成员并在工程绑定中引用精确版本；详细装配见原运维手册。明确要求本地 LLM 时，型号、权重、许可与主卡资源须另行批准，不能把历史记录中的候选型号当作当前部署承诺。
 
+模型部署 DTO 可登记 `tokenAccounting`（reasoning 是否计入输出、生成上限是否覆盖 reasoning、取消能力）；未登记时按历史 V1 默认读取。示例按当前网关已知行为登记，部署前须以真实端点回执核对，不能把示例当作端点能力证据。Agent 任务详情只读展示已用/最大 turn、累计加权 token 保护上限与计量质量；旧任务如实标注旧策略。
+
 MinerU 自托管服务的启动、模型校验和真实 smoke 见 [本机 MinerU 服务说明](../../deployment/mineru/README.md)；配置字段见 [mineru-config.example.json](../../deployment/mineru-config.example.json)。
 
 ## 8. 启动 API 与 Worker
@@ -170,11 +172,13 @@ node scripts/deployment/reproject-retrieval.mjs --job <重投影任务配置> --
 
 `sourceIngestionBindings` 独立于完整识别图的 `projectBindings`，每项包含 `projectId` 和精确 `policyRef`。策略正文以 `policyType: "source-ingestion"` 加入批准的 policy catalog，结构见 `deployment/source-ingestion-policy.example.json`。同一进程使用一致的任务定义与预算引用，模型部署引用须在 `models` 中明确登记；网络凭据使用秘密文件。示例使用 MiniMax-M3.1-Flash，不能将其它模型或模拟结果替代实际运行证据。
 
-资料整理v3示例采用宽松累计额度：上下文1048576 tokens、输出131072 tokens、输入8MiB、输出2MiB，最多16次模型调用、256次工具读取和30分钟活跃时间，并发仍为1。`maxOutputTokensPerInvocation` 单独控制每次输出，示例16384；旧策略未设置时为4096。累计额度不代表单次窗口或显存预分配，单次请求仍必须满足模型部署的实际上下文、输入及输出上限。部署配置应与策略匹配，本地模型的窗口、并发和运行时间须在目标硬件上实测；网络API验收不能代替本地GPU验收。修改额度须发布新策略，新任务冻结新版本，旧任务不改写或复活。
+资料整理示例使用 V2 预算：3 个 turn 主控、1048576 累计加权 token、输出权重 4，并引用统一 harness 示例；并发仍为 1，活跃时间上限 30 分钟。128K 只是单 loop 的生成保险丝，单次请求仍受模型部署登记的生成上限（示例 16384）与剩余上下文收窄，不代表单次窗口或显存预分配。部署配置应与策略匹配，本地模型的窗口、并发和运行时间须在目标硬件上实测；网络API验收不能代替本地GPU验收。修改额度须发布新策略，新任务冻结新版本，旧任务不改写或复活。
+
+新任务预算按 turn 主控的 V2 策略准备：`maxTurns`、`maxWeightedTokens`、`outputTokenWeight` 与冻结的 `harnessPolicyRef` 共同组成预算正文；harness 以 `policyType: "agent-harness"` 登记在同一策略目录，初始值见 [agent-harness-policy.example.json](../../deployment/agent-harness-policy.example.json)，各 profile 的初始矩阵见 [运维手册](../../deployment/OPERATIONS.md)。累计额度、单 loop 保险丝和端点窗口分别收窄请求。旧 V1 任务继续按原字段与台账读取；切换 V2 要发布新策略并同步资料整理回归用例，修改示例文件不等于激活当前验收实例。
 
 导入页可从已有整理任务恢复结果，刷新后显示工作区冻结的主资料和关联资料。启动响应异常时保留结果地址并可重新读取；不要反复点击开始以恢复已受理任务。基础维护宿主也提供原C08受权任务读取，助手列表不依赖完整识别图就绪。
 
-无资料理解配置时显示未配置，草稿原件和解析结果仍可读。确认整理会固定方案、逐项更正决定和原始证据；监测导入消费精确已确认修订，确定性预览通过后沿逐序列队列处理，不再次调用模型。V3 样本保留原始、有效及规范值，旧批次及快照保持原语义。发布清单迁移目标为 `000065`；升级前备份数据库和工件根，保留现有来源、转换、任务及审计。
+无资料理解配置时显示未配置，草稿原件和解析结果仍可读。确认整理会固定方案、逐项更正决定和原始证据；监测导入消费精确已确认修订，确定性预览通过后沿逐序列队列处理，不再次调用模型。V3 样本保留原始、有效及规范值，旧批次及快照保持原语义。新预算发布清单迁移目标为 `000067`；升级前备份数据库和工件根，保留现有来源、转换、任务及审计。
 
 整理确认窗口列出所选文件名，用户关闭成功回执后继续测点设置。在导入页选择本次资料关联的监测所属区段，再核对序列、指标、规范单位及换算；更改设置或区段后须重新核验预览。区段读取失败可在原位置重试。
 

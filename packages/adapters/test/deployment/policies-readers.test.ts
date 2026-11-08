@@ -764,6 +764,166 @@ describe("检索审阅策略单一预算引用", () => {
   });
 });
 
+/** D-04：统一 harness 策略固定任务预算的单 loop 保险丝与重复工具阈值。 */
+const harnessPolicy = {
+  schemaVersion: "1" as const,
+  policyRef: { entityId: "agent-harness", versionId: "v1" },
+  maxGeneratedTokensPerLoop: 131_072,
+  toolHistoryWindow: 20,
+  repeatedObservationThreshold: 4,
+  repeatedErrorNudgeThreshold: 3,
+  repeatedErrorStopThreshold: 4,
+  cycleRepetitions: 3,
+  contextHighWatermark: 0.8,
+  contextTargetWatermark: 0.6,
+  recentLoopsToKeep: 4,
+};
+
+/** D-02：V2 任务预算以 turn 主控、累计加权 token 兜底，并冻结 harness 引用。 */
+const taskBudgetV2 = {
+  schemaVersion: "2" as const,
+  policyRef: { entityId: "retrieval-review-budget", versionId: "v2" },
+  modelDeploymentRef: retrievalReviewBudget.modelDeploymentRef,
+  promptTemplateRef: retrievalReviewBudget.promptTemplateRef,
+  toolPolicyRef: retrievalReviewBudget.toolPolicyRef,
+  harnessPolicyRef: harnessPolicy.policyRef,
+  maxTurns: 3,
+  maxWeightedTokens: 524_288,
+  outputTokenWeight: 4,
+  maxCandidates: 8,
+  maxObjects: 64,
+  maxTransientRetries: 1,
+  maxConcurrentActions: 2,
+  maxWallClockMs: 600_000,
+};
+
+const harnessEntry = (overrides: Record<string, unknown> = {}) =>
+  catalogEntry({
+    policyType: "agent-harness",
+    policyRef: harnessPolicy.policyRef,
+    body: harnessPolicy,
+    ...overrides,
+  });
+
+const reviewEntryV2Budget = (overrides: Record<string, unknown> = {}) =>
+  reviewEntry({
+    body: { ...retrievalReviewPolicyV2, budgetPolicyRef: taskBudgetV2.policyRef },
+    ...overrides,
+  });
+
+const budgetEntryV2 = (overrides: Record<string, unknown> = {}) =>
+  catalogEntry({
+    policyType: "agent-task-budget",
+    policyRef: taskBudgetV2.policyRef,
+    body: taskBudgetV2,
+    ...overrides,
+  });
+
+describe("统一 harness 策略与 V2 任务预算", () => {
+  const codeOf = (run: () => unknown): string | undefined => {
+    try {
+      run();
+      return undefined;
+    } catch (error) {
+      return (error as DeploymentPolicyError).code;
+    }
+  };
+
+  it("harness 按精确引用解析并随目录冻结", () => {
+    const reader = createDeploymentPolicyCatalogReaderV1(buildCatalog([harnessEntry()]));
+    expect(reader.resolveHarnessPolicy(harnessPolicy.policyRef)).toEqual(harnessPolicy);
+    expect(Object.isFrozen(reader.resolveHarnessPolicy(harnessPolicy.policyRef))).toBe(true);
+    expect(
+      codeOf(() => reader.resolveHarnessPolicy({ entityId: "agent-harness", versionId: "v9" })),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.missing);
+  });
+
+  it("V2 预算引用未登记的 harness 时装配期失败", () => {
+    expect(
+      codeOf(() =>
+        createDeploymentPolicyCatalogReaderV1(
+          buildCatalog([reviewEntryV2Budget()], [budgetEntryV2()]),
+        ),
+      ),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.missing);
+  });
+
+  it("V2 预算按原运行接口归一，保留双控字段与被引用的 harness", () => {
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([reviewEntryV2Budget(), harnessEntry()], [budgetEntryV2()]),
+    );
+    const policy = createDeploymentPolicyResolversV1(reader).retrievalReview({
+      projectId,
+      policyRef: retrievalReviewPolicyV2.policyRef,
+    });
+    expect(policy.budgetPolicy).toEqual(taskBudgetV2);
+    expect(policy.budgetPolicy.schemaVersion).toBe("2");
+  });
+
+  it("V1 预算继续原读，不要求 harness 成员", () => {
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([reviewEntry()], [budgetEntry()]),
+    );
+    expect(
+      createDeploymentPolicyResolversV1(reader).retrievalReview({
+        projectId,
+        policyRef: retrievalReviewPolicyV2.policyRef,
+      }).budgetPolicy,
+    ).toEqual(retrievalReviewBudget);
+  });
+
+  it("同一 harness 引用登记不同正文即配置错误", () => {
+    expect(
+      codeOf(() =>
+        createDeploymentPolicyCatalogReaderV1(
+          buildCatalog([
+            harnessEntry(),
+            harnessEntry({
+              projectId: "project-rail-02",
+              body: { ...harnessPolicy, maxGeneratedTokensPerLoop: 65_536 },
+            }),
+          ]),
+        ),
+      ),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.duplicate);
+  });
+
+  it("评估评分 V2 示例与本目录 harness 示例按原 Schema 解析", () => {
+    const example = JSON.parse(
+      readFileSync(
+        new URL("../../../../deployment/assessment-scoring-policy.example.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const harness = JSON.parse(
+      readFileSync(
+        new URL("../../../../deployment/agent-harness-policy.example.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([
+        example,
+        {
+          schemaVersion: 1,
+          projectId,
+          policyType: "agent-harness",
+          policyRef: harness.policyRef,
+          approval,
+          body: harness,
+        },
+      ]),
+    );
+    const policy = reader.resolve({
+      projectId,
+      policyType: "assessment-scoring",
+      policyRef: example.policyRef,
+    });
+    if (policy.budgetPolicy.schemaVersion !== "2") throw new Error("示例必须使用 V2 预算");
+    expect(reader.resolveHarnessPolicy(policy.budgetPolicy.harnessPolicyRef)).toEqual(harness);
+  });
+});
+
 describe("检索质量门禁", () => {
   it("复用 core 逐门判定，任一门槛失败即 overall=failed", async () => {
     const gate = createDeploymentRetrievalQualityGateV1({

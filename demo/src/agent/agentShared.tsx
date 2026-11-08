@@ -9,11 +9,11 @@
  *   页面不据自身推断任何写动作已获授权；
  * - 事实缺席时呈现诚实空态并说明原因，不用原型内容填充。
  */
-import type { ReactNode } from 'react'
+import type { ReactNode } from "react";
 
-import { Card } from '../components/Card'
-import { ConfirmButton } from '../components/ConfirmButton'
-import { submitCommand } from '../api/client'
+import { Card } from "../components/Card";
+import { ConfirmButton } from "../components/ConfirmButton";
+import { submitCommand } from "../api/client";
 import type {
   ActionAvailabilityView,
   AgentBudgetView,
@@ -21,70 +21,70 @@ import type {
   AgentTaskRefView,
   KindRef,
   VersionRef,
-} from '../api/agentAuditOperations'
+} from "../api/agentAuditOperations";
 
 // ------------------------------------------------------------------ 领域枚举显示映射
 
 export const AGENT_TASK_TYPE_LABELS: Readonly<Record<string, string>> = {
-  'data-cleaning': '数据清洗与部分可用判断',
-  'knowledge-authoring': '非结构化知识编制',
-  'retrieval-review': '识别检索审阅与有界补搜',
-  'response-recommendation': '处置建议组合排序',
-  'calibration-suggestion': '偏差超限后的校准建议候选',
-}
+  "data-cleaning": "数据清洗与部分可用判断",
+  "knowledge-authoring": "非结构化知识编制",
+  "retrieval-review": "识别检索审阅与有界补搜",
+  "response-recommendation": "处置建议组合排序",
+  "calibration-suggestion": "偏差超限后的校准建议候选",
+};
 
 export const AGENT_TRIGGER_MODE_LABELS: Readonly<Record<string, string>> = {
-  embedded: '内嵌必经',
-  interactive: '交互发起',
-}
+  embedded: "内嵌必经",
+  interactive: "交互发起",
+};
 
 export const AGENT_TASK_STATUS_LABELS: Readonly<Record<string, string>> = {
-  pending: '待执行',
-  running: '执行中',
-  waiting: '等待人工确认',
-  completed: '已完成',
-  failed: '已失败',
-  cancelled: '已取消',
-}
+  pending: "待执行",
+  running: "执行中",
+  waiting: "等待人工确认",
+  completed: "已完成",
+  failed: "已失败",
+  cancelled: "已取消",
+};
 
 export const AGENT_ACTION_STATUS_LABELS: Readonly<Record<string, string>> = {
-  reserved: '已预留',
-  started: '执行中',
-  completed: '已完成',
-  failed: '失败',
-  uncertain: '结果不确定',
-}
+  reserved: "已预留",
+  started: "执行中",
+  completed: "已完成",
+  failed: "失败",
+  uncertain: "结果不确定",
+};
 
 export const AGENT_CANDIDATE_DISPOSITION_LABELS: Readonly<Record<string, string>> = {
-  pending: '待校验',
-  accepted: '接受',
-  rejected: '拒绝',
-  completed: '已完成',
-}
+  pending: "待校验",
+  accepted: "接受",
+  rejected: "拒绝",
+  completed: "已完成",
+};
 
 export const AGENT_REJECTION_CLASS_LABELS: Readonly<Record<string, string>> = {
-  repairable: '可修复',
-  terminal: '终局拒绝',
-}
+  repairable: "可修复",
+  terminal: "终局拒绝",
+};
 
 const AGENT_BRANCH_LABELS: Readonly<Record<string, string>> = {
-  'agent-task.start-task': '启动交互任务',
-  'agent-task.resume-task': '恢复任务',
-  'agent-task.cancel-task': '取消任务',
-  'agent-task.confirm-command': '确认或驳回当前提案',
-}
+  "agent-task.start-task": "启动交互任务",
+  "agent-task.resume-task": "恢复任务",
+  "agent-task.cancel-task": "取消任务",
+  "agent-task.confirm-command": "确认或驳回当前提案",
+};
 
 /** 稳定渲染顺序：四个既有写分支，与服务端返回顺序无关。 */
 export const AGENT_ACTION_BRANCHES = [
-  'agent-task.start-task',
-  'agent-task.resume-task',
-  'agent-task.cancel-task',
-  'agent-task.confirm-command',
-] as const
+  "agent-task.start-task",
+  "agent-task.resume-task",
+  "agent-task.cancel-task",
+  "agent-task.confirm-command",
+] as const;
 
 /** 枚举值缺映射时原样显示标识，不猜测语义。 */
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
-  labels[value] ?? value
+  labels[value] ?? value;
 
 // ------------------------------------------------------------------ 基础展示件
 
@@ -93,14 +93,14 @@ export function TaskStatusChip({ status }: { readonly status: string }) {
     <span className={`ag-chip ag-chip--${agentStatusTone(status)}`}>
       {label(AGENT_TASK_STATUS_LABELS, status)}
     </span>
-  )
+  );
 }
 
 function agentStatusTone(status: string): string {
-  if (status === 'completed') return 'pass'
-  if (status === 'failed' || status === 'cancelled') return 'fail'
-  if (status === 'waiting') return 'waiting'
-  return 'status'
+  if (status === "completed") return "pass";
+  if (status === "failed" || status === "cancelled") return "fail";
+  if (status === "waiting") return "waiting";
+  return "status";
 }
 
 /** 版本引用：等宽呈现 `entityId · versionId`，不可变快照语义。 */
@@ -108,8 +108,8 @@ export function VersionRefText({
   label: kind,
   reference,
 }: {
-  readonly label?: string
-  readonly reference: VersionRef
+  readonly label?: string;
+  readonly reference: VersionRef;
 }) {
   return (
     <p className="ag-version-ref">
@@ -118,25 +118,37 @@ export function VersionRefText({
         {reference.entityId} · {reference.versionId}
       </span>
     </p>
-  )
+  );
 }
 
 /** 类别引用：类别 + 精确版本，等同服务端 KindRef 原样呈现。 */
-export function KindRefText({ kind, reference }: { readonly kind: string; readonly reference: VersionRef }) {
-  return <VersionRefText label={kind} reference={reference} />
+export function KindRefText({
+  kind,
+  reference,
+}: {
+  readonly kind: string;
+  readonly reference: VersionRef;
+}) {
+  return <VersionRefText label={kind} reference={reference} />;
 }
 
-export function AgentField({ label: name, children }: { readonly label: string; readonly children: ReactNode }) {
+export function AgentField({
+  label: name,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
   return (
     <div className="ag-field">
       <dt>{name}</dt>
       <dd>{children}</dd>
     </div>
-  )
+  );
 }
 
 export function AgentFields({ children }: { readonly children: ReactNode }) {
-  return <dl className="ag-fields">{children}</dl>
+  return <dl className="ag-fields">{children}</dl>;
 }
 
 /** 分区卡：与页面其它卡片同一视觉层级。 */
@@ -145,23 +157,61 @@ export function AgentCard({
   extra,
   children,
 }: {
-  readonly title: string
-  readonly extra?: ReactNode
-  readonly children: ReactNode
+  readonly title: string;
+  readonly extra?: ReactNode;
+  readonly children: ReactNode;
 }) {
   return (
     <Card title={title} extra={extra}>
       {children}
     </Card>
-  )
+  );
 }
 
 /** 诚实空态：只说明缺席事实与真实原因，不用原型内容填充。 */
 export function AgentEmpty({ children }: { readonly children: ReactNode }) {
-  return <p className="ag-muted ag-empty">{children}</p>
+  return <p className="ag-muted ag-empty">{children}</p>;
 }
 
 // ------------------------------------------------------------------ 预算
+
+/** 计量质量：原台账枚举直译，未知值原样呈现，不猜测为实测。 */
+export const AGENT_USAGE_QUALITY_LABELS: Readonly<Record<string, string>> = {
+  reported: "服务端实测",
+  "reserved-upper-bound": "无实测，按预留上界结算",
+  mixed: "部分实测，其余按预留上界结算",
+};
+
+/**
+ * V2 执行进度：turn 是日常主控，累计加权 token 是异常兜底的保护上限。
+ * 旧任务没有这两项事实时如实说明按旧策略执行，不补默认值。
+ */
+export function AgentBudgetV2Summary({ budget }: { readonly budget: AgentBudgetView }) {
+  if (budget.policy.maxTurns === undefined || budget.ledger.startedTurns === undefined)
+    return <AgentEmpty>该任务按旧版预算策略执行，不展示轮次与累计加权用量。</AgentEmpty>;
+  return (
+    <>
+      <AgentFields>
+        <AgentField label="执行轮次">
+          <span className="mono">
+            {budget.ledger.startedTurns} / {budget.policy.maxTurns}
+          </span>
+        </AgentField>
+        <AgentField label="累计加权 Token">
+          <span className="mono">
+            {budget.ledger.usedWeightedTokens ?? 0} / {budget.policy.maxWeightedTokens ?? "—"}
+          </span>
+        </AgentField>
+        <AgentField label="计量质量">
+          {label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality ?? "unknown")}
+        </AgentField>
+      </AgentFields>
+      <p className="ag-note">
+        轮次是主控，累计加权 Token 是兜底保护上限，按输入 + 输出 × 冻结权重计。
+      </p>
+    </>
+  );
+}
 
 /**
  * 预算对照：左列原策略上限、右列原台账用量，逐项成对呈现。
@@ -170,91 +220,113 @@ export function AgentEmpty({ children }: { readonly children: ReactNode }) {
 export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetView }) {
   // 逐项对照原 C08 策略上限与原台账：输入/输出/上下文 Token 不合并，台账不重算。
   // 已用与已预留并排——预留不是已用，两者都来自原台账。
+  const v2Rows: readonly {
+    readonly label: string;
+    readonly limit: number | undefined;
+    readonly used: number;
+    readonly reserved: number;
+  }[] =
+    budget.policy.maxTurns === undefined || budget.ledger.startedTurns === undefined
+      ? []
+      : [
+          {
+            label: "执行轮次（主控）",
+            limit: budget.policy.maxTurns,
+            used: budget.ledger.startedTurns,
+            reserved: 0,
+          },
+          {
+            label: "累计加权 Token（保护上限）",
+            limit: budget.policy.maxWeightedTokens,
+            used: budget.ledger.usedWeightedTokens ?? 0,
+            reserved: budget.ledger.reservedWeightedTokens ?? 0,
+          },
+        ];
   const rows: readonly {
-    readonly label: string
-    readonly limit: number | undefined
-    readonly used: number
-    readonly reserved: number
+    readonly label: string;
+    readonly limit: number | undefined;
+    readonly used: number;
+    readonly reserved: number;
   }[] = [
     {
-      label: '模型调用',
+      label: "模型调用",
       limit: budget.policy.maxModelInvocations,
       used: budget.ledger.used.modelInvocations,
       reserved: budget.ledger.reserved.modelInvocations,
     },
     {
-      label: '工具调用',
+      label: "工具调用",
       limit: budget.policy.maxToolInvocations,
       used: budget.ledger.used.toolInvocations,
       reserved: budget.ledger.reserved.toolInvocations,
     },
     {
-      label: '输入 Token',
+      label: "输入 Token",
       limit: budget.policy.maxInputTokens,
       used: budget.ledger.used.inputTokens,
       reserved: budget.ledger.reserved.inputTokens,
     },
     {
-      label: '输出 Token',
+      label: "输出 Token",
       limit: budget.policy.maxOutputTokens,
       used: budget.ledger.used.outputTokens,
       reserved: budget.ledger.reserved.outputTokens,
     },
     {
-      label: '上下文 Token',
+      label: "上下文 Token",
       limit: budget.policy.maxContextTokens,
       used: budget.ledger.used.contextTokens,
       reserved: budget.ledger.reserved.contextTokens,
     },
     {
-      label: '输入字节',
+      label: "输入字节",
       limit: budget.policy.maxInputBytes,
       used: budget.ledger.used.inputBytes,
       reserved: budget.ledger.reserved.inputBytes,
     },
     {
-      label: '输出字节',
+      label: "输出字节",
       limit: budget.policy.maxOutputBytes,
       used: budget.ledger.used.outputBytes,
       reserved: budget.ledger.reserved.outputBytes,
     },
     {
-      label: '候选数',
+      label: "候选数",
       limit: budget.policy.maxCandidates,
       used: budget.ledger.used.candidates,
       reserved: budget.ledger.reserved.candidates,
     },
     {
-      label: '对象数',
+      label: "对象数",
       limit: budget.policy.maxObjects,
       used: budget.ledger.used.objects,
       reserved: budget.ledger.reserved.objects,
     },
     {
-      label: '补充检索',
+      label: "补充检索",
       limit: budget.policy.maxSupplementarySearches,
       used: budget.ledger.used.supplementarySearches,
       reserved: budget.ledger.reserved.supplementarySearches,
     },
     {
-      label: '修正次数',
+      label: "修正次数",
       limit: budget.policy.maxCorrections,
       used: budget.ledger.used.corrections,
       reserved: budget.ledger.reserved.corrections,
     },
     {
-      label: '瞬时重试',
+      label: "瞬时重试",
       limit: budget.policy.maxTransientRetries,
       used: budget.ledger.used.transientRetries,
       reserved: budget.ledger.reserved.transientRetries,
     },
     {
-      label: '墙钟时间（毫秒）',
+      label: "墙钟时间（毫秒）",
       limit: budget.policy.maxWallClockMs,
       used: budget.ledger.activeWallClockMs,
       reserved: 0,
     },
-  ]
+  ];
   return (
     <>
       <div className="ag-table-wrap">
@@ -268,10 +340,10 @@ export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetVie
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {[...v2Rows, ...rows].map((row) => (
               <tr key={row.label}>
                 <td>{row.label}</td>
-                <td className="mono">{row.limit ?? '不限'}</td>
+                <td className="mono">{row.limit ?? "不限"}</td>
                 <td className="mono">{row.used}</td>
                 <td className="mono">{row.reserved}</td>
               </tr>
@@ -291,30 +363,40 @@ export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetVie
           </tbody>
         </table>
       </div>
+      {budget.ledger.usageQuality === undefined ? null : (
+        <p className="ag-note">
+          计量质量：{label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality)}
+        </p>
+      )}
       <p className="ag-note">
         预算是系统强制执行的版本化硬上限，按原策略与原台账分别呈现；预算耗尽或任务失败不静默跳过、
         不扩容、不换模型，界面也不提供任何放宽上限的入口。
       </p>
     </>
-  )
+  );
 }
 
 // ------------------------------------------------------------------ 动作可用性
 
 /** 动作可用性沿既有四值语义；只读面上只可能出现业务不可用，授权判定不在此推断。 */
-const AGENT_ACTION_AVAILABILITIES = ['allowed', 'denied', 'business-unavailable', 'hidden'] as const
-type AgentActionAvailability = (typeof AGENT_ACTION_AVAILABILITIES)[number]
+const AGENT_ACTION_AVAILABILITIES = [
+  "allowed",
+  "denied",
+  "business-unavailable",
+  "hidden",
+] as const;
+type AgentActionAvailability = (typeof AGENT_ACTION_AVAILABILITIES)[number];
 
 const agentActionAvailability = (
   actions: readonly ActionAvailabilityView[],
   branch: string,
 ): AgentActionAvailability | string | null => {
-  const found = actions.find((action) => action.branch === branch)
-  if (found === undefined) return null
+  const found = actions.find((action) => action.branch === branch);
+  if (found === undefined) return null;
   return (AGENT_ACTION_AVAILABILITIES as readonly string[]).includes(found.availability)
     ? (found.availability as AgentActionAvailability)
-    : found.availability
-}
+    : found.availability;
+};
 
 /**
  * 写动作可用性：逐项呈现服务端返回的真实状态。
@@ -324,38 +406,41 @@ const agentActionAvailability = (
 export function AgentActionAvailabilityList({
   actions,
 }: {
-  readonly actions: readonly ActionAvailabilityView[]
+  readonly actions: readonly ActionAvailabilityView[];
 }) {
   return (
     <ul className="ag-availability">
       {AGENT_ACTION_BRANCHES.map((branch) => {
-        const availability = agentActionAvailability(actions, branch)
-        const reasonCode = actions.find((action) => action.branch === branch)?.reasonCode
+        const availability = agentActionAvailability(actions, branch);
+        const reasonCode = actions.find((action) => action.branch === branch)?.reasonCode;
         return (
           <li key={branch} className="ag-availability-row" data-action-branch={branch}>
             <span className="ag-availability-name">{AGENT_BRANCH_LABELS[branch] ?? branch}</span>
             <AvailabilityBadge availability={availability} />
-            {reasonCode !== undefined && <span className="mono ag-availability-reason">{reasonCode}</span>}
+            {reasonCode !== undefined && (
+              <span className="mono ag-availability-reason">{reasonCode}</span>
+            )}
           </li>
-        )
+        );
       })}
     </ul>
-  )
+  );
 }
 
 function AvailabilityBadge({
   availability,
 }: {
-  readonly availability: AgentActionAvailability | string | null
+  readonly availability: AgentActionAvailability | string | null;
 }) {
   if (availability === null) {
-    return <span className="ag-chip ag-chip--status">服务端未报告业务不可用</span>
+    return <span className="ag-chip ag-chip--status">服务端未报告业务不可用</span>;
   }
-  if (availability === 'hidden') return null
-  if (availability === 'allowed') return <span className="ag-chip ag-chip--pass">业务可执行</span>
-  if (availability === 'denied') return <span className="ag-chip ag-chip--fail">无权限</span>
-  if (availability === 'business-unavailable') return <span className="ag-chip ag-chip--fail">业务不可用</span>
-  return <span className="ag-chip ag-chip--status">{availability}</span>
+  if (availability === "hidden") return null;
+  if (availability === "allowed") return <span className="ag-chip ag-chip--pass">业务可执行</span>;
+  if (availability === "denied") return <span className="ag-chip ag-chip--fail">无权限</span>;
+  if (availability === "business-unavailable")
+    return <span className="ag-chip ag-chip--fail">业务不可用</span>;
+  return <span className="ag-chip ag-chip--status">{availability}</span>;
 }
 
 // ------------------------------------------------------------------ 深链
@@ -367,25 +452,25 @@ function AvailabilityBadge({
 export const agentTaskDetailPath = (taskRef: AgentTaskRefView): string =>
   `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?taskVersion=${encodeURIComponent(
     taskRef.reference.versionId,
-  )}`
+  )}`;
 
 // ------------------------------------------------------------------ 启动上下文
 
 const asText = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value : undefined
+  typeof value === "string" && value.length > 0 ? value : undefined;
 
 const asPayloadVersionRef = (value: unknown): VersionRef | undefined => {
-  if (typeof value !== 'object' || value === null) return undefined
-  const record = value as Record<string, unknown>
-  const entityId = asText(record.entityId)
-  const versionId = asText(record.versionId)
-  return entityId !== undefined && versionId !== undefined ? { entityId, versionId } : undefined
-}
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  const entityId = asText(record.entityId);
+  const versionId = asText(record.versionId);
+  return entityId !== undefined && versionId !== undefined ? { entityId, versionId } : undefined;
+};
 
 const asPayloadKind = (value: unknown): string | undefined =>
-  typeof value === 'object' && value !== null
+  typeof value === "object" && value !== null
     ? asText((value as Record<string, unknown>).kind)
-    : undefined
+    : undefined;
 
 /**
  * 启动上下文：只有服务端确认定义支持交互启动时才给出入口。
@@ -397,39 +482,40 @@ export function AgentLaunchPanel({
   launchContext,
   onStarted,
 }: {
-  readonly projectId: string
-  readonly taskRef: AgentTaskRefView
-  readonly launchContext?: AgentLaunchContextView
-  readonly onStarted: () => void
+  readonly projectId: string;
+  readonly taskRef: AgentTaskRefView;
+  readonly launchContext?: AgentLaunchContextView;
+  readonly onStarted: () => void;
 }) {
-  if (launchContext === undefined) return <AgentEmpty>正在读取启动上下文…</AgentEmpty>
+  if (launchContext === undefined) return <AgentEmpty>正在读取启动上下文…</AgentEmpty>;
   if (!launchContext.supported) {
     return (
       <div className="ag-launch">
         <AgentEmpty>
-          当前任务定义的启动上下文不可用（{launchContext.reasonCode ?? '未返回原因码'}），不提供交互启动入口。
+          当前任务定义的启动上下文不可用（{launchContext.reasonCode ?? "未返回原因码"}
+          ），不提供交互启动入口。
         </AgentEmpty>
       </div>
-    )
+    );
   }
-  const payload = launchContext.payload ?? {}
-  const frozenInputRef = asPayloadVersionRef(payload.frozenInputRef)
-  const frozenInputKind = asPayloadKind(payload.frozenInputRef)
+  const payload = launchContext.payload ?? {};
+  const frozenInputRef = asPayloadVersionRef(payload.frozenInputRef);
+  const frozenInputKind = asPayloadKind(payload.frozenInputRef);
   const refText = (value: unknown, fallback: VersionRef): string => {
-    const parsed = asPayloadVersionRef(value)
+    const parsed = asPayloadVersionRef(value);
     return parsed === undefined
       ? `${fallback.entityId} · ${fallback.versionId}`
-      : `${parsed.entityId} · ${parsed.versionId}`
-  }
+      : `${parsed.entityId} · ${parsed.versionId}`;
+  };
   const summary = [
     `工程：${projectId}`,
     `来源任务：${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
     `任务类型：${asText(payload.taskType) ?? taskRef.taskType}`,
-    `触发方式：${asText(payload.triggerMode) ?? '未返回'}`,
+    `触发方式：${asText(payload.triggerMode) ?? "未返回"}`,
     `冻结输入：${
       frozenInputRef === undefined
-        ? '未返回'
-        : `${frozenInputKind ?? '引用'} ${frozenInputRef.entityId} · ${frozenInputRef.versionId}`
+        ? "未返回"
+        : `${frozenInputKind ?? "引用"} ${frozenInputRef.entityId} · ${frozenInputRef.versionId}`
     }`,
     `模型部署：${refText(payload.modelDeploymentRef, taskRef.modelDeploymentRef)}`,
     `提示模板：${refText(payload.promptTemplateRef, taskRef.promptTemplateRef)}`,
@@ -437,8 +523,8 @@ export function AgentLaunchPanel({
     `预算策略：${refText(payload.budgetPolicyRef, taskRef.budgetPolicyRef)}`,
     `增量类型 Schema：${refText(payload.incrementSchemaRef, taskRef.incrementSchemaRef)}`,
     `校验策略：${refText(payload.validationPolicyRef, taskRef.validationPolicyRef)}`,
-    '资源预算随预算策略版本冻结，本页不放宽任何上限。',
-  ]
+    "资源预算随预算策略版本冻结，本页不放宽任何上限。",
+  ];
   return (
     <div className="ag-launch">
       <ConfirmButton
@@ -448,42 +534,42 @@ export function AgentLaunchPanel({
         onConfirm={async () => {
           await submitCommand({
             projectId,
-            branch: 'agent-task.start-task',
+            branch: "agent-task.start-task",
             payload: payload as Record<string, unknown>,
-          })
-          onStarted()
+          });
+          onStarted();
         }}
       />
       <p className="ag-note">
         启动载荷由服务端按已登记定义与来源任务的冻结输入生成，确认后仍由原启动端口复验定义、上下文与预算。
       </p>
     </div>
-  )
+  );
 }
 
 // ------------------------------------------------------------------ 提案与结果
 
 export function AgentProposalPanel({
   proposal,
-  targetRefLabel = '目标',
+  targetRefLabel = "目标",
 }: {
   readonly proposal?: {
-    readonly commandProposalRef: KindRef
-    readonly targetRef: KindRef
-    readonly expectedTargetVersion: VersionRef
-    readonly expectedEffect: string
-    readonly proposedAt: string
-  }
-  readonly targetRefLabel?: string
+    readonly commandProposalRef: KindRef;
+    readonly targetRef: KindRef;
+    readonly expectedTargetVersion: VersionRef;
+    readonly expectedEffect: string;
+    readonly proposedAt: string;
+  };
+  readonly targetRefLabel?: string;
 }) {
   if (proposal === undefined) {
-    return <AgentEmpty>当前任务没有待确认的交互提案。</AgentEmpty>
+    return <AgentEmpty>当前任务没有待确认的交互提案。</AgentEmpty>;
   }
   return (
     <AgentFields>
       <AgentField label="提案标识">
         <span className="mono">
-          {proposal.commandProposalRef.reference.entityId} ·{' '}
+          {proposal.commandProposalRef.reference.entityId} ·{" "}
           {proposal.commandProposalRef.reference.versionId}
         </span>
       </AgentField>
@@ -504,5 +590,5 @@ export function AgentProposalPanel({
         <span className="mono">{proposal.proposedAt}</span>
       </AgentField>
     </AgentFields>
-  )
+  );
 }

@@ -54,6 +54,7 @@ import {
   readBoundedBytes,
   ResponseBodyLimitError,
   structuredTokenLimits,
+  boundedGenerationTokens,
   usageCounts,
   usageFromWire,
   type ParentArtifactPreflightV1,
@@ -360,6 +361,12 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
     let control: CallControl | undefined;
     try {
       config = this.#deploymentFor(request, "completeStructured");
+      request.maxOutputTokens = boundedGenerationTokens(
+        request,
+        config.maxOutputTokens,
+        config.contextWindowTokens,
+        0,
+      );
       const limits = structuredTokenLimits(request, config.contextWindowTokens);
       this.#assertBudget(request, config, inputBytesForMessages(request.messages));
       const jsonSchema = this.#toJsonSchema(request, outputSchema);
@@ -368,7 +375,19 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
       if (control.reason() === "caller")
         throw this.#error(request, "MODEL_ABORTED", "request.cancelled", false);
       await this.#ensureReady(request, config, control);
-      const inputTokens = await this.#preflightTokens(request, config, control);
+      const inputTokens = await this.#preflightTokens(request, config, control, {
+        response_format: { type: "json_schema", schema: jsonSchema },
+      });
+      request.maxOutputTokens = boundedGenerationTokens(
+        request,
+        config.maxOutputTokens,
+        config.contextWindowTokens,
+        inputTokens,
+      );
+      if (request.maxOutputTokens < 1)
+        throw this.#error(request, "MODEL_CONTEXT_EXCEEDED", "chat.task-token-quota", false, {
+          counts: { inputTokens },
+        });
       if (limits.maxInputTokens !== undefined && inputTokens > limits.maxInputTokens)
         throw this.#error(request, "MODEL_CONTEXT_EXCEEDED", "chat.input-quota", false, {
           counts: { inputTokens },
@@ -420,6 +439,16 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
       if (!response.ok)
         throw this.#httpError(request, response.status, "chat.http", raw.ref, raw.bytes.byteLength);
       const parsed = this.#parseChatResponse(request, raw.bytes, raw.ref, "chat.complete");
+      if (parsed.finishReason === "length" && request.tokenBudget !== undefined)
+        throw this.#error(
+          request,
+          "MODEL_CONTEXT_EXCEEDED",
+          request.maxOutputTokens === requestInput.maxOutputTokens
+            ? "chat.loop-generation-limit"
+            : "chat.endpoint-generation-limit",
+          false,
+          { rawResponseRef: raw.ref, counts: usageCounts(parsed.usage) },
+        );
       this.#assertUsageBudget(request, limits, parsed.usage, raw.ref);
       if (parsed.finishReason !== "stop") {
         throw this.#error(request, "MODEL_STRUCTURE_INVALID", "chat.finish", false, {
@@ -1072,6 +1101,11 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
     const outputTokens = usage.outputTokens ?? 0;
     if (
       inputTokens + outputTokens <= limits.maxContextTokens &&
+      (!("maxOutputTokens" in request) || outputTokens <= request.maxOutputTokens) &&
+      (!("tokenBudget" in request) ||
+        request.tokenBudget === undefined ||
+        inputTokens + request.tokenBudget.outputTokenWeight * outputTokens <=
+          request.tokenBudget.maxWeightedTokens) &&
       (limits.maxInputTokens === undefined || inputTokens <= limits.maxInputTokens)
     )
       return;
@@ -1266,8 +1300,9 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
     request: StructuredCompletionRequestV1 | ConversationRequestV1,
     config: FrozenLlamaCppDeploymentConfigV1,
     control: CallControl,
+    protocol: Record<string, unknown> = {},
   ): Promise<number> {
-    const payload = this.#chatPayload(request, config, {});
+    const payload = this.#chatPayload(request, config, protocol);
     const response = await this.#fetchResponse(
       request,
       config,
@@ -1469,10 +1504,14 @@ export class LlamaCppModelGateway implements ModelGatewayPortV1 {
         counts: usageCounts(usageFromWire(parsed.usage)),
       });
     }
+    const config = this.#deploymentFor(request, "completeStructured");
     return {
       content: choice.message.content,
       finishReason: choice.finish_reason,
-      usage: usageFromWire(parsed.usage),
+      usage: usageFromWire(
+        parsed.usage,
+        config.tokenAccounting?.reasoningTokensIncludedInOutput ?? true,
+      ),
     };
   }
 

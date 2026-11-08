@@ -71,6 +71,12 @@ export const AGENT_REJECTION_CLASS_LABELS: Readonly<Record<string, string>> = {
   terminal: "终局拒绝",
 };
 
+/** 新增闭环错误码的简短中文；未登记的码原样显示，不猜测语义。 */
+export const AGENT_ERROR_CODE_LABELS: Readonly<Record<string, string>> = {
+  AGENT_LOOP_GENERATION_LIMIT: "单次生成超限",
+  AGENT_TOOL_LOOP_DETECTED: "工具循环已熔断",
+};
+
 const AGENT_BRANCH_LABELS: Readonly<Record<string, string>> = {
   "agent-task.start-task": "启动交互任务",
   "agent-task.resume-task": "恢复任务",
@@ -179,6 +185,39 @@ export function AgentEmpty({ children }: { readonly children: ReactNode }) {
 
 // ------------------------------------------------------------------ 预算
 
+/** 计量质量：原台账枚举直译，未知值原样呈现，不猜测为实测。 */
+export const AGENT_USAGE_QUALITY_LABELS: Readonly<Record<string, string>> = {
+  reported: "服务端实测",
+  "reserved-upper-bound": "无实测，按预留上界结算",
+  mixed: "部分实测，其余按预留上界结算",
+};
+
+/**
+ * V2 执行进度：turn 是日常主控，累计加权 token 是异常兜底的保护上限。
+ * 旧任务没有这两项事实时如实说明按旧策略执行，不补默认值。
+ */
+export function AgentBudgetV2Summary({ budget }: { readonly budget: AgentBudgetView }) {
+  if (budget.policy.maxTurns === undefined || budget.ledger.startedTurns === undefined)
+    return <AgentEmpty>旧版预算策略</AgentEmpty>;
+  return (
+    <AgentFields>
+      <AgentField label="执行轮次">
+        <span className="mono">
+          {budget.ledger.startedTurns} / {budget.policy.maxTurns}
+        </span>
+      </AgentField>
+      <AgentField label="累计加权 Token（保护上限）">
+        <span className="mono">
+          {budget.ledger.usedWeightedTokens ?? 0} / {budget.policy.maxWeightedTokens ?? "—"}
+        </span>
+      </AgentField>
+      <AgentField label="计量质量">
+        {label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality ?? "unknown")}
+      </AgentField>
+    </AgentFields>
+  );
+}
+
 /**
  * 预算对照：左列原策略上限、右列原台账用量，逐项成对呈现。
  * 输入/输出/上下文 Token 不合并；台账不重算、不折算成单一「总预算」。
@@ -186,6 +225,28 @@ export function AgentEmpty({ children }: { readonly children: ReactNode }) {
 export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetView }) {
   // 逐项对照原 C08 策略上限与原台账：输入/输出/上下文 Token 不合并，台账不重算。
   // 已用与已预留并排——预留不是已用，两者都来自原台账。
+  const v2Rows: readonly {
+    readonly label: string;
+    readonly limit: number | undefined;
+    readonly used: number;
+    readonly reserved: number;
+  }[] =
+    budget.policy.maxTurns === undefined || budget.ledger.startedTurns === undefined
+      ? []
+      : [
+          {
+            label: "执行轮次（主控）",
+            limit: budget.policy.maxTurns,
+            used: budget.ledger.startedTurns,
+            reserved: 0,
+          },
+          {
+            label: "累计加权 Token（保护上限）",
+            limit: budget.policy.maxWeightedTokens,
+            used: budget.ledger.usedWeightedTokens ?? 0,
+            reserved: budget.ledger.reservedWeightedTokens ?? 0,
+          },
+        ];
   const rows: readonly {
     readonly label: string;
     readonly limit: number | undefined;
@@ -284,7 +345,7 @@ export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetVie
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {[...v2Rows, ...rows].map((row) => (
               <tr key={row.label}>
                 <td>{row.label}</td>
                 <td className="mono">{row.limit ?? "不限"}</td>
@@ -307,6 +368,11 @@ export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetVie
           </tbody>
         </table>
       </div>
+      {budget.ledger.usageQuality === undefined ? null : (
+        <p className="ag-note">
+          计量质量：{label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality)}
+        </p>
+      )}
       <p className="ag-note">
         预算是系统强制执行的版本化硬上限，按原策略与原台账分别呈现；预算耗尽或任务失败不静默跳过、
         不扩容、不换模型，界面也不提供任何放宽上限的入口。

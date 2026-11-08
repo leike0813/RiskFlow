@@ -19,10 +19,13 @@ import {
 import {
   RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
   RiskCandidateFinalizationResultRowV1Schema,
+  RiskCandidateGenerationExecutionV1Schema,
   StandardizedRiskRecordWriteV1Schema,
   type RiskCandidateFinalizationResultRowV1,
+  type RiskCandidateGenerationExecutionV1,
   type StandardizedRiskRecordWriteV1,
 } from "@riskflow/core/identification/candidate-finalization";
+import { emptyAgentBudgetUsage } from "@riskflow/core/agent-runtime";
 import type {
   AtomicCommandV1,
   AtomicCommitReceiptV1,
@@ -1857,5 +1860,155 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
       ["BUSINESS_BLOCKED", "trace-source-overflow"],
       ["BUSINESS_BLOCKED", "trace-mechanism-overflow"],
     ]);
+  }, 90_000);
+});
+
+/**
+ * D-06/D-10 专用执行台账：全部操作都经真实 `riskflow_app` 连接与 C03 事务上下文，
+ * 不使用 migrator 冒充应用角色。
+ */
+describe("PostgreSQL RI-S57 generation execution ledger", () => {
+  let ledgerFixture: RiskCandidateFinalizationTestFixture | undefined;
+  const EXECUTION_ID = "generation-execution-ledger";
+
+  beforeAll(async () => {
+    ledgerFixture = await startRiskCandidateFinalizationFixture();
+  }, 120_000);
+
+  afterAll(async () => {
+    await ledgerFixture?.close();
+  });
+
+  const executionState = (
+    casVersion: number,
+    reservedWeightedTokens: number,
+  ): RiskCandidateGenerationExecutionV1 =>
+    RiskCandidateGenerationExecutionV1Schema.parse({
+      schemaVersion: RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
+      projectId: PROJECT_ID,
+      executionId: EXECUTION_ID,
+      commandId: "command-assemble-ledger",
+      workItemRef: refOf("identification-work-item", "work-item-ledger"),
+      inputSnapshotRef: refOf("identification-input-snapshot", "input-snapshot-ledger"),
+      modelContextArtifactSetRef: refOf("model-context-artifact-set", "model-context-ledger"),
+      generationPolicyRef: plainRef("generation-policy"),
+      budgetPolicyRef: plainRef("budget-policy"),
+      harnessPolicyRef: plainRef("harness-policy"),
+      ledger: {
+        schemaVersion: "2",
+        startedTurns: 1,
+        usedWeightedTokens: 0,
+        reservedWeightedTokens,
+        usageQuality: "reported",
+        reserved: { ...emptyAgentBudgetUsage(), inputTokens: 200, outputTokens: 200 },
+        used: emptyAgentBudgetUsage(),
+        activeWallClockMs: 0,
+        currentConcurrency: 0,
+        ledgerVersion: casVersion,
+        changedAt: TIMESTAMP,
+      },
+      turnNumber: 1,
+      loopNumber: 1,
+      phase: "awaiting-model",
+      responseArtifactRefs: [],
+      casVersion,
+    });
+
+  const throughTransaction = async <T>(
+    commandId: string,
+    handler: (context: unknown) => Promise<T>,
+  ): Promise<T> => {
+    let value: T | undefined;
+    await ledgerFixture!.transactionUnit.execute(
+      {
+        projectId: PROJECT_ID,
+        commandKind: "identification.candidate-generation.ledger",
+        commandId,
+        idempotencyKey: commandId,
+        payload: { executionId: EXECUTION_ID },
+        actorRef: ACTOR_ID,
+        authorizationContextRef: refOf("authorization-context", "authorization-context-ledger"),
+        issuedAt: TIMESTAMP,
+      } as AtomicCommandV1,
+      async (context) => {
+        value = await handler(context);
+        return {
+          resultRef: refOf("identification-work-item", "work-item-ledger"),
+          audit: {
+            auditEntryId: `${commandId}:audit`,
+            projectId: PROJECT_ID,
+            action: "identification.candidate-generation.ledger",
+            targetRef: refOf("identification-work-item", "work-item-ledger"),
+            actorRef: ACTOR_ID,
+            authorizationContextRef: refOf("authorization-context", "authorization-context-ledger"),
+            occurredAt: TIMESTAMP,
+            recordedAt: TIMESTAMP,
+            version: plainRef(EXECUTION_ID),
+          },
+          events: [],
+        };
+      },
+    );
+    if (value === undefined) throw new Error("ledger transaction did not run");
+    return value;
+  };
+
+  it("以 app 角色原子预留、拒绝过期 CAS 并在结算后释放预留", async () => {
+    const identity = await sql<{ current_user: string }>`SELECT current_user`.execute(
+      ledgerFixture!.runtime.db,
+    );
+    expect(identity.rows[0]?.current_user).toBe("riskflow_app");
+
+    const reserved = await throughTransaction("ledger-reserve-1", (context) =>
+      ledgerFixture!.adapter.reserveLoop(
+        {
+          projectId: PROJECT_ID,
+          executionId: EXECUTION_ID,
+          execution: executionState(2, 1_000),
+          expectedCasVersion: 1,
+        },
+        context,
+      ),
+    );
+    expect(reserved.kind).toBe("reserved");
+    expect(
+      (await ledgerFixture!.adapter.read({ projectId: PROJECT_ID, executionId: EXECUTION_ID }))
+        ?.casVersion,
+    ).toBe(2);
+
+    const stale = await throughTransaction("ledger-reserve-stale", (context) =>
+      ledgerFixture!.adapter.reserveLoop(
+        {
+          projectId: PROJECT_ID,
+          executionId: EXECUTION_ID,
+          execution: executionState(2, 2_000),
+          expectedCasVersion: 1,
+        },
+        context,
+      ),
+    );
+    expect(stale.kind).toBe("conflict");
+
+    const settled = await throughTransaction("ledger-settle-1", (context) =>
+      ledgerFixture!.adapter.settleLoop(
+        {
+          projectId: PROJECT_ID,
+          executionId: EXECUTION_ID,
+          execution: {
+            ...executionState(3, 0),
+            phase: "awaiting-validation",
+          },
+          expectedCasVersion: 2,
+        },
+        context,
+      ),
+    );
+    expect(settled.kind).toBe("settled");
+    const stored = await ledgerFixture!.adapter.read({
+      projectId: PROJECT_ID,
+      executionId: EXECUTION_ID,
+    });
+    expect(stored?.ledger.reservedWeightedTokens).toBe(0);
+    expect(stored?.phase).toBe("awaiting-validation");
   }, 90_000);
 });

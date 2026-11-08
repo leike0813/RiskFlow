@@ -94,6 +94,88 @@ const gateway = (
   });
 
 describe("network API model gateway", () => {
+  it.each([true, false])(
+    "counts reasoning according to the frozen endpoint specification: included=%s",
+    async (included) => {
+      const config = {
+        ...chatDeployment(),
+        tokenAccounting: {
+          reasoningTokensIncludedInOutput: included,
+          generationLimitIncludesReasoning: true,
+          cancellation: "connection-only" as const,
+        },
+      };
+      const fetcher = new ScriptedFetch();
+      fetcher.enqueue(
+        jsonResponse({
+          model: config.modelId,
+          choices: [{ index: 0, message: { content: '{"risk":"stable"}' }, finish_reason: "stop" }],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: included ? 12 : 2,
+            total_tokens: 112,
+            completion_tokens_details: { reasoning_tokens: 10 },
+          },
+        }),
+      );
+      const result = await gateway(fetcher, [config]).completeStructured(
+        {
+          ...structuredRequest(),
+          modelDeploymentRef: config.deploymentRef,
+          maxOutputTokens: 131072,
+          tokenBudget: { maxWeightedTokens: 524288, outputTokenWeight: 4 },
+        },
+        z.strictObject({ risk: z.string() }),
+      );
+      expect(result.usage).toMatchObject({
+        inputTokens: 100,
+        outputTokens: 12,
+        reasoningTokens: 10,
+      });
+      expect(JSON.parse(fetcher.calls[0]!.body!).max_tokens).toBe(config.maxOutputTokens);
+    },
+  );
+  it("keeps missing usage explicit and distinguishes the loop fuse from the endpoint limit", async () => {
+    const config = chatDeployment();
+    const fetcher = new ScriptedFetch();
+    const wire = {
+      model: config.modelId,
+      choices: [{ index: 0, message: { content: '{"risk":"stable"}' }, finish_reason: "stop" }],
+    };
+    fetcher.enqueue(jsonResponse(wire));
+    const request = {
+      ...structuredRequest(),
+      modelDeploymentRef: config.deploymentRef,
+      maxOutputTokens: 100,
+      tokenBudget: { maxWeightedTokens: 524288, outputTokenWeight: 4 },
+    };
+    const result = await gateway(fetcher).completeStructured(
+      request,
+      z.strictObject({ risk: z.string() }),
+    );
+    expect(result.usage.available).toBe(false);
+    fetcher.enqueue(
+      jsonResponse({ ...wire, choices: [{ ...wire.choices[0], finish_reason: "length" }] }),
+    );
+    await expect(
+      gateway(fetcher).completeStructured(request, z.strictObject({ risk: z.string() })),
+    ).rejects.toMatchObject({
+      code: "MODEL_CONTEXT_EXCEEDED",
+      stage: "chat.loop-generation-limit",
+    });
+    fetcher.enqueue(
+      jsonResponse({ ...wire, choices: [{ ...wire.choices[0], finish_reason: "length" }] }),
+    );
+    await expect(
+      gateway(fetcher).completeStructured(
+        { ...request, maxOutputTokens: 131072 },
+        z.strictObject({ risk: z.string() }),
+      ),
+    ).rejects.toMatchObject({
+      code: "MODEL_CONTEXT_EXCEEDED",
+      stage: "chat.endpoint-generation-limit",
+    });
+  });
   const resultCall = (args = '{"risk":"stable"}', name = "emit_result") => ({
     id: "result-call-1",
     type: "function",

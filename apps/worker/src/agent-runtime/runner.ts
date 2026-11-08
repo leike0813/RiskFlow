@@ -12,6 +12,17 @@ import {
   emptyAgentBudgetUsage,
   makeAgentError,
   normalizeAgentActionUsage,
+  agentRequestTokenLimits,
+  agentTaskBudgetProgress,
+  agentToolCallIdentity,
+  observeAgentToolInteraction,
+  repeatsNudgedToolCall,
+  projectAgentContext,
+  AgentHarnessPolicyV1Schema,
+  type AgentHarnessPolicyV1,
+  type AgentExecutionStateV1,
+  type AgentTranscriptEntryV1,
+  type AgentContextEntry,
   primaryReferenceFromAgentTaskResult,
   type AgentBudgetUsageV1,
   type AgentCandidateVersionV1,
@@ -60,7 +71,7 @@ export interface AgentCompletedToolCallV1 {
   readonly observationArtifactRef: ArtifactRefV1;
 }
 
-/** 模型步上下文只提供已完成的工具事实；数组长度由原任务硬工具预算约束，不另设上限。 */
+/** 模型步上下文只提供同任务已完成的工具事实。 */
 export interface AgentModelStepContextV1 {
   readonly previousObservationArtifactRef?: ArtifactRefV1;
   readonly completedToolCalls?: ReadonlyArray<AgentCompletedToolCallV1>;
@@ -94,6 +105,18 @@ export interface AgentStepOutcomeV1 {
 }
 
 export interface AgentRuntimeRunnerOptionsV1 {
+  readonly readToolObservation?: (
+    task: AgentTaskSnapshotV1,
+    ref: ArtifactRefV1,
+  ) => Promise<unknown>;
+  readonly resolveHarnessPolicy?: (ref: VersionReference) => AgentHarnessPolicyV1;
+  readonly modelContextLimits?: (ref: VersionReference) => {
+    maxInputTokens: number;
+    maxInputBytes: number;
+    maxMessages: number;
+    maxOutputTokens: number;
+    countInputTokens?: (messages: StructuredCompletionRequestV1["messages"]) => number;
+  };
   readonly store: AgentTaskExecutionStoreV1;
   readonly registry: AgentTaskDefinitionRegistry;
   readonly workerId: string;
@@ -206,9 +229,17 @@ const usageFromModel = (
   response: StructuredCompletionResultV1<unknown>,
   messages: StructuredCompletionRequestV1["messages"],
   reserved: AgentBudgetUsageV1,
+  outputWeight?: number,
 ): AgentBudgetUsageV1 => {
-  const inputTokens = response.usage.inputTokens ?? reserved.inputTokens;
-  const outputTokens = response.usage.outputTokens ?? reserved.outputTokens;
+  let inputTokens = response.usage.inputTokens ?? reserved.inputTokens;
+  let outputTokens = response.usage.outputTokens ?? reserved.outputTokens;
+  if (outputWeight !== undefined) {
+    const upper = reserved.inputTokens + outputWeight * reserved.outputTokens;
+    if (response.usage.outputTokens === undefined && response.usage.inputTokens !== undefined)
+      outputTokens = Math.max(0, Math.floor((upper - inputTokens) / outputWeight));
+    else if (response.usage.inputTokens === undefined)
+      inputTokens = Math.max(0, upper - outputWeight * outputTokens);
+  }
   return {
     ...emptyAgentBudgetUsage(),
     modelInvocations: 1,
@@ -618,6 +649,13 @@ export class AgentRuntimeRunner {
     let actionId = actionIdFor(taskRef, sequence);
     let definition: AgentTaskDefinitionV1;
     let intentRecorded = false;
+    let harness: AgentHarnessPolicyV1 | undefined;
+    let modelTemplate: AgentModelStepRequestV1 | undefined;
+    let contextEntries: AgentContextEntry[] = [];
+    let pendingEntries: AgentTranscriptEntryV1[] = [];
+    let nextExecution: AgentExecutionStateV1 | undefined;
+    let usageQuality: "reported" | "reserved-upper-bound" = "reported";
+    let reservedUsage: AgentBudgetUsageV1 | undefined;
     const operationController = new AbortController();
     const abortOperation = () => operationController.abort();
     if (signal.aborted) operationController.abort();
@@ -638,6 +676,9 @@ export class AgentRuntimeRunner {
       actionEvidenceRef = undefined;
       actionUsage = undefined;
       actionRawResponseRef = undefined;
+      reservedUsage = undefined;
+      pendingEntries = [];
+      nextExecution = undefined;
     };
     const throwLeaseFailure = () => {
       if (wallClockExceeded)
@@ -694,35 +735,139 @@ export class AgentRuntimeRunner {
       task: AgentTaskSnapshotV1,
       actionType: AgentTaskActionV1["actionType"],
       toolUsage: Partial<AgentBudgetUsageV1> | undefined,
-    ): Partial<AgentBudgetUsageV1> =>
-      actionType === "model-invocation"
+    ): Partial<AgentBudgetUsageV1> => {
+      const policy = task.budgetPolicy;
+      if (policy.schemaVersion === "2")
+        return {
+          objects: remaining(task, "objects", policy.maxObjects),
+          ...(actionType === "model-invocation"
+            ? { candidates: remaining(task, "candidates", policy.maxCandidates) }
+            : toolUsage),
+        };
+      return actionType === "model-invocation"
         ? {
             inputTokens: remaining(
               task,
               "inputTokens",
-              task.budgetPolicy.maxInputTokens ?? task.budgetPolicy.maxContextTokens,
+              policy.maxInputTokens ?? policy.maxContextTokens,
             ),
-            contextTokens: remaining(task, "contextTokens", task.budgetPolicy.maxContextTokens),
-            inputBytes: remaining(task, "inputBytes", task.budgetPolicy.maxInputBytes),
-            outputBytes: remaining(task, "outputBytes", task.budgetPolicy.maxOutputBytes),
-            candidates: remaining(task, "candidates", task.budgetPolicy.maxCandidates),
-            objects: remaining(task, "objects", task.budgetPolicy.maxObjects),
-            corrections: remaining(task, "corrections", task.budgetPolicy.maxCorrections),
+            contextTokens: remaining(task, "contextTokens", policy.maxContextTokens),
+            inputBytes: remaining(task, "inputBytes", policy.maxInputBytes),
+            outputBytes: remaining(task, "outputBytes", policy.maxOutputBytes),
+            candidates: remaining(task, "candidates", policy.maxCandidates),
+            objects: remaining(task, "objects", policy.maxObjects),
+            corrections: remaining(task, "corrections", policy.maxCorrections),
           }
         : maxUsage(toolUsage, {
-            inputBytes: remaining(task, "inputBytes", task.budgetPolicy.maxInputBytes),
-            outputBytes: remaining(task, "outputBytes", task.budgetPolicy.maxOutputBytes),
-            objects: remaining(task, "objects", task.budgetPolicy.maxObjects),
+            inputBytes: remaining(task, "inputBytes", policy.maxInputBytes),
+            outputBytes: remaining(task, "outputBytes", policy.maxOutputBytes),
+            objects: remaining(task, "objects", policy.maxObjects),
             supplementarySearches: remaining(
               task,
               "supplementarySearches",
-              task.budgetPolicy.maxSupplementarySearches,
+              policy.maxSupplementarySearches,
             ),
-            corrections: remaining(task, "corrections", task.budgetPolicy.maxCorrections),
+            corrections: remaining(task, "corrections", policy.maxCorrections),
           });
+    };
+    const saveExecution = async (
+      execution: AgentExecutionStateV1,
+      entries: AgentTranscriptEntryV1[] = [],
+    ) => {
+      if (this.#options.store.saveExecution === undefined)
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_POLICY_MISMATCH",
+            category: "policy",
+            stage: "worker.execution-store",
+            taskRef,
+          }),
+        );
+      currentTask = await this.#options.store.saveExecution({
+        taskRef,
+        workerId: claim.workerId,
+        leaseToken: claim.leaseToken,
+        execution,
+        entries,
+        expectedSequence: currentTask.execution?.lastTranscriptSequence ?? 0,
+        now: this.#now(),
+      });
+    };
+    const appendMessage = async (
+      kind: AgentTranscriptEntryV1["kind"],
+      content: unknown,
+      role: "system" | "user" | "assistant",
+      required: boolean,
+      summary?: unknown,
+      toolCall?: AgentCompletedToolCallV1,
+    ) => {
+      const execution = nextExecution ?? currentTask.execution;
+      if (execution === undefined) return;
+      const sequence = execution.lastTranscriptSequence + 1;
+      if (kind === "validation-feedback" || (kind === "assistant" && required))
+        contextEntries = contextEntries.map((entry) =>
+          entry.required && entry.message.role !== "system" && entry.loopNumber > 0
+            ? { ...entry, required: false }
+            : entry,
+        );
+      const message = {
+        role,
+        content: typeof content === "string" ? content : JSON.stringify(content),
+      };
+      const entry: AgentContextEntry = {
+        sequence,
+        turnNumber: execution.turnNumber,
+        loopNumber: execution.loopNumber,
+        message,
+        required,
+        ...(summary === undefined ? {} : { summary: { role, content: JSON.stringify(summary) } }),
+      };
+      const contentArtifactRef = await this.#persistJson(
+        currentTask,
+        `${actionId}:transcript:${sequence}`,
+        "agent-transcript",
+        { entry, ...(toolCall === undefined ? {} : { toolCall }) },
+        operationController.signal,
+      );
+      pendingEntries.push({
+        sequence,
+        turnNumber: execution.turnNumber,
+        loopNumber: execution.loopNumber,
+        kind,
+        contentArtifactRef,
+        actionId,
+      });
+      contextEntries.push(entry);
+      nextExecution = { ...execution, lastTranscriptSequence: sequence };
+    };
+    const executionResult = () =>
+      currentTask.budgetPolicy.schemaVersion === "2"
+        ? {
+            ...(nextExecution === undefined ? {} : { execution: nextExecution }),
+            entries: pendingEntries,
+            usageQuality,
+          }
+        : {};
     try {
       this.#options.onAction?.(actionId);
       definition = this.#options.registry.get(taskRef.taskType);
+      if (currentTask.budgetPolicy.schemaVersion === "2") {
+        harness = AgentHarnessPolicyV1Schema.parse(
+          this.#options.resolveHarnessPolicy?.(currentTask.budgetPolicy.harnessPolicyRef),
+        );
+        if (
+          harness.policyRef.entityId !== currentTask.budgetPolicy.harnessPolicyRef.entityId ||
+          harness.policyRef.versionId !== currentTask.budgetPolicy.harnessPolicyRef.versionId
+        )
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_POLICY_MISMATCH",
+              category: "policy",
+              stage: "worker.harness-reference",
+              taskRef,
+            }),
+          );
+      }
       await this.#options.store.verifyWorker(currentTask, currentTask.envelope.commandId);
       if (operationController.signal.aborted || currentTask.state.cancelRequested) {
         await this.#options.store.releaseLease({
@@ -745,6 +890,66 @@ export class AgentRuntimeRunner {
             readonly validation: AgentCandidateVersionV1["validation"];
           }
         | undefined;
+      if (harness !== undefined && currentTask.execution !== undefined) {
+        if (this.#options.store.readTranscript === undefined)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_POLICY_MISMATCH",
+              category: "policy",
+              stage: "worker.transcript-store",
+              taskRef,
+            }),
+          );
+        let afterSequence = 0;
+        if (currentTask.execution.currentProjectionRef !== undefined) {
+          const projection = (await this.#readJson(
+            currentTask,
+            actionId,
+            currentTask.execution.currentProjectionRef,
+            "agent-transcript",
+            operationController.signal,
+          )) as {
+            entries: AgentContextEntry[];
+            throughSequence: number;
+            actionSequence: number;
+            completedToolCalls: AgentCompletedToolCallV1[];
+          };
+          contextEntries = projection.entries;
+          afterSequence = projection.throughSequence;
+          sequence = projection.actionSequence;
+          completedToolCalls.push(...projection.completedToolCalls);
+        }
+        for (;;) {
+          const page = await this.#options.store.readTranscript({
+            taskRef,
+            afterSequence,
+            pageSize: 100,
+          });
+          for (const entry of page) {
+            const saved = (await this.#readJson(
+              currentTask,
+              actionId,
+              entry.contentArtifactRef,
+              "agent-transcript",
+              operationController.signal,
+            )) as { entry: AgentContextEntry; toolCall?: AgentCompletedToolCallV1 };
+            contextEntries.push(saved.entry);
+            if (saved.toolCall !== undefined) completedToolCalls.push(saved.toolCall);
+            afterSequence = entry.sequence;
+            if (entry.actionId !== undefined) {
+              const parsed = Number(entry.actionId.split(":action:").at(-1));
+              if (Number.isSafeInteger(parsed) && parsed > sequence) sequence = parsed;
+            }
+          }
+          if (page.length < 100) break;
+        }
+        contextEntries.sort(
+          (a, b) =>
+            Number(b.required && b.loopNumber === 0) - Number(a.required && a.loopNumber === 0) ||
+            a.sequence - b.sequence,
+        );
+        actionId = actionIdFor(taskRef, sequence);
+      }
       let completed = await this.#options.store.findAction(taskRef, actionId);
       while (
         (completed?.status === "completed" && completed.resultRef === undefined) ||
@@ -902,7 +1107,18 @@ export class AgentRuntimeRunner {
               input: this.#options.registry.parseAction(taskRef.taskType, intent.input),
             };
           }
-          if (pendingTool !== undefined)
+          if (
+            pendingTool !== undefined &&
+            !completedToolCalls.some(
+              (call) =>
+                agentToolCallIdentity(call.toolRef, call.input) ===
+                  agentToolCallIdentity(pendingTool!.toolRef, pendingTool!.input) &&
+                call.observationArtifactRef.reference.entityId ===
+                  previousObservationArtifactRef!.reference.entityId &&
+                call.observationArtifactRef.reference.versionId ===
+                  previousObservationArtifactRef!.reference.versionId,
+            )
+          )
             completedToolCalls.push({
               toolRef: pendingTool.toolRef,
               input: pendingTool.input,
@@ -978,7 +1194,15 @@ export class AgentRuntimeRunner {
         now: this.#now,
       });
       let recovering = completed?.status === "started";
+      let priorActionId: string | undefined;
+      if (harness !== undefined && completed?.status === "failed") {
+        priorActionId = completed.actionId;
+        sequence += 1;
+        actionId = actionIdFor(taskRef, sequence);
+        completed = undefined;
+      }
       while (true) {
+        actionId = actionIdFor(taskRef, sequence);
         this.#options.onAction?.(actionId);
         let rendered: AgentModelStepRequestV1 | undefined;
         let reservation: AgentTaskActionReservationV1;
@@ -1111,15 +1335,98 @@ export class AgentRuntimeRunner {
                   taskRef,
                 }),
               );
-            rendered = await this.#options.renderModelStep(currentTask, definition, {
-              ...(previousObservationArtifactRef === undefined
-                ? {}
-                : { previousObservationArtifactRef }),
-              ...(completedToolCalls.length === 0
-                ? {}
-                : { completedToolCalls: [...completedToolCalls] }),
-            });
-            if (correctionFeedback !== undefined || previousCandidate !== undefined)
+            rendered =
+              modelTemplate ??
+              (await this.#options.renderModelStep(currentTask, definition, {
+                ...(previousObservationArtifactRef === undefined
+                  ? {}
+                  : { previousObservationArtifactRef }),
+                ...(completedToolCalls.length === 0
+                  ? {}
+                  : { completedToolCalls: [...completedToolCalls] }),
+              }));
+            if (harness !== undefined && rendered.domainTool === undefined) {
+              modelTemplate = rendered;
+              const prior = currentTask.execution;
+              if (prior === undefined || prior.phase === "turn-finished") {
+                await saveExecution({
+                  turnNumber: (prior?.turnNumber ?? 0) + 1,
+                  loopNumber: 0,
+                  phase: "awaiting-model",
+                  lastTranscriptSequence: prior?.lastTranscriptSequence ?? 0,
+                  ...(prior?.currentProjectionRef === undefined
+                    ? {}
+                    : { currentProjectionRef: prior.currentProjectionRef }),
+                  guardState: prior?.guardState ?? { interactions: [] },
+                });
+              }
+              if (!contextEntries.some((entry) => entry.loopNumber === 0 && entry.required)) {
+                const priorEntries = contextEntries;
+                contextEntries = [];
+                for (const message of rendered.messages)
+                  await appendMessage("task-input", message.content, message.role, true);
+                contextEntries.push(...priorEntries);
+                await saveExecution(nextExecution!, pendingEntries);
+                pendingEntries = [];
+                nextExecution = undefined;
+              }
+              const capacity = this.#options.modelContextLimits?.(taskRef.modelDeploymentRef);
+              if (capacity === undefined)
+                throw new AgentRuntimeError(
+                  makeAgentError({
+                    code: "AGENT_POLICY_MISMATCH",
+                    category: "policy",
+                    stage: "worker.model-context-limits",
+                    taskRef,
+                  }),
+                );
+              const projection = projectAgentContext({
+                entries: [
+                  ...contextEntries,
+                  {
+                    sequence: 0,
+                    turnNumber: currentTask.execution!.turnNumber,
+                    loopNumber: currentTask.execution!.loopNumber + 1,
+                    required: true,
+                    message: {
+                      role: "user",
+                      content: JSON.stringify({
+                        currentBudget: agentTaskBudgetProgress(currentTask),
+                      }),
+                    },
+                  },
+                ],
+                maxInputTokens: capacity.maxInputTokens,
+                maxInputBytes: capacity.maxInputBytes,
+                maxMessages: capacity.maxMessages,
+                countTokens: (messages) =>
+                  capacity.countInputTokens?.([...messages]) ?? jsonByteLength(messages),
+                highWatermark: harness.contextHighWatermark,
+                targetWatermark: harness.contextTargetWatermark,
+                recentLoopsToKeep: harness.recentLoopsToKeep,
+              });
+              if (projection.projected) {
+                contextEntries = projection.entries.filter((entry) => entry.sequence !== 0);
+                const currentProjectionRef = await this.#persistJson(
+                  currentTask,
+                  `${actionId}:projection`,
+                  "agent-transcript",
+                  {
+                    entries: contextEntries,
+                    throughSequence: projection.throughSequence,
+                    actionSequence: sequence,
+                    completedToolCalls,
+                  },
+                  operationController.signal,
+                );
+                await saveExecution({ ...currentTask.execution!, currentProjectionRef });
+              }
+              rendered = { ...rendered, messages: projection.messages };
+            }
+            if (
+              harness === undefined &&
+              (correctionFeedback !== undefined || previousCandidate !== undefined)
+            )
               rendered = {
                 ...rendered,
                 messages: [
@@ -1154,13 +1461,11 @@ export class AgentRuntimeRunner {
             } else {
               actionType = "model-invocation";
               const maxOutputTokens = Math.min(
-                rendered.maxOutputTokens,
-                remaining(
-                  currentTask,
-                  "outputTokens",
-                  currentTask.budgetPolicy.maxOutputTokens ??
-                    currentTask.budgetPolicy.maxContextTokens,
-                ),
+                harness === undefined
+                  ? rendered.maxOutputTokens
+                  : harness.maxGeneratedTokensPerLoop,
+                agentRequestTokenLimits(currentTask, harness?.maxGeneratedTokensPerLoop)
+                  .maxOutputTokens,
               );
               if (maxOutputTokens < 1)
                 throw new AgentRuntimeError(
@@ -1196,7 +1501,58 @@ export class AgentRuntimeRunner {
             );
             actionType = "domain-tool";
           }
+          if (harness !== undefined && rendered?.domainTool !== undefined)
+            modelTemplate = undefined;
+          if (harness !== undefined && currentTask.execution === undefined)
+            await saveExecution({
+              turnNumber: 1,
+              loopNumber: 0,
+              phase: "awaiting-model",
+              lastTranscriptSequence: 0,
+              guardState: { interactions: [] },
+            });
           actionId = actionIdFor(taskRef, sequence);
+          if (
+            harness !== undefined &&
+            actionType === "domain-tool" &&
+            toolRef !== undefined &&
+            repeatsNudgedToolCall(
+              currentTask.execution!.guardState,
+              agentToolCallIdentity(toolRef, typedToolInput),
+            )
+          )
+            throw new AgentRuntimeError(
+              makeAgentError({
+                code: "AGENT_TOOL_LOOP_DETECTED",
+                category: "budget",
+                retryable: false,
+                stage: "worker.tool-loop",
+                taskRef,
+                actionId,
+              }),
+            );
+          if (harness !== undefined && actionType === "model-invocation") {
+            if (
+              agentRequestTokenLimits(currentTask, harness.maxGeneratedTokensPerLoop)
+                .maxOutputTokens < 1
+            )
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_BUDGET_EXHAUSTED",
+                  category: "budget",
+                  retryable: false,
+                  stage: "worker.task-token-limit",
+                  reasonCode: "task-token-limit",
+                  taskRef,
+                  actionId,
+                }),
+              );
+            await saveExecution({
+              ...currentTask.execution!,
+              loopNumber: currentTask.execution!.loopNumber + 1,
+              phase: "awaiting-model",
+            });
+          }
           throwLeaseFailure();
           if (operationController.signal.aborted) {
             await this.#options.store.releaseLease({
@@ -1230,14 +1586,15 @@ export class AgentRuntimeRunner {
                   operationController.signal,
                 );
           throwLeaseFailure();
-          const requestedAmount = maxUsage(
+          let requestedAmount = maxUsage(
             rendered?.reservationAmount,
             correctionFeedback === undefined ? undefined : { corrections: 1 },
             resourceReservation(currentTask, actionType, tool?.budgetUsage),
             rendered === undefined || actionType !== "model-invocation"
               ? undefined
               : {
-                  ...(currentTask.budgetPolicy.maxInputTokens === undefined
+                  ...(currentTask.budgetPolicy.schemaVersion !== "1" ||
+                  currentTask.budgetPolicy.maxInputTokens === undefined
                     ? {}
                     : {
                         inputTokens: remaining(
@@ -1248,15 +1605,25 @@ export class AgentRuntimeRunner {
                       }),
                   outputTokens: Math.min(
                     rendered.maxOutputTokens,
-                    remaining(
-                      currentTask,
-                      "outputTokens",
-                      currentTask.budgetPolicy.maxOutputTokens ??
-                        currentTask.budgetPolicy.maxContextTokens,
-                    ),
+                    agentRequestTokenLimits(currentTask).maxOutputTokens,
                   ),
                 },
           );
+          if (
+            currentTask.budgetPolicy.schemaVersion === "2" &&
+            rendered !== undefined &&
+            actionType === "model-invocation"
+          ) {
+            const limits = agentRequestTokenLimits(currentTask, harness!.maxGeneratedTokensPerLoop);
+            const outputTokens = Math.min(rendered.maxOutputTokens, limits.maxOutputTokens);
+            requestedAmount = {
+              ...requestedAmount,
+              inputTokens:
+                limits.maxInputTokens - outputTokens * currentTask.budgetPolicy.outputTokenWeight,
+              outputTokens,
+              contextTokens: limits.maxContextTokens,
+            };
+          }
           reservation = await this.#options.store.reserveAction({
             taskRef,
             workerId: claim.workerId,
@@ -1268,8 +1635,11 @@ export class AgentRuntimeRunner {
             idempotencyKey: actionKeyFor(taskRef, sequence),
             intentArtifactRef,
             amount: requestedAmount,
+            ...(priorActionId === undefined ? {} : { priorActionId }),
             now: this.#now(),
           });
+          reservedUsage = reservation.reservation.amount;
+          priorActionId = undefined;
           actionUsage = {
             ...emptyAgentBudgetUsage(),
             transientRetries: reservation.reservation.amount.transientRetries,
@@ -1294,21 +1664,40 @@ export class AgentRuntimeRunner {
           );
           throwLeaseFailure();
           if (toolRef !== undefined && tool !== undefined) {
-            outcome = outcomeFromDomainTool(
-              await awaitWithAbort(
-                tool.execute(typedToolInput, {
-                  task: reservation.task,
+            try {
+              outcome = outcomeFromDomainTool(
+                await awaitWithAbort(
+                  tool.execute(typedToolInput, {
+                    task: reservation.task,
+                    taskRef,
+                    actionId,
+                    signal: operationController.signal,
+                  }),
+                  operationController.signal,
+                ),
+                typedToolInput,
+                taskRef,
+                actionId,
+                tool.budgetUsage,
+              );
+            } catch (error) {
+              const repairableInput =
+                (error instanceof AgentRuntimeError &&
+                  error.details.code === "AGENT_INPUT_INVALID") ||
+                (error instanceof ArtifactStoreError && error.code === "ARTIFACT_INPUT_INVALID");
+              if (harness === undefined || !repairableInput) throw error;
+              outcome = {
+                kind: "completed",
+                error: makeAgentError({
+                  code: "AGENT_INPUT_INVALID",
+                  category: "input",
+                  retryable: false,
+                  stage: error instanceof ArtifactStoreError ? error.stage : error.details.stage,
                   taskRef,
                   actionId,
-                  signal: operationController.signal,
                 }),
-                operationController.signal,
-              ),
-              typedToolInput,
-              taskRef,
-              actionId,
-              tool.budgetUsage,
-            );
+              };
+            }
           } else {
             const model = await awaitWithAbort(
               this.#executeModel(
@@ -1324,6 +1713,9 @@ export class AgentRuntimeRunner {
                       response,
                       rendered?.messages ?? [],
                       reservation.reservation.amount,
+                      currentTask.budgetPolicy.schemaVersion === "2"
+                        ? currentTask.budgetPolicy.outputTokenWeight
+                        : undefined,
                     ),
                     transientRetries: reservation.reservation.amount.transientRetries,
                     corrections: actionUsage?.corrections ?? 0,
@@ -1359,6 +1751,7 @@ export class AgentRuntimeRunner {
           );
         let requestedTool:
           { readonly toolRef: VersionReference; readonly input: unknown } | undefined;
+        let toolInputError: AgentStructuredErrorV1 | undefined;
         if (actionType === "model-invocation" && outcome.kind === "tool-request") {
           if (outcome.toolRef === undefined || outcome.toolInput === undefined)
             throw new AgentRuntimeError(
@@ -1370,15 +1763,26 @@ export class AgentRuntimeRunner {
                 actionId,
               }),
             );
-          requestedTool = {
-            toolRef: VersionReferenceSchema.parse(outcome.toolRef),
-            input: this.#options.registry.parseAction(taskRef.taskType, outcome.toolInput),
-          };
+          const requestedToolRef = VersionReferenceSchema.parse(outcome.toolRef);
           this.#options.registry.assertToolAllowed(
             taskRef.taskType,
-            requestedTool.toolRef,
+            requestedToolRef,
             taskRef.toolPolicyRef,
           );
+          try {
+            requestedTool = {
+              toolRef: requestedToolRef,
+              input: this.#options.registry.parseAction(taskRef.taskType, outcome.toolInput),
+            };
+          } catch (error) {
+            if (
+              harness === undefined ||
+              !(error instanceof AgentRuntimeError) ||
+              error.details.code !== "AGENT_INPUT_INVALID"
+            )
+              throw error;
+            toolInputError = error.details;
+          }
         }
         const evidenceRef = await this.#persistJson(
           reservation.task,
@@ -1389,7 +1793,9 @@ export class AgentRuntimeRunner {
             taskRef,
             actionId,
             disposition: outcome.kind,
-            ...(modelRaw === undefined ? {} : { rawResponseRef: modelRaw.rawResponseRef }),
+            ...(modelRaw === undefined
+              ? {}
+              : { rawResponseRef: modelRaw.rawResponseRef, assistant: modelRaw.value }),
             ...(outcome.candidate === undefined
               ? {}
               : { candidateVersion: outcome.candidate.candidateVersion }),
@@ -1411,7 +1817,14 @@ export class AgentRuntimeRunner {
             ? outcome.usage
             : maxUsage(
                 outcome.usage,
-                usageFromModel(modelRaw, rendered?.messages ?? [], reservation.reservation.amount),
+                usageFromModel(
+                  modelRaw,
+                  rendered?.messages ?? [],
+                  reservation.reservation.amount,
+                  currentTask.budgetPolicy.schemaVersion === "2"
+                    ? currentTask.budgetPolicy.outputTokenWeight
+                    : undefined,
+                ),
               ),
         );
         usage = {
@@ -1423,6 +1836,164 @@ export class AgentRuntimeRunner {
           ),
         };
         actionUsage = usage;
+        if (harness !== undefined) {
+          if (modelRaw !== undefined && currentTask.budgetPolicy.schemaVersion === "2") {
+            const weighted =
+              usage.inputTokens + currentTask.budgetPolicy.outputTokenWeight * usage.outputTokens;
+            const reserved =
+              reservation.reservation.amount.inputTokens +
+              currentTask.budgetPolicy.outputTokenWeight *
+                reservation.reservation.amount.outputTokens;
+            if (weighted > reserved)
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_BUDGET_EXHAUSTED",
+                  category: "budget",
+                  retryable: false,
+                  reasonCode: "task-token-limit",
+                  stage: "worker.model.usage",
+                  taskRef,
+                  actionId,
+                }),
+              );
+            if (usage.outputTokens > harness.maxGeneratedTokensPerLoop)
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_LOOP_GENERATION_LIMIT",
+                  category: "budget",
+                  retryable: false,
+                  stage: "worker.model.generation",
+                  taskRef,
+                  actionId,
+                }),
+              );
+          }
+          usageQuality =
+            modelRaw !== undefined &&
+            (modelRaw.usage.inputTokens === undefined || modelRaw.usage.outputTokens === undefined)
+              ? "reserved-upper-bound"
+              : "reported";
+          if (modelRaw !== undefined) {
+            await appendMessage(
+              "assistant",
+              modelRaw.value,
+              "assistant",
+              outcome.kind !== "tool-request",
+              {
+                assistantArtifactRef: evidenceRef,
+                ...(requestedTool === undefined
+                  ? {}
+                  : { toolRef: requestedTool.toolRef, input: requestedTool.input }),
+              },
+            );
+            nextExecution = {
+              ...nextExecution!,
+              phase: outcome.kind === "tool-request" ? "awaiting-tool" : "awaiting-validation",
+            };
+            if (toolInputError !== undefined) {
+              await appendMessage(
+                "tool-observation",
+                { code: toolInputError.code, stage: toolInputError.stage },
+                "user",
+                true,
+              );
+              const decision = observeAgentToolInteraction(
+                currentTask.execution!.guardState,
+                {
+                  call: agentToolCallIdentity(outcome.toolRef, outcome.toolInput),
+                  observation: toolInputError.code,
+                  error: true,
+                },
+                harness,
+              );
+              nextExecution = {
+                ...nextExecution!,
+                phase: "awaiting-model",
+                guardState: decision.state,
+              };
+              if (decision.disposition === "stop")
+                throw new AgentRuntimeError(
+                  makeAgentError({
+                    code: "AGENT_TOOL_LOOP_DETECTED",
+                    category: "budget",
+                    retryable: false,
+                    stage: "worker.tool-input-loop",
+                    taskRef,
+                    actionId,
+                  }),
+                );
+            }
+          } else if (toolRef !== undefined) {
+            const observed =
+              outcome.resultArtifactRef === undefined
+                ? outcome
+                : this.#options.readToolObservation === undefined
+                  ? await this.#readJson(
+                      currentTask,
+                      actionId,
+                      outcome.resultArtifactRef,
+                      "agent-tool-observation",
+                      operationController.signal,
+                    )
+                  : await this.#options.readToolObservation(currentTask, outcome.resultArtifactRef);
+            const observation =
+              typeof observed === "object" && observed !== null && "observation" in observed
+                ? observed.observation
+                : observed;
+            const decision = observeAgentToolInteraction(
+              currentTask.execution!.guardState,
+              {
+                call: agentToolCallIdentity(toolRef, typedToolInput),
+                observation: agentToolCallIdentity(toolRef, observation),
+                error: outcome.error !== undefined || outcome.kind !== "completed",
+              },
+              harness,
+            );
+            await appendMessage(
+              "tool-observation",
+              { toolRef, input: typedToolInput, observation },
+              "user",
+              false,
+              {
+                toolRef,
+                input: typedToolInput,
+                observationArtifactRef: outcome.resultArtifactRef ?? evidenceRef,
+                instruction: "可用同一领域工具及业务输入重新读取正文。",
+              },
+              {
+                toolRef,
+                input: typedToolInput,
+                observationArtifactRef: outcome.resultArtifactRef ?? evidenceRef,
+              },
+            );
+            nextExecution = {
+              ...nextExecution!,
+              phase: "awaiting-model",
+              guardState: decision.state,
+            };
+            if (decision.disposition === "nudge")
+              await appendMessage(
+                "tool-observation",
+                {
+                  code: "AGENT_TOOL_LOOP_DETECTED",
+                  instruction: "工具交互没有进展，请改用不同输入或结束任务。",
+                },
+                "user",
+                true,
+              );
+            if (decision.disposition === "stop")
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_TOOL_LOOP_DETECTED",
+                  category: "budget",
+                  retryable: false,
+                  stage: "worker.tool-loop",
+                  taskRef,
+                  actionId,
+                }),
+              );
+          }
+        }
         if (actionType === "model-invocation" && outcome.kind === "tool-request") {
           currentTask = await this.#options.store.completeAction({
             taskRef,
@@ -1431,6 +2002,7 @@ export class AgentRuntimeRunner {
             actionId,
             resultArtifactRef: evidenceRef,
             usage,
+            ...executionResult(),
             activeWallClockMs: activeActionWallClockMs(),
             now: this.#now(),
           });
@@ -1467,6 +2039,7 @@ export class AgentRuntimeRunner {
             actionId,
             resultArtifactRef: evidenceRef,
             usage,
+            ...executionResult(),
             activeWallClockMs: activeActionWallClockMs(),
             now: this.#now(),
           });
@@ -1605,6 +2178,41 @@ export class AgentRuntimeRunner {
               actionId,
               reasonCode: rejected?.reasonCode ?? "validation-rejected",
             });
+            if (harness !== undefined && rejectionClass === "repairable") {
+              await appendMessage(
+                "validation-feedback",
+                { candidate: candidatePayload, validation },
+                "user",
+                true,
+              );
+              nextExecution = { ...nextExecution!, phase: "turn-finished" };
+              currentTask = await this.#options.store.completeAction({
+                taskRef,
+                workerId: claim.workerId,
+                leaseToken: claim.leaseToken,
+                actionId,
+                resultArtifactRef: actionEvidenceRef,
+                usage,
+                ...executionResult(),
+                activeWallClockMs: activeActionWallClockMs(),
+                now: this.#now(),
+              });
+              currentTask = {
+                ...currentTask,
+                state: {
+                  ...currentTask.state,
+                  latestCandidateVersion: Math.max(
+                    currentTask.state.latestCandidateVersion ?? 0,
+                    candidate.candidateVersion,
+                  ),
+                },
+              };
+              intentRecorded = false;
+              clearAction();
+              sequence += 1;
+              recovering = false;
+              continue;
+            }
             await this.#options.store.failAction({
               taskRef,
               workerId: claim.workerId,
@@ -1613,6 +2221,7 @@ export class AgentRuntimeRunner {
               error: failure,
               resultArtifactRef: actionEvidenceRef,
               usage,
+              ...executionResult(),
               activeWallClockMs: activeActionWallClockMs(),
               now: this.#now(),
             });
@@ -1627,6 +2236,8 @@ export class AgentRuntimeRunner {
           }
         }
         if (outcome.kind === "waiting") {
+          if (nextExecution !== undefined)
+            nextExecution = { ...nextExecution, phase: "turn-finished" };
           if (outcome.proposalRef === undefined || outcome.proposalArtifactRef === undefined)
             throw new AgentRuntimeError(
               makeAgentError({
@@ -1648,6 +2259,7 @@ export class AgentRuntimeRunner {
                 ? evidenceRef
                 : (outcome.resultArtifactRef ?? evidenceRef),
             usage,
+            ...executionResult(),
             activeWallClockMs: activeActionWallClockMs(),
             now: this.#now(),
           });
@@ -1664,6 +2276,8 @@ export class AgentRuntimeRunner {
           return;
         }
         if (outcome.kind === "completed") {
+          if (nextExecution !== undefined)
+            nextExecution = { ...nextExecution, phase: "turn-finished" };
           if (actionType === "model-invocation") {
             if (finalizedResult === undefined)
               throw new AgentRuntimeError(
@@ -1684,6 +2298,7 @@ export class AgentRuntimeRunner {
               resultRef,
               resultArtifactRef: outcome.resultArtifactRef ?? evidenceRef,
               usage,
+              ...executionResult(),
               activeWallClockMs: activeActionWallClockMs(),
               now: this.#now(),
             });
@@ -1720,6 +2335,7 @@ export class AgentRuntimeRunner {
                 ? evidenceRef
                 : (outcome.resultArtifactRef ?? evidenceRef),
             usage,
+            ...executionResult(),
             activeWallClockMs: activeActionWallClockMs(),
             now: this.#now(),
           });
@@ -1769,6 +2385,7 @@ export class AgentRuntimeRunner {
           error: failure,
           resultArtifactRef: evidenceRef,
           usage,
+          ...executionResult(),
           activeWallClockMs: activeActionWallClockMs(),
           now: this.#now(),
         });
@@ -1794,13 +2411,51 @@ export class AgentRuntimeRunner {
         actionUsage = {
           ...(actionUsage ?? emptyAgentBudgetUsage()),
           modelInvocations: 1,
-          inputTokens: modelFailure.counts?.inputTokens ?? 0,
-          outputTokens: modelFailure.counts?.outputTokens ?? 0,
+          inputTokens:
+            modelFailure.counts?.inputTokens ??
+            (harness === undefined ? 0 : (reservedUsage?.inputTokens ?? 0)),
+          outputTokens:
+            modelFailure.counts?.outputTokens ??
+            (harness === undefined ? 0 : (reservedUsage?.outputTokens ?? 0)),
           contextTokens:
             (modelFailure.counts?.inputTokens ?? 0) + (modelFailure.counts?.outputTokens ?? 0),
         };
       }
-      const failure = wallClockExceeded
+      if (
+        harness !== undefined &&
+        reservedUsage !== undefined &&
+        reservedUsage.modelInvocations > 0 &&
+        actionUsage?.modelInvocations !== 1
+      ) {
+        actionUsage = { ...reservedUsage };
+        usageQuality = "reserved-upper-bound";
+      }
+      if (
+        harness !== undefined &&
+        modelFailure !== undefined &&
+        reservedUsage !== undefined &&
+        (modelFailure.counts?.inputTokens === undefined ||
+          modelFailure.counts.outputTokens === undefined)
+      ) {
+        const weight =
+          currentTask.budgetPolicy.schemaVersion === "2"
+            ? currentTask.budgetPolicy.outputTokenWeight
+            : 4;
+        const upper = reservedUsage.inputTokens + weight * reservedUsage.outputTokens;
+        const outputTokens = modelFailure.counts?.outputTokens ?? reservedUsage.outputTokens;
+        const inputTokens =
+          modelFailure.counts?.inputTokens ?? Math.max(0, upper - weight * outputTokens);
+        actionUsage = {
+          ...(actionUsage ?? reservedUsage),
+          inputTokens,
+          outputTokens:
+            modelFailure.counts?.outputTokens ??
+            Math.max(0, Math.floor((upper - inputTokens) / weight)),
+          modelInvocations: 1,
+        };
+        usageQuality = "reserved-upper-bound";
+      }
+      let failure = wallClockExceeded
         ? makeAgentError({
             code: "AGENT_WALL_CLOCK_EXCEEDED",
             category: "budget",
@@ -1810,6 +2465,38 @@ export class AgentRuntimeRunner {
             actionId,
           })
         : asError(leaseMonitor?.failure() ?? error, taskRef, actionId);
+      if (
+        harness !== undefined &&
+        failure.code === "AGENT_VALIDATION_REJECTED" &&
+        failure.retryable &&
+        intentRecorded
+      ) {
+        await appendMessage(
+          "assistant",
+          { invalidResponseArtifactRef: actionRawResponseRef ?? actionEvidenceRef },
+          "assistant",
+          false,
+        );
+        await appendMessage(
+          "validation-feedback",
+          { code: failure.code, reasonCode: failure.reasonCode },
+          "user",
+          true,
+        );
+        nextExecution = { ...nextExecution!, phase: "turn-finished" };
+      }
+      if (
+        harness !== undefined &&
+        modelFailure !== undefined &&
+        failure.retryable &&
+        failure.code !== "AGENT_VALIDATION_REJECTED"
+      )
+        failure = {
+          ...failure,
+          code: "AGENT_ACTION_UNCERTAIN",
+          category: "action",
+          retryable: false,
+        };
       if (!intentRecorded) {
         if (this.#options.store.failTask !== undefined)
           await this.#options.store.failTask({
@@ -1854,6 +2541,7 @@ export class AgentRuntimeRunner {
         uncertain: failure.code === "AGENT_ACTION_UNCERTAIN",
         ...(actionEvidenceRef === undefined ? {} : { resultArtifactRef: actionEvidenceRef }),
         ...(actionUsage === undefined ? {} : { usage: actionUsage }),
+        ...executionResult(),
         activeWallClockMs: activeActionWallClockMs(),
         now: this.#now(),
       });

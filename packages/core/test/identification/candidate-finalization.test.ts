@@ -44,6 +44,7 @@ import {
   RiskCandidateFinalizationService,
   riskRecordSourceVersionsFor,
   RiskCandidateGenerationPolicyV1Schema,
+  RiskCandidateGenerationPolicyV2Schema,
   RiskCandidateMergePolicyV1Schema,
   RiskCandidateSetV1Schema,
   RiskCandidateV1Schema,
@@ -71,6 +72,8 @@ import {
   type RiskCandidateFinalizationResultStoreV1,
   type RiskCandidateFinalizationServiceOptionsV1,
   type RiskCandidateGenerationPolicyV1,
+  type RiskCandidateGenerationExecutionV1,
+  type RiskCandidateGenerationExecutionStoreV1,
   type RiskCandidateMergePolicyV1,
   type RiskCandidateValidationPolicyV1,
 } from "../../src/identification/candidate-finalization/index.js";
@@ -425,6 +428,41 @@ const generationPolicy = (
       maxTotalTokens: 4_096,
       maxWallClockMs: 60_000,
       maxRepairRounds: 2,
+      ...budgetOverrides,
+    },
+  });
+
+/** 统一 harness 策略夹具：单 loop 生成保险丝的单一事实源（design D-04）。 */
+const HARNESS_POLICY = {
+  schemaVersion: "1" as const,
+  policyRef: versionRef("generation-harness-policy"),
+  maxGeneratedTokensPerLoop: 131_072,
+  toolHistoryWindow: 20,
+  repeatedObservationThreshold: 4,
+  repeatedErrorNudgeThreshold: 3,
+  repeatedErrorStopThreshold: 4,
+  cycleRepetitions: 3,
+  contextHighWatermark: 0.8,
+  contextTargetWatermark: 0.6,
+  recentLoopsToKeep: 4,
+};
+
+/** RI-S57 专用 V2 生成策略：共享双控写在 `budget`，harness 只引用不复制。 */
+const generationPolicyV2 = (budgetOverrides: Record<string, unknown> = {}) =>
+  RiskCandidateGenerationPolicyV2Schema.parse({
+    schemaVersion: "2",
+    policyRef: versionRef("generation-policy"),
+    policySetRef,
+    outputSchemaRef: versionRef("output-schema"),
+    budgetPolicyRef: versionRef("budget-policy"),
+    harnessPolicyRef: HARNESS_POLICY.policyRef,
+    budget: {
+      maxTurns: 3,
+      maxWeightedTokens: 524_288,
+      outputTokenWeight: 4,
+      maxCandidates: 8,
+      maxOutputBytes: 65_536,
+      maxWallClockMs: 60_000,
       ...budgetOverrides,
     },
   });
@@ -909,6 +947,8 @@ interface HarnessOverrides {
   /** 按调用序号脚本化的模型结果；未覆盖的调用回落到 `modelOutcome` 或默认成功结果。 */
   readonly modelOutcomes?: readonly unknown[];
   readonly generationBudgetOverrides?: Record<string, unknown>;
+  /** 非空时改用 V2 生成策略，按给定值覆盖 `budget` 字段。 */
+  readonly generationPolicyOverrides?: Record<string, unknown>;
   readonly workPlanValidatedRefs?: readonly unknown[];
   readonly validationPolicyOverrides?: Record<string, unknown>;
   readonly forcedReviewPolicyOverrides?: Record<string, unknown>;
@@ -1104,7 +1144,9 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
 
   const policyProvider = {
     async resolveGeneration() {
-      return generationPolicy(overrides.generationBudgetOverrides);
+      return overrides.generationPolicyOverrides === undefined
+        ? generationPolicy(overrides.generationBudgetOverrides)
+        : generationPolicyV2(overrides.generationPolicyOverrides);
     },
     async resolveValidation() {
       return validationPolicy(overrides.validationPolicyOverrides);
@@ -1212,15 +1254,24 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   };
 
   const modelRequests: {
+    readonly replayRawResponseRef?: unknown;
     readonly repair?: unknown;
     readonly invocationId: string;
     readonly maxOutputTokens: number;
+    readonly tokenBudget?: {
+      readonly maxWeightedTokens: number;
+      readonly outputTokenWeight: number;
+    };
   }[] = [];
   const model = {
     async generateCandidates(request: {
       readonly repair?: unknown;
       readonly invocationId: string;
       readonly maxOutputTokens: number;
+      readonly tokenBudget?: {
+        readonly maxWeightedTokens: number;
+        readonly outputTokenWeight: number;
+      };
     }) {
       const scripted = overrides.modelOutcomes?.[calls.generateCalls];
       calls.generateCalls += 1;
@@ -1269,6 +1320,46 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     },
   };
 
+  /** 内存专用执行台账：按 CAS 版本推进，与 PostgreSQL 适配器同形。 */
+  const executions = new Map<string, RiskCandidateGenerationExecutionV1>();
+  const executionStore: RiskCandidateGenerationExecutionStoreV1 = {
+    async read({ projectId, executionId }) {
+      const value = executions.get(`${projectId}:${executionId}`);
+      return value === undefined ? undefined : structuredClone(value);
+    },
+    async reserveLoop({ projectId, executionId, execution, expectedCasVersion }) {
+      const key = `${projectId}:${executionId}`;
+      const stored = executions.get(key);
+      // 首次台账以 casVersion 1 建立，其后一律按 CAS 版本推进。
+      const currentCasVersion = stored?.casVersion ?? 1;
+      if (
+        currentCasVersion !== expectedCasVersion ||
+        execution.casVersion !== expectedCasVersion + 1
+      )
+        return { kind: "conflict" as const };
+      executions.set(key, structuredClone(execution));
+      return { kind: "reserved" as const, execution };
+    },
+    async settleLoop({ projectId, executionId, execution, expectedCasVersion }) {
+      const key = `${projectId}:${executionId}`;
+      const stored = executions.get(key);
+      const currentCasVersion = stored?.casVersion ?? 1;
+      if (
+        currentCasVersion !== expectedCasVersion ||
+        execution.casVersion !== expectedCasVersion + 1
+      )
+        return { kind: "conflict" as const };
+      executions.set(key, structuredClone(execution));
+      return { kind: "settled" as const, execution };
+    },
+  };
+
+  const harnessPolicy = {
+    async read() {
+      return HARNESS_POLICY;
+    },
+  };
+
   const options = {
     modelContextReader,
     workPlanReader,
@@ -1278,6 +1369,8 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     resultStore,
     recordStore,
     model,
+    executionStore,
+    harnessPolicy,
     artifactStore,
     transactionUnit,
     review,
@@ -1289,6 +1382,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     options,
     calls,
     modelRequests,
+    executions,
     artifacts,
     rows,
     receipts,
@@ -3235,6 +3329,178 @@ describe("C22 服务接入（端口驱动）", () => {
     expect(harness.calls.recordInsertCalls).toBe(0);
     expect(harness.calls.transactionCalls).toBe(0);
     expect(harness.calls.registerCalls).toBe(0);
+  });
+
+  // -------------------------------------------------- RI-S57 专用 V2 双控与续接
+
+  it("V2 不把任务总预算当单次输出，单 loop 上限只取 harness 保险丝", async () => {
+    const harness = makeHarness({ generationPolicyOverrides: {} });
+    const result = await harness.service.analyze(assembleCommand());
+
+    expect(result.kind).toBe("succeeded");
+    expect(harness.modelRequests).toHaveLength(1);
+    const request = harness.modelRequests[0]!;
+    expect(request.maxOutputTokens).toBe(HARNESS_POLICY.maxGeneratedTokensPerLoop);
+    expect(request.tokenBudget).toEqual({
+      maxWeightedTokens: 524_288,
+      outputTokenWeight: 4,
+    });
+  });
+
+  it("V2 已结算响应在业务收口中断后恢复，不再增加 turn 或重复扣账", async () => {
+    const harness = makeHarness({ generationPolicyOverrides: {} });
+    const originalPut = harness.options.artifactStore.put.bind(harness.options.artifactStore);
+    let interrupt = true;
+    harness.options.artifactStore.put = async (...args) => {
+      if (interrupt) {
+        interrupt = false;
+        throw new Error("interrupt-after-settlement");
+      }
+      return originalPut(...args);
+    };
+    await expect(harness.service.analyze(assembleCommand())).rejects.toThrow();
+    const before = structuredClone([...harness.executions.values()][0]!);
+    expect(before.ledger.startedTurns).toBe(1);
+    expect((await harness.service.analyze(assembleCommand())).kind).toBe("succeeded");
+    expect(harness.modelRequests[1]?.replayRawResponseRef).toEqual(
+      before.responseArtifactRefs.at(-1),
+    );
+    const after = [...harness.executions.values()][0]!;
+    expect(after.ledger.usedWeightedTokens).toBe(before.ledger.usedWeightedTokens);
+    expect(after.ledger.startedTurns).toBe(before.ledger.startedTurns);
+  });
+
+  it("V2 可修正输出错误结束本 turn 并在下一 turn 续接同一执行身份", async () => {
+    const harness = makeHarness({
+      generationPolicyOverrides: {},
+      modelOutcomes: [
+        {
+          kind: "output-schema-invalid",
+          invocationId: "invocation-1",
+          rawResponseRef: diagnosisRef("raw-response-1"),
+          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, outputBytes: 100 },
+          elapsedMs: 5,
+        },
+        {
+          kind: "succeeded",
+          outputs: [candidateOutput()],
+          invocationId: "invocation-2",
+          rawResponseRef: diagnosisRef("raw-response-2"),
+          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, outputBytes: 100 },
+          elapsedMs: 5,
+        },
+      ],
+    });
+    const result = await harness.service.analyze(assembleCommand());
+
+    expect(result.kind).toBe("succeeded");
+    expect(harness.modelRequests.map((request) => request.invocationId)).toEqual([
+      "command-assemble:generation:turn:1:loop:1",
+      "command-assemble:generation:turn:2:loop:1",
+    ]);
+    const execution = [...harness.executions.values()][0]!;
+    expect(execution.ledger.startedTurns).toBe(2);
+    expect(execution.ledger.usedWeightedTokens).toBe(2 * (10 + 4 * 20));
+    expect(execution.ledger.reservedWeightedTokens).toBe(0);
+  });
+
+  it.each([false, true])("V2 生成限额失败保留原响应关联，修正阶段：%s", async (repair) => {
+    const responseRef = diagnosisRef("raw-response-generation-limit");
+    const harness = makeHarness({
+      generationPolicyOverrides: {},
+      validationPolicyOverrides: { requiredRelationTypes: ["作用关系"] },
+      modelOutcome: {
+        kind: "generation-limit",
+        reasonCode: "loop-generation-limit",
+        invocationId: "invocation-generation-limit",
+        rawResponseRef: responseRef,
+        usage: { inputTokens: 10, outputTokens: 100, totalTokens: 110, outputBytes: 120 },
+        elapsedMs: 5,
+      },
+    });
+    if (repair) seedRepairableCandidateSet(harness);
+    const result = await harness.service.analyze(repair ? repairCommand() : assembleCommand());
+    expect(result).toMatchObject({
+      kind: "failed",
+      error: {
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "loop-generation-limit",
+        blockerRef: responseRef,
+      },
+    });
+    const execution = [...harness.executions.values()][0]!;
+    expect(execution.responseArtifactRefs).toContainEqual(responseRef);
+    expect(execution.ledger.usedWeightedTokens).toBe(410);
+    expect(execution.ledger.reservedWeightedTokens).toBe(0);
+    expect(harness.calls.generateCalls).toBe(1);
+    expect(execution.phase).toBe("turn-finished");
+    const resumed = await harness.service.analyze(repair ? repairCommand() : assembleCommand());
+    expect(resumed).toMatchObject({
+      kind: "failed",
+      error: { code: "BUSINESS_BLOCKED", blockerRef: responseRef },
+    });
+    expect(harness.calls.generateCalls).toBe(1);
+  });
+
+  it("V2 达到 maxTurns 后以 turn-limit 终止", async () => {
+    const schemaInvalid = (invocationId: string) => ({
+      kind: "output-schema-invalid",
+      invocationId,
+      rawResponseRef: diagnosisRef("raw-response-" + invocationId),
+      usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, outputBytes: 100 },
+      elapsedMs: 5,
+    });
+    const harness = makeHarness({
+      generationPolicyOverrides: {},
+      modelOutcomes: [
+        schemaInvalid("invocation-1"),
+        schemaInvalid("invocation-2"),
+        schemaInvalid("invocation-3"),
+      ],
+    });
+    const result = await harness.service.analyze(assembleCommand());
+
+    expect(result.kind).toBe("failed");
+    expect(blockedKindOf(result)).toBe("turn-limit");
+    expect(harness.calls.generateCalls).toBe(3);
+  });
+
+  it("V2 剩余加权余额不足一次请求时在模型前以 task-token-limit 终止", async () => {
+    const harness = makeHarness({
+      generationPolicyOverrides: { maxWeightedTokens: 3, outputTokenWeight: 4 },
+    });
+    const result = await harness.service.analyze(assembleCommand());
+
+    expect(result.kind).toBe("failed");
+    expect(blockedKindOf(result)).toBe("task-token-limit");
+    expect(harness.calls.generateCalls).toBe(0);
+  });
+
+  it("V2 未知用量按预留上界保守结算并记录计量质量", async () => {
+    const harness = makeHarness({
+      generationPolicyOverrides: {},
+      modelOutcome: {
+        kind: "succeeded",
+        outputs: [candidateOutput()],
+        invocationId: "invocation-1",
+        rawResponseRef: diagnosisRef("raw-response-1"),
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          outputBytes: 100,
+          usageQuality: "reserved-upper-bound",
+        },
+        elapsedMs: 5,
+      },
+    });
+    const result = await harness.service.analyze(assembleCommand());
+
+    expect(result.kind).toBe("succeeded");
+    const execution = [...harness.executions.values()][0]!;
+    expect(execution.ledger.usageQuality).toBe("reserved-upper-bound");
+    expect(execution.ledger.usedWeightedTokens).toBe(524_288);
+    expect(execution.ledger.reservedWeightedTokens).toBe(0);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type IdentificationWorkPlanReaderV1,
   type ModelContextReaderV1,
   type RiskCandidateFinalizationAuthorizationPortV1,
+  type RiskCandidateHarnessPolicyReaderV1,
   type RiskCandidateModelPortV1,
   type RiskCandidatePolicyProviderV1,
 } from "@riskflow/core/identification/candidate-finalization";
@@ -43,6 +44,11 @@ export interface RiskCandidateFinalizationCompositionOptionsV1 {
   readonly reviewDecisionReader: IdentificationReviewDecisionReaderV1;
   /** C05 授权签发与复验接缝。 */
   readonly authorization: RiskCandidateFinalizationAuthorizationPortV1;
+  /**
+   * 统一 harness 策略窄读（design D-04）。V2 生成策略按冻结 `harnessPolicyRef` 解析单 loop
+   * 保险丝；缺省时 V1 任务不受影响，V2 在模型调用前以 `harness-policy-missing` 关闭失败。
+   */
+  readonly harnessPolicy?: RiskCandidateHarnessPolicyReaderV1;
   readonly now?: () => Date;
 }
 
@@ -105,6 +111,8 @@ export const createRiskCandidateFinalizationComposition = (
     policyProvider: options.policyProvider,
     reviewDecisionReader: options.reviewDecisionReader,
     authorization: options.authorization,
+    executionStore: adapter,
+    ...(options.harnessPolicy === undefined ? {} : { harnessPolicy: options.harnessPolicy }),
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   return { adapter, modelRuntime, service };

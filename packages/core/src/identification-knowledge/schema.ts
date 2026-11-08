@@ -44,10 +44,7 @@ import {
   StructuralComponentSchema,
 } from "@riskflow/contracts/vocabulary";
 
-import {
-  AgentTaskBudgetPolicyV1Schema,
-  AgentBudgetUsageV1Schema,
-} from "../agent-runtime/schema.js";
+import { AgentTaskBudgetPolicySchema, AgentBudgetUsageV1Schema } from "../agent-runtime/schema.js";
 import type { DataCleaningResultV1 } from "../engineering-data/cleaning/schema.js";
 import type { TransactionContextV1 } from "../persistence/index.js";
 
@@ -646,7 +643,7 @@ export const IdentificationKnowledgeValidationPolicyV1Schema = z
       budgetPolicyRef: VersionReferenceSchema,
       incrementSchemaRef: VersionReferenceSchema,
       validationPolicyRef: VersionReferenceSchema,
-      budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+      budgetPolicy: AgentTaskBudgetPolicySchema,
     }),
   })
   .superRefine((policy, context) => {

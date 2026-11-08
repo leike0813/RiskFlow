@@ -25,6 +25,7 @@ import {
 } from "@riskflow/contracts/common";
 
 import { ArtifactRefV1Schema } from "../artifacts/schema.js";
+import { WeightedTokenBudgetV1Schema } from "../model/schema.js";
 
 const safeInteger = z.number().int().refine(Number.isSafeInteger, "must be a safe integer");
 const nonNegativeInteger = safeInteger.nonnegative();
@@ -230,6 +231,54 @@ export const AgentTaskBudgetPolicyV1Schema = z.strictObject({
 });
 export type AgentTaskBudgetPolicyV1 = z.infer<typeof AgentTaskBudgetPolicyV1Schema>;
 
+export const AgentTaskLimitsV1Schema = z.strictObject({
+  maxTurns: positiveInteger,
+  ...WeightedTokenBudgetV1Schema.shape,
+});
+export type AgentTaskLimitsV1 = z.infer<typeof AgentTaskLimitsV1Schema>;
+
+export const AgentHarnessPolicyV1Schema = z
+  .strictObject({
+    schemaVersion: z.literal("1"),
+    policyRef: VersionReferenceSchema,
+    maxGeneratedTokensPerLoop: positiveInteger,
+    toolHistoryWindow: positiveInteger,
+    repeatedObservationThreshold: positiveInteger,
+    repeatedErrorNudgeThreshold: positiveInteger,
+    repeatedErrorStopThreshold: positiveInteger,
+    cycleRepetitions: positiveInteger,
+    contextHighWatermark: z.number().positive().max(1),
+    contextTargetWatermark: z.number().positive().max(1),
+    recentLoopsToKeep: positiveInteger,
+  })
+  .refine(
+    (p) =>
+      p.contextTargetWatermark < p.contextHighWatermark &&
+      p.repeatedErrorNudgeThreshold < p.repeatedErrorStopThreshold,
+  );
+export type AgentHarnessPolicyV1 = z.infer<typeof AgentHarnessPolicyV1Schema>;
+
+export const AgentTaskBudgetPolicyV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
+  policyRef: VersionReferenceSchema,
+  modelDeploymentRef: VersionReferenceSchema,
+  promptTemplateRef: VersionReferenceSchema,
+  toolPolicyRef: VersionReferenceSchema,
+  harnessPolicyRef: VersionReferenceSchema,
+  ...AgentTaskLimitsV1Schema.shape,
+  maxCandidates: positiveInteger,
+  maxObjects: positiveInteger,
+  maxTransientRetries: nonNegativeInteger,
+  maxConcurrentActions: positiveInteger,
+  maxWallClockMs: positiveInteger,
+});
+export type AgentTaskBudgetPolicyV2 = z.infer<typeof AgentTaskBudgetPolicyV2Schema>;
+export const AgentTaskBudgetPolicySchema = z.discriminatedUnion("schemaVersion", [
+  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicyV2Schema,
+]);
+export type AgentTaskBudgetPolicy = z.infer<typeof AgentTaskBudgetPolicySchema>;
+
 export const AgentBudgetLedgerV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
   reserved: AgentBudgetUsageV1Schema,
@@ -240,6 +289,58 @@ export const AgentBudgetLedgerV1Schema = z.strictObject({
   changedAt: IsoDateTimeSchema,
 });
 export type AgentBudgetLedgerV1 = z.infer<typeof AgentBudgetLedgerV1Schema>;
+
+export const AgentBudgetLedgerV2Schema = AgentBudgetLedgerV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  startedTurns: nonNegativeInteger,
+  usedWeightedTokens: nonNegativeInteger,
+  reservedWeightedTokens: nonNegativeInteger,
+  usageQuality: z.enum(["reported", "reserved-upper-bound", "mixed"]),
+});
+export type AgentBudgetLedgerV2 = z.infer<typeof AgentBudgetLedgerV2Schema>;
+export const AgentBudgetLedgerSchema = z.discriminatedUnion("schemaVersion", [
+  AgentBudgetLedgerV1Schema,
+  AgentBudgetLedgerV2Schema,
+]);
+export type AgentBudgetLedger = z.infer<typeof AgentBudgetLedgerSchema>;
+
+export const AgentTranscriptEntryV1Schema = z.strictObject({
+  sequence: nonNegativeInteger,
+  turnNumber: positiveInteger,
+  loopNumber: nonNegativeInteger,
+  kind: z.enum([
+    "task-input",
+    "assistant",
+    "tool-observation",
+    "validation-feedback",
+    "context-projection",
+  ]),
+  contentArtifactRef: ArtifactRefV1Schema,
+  actionId: IdentifierSchema.optional(),
+  relatedSequence: nonNegativeInteger.optional(),
+});
+export type AgentTranscriptEntryV1 = z.infer<typeof AgentTranscriptEntryV1Schema>;
+
+export const AgentToolInteractionV1Schema = z.strictObject({
+  call: z.string(),
+  observation: z.string(),
+  error: z.boolean(),
+});
+export const AgentToolLoopGuardStateV1Schema = z.strictObject({
+  interactions: z.array(AgentToolInteractionV1Schema),
+  nudgedPattern: z.string().optional(),
+});
+export type AgentToolLoopGuardStateV1 = z.infer<typeof AgentToolLoopGuardStateV1Schema>;
+
+export const AgentExecutionStateV1Schema = z.strictObject({
+  turnNumber: positiveInteger,
+  loopNumber: nonNegativeInteger,
+  phase: z.enum(["awaiting-model", "awaiting-tool", "awaiting-validation", "turn-finished"]),
+  lastTranscriptSequence: nonNegativeInteger,
+  currentProjectionRef: ArtifactRefV1Schema.optional(),
+  guardState: AgentToolLoopGuardStateV1Schema,
+});
+export type AgentExecutionStateV1 = z.infer<typeof AgentExecutionStateV1Schema>;
 
 export const AgentBudgetReservationV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
@@ -273,6 +374,9 @@ export const AgentTaskActionV1Schema = z
     taskRef: AgentTaskRefV1Schema,
     actionId: IdentifierSchema,
     sequence: nonNegativeInteger,
+    turnNumber: positiveInteger.optional(),
+    loopNumber: nonNegativeInteger.optional(),
+    priorActionId: IdentifierSchema.optional(),
     actionType: AgentActionTypeV1Schema,
     status: AgentActionStatusV1Schema,
     idempotencyKey: IdentifierSchema,
@@ -437,6 +541,8 @@ export const AGENT_ERROR_CODE_VALUES = [
   "AGENT_TOOL_LIMIT_EXCEEDED",
   "AGENT_BUDGET_EXHAUSTED",
   "AGENT_CONTEXT_LIMIT_EXCEEDED",
+  "AGENT_LOOP_GENERATION_LIMIT",
+  "AGENT_TOOL_LOOP_DETECTED",
   "AGENT_CANDIDATE_LIMIT_EXCEEDED",
   "AGENT_CONCURRENCY_LIMIT_EXCEEDED",
   "AGENT_WALL_CLOCK_EXCEEDED",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   IdentifierSchema,
@@ -8,8 +9,10 @@ import {
 } from "@riskflow/contracts/common";
 import { ModuleBranchV1Schema } from "@riskflow/contracts/ports";
 import {
-  AgentTaskBudgetPolicyV1Schema,
-  type AgentTaskBudgetPolicyV1,
+  AgentHarnessPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
+  type AgentHarnessPolicyV1,
+  type AgentTaskBudgetPolicy,
 } from "@riskflow/core/agent-runtime";
 import {
   DataCleaningPolicySchema,
@@ -108,6 +111,7 @@ export const DEPLOYMENT_POLICY_TYPE_V1_VALUES = [
   "calibration",
   "scoring-rules",
   "report-export",
+  "agent-harness",
 ] as const;
 export const DeploymentPolicyTypeV1Schema = z.enum(DEPLOYMENT_POLICY_TYPE_V1_VALUES);
 export type DeploymentPolicyTypeV1 = z.infer<typeof DeploymentPolicyTypeV1Schema>;
@@ -135,6 +139,7 @@ export interface DeploymentPolicyBodyByTypeV1 {
   readonly calibration: CalibrationValidationPolicyV1;
   readonly "scoring-rules": ScoringRulesPolicyV1;
   readonly "report-export": ReportExportPolicyV1;
+  readonly "agent-harness": AgentHarnessPolicyV1;
 }
 
 /**
@@ -231,7 +236,7 @@ export const DEPLOYMENT_POLICY_BUDGET_TYPE_V1 = "agent-task-budget" as const;
 export const DeploymentPolicyBudgetEntryV1Schema = catalogEntryBase
   .extend({
     policyType: z.literal(DEPLOYMENT_POLICY_BUDGET_TYPE_V1),
-    body: AgentTaskBudgetPolicyV1Schema,
+    body: AgentTaskBudgetPolicySchema,
   })
   .superRefine((entry, context) => {
     if (!sameRef(entry.body.policyRef, entry.policyRef))
@@ -340,6 +345,7 @@ const entrySchemas = [
     z.union([ScoringRulesPolicyV1Schema, scoringRulesPolicyV2Schema]),
   ),
   catalogEntrySchema("report-export", ReportExportPolicyV1Schema),
+  catalogEntrySchema("agent-harness", AgentHarnessPolicyV1Schema),
 ] as const;
 
 export const DeploymentPolicyCatalogEntryV1 = z.union(entrySchemas);
@@ -438,6 +444,11 @@ export interface DeploymentPolicyCatalogReaderV1 {
   tryResolve<T extends DeploymentPolicySelectorV1>(
     selector: T,
   ): DeploymentPolicyBodyByTypeV1[T["policyType"]] | undefined;
+  /**
+   * 统一 harness 策略：V2 任务预算只冻结精确引用，所有任务/profile 共用同一版本，
+   * 因此按引用解析而非按工程；同一引用登记了不同正文即配置错误。
+   */
+  resolveHarnessPolicy(reference: VersionReference): AgentHarnessPolicyV1;
   listProjectIds(): readonly string[];
 }
 
@@ -459,6 +470,15 @@ export const createDeploymentPolicyCatalogReaderV1 = (
   catalog: DeploymentPolicyCatalogV1,
 ): DeploymentPolicyCatalogReaderV1 => {
   const parsed = deepFreeze(DeploymentPolicyCatalogV1Schema.parse(catalog));
+  const harnessPolicies = new Map<string, AgentHarnessPolicyV1>();
+  for (const entry of parsed.entries) {
+    if (entry.policyType !== "agent-harness") continue;
+    const key = refKey(entry.policyRef);
+    const registered = harnessPolicies.get(key);
+    if (registered !== undefined && !isDeepStrictEqual(registered, entry.body))
+      throw new DeploymentPolicyError(DEPLOYMENT_POLICY_ERROR_V1.duplicate, entry.policyType, key);
+    harnessPolicies.set(key, entry.body);
+  }
   const budgets = new Map<
     string,
     NonNullable<DeploymentPolicyCatalogV1["budgetPolicies"]>[number]
@@ -479,7 +499,7 @@ export const createDeploymentPolicyCatalogReaderV1 = (
   const requireBudget = (
     projectId: string,
     budgetPolicyRef: VersionReference,
-  ): AgentTaskBudgetPolicyV1 => {
+  ): AgentTaskBudgetPolicy => {
     const budget = budgets.get(
       policyKey(projectId, DEPLOYMENT_POLICY_BUDGET_TYPE_V1, budgetPolicyRef),
     );
@@ -490,6 +510,17 @@ export const createDeploymentPolicyCatalogReaderV1 = (
         refKey(budgetPolicyRef),
       );
     }
+    // V2 任务预算把单 loop 保险丝固定在 harness 引用上；引用缺失时在装配期失败，
+    // 不等到首个任务才以策略不匹配收口。
+    if (
+      budget.body.schemaVersion === "2" &&
+      !harnessPolicies.has(refKey(budget.body.harnessPolicyRef))
+    )
+      throw new DeploymentPolicyError(
+        DEPLOYMENT_POLICY_ERROR_V1.missing,
+        "agent-harness",
+        refKey(budget.body.harnessPolicyRef),
+      );
     return budget.body;
   };
 
@@ -513,7 +544,7 @@ export const createDeploymentPolicyCatalogReaderV1 = (
   /** 归一后的 Agent 引用：模型、提示、工具引用与完整预算正文都取自被引用预算成员。 */
   const agentWithBudget = (
     agent: z.infer<typeof agentBudgetRefSchema>,
-    budget: AgentTaskBudgetPolicyV1,
+    budget: AgentTaskBudgetPolicy,
   ) => ({
     definitionRef: agent.definitionRef,
     incrementSchemaRef: agent.incrementSchemaRef,
@@ -671,6 +702,16 @@ export const createDeploymentPolicyCatalogReaderV1 = (
       return entry === undefined
         ? undefined
         : (entry.body as DeploymentPolicyBodyByTypeV1[T["policyType"]]);
+    },
+    resolveHarnessPolicy(reference: VersionReference): AgentHarnessPolicyV1 {
+      const harness = harnessPolicies.get(refKey(reference));
+      if (harness === undefined)
+        throw new DeploymentPolicyError(
+          DEPLOYMENT_POLICY_ERROR_V1.missing,
+          "agent-harness",
+          refKey(reference),
+        );
+      return harness;
     },
     listProjectIds(): readonly string[] {
       return Object.freeze([...new Set(parsed.entries.map((entry) => entry.projectId))].sort());

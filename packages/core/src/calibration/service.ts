@@ -10,7 +10,7 @@ import {
   type AgentTaskSnapshotV1,
   type AgentValidationResultV1,
   AgentTaskDefinitionMetadataV1Schema,
-  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
   AgentValidationResultV1Schema,
   buildCompletedAgentTaskResult,
 } from "../agent-runtime/index.js";
@@ -470,7 +470,7 @@ export const createCalibrationSuggestionTaskDefinition = (options: {
     readonly toolPolicyRef: VersionReference;
     readonly incrementSchemaRef: VersionReference;
     readonly validationPolicyRef: VersionReference;
-    readonly budgetPolicy: z.infer<typeof AgentTaskBudgetPolicyV1Schema>;
+    readonly budgetPolicy: z.infer<typeof AgentTaskBudgetPolicySchema>;
     readonly evidenceRequirementCount: number;
     readonly maxOperations: number;
   };
@@ -500,7 +500,7 @@ export const createCalibrationSuggestionTaskDefinition = (options: {
       allowedToolRefs: [],
       resultFamilies: ["calibration-suggestion"],
     }),
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema.parse(options.policy.budgetPolicy),
+    budgetPolicy: AgentTaskBudgetPolicySchema.parse(options.policy.budgetPolicy),
     actionSchema: candidateSchema,
     incrementSchema: candidateSchema,
     candidateSchema,
@@ -547,7 +547,7 @@ export const CalibrationValidationPolicyV1Schema = z
     toolPolicyRef: VersionReferenceSchema,
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
     evidenceRequirementCount: z.number().int().positive(),
     maxOperations: z.number().int().positive(),
   })

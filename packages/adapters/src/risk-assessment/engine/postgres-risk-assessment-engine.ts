@@ -590,7 +590,7 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   readonly scoringPolicy?: (
     projectId: string,
   ) =>
-    | { readonly budgetPolicy: import("@riskflow/core/agent-runtime").AgentTaskBudgetPolicyV1 }
+    | { readonly budgetPolicy: import("@riskflow/core/agent-runtime").AgentTaskBudgetPolicy }
     | undefined;
   readonly scoringTasks?: {
     getTask(ref: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined>;

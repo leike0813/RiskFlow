@@ -533,6 +533,16 @@ export const createDeploymentIdentificationV1 = (options) => {
     policyProvider: createRiskCandidatePolicyProviderV1(projects),
     reviewDecisionReader: review.decisionReader,
     authorization: riskCandidateAuthorization,
+    // 机械接线：单 loop 生成保险丝只从统一 harness 策略精确解析，不在装配复制数值。
+    harnessPolicy: {
+      read: async ({ policyRef }) => {
+        try {
+          return resolveDeploymentPolicies.reader.resolveHarnessPolicy(policyRef);
+        } catch {
+          return undefined;
+        }
+      },
+    },
   });
 
   const humanReview = createIdentificationHumanReviewComposition({

@@ -16,6 +16,8 @@ import {
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
+  agentTaskBudgetProgress,
   emptyAgentBudgetUsage,
   makeAgentError,
   type AgentTaskSnapshotV1,
@@ -137,7 +139,10 @@ const trustedCompletedCalls = (
   policy: SourceIngestionPolicyV1,
   calls: ReadonlyArray<AgentCompletedToolCallV1>,
 ): readonly TrustedCompletedCallV1[] => {
-  if (calls.length > task.budgetPolicy.maxToolInvocations)
+  if (
+    task.budgetPolicy.schemaVersion === "1" &&
+    calls.length > task.budgetPolicy.maxToolInvocations
+  )
     fail(task, "source-ingestion.completed-tool-count");
   const sourceKeys = new Set(frozen.sources.map((source) => source.sourceKey));
   return calls.map((call) => {
@@ -318,32 +323,39 @@ export const renderSourceIngestionModelStep = async (
       mediaType: source.mediaType,
     })),
     completedObservations: compactObservations,
-    remainingBudget: {
-      modelInvocations: Math.max(
-        0,
-        task.budgetPolicy.maxModelInvocations - task.budgetLedger.used.modelInvocations,
-      ),
-      toolInvocations: Math.max(
-        0,
-        task.budgetPolicy.maxToolInvocations - task.budgetLedger.used.toolInvocations,
-      ),
-    },
+    remainingBudget:
+      task.budgetPolicy.schemaVersion === "1"
+        ? {
+            modelInvocations: Math.max(
+              0,
+              task.budgetPolicy.maxModelInvocations - task.budgetLedger.used.modelInvocations,
+            ),
+            toolInvocations: Math.max(
+              0,
+              task.budgetPolicy.maxToolInvocations - task.budgetLedger.used.toolInvocations,
+            ),
+          }
+        : agentTaskBudgetProgress(task),
   };
   const messages: AgentModelStepRequestV1["messages"] = [
     { role: "system", content: SOURCE_INGESTION_MODEL_INSTRUCTION },
     { role: "user", content: JSON.stringify(payload) },
   ];
   if (
+    task.budgetPolicy.schemaVersion === "1" &&
     new TextEncoder().encode(JSON.stringify(messages)).byteLength > task.budgetPolicy.maxInputBytes
   )
     failBudget(task, "source-ingestion.model-input-budget");
   return {
     messages,
     outputSchema: modelSchemaFor(frozen),
-    maxOutputTokens: Math.min(
-      options.policy.maxOutputTokensPerInvocation ?? 4_096,
-      task.budgetPolicy.maxOutputTokens ?? task.budgetPolicy.maxContextTokens,
-    ),
+    maxOutputTokens:
+      task.budgetPolicy.schemaVersion === "1"
+        ? Math.min(
+            options.policy.maxOutputTokensPerInvocation ?? 4_096,
+            task.budgetPolicy.maxOutputTokens ?? task.budgetPolicy.maxContextTokens,
+          )
+        : agentRequestTokenLimits(task).maxOutputTokens,
   };
 };
 

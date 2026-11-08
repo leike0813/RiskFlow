@@ -2,6 +2,7 @@ import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
   emptyAgentBudgetUsage,
   makeAgentError,
   type AgentTaskSnapshotV1,
@@ -130,10 +131,10 @@ export const renderRetrievalReviewModelStep = async (
         }),
       },
     ],
-    maxOutputTokens: Math.min(
-      policy.modelMaxOutputTokens,
-      budget.maxOutputTokens ?? budget.maxContextTokens,
-    ),
+    maxOutputTokens:
+      budget.schemaVersion === "1"
+        ? Math.min(policy.modelMaxOutputTokens, budget.maxOutputTokens ?? budget.maxContextTokens)
+        : agentRequestTokenLimits(task).maxOutputTokens,
   };
 };
 

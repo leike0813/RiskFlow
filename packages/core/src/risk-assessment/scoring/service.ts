@@ -7,10 +7,10 @@ import {
 } from "@riskflow/contracts/ports";
 import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import {
-  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
   AgentTaskDefinitionMetadataV1Schema,
   AgentValidationResultV1Schema,
-  type AgentTaskBudgetPolicyV1,
+  type AgentTaskBudgetPolicy,
   type AgentTaskDefinitionV1,
   type AgentTaskSnapshotV1,
   type AgentValidationResultV1,
@@ -306,7 +306,7 @@ export interface AssessmentScoringTaskDefinitionOptionsV1 {
     readonly toolPolicyRef: VersionReference;
     readonly incrementSchemaRef: VersionReference;
     readonly validationPolicyRef: VersionReference;
-    readonly budgetPolicy: AgentTaskBudgetPolicyV1;
+    readonly budgetPolicy: AgentTaskBudgetPolicy;
   };
   readonly port: AssessmentScoringTaskPortV1;
 }
@@ -314,7 +314,7 @@ export interface AssessmentScoringTaskDefinitionOptionsV1 {
 export const createAssessmentScoringTaskDefinition = (
   options: AssessmentScoringTaskDefinitionOptionsV1,
 ): AgentTaskDefinitionV1<AssessmentScoringModelCandidateV1, AssessmentScoringModelCandidateV1> => {
-  const budgetPolicy = AgentTaskBudgetPolicyV1Schema.parse(options.policy.budgetPolicy);
+  const budgetPolicy = AgentTaskBudgetPolicySchema.parse(options.policy.budgetPolicy);
   if (!sameRef(options.policy.toolPolicyRef, budgetPolicy.toolPolicyRef)) {
     throw new TypeError("assessment scoring tool policy must match the budget policy");
   }

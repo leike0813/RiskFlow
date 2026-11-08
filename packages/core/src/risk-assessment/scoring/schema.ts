@@ -14,8 +14,8 @@ import {
 } from "@riskflow/contracts/ports";
 import { ScalarValueSchema, StructuredScoringRuleSchema } from "@riskflow/contracts/records";
 import {
-  AgentTaskBudgetPolicyV1Schema,
-  type AgentTaskBudgetPolicyV1,
+  AgentTaskBudgetPolicySchema,
+  type AgentTaskBudgetPolicy,
 } from "../../agent-runtime/index.js";
 import { AssessmentIndicatorValueKindV1Schema } from "../../assessment-config/index.js";
 
@@ -242,7 +242,7 @@ export const AssessmentScoringAgentPolicyV1Schema = z
     toolPolicyRef: VersionReferenceSchema,
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
   })
   .superRefine((policy, context) => {
     if (
@@ -258,4 +258,4 @@ export const AssessmentScoringAgentPolicyV1Schema = z
   });
 export type AssessmentScoringAgentPolicyV1 = z.infer<typeof AssessmentScoringAgentPolicyV1Schema>;
 
-export type { AgentTaskBudgetPolicyV1 };
+export type { AgentTaskBudgetPolicy };

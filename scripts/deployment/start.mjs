@@ -1418,6 +1418,88 @@ export const createDeploymentModelGatewayV1 = ({
   });
 };
 
+/** 模型消息协议上限（core ModelMessageV1Schema.messages.max）；上下文投影按它收口。 */
+const MODEL_MESSAGES_LIMIT_V1 = 256;
+
+/**
+ * 模型部署的上下文容量：输入窗口扣除本次最大生成与登记协议开销，生成上限取端点登记值；
+ * 输入计数按端点登记口径保守估算，完整协议的精确计数仍由网关在请求前完成。
+ */
+export const createDeploymentModelContextLimitsV1 = (config) => {
+  const registry = new Map(
+    config.models.map(({ config: deployment }) => [
+      JSON.stringify([deployment.deploymentRef.entityId, deployment.deploymentRef.versionId]),
+      deployment,
+    ]),
+  );
+  return (reference) => {
+    const deployment = registry.get(JSON.stringify([reference.entityId, reference.versionId]));
+    if (
+      deployment === undefined ||
+      deployment.maxOutputTokens === undefined ||
+      !deployment.capabilities.includes("completeStructured")
+    )
+      throw new TypeError("DEPLOYMENT_MODEL_CONTEXT_UNSUPPORTED");
+    const policy = deployment.inputTokenUpperBoundPolicy;
+    return {
+      maxInputTokens:
+        deployment.contextWindowTokens -
+        deployment.maxOutputTokens -
+        (policy?.requestOverheadTokens ?? 0),
+      maxInputBytes: deployment.maxInputBytes,
+      maxMessages: MODEL_MESSAGES_LIMIT_V1,
+      maxOutputTokens: deployment.maxOutputTokens,
+      countInputTokens: (messages) => {
+        const bytes = new TextEncoder().encode(JSON.stringify(messages)).byteLength;
+        // 网络端点按登记的每字节上限与协议开销预留；llama.cpp 没有登记系数，
+        // 以 UTF-8 字节数作保守上界，最终由真实 tokenizer 预检收窄。
+        return policy === undefined
+          ? bytes
+          : Math.ceil(bytes * policy.maxTokensPerInputByte) + policy.requestOverheadTokens;
+      },
+    };
+  };
+};
+
+/** 工具观察正文的有界读取上限；只用于 Runner 读取当前工具返回，不开放通用工件能力。 */
+const TOOL_OBSERVATION_MAX_BYTES_V1 = 1_048_576;
+
+/**
+ * 宿主工具观察窄读：按清单真实 purpose 与任务授权打开 C04，返回当前工具工件正文。
+ * 模型只收到解析后的观察，不获得任意工件读取能力。
+ */
+export const createDeploymentToolObservationReaderV1 = (foundation) => async (task, ref) => {
+  const manifest = await foundation.readArtifactManifest(task.envelope.projectId, ref);
+  const capability = task.envelope.authorization.grantedCapabilities[0];
+  if (manifest === undefined) throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_MISSING");
+  if (capability === undefined) throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_AUTHORIZATION");
+  const identity = `${task.envelope.agentTaskRef.reference.entityId}:${ref.reference.entityId}`;
+  const handle = await foundation.artifactStore.open(
+    ArtifactReadRequestV1Schema.parse({
+      schemaVersion: "1",
+      requestId: `tool-observation:${identity}`,
+      idempotencyKey: `tool-observation:${identity}`,
+      projectId: task.envelope.projectId,
+      actorId: task.envelope.actorId,
+      requestedAt: task.envelope.createdAt,
+      artifactRef: ref,
+      authorization: task.envelope.authorization,
+      purposeCode: manifest.purposeCode,
+      requiredCapability: capability,
+    }),
+  );
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of handle.content) {
+    total += chunk.byteLength;
+    if (total > TOOL_OBSERVATION_MAX_BYTES_V1)
+      throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_TOO_LARGE");
+    chunks.push(Buffer.from(chunk));
+  }
+  await handle.completed;
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+};
+
 const databaseRoleKey = (role) => {
   if (role === "checkpointer") return "checkpointerRoleName";
   if (role === "worker") return "workerRoleName";
@@ -2164,6 +2246,9 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     });
   };
   const existingModelStep = assessment.modelStep;
+  let modelContextLimits;
+  const modelContextLimitFor = (reference) =>
+    (modelContextLimits ??= createDeploymentModelContextLimitsV1(foundation.config))(reference);
   const runner = createAgentRuntimeRunner({
     store: tasks,
     registry,
@@ -2172,6 +2257,9 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     maxConcurrentTasks: foundation.config.worker.maxConcurrency,
     modelGateway,
     artifactStore: foundation.artifactStore,
+    readToolObservation: createDeploymentToolObservationReaderV1(foundation),
+    resolveHarnessPolicy: (reference) => host.policies.reader.resolveHarnessPolicy(reference),
+    modelContextLimits: modelContextLimitFor,
     renderModelStep: (task, ...args) =>
       task.envelope.taskType === "source-ingestion"
         ? host.sourceIngestionRuntime.modelStep.renderModelStep(task, ...args)
@@ -2321,6 +2409,9 @@ export const createDeploymentWorkerV1 = async (input) => {
     const { sourceImports, monitoringWorkspace, sourceIngestion, sourceIngestionRuntime } =
       createDeploymentDocumentWorkspaceV1(foundation, { secrets: input.secrets, policies });
     taskStore = sourceIngestionRuntime.tasks;
+    let modelContextLimits;
+    const modelContextLimitFor = (reference) =>
+      (modelContextLimits ??= createDeploymentModelContextLimitsV1(input.config))(reference);
     const agentRunner = input.config.sourceIngestionBindings?.length
       ? createAgentRuntimeRunner({
           store: taskStore,
@@ -2336,6 +2427,14 @@ export const createDeploymentWorkerV1 = async (input) => {
             readArtifactManifest: foundation.readArtifactManifest,
           }),
           artifactStore: foundation.artifactStore,
+          readToolObservation: createDeploymentToolObservationReaderV1(foundation),
+          ...(policies === undefined
+            ? {}
+            : {
+                resolveHarnessPolicy: (reference) =>
+                  policies.reader.resolveHarnessPolicy(reference),
+              }),
+          modelContextLimits: modelContextLimitFor,
           ...sourceIngestionRuntime.modelStep,
           persistArtifact: (value) => sourceIngestion.persistAgentArtifact(value),
         })

@@ -164,12 +164,31 @@ export const readBoundedBytes = async (
 export const decodeJson = (bytes: Uint8Array): unknown =>
   JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 
-export const usageFromWire = (value: unknown): ModelUsageV1 => {
+export const usageFromWire = (value: unknown, reasoningIncludedInOutput = true): ModelUsageV1 => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return { available: false };
   const usage = value as Record<string, unknown>;
   const inputTokens = usage.prompt_tokens;
-  const outputTokens = usage.completion_tokens;
+  const details =
+    typeof usage.completion_tokens_details === "object" && usage.completion_tokens_details !== null
+      ? (usage.completion_tokens_details as Record<string, unknown>)
+      : undefined;
+  const reasoning = details?.reasoning_tokens ?? usage.reasoning_tokens;
+  const reasoningTokens = nonNegativeInteger(reasoning) ? reasoning : undefined;
+  if (reasoning !== undefined && reasoningTokens === undefined) return { available: false };
+  if (
+    reasoningIncludedInOutput &&
+    reasoningTokens !== undefined &&
+    nonNegativeInteger(usage.completion_tokens) &&
+    reasoningTokens > usage.completion_tokens
+  )
+    return { available: false };
+  const outputTokens =
+    nonNegativeInteger(usage.completion_tokens) &&
+    !reasoningIncludedInOutput &&
+    reasoningTokens !== undefined
+      ? usage.completion_tokens + reasoningTokens
+      : usage.completion_tokens;
   const totalTokens = usage.total_tokens;
   if (
     (inputTokens !== undefined && !nonNegativeInteger(inputTokens)) ||
@@ -182,9 +201,31 @@ export const usageFromWire = (value: unknown): ModelUsageV1 => {
     available: true,
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
     ...(totalTokens === undefined ? {} : { totalTokens }),
   };
 };
+
+export const boundedGenerationTokens = (
+  request: StructuredCompletionRequestV1,
+  deploymentOutputTokens: number,
+  contextWindowTokens: number,
+  inputTokens: number,
+): number =>
+  request.tokenBudget === undefined
+    ? request.maxOutputTokens
+    : Math.max(
+        0,
+        Math.min(
+          request.maxOutputTokens,
+          deploymentOutputTokens,
+          contextWindowTokens - inputTokens,
+          Math.floor(
+            (request.tokenBudget.maxWeightedTokens - inputTokens) /
+              request.tokenBudget.outputTokenWeight,
+          ),
+        ),
+      );
 
 export const inputBytesForMessages = (messages: readonly { readonly content: string }[]): number =>
   messages.reduce((total, message) => total + encoder.encode(message.content).byteLength, 0);

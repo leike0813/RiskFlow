@@ -37,8 +37,8 @@ import {
 } from "../model/index.js";
 import type { ArtifactRefV1 } from "../artifacts/schema.js";
 import {
-  AgentTaskBudgetPolicyV1Schema,
-  AgentBudgetLedgerV1Schema,
+  AgentTaskBudgetPolicySchema,
+  AgentBudgetLedgerSchema,
   AgentBudgetReservationV1Schema,
   AgentTaskDefinitionMetadataV1Schema,
   AgentTaskEnvelopeV1Schema,
@@ -49,11 +49,13 @@ import {
   agentAuthorizationBoundaryFromContext,
   emptyAgentBudgetUsage,
   primaryResultFamilyForTask,
-  type AgentBudgetLedgerV1,
+  type AgentBudgetLedger,
+  type AgentBudgetLedgerV2,
   type AgentBudgetReservationV1,
   type AgentBudgetUsageV1,
   type AgentStructuredErrorV1,
-  type AgentTaskBudgetPolicyV1,
+  type AgentTaskBudgetPolicy,
+  type AgentTaskLimitsV1,
   type AgentTaskDefinitionMetadataV1,
   type AgentTaskEnvelopeV1,
   type AgentTaskActionV1,
@@ -196,9 +198,18 @@ export const normalizeAgentActionUsage = (
 };
 
 const limitFor = (
-  policy: AgentTaskBudgetPolicyV1,
+  policy: AgentTaskBudgetPolicy,
   key: keyof AgentBudgetUsageV1,
 ): number | undefined => {
+  if (policy.schemaVersion === "2") {
+    return (
+      {
+        candidates: policy.maxCandidates,
+        objects: policy.maxObjects,
+        transientRetries: policy.maxTransientRetries,
+      } as Partial<Record<keyof AgentBudgetUsageV1, number>>
+    )[key];
+  }
   const limits: Partial<Record<keyof AgentBudgetUsageV1, number>> = {
     modelInvocations: policy.maxModelInvocations,
     toolInvocations: policy.maxToolInvocations,
@@ -216,20 +227,178 @@ const limitFor = (
   return limits[key];
 };
 
-const totalFor = (
-  ledger: AgentBudgetLedgerV1,
-  key: keyof AgentBudgetUsageV1,
-  next: number,
-): number => ledger.used[key] + ledger.reserved[key] + next;
+const totalFor = (ledger: AgentBudgetLedger, key: keyof AgentBudgetUsageV1, next: number): number =>
+  ledger.used[key] + ledger.reserved[key] + next;
+
+const assertBudgetVersions = (policy: AgentTaskBudgetPolicy, ledger: AgentBudgetLedger): void => {
+  if (policy.schemaVersion !== ledger.schemaVersion)
+    throwAgentError({ code: "AGENT_POLICY_MISMATCH", category: "policy", stage: "budget.version" });
+};
+
+export const weightedAgentTokens = (
+  limits: AgentTaskLimitsV1,
+  usage: Pick<AgentBudgetUsageV1, "inputTokens" | "outputTokens">,
+): number => {
+  const value = usage.inputTokens + limits.outputTokenWeight * usage.outputTokens;
+  if (!Number.isSafeInteger(value) || value < 0)
+    throwAgentError({
+      code: "AGENT_INPUT_INVALID",
+      category: "input",
+      stage: "budget.weighted-tokens",
+    });
+  return value;
+};
+
+export const startAgentTurn = (
+  limits: AgentTaskLimitsV1,
+  ledger: AgentBudgetLedgerV2,
+  now: string,
+): AgentBudgetLedgerV2 => {
+  if (ledger.startedTurns >= limits.maxTurns)
+    throwAgentError({
+      code: "AGENT_BUDGET_EXHAUSTED",
+      category: "budget",
+      stage: "budget.turn",
+      reasonCode: "turn-limit",
+    });
+  if (ledger.usedWeightedTokens + ledger.reservedWeightedTokens >= limits.maxWeightedTokens)
+    throwAgentError({
+      code: "AGENT_BUDGET_EXHAUSTED",
+      category: "budget",
+      stage: "budget.task-tokens",
+      reasonCode: "task-token-limit",
+    });
+  return {
+    ...ledger,
+    startedTurns: ledger.startedTurns + 1,
+    ledgerVersion: ledger.ledgerVersion + 1,
+    changedAt: IsoDateTimeSchema.parse(now),
+  };
+};
+
+export const agentRequestTokenLimits = (
+  task: AgentTaskSnapshotV1,
+  maxGeneratedTokens?: number,
+): { maxInputTokens: number; maxContextTokens: number; maxOutputTokens: number } => {
+  const p = task.budgetPolicy,
+    l = task.budgetLedger;
+  if (p.schemaVersion === "2" && l.schemaVersion === "2") {
+    const remaining = Math.max(
+      0,
+      p.maxWeightedTokens - l.usedWeightedTokens - l.reservedWeightedTokens,
+    );
+    return {
+      maxInputTokens: remaining,
+      maxContextTokens: remaining,
+      maxOutputTokens: Math.min(
+        maxGeneratedTokens ?? 131_072,
+        Math.floor(remaining / p.outputTokenWeight),
+      ),
+    };
+  }
+  if (p.schemaVersion !== "1")
+    return throwAgentError({
+      code: "AGENT_POLICY_MISMATCH",
+      category: "policy",
+      stage: "budget.version",
+    });
+  const left = (key: "inputTokens" | "outputTokens" | "contextTokens", cap: number) =>
+    Math.max(0, cap - l.used[key] - l.reserved[key]);
+  return {
+    maxInputTokens: left("inputTokens", p.maxInputTokens ?? p.maxContextTokens),
+    maxContextTokens: left("contextTokens", p.maxContextTokens),
+    maxOutputTokens: Math.min(
+      maxGeneratedTokens ?? Number.MAX_SAFE_INTEGER,
+      left("outputTokens", p.maxOutputTokens ?? p.maxContextTokens),
+      left("contextTokens", p.maxContextTokens),
+    ),
+  };
+};
+
+export const agentTaskBudgetProgress = (task: AgentTaskSnapshotV1): Record<string, number> => {
+  const p = task.budgetPolicy,
+    l = task.budgetLedger;
+  return p.schemaVersion === "2" && l.schemaVersion === "2"
+    ? {
+        remainingTurns: Math.max(0, p.maxTurns - l.startedTurns),
+        remainingWeightedTokens: Math.max(
+          0,
+          p.maxWeightedTokens - l.usedWeightedTokens - l.reservedWeightedTokens,
+        ),
+      }
+    : { ...agentRequestTokenLimits(task) };
+};
+
+export const reserveAgentTokenQuota = (
+  limits: AgentTaskLimitsV1,
+  ledger: AgentBudgetLedgerV2,
+  amount: Pick<AgentBudgetUsageV1, "inputTokens" | "outputTokens">,
+  requireBalance = true,
+): number => {
+  const reservedWeightedTokens =
+    ledger.reservedWeightedTokens + weightedAgentTokens(limits, amount);
+  if (
+    (requireBalance && ledger.usedWeightedTokens >= limits.maxWeightedTokens) ||
+    ledger.usedWeightedTokens + reservedWeightedTokens > limits.maxWeightedTokens
+  )
+    throwAgentError({
+      code: "AGENT_BUDGET_EXHAUSTED",
+      category: "budget",
+      stage: "budget.task-tokens",
+      reasonCode: "task-token-limit",
+    });
+  return reservedWeightedTokens;
+};
+
+export const settleAgentTokenQuota = (
+  limits: AgentTaskLimitsV1,
+  ledger: AgentBudgetLedgerV2,
+  reserved: Pick<AgentBudgetUsageV1, "inputTokens" | "outputTokens">,
+  actual: Pick<AgentBudgetUsageV1, "inputTokens" | "outputTokens">,
+  allowOverrun = false,
+): Pick<AgentBudgetLedgerV2, "usedWeightedTokens" | "reservedWeightedTokens"> => {
+  const released = weightedAgentTokens(limits, reserved),
+    used = weightedAgentTokens(limits, actual);
+  if (ledger.reservedWeightedTokens < released)
+    throwAgentError({
+      code: "AGENT_INPUT_INVALID",
+      category: "input",
+      stage: "budget.reservation.task-tokens",
+    });
+  if (
+    !allowOverrun &&
+    (used > released || ledger.usedWeightedTokens + used > limits.maxWeightedTokens)
+  )
+    throwAgentError({
+      code: "AGENT_BUDGET_EXHAUSTED",
+      category: "budget",
+      stage: "budget.used.task-tokens",
+      reasonCode: "task-token-limit",
+    });
+  return {
+    usedWeightedTokens: ledger.usedWeightedTokens + used,
+    reservedWeightedTokens: ledger.reservedWeightedTokens - released,
+  };
+};
 
 export const reserveAgentBudget = (
-  policyInput: AgentTaskBudgetPolicyV1,
-  ledgerInput: AgentBudgetLedgerV1,
+  policyInput: AgentTaskBudgetPolicy,
+  ledgerInput: AgentBudgetLedger,
   request: AgentBudgetRequestV1,
-): { readonly ledger: AgentBudgetLedgerV1; readonly reservation: AgentBudgetReservationV1 } => {
-  const policy = AgentTaskBudgetPolicyV1Schema.parse(policyInput);
-  const ledger = AgentBudgetLedgerV1Schema.parse(ledgerInput);
+): { readonly ledger: AgentBudgetLedger; readonly reservation: AgentBudgetReservationV1 } => {
+  const policy = AgentTaskBudgetPolicySchema.parse(policyInput);
+  const ledger = AgentBudgetLedgerSchema.parse(ledgerInput);
+  assertBudgetVersions(policy, ledger);
   const amount = usageWith(request.amount, request.actionType);
+  const reservedWeightedTokens =
+    policy.schemaVersion === "2" && ledger.schemaVersion === "2"
+      ? reserveAgentTokenQuota(
+          policy,
+          ledger,
+          amount,
+          request.actionType === "model-invocation" || request.actionType === "domain-tool",
+        )
+      : undefined;
   for (const [field, value] of [
     ["modelDeploymentRef", request.modelDeploymentRef],
     ["promptTemplateRef", request.promptTemplateRef],
@@ -288,9 +457,14 @@ export const reserveAgentBudget = (
   });
   return {
     reservation,
-    ledger: AgentBudgetLedgerV1Schema.parse({
+    ledger: AgentBudgetLedgerSchema.parse({
       ...ledger,
       reserved: nextReserved,
+      ...(policy.schemaVersion === "2" && ledger.schemaVersion === "2"
+        ? {
+            reservedWeightedTokens,
+          }
+        : {}),
       currentConcurrency: ledger.currentConcurrency + concurrency,
       ledgerVersion: ledger.ledgerVersion + 1,
       changedAt: reservedAt,
@@ -299,16 +473,17 @@ export const reserveAgentBudget = (
 };
 
 export const settleAgentBudget = (
-  policyInput: AgentTaskBudgetPolicyV1,
-  ledgerInput: AgentBudgetLedgerV1,
+  policyInput: AgentTaskBudgetPolicy,
+  ledgerInput: AgentBudgetLedger,
   reservationInput: AgentBudgetReservationV1,
   actualInput: AgentBudgetUsageV1,
   now = nowIso(),
   activeWallClockMs = 0,
   options: { readonly allowWallClockOverrun?: boolean; readonly allowBudgetOverrun?: boolean } = {},
-): AgentBudgetLedgerV1 => {
-  const policy = AgentTaskBudgetPolicyV1Schema.parse(policyInput);
-  const ledger = AgentBudgetLedgerV1Schema.parse(ledgerInput);
+): AgentBudgetLedger => {
+  const policy = AgentTaskBudgetPolicySchema.parse(policyInput);
+  const ledger = AgentBudgetLedgerSchema.parse(ledgerInput);
+  assertBudgetVersions(policy, ledger);
   const reservation = AgentBudgetReservationV1Schema.parse(reservationInput);
   const actionType =
     reservation.amount.modelInvocations > 0
@@ -317,9 +492,21 @@ export const settleAgentBudget = (
         ? "domain-tool"
         : "deterministic-validation";
   const actual = normalizeAgentActionUsage(actionType, actualInput);
+  const tokenSettlement =
+    policy.schemaVersion === "2" && ledger.schemaVersion === "2"
+      ? settleAgentTokenQuota(
+          policy,
+          ledger,
+          reservation.amount,
+          actual,
+          options.allowBudgetOverrun,
+        )
+      : {};
   for (const key of usageKeys) {
     if (
-      (!options.allowBudgetOverrun && actual[key] > reservation.amount[key]) ||
+      (!options.allowBudgetOverrun &&
+        (policy.schemaVersion === "1" || limitFor(policy, key) !== undefined) &&
+        actual[key] > reservation.amount[key]) ||
       ledger.reserved[key] < reservation.amount[key]
     )
       throwAgentError({
@@ -360,10 +547,15 @@ export const settleAgentBudget = (
       category: "budget",
       stage: "budget.settle.concurrency",
     });
-  return AgentBudgetLedgerV1Schema.parse({
+  return AgentBudgetLedgerSchema.parse({
     ...ledger,
     reserved,
     used,
+    ...(policy.schemaVersion === "2" && ledger.schemaVersion === "2"
+      ? {
+          ...tokenSettlement,
+        }
+      : {}),
     currentConcurrency: ledger.currentConcurrency - reservation.concurrency,
     activeWallClockMs: ledger.activeWallClockMs + activeWallClockMs,
     ledgerVersion: ledger.ledgerVersion + 1,
@@ -374,12 +566,25 @@ export const settleAgentBudget = (
 export interface AgentTaskSnapshotV1 {
   readonly envelope: AgentTaskEnvelopeV1;
   readonly state: AgentTaskStateV1;
-  readonly budgetPolicy: AgentTaskBudgetPolicyV1;
-  readonly budgetLedger: AgentBudgetLedgerV1;
+  readonly budgetPolicy: AgentTaskBudgetPolicy;
+  readonly budgetLedger: AgentBudgetLedger;
+  readonly execution?: import("./schema.js").AgentExecutionStateV1;
 }
 
 /** 已预留的行动允许结算到上限；超额或墙钟耗尽后不得再执行。 */
 export const assertAgentTaskExecutionBudget = (task: AgentTaskSnapshotV1): void => {
+  assertBudgetVersions(task.budgetPolicy, task.budgetLedger);
+  if (
+    task.budgetPolicy.schemaVersion === "2" &&
+    task.budgetLedger.schemaVersion === "2" &&
+    task.budgetLedger.usedWeightedTokens > task.budgetPolicy.maxWeightedTokens
+  )
+    throwAgentError({
+      code: "AGENT_BUDGET_EXHAUSTED",
+      category: "budget",
+      stage: "authority.task-tokens",
+      reasonCode: "task-token-limit",
+    });
   for (const key of usageKeys) {
     const limit = limitFor(task.budgetPolicy, key);
     if (limit !== undefined && task.budgetLedger.used[key] > limit)
@@ -489,8 +694,8 @@ export interface AgentTaskStoreV1 {
   createTask(input: {
     readonly envelope: AgentTaskEnvelopeV1;
     readonly state: AgentTaskStateV1;
-    readonly budgetPolicy: AgentTaskBudgetPolicyV1;
-    readonly budgetLedger: AgentBudgetLedgerV1;
+    readonly budgetPolicy: AgentTaskBudgetPolicy;
+    readonly budgetLedger: AgentBudgetLedger;
   }): Promise<AgentTaskSnapshotV1>;
   getTask(taskRef: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined>;
   resumeTask(input: {
@@ -559,7 +764,7 @@ export interface AgentDomainToolV1<TInput = unknown> {
 
 export interface AgentTaskDefinitionV1<TAction = unknown, TCandidate = unknown> {
   readonly metadata: AgentTaskDefinitionMetadataV1;
-  readonly budgetPolicy: AgentTaskBudgetPolicyV1;
+  readonly budgetPolicy: AgentTaskBudgetPolicy;
   readonly actionSchema: z.ZodType<TAction>;
   readonly incrementSchema: z.ZodType<unknown>;
   readonly candidateSchema: z.ZodType<TCandidate>;
@@ -611,7 +816,7 @@ export class AgentTaskDefinitionRegistry {
 
   register(definition: AgentTaskDefinitionV1): void {
     const metadata = AgentTaskDefinitionMetadataV1Schema.parse(definition.metadata);
-    const policy = AgentTaskBudgetPolicyV1Schema.parse(definition.budgetPolicy);
+    const policy = AgentTaskBudgetPolicySchema.parse(definition.budgetPolicy);
     if (!sameRef(metadata.toolPolicyRef, policy.toolPolicyRef))
       throwAgentError({
         code: "AGENT_POLICY_MISMATCH",
@@ -783,9 +988,20 @@ const envelopeFor = (
     createdAt: now,
   });
 
-const initialLedger = (now: string): AgentBudgetLedgerV1 =>
-  AgentBudgetLedgerV1Schema.parse({
-    schemaVersion: "1",
+export const initialAgentBudgetLedger = (
+  policy: AgentTaskBudgetPolicy,
+  now: string,
+): AgentBudgetLedger =>
+  AgentBudgetLedgerSchema.parse({
+    schemaVersion: policy.schemaVersion,
+    ...(policy.schemaVersion === "2"
+      ? {
+          startedTurns: 0,
+          usedWeightedTokens: 0,
+          reservedWeightedTokens: 0,
+          usageQuality: "reported",
+        }
+      : {}),
     reserved: emptyAgentBudgetUsage(),
     used: emptyAgentBudgetUsage(),
     activeWallClockMs: 0,
@@ -802,8 +1018,8 @@ export const prepareAgentTaskStart = (
   readonly taskRef: AgentTaskRefV1;
   readonly envelope: AgentTaskEnvelopeV1;
   readonly state: AgentTaskStateV1;
-  readonly budgetPolicy: AgentTaskBudgetPolicyV1;
-  readonly budgetLedger: AgentBudgetLedgerV1;
+  readonly budgetPolicy: AgentTaskBudgetPolicy;
+  readonly budgetLedger: AgentBudgetLedger;
 } => {
   const valid = StartAgentTaskCommandV1Schema.parse(command);
   assertAgentTaskDefinitionForCommand(valid, definition);
@@ -814,8 +1030,8 @@ export const prepareAgentTaskStart = (
     taskRef,
     envelope,
     state: createAgentTaskState({ envelope, now: timestamp }),
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema.parse(definition.budgetPolicy),
-    budgetLedger: initialLedger(timestamp),
+    budgetPolicy: AgentTaskBudgetPolicySchema.parse(definition.budgetPolicy),
+    budgetLedger: initialAgentBudgetLedger(definition.budgetPolicy, timestamp),
   };
 };
 
@@ -1112,6 +1328,7 @@ export const completeAgentStructured = async <T>(input: {
       taskRef: task.agentTaskRef,
     });
   if (
+    input.task.budgetPolicy.schemaVersion === "1" &&
     input.task.budgetPolicy.maxOutputTokens !== undefined &&
     input.maxOutputTokens > input.task.budgetPolicy.maxOutputTokens
   )
@@ -1141,20 +1358,23 @@ export const completeAgentStructured = async <T>(input: {
           limit - input.task.budgetLedger.used[key] - input.task.budgetLedger.reserved[key],
         ),
     );
-  const maxInputTokens = remainingTokens(
-    "inputTokens",
-    input.task.budgetPolicy.maxInputTokens ?? input.task.budgetPolicy.maxContextTokens,
-  );
-  const maxContextTokens = remainingTokens(
-    "contextTokens",
-    input.task.budgetPolicy.maxContextTokens,
-  );
+  const policy = input.task.budgetPolicy;
+  const limits = agentRequestTokenLimits(input.task);
+  const maxInputTokens =
+    policy.schemaVersion === "1"
+      ? remainingTokens("inputTokens", policy.maxInputTokens ?? policy.maxContextTokens)
+      : input.reservationAmount === undefined
+        ? limits.maxInputTokens
+        : weightedAgentTokens(policy, input.reservationAmount);
+  const maxContextTokens =
+    policy.schemaVersion === "1"
+      ? remainingTokens("contextTokens", policy.maxContextTokens)
+      : (input.reservationAmount?.contextTokens ?? limits.maxContextTokens);
   const maxOutputTokens = Math.min(
     input.maxOutputTokens,
-    remainingTokens(
-      "outputTokens",
-      input.task.budgetPolicy.maxOutputTokens ?? input.task.budgetPolicy.maxContextTokens,
-    ),
+    policy.schemaVersion === "1"
+      ? remainingTokens("outputTokens", policy.maxOutputTokens ?? policy.maxContextTokens)
+      : (input.reservationAmount?.outputTokens ?? limits.maxOutputTokens),
     maxContextTokens,
   );
   if (maxInputTokens < 1 || maxOutputTokens < 1 || maxContextTokens < 1)
@@ -1167,6 +1387,14 @@ export const completeAgentStructured = async <T>(input: {
   const deadlineAt = new Date(Date.parse(issuedAt) + remainingWallClockMs).toISOString();
   const request = {
     schemaVersion: "1" as const,
+    ...(policy.schemaVersion === "2"
+      ? {
+          tokenBudget: {
+            maxWeightedTokens: maxInputTokens,
+            outputTokenWeight: policy.outputTokenWeight,
+          },
+        }
+      : {}),
     invocationId: input.actionId,
     idempotencyKey: `${task.agentTaskRef.reference.entityId}:action:${input.actionId}`,
     issuedAt,
@@ -1190,16 +1418,28 @@ export const completeAgentStructured = async <T>(input: {
     return await input.gateway.completeStructured(request, input.outputSchema, input.signal);
   } catch (error) {
     if (error instanceof ModelGatewayError && !isAbortLike(error)) {
-      const budgetFailure = error.code === "MODEL_CONTEXT_EXCEEDED";
+      const budgetFailure =
+        error.code === "MODEL_CONTEXT_EXCEEDED" &&
+        (policy.schemaVersion === "1" ||
+          error.stage.endsWith("task-token-quota") ||
+          (policy.schemaVersion === "2" &&
+            error.counts?.inputTokens !== undefined &&
+            error.counts.outputTokens !== undefined &&
+            error.counts.inputTokens + policy.outputTokenWeight * error.counts.outputTokens >
+              maxInputTokens));
       const repairable = error.code === "MODEL_OUTPUT_SCHEMA_INVALID";
+      const loopFailure =
+        policy.schemaVersion === "2" && error.stage.endsWith("loop-generation-limit");
       throw new AgentRuntimeError(
         makeAgentError({
-          code: budgetFailure
-            ? "AGENT_BUDGET_EXHAUSTED"
-            : repairable
-              ? "AGENT_VALIDATION_REJECTED"
-              : "AGENT_MODEL_FAILURE",
-          category: budgetFailure ? "budget" : repairable ? "validation" : "model",
+          code: loopFailure
+            ? "AGENT_LOOP_GENERATION_LIMIT"
+            : budgetFailure
+              ? "AGENT_BUDGET_EXHAUSTED"
+              : repairable
+                ? "AGENT_VALIDATION_REJECTED"
+                : "AGENT_MODEL_FAILURE",
+          category: loopFailure || budgetFailure ? "budget" : repairable ? "validation" : "model",
           retryable: repairable || error.retryable,
           ...(repairable ? { reasonCode: "model-output-schema-invalid" } : {}),
           stage: error.stage,

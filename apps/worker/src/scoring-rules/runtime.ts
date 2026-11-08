@@ -1,6 +1,7 @@
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
   emptyAgentBudgetUsage,
   makeAgentError,
   type AgentTaskDefinitionV1,
@@ -99,7 +100,10 @@ export const renderScoringRuleAuthoringModelStep = (
         }),
       },
     ],
-    maxOutputTokens: budget.maxOutputTokens ?? budget.maxContextTokens,
+    maxOutputTokens:
+      budget.schemaVersion === "1"
+        ? (budget.maxOutputTokens ?? budget.maxContextTokens)
+        : agentRequestTokenLimits(task).maxOutputTokens,
   };
 };
 

@@ -26,13 +26,17 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import type { ArtifactRefV1, ArtifactStoreV1 } from "../../artifacts/index.js";
 import type { ModelContextPayloadV1 } from "../context/schema.js";
 import type { TransactionUnitV1 } from "../../persistence/index.js";
+import type { AgentHarnessPolicyV1 } from "../../agent-runtime/schema.js";
 import type {
   CompositeConfidencePolicyV1,
   ForcedReviewPolicyV1,
   IdentificationGroupDecisionKindV1,
+  CandidateGenerationStopReasonCodeV1,
   RiskCandidateFinalizationResultRowV1,
   RiskCandidateGenerationBudgetV1,
-  RiskCandidateGenerationPolicyV1,
+  RiskCandidateGenerationBudgetV2,
+  RiskCandidateGenerationExecutionV1,
+  RiskCandidateGenerationPolicy,
   RiskCandidateMergePolicyV1,
   RiskCandidateValidationPolicyV1,
   RiskCandidateV1,
@@ -130,7 +134,7 @@ export interface RiskCandidatePolicyProviderV1 {
     readonly policySetRef: IdentificationPolicySetRefV1;
     readonly modelDeploymentRef: VersionReference;
     readonly promptTemplateRef: VersionReference;
-  }): Promise<RiskCandidateGenerationPolicyV1 | undefined>;
+  }): Promise<RiskCandidateGenerationPolicy | undefined>;
   resolveValidation(input: {
     readonly projectId: string;
     readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
@@ -316,6 +320,8 @@ export interface RiskCandidateRepairFeedbackV1 {
 }
 
 export interface RiskCandidateModelRequestV1 {
+  /** 已结算响应的恢复读取；该分支不发起模型调用或产生新用量。 */
+  readonly replayRawResponseRef?: ArtifactRefV1;
   readonly projectId: string;
   readonly actorId: string;
   readonly invocationId: string;
@@ -326,8 +332,16 @@ export interface RiskCandidateModelRequestV1 {
   readonly promptTemplateRef: VersionReference;
   readonly outputSchemaRef: VersionReference;
   readonly budgetPolicyRef: VersionReference;
-  readonly budget: RiskCandidateGenerationBudgetV1;
+  readonly budget: RiskCandidateGenerationBudgetV1 | RiskCandidateGenerationBudgetV2;
   readonly maxOutputTokens: number;
+  /**
+   * V2 单 loop 的任务剩余加权额度与冻结权重：网关按完整协议输入真实收窄实际生成上限，
+   * 调用方不把任务总预算当作 `maxOutputTokens`。V1 不传该字段，保持原上限语义。
+   */
+  readonly tokenBudget?: {
+    readonly maxWeightedTokens: number;
+    readonly outputTokenWeight: number;
+  };
   readonly authorization: AuthorizationContextV1;
   readonly repair?: RiskCandidateRepairFeedbackV1;
 }
@@ -337,6 +351,11 @@ export interface RiskCandidateModelUsageV1 {
   readonly outputTokens: number;
   readonly totalTokens: number;
   readonly outputBytes: number;
+  /**
+   * D-05：端点未给出可用的输入/输出计数时为 `reserved-upper-bound`，此时服务按本次预留
+   * 上界保守结算，不把未知量记作 0；缺省表示真实上报计量。
+   */
+  readonly usageQuality?: "reported" | "reserved-upper-bound";
 }
 
 export type RiskCandidateModelOutcomeV1 =
@@ -359,7 +378,25 @@ export type RiskCandidateModelOutcomeV1 =
       readonly usage: RiskCandidateModelUsageV1;
       readonly elapsedMs: number;
     }
-  | { readonly kind: "failed"; readonly error: ModuleErrorV1 };
+  | {
+      /**
+       * D-04：命中 harness 单 loop 保险丝或任务累计加权余额。网关无法返回完整响应时
+       * 收集已发生用量，由服务按同一台账保守结算后以明确原因终止，不接受截断结果。
+       */
+      readonly kind: "generation-limit";
+      readonly reasonCode: CandidateGenerationStopReasonCodeV1;
+      readonly invocationId: string;
+      readonly rawResponseRef?: ArtifactRefV1;
+      readonly usage: RiskCandidateModelUsageV1;
+      readonly elapsedMs: number;
+    }
+  | {
+      readonly kind: "failed";
+      readonly error: ModuleErrorV1;
+      /** 已实际发出请求时的真实计量；技术失败也照常结算，缺失表示无法证明用量。 */
+      readonly usage?: RiskCandidateModelUsageV1;
+      readonly elapsedMs?: number;
+    };
 
 export interface RiskCandidateEmbeddingRequestV1 {
   readonly projectId: string;
@@ -391,6 +428,53 @@ export interface RiskCandidateModelPortV1 {
       }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   >;
+}
+
+/**
+ * RI-S57 专用执行台账窄端口（design D-10）：read/reserveLoop/settleLoop 三个类型化操作，
+ * 只承载原专用节点的双控计量，不创建 C08 任务、不复制候选复审。`execution` 是调用方希望的
+ * 下一状态，存储按 `expectedCasVersion` 原子比较后落库，并发只有一方成功。
+ */
+export type RiskCandidateGenerationLoopReservationOutcomeV1 =
+  | { readonly kind: "reserved"; readonly execution: RiskCandidateGenerationExecutionV1 }
+  | { readonly kind: "conflict" };
+
+export type RiskCandidateGenerationLoopSettlementOutcomeV1 =
+  | { readonly kind: "settled"; readonly execution: RiskCandidateGenerationExecutionV1 }
+  | { readonly kind: "conflict" };
+
+export interface RiskCandidateGenerationExecutionStoreV1 {
+  read(input: {
+    readonly projectId: string;
+    readonly executionId: string;
+  }): Promise<RiskCandidateGenerationExecutionV1 | undefined>;
+  reserveLoop(
+    input: {
+      readonly projectId: string;
+      readonly executionId: string;
+      readonly execution: RiskCandidateGenerationExecutionV1;
+      /** 首次台账为 1；并发只有持有同一 CAS 版本的一方成功。 */
+      readonly expectedCasVersion: number;
+    },
+    context?: unknown,
+  ): Promise<RiskCandidateGenerationLoopReservationOutcomeV1>;
+  settleLoop(
+    input: {
+      readonly projectId: string;
+      readonly executionId: string;
+      readonly execution: RiskCandidateGenerationExecutionV1;
+      readonly expectedCasVersion: number;
+    },
+    context?: unknown,
+  ): Promise<RiskCandidateGenerationLoopSettlementOutcomeV1>;
+}
+
+/**
+ * 统一 harness 策略的精确窄读（design D-04）：按生成策略冻结的 `harnessPolicyRef` 解析，
+ * 不提供默认值或 latest 回退。单 loop 生成保险丝只有该策略正文一份事实源。
+ */
+export interface RiskCandidateHarnessPolicyReaderV1 {
+  read(input: { readonly policyRef: VersionReference }): Promise<AgentHarnessPolicyV1 | undefined>;
 }
 
 // ------------------------------------------------------------ C23 人工修订窄端口
@@ -463,6 +547,10 @@ export interface RiskCandidateFinalizationServiceOptionsV1 {
   readonly resultStore: RiskCandidateFinalizationResultStoreV1;
   readonly recordStore: StandardizedRiskRecordStoreV1;
   readonly model: RiskCandidateModelPortV1;
+  /** V2 生成策略的专用双控台账；缺失时 V2 策略在模型调用前以预算不可用收口。 */
+  readonly executionStore?: RiskCandidateGenerationExecutionStoreV1;
+  /** V2 生成策略的单 loop 保险丝来源；按冻结 `harnessPolicyRef` 精确解析。 */
+  readonly harnessPolicy?: RiskCandidateHarnessPolicyReaderV1;
   readonly artifactStore: ArtifactStoreV1;
   readonly transactionUnit: TransactionUnitV1;
   /** C07 复核请求与 C07 决定读取共用的既有公共分支，不新增任务表或事件。 */

@@ -3,6 +3,8 @@ import { MonitoringSnapshotRefV1Schema } from "@riskflow/contracts/ports";
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
+  agentTaskBudgetProgress,
   emptyAgentBudgetUsage,
   makeAgentError,
   type AgentTaskSnapshotV1,
@@ -204,7 +206,11 @@ const completedReadsFor = (
   const reject = (): never => {
     throw invalidAction(task, task.envelope.commandId, "worker.cleaning.completed-reads");
   };
-  if (calls.length > task.budgetPolicy.maxToolInvocations) reject();
+  if (
+    task.budgetPolicy.schemaVersion === "1" &&
+    calls.length > task.budgetPolicy.maxToolInvocations
+  )
+    reject();
   return calls.map((call) => {
     const parsed = DataCleaningActionV1Schema.safeParse(call.input);
     if (!parsed.success || parsed.data.kind === "submit-cleaning-candidate") return reject();
@@ -414,24 +420,29 @@ export const renderDataCleaningModelStep = async (
       options.policy,
       context?.completedToolCalls ?? [],
     ),
-    remainingBudget: {
-      modelInvocations: Math.max(
-        0,
-        budget.maxModelInvocations - task.budgetLedger.used.modelInvocations,
-      ),
-      toolInvocations: Math.max(
-        0,
-        budget.maxToolInvocations - task.budgetLedger.used.toolInvocations,
-      ),
-      inputTokens: Math.max(
-        0,
-        (budget.maxInputTokens ?? budget.maxContextTokens) - task.budgetLedger.used.inputTokens,
-      ),
-      outputTokens: Math.max(
-        0,
-        (budget.maxOutputTokens ?? budget.maxContextTokens) - task.budgetLedger.used.outputTokens,
-      ),
-    },
+    remainingBudget:
+      budget.schemaVersion === "1"
+        ? {
+            modelInvocations: Math.max(
+              0,
+              budget.maxModelInvocations - task.budgetLedger.used.modelInvocations,
+            ),
+            toolInvocations: Math.max(
+              0,
+              budget.maxToolInvocations - task.budgetLedger.used.toolInvocations,
+            ),
+            inputTokens: Math.max(
+              0,
+              (budget.maxInputTokens ?? budget.maxContextTokens) -
+                task.budgetLedger.used.inputTokens,
+            ),
+            outputTokens: Math.max(
+              0,
+              (budget.maxOutputTokens ?? budget.maxContextTokens) -
+                task.budgetLedger.used.outputTokens,
+            ),
+          }
+        : agentTaskBudgetProgress(task),
     ...(frozen.monitoring === undefined
       ? {}
       : {
@@ -453,6 +464,7 @@ export const renderDataCleaningModelStep = async (
   ];
   // 冻结输入预算是硬门：超限时给出明确预算错误，不截断消息、不改用更小上下文冒充。
   if (
+    task.budgetPolicy.schemaVersion === "1" &&
     new TextEncoder().encode(JSON.stringify(messages)).byteLength > task.budgetPolicy.maxInputBytes
   )
     throw new AgentRuntimeError(
@@ -467,10 +479,13 @@ export const renderDataCleaningModelStep = async (
   return {
     messages,
     outputSchema: cleaningActionSchemaFor(frozen, options.policy),
-    maxOutputTokens: Math.min(
-      DATA_CLEANING_MODEL_STEP_MAX_OUTPUT_TOKENS,
-      budget.maxOutputTokens ?? budget.maxContextTokens,
-    ),
+    maxOutputTokens:
+      budget.schemaVersion === "1"
+        ? Math.min(
+            DATA_CLEANING_MODEL_STEP_MAX_OUTPUT_TOKENS,
+            budget.maxOutputTokens ?? budget.maxContextTokens,
+          )
+        : agentRequestTokenLimits(task).maxOutputTokens,
   };
 };
 

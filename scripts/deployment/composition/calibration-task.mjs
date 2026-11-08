@@ -1,9 +1,9 @@
 import { TextDecoder, TextEncoder } from "node:util";
 
 import {
-  AgentBudgetLedgerV1Schema,
+  AgentBudgetLedgerSchema,
   AgentTaskEnvelopeV1Schema,
-  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
   AgentTaskStateV1Schema,
   AgentValidationResultV1Schema,
   buildCompletedAgentTaskResult,
@@ -137,8 +137,8 @@ export const createDeploymentCalibrationTaskPortV1 = ({ artifactStore, access, p
       ...inputTask,
       envelope: AgentTaskEnvelopeV1Schema.parse(inputTask.envelope),
       state: AgentTaskStateV1Schema.parse(inputTask.state),
-      budgetPolicy: AgentTaskBudgetPolicyV1Schema.parse(inputTask.budgetPolicy),
-      budgetLedger: AgentBudgetLedgerV1Schema.parse(inputTask.budgetLedger),
+      budgetPolicy: AgentTaskBudgetPolicySchema.parse(inputTask.budgetPolicy),
+      budgetLedger: AgentBudgetLedgerSchema.parse(inputTask.budgetLedger),
     };
     const envelope = task.envelope;
     if (

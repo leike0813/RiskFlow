@@ -32,12 +32,12 @@ import {
 
 import { ArtifactRefV1Schema } from "../artifacts/schema.js";
 import {
-  AgentBudgetLedgerV1Schema,
+  AgentBudgetLedgerSchema,
   AgentBudgetUsageV1Schema,
   AgentErrorCodeV1Schema,
   AgentExternalEffectV1Schema,
   AgentRejectionClassV1Schema,
-  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
   AgentValidationDispositionV1Schema,
 } from "./schema.js";
 
@@ -108,8 +108,8 @@ export type AgentProposalSummaryV1 = z.infer<typeof AgentProposalSummaryV1Schema
  * 两者都不合并、不重算，界面只需原样呈现。
  */
 export const AgentTaskBudgetViewV1Schema = z.strictObject({
-  policy: AgentTaskBudgetPolicyV1Schema,
-  ledger: AgentBudgetLedgerV1Schema,
+  policy: AgentTaskBudgetPolicySchema,
+  ledger: AgentBudgetLedgerSchema,
 });
 export type AgentTaskBudgetViewV1 = z.infer<typeof AgentTaskBudgetViewV1Schema>;
 

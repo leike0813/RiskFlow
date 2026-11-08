@@ -53,6 +53,7 @@ import {
   readBoundedBytes,
   ResponseBodyLimitError,
   structuredTokenLimits,
+  boundedGenerationTokens,
   usageCounts,
   usageFromWire,
   type ModelGatewayRequestV1,
@@ -300,6 +301,12 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
   ): Promise<StructuredCompletionResultV1<T>> {
     const request = this.#parse(StructuredCompletionRequestV1Schema, input);
     const config = this.#deployment(request, "completeStructured", "openai-chat");
+    request.maxOutputTokens = boundedGenerationTokens(
+      request,
+      config.maxOutputTokens,
+      config.contextWindowTokens,
+      0,
+    );
     const schema = this.#jsonSchema(request, outputSchema);
     const functionMode = config.structuredOutputMode === "function-call";
     const schemaSystem = `Return exactly one JSON value satisfying this JSON Schema. Do not include commentary. Schema: ${JSON.stringify(schema)}`;
@@ -344,6 +351,24 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
         : {}),
     };
     const requestBytes = bytes(JSON.stringify(payload)).byteLength;
+    if (request.tokenBudget !== undefined) {
+      const inputUpper = conservativeTokenUpperBound(
+        requestBytes,
+        config.inputTokenUpperBoundPolicy.maxTokensPerInputByte,
+        config.inputTokenUpperBoundPolicy.requestOverheadTokens,
+      );
+      request.maxOutputTokens = boundedGenerationTokens(
+        request,
+        config.maxOutputTokens,
+        config.contextWindowTokens,
+        inputUpper,
+      );
+      payload.max_tokens = request.maxOutputTokens;
+      if (request.maxOutputTokens < 1)
+        throw this.#error(request, "MODEL_CONTEXT_EXCEEDED", "request.task-token-quota", false, {
+          counts: { inputTokens: inputUpper },
+        });
+    }
     const limits = structuredTokenLimits(request, config.contextWindowTokens);
     let inputTokenLimit: number;
     let control: CallControl | undefined;
@@ -389,6 +414,24 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
       const choice = wire.choices[0];
       const call = choice?.message.tool_calls?.[0];
       const outputText = functionMode ? call?.function.arguments : choice?.message.content;
+      if (choice?.finish_reason === "length" && request.tokenBudget !== undefined)
+        throw this.#error(
+          request,
+          "MODEL_CONTEXT_EXCEEDED",
+          request.maxOutputTokens === input.maxOutputTokens
+            ? "chat.loop-generation-limit"
+            : "chat.endpoint-generation-limit",
+          false,
+          {
+            rawResponseRef: rawBytes.ref,
+            counts: usageCounts(
+              usageFromWire(
+                wire.usage,
+                config.tokenAccounting?.reasoningTokensIncludedInOutput ?? true,
+              ),
+            ),
+          },
+        );
       if (
         wire.model !== config.modelId ||
         wire.choices.length !== 1 ||
@@ -1111,13 +1154,27 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
     contextWindowTokens: number,
     rawResponseRef?: DiagnosticArtifactRefV1,
   ): ModelUsageV1 {
-    const usage = usageFromWire(value);
+    const config = this.#deployments.get(llamaCppDeploymentKey(request.modelDeploymentRef));
+    const usage = usageFromWire(
+      value,
+      config?.tokenAccounting?.reasoningTokensIncludedInOutput ?? true,
+    );
+    if (
+      (!usage.available || usage.inputTokens === undefined || usage.outputTokens === undefined) &&
+      "tokenBudget" in request &&
+      request.tokenBudget !== undefined
+    )
+      return usage;
     if (!usage.available || usage.inputTokens === undefined || usage.outputTokens === undefined)
       throw this.#error(request, "MODEL_PROTOCOL_ERROR", "usage.missing", false, {
         rawResponseRef,
       });
     if (
       usage.inputTokens > maxInputTokens ||
+      ("tokenBudget" in request &&
+        request.tokenBudget !== undefined &&
+        usage.inputTokens + request.tokenBudget.outputTokenWeight * usage.outputTokens >
+          request.tokenBudget.maxWeightedTokens) ||
       usage.outputTokens > maxOutput ||
       usage.inputTokens + usage.outputTokens > contextWindowTokens ||
       (usage.totalTokens !== undefined &&

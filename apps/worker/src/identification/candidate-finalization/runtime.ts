@@ -1,6 +1,6 @@
 import type { ModuleCapabilityV1, ModuleErrorV1 } from "@riskflow/contracts/ports";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
-import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
+import { ArtifactPutCommandV1Schema, ArtifactReadRequestV1Schema } from "@riskflow/core/artifacts";
 import {
   RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1,
   RiskCandidateModelOutputV1Schema,
@@ -88,9 +88,13 @@ const usageOf = (usage: ModelUsageV1, outputBytes: number): RiskCandidateModelUs
   outputTokens: usage.outputTokens ?? 0,
   totalTokens: usage.totalTokens ?? 0,
   outputBytes,
+  usageQuality:
+    usage.available && usage.inputTokens !== undefined && usage.outputTokens !== undefined
+      ? "reported"
+      : "reserved-upper-bound",
 });
 
-/** D-10：输出错误的真实用量来自网关对已保存响应的实际计量，缺失计量时如实记 0。 */
+/** D-05：输出错误的真实用量来自网关对已保存响应的实际计量；缺失计量时不冒充 0 消耗。 */
 const errorUsageOf = (counts: ModelGatewayErrorV1["counts"]): RiskCandidateModelUsageV1 => {
   const inputTokens = counts?.inputTokens ?? 0;
   const outputTokens = counts?.outputTokens ?? 0;
@@ -99,6 +103,10 @@ const errorUsageOf = (counts: ModelGatewayErrorV1["counts"]): RiskCandidateModel
     outputTokens,
     totalTokens: inputTokens + outputTokens,
     outputBytes: counts?.responseBytes ?? 0,
+    usageQuality:
+      counts?.inputTokens === undefined || counts?.outputTokens === undefined
+        ? "reserved-upper-bound"
+        : "reported",
   };
 };
 
@@ -134,10 +142,79 @@ export const createRiskCandidateModelRuntime = (
     }),
   });
 
+  const readAssistant = async (
+    input: RiskCandidateModelRequestV1,
+    artifactRef: import("@riskflow/core/artifacts").ArtifactRefV1,
+    index: number,
+  ): Promise<string> => {
+    const opened = await options.artifactStore.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: `${input.invocationId}:history:${index}`,
+        idempotencyKey: `${input.invocationId}:history:${index}`,
+        artifactRef,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        purposeCode: "model-raw-response",
+        requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
+        authorization: input.authorization,
+      }),
+    );
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of opened.content) {
+      size += chunk.byteLength;
+      if (size > input.budget.maxOutputBytes)
+        throw new Error("candidate history exceeds frozen response bound");
+      chunks.push(chunk);
+    }
+    await opened.completed;
+    const wire = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{ function?: { arguments?: string } }>;
+        };
+      }>;
+    };
+    const message = wire.choices?.[0]?.message;
+    const content = message?.tool_calls?.[0]?.function?.arguments ?? message?.content;
+    if (typeof content !== "string")
+      throw new Error("candidate history assistant response is unavailable");
+
+    return content;
+  };
+
   return {
     generateCandidates: async (input: RiskCandidateModelRequestV1) => {
       const startedAt = now().getTime();
+      if (input.replayRawResponseRef !== undefined) {
+        const content = await readAssistant(input, input.replayRawResponseRef, 0);
+        let parsed: ReturnType<typeof RiskCandidateModelOutputV1Schema.safeParse>;
+        try {
+          parsed = RiskCandidateModelOutputV1Schema.safeParse(JSON.parse(content));
+        } catch {
+          parsed = RiskCandidateModelOutputV1Schema.safeParse(undefined);
+        }
+        const common = {
+          invocationId: input.invocationId,
+          rawResponseRef: input.replayRawResponseRef,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, outputBytes: 0 },
+          elapsedMs: 0,
+        };
+        return parsed.success
+          ? { kind: "succeeded" as const, ...common, outputs: parsed.data.candidates }
+          : { kind: "output-schema-invalid" as const, ...common };
+      }
       const repair = input.repair === undefined ? undefined : projectRepairFeedback(input.repair);
+      const history: StructuredCompletionRequestV1["messages"] = [];
+      if (input.tokenBudget !== undefined && input.repair !== undefined) {
+        for (const [index, artifactRef] of input.repair.previousRawResponseRefs.entries()) {
+          const content = await readAssistant(input, artifactRef, index);
+          history.push({ role: "assistant", content });
+        }
+      }
       const request: StructuredCompletionRequestV1 = {
         schemaVersion: "1",
         invocationId: input.invocationId,
@@ -163,6 +240,7 @@ export const createRiskCandidateModelRuntime = (
               maxCandidates: input.budget.maxCandidates,
             }),
           },
+          ...history,
           ...(repair === undefined
             ? []
             : [
@@ -173,6 +251,7 @@ export const createRiskCandidateModelRuntime = (
               ]),
         ],
         maxOutputTokens: input.maxOutputTokens,
+        ...(input.tokenBudget === undefined ? {} : { tokenBudget: input.tokenBudget }),
       };
       try {
         const candidates = RiskCandidateModelOutputV1Schema.shape.candidates.max(
@@ -201,6 +280,27 @@ export const createRiskCandidateModelRuntime = (
         };
       } catch (error: unknown) {
         const failure = asModelGatewayError(error);
+        const elapsedMs = Math.max(0, now().getTime() - startedAt);
+        // D-04：单 loop 保险丝与任务累计余额分别收口，不以端点上下文/长度失败冒充预算耗尽。
+        if (failure.code === "MODEL_CONTEXT_EXCEEDED") {
+          const reasonCode = failure.stage.endsWith("loop-generation-limit")
+            ? "loop-generation-limit"
+            : failure.stage.endsWith("task-token-quota")
+              ? "task-token-limit"
+              : undefined;
+          if (reasonCode !== undefined) {
+            return {
+              kind: "generation-limit",
+              reasonCode,
+              invocationId: failure.invocationId,
+              ...(failure.rawResponseRef === undefined
+                ? {}
+                : { rawResponseRef: failure.rawResponseRef }),
+              usage: errorUsageOf(failure.counts),
+              elapsedMs,
+            };
+          }
+        }
         // D-10：JSON/Schema 输出错误是可修正结构错误，携带原响应引用与真实用量交回原有
         // 修正循环；传输、授权、来源资格等失败仍按原分类关闭。
         if (
@@ -215,14 +315,18 @@ export const createRiskCandidateModelRuntime = (
               reference: failure.rawResponseRef.reference,
             },
             usage: errorUsageOf(failure.counts),
-            elapsedMs: Math.max(0, now().getTime() - startedAt),
+            elapsedMs,
           };
         }
-        return mapGatewayFailure(failure, {
-          causalRunId: input.invocationId,
-          authorizationPolicyRef: input.modelDeploymentRef,
-          requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
-        });
+        return {
+          ...mapGatewayFailure(failure, {
+            causalRunId: input.invocationId,
+            authorizationPolicyRef: input.modelDeploymentRef,
+            requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
+          }),
+          ...(failure.counts === undefined ? {} : { usage: errorUsageOf(failure.counts) }),
+          elapsedMs,
+        };
       }
     },
 

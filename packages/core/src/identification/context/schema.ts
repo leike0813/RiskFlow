@@ -32,7 +32,7 @@ import {
 
 import { RetrievalMemberRefV1Schema, RetrievalSourceKindV1Schema } from "../../retrieval/schema.js";
 import {
-  AgentTaskBudgetPolicyV1Schema,
+  AgentTaskBudgetPolicySchema,
   AgentValidationItemV1Schema,
 } from "../../agent-runtime/schema.js";
 
@@ -563,7 +563,7 @@ export const RetrievalReviewPolicyV1Schema = z
     readFrozenResultToolRef: VersionReferenceSchema,
     resupplementToolRef: VersionReferenceSchema,
     budgetPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
     modelDeploymentRef: VersionReferenceSchema,
     promptTemplateRef: VersionReferenceSchema,
     maxCandidateMembers: z.number().int().positive().max(512),
@@ -591,8 +591,9 @@ export const RetrievalReviewPolicyV1Schema = z
     }
     if (
       policy.maxCandidateMembers > budget.maxObjects ||
-      policy.maxResupplements > budget.maxSupplementarySearches ||
-      policy.modelMaxOutputTokens > (budget.maxOutputTokens ?? budget.maxContextTokens)
+      (budget.schemaVersion === "1" &&
+        (policy.maxResupplements > budget.maxSupplementarySearches ||
+          policy.modelMaxOutputTokens > (budget.maxOutputTokens ?? budget.maxContextTokens)))
     )
       context.addIssue({
         code: "custom",

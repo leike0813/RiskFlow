@@ -39,6 +39,7 @@ import {
 } from "@riskflow/contracts/ports";
 
 import { sha256CanonicalJson } from "../../persistence/index.js";
+import { AgentBudgetLedgerV2Schema, AgentTaskLimitsV1Schema } from "../../agent-runtime/schema.js";
 
 export const RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1 = "1" as const;
 
@@ -169,6 +170,85 @@ export const RiskCandidateGenerationPolicyV1Schema = z.strictObject({
   budget: RiskCandidateGenerationBudgetV1Schema,
 });
 export type RiskCandidateGenerationPolicyV1 = z.infer<typeof RiskCandidateGenerationPolicyV1Schema>;
+
+/**
+ * 专用节点 V2 生成预算（design D-02）：`maxTurns`/`maxWeightedTokens`/`outputTokenWeight`
+ * 直接复用统一 `AgentTaskLimitsV1`，其余字段仍是本域规模与执行边界。单 loop 保险丝来自
+ * 独立冻结的 `harnessPolicyRef`，本预算不复制其数值。RI-S57 没有业务工具，不为它伪造工具策略。
+ */
+export const RiskCandidateGenerationBudgetV2Schema = z.strictObject({
+  ...AgentTaskLimitsV1Schema.shape,
+  maxCandidates: positiveInt.max(MAX_RISK_CANDIDATES_V1),
+  maxOutputBytes: positiveInt,
+  maxWallClockMs: positiveInt,
+});
+export type RiskCandidateGenerationBudgetV2 = z.infer<typeof RiskCandidateGenerationBudgetV2Schema>;
+
+export const RiskCandidateGenerationPolicyV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
+  policyRef: VersionReferenceSchema,
+  policySetRef: IdentificationPolicySetRefV1Schema.optional(),
+  outputSchemaRef: VersionReferenceSchema,
+  budgetPolicyRef: VersionReferenceSchema,
+  harnessPolicyRef: VersionReferenceSchema,
+  budget: RiskCandidateGenerationBudgetV2Schema,
+});
+export type RiskCandidateGenerationPolicyV2 = z.infer<typeof RiskCandidateGenerationPolicyV2Schema>;
+
+/** 统一入口按 `schemaVersion` 判别；V1 冻结语义保持不变，新任务只产出 V2。 */
+export const RiskCandidateGenerationPolicySchema = z.discriminatedUnion("schemaVersion", [
+  RiskCandidateGenerationPolicyV1Schema,
+  RiskCandidateGenerationPolicyV2Schema,
+]);
+export type RiskCandidateGenerationPolicy = z.infer<typeof RiskCandidateGenerationPolicySchema>;
+
+/**
+ * 专用生成停止原因（design D-04/D-12）：任务余额、turn 主控与 harness 单 loop 保险丝分别标记，
+ * 不与端点上下文/长度错误混为同一类；沿用既有 `BUSINESS_BLOCKED` 错误形状，不新增状态机。
+ */
+export const CANDIDATE_GENERATION_STOP_REASON_CODES_V1 = Object.freeze({
+  turnLimit: "turn-limit",
+  tokenLimit: "task-token-limit",
+  loopLimit: "loop-generation-limit",
+});
+export type CandidateGenerationStopReasonCodeV1 =
+  (typeof CANDIDATE_GENERATION_STOP_REASON_CODES_V1)[keyof typeof CANDIDATE_GENERATION_STOP_REASON_CODES_V1];
+
+/** RI-S57 没有业务工具：一个 turn 只有模型 loop，随后进入确定性校验。 */
+export const RISK_CANDIDATE_GENERATION_PHASES_V1 = [
+  "awaiting-model",
+  "awaiting-validation",
+  "turn-finished",
+] as const;
+export const RiskCandidateGenerationPhaseV1Schema = z.enum(RISK_CANDIDATE_GENERATION_PHASES_V1);
+export type RiskCandidateGenerationPhaseV1 = z.infer<typeof RiskCandidateGenerationPhaseV1Schema>;
+
+/**
+ * 专用执行台账（design D-10）：与 C08 共用 `AgentBudgetLedgerV2` 的双控计量，但不创建 C08 任务。
+ * `executionId` 由冻结工作项/输入/生成策略稳定派生，修正与恢复继承同一身份，累计预算不重置。
+ */
+export const RiskCandidateGenerationExecutionV1Schema = z.strictObject({
+  schemaVersion: z.literal(RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1),
+  projectId: IdentifierSchema,
+  executionId: IdentifierSchema,
+  commandId: IdentifierSchema,
+  workItemRef: IdentificationWorkItemRefV1Schema,
+  inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
+  modelContextArtifactSetRef: ModelContextArtifactSetRefV1Schema,
+  generationPolicyRef: VersionReferenceSchema,
+  budgetPolicyRef: VersionReferenceSchema,
+  harnessPolicyRef: VersionReferenceSchema,
+  ledger: AgentBudgetLedgerV2Schema,
+  turnNumber: positiveInt,
+  loopNumber: nonNegativeInt,
+  phase: RiskCandidateGenerationPhaseV1Schema,
+  /** 已完成 loop 的原始响应引用；正文在 C04，按 turn 追加而不覆盖。 */
+  responseArtifactRefs: z.array(DiagnosticArtifactRefV1Schema),
+  casVersion: positiveInt,
+});
+export type RiskCandidateGenerationExecutionV1 = z.infer<
+  typeof RiskCandidateGenerationExecutionV1Schema
+>;
 
 /** 校验与修正策略：可修正原因码只能是设计 D-05 封闭集合的子集。 */
 export const RiskCandidateValidationPolicyV1Schema = z
@@ -933,6 +1013,24 @@ export const candidateSetEntityIdFor = (input: {
   readonly projectId: string;
   readonly workItemEntityId: string;
 }): string => `identification-candidate-set:${input.projectId}:${input.workItemEntityId}`;
+
+/**
+ * 专用生成执行身份（design D-10）：由冻结工程、工作项、输入快照与生成策略稳定派生。
+ * 初次生成与后续可修复修正命中同一身份，续接 turn/loop 与累计预算而不重开任务，
+ * 也不创建 C08 业务任务。
+ */
+export const riskCandidateGenerationExecutionIdFor = (input: {
+  readonly projectId: string;
+  readonly workItemEntityId: string;
+  readonly inputSnapshotEntityId: string;
+  readonly generationPolicyEntityId: string;
+}): string =>
+  `identification-candidate-generation:${sha256CanonicalJson({
+    projectId: input.projectId,
+    workItemEntityId: input.workItemEntityId,
+    inputSnapshotEntityId: input.inputSnapshotEntityId,
+    generationPolicyEntityId: input.generationPolicyEntityId,
+  })}`;
 
 export const candidateSetRefFor = (input: {
   readonly projectId: string;

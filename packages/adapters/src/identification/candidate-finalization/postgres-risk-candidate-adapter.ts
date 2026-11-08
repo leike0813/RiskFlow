@@ -3,9 +3,12 @@ import type { Kysely, Transaction } from "kysely";
 import {
   RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
   RiskCandidateFinalizationResultRowV1Schema,
+  RiskCandidateGenerationExecutionV1Schema,
   StandardizedRiskRecordWriteV1Schema,
   type RiskCandidateFinalizationResultRowV1,
   type RiskCandidateFinalizationResultStoreV1,
+  type RiskCandidateGenerationExecutionV1,
+  type RiskCandidateGenerationExecutionStoreV1,
   type RiskCandidateZeroResultRowV1,
   type StandardizedRiskRecordStoreV1,
   type StandardizedRiskRecordWriteV1,
@@ -23,6 +26,7 @@ import type { PostgresDatabase } from "../../postgres/types.js";
 
 const RESULTS_TABLE = "business.identification_finalization_results";
 const RECORDS_TABLE = "business.standardized_risk_records";
+const EXECUTIONS_TABLE = "business.risk_candidate_generation_executions";
 
 interface IdentificationFinalizationResultDbRow {
   project_id: string;
@@ -61,9 +65,20 @@ interface StandardizedRiskRecordDbRow {
   command_id: string;
 }
 
+interface RiskCandidateGenerationExecutionDbRow {
+  project_id: string;
+  execution_id: string;
+  command_id: string;
+  execution: JsonValue;
+  cas_version: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
 interface RiskCandidateFinalizationDatabase {
   "business.identification_finalization_results": IdentificationFinalizationResultDbRow;
   "business.standardized_risk_records": StandardizedRiskRecordDbRow;
+  "business.risk_candidate_generation_executions": RiskCandidateGenerationExecutionDbRow;
 }
 
 /** 局部交集扩展 Kysely 类型，不改动 C03 公共 `PostgresDatabase` 定义。 */
@@ -309,6 +324,25 @@ const recordColumnsFor = (
   audit_entry_id: auditEntryIdFor(row.commandId),
 });
 
+/**
+ * D-10 专用执行台账行：完整类型化执行状态写入 `execution`，`cas_version` 单列供原子比较，
+ * 与 066 的 C08 执行游标同形。正文仍只在 C04，本表只保存引用与预算状态。
+ */
+const executionRowValue = (
+  execution: RiskCandidateGenerationExecutionV1,
+): Omit<RiskCandidateGenerationExecutionDbRow, "created_at" | "updated_at"> => ({
+  project_id: execution.projectId,
+  execution_id: execution.executionId,
+  command_id: execution.commandId,
+  execution: jsonValue(execution),
+  cas_version: execution.casVersion,
+});
+
+const executionFromDbRow = (
+  row: RiskCandidateGenerationExecutionDbRow,
+): RiskCandidateGenerationExecutionV1 =>
+  RiskCandidateGenerationExecutionV1Schema.parse(row.execution);
+
 export interface PostgresRiskCandidateFinalizationAdapterOptionsV1 {
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & RiskCandidateFinalizationDatabase>`。 */
   readonly db: unknown;
@@ -330,12 +364,17 @@ export interface PostgresRiskCandidateFinalizationAdapterOptionsV1 {
  * 按提交对象统一写入。
  */
 export class PostgresRiskCandidateFinalizationAdapter
-  implements RiskCandidateFinalizationResultStoreV1, StandardizedRiskRecordStoreV1
+  implements
+    RiskCandidateFinalizationResultStoreV1,
+    StandardizedRiskRecordStoreV1,
+    RiskCandidateGenerationExecutionStoreV1
 {
   readonly #db: RiskCandidateFinalizationQueryExecutorV1;
+  readonly #now: () => Date;
 
   constructor(options: PostgresRiskCandidateFinalizationAdapterOptionsV1) {
     this.#db = options.db as unknown as RiskCandidateFinalizationQueryExecutorV1;
+    this.#now = options.now ?? (() => new Date());
   }
 
   async registerResults(
@@ -425,6 +464,110 @@ export class PostgresRiskCandidateFinalizationAdapter
       return parsed.resultKind === "zero-result" ? parsed : undefined;
     } catch (error) {
       throw mapPostgresError(error, "identification-candidate-finalization.zero-result-read");
+    }
+  }
+
+  /**
+   * D-10 专用生成台账精确读取：只按 `(project_id, execution_id)` 命中一份执行状态，
+   * 不做整表扫描，也不回退到其它工作项或版本。
+   */
+  async read(input: {
+    readonly projectId: string;
+    readonly executionId: string;
+  }): Promise<RiskCandidateGenerationExecutionV1 | undefined> {
+    try {
+      const row = await this.#db
+        .selectFrom(EXECUTIONS_TABLE)
+        .selectAll()
+        .where("project_id", "=", input.projectId)
+        .where("execution_id", "=", input.executionId)
+        .executeTakeFirst();
+      return row === undefined ? undefined : executionFromDbRow(row);
+    } catch (error) {
+      throw mapPostgresError(error, "identification-candidate-finalization.execution-read");
+    }
+  }
+
+  /** D-06 原子预留：首次插入或按 CAS 版本更新，只有一方能推进同一执行状态。 */
+  async reserveLoop(
+    input: {
+      readonly projectId: string;
+      readonly executionId: string;
+      readonly execution: RiskCandidateGenerationExecutionV1;
+      readonly expectedCasVersion: number;
+    },
+    context?: unknown,
+  ): Promise<
+    | { readonly kind: "reserved"; readonly execution: RiskCandidateGenerationExecutionV1 }
+    | { readonly kind: "conflict" }
+  > {
+    const written = await this.#writeExecution(input, context);
+    return written === undefined ? { kind: "conflict" } : { kind: "reserved", execution: written };
+  }
+
+  /** D-06 原子结算：与本 loop 的实际用量同事务推进台账，重复回执不重复扣账。 */
+  async settleLoop(
+    input: {
+      readonly projectId: string;
+      readonly executionId: string;
+      readonly execution: RiskCandidateGenerationExecutionV1;
+      readonly expectedCasVersion: number;
+    },
+    context?: unknown,
+  ): Promise<
+    | { readonly kind: "settled"; readonly execution: RiskCandidateGenerationExecutionV1 }
+    | { readonly kind: "conflict" }
+  > {
+    const written = await this.#writeExecution(input, context);
+    return written === undefined ? { kind: "conflict" } : { kind: "settled", execution: written };
+  }
+
+  async #writeExecution(
+    input: {
+      readonly projectId: string;
+      readonly executionId: string;
+      readonly execution: RiskCandidateGenerationExecutionV1;
+      readonly expectedCasVersion: number;
+    },
+    context: unknown,
+  ): Promise<RiskCandidateGenerationExecutionV1 | undefined> {
+    try {
+      const execution = RiskCandidateGenerationExecutionV1Schema.parse(input.execution);
+      if (
+        execution.projectId !== input.projectId ||
+        execution.executionId !== input.executionId ||
+        execution.casVersion !== input.expectedCasVersion + 1
+      ) {
+        return undefined;
+      }
+      const transaction = this.#ambientTransaction(context);
+      const row = executionRowValue(execution);
+      const now = this.#now();
+      if (input.expectedCasVersion === 1) {
+        const inserted = await transaction
+          .insertInto(EXECUTIONS_TABLE)
+          .values({ ...row, created_at: now, updated_at: now })
+          .onConflict((conflict) => conflict.columns(["project_id", "execution_id"]).doNothing())
+          .returning("cas_version")
+          .executeTakeFirst();
+        if (inserted !== undefined) return execution;
+      }
+      const updated = await transaction
+        .updateTable(EXECUTIONS_TABLE)
+        .set({
+          command_id: row.command_id,
+          execution: row.execution,
+          cas_version: row.cas_version,
+          updated_at: now,
+        })
+        .where("project_id", "=", input.projectId)
+        .where("execution_id", "=", input.executionId)
+        .where("cas_version", "=", input.expectedCasVersion)
+        .returning("cas_version")
+        .executeTakeFirst();
+      return updated === undefined ? undefined : execution;
+    } catch (error) {
+      throw mapPostgresError(error, "identification-candidate-finalization.execution-write");
     }
   }
 

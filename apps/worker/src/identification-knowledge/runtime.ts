@@ -1,6 +1,8 @@
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
+  agentTaskBudgetProgress,
   emptyAgentBudgetUsage,
   makeAgentError,
   type AgentTaskSnapshotV1,
@@ -187,38 +189,41 @@ export const renderKnowledgeAuthoringModelStep = async (
           members: manifest.members.map(memberListing),
           baseReleaseRef: manifest.baseReleaseRef,
           nextCandidateVersion,
-          remainingBudget: {
-            contextTokens: Math.max(
-              0,
-              task.budgetPolicy.maxContextTokens -
-                task.budgetLedger.used.contextTokens -
-                task.budgetLedger.reserved.contextTokens,
-            ),
-            inputTokens: Math.max(
-              0,
-              (task.budgetPolicy.maxInputTokens ?? task.budgetPolicy.maxContextTokens) -
-                task.budgetLedger.used.inputTokens -
-                task.budgetLedger.reserved.inputTokens,
-            ),
-            modelInvocations: Math.max(
-              0,
-              task.budgetPolicy.maxModelInvocations -
-                task.budgetLedger.used.modelInvocations -
-                task.budgetLedger.reserved.modelInvocations,
-            ),
-            toolInvocations: Math.max(
-              0,
-              task.budgetPolicy.maxToolInvocations -
-                task.budgetLedger.used.toolInvocations -
-                task.budgetLedger.reserved.toolInvocations,
-            ),
-            corrections: Math.max(
-              0,
-              task.budgetPolicy.maxCorrections -
-                task.budgetLedger.used.corrections -
-                task.budgetLedger.reserved.corrections,
-            ),
-          },
+          remainingBudget:
+            task.budgetPolicy.schemaVersion === "1"
+              ? {
+                  contextTokens: Math.max(
+                    0,
+                    task.budgetPolicy.maxContextTokens -
+                      task.budgetLedger.used.contextTokens -
+                      task.budgetLedger.reserved.contextTokens,
+                  ),
+                  inputTokens: Math.max(
+                    0,
+                    (task.budgetPolicy.maxInputTokens ?? task.budgetPolicy.maxContextTokens) -
+                      task.budgetLedger.used.inputTokens -
+                      task.budgetLedger.reserved.inputTokens,
+                  ),
+                  modelInvocations: Math.max(
+                    0,
+                    task.budgetPolicy.maxModelInvocations -
+                      task.budgetLedger.used.modelInvocations -
+                      task.budgetLedger.reserved.modelInvocations,
+                  ),
+                  toolInvocations: Math.max(
+                    0,
+                    task.budgetPolicy.maxToolInvocations -
+                      task.budgetLedger.used.toolInvocations -
+                      task.budgetLedger.reserved.toolInvocations,
+                  ),
+                  corrections: Math.max(
+                    0,
+                    task.budgetPolicy.maxCorrections -
+                      task.budgetLedger.used.corrections -
+                      task.budgetLedger.reserved.corrections,
+                  ),
+                }
+              : agentTaskBudgetProgress(task),
           constraints: {
             criticalProcessKinds: options.policy.criticalProcessKinds,
             coverage: options.policy.coverage,
@@ -230,7 +235,10 @@ export const renderKnowledgeAuthoringModelStep = async (
         }),
       },
     ],
-    maxOutputTokens: Math.min(8_192, budget.maxOutputTokens ?? budget.maxContextTokens),
+    maxOutputTokens:
+      budget.schemaVersion === "1"
+        ? Math.min(8_192, budget.maxOutputTokens ?? budget.maxContextTokens)
+        : agentRequestTokenLimits(task).maxOutputTokens,
   };
 };
 

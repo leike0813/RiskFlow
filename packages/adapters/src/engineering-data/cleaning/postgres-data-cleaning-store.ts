@@ -1151,8 +1151,13 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     const outputBytes = Buffer.byteLength(canonicalJson(observation));
     if (
       outputBytes >
-        Math.min(MAX_OBSERVATION_BYTES, this.#policy.agent.budgetPolicy.maxOutputBytes) ||
-      inputBytes > this.#policy.agent.budgetPolicy.maxInputBytes
+        (this.#policy.agent.budgetPolicy.schemaVersion === "1"
+          ? Math.min(MAX_OBSERVATION_BYTES, this.#policy.agent.budgetPolicy.maxOutputBytes)
+          : MAX_OBSERVATION_BYTES) ||
+      inputBytes >
+        (this.#policy.agent.budgetPolicy.schemaVersion === "1"
+          ? this.#policy.agent.budgetPolicy.maxInputBytes
+          : MAX_OBSERVATION_BYTES)
     )
       throw sliceRejection(
         context.task,

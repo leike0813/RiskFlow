@@ -17,7 +17,7 @@ import {
   SpatialScopeRefV1Schema,
   StructuredDocumentConversionRefV1Schema,
 } from "@riskflow/contracts/ports";
-import { AgentTaskBudgetPolicyV1Schema } from "../../agent-runtime/schema.js";
+import { AgentTaskBudgetPolicySchema } from "../../agent-runtime/schema.js";
 import {
   SourceSegmentKindV1Schema,
   SourceSegmentLocatorV1Schema,
@@ -276,7 +276,7 @@ export const DataCleaningAgentPolicyV1Schema = z
     budgetPolicyRef: VersionReferenceSchema,
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
   })
   .superRefine((policy, context) => {
     const pairs = [

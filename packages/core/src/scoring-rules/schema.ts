@@ -31,7 +31,7 @@ import {
   StructuredScoringRuleSchema,
 } from "@riskflow/contracts/records";
 
-import { AgentTaskBudgetPolicyV1Schema } from "../agent-runtime/index.js";
+import { AgentTaskBudgetPolicySchema } from "../agent-runtime/index.js";
 import {
   ASSESSMENT_CONFIGURATION_DEFINITION_TYPES_V1,
   ASSESSMENT_CONFIGURATION_TYPES_BY_PURPOSE,
@@ -621,7 +621,7 @@ export const ScoringRuleAgentPolicyV1Schema = z
     budgetPolicyRef: VersionReferenceSchema,
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
   })
   .superRefine((policy, context) => {
     const pairs = [

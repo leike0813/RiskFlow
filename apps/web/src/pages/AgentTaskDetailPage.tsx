@@ -17,6 +17,7 @@ import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
   AgentActionAvailabilityList,
+  AgentBudgetV2Summary,
   AgentCard,
   AgentEmpty,
   AgentField,
@@ -65,6 +66,22 @@ function TaskEnvelope({ detail }: { readonly detail: AgentTaskDetailView }): Rea
             { label: "任务", value: versionValue(ref.reference) },
             { label: "发起账号", value: summary.initiatorActorId },
             { label: "状态版本", value: String(summary.taskVersion) },
+          ]}
+        />
+      </AgentCard>
+
+      <AgentCard title="执行预算">
+        <AgentBudgetV2Summary budget={detail.budget} />
+        <TechnicalDetails
+          items={[
+            {
+              label: "模型循环次数",
+              value: String(detail.budget.ledger.used.modelInvocations),
+            },
+            {
+              label: "工具调用次数",
+              value: String(detail.budget.ledger.used.toolInvocations),
+            },
           ]}
         />
       </AgentCard>

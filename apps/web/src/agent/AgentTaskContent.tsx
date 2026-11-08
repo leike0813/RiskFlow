@@ -33,6 +33,7 @@ import { useAgentTask, type AgentSegmentState } from "./AgentTaskProvider";
 import {
   AGENT_ACTION_STATUS_LABELS,
   AGENT_CANDIDATE_DISPOSITION_LABELS,
+  AGENT_ERROR_CODE_LABELS,
   AGENT_REJECTION_CLASS_LABELS,
   AgentCard,
   AgentEmpty,
@@ -521,6 +522,9 @@ export function AgentTaskContent({
         <section className="agent-segment" data-agent-segment="result" aria-label="处理结果">
           {safeError !== undefined ? (
             <AgentFields>
+              <AgentField label="失败原因">
+                {label(AGENT_ERROR_CODE_LABELS, safeError.code)}
+              </AgentField>
               <AgentField label="是否可重试">
                 {safeError.retryable ? "可重试" : "不可重试"}
               </AgentField>

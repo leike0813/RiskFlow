@@ -14,6 +14,14 @@ import {
   agentTaskRefFor,
   reserveAgentBudget,
   settleAgentBudget,
+  AgentTaskBudgetPolicyV2Schema,
+  initialAgentBudgetLedger,
+  startAgentTurn,
+  AgentBudgetLedgerV2Schema,
+  AgentHarnessPolicyV1Schema,
+  observeAgentToolInteraction,
+  repeatsNudgedToolCall,
+  projectAgentContext,
   AgentActionEntryV1Schema,
   AgentLaunchContextV1Schema,
   AgentProposalSummaryV1Schema,
@@ -164,6 +172,149 @@ const startCommand = {
 };
 
 describe("agent runtime core", () => {
+  const harness = AgentHarnessPolicyV1Schema.parse({
+    schemaVersion: "1",
+    policyRef: ref("harness"),
+    maxGeneratedTokensPerLoop: 131072,
+    toolHistoryWindow: 20,
+    repeatedObservationThreshold: 4,
+    repeatedErrorNudgeThreshold: 3,
+    repeatedErrorStopThreshold: 4,
+    cycleRepetitions: 3,
+    contextHighWatermark: 0.8,
+    contextTargetWatermark: 0.6,
+    recentLoopsToKeep: 4,
+  });
+  it.each([false, true])(
+    "detects repeated tool observations independently of total calls: error=%s",
+    (error) => {
+      let state = { interactions: [] } as Parameters<typeof observeAgentToolInteraction>[0];
+      for (let n = 0; n < 50; n++) {
+        const next = observeAgentToolInteraction(
+          state,
+          { call: `page-${n}`, observation: `page-${n}`, error },
+          harness,
+        );
+        expect(next.disposition).toBe("continue");
+        state = next.state;
+      }
+      expect(state.interactions).toHaveLength(20);
+      const threshold = error ? 3 : 4;
+      for (let n = 1; n <= threshold; n++) {
+        const next = observeAgentToolInteraction(
+          state,
+          { call: "same", observation: "unchanged", error },
+          harness,
+        );
+        expect(next.disposition).toBe(n === threshold ? "nudge" : "continue");
+        state = next.state;
+      }
+      expect(repeatsNudgedToolCall(state, "same")).toBe(true);
+      expect(
+        observeAgentToolInteraction(
+          state,
+          { call: "same", observation: "unchanged", error },
+          harness,
+        ).disposition,
+      ).toBe("stop");
+    },
+  );
+  it.each([2, 3])("detects a repeated cycle with period %s", (period) => {
+    let state = { interactions: [] } as Parameters<typeof observeAgentToolInteraction>[0];
+    for (let n = 0; n < period * 3; n++) {
+      const next = observeAgentToolInteraction(
+        state,
+        { call: `call-${n % period}`, observation: `value-${n % period}`, error: false },
+        harness,
+      );
+      expect(next.disposition).toBe(n === period * 3 - 1 ? "nudge" : "continue");
+      state = next.state;
+    }
+    expect(repeatsNudgedToolCall(state, "call-0")).toBe(true);
+  });
+  it("compacts old observations while retaining constraints and four complete loops", () => {
+    const entries = Array.from({ length: 12 }, (_, n) => ({
+      sequence: n + 1,
+      turnNumber: 1,
+      loopNumber: n,
+      message: { role: "user" as const, content: "x".repeat(300) },
+      summary: { role: "user" as const, content: `source-page-${n}` },
+      required: n === 0,
+    }));
+    const projected = projectAgentContext({
+      entries,
+      maxInputTokens: 3000,
+      maxInputBytes: 10000,
+      maxMessages: 20,
+      countTokens: (messages) => messages.reduce((sum, m) => sum + m.content.length, 0),
+      highWatermark: 0.8,
+      targetWatermark: 0.6,
+      recentLoopsToKeep: 4,
+    });
+    expect(projected.projected).toBe(true);
+    expect(projected.messages[0]).toEqual(entries[0]!.message);
+    expect(projected.messages.slice(-4)).toEqual(entries.slice(-4).map((e) => e.message));
+    expect(projected.messages.some((m) => m.content.includes("source-page-1"))).toBe(true);
+    expect(projected.messages.reduce((sum, m) => sum + m.content.length, 0)).toBeLessThan(1800);
+  });
+  it("uses turns as the primary limit and weighted cumulative tokens as an independent fuse", () => {
+    const old = policy("data-cleaning");
+    const p = AgentTaskBudgetPolicyV2Schema.parse({
+      schemaVersion: "2",
+      policyRef: old.policyRef,
+      modelDeploymentRef: old.modelDeploymentRef,
+      promptTemplateRef: old.promptTemplateRef,
+      toolPolicyRef: old.toolPolicyRef,
+      harnessPolicyRef: ref("harness"),
+      maxTurns: 2,
+      maxWeightedTokens: 100,
+      outputTokenWeight: 4,
+      maxCandidates: 10,
+      maxObjects: 100,
+      maxTransientRetries: 1,
+      maxConcurrentActions: 1,
+      maxWallClockMs: 10000,
+    });
+    const now = "2030-01-01T00:00:00.000Z";
+    let ledger = startAgentTurn(
+      p,
+      AgentBudgetLedgerV2Schema.parse(initialAgentBudgetLedger(p, now)),
+      now,
+    );
+    for (let n = 0; n < 3; n++) {
+      const amount = {
+        ...emptyAgentBudgetUsage(),
+        inputTokens: 10,
+        outputTokens: 2,
+        contextTokens: 12,
+      };
+      const r = reserveAgentBudget(p, ledger, {
+        actionType: "model-invocation",
+        actionId: `loop-${n}`,
+        reservationId: `r-${n}`,
+        amount,
+        now,
+      });
+      ledger = AgentBudgetLedgerV2Schema.parse(
+        settleAgentBudget(p, r.ledger, r.reservation, amount, now),
+      );
+    }
+    expect(ledger.startedTurns).toBe(1);
+    expect(ledger.usedWeightedTokens).toBe(54);
+    expect(ledger.used.modelInvocations).toBe(3);
+    ledger = startAgentTurn(p, ledger, now);
+    expect(() => startAgentTurn(p, ledger, now)).toThrow(AgentRuntimeError);
+    expect(() =>
+      reserveAgentBudget(p, ledger, {
+        actionType: "model-invocation",
+        actionId: "late",
+        reservationId: "late",
+        amount: { inputTokens: 47 },
+        now,
+      }),
+    ).toThrow(AgentRuntimeError);
+    expect(ledger.usedWeightedTokens).toBe(54);
+  });
   it("registers the supported task types and rejects extra DTO fields", () => {
     const registry = new AgentTaskDefinitionRegistry(
       (

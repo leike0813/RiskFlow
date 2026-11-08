@@ -4,6 +4,7 @@ import { MODULE_BRANCH_CAPABILITY_V1 } from "../../../packages/contracts/dist/po
 import {
   AgentCandidateVersionV1Schema,
   AgentRuntimeError,
+  agentRequestTokenLimits,
   AgentTaskEnvelopeV1Schema,
   buildCompletedAgentTaskResult,
   emptyAgentBudgetUsage,
@@ -270,11 +271,17 @@ export const createDeploymentResponseModelStepV1 = ({
             }),
           },
         ];
-        if (Buffer.byteLength(canonicalJson(messages), "utf8") > task.budgetPolicy.maxInputBytes)
+        if (
+          task.budgetPolicy.schemaVersion === "1" &&
+          Buffer.byteLength(canonicalJson(messages), "utf8") > task.budgetPolicy.maxInputBytes
+        )
           throw invalid(task, "deployment.response-model.input-budget");
         return {
           messages,
-          maxOutputTokens: task.budgetPolicy.maxOutputTokens ?? task.budgetPolicy.maxContextTokens,
+          maxOutputTokens:
+            task.budgetPolicy.schemaVersion === "1"
+              ? (task.budgetPolicy.maxOutputTokens ?? task.budgetPolicy.maxContextTokens)
+              : agentRequestTokenLimits(task).maxOutputTokens,
           outputSchemaRef: envelope.incrementSchemaRef,
           ...(outputSchema === undefined ? {} : { outputSchema }),
         };
@@ -292,7 +299,10 @@ export const createDeploymentResponseModelStepV1 = ({
         const parsed = definition.candidateSchema.safeParse(response.value);
         if (!parsed.success) throw invalid(task, "deployment.response-model.candidate-schema");
         const value = parsed.data;
-        if (Buffer.byteLength(canonicalJson(value), "utf8") > task.budgetPolicy.maxOutputBytes)
+        if (
+          task.budgetPolicy.schemaVersion === "1" &&
+          Buffer.byteLength(canonicalJson(value), "utf8") > task.budgetPolicy.maxOutputBytes
+        )
           throw invalid(task, "deployment.response-model.output-budget");
         if (task.envelope.taskType === CALIBRATION_AGENT_TASK_TYPE_V1) {
           const { inputSnapshotRef } = await calibrationTaskPort.readModelInput(task);

@@ -1,0 +1,22 @@
+{
+  "recordedAt": "2026-11-08T01:21:34.389Z",
+  "head": "9bc170462ead049003c6e303950b80f923ebd78a",
+  "implementationCommitted": false,
+  "releaseId": "cw-round2-turn-budget-v2-c22df0fddb31",
+  "acceptedWorkspaceHash": "c22df0fddb31cf92c45d0d8c40e2bd1c6a0cf59196f1a140d83a25d69101bb61",
+  "productDiffSha256": "38c32b9db9ca95e784f761345704ca1585757d15bb675d713f0f9a4af01335e1",
+  "productMatchesAcceptedSnapshot": true,
+  "newProductFilesChecked": [
+    "deployment/agent-harness-policy.example.json",
+    "packages/adapters/src/postgres/migrations/agent-task/unify-agent-turn-budgets-and-loop-guards/000066_agent_turn_execution.ts",
+    "packages/adapters/src/postgres/migrations/risk-identification/unify-agent-turn-budgets-and-loop-guards/000067_risk_candidate_generation_execution.ts",
+    "packages/adapters/test/agent-runtime/migration-idempotency.test.ts",
+    "packages/core/src/agent-runtime/context.ts",
+    "packages/core/src/agent-runtime/tool-loop-guard.ts"
+  ],
+  "releaseArtifactsVerified": [
+    "server-bundle",
+    "web-bundle"
+  ],
+  "boundary": "HEAD是基线，预算实现身份由实机发布快照及产品差异摘要固定；未将未提交实现伪称为HEAD内容"
+}

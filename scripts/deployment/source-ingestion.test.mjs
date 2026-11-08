@@ -8,14 +8,16 @@
  *
  * 模型响应来自隔离 HTTP fixture，只证明接线与确定性收口，不代表真实模型验收。
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import deploymentConfig from "../../deployment/config.example.json" with { type: "json" };
 import sourceIngestionPolicyExample from "../../deployment/source-ingestion-policy.example.json" with { type: "json" };
+import agentHarnessPolicyExample from "../../deployment/agent-harness-policy.example.json" with { type: "json" };
 import { createAgentRuntimeRunner } from "../../apps/worker/dist/agent-runtime/index.js";
 import { HTTP_COOKIE_NAME_V1 } from "../../apps/api/dist/index.js";
 import {
@@ -42,6 +44,8 @@ import {
   createDeploymentDocumentWorkspaceV1,
   createDeploymentApiV1,
   createDeploymentFoundationV1,
+  createDeploymentModelContextLimitsV1,
+  createDeploymentToolObservationReaderV1,
   deploymentConnectionV1,
   resolveDeploymentPoliciesV1,
 } from "./start.mjs";
@@ -49,6 +53,30 @@ import {
 const projectId = "project-source-ingestion";
 const ref = (entityId, versionId = "v1") => ({ entityId, versionId });
 const now = () => new Date().toISOString();
+/** 真实 V2 业务证据需显式开启；默认只跑隔离网关，不调用外部模型。 */
+const live = process.env.RISKFLOW_SOURCE_INGESTION_LIVE === "1";
+const liveReportPath =
+  process.env.RISKFLOW_SOURCE_INGESTION_LIVE_REPORT ??
+  fileURLToPath(
+    new URL(
+      "../../openspec/changes/unify-agent-turn-budgets-and-loop-guards/evidence/ip-07-source-ingestion-live.json",
+      import.meta.url,
+    ),
+  );
+
+/** 当前迁移版本从发布文件名自动发现，测试不再钉死历史编号。 */
+const discoverFinalMigrationVersion = async (migrationRoot) => {
+  const names = await readdir(migrationRoot, { recursive: true });
+  const version = names
+    .map((name) => /(?:^|[/\\])(\d{6})_[^/\\]+\.(?:ts|js|mjs|cjs)$/.exec(String(name))?.[1])
+    .filter((value) => value !== undefined)
+    .sort()
+    .at(-1);
+  if (version === undefined) throw new Error("MIGRATION_VERSION_MISSING");
+  return version;
+};
+
+let finalMigrationVersion;
 
 const sourcePolicy = () => {
   const body = structuredClone(sourceIngestionPolicyExample);
@@ -76,6 +104,14 @@ const catalogFor = () => {
         policyRef: policy.policyRef,
         approval: { approvedBy: "synthetic-approver", approvedAt: "2030-01-01T00:00:00.000Z" },
         body: policy,
+      },
+      {
+        schemaVersion: 1,
+        projectId,
+        policyType: "agent-harness",
+        policyRef: agentHarnessPolicyExample.policyRef,
+        approval: { approvedBy: "synthetic-approver", approvedAt: "2030-01-01T00:00:00.000Z" },
+        body: agentHarnessPolicyExample,
       },
     ],
   };
@@ -180,6 +216,21 @@ const readArtifact = async (host, { artifactRef, authorization }) => {
   return { manifest, bytes: Buffer.concat(chunks) };
 };
 
+/** 模型父工件按原来源权限预检；隔离与真实网关共用。 */
+const preflightParentArtifacts = async (request) => {
+  for (const artifactRef of request.parentArtifactRefs) {
+    const manifest = await foundation.readArtifactManifest(request.projectId, artifactRef);
+    if (!manifest) throw new Error("PARENT_ARTIFACT_NOT_FOUND");
+    assertArtifactAccess(
+      manifest,
+      request.projectId,
+      manifest.purposeCode,
+      request.requiredCapability,
+      request.authorization,
+    );
+  }
+};
+
 /** 使用真实网关；只有 HTTP 对端的模型响应由隔离 fixture 提供。 */
 const createIsolatedGateway = (calls, config, artifactStore) => {
   const deployment = config.models[0].config;
@@ -187,66 +238,61 @@ const createIsolatedGateway = (calls, config, artifactStore) => {
     deployments: [deployment],
     artifactStore,
     credentials: { [deployment.credentialRef]: "isolated-placeholder" },
-    parentArtifactPreflight: async (request) => {
-      for (const artifactRef of request.parentArtifactRefs) {
-        const manifest = await foundation.readArtifactManifest(request.projectId, artifactRef);
-        if (!manifest) throw new Error("PARENT_ARTIFACT_NOT_FOUND");
-        assertArtifactAccess(
-          manifest,
-          request.projectId,
-          manifest.purposeCode,
-          request.requiredCapability,
-          request.authorization,
-        );
-      }
-    },
+    parentArtifactPreflight: preflightParentArtifacts,
     fetchImpl: async (_url, init) => {
       const wire = JSON.parse(init.body);
-      const payload = JSON.parse(wire.messages.find((message) => message.role === "user").content);
+      const parsed = wire.messages.map((message) => {
+        try {
+          return JSON.parse(message.content);
+        } catch {
+          return undefined;
+        }
+      });
+      const payload = parsed.find((value) => Array.isArray(value?.sources));
+      // V2 复用首次模板；工具观察只出现在后续对话里，按对话尾部的真实观察驱动脚本。
+      const observations = parsed
+        .filter((value) => value?.toolRef !== undefined && value?.input !== undefined)
+        .reverse();
       const sourceKey = payload.sources[0].sourceKey;
-      const slice = payload.completedObservations.find(
-        (entry) => entry.kind === "read-source-ingestion-slice",
+      const slice = observations.find(
+        (entry) => entry.input.kind === "read-source-ingestion-slice",
       );
-      const catalog = payload.completedObservations.find(
-        (entry) => entry.kind === "read-source-ingestion-catalog",
+      const catalog = observations.find(
+        (entry) => entry.input.kind === "read-source-ingestion-catalog",
       );
-      const cell = slice?.observation.cells[0];
-      const firstModelTurn =
-        payload.remainingBudget.modelInvocations ===
-        sourcePolicy().budgetPolicy.maxModelInvocations;
-      const action =
-        firstModelTurn || !catalog
-          ? { kind: "read-source-ingestion-catalog", sourceKey }
-          : !slice
-            ? {
-                kind: "read-source-ingestion-slice",
-                sourceKey,
-                tableId: catalog.observation.tables[0].tableId,
-              }
-            : {
-                kind: "submit-ingestion-plan",
-                plan: {
-                  schemaVersion: "1",
-                  documents: [
-                    {
-                      sourceKey,
-                      documentType: "monitoring-observations",
-                      evidence: [
-                        {
-                          kind: "cell",
-                          sourceKey,
-                          tableId: slice.observation.tables[0].tableId,
-                          row: Array.isArray(cell) ? cell[0] : cell.row,
-                          column: Array.isArray(cell) ? cell[1] : cell.column,
-                        },
-                      ],
-                    },
-                  ],
-                  tables: [],
-                  issues: [],
-                  corrections: [],
-                },
-              };
+      const cell = slice?.observation?.cells[0];
+      const action = !catalog
+        ? { kind: "read-source-ingestion-catalog", sourceKey }
+        : !slice
+          ? {
+              kind: "read-source-ingestion-slice",
+              sourceKey,
+              tableId: catalog.observation.tables[0].tableId,
+            }
+          : {
+              kind: "submit-ingestion-plan",
+              plan: {
+                schemaVersion: "1",
+                documents: [
+                  {
+                    sourceKey,
+                    documentType: "monitoring-observations",
+                    evidence: [
+                      {
+                        kind: "cell",
+                        sourceKey,
+                        tableId: slice.input.tableId ?? catalog.observation.tables[0].tableId,
+                        row: Array.isArray(cell) ? cell[0] : cell.row,
+                        column: Array.isArray(cell) ? cell[1] : cell.column,
+                      },
+                    ],
+                  },
+                ],
+                tables: [],
+                issues: [],
+                corrections: [],
+              },
+            };
       return new globalThis.Response(
         JSON.stringify({
           model: deployment.modelId,
@@ -273,8 +319,23 @@ const createIsolatedGateway = (calls, config, artifactStore) => {
   };
 };
 
+/** 真实模型分支：凭据只从环境读取，不写日志、工件或报告。 */
+const createLiveGateway = (config, artifactStore) => {
+  const deployment = config.models[0].config;
+  const apiKey = process.env.MINIMAX_CN_API_KEY;
+  if (typeof apiKey !== "string" || apiKey.length === 0)
+    throw new Error("MINIMAX_CN_API_KEY is required when RISKFLOW_SOURCE_INGESTION_LIVE=1");
+  return createNetworkApiModelGateway({
+    deployments: [deployment],
+    artifactStore,
+    credentials: { [deployment.credentialRef]: apiKey },
+    parentArtifactPreflight: preflightParentArtifacts,
+  });
+};
+
 beforeAll(async () => {
   postgres = await startPostgresFixture();
+  finalMigrationVersion = await discoverFinalMigrationVersion(postgres.productionMigrationRoot);
   root = await mkdtemp(join(tmpdir(), "riskflow-source-ingestion-"));
   const config = configFor([{ projectId, policyRef: sourcePolicy().policyRef }]);
   secrets = {
@@ -287,7 +348,7 @@ beforeAll(async () => {
     config,
     migrationConnection: postgres.admin,
     migrationRoot: postgres.productionMigrationRoot,
-    finalMigrationVersion: "000065",
+    finalMigrationVersion,
     loginPasswords: {
       migratorRoleName: postgres.migrator.password,
       appRoleName: postgres.app.password,
@@ -306,7 +367,7 @@ beforeAll(async () => {
     config,
     secrets,
     role: "api",
-    finalMigrationVersion: "000065",
+    finalMigrationVersion,
   });
   const login = await foundation.access.login({
     kind: "login",
@@ -370,7 +431,7 @@ describe("source-ingestion 生产组合", () => {
       config: configFor([], base),
       secrets,
       role: "api",
-      finalMigrationVersion: "000065",
+      finalMigrationVersion,
     });
     try {
       const workspace = createDeploymentDocumentWorkspaceV1(host, { secrets });
@@ -725,36 +786,108 @@ describe("source-ingestion 生产组合", () => {
       workerId: config.instanceId,
       leaseDurationMs: config.worker.leaseTimeoutMs,
       maxConcurrentTasks: 1,
-      modelGateway: createIsolatedGateway(calls, config, foundation.artifactStore),
+      modelGateway: live
+        ? createLiveGateway(config, foundation.artifactStore)
+        : createIsolatedGateway(calls, config, foundation.artifactStore),
       artifactStore: foundation.artifactStore,
+      readToolObservation: createDeploymentToolObservationReaderV1(foundation),
+      resolveHarnessPolicy: (reference) => policies.reader.resolveHarnessPolicy(reference),
+      modelContextLimits: createDeploymentModelContextLimitsV1(config),
       ...workspace.sourceIngestionRuntime.modelStep,
       persistArtifact: (input) => workspace.sourceIngestion.persistAgentArtifact(input),
     });
     // 共享任务队列可能先消费同文件其它 case 留下的 pending 任务；按本任务 actionId 前缀分组。
     const taskPrefix = `${taskRef.reference.entityId}:action:`;
-    for (let round = 0; round < 5; round += 1) {
+    for (let round = 0; round < (live ? 8 : 5); round += 1) {
       await runner.runOnce();
       const current = await realTasks.getTask(taskRef);
       if (current?.state.status === "completed") break;
     }
     const taskCalls = calls.filter((call) => call.invocationId.startsWith(taskPrefix));
     const task = await realTasks.getTask(taskRef);
+    if (live) {
+      // 证据只留引用、turn/loop 与计数；不含提示词、模型响应正文或思维链。
+      const actions = await foundation.runtime.db
+        .selectFrom("business.agent_task_actions")
+        .select([
+          "action_id",
+          "sequence",
+          "turn_number",
+          "loop_number",
+          "action_type",
+          "status",
+          "result_ref",
+          "result_artifact_ref",
+          "usage",
+          "error_code",
+        ])
+        .where("agent_task_id", "=", taskRef.reference.entityId)
+        .orderBy("sequence", "asc")
+        .execute();
+      const candidates = await foundation.runtime.db
+        .selectFrom("business.agent_task_candidates")
+        .select([
+          "candidate_version",
+          "parent_candidate_version",
+          "candidate_artifact_ref",
+          "increment_artifact_ref",
+          "validation",
+          "result_ref",
+          "disposition",
+          "rejection_class",
+        ])
+        .where("agent_task_id", "=", taskRef.reference.entityId)
+        .orderBy("candidate_version", "asc")
+        .execute();
+      await mkdir(dirname(liveReportPath), { recursive: true });
+      await writeFile(
+        liveReportPath,
+        `${JSON.stringify(
+          {
+            schemaVersion: "1",
+            scenario: "source-ingestion-v2-live",
+            recordedAt: now(),
+            status: task.state.status,
+            taskRef: task.envelope.agentTaskRef,
+            policy: task.budgetPolicy,
+            ledger: task.budgetLedger,
+            execution: task.execution ?? null,
+            actions,
+            candidates,
+            resultRef: task.state.resultRef,
+            error: task.state.error,
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+    }
     expect(task.state.status, JSON.stringify(task.state.error)).toBe("completed");
-    expect(task.budgetLedger.used.modelInvocations).toBe(2);
-    expect(task.budgetLedger.used.contextTokens).toBe(90_000);
-    expect(task.budgetLedger.used.outputTokens).toBe(10_000);
-    expect(taskCalls.at(-1).action.kind).toBe("submit-ingestion-plan");
-    const catalog = taskCalls
-      .at(-1)
-      .observations.find((observation) => observation.kind === "read-source-ingestion-catalog");
-    expect(catalog.observation.tables[0].rowCount).toBeGreaterThan(1);
-    const slice = taskCalls
-      .at(-1)
-      .observations.find((observation) => observation.kind === "read-source-ingestion-slice");
-    expect(
-      slice.observation.cells.map((cell) => (Array.isArray(cell) ? cell[2] : cell.text)),
-    ).toContain("P1");
+    expect(task.budgetPolicy.schemaVersion).toBe("2");
+    expect(task.budgetLedger.schemaVersion).toBe("2");
+    expect(task.budgetLedger.startedTurns).toBeGreaterThanOrEqual(1);
+    expect(task.budgetLedger.usedWeightedTokens).toBeGreaterThan(0);
     expect(task.state.resultRef.incrementRef.kind).toBe("content-artifact");
+    if (!live) {
+      // 隔离网关每次固定 40k 输入 / 5k 输出，按真实调用次数核对 V2 累计量。
+      expect(task.budgetLedger.used.modelInvocations).toBe(taskCalls.length);
+      expect(task.budgetLedger.used.inputTokens).toBe(taskCalls.length * 40_000);
+      expect(task.budgetLedger.used.outputTokens).toBe(taskCalls.length * 5_000);
+      expect(task.budgetLedger.used.contextTokens).toBe(taskCalls.length * 45_000);
+      expect(task.budgetLedger.usedWeightedTokens).toBe(taskCalls.length * 60_000);
+      expect(taskCalls.at(-1).action.kind).toBe("submit-ingestion-plan");
+      const catalog = taskCalls
+        .at(-1)
+        .observations.find((observation) => observation.kind === "read-source-ingestion-catalog");
+      expect(catalog.observation.tables[0].rowCount).toBeGreaterThan(1);
+      const slice = taskCalls
+        .at(-1)
+        .observations.find((observation) => observation.kind === "read-source-ingestion-slice");
+      expect(
+        slice.observation.cells.map((cell) => (Array.isArray(cell) ? cell[2] : cell.text)),
+      ).toContain("P1");
+    }
     const view = await workspace.sourceIngestion.read({
       projectId,
       sessionToken,
@@ -762,14 +895,16 @@ describe("source-ingestion 生产组合", () => {
       requestedAt: now(),
       payload: { kind: "workspace", workspaceId },
     });
-    expect(view.result.workspace.status).toBe("review");
-    expect(view.result.workspace.plan.documents[0].documentType).toBe("monitoring-observations");
-    expect(view.result.workspace.plan.documents[0].evidence[0].kind).toBe("cell");
+    if (!live) {
+      expect(view.result.workspace.status).toBe("review");
+      expect(view.result.workspace.plan.documents[0].documentType).toBe("monitoring-observations");
+      expect(view.result.workspace.plan.documents[0].evidence[0].kind).toBe("cell");
+    }
     const api = await createDeploymentApiV1({
       config,
       secrets,
       policies,
-      finalMigrationVersion: "000065",
+      finalMigrationVersion,
     });
     try {
       const response = await api.app.inject({

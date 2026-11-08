@@ -28,7 +28,7 @@ import {
 import { ScalarValueSchema, TriggerIndicatorSchema } from "@riskflow/contracts/records";
 import { WarningTriggerTypeSchema, type WarningTriggerType } from "@riskflow/contracts/vocabulary";
 
-import { AgentTaskBudgetPolicyV1Schema } from "../agent-runtime/index.js";
+import { AgentTaskBudgetPolicySchema } from "../agent-runtime/index.js";
 import { AssessmentMeasureV1Schema } from "../assessment-config/index.js";
 
 /**
@@ -301,7 +301,7 @@ export const ResponseAgentPolicyV1Schema = z
     toolPolicyRef: VersionReferenceSchema,
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    budgetPolicy: AgentTaskBudgetPolicyV1Schema,
+    budgetPolicy: AgentTaskBudgetPolicySchema,
   })
   .superRefine((policy, context) => {
     if (refKey(policy.toolPolicyRef) !== refKey(policy.budgetPolicy.toolPolicyRef)) {

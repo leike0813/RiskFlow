@@ -7,7 +7,10 @@ import {
   type DraftParsedDocumentBodyV1,
   type ParsedDocumentV1,
 } from "@riskflow/core/engineering-data/document-conversion";
-import type { SourceProcessingInputV1 } from "@riskflow/core/engineering-data/context-source";
+import type {
+  MaterialDocumentConversionInputV1,
+  SourceProcessingInputV1,
+} from "@riskflow/core/engineering-data/context-source";
 import type { ArtifactRefV1 } from "@riskflow/core/artifacts";
 import type { JsonValue } from "@riskflow/core/persistence";
 import type { ContentArtifactRefV1 } from "@riskflow/contracts/ports";
@@ -131,6 +134,26 @@ export interface DraftDocumentServiceParserV1 {
   ): Promise<DraftDocumentServiceParserOutcomeV1>;
 }
 
+/** 公共资料的真实绑定解析请求；不携带草稿批次或工程来源身份。 */
+export interface MaterialDocumentServiceParserRequestV1 {
+  readonly kind: "material";
+  readonly binding: MaterialDocumentConversionInputV1;
+  readonly inputKind: DraftParsedDocumentBodyV1["inputKind"];
+  readonly mediaType: string;
+  readonly fileName: string;
+  readonly bytes: Uint8Array;
+  readonly deadlineAt: string;
+  readonly resourcePolicy: DocumentConversionResourcePolicyV1;
+  readonly signal: AbortSignal | undefined;
+  readonly persistRawResponse: PersistDocumentServiceRawResponseV1;
+}
+
+export interface MaterialDocumentServiceParserV1 {
+  parseMaterial(
+    request: MaterialDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1>;
+}
+
 export interface ParseDraftDocumentInputV1 {
   readonly draftRef: Readonly<{ batchId: string; itemId: string }>;
   readonly projectId: string;
@@ -142,6 +165,18 @@ export interface ParseDraftDocumentInputV1 {
   readonly documentServiceParser?: DraftDocumentServiceParserV1;
   readonly signal?: AbortSignal;
   readonly persistRawResponse?: PersistDocumentServiceRawResponseV1;
+}
+
+export interface ParseMaterialDocumentInputV1 {
+  readonly binding: MaterialDocumentConversionInputV1;
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+  readonly fileName: string;
+  readonly resourcePolicy?: DocumentConversionResourcePolicyV1 | undefined;
+  readonly documentServiceParser?:
+    DraftDocumentServiceParserV1 | MaterialDocumentServiceParserV1 | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly persistRawResponse?: PersistDocumentServiceRawResponseV1 | undefined;
 }
 
 export class DocumentParserError extends Error {

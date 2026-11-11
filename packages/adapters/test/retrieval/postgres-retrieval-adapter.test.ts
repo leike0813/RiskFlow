@@ -6,8 +6,12 @@ import { DomainEventV1Schema } from "@riskflow/contracts/events";
 
 import {
   RetrievalActivationV1Schema,
+  RetrievalActivationV2Schema,
   RetrievalGenerationTransitionV1Schema,
   RetrievalGenerationV1Schema,
+  RetrievalGenerationV2Schema,
+  retrievalGenerationRefForV2,
+  type RetrievalGenerationIdentityInputsV2,
   type RetrievalActivationV1,
   type RetrievalGenerationTransitionV1,
   type RetrievalGenerationV1,
@@ -23,6 +27,10 @@ import {
   up as retrievalUp,
 } from "../../src/postgres/migrations/knowledge-modeling/deliver-versioned-dual-index-hybrid-retrieval/000040_versioned_hybrid_retrieval.js";
 import { startRetrievalFixture, type RetrievalTestFixture } from "./postgres-retrieval-fixture.js";
+import {
+  down as sharedRetrievalDown,
+  up as sharedRetrievalUp,
+} from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 
 const PROJECT_ID = "project-c20";
 const ACTOR_REF = "actor-c20";
@@ -262,15 +270,191 @@ describe("PostgreSQL versioned hybrid retrieval facts", () => {
       },
     ]);
 
+    await sharedRetrievalDown(migrator);
     await retrievalDown(migrator);
     expect(await tables()).toEqual([null, null]);
 
     await retrievalUp(migrator);
+    await sharedRetrievalUp(migrator);
     expect(await tables()).toEqual([
       "business.retrieval_generations",
       "business.retrieval_query_results",
     ]);
   }, 60_000);
+
+  it("公共V2代际不伪造工程和三类知识槽位，精确读取与幂等登记共用原事务", async () => {
+    const legacy = makeGeneration("public-v2");
+    const identity: RetrievalGenerationIdentityInputsV2 = {
+      source: {
+        kind: "published-material",
+        ownerScope: { kind: "system" },
+        materialId: "synthetic-public-material",
+        publicationRef: {
+          kind: "knowledge-release",
+          reference: { entityId: "synthetic-public-publication", versionId: "1" },
+        },
+        originalRef: {
+          kind: "material-original",
+          reference: { entityId: "synthetic-public-original", versionId: "1" },
+        },
+        parseResultRef: {
+          kind: "material-parse-result",
+          reference: { entityId: "synthetic-public-parse", versionId: "1" },
+        },
+      },
+      policyRef: legacy.identity.policyRef,
+      modelDeploymentRef: legacy.identity.modelDeploymentRef,
+      projectionCompatibilityRef: legacy.identity.projectionCompatibilityRef,
+    };
+    // 合成来源只测试C20持久化；实际公共发布资格由materials/C16读取器与投影Worker测试验证。
+    const generation = RetrievalGenerationV2Schema.parse({
+      ...legacy,
+      schemaVersion: "2",
+      identity,
+      generationRef: retrievalGenerationRefForV2(identity),
+      sourceEventId: "synthetic-public-index-request",
+      manifestArtifactRef: {
+        kind: "content-artifact",
+        reference: { entityId: "synthetic-public-manifest", versionId: "1" },
+      },
+    });
+    const input = {
+      generation,
+      transitionRef: {
+        kind: "retrieval-generation-transition" as const,
+        reference: { entityId: "synthetic-public-building", versionId: "1" },
+      },
+      actorRef: ACTOR_REF,
+      authorizationContextRef: generation.authorizationContextRef,
+      occurredAt: TIMESTAMP,
+    };
+    expect(await fixture!.adapter.ensureBuildingGeneration(input)).toMatchObject({
+      generation,
+      created: true,
+      status: "building",
+    });
+    expect(
+      await fixture!.adapter.ensureBuildingGeneration({
+        ...input,
+        generation: { ...generation, sourceEventId: "synthetic-index-replay" },
+      }),
+    ).toMatchObject({ generation, created: false });
+    expect(await fixture!.adapter.readExactGeneration(generation.generationRef)).toEqual(
+      generation,
+    );
+    const row = await fixture!.postgres.adminPool.query(
+      "SELECT project_id, evidence_base_release_entity_id, risk_mechanism_release_entity_id, standard_library_release_entity_id, case_library_release_entity_id FROM business.retrieval_generations WHERE generation_id = $1 AND generation_version_id = $2",
+      [generation.generationRef.reference.entityId, generation.generationRef.reference.versionId],
+    );
+    expect(row.rows[0]).toEqual({
+      project_id: "riskflow-system",
+      evidence_base_release_entity_id: null,
+      risk_mechanism_release_entity_id: null,
+      standard_library_release_entity_id: null,
+      case_library_release_entity_id: null,
+    });
+    await fixture!.adapter.appendTransition({
+      transition: RetrievalGenerationTransitionV1Schema.parse({
+        schemaVersion: "1",
+        transitionRef: {
+          kind: "retrieval-generation-transition",
+          reference: { entityId: "synthetic-public-ready", versionId: "1" },
+        },
+        generationRef: generation.generationRef,
+        ordinal: 2,
+        status: "ready",
+        occurredAt: TIMESTAMP,
+        manifestSha256: generation.manifestSha256,
+      }),
+      actorRef: ACTOR_REF,
+      authorizationContextRef: generation.authorizationContextRef,
+      contextRefs: [
+        identity.source.kind === "published-material"
+          ? identity.source.publicationRef
+          : identity.source.evidenceBaseReleaseRef,
+      ],
+    });
+    expect(await fixture!.adapter.readGenerationStatus(generation.generationRef)).toBe("ready");
+    const activation = RetrievalActivationV2Schema.parse({
+      schemaVersion: "2",
+      generationRef: generation.generationRef,
+      source: identity.source,
+      profileKey: generation.collectionName,
+      policyRef: identity.policyRef,
+      authorizationScopeDigest: generation.authorizationScopeDigest,
+      activationOrdinal: 1,
+      activatedAt: TIMESTAMP,
+      actorRef: ACTOR_REF,
+      authorizationContextRef: generation.authorizationContextRef,
+    });
+    expect(await fixture!.adapter.activateGeneration({ activation, contextRefs: [] })).toEqual({
+      kind: "activated",
+    });
+    expect(await fixture!.adapter.readGenerationStatus(generation.generationRef)).toBe("active");
+    expect(
+      await fixture!.adapter.readCurrentSharedActivation({
+        source: identity.source,
+        profileKey: generation.collectionName,
+      }),
+    ).toEqual(activation);
+    expect(await fixture!.adapter.readExactActivation(generation.generationRef)).toEqual(
+      activation,
+    );
+    const resultInput = {
+      projectId: PROJECT_ID,
+      queryId: "synthetic-shared-query",
+      requestDigest: sha("synthetic-shared-query"),
+      generationRefs: [generation.generationRef],
+      policyRef: { entityId: "synthetic-query-policy", versionId: "1" },
+      authorizationScopeDigest: generation.authorizationScopeDigest,
+      resultArtifactRef: {
+        kind: "content-artifact" as const,
+        reference: {
+          entityId: "synthetic-shared-query-body",
+          versionId: `sha256:${sha("synthetic-shared-query-body")}`,
+        },
+      },
+      knowledgeQueryResultRef: {
+        kind: "knowledge-query-result" as const,
+        reference: { entityId: "synthetic-shared-query", versionId: "1" },
+      },
+      recordedAt: TIMESTAMP,
+      actorRef: ACTOR_REF,
+      authorizationContextRef: generation.authorizationContextRef,
+    };
+    expect(await fixture!.adapter.registerQueryResult(resultInput)).toEqual({
+      kind: "registered",
+      replayed: false,
+    });
+    expect(await fixture!.adapter.registerQueryResult(resultInput)).toEqual({
+      kind: "registered",
+      replayed: true,
+    });
+    expect(await fixture!.adapter.readQueryResult(resultInput)).toMatchObject({
+      resultArtifactRef: resultInput.resultArtifactRef,
+    });
+    await expect(
+      fixture!.adapter.registerQueryResult({
+        ...resultInput,
+        queryId: "synthetic-missing-generation",
+        generationRefs: [
+          { kind: "retrieval-generation", reference: { entityId: "missing", versionId: "1" } },
+        ],
+      }),
+    ).rejects.toBeDefined();
+    expect(
+      await fixture!.adapter.readQueryResult({
+        projectId: PROJECT_ID,
+        queryId: "synthetic-missing-generation",
+      }),
+    ).toBeUndefined();
+    await expect(
+      sharedRetrievalDown(fixture!.migratorRuntime.db as unknown as Kysely<unknown>),
+    ).rejects.toBeDefined();
+    expect(await fixture!.adapter.readExactGeneration(generation.generationRef)).toEqual(
+      generation,
+    );
+  });
 
   it("commits building, ready and activation inside the caller transaction", async () => {
     const generation = makeGeneration("ambient");
@@ -284,6 +468,7 @@ describe("PostgreSQL versioned hybrid retrieval facts", () => {
         occurredAt: TIMESTAMP,
         context,
       });
+
       await fixture!.adapter.appendTransition({
         transition: readyTransition(generation),
         actorRef: ACTOR_REF,

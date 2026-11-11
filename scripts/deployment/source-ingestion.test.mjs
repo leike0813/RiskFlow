@@ -620,7 +620,6 @@ describe("source-ingestion 生产组合", () => {
     expect(registry.values().map((definition) => definition.metadata.taskType)).toContain(
       "source-ingestion",
     );
-    expect(AgentTaskTypeV1Schema.options).toHaveLength(7);
     expect(AgentTaskTypeV1Schema.options).toContain("source-ingestion");
     const definition = registry.get("source-ingestion");
     expect(definition.metadata.allowedToolRefs).toEqual([

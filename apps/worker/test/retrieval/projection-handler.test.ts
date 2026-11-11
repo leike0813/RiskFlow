@@ -1,12 +1,24 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import {
   AuthorizationContextV1Schema,
   type AuthorizationContextV1,
   type ContractReferenceV1,
+  type ContentArtifactRefV1,
   type ModuleErrorV1,
 } from "@riskflow/contracts/ports";
+import type {
+  ArtifactStoreV1,
+  ArtifactPutCommandV1,
+  ArtifactPutResultV1,
+} from "@riskflow/core/artifacts";
+import {
+  MaterialAccessDecisionV1Schema,
+  type MaterialAccessDecisionV1,
+} from "@riskflow/core/access";
+import { MaterialError } from "@riskflow/core/materials";
 import type {
   IdentificationKnowledgeExactReadV1,
   IdentificationKnowledgeReleaseReaderV1,
@@ -29,25 +41,35 @@ import {
 } from "@riskflow/core/persistence";
 import {
   HybridRetrievalPolicyV1Schema,
+  RetrievalIndexManifestV2Schema,
   authorizationScopeDigest,
   projectionCompatibilityRefFor,
   retrievalCollectionNameFor,
   retrievalGenerationRefFor,
   type HybridRetrievalPolicyV1,
+  type PublishedMaterialRetrievalSourceReaderV2,
+  type RetrievalActivationV2,
+  type RetrievalCorpusSourceV2,
   type RetrievalActivationV1,
   type RetrievalEvidenceBaseReleaseRefV1,
   type RetrievalGenerationRefV1,
   type RetrievalGenerationStoreV1,
   type RetrievalGenerationTransitionV1,
   type RetrievalGenerationV1,
+  type RetrievalGenerationV2,
   type RetrievalHybridQueryResultV1,
   type RetrievalIndexManifestV1,
+  type RetrievalIndexManifestV2,
   type RetrievalProjectionObservationV1,
+  type RetrievalProjectionObservationV2,
   type RetrievalProjectionPortV1,
+  type RetrievalSharedGenerationStoreV2,
+  type RetrievalSharedProjectionPortV2,
 } from "@riskflow/core/retrieval";
 
 import {
   HYBRID_RETRIEVAL_CONSUMER_NAME_V1,
+  MATERIAL_RETRIEVAL_CONSUMER_NAME_V1,
   VersionedHybridRetrievalProjectionHandler,
   type HybridRetrievalBuildQualityGateV1,
   type HybridRetrievalPolicyProviderV1,
@@ -767,7 +789,7 @@ const buildHandler = (options: {
     budgetPolicyRef: { entityId: "retrieval-budget-policy", versionId: "1" },
     now: () => new Date(TIMESTAMP),
   });
-  return { handler, consumer, store, projection, modelGateway };
+  return { handler, consumer, store, projection, modelGateway, sourceFacts };
 };
 
 const expectedCollectionName = retrievalCollectionNameFor(
@@ -788,6 +810,347 @@ const expectedCollectionName = retrievalCollectionNameFor(
     }),
   }),
 );
+
+const SYSTEM_PROJECT_ID = "riskflow-system";
+const publicPublicationRef = releaseRef("publication-1", "1");
+const publicOriginalRef = {
+  kind: "material-original" as const,
+  reference: { entityId: "public-original", versionId: "1" },
+};
+const publicParseRef = {
+  kind: "material-parse-result" as const,
+  reference: { entityId: "public-parse", versionId: "1" },
+};
+const publicOriginalArtifactRef: ContentArtifactRefV1 = {
+  kind: "content-artifact",
+  reference: { entityId: "public-original-artifact", versionId: `sha256:${"a".repeat(64)}` },
+};
+const publicDocumentArtifactRef: ContentArtifactRefV1 = {
+  kind: "content-artifact",
+  reference: { entityId: "public-document-artifact", versionId: `sha256:${"b".repeat(64)}` },
+};
+const materialAuthorization = AuthorizationContextV1Schema.parse({
+  schemaVersion: "1",
+  authorizationContextRef: {
+    kind: "authorization-context",
+    reference: { entityId: "material-index-authorization", versionId: "1" },
+  },
+  actorId: "system-material-indexer",
+  projectId: SYSTEM_PROJECT_ID,
+  grantedCapabilities: ["material-library.read"],
+  spatialScopeRefs: [],
+  sourceAccessGrantRefs: [],
+  authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
+  decidedAt: TIMESTAMP,
+  invocation: { kind: "human" },
+});
+const materialDecision: MaterialAccessDecisionV1 = MaterialAccessDecisionV1Schema.parse({
+  schemaVersion: "1",
+  context: materialAuthorization,
+  ownerScope: { kind: "system" },
+  capability: "material-library.read",
+  materialIds: ["public-material"],
+  artifactRefs: [publicOriginalArtifactRef, publicDocumentArtifactRef],
+});
+
+const materialEventFor = (eventId = "material-event-1") =>
+  DomainEventV1Schema.parse({
+    schemaVersion: "1",
+    eventId,
+    eventVersion: 1,
+    projectId: SYSTEM_PROJECT_ID,
+    aggregateRef: publicPublicationRef,
+    occurredAt: TIMESTAMP,
+    recordedAt: TIMESTAMP,
+    causationId: "material-publish",
+    correlationId: "material-publish",
+    producerCommandId: "material-publish",
+    idempotencyKey: "material-publish",
+    authorizationContextRef: materialAuthorization.authorizationContextRef,
+    auditTrailRef: {
+      kind: "audit-trail",
+      reference: { entityId: "material-audit", versionId: "1" },
+    },
+    eventType: "materials.material-index-requested.v1",
+    payload: { publicationRef: publicPublicationRef },
+  });
+
+class SharedGenerationStoreDouble implements RetrievalSharedGenerationStoreV2 {
+  readonly generations = new Map<string, RetrievalGenerationV2>();
+  readonly transitions: RetrievalGenerationTransitionV1[] = [];
+  readonly activations: RetrievalActivationV2[] = [];
+
+  #status(generationRef: RetrievalGenerationRefV1): string | undefined {
+    return this.transitions.findLast(
+      (transition) =>
+        transition.generationRef.reference.versionId === generationRef.reference.versionId,
+    )?.status;
+  }
+
+  async ensureBuildingGeneration(
+    input: Parameters<RetrievalSharedGenerationStoreV2["ensureBuildingGeneration"]>[0],
+  ) {
+    const existing = this.generations.get(input.generation.generationRef.reference.versionId);
+    if (existing !== undefined)
+      return {
+        generation: existing,
+        created: false,
+        status: this.#status(existing.generationRef) ?? "unknown",
+      };
+    this.generations.set(input.generation.generationRef.reference.versionId, input.generation);
+    this.transitions.push({
+      schemaVersion: "1",
+      transitionRef: input.transitionRef,
+      generationRef: input.generation.generationRef,
+      ordinal: 1,
+      status: "building",
+      occurredAt: input.occurredAt,
+    });
+    return { generation: input.generation, created: true, status: "building" };
+  }
+
+  async readExactGeneration(generationRef: RetrievalGenerationRefV1) {
+    return this.generations.get(generationRef.reference.versionId);
+  }
+
+  async readGenerationStatus(generationRef: RetrievalGenerationRefV1) {
+    return this.#status(generationRef);
+  }
+
+  async appendTransition(
+    input: Parameters<RetrievalSharedGenerationStoreV2["appendTransition"]>[0],
+  ) {
+    this.transitions.push(input.transition);
+  }
+
+  async activateGeneration(
+    input: Parameters<RetrievalSharedGenerationStoreV2["activateGeneration"]>[0],
+  ) {
+    this.activations.push(input.activation);
+    this.transitions.push({
+      schemaVersion: "1",
+      transitionRef: {
+        kind: "retrieval-generation-transition",
+        reference: {
+          entityId: `${input.activation.generationRef.reference.entityId}:3`,
+          versionId: "active",
+        },
+      },
+      generationRef: input.activation.generationRef,
+      ordinal: 3,
+      status: "active",
+      occurredAt: TIMESTAMP,
+    });
+    return { kind: "activated" as const };
+  }
+
+  async readExactActivation(generationRef: RetrievalGenerationRefV1) {
+    return this.activations.find(
+      (activation) =>
+        activation.generationRef.reference.versionId === generationRef.reference.versionId,
+    );
+  }
+
+  async readCurrentSharedActivation(input: {
+    source: RetrievalCorpusSourceV2;
+    profileKey: string;
+  }) {
+    return this.activations.findLast(
+      (activation) =>
+        JSON.stringify(activation.source) === JSON.stringify(input.source) &&
+        activation.profileKey === input.profileKey,
+    );
+  }
+
+  async registerQueryResult(): Promise<never> {
+    throw new Error("not used");
+  }
+
+  async readQueryResult(): Promise<undefined> {
+    return undefined;
+  }
+}
+
+class SharedProjectionDouble implements RetrievalSharedProjectionPortV2 {
+  readonly points = new Map<string, Map<string, StoredSharedPoint>>();
+  failUpsert = false;
+
+  async ensureCollection(input: { collectionName: string }) {
+    if (!this.points.has(input.collectionName)) this.points.set(input.collectionName, new Map());
+    return { created: false };
+  }
+
+  async upsertMembers(input: Parameters<RetrievalSharedProjectionPortV2["upsertMembers"]>[0]) {
+    if (this.failUpsert) throw new Error("qdrant unavailable");
+    const target = this.points.get(input.collectionName) ?? new Map<string, StoredSharedPoint>();
+    for (const member of input.manifest.members)
+      target.set(member.pointId, {
+        hasDenseVector: true,
+        hasSparseVector: true,
+        denseDimensions: member.denseDimensions,
+        payload: {
+          schemaVersion: "2",
+          generationRef: input.manifest.generationRef,
+          generationKey: input.manifest.generationRef.reference.versionId,
+          source: member.source,
+          contentDigest: member.contentDigest,
+          authorizationScopeDigest: member.authorizationScopeDigest,
+        },
+      });
+    this.points.set(input.collectionName, target);
+  }
+
+  async inspectSharedGeneration(
+    input: Parameters<RetrievalSharedProjectionPortV2["inspectSharedGeneration"]>[0],
+  ) {
+    const values = [
+      ...(this.points.get(input.collectionName) ?? new Map<string, StoredSharedPoint>()).entries(),
+    ].filter(
+      ([, point]) =>
+        point.payload.generationRef.reference.versionId === input.generationRef.reference.versionId,
+    );
+    return {
+      collectionName: input.collectionName,
+      generationRef: input.generationRef,
+      serviceVersion: "1.19.0",
+      points: values.map(([pointId, point]) => ({ pointId, ...point })),
+      complete: true,
+    } satisfies RetrievalProjectionObservationV2;
+  }
+
+  async queryHybrid(): Promise<never> {
+    throw new Error("not used");
+  }
+
+  async deleteSharedGenerationPoints() {
+    return { deleted: false };
+  }
+}
+
+type StoredSharedPoint = {
+  readonly hasDenseVector: boolean;
+  readonly hasSparseVector: boolean;
+  readonly denseDimensions: number;
+  readonly payload: RetrievalProjectionObservationV2["points"][number]["payload"];
+};
+
+class RecordingArtifactStore implements ArtifactStoreV1 {
+  readonly puts: { command: ArtifactPutCommandV1; bytes: Uint8Array }[] = [];
+  readonly refs: ContentArtifactRefV1[] = [];
+
+  async put(command: ArtifactPutCommandV1, content: AsyncIterable<Uint8Array>) {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of content) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const artifactRef = {
+      kind: "content-artifact" as const,
+      reference: { entityId: command.artifactId, versionId: `sha256:${digest}` },
+    };
+    this.puts.push({ command, bytes });
+    this.refs.push(artifactRef);
+    return {
+      artifactRef,
+      manifest: {} as ArtifactPutResultV1["manifest"],
+      manifestSha256: digest,
+      replayed: false,
+      deduplicated: false,
+    } satisfies ArtifactPutResultV1;
+  }
+
+  async open(): Promise<never> {
+    throw new Error("not used");
+  }
+}
+
+class PublishedMaterialReaderDouble implements PublishedMaterialRetrievalSourceReaderV2 {
+  failure: Error | undefined;
+
+  async readExact(): Promise<
+    Awaited<ReturnType<PublishedMaterialRetrievalSourceReaderV2["readExact"]>>
+  > {
+    if (this.failure !== undefined) throw this.failure;
+    const source: Extract<RetrievalCorpusSourceV2, { kind: "published-material" }> = {
+      kind: "published-material",
+      ownerScope: { kind: "system" },
+      materialId: "public-material",
+      publicationRef: publicPublicationRef,
+      originalRef: publicOriginalRef,
+      parseResultRef: publicParseRef,
+    };
+    return {
+      source,
+      members: [
+        {
+          source: {
+            kind: "material-text" as const,
+            blockId: "public-block-1",
+            ownerScope: { kind: "system" as const },
+            materialId: "public-material",
+            publicationRef: publicPublicationRef,
+            evidence: {
+              kind: "file" as const,
+              originalRef: publicOriginalRef,
+              parseResultRef: publicParseRef,
+              locator: {
+                sourceSegmentId: "public-segment-1",
+                location: { kind: "document" as const, headingPath: ["规范"], pageNumber: 1 },
+              },
+            },
+          },
+          text: "公共规范原文",
+        },
+      ],
+      authorization: materialAuthorization,
+      materialAccessDecisions: [materialDecision],
+      parentArtifactRefs: [publicOriginalArtifactRef, publicDocumentArtifactRef],
+    };
+  }
+}
+
+const buildMaterialHandler = (options?: {
+  readonly qualityGate?: HybridRetrievalBuildQualityGateV1;
+  readonly sourceFacts?: IdentificationKnowledgeReleaseReaderV1;
+}) => {
+  const consumer = new ConsumerDouble();
+  const store = new GenerationStoreDouble();
+  const projection = new ProjectionDouble();
+  const sharedStore = new SharedGenerationStoreDouble();
+  const sharedProjection = new SharedProjectionDouble();
+  const materials = new PublishedMaterialReaderDouble();
+  const artifacts = new RecordingArtifactStore();
+  const modelGateway = new RecordingModelGateway();
+  const handler = new VersionedHybridRetrievalProjectionHandler({
+    idempotentConsumer: consumer,
+    sourceFacts: options?.sourceFacts ?? new SourceFactsDouble(new Map()),
+    modelGateway,
+    generationStore: store,
+    projection,
+    policyProvider: policyProviderFor(retrievalPolicy),
+    qualityGate: options?.qualityGate ?? passingQualityGate,
+    authorize: async () => authorization,
+    budgetPolicyRef: { entityId: "retrieval-budget-policy", versionId: "1" },
+    now: () => new Date(TIMESTAMP),
+    shared: {
+      generationStore: sharedStore,
+      projection: sharedProjection,
+      materials,
+      artifactStore: artifacts,
+      authorize: async () => materialAuthorization,
+      resolveMaterialPolicy: async () => retrievalPolicy,
+    },
+  });
+  return {
+    handler,
+    consumer,
+    store,
+    sharedStore,
+    sharedProjection,
+    materials,
+    artifacts,
+    modelGateway,
+  };
+};
 
 describe("versioned hybrid retrieval projection handler", () => {
   it("reprojects a saved event under a new policy without touching the original consumer receipt", async () => {
@@ -1245,5 +1608,150 @@ describe("versioned hybrid retrieval projection handler", () => {
       firstGeneration!.generationRef.reference.versionId,
     );
     expect(secondGeneration!.collectionName).not.toBe(firstGeneration!.collectionName);
+  });
+});
+
+describe("published material retrieval projection V2", () => {
+  it("uses the same collection for exact project knowledge and public originals", async () => {
+    const state = buildMaterialHandler({ sourceFacts: buildHandler({}).sourceFacts });
+    expect((await state.handler.handle(materialEventFor())).kind).toBe("projected");
+    expect(await state.handler.handle(eventFor({}))).toMatchObject({ kind: "projected" });
+    const generations = [...state.sharedStore.generations.values()];
+    expect(generations.map((generation) => generation.identity.source.kind).sort()).toEqual([
+      "knowledge",
+      "published-material",
+    ]);
+    expect(new Set(generations.map((generation) => generation.collectionName)).size).toBe(1);
+    expect(state.sharedStore.activations).toHaveLength(2);
+  });
+
+  it("projects a publication once, persists its manifest, and replays the receipt", async () => {
+    let qualityManifest: RetrievalIndexManifestV1 | RetrievalIndexManifestV2 | undefined;
+    const state = buildMaterialHandler({
+      qualityGate: {
+        async evaluate(input) {
+          qualityManifest = input.manifest;
+          return { passed: true, detailCode: "material-v2-fixture" };
+        },
+      },
+    });
+
+    expect((await state.handler.handle(materialEventFor())).kind).toBe("projected");
+    const generation = [...state.sharedStore.generations.values()][0]!;
+    expect(generation.identity.source.kind).toBe("published-material");
+    expect(generation.sourceEventId).toBe("material-event-1");
+    expect(generation.manifestArtifactRef).toEqual(state.artifacts.refs[0]);
+    expect(qualityManifest?.schemaVersion).toBe("2");
+    expect(state.artifacts.puts[0]?.command).toMatchObject({
+      projectId: SYSTEM_PROJECT_ID,
+      purposeCode: "retrieval-index-manifest",
+      requiredCapability: "material-library.read",
+      materialAccessDecisions: [materialDecision],
+      parentArtifactRefs: [publicOriginalArtifactRef, publicDocumentArtifactRef],
+    });
+    expect(
+      RetrievalIndexManifestV2Schema.parse(
+        JSON.parse(Buffer.from(state.artifacts.puts[0]!.bytes).toString("utf8")),
+      ).schemaVersion,
+    ).toBe("2");
+    expect(state.modelGateway.requests[0]).toMatchObject({
+      projectId: SYSTEM_PROJECT_ID,
+      requiredCapability: "material-library.read",
+      materialAccessDecisions: [materialDecision],
+    });
+    expect(state.sharedStore.transitions.map((transition) => transition.status)).toEqual([
+      "building",
+      "ready",
+      "active",
+    ]);
+    expect([
+      ...(state.sharedProjection.points.get(generation.collectionName) ?? new Map()).values(),
+    ]).toHaveLength(1);
+
+    const replayed = await state.handler.handle(materialEventFor());
+    expect(replayed.kind).toBe("projected");
+    if (replayed.kind !== "projected") throw new Error("unreachable");
+    expect(replayed.consumer.replayed).toBe(true);
+    expect(
+      state.consumer.receipts.get(`${MATERIAL_RETRIEVAL_CONSUMER_NAME_V1}/material-event-1`)
+        ?.status,
+    ).toBe("completed");
+    expect(state.modelGateway.requests).toHaveLength(1);
+    expect(state.artifacts.puts).toHaveLength(1);
+    expect(state.sharedStore.activations).toHaveLength(1);
+  });
+
+  it("keeps retryable projection failures pending and converges on redelivery", async () => {
+    const state = buildMaterialHandler();
+    state.sharedProjection.failUpsert = true;
+
+    const failed = await state.handler.handle(materialEventFor("material-event-retry"));
+    expect(failed).toMatchObject({
+      kind: "rejected",
+      failure: { code: "QDRANT_UNAVAILABLE", retryable: true },
+    });
+    expect(
+      state.consumer.receipts.get(`${MATERIAL_RETRIEVAL_CONSUMER_NAME_V1}/material-event-retry`)
+        ?.status,
+    ).toBe("pending");
+
+    state.sharedProjection.failUpsert = false;
+    expect((await state.handler.handle(materialEventFor("material-event-retry"))).kind).toBe(
+      "projected",
+    );
+    expect(
+      state.consumer.receipts.get(`${MATERIAL_RETRIEVAL_CONSUMER_NAME_V1}/material-event-retry`)
+        ?.status,
+    ).toBe("completed");
+    expect(state.sharedStore.transitions.map((transition) => transition.status)).toEqual([
+      "building",
+      "ready",
+      "active",
+    ]);
+  });
+
+  it.each(["BUSINESS_BLOCKED", "AUTHORIZATION_DENIED"] as const)(
+    "records permanent %s source failure in the consumer transaction",
+    async (code) => {
+      const state = buildMaterialHandler();
+      state.materials.failure = new MaterialError(code);
+
+      const outcome = await state.handler.handle(materialEventFor("material-event-rejected"));
+      expect(outcome.kind).toBe("rejected");
+      if (outcome.kind !== "rejected") throw new Error("unreachable");
+      expect(outcome.failure.retryable).toBe(false);
+      expect(
+        state.consumer.receipts.get(
+          `${MATERIAL_RETRIEVAL_CONSUMER_NAME_V1}/material-event-rejected`,
+        )?.status,
+      ).toBe("completed");
+      expect(state.store.failureAudits).toEqual(["material-event-rejected"]);
+      expect(state.sharedStore.generations.size).toBe(0);
+    },
+  );
+
+  it("does not activate a generation rejected by the quality gate", async () => {
+    const state = buildMaterialHandler({
+      qualityGate: {
+        async evaluate() {
+          return { passed: false, detailCode: "material-v2-not-evaluated" };
+        },
+      },
+    });
+
+    const outcome = await state.handler.handle(materialEventFor("material-event-quality"));
+    expect(outcome).toMatchObject({
+      kind: "rejected",
+      failure: { code: "QUALITY_GATE_FAILED", retryable: false },
+    });
+    expect(state.sharedStore.transitions.map((transition) => transition.status)).toEqual([
+      "building",
+      "failed",
+    ]);
+    expect(state.sharedStore.activations).toHaveLength(0);
+    expect(
+      state.consumer.receipts.get(`${MATERIAL_RETRIEVAL_CONSUMER_NAME_V1}/material-event-quality`)
+        ?.status,
+    ).toBe("completed");
   });
 });

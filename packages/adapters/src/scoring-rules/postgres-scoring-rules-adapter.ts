@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { ProjectRuleScoringMemberReaderV1 } from "@riskflow/core/project-rules";
 
 import { sql, type ColumnType, type Kysely, type Selectable, type Transaction } from "kysely";
 
@@ -38,7 +40,12 @@ import {
   type StartAgentTaskCommandV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import {
+  RuleClauseInventoryV1Schema,
+  RuleCompilationManifestV1Schema,
+} from "@riskflow/contracts/project-rules";
+import { ProjectRuleCompilationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import { IdentifierSchema, IsoDateTimeSchema } from "@riskflow/contracts/common";
 
 import {
@@ -119,6 +126,8 @@ import {
   buildScoringRuleRelationIdentity,
   buildAssessmentBasisMembers,
   detectRuleRelations,
+  scoringRuleRelationCandidate,
+  validateProjectCompiledScoringRules,
   failScoringRule,
   materializeScoringRuleDocument,
   projectApplicableRuleSetMembers,
@@ -456,7 +465,7 @@ export interface ScoringRulesRevisionSubmitterV1 {
     readonly issuedAt: string;
     readonly task?: AgentTaskSnapshotV1;
     readonly authorization?: AuthorizationContextV1;
-    readonly evidenceReferences?: readonly EvidenceReference[];
+    readonly evidenceReferences?: readonly PersistedEvidenceReference[];
     readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   }): Promise<
     | { readonly kind: "succeeded"; readonly revisionRef: KnowledgeRevisionRefV1 }
@@ -508,6 +517,15 @@ export interface ScoringRulesConflictDecisionReaderV1 {
 }
 
 export interface PostgresScoringRulesAdapterOptionsV1 {
+  readonly compilationRevisions?: {
+    assertScoringCandidate(input: {
+      projectId: string;
+      requestId: string;
+      authorization: AuthorizationContextV1;
+      provenance: import("@riskflow/contracts/ports").ProjectRuleScoringProvenanceV1;
+      artifactRef: ContentArtifactRefV1;
+    }): Promise<void>;
+  };
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly artifactStore: ArtifactStoreV1;
@@ -572,6 +590,7 @@ const readBounded = async (handle: ArtifactReadHandleV1): Promise<Uint8Array> =>
 export class PostgresScoringRulesAdapter
   implements
     ScoringRulesGovernancePolicyV1,
+    ProjectRuleScoringMemberReaderV1,
     AssessmentBasisReleaseSetReaderV1,
     ApplicableRuleSetAssemblyPortV1
 {
@@ -592,6 +611,7 @@ export class PostgresScoringRulesAdapter
   readonly #policy: ScoringRulesPolicyV1;
   readonly #authorizeConfigurationRead: PostgresScoringRulesAdapterOptionsV1["authorizeConfigurationRead"];
   readonly #now: () => Date;
+  readonly #compilationRevisions: PostgresScoringRulesAdapterOptionsV1["compilationRevisions"];
   /**
    * 任务级证据访问上下文缓存：同一 taskRef 固定复用首次解析出的 C06 上下文与查询身份，
    * 使「同任务同查询身份同载荷」为重放、「同任务同查询身份异载荷」为冲突，
@@ -623,6 +643,7 @@ export class PostgresScoringRulesAdapter
     this.#policy = options.policy;
     this.#authorizeConfigurationRead = options.authorizeConfigurationRead;
     this.#now = options.now ?? (() => new Date());
+    this.#compilationRevisions = options.compilationRevisions;
   }
 
   // ------------------------------------------------------------- authoring entry
@@ -1183,13 +1204,17 @@ export class PostgresScoringRulesAdapter
       members: packageMembers,
       ...packageIdentity
     } = configurationPackage;
-    const memberContent = members.map(({ rule, binding }) => ({
-      rule,
-      binding: {
-        sourceVersionRef: binding.sourceVersionRef,
-        evidenceReferences: binding.evidenceReferences,
-      },
-    }));
+    const memberContent = members.map(({ rule, binding }) => {
+      if (!("sourceVersionRef" in binding))
+        failScoringRule("scoring-rule-content-invalid", asContractReference(target));
+      return {
+        rule,
+        binding: {
+          sourceVersionRef: binding.sourceVersionRef,
+          evidenceReferences: binding.evidenceReferences,
+        },
+      };
+    });
     if (
       projectId !== command.projectId ||
       canonicalJson(identity) !== canonicalJson(packageIdentity) ||
@@ -1331,6 +1356,193 @@ export class PostgresScoringRulesAdapter
       let baseline;
       if ("configurationPackageArtifactRef" in document) {
         baseline = await this.#prepareConfigurationPackage(command, document, authorization);
+      } else if ("compilation" in document) {
+        const provenance = document.compilation;
+        if (!sameVersion(document.scoringPolicyRef, this.#policy.policyRef))
+          failScoringRule("scoring-rule-policy-mismatch", asContractReference(artifactRef));
+        if (!sameVersion(document.compatibilityRef, this.#policy.compatibilityRef))
+          failScoringRule("scoring-rule-compatibility-mismatch", asContractReference(artifactRef));
+        const task = await this.#taskStore.getTask(provenance.agentTaskRef);
+        if (
+          !task ||
+          task.envelope.projectId !== command.projectId ||
+          task.envelope.actorId !== authorization.actorId ||
+          task.envelope.taskType !== "project-rule-compilation" ||
+          task.state.cancelRequested ||
+          task.state.status !== "completed" ||
+          !task.state.resultRef ||
+          !("candidateRef" in task.state.resultRef) ||
+          !task.state.resultRef.candidateRef ||
+          !sameVersion(task.state.resultRef.candidateRef.reference, provenance.draftRef.reference)
+        )
+          failScoringRule(
+            "scoring-rule-source-unavailable",
+            asContractReference(provenance.agentTaskRef),
+          );
+        const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+          await this.#readJson(ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef), {
+            projectId: command.projectId,
+            actorId: authorization.actorId,
+            requestId: `${provenance.agentTaskRef.reference.entityId}:input`,
+            requestedAt: authorization.decidedAt,
+            authorization,
+            purposeCode: "knowledge-modeling.project-rule-input-snapshot",
+          }),
+        );
+        if (
+          !sameVersion(frozen.compilationSessionRef.reference, provenance.sessionRef.reference) ||
+          !sameVersion(frozen.inputManifestRef.reference, provenance.inputManifestRef.reference) ||
+          !sameVersion(frozen.workflowRunRef.reference, task.envelope.parentRunRef.reference)
+        )
+          failScoringRule("scoring-rule-artifact-mismatch", asContractReference(artifactRef));
+        if (!this.#compilationRevisions)
+          failScoringRule("scoring-rule-artifact-mismatch", asContractReference(artifactRef));
+        await this.#compilationRevisions.assertScoringCandidate({
+          projectId: command.projectId,
+          requestId: `${provenance.agentTaskRef.reference.entityId}:registered-candidate`,
+          authorization,
+          artifactRef,
+          provenance: {
+            ...provenance,
+            sourceIds: document.members.flatMap((member) =>
+              "kind" in member.binding ? member.binding.sourceIds : [],
+            ),
+            evidenceReferences: document.members.flatMap(
+              (member) => member.binding.evidenceReferences,
+            ),
+          },
+        });
+        const inventory = RuleClauseInventoryV1Schema.parse(
+          await this.#readJson(provenance.clauseInventoryArtifactRef, {
+            projectId: command.projectId,
+            actorId: authorization.actorId,
+            requestId: `${provenance.agentTaskRef.reference.entityId}:inventory`,
+            requestedAt: authorization.decidedAt,
+            authorization,
+            purposeCode: "knowledge-modeling.project-rule-clause-inventory",
+          }),
+        );
+        const manifest = RuleCompilationManifestV1Schema.parse(
+          await this.#readJson(provenance.inputManifestRef, {
+            projectId: command.projectId,
+            actorId: authorization.actorId,
+            requestId: `${provenance.agentTaskRef.reference.entityId}:manifest`,
+            requestedAt: authorization.decidedAt,
+            authorization,
+            purposeCode: "knowledge-modeling.project-rule-manifest",
+          }),
+        );
+        const frozenConfiguration = manifest.scoringConfiguration;
+        if (
+          !frozenConfiguration ||
+          !sameVersion(frozenConfiguration.configurationSetRef, document.configurationSetRef) ||
+          !sameVersion(frozenConfiguration.compatibilityRef, document.compatibilityRef) ||
+          !sameVersion(frozenConfiguration.scoringPolicyRef, document.scoringPolicyRef)
+        )
+          failScoringRule(
+            "scoring-rule-configuration-incompatible",
+            asContractReference(artifactRef),
+          );
+        if (inventory.projectId !== command.projectId)
+          failScoringRule("scoring-rule-project-mismatch", asContractReference(artifactRef));
+        if (
+          !isDeepStrictEqual(
+            command.baseReleaseRef,
+            manifest.publicationBase?.scoringRuleReleaseRef,
+          )
+        )
+          failScoringRule(
+            "scoring-rule-base-version-conflict",
+            asContractReference(command.baseReleaseRef ?? artifactRef),
+            "STALE_VERSION",
+          );
+        const requestId = `${provenance.agentTaskRef.reference.entityId}:configuration`;
+        if (!this.#authorizeConfigurationRead)
+          failScoringRule(
+            "scoring-rule-capability-required",
+            asContractReference(artifactRef),
+            "AUTHORIZATION_DENIED",
+          );
+        const configurationAuthorization = await this.#authorizeConfigurationRead({
+          projectId: command.projectId,
+          actorId: authorization.actorId,
+          invocationId: requestId,
+          branch: "knowledge-modeling.assessment-basis",
+          requestedAt: authorization.decidedAt,
+        });
+        baseline = await this.#readDeclaredBaselineRules({
+          ...(command.baseReleaseRef ? { declaredReleaseRef: command.baseReleaseRef } : {}),
+          projectId: command.projectId,
+          actorId: authorization.actorId,
+          requestId,
+          invocationId: requestId,
+          requestedAt: this.#now().toISOString(),
+          authorization: configurationAuthorization,
+        });
+        const configuration = await this.#configuration.resolveConfigurationSet({
+          purpose: "assessment",
+          requestId,
+          idempotencyKey: requestId,
+          projectId: command.projectId,
+          actorId: authorization.actorId,
+          requestedAt: authorization.decidedAt,
+          authorization: configurationAuthorization,
+          requiredAt: frozen.createdAt,
+          asOfRecordedAt: frozen.createdAt,
+        });
+        if (
+          configuration.kind !== "succeeded" ||
+          !sameVersion(
+            configuration.configurationSet.configurationSetRef,
+            document.configurationSetRef,
+          ) ||
+          !sameVersion(
+            configuration.configurationSet.projectRevisionRef.reference,
+            document.projectRevisionRef.reference,
+          )
+        )
+          failScoringRule(
+            "scoring-rule-configuration-incompatible",
+            asContractReference(artifactRef),
+          );
+        const indicator = configuration.configurationSet.members.find(
+          (member) => member.definitionType === "indicator-system",
+        );
+        if (!indicator)
+          failScoringRule(
+            "scoring-rule-configuration-incomplete",
+            asContractReference(artifactRef),
+          );
+        const indicators = await this.#readIndicatorSystem({
+          projectId: command.projectId,
+          actorId: authorization.actorId,
+          artifactRef: indicator.artifactRef,
+          requestId: `${requestId}:indicators`,
+          requestedAt: authorization.decidedAt,
+          authorization: configurationAuthorization,
+        });
+        if (
+          !isDeepStrictEqual(
+            [...frozenConfiguration.indicatorIds].sort(),
+            indicators.indicators.map((indicator) => indicator.indicatorId).sort(),
+          )
+        )
+          failScoringRule(
+            "scoring-rule-configuration-incompatible",
+            asContractReference(artifactRef),
+          );
+        validateProjectCompiledScoringRules({
+          document,
+          inventory,
+          manifest,
+          indicatorIds: indicators.indicators.map((indicator) => indicator.indicatorId),
+          ...(baseline
+            ? {
+                baseRules: baseline.document.members.map((member) => member.rule),
+                baseDocument: baseline.document,
+              }
+            : {}),
+        });
       } else {
         const task = await this.#taskStore.getTask(document.agentTaskRef);
         if (task === undefined) {
@@ -1359,17 +1571,11 @@ export class PostgresScoringRulesAdapter
       const relationSnapshot = detectRuleRelations({
         policyRef: this.#policy.conflictPriorityPolicyRef,
         candidateContentDigest: contentDigest,
-        candidates: document.members.map((member) => ({
-          rule: member.rule,
-          sourceVersionRef: member.binding.sourceVersionRef,
-        })),
+        candidates: document.members.map(scoringRuleRelationCandidate),
         ...(baseline === undefined
           ? {}
           : {
-              baseline: baseline.document.members.map((member) => ({
-                rule: member.rule,
-                sourceVersionRef: member.binding.sourceVersionRef,
-              })),
+              baseline: baseline.document.members.map(scoringRuleRelationCandidate),
               baseReleaseRef: baseline.releaseRef,
               baseRevisionRef: baseline.revisionRef,
             }),
@@ -2637,6 +2843,90 @@ export class PostgresScoringRulesAdapter
     }
   }
 
+  /** 完整版本读取继续使用 C19 的精确基线解析。 */
+  async readScoringBaseline(input: {
+    projectId: string;
+    requestId: string;
+    releaseRef: KnowledgeReleaseRefV1;
+    authorization: AuthorizationContextV1;
+  }) {
+    const baseline = await this.#readDeclaredBaselineRules({
+      declaredReleaseRef: input.releaseRef,
+      projectId: input.projectId,
+      requestId: input.requestId,
+      invocationId: input.requestId,
+      actorId: input.authorization.actorId,
+      requestedAt: this.#now().toISOString(),
+      authorization: input.authorization,
+    });
+    return baseline?.document;
+  }
+
+  /** 工程编制按精确发布读取C19成员，普通升级不替换该引用。 */
+  async readScoringMember(
+    input: Parameters<ProjectRuleScoringMemberReaderV1["readScoringMember"]>[0],
+  ) {
+    if (input.authorization.projectId !== input.projectId) return undefined;
+    const requestedAt = this.#now().toISOString();
+    const decision = await this.#access.verify({
+      authorizationContextRef: input.authorization.authorizationContextRef,
+      invocationId: input.requestId,
+      projectId: input.projectId,
+      branch: "knowledge-modeling.assessment-basis",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt,
+    });
+    if (
+      decision.redacted ||
+      decision.context.projectId !== input.projectId ||
+      decision.context.actorId !== input.authorization.actorId
+    )
+      return undefined;
+    const { rows } = await sql<{
+      artifact_ref: unknown;
+      content_digest: string;
+    }>`
+      SELECT metadata.artifact_ref, metadata.content_digest
+      FROM business.knowledge_releases AS release
+      JOIN business.scoring_rule_revision_metadata AS metadata
+        ON metadata.project_id = release.project_id
+        AND metadata.revision_id = release.revision_id
+        AND metadata.version_id = release.revision_version_id
+      WHERE release.project_id = ${input.projectId}
+        AND release.release_id = ${input.releaseRef.reference.entityId}
+        AND release.version_id = ${input.releaseRef.reference.versionId}
+        AND release.definition_type = 'structured-scoring-rule'
+        AND metadata.definition_type = 'structured-scoring-rule'
+        AND release.effective_from <= ${requestedAt}::timestamptz
+        AND NOT EXISTS (
+          SELECT 1 FROM business.knowledge_release_decisions AS decision
+          WHERE decision.project_id = release.project_id
+            AND decision.release_id = release.release_id
+            AND decision.release_version_id = release.version_id
+            AND decision.occurred_at <= ${requestedAt}::timestamptz
+        )
+      LIMIT 1
+    `.execute(this.#db);
+    const row = rows[0];
+    if (!row) return undefined;
+    const artifactRef = ContentArtifactRefV1Schema.parse(row.artifact_ref);
+    const document = StructuredScoringRuleDocumentV1Schema.parse(
+      await this.#readJson(artifactRef, {
+        projectId: input.projectId,
+        actorId: decision.context.actorId,
+        requestId: input.requestId,
+        requestedAt,
+        authorization: decision.context,
+        purposeCode: STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1,
+      }),
+    );
+    if (structuredScoringRuleDocumentDigest(document) !== row.content_digest)
+      failScoringRule("scoring-rule-artifact-mismatch", asContractReference(artifactRef));
+    return document.members.find((member) => sameVersion(member.rule.ruleVersion, input.memberRef))
+      ?.rule;
+  }
+
   /** D-20: exact configuration member from a persisted C19 basis, read through C04. */
   async readPublishedConfigurationMember(input: {
     readonly projectId: string;
@@ -3078,6 +3368,7 @@ export class PostgresScoringRulesAdapter
 
   async #readDeclaredBaselineRules(input: {
     readonly declaredReleaseRef?: KnowledgeReleaseRefV1;
+    readonly invocationId?: string;
     readonly projectId: string;
     readonly actorId: string;
     readonly requestId: string;
@@ -3096,6 +3387,7 @@ export class PostgresScoringRulesAdapter
     const projectId = input.projectId;
     const releases = await this.#governedReleases.resolveGovernedReleases({
       projectId,
+      ...(input.invocationId ? { invocationId: input.invocationId } : {}),
       requiredDefinitionTypes: ["structured-scoring-rule"],
       requiredAt: input.requestedAt,
       asOfRecordedAt: input.requestedAt,

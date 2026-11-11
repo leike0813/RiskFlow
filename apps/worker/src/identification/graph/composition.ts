@@ -63,6 +63,7 @@ export type IdentificationGraphRequestAuthorizationPortV1 = Parameters<
 export type IdentificationGraphReviewDecisionReaderV1 = ContextReviewDecisionReaderV1;
 
 export interface IdentificationGraphCompositionOptionsV1 {
+  readonly governedInput?: IdentificationGraphPortsV1["governedInput"];
   /** 传 `runtime.db` 即可（`Kysely<PostgresDatabase & IdentificationGraphDatabase>`）。 */
   readonly db: unknown;
   /** C03 事务单元：登记行与业务事实同事务提交。 */
@@ -183,6 +184,7 @@ export const createIdentificationGraphComposition = (
   });
 
   const ports: IdentificationGraphPortsV1 = {
+    ...(options.governedInput ? { governedInput: options.governedInput } : {}),
     authorizeDownstream: options.authorizeDownstream,
     transactionUnit: options.transactionUnit,
     registrationStore: adapter.registrationStore,
@@ -245,6 +247,7 @@ export const createIdentificationGraphComposition = (
         requestedSpatialScopeRefs: authorization.spatialScopeRefs,
       });
       const runRef = event.payload.resumeRunRef;
+      if (runRef === undefined) throw new TypeError("identification review requires a waiting run");
       const latest = await adapter.registrationStore.readLatestRunState({
         projectId: event.projectId,
         runId: runRef.reference.entityId,

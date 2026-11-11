@@ -40,8 +40,10 @@ import {
 import {
   IdentificationGraphStateV1Schema,
   IdentificationInputSnapshotV1Schema,
+  IdentificationInputSnapshotV2Schema,
   type IdentificationGraphStateV1,
   type IdentificationInputSnapshotV1,
+  type PersistedIdentificationInputSnapshot,
 } from "@riskflow/contracts/workflows";
 
 import { createFilesystemArtifactStore } from "../../../src/artifacts/filesystem-artifact-store.js";
@@ -180,16 +182,58 @@ const inputSnapshot = (): IdentificationInputSnapshotV1 =>
     createdAt: TIMESTAMP,
   });
 
+const inputSnapshotV2 = () =>
+  IdentificationInputSnapshotV2Schema.parse({
+    ...inputSnapshot(),
+    schemaVersion: "2",
+    retrievalVisibleMembersRef: refOf(
+      "content-artifact",
+      "retrieval-visible-members-c24",
+      `sha256:${sha("retrieval-visible-members")}`,
+    ),
+    projectRuleSnapshot: {
+      schemaVersion: "1",
+      projectId: PROJECT_ID,
+      projectRevisionRef: refOf("project-revision", "project-revision-c24"),
+      applicabilitySnapshotRef: refOf(
+        "applicability-metadata-snapshot",
+        "applicability-metadata-snapshot-c24",
+      ),
+      target: "project-rule-set",
+      observedAt: TIMESTAMP,
+      bindings: [
+        {
+          scopeId: "scope-c24",
+          releaseRef: refOf("knowledge-release", "project-rule-release-c24"),
+          documentRef: refOf(
+            "content-artifact",
+            "project-rule-document-c24",
+            `sha256:${sha("project-rule-document")}`,
+          ),
+          requiredManifestRef: refOf(
+            "content-artifact",
+            "project-rule-required-manifest-c24",
+            `sha256:${sha("project-rule-required-manifest")}`,
+          ),
+          manualCheckRefs: [plainRef("manual-rule-check-c24")],
+        },
+      ],
+    },
+  });
+
 const FROZEN_QUERY_TEXT = "node-1 冻结查询依据";
 const WORK_ITEM_SOURCE_VERSION_REF = refOf("source-version", "source-version-c24");
 
-const workPlanBody = (kit: ReferenceKitV1): IdentificationGraphWorkPlanBodyV1 =>
+const workPlanBody = (
+  kit: ReferenceKitV1,
+  snapshot: PersistedIdentificationInputSnapshot = inputSnapshot(),
+): IdentificationGraphWorkPlanBodyV1 =>
   IdentificationGraphWorkPlanBodyV1Schema.parse({
     schemaVersion: "1",
     projectId: PROJECT_ID,
     workPlanRef: kit.workPlanRef,
     inputSnapshotRef: kit.inputSnapshotRef,
-    inputSnapshot: inputSnapshot(),
+    inputSnapshot: snapshot,
     workItems: [
       {
         schemaVersion: "1",
@@ -719,9 +763,13 @@ const registerThroughTransaction = async (
 };
 
 /** 计划与输入快照的登记 + C04 正文：reader 路径的最小可读闭环。 */
-const registerPlanFixture = async (fixture: IdentificationGraphTestFixture, suffix: string) => {
+const registerPlanFixture = async (
+  fixture: IdentificationGraphTestFixture,
+  suffix: string,
+  snapshot: PersistedIdentificationInputSnapshot = inputSnapshot(),
+) => {
   const kit = referenceKitFor(suffix);
-  const body = workPlanBody(kit);
+  const body = workPlanBody(kit, snapshot);
   const planArtifactRef = await putBodyAs(fixture, {
     artifactId: `c24-body-plan-${suffix}`,
     body: { bodyKind: "work-plan", workPlan: body },
@@ -1923,6 +1971,84 @@ describe("PostgreSQL identification graph persistence", () => {
         authorization: contextAuthorization(fixture!, queryId),
       }),
     ).toBeUndefined();
+
+    const v2Snapshot = inputSnapshotV2();
+    const v2Plan = await registerPlanFixture(fixture!, "read-v2", v2Snapshot);
+    const v2QueryId = "c24-query-read-v2";
+    expect(
+      await fixture!.adapter.contextInputReader.readExact({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        queryId: v2QueryId,
+        inputSnapshotRef: v2Plan.inputSnapshotRef,
+        workItemRef: v2Plan.workItemRef,
+        authorization: contextAuthorization(fixture!, v2QueryId),
+      }),
+    ).toEqual({
+      kind: "succeeded",
+      read: {
+        inputSnapshot: v2Snapshot,
+        workItem: {
+          workItemRef: v2Plan.workItemRef,
+          nodeId: "node-1",
+          spatialScopeRefs: [...SCOPES],
+          sourceVersionRefs: [WORK_ITEM_SOURCE_VERSION_REF],
+          frozenQueryText: FROZEN_QUERY_TEXT,
+        },
+      },
+    });
+    expect(
+      await fixture!.adapter.workPlanReader.readExact({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        workPlanRef: v2Plan.workPlanRef,
+        authorization: workPlanAuthorization(fixture!, v2Plan.workPlanRef),
+      }),
+    ).toEqual({
+      kind: "succeeded",
+      read: {
+        workPlanRef: v2Plan.workPlanRef,
+        inputSnapshotRef: v2Plan.inputSnapshotRef,
+        inputSnapshot: v2Snapshot,
+        workItems: [
+          {
+            workItemRef: v2Plan.workItemRef,
+            nodeId: "node-1",
+            spatialScopeRefs: [...SCOPES],
+            sourceVersionRefs: [WORK_ITEM_SOURCE_VERSION_REF],
+          },
+        ],
+        validatedCandidateSetRefs: [],
+      },
+    });
+    expect(
+      await fixture!.adapter.readInputSnapshotBody({
+        projectId: PROJECT_ID,
+        inputSnapshotRef: v2Plan.inputSnapshotRef,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        authorization: fixture!.access.issue({
+          invocationId: identificationGraphReadInvocationIdV1({
+            operation: "context-input",
+            projectId: PROJECT_ID,
+            targetId: `${v2Plan.inputSnapshotRef.reference.entityId}@${v2Plan.inputSnapshotRef.reference.versionId}`,
+          }),
+          branch: "risk-identification.plan",
+          capability: "risk-identification.run",
+        }).authorization,
+      }),
+    ).toEqual(v2Snapshot);
+    expect(
+      await fixture!.adapter.contextInputReader.readExact({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        queryId,
+        inputSnapshotRef: plan.inputSnapshotRef,
+        workItemRef: plan.workItemRef,
+        authorization: contextAuthorization(fixture!, queryId),
+      }),
+    ).toEqual(exact);
 
     // 工作项不在冻结计划内属于输入漂移，不是"未找到"。
     expect(

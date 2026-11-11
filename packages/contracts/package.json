@@ -35,6 +35,14 @@
       "types": "./dist/events/index.d.ts",
       "import": "./dist/events/index.js"
     },
+    "./materials": {
+      "types": "./dist/materials/index.d.ts",
+      "import": "./dist/materials/index.js"
+    },
+    "./project-rules": {
+      "types": "./dist/project-rules/index.d.ts",
+      "import": "./dist/project-rules/index.js"
+    },
     "./workflows": {
       "types": "./dist/workflows/index.d.ts",
       "import": "./dist/workflows/index.js"

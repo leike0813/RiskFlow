@@ -13,7 +13,16 @@ import {
   type ScoringThreshold,
   type StructuredScoringRule,
 } from "@riskflow/contracts/records";
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import { isDeepStrictEqual } from "node:util";
+import {
+  RuleClauseInventoryV1Schema,
+  RuleCompilationManifestV1Schema,
+  type RuleClauseInventoryV1,
+  type RuleCompilationManifestV1,
+  ProjectRuleScoringCandidateV1Schema,
+  type ProjectRuleScoringCandidateV1,
+} from "@riskflow/contracts/project-rules";
 
 import { sha256CanonicalJson } from "../persistence/index.js";
 import {
@@ -161,6 +170,218 @@ export const SCORING_RULES_BASIS_TARGET_REF_V1: ContractReferenceV1 = scoringRul
 export const structuredScoringRuleDocumentDigest = (
   document: StructuredScoringRuleDocumentV1,
 ): string => sha256CanonicalJson(document);
+
+const projectScoringContext = (
+  inventory: RuleClauseInventoryV1,
+  manifest: RuleCompilationManifestV1,
+) => {
+  if (
+    !isDeepStrictEqual(inventory.sources, manifest.sources) ||
+    !isDeepStrictEqual(inventory.projectRevisionRef, manifest.projectRevisionRef) ||
+    !isDeepStrictEqual(inventory.applicabilitySnapshotRef, manifest.applicabilitySnapshotRef)
+  )
+    failScoringRule("scoring-rule-artifact-mismatch", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  const clauses = new Map(inventory.clauses.map((clause) => [clause.clauseId, clause]));
+  const sources = new Map(manifest.sources.map((source) => [source.sourceId, source]));
+  if (clauses.size !== inventory.clauses.length || sources.size !== manifest.sources.length)
+    failScoringRule("scoring-rule-source-unavailable", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  return { clauses, sources };
+};
+
+const validateProjectScoringMembers = (input: {
+  candidates: readonly ProjectRuleScoringCandidateV1[];
+  inventory: RuleClauseInventoryV1;
+  clauses: ReturnType<typeof projectScoringContext>["clauses"];
+  sources: ReturnType<typeof projectScoringContext>["sources"];
+  indicatorIds: readonly string[];
+  baseRules?: readonly StructuredScoringRule[];
+}): ReadonlyMap<string, StructuredScoringRule> => {
+  const candidates = input.candidates.map((value) =>
+    ProjectRuleScoringCandidateV1Schema.parse(value),
+  );
+  if (new Set(candidates.map((value) => value.rule.ruleId)).size !== candidates.length)
+    failScoringRule("scoring-rule-content-invalid", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  const knownRules = new Set([
+    ...candidates.map((value) => value.rule.ruleId),
+    ...(input.baseRules ?? []).map((value) => value.ruleId),
+  ]);
+  const indicators = new Set(input.indicatorIds);
+  const result = new Map<string, StructuredScoringRule>();
+  for (const candidate of candidates) {
+    const { rule } = candidate;
+    const target = scoringRuleTargetRef(rule.ruleId);
+    const locator = rule.evidenceLocator;
+    const clause = input.clauses.get(candidate.clauseId);
+    if (
+      !("kind" in locator) ||
+      locator.kind !== "project-rule-clause" ||
+      locator.clauseId !== candidate.clauseId ||
+      !isDeepStrictEqual(locator.clauseInventoryRef, input.inventory.reference)
+    )
+      failScoringRule("scoring-rule-evidence-unverified", target);
+    if (
+      !clause ||
+      clause.applicability.status !== "applicable" ||
+      !candidate.sourceIds.includes(clause.sourceId) ||
+      new Set(candidate.sourceIds).size !== candidate.sourceIds.length ||
+      candidate.sourceIds.some((id) => !input.sources.has(id))
+    )
+      failScoringRule("scoring-rule-source-unavailable", target);
+    const source = input.sources.get(clause.sourceId)!;
+    if (
+      source.kind === "reference" ||
+      candidate.sourceIds.some((id) => {
+        const candidateSource = input.sources.get(id)!;
+        return candidateSource.kind === "user-supplement" && !candidateSource.confirmed;
+      })
+    )
+      failScoringRule("scoring-rule-source-excluded", target);
+    if (
+      source.kind !== "user-supplement" &&
+      (clause.evidence.length === 0 ||
+        clause.evidence.some(
+          (evidence) =>
+            evidence.kind !== "file" ||
+            !isDeepStrictEqual(evidence.originalRef, source.originalRef) ||
+            !isDeepStrictEqual(evidence.parseResultRef, source.parseResultRef),
+        ))
+    )
+      failScoringRule("scoring-rule-evidence-unverified", target);
+    if (rule.reviewStatus !== "pending")
+      failScoringRule("scoring-rule-review-status-not-pending", target);
+    if (rule.ruleVersion.entityId !== rule.ruleId || !applicabilityIsCanonical(rule))
+      failScoringRule("scoring-rule-content-invalid", target);
+    if (!indicators.has(rule.indicatorItem))
+      failScoringRule("scoring-rule-indicator-unknown", target);
+    if (rule.exceptionClauses.some((id) => !knownRules.has(id)))
+      failScoringRule("scoring-rule-exception-unknown", target);
+    normalizeScoringThresholds(rule.scoringThresholds, target);
+    normalizeGradeIntervals(rule.gradeIntervals, target);
+    result.set(JSON.stringify([rule.ruleVersion.entityId, rule.ruleVersion.versionId]), rule);
+  }
+  return result;
+};
+
+/** 编制来源以冻结清单核对；阈值与冲突继续由 C19 原模块处理。 */
+export const validateProjectCompiledScoringRules = (input: {
+  document: StructuredScoringRuleDocumentV1;
+  inventory: RuleClauseInventoryV1;
+  manifest: RuleCompilationManifestV1;
+  indicatorIds: readonly string[];
+  baseRules?: readonly StructuredScoringRule[];
+  baseDocument?: StructuredScoringRuleDocumentV1;
+}) => {
+  const document = StructuredScoringRuleDocumentV1Schema.parse(input.document);
+  if (!("compilation" in document))
+    failScoringRule("scoring-rule-content-invalid", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  const inventory = RuleClauseInventoryV1Schema.parse(input.inventory);
+  const manifest = RuleCompilationManifestV1Schema.parse(input.manifest);
+  if (
+    !isDeepStrictEqual(document.compilation.clauseInventoryRef, inventory.reference) ||
+    !isDeepStrictEqual(document.projectRevisionRef, inventory.projectRevisionRef)
+  )
+    failScoringRule("scoring-rule-artifact-mismatch", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  const { sources } = projectScoringContext(inventory, manifest);
+  const baseline = new Map(
+    input.baseDocument?.members.map((member) => [member.rule.ruleId, member]),
+  );
+  if (
+    [...baseline.keys()].some((id) => !document.members.some((member) => member.rule.ruleId === id))
+  )
+    failScoringRule("scoring-rule-content-invalid", SCORING_RULES_AUTHORING_TARGET_REF_V1);
+  const candidates: ProjectRuleScoringCandidateV1[] = [];
+  for (const member of document.members) {
+    if (isDeepStrictEqual(member, baseline.get(member.rule.ruleId))) {
+      if (!input.indicatorIds.includes(member.rule.indicatorItem))
+        failScoringRule("scoring-rule-indicator-unknown", scoringRuleTargetRef(member.rule.ruleId));
+      continue;
+    }
+    const target = scoringRuleTargetRef(member.rule.ruleId);
+    const binding = member.binding;
+    const locator = member.rule.evidenceLocator;
+    if (
+      !("kind" in binding) ||
+      !("kind" in locator) ||
+      locator.kind !== "project-rule-clause" ||
+      !isDeepStrictEqual(locator.clauseInventoryRef, inventory.reference)
+    )
+      failScoringRule("scoring-rule-evidence-unverified", target);
+    const {
+      sourceIds: _sourceIds,
+      sources: _sources,
+      evidenceReferences: _evidence,
+      ...provenance
+    } = binding;
+    void _sourceIds;
+    void _sources;
+    void _evidence;
+    if (!isDeepStrictEqual(provenance, document.compilation))
+      failScoringRule("scoring-rule-artifact-mismatch", target);
+    if (
+      new Set(binding.sourceIds).size !== binding.sourceIds.length ||
+      new Set(binding.sources.map((source) => source.sourceId)).size !== binding.sources.length ||
+      binding.sources.length !== binding.sourceIds.length ||
+      binding.sources.some(
+        (source) =>
+          !binding.sourceIds.includes(source.sourceId) ||
+          !isDeepStrictEqual(source, sources.get(source.sourceId)),
+      )
+    )
+      failScoringRule("scoring-rule-source-unavailable", target);
+    const expectedEvidence = [
+      locator,
+      ...binding.sources.flatMap((source) =>
+        source.kind === "user-supplement" ? [] : source.evidence,
+      ),
+    ];
+    if (
+      !binding.evidenceReferences.some((evidence) => isDeepStrictEqual(evidence, locator)) ||
+      binding.evidenceReferences.some(
+        (evidence) => !expectedEvidence.some((expected) => isDeepStrictEqual(evidence, expected)),
+      )
+    )
+      failScoringRule("scoring-rule-evidence-unverified", target);
+    candidates.push({
+      rule: member.rule,
+      sourceIds: binding.sourceIds,
+      clauseId: locator.clauseId,
+    });
+  }
+  validateProjectScoringCandidates({
+    candidates,
+    inventory,
+    manifest,
+    indicatorIds: input.indicatorIds,
+    ...(input.baseRules ? { baseRules: input.baseRules } : {}),
+  });
+};
+
+/** 编制中尚无发布身份；内容校验与正式 C19 校验共用同一成员检查。 */
+export const validateProjectScoringCandidates = (input: {
+  candidates: readonly ProjectRuleScoringCandidateV1[];
+  inventory: RuleClauseInventoryV1;
+  manifest: RuleCompilationManifestV1;
+  indicatorIds: readonly string[];
+  baseRules?: readonly StructuredScoringRule[];
+}): ReadonlyMap<string, StructuredScoringRule> => {
+  const inventory = RuleClauseInventoryV1Schema.parse(input.inventory);
+  const manifest = RuleCompilationManifestV1Schema.parse(input.manifest);
+  const { clauses, sources } = projectScoringContext(inventory, manifest);
+  for (const rule of input.baseRules ?? [])
+    if (
+      !input.candidates.some((candidate) => candidate.rule.ruleId === rule.ruleId) &&
+      !input.indicatorIds.includes(rule.indicatorItem)
+    )
+      failScoringRule("scoring-rule-indicator-unknown", scoringRuleTargetRef(rule.ruleId));
+  return validateProjectScoringMembers({
+    candidates: input.candidates,
+    inventory,
+    clauses,
+    sources,
+    indicatorIds: input.indicatorIds,
+    ...(input.baseRules ? { baseRules: input.baseRules } : {}),
+  });
+};
 
 export const applicableRuleSetDocumentDigest = (document: ApplicableRuleSetDocumentV1): string =>
   sha256CanonicalJson(document);
@@ -592,8 +813,10 @@ export const validateScoringRuleConfigurationPackage = (input: {
       failScoringRule("scoring-rule-source-kind-invalid", targetRef);
     }
     const segmentIds = new Set(source.segments.map((segment) => segment.sourceSegmentId));
+    const locator = rule.evidenceLocator;
     if (
-      !segmentIds.has(rule.evidenceLocator.sourceSegmentId) ||
+      !("sourceSegmentId" in locator) ||
+      !segmentIds.has(locator.sourceSegmentId) ||
       binding.evidenceReferences.some(
         (reference) =>
           reference.sourceVersion.entityId !== binding.sourceVersionRef.reference.entityId ||
@@ -601,7 +824,7 @@ export const validateScoringRuleConfigurationPackage = (input: {
           !segmentIds.has(reference.locator.sourceSegmentId),
       ) ||
       !binding.evidenceReferences.some(
-        (reference) => reference.locator.sourceSegmentId === rule.evidenceLocator.sourceSegmentId,
+        (reference) => reference.locator.sourceSegmentId === locator.sourceSegmentId,
       )
     ) {
       failScoringRule("scoring-rule-evidence-unverified", targetRef);
@@ -765,7 +988,10 @@ export const validateScoringRuleOperations = (
       reject("scoring-rule-source-unavailable");
       continue;
     }
-    if (!retained.has(typed.rule.evidenceLocator.sourceSegmentId)) {
+    if (
+      !("sourceSegmentId" in typed.rule.evidenceLocator) ||
+      !retained.has(typed.rule.evidenceLocator.sourceSegmentId)
+    ) {
       reject("scoring-rule-evidence-unverified");
       continue;
     }
@@ -881,13 +1107,24 @@ export const materializeScoringRuleDocument = (input: {
 /* Conflict and overlap detection (D-07)                                      */
 /* -------------------------------------------------------------------------- */
 
-export interface ScoringRuleRelationCandidateV1 {
+export type ScoringRuleRelationCandidateV1 = {
   readonly rule: StructuredScoringRule;
-  readonly sourceVersionRef: {
-    readonly reference: { readonly entityId: string; readonly versionId: string };
-  };
   readonly standardKind?: string;
-}
+} & (
+  | {
+      readonly sourceVersionRef: {
+        readonly reference: { readonly entityId: string; readonly versionId: string };
+      };
+    }
+  | { readonly clauseInventoryRef: VersionReference }
+);
+
+export const scoringRuleRelationCandidate = (
+  member: StructuredScoringRuleMemberV1,
+): ScoringRuleRelationCandidateV1 =>
+  "sourceVersionRef" in member.binding
+    ? { rule: member.rule, sourceVersionRef: member.binding.sourceVersionRef }
+    : { rule: member.rule, clauseInventoryRef: member.binding.clauseInventoryRef };
 
 export type ScoringRuleRelationTemplateV1 = Omit<ScoringRuleRelationV1, "relationId">;
 
@@ -1264,10 +1501,7 @@ export interface ScoringRuleRelationDetectionInputV1 {
   readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   readonly baseRevisionRef?: KnowledgeRevisionRefV1;
   readonly standardKindRank?: readonly string[];
-  readonly evidenceReferences?: readonly {
-    readonly locator: { readonly sourceSegmentId: string };
-    readonly sourceVersion: { readonly entityId: string; readonly versionId: string };
-  }[];
+  readonly evidenceReferences?: readonly PersistedEvidenceReference[];
 }
 
 /**
@@ -1320,8 +1554,12 @@ export const detectRuleRelations = (
         }
         const rankDelta = rankOf(first) - rankOf(second);
         if (rankDelta !== 0) return rankDelta;
-        const firstKey = `${versionKey(first.sourceVersionRef.reference)}:${scoringRuleIdentityKey(first.rule.ruleId, first.rule.ruleVersion)}`;
-        const secondKey = `${versionKey(second.sourceVersionRef.reference)}:${scoringRuleIdentityKey(second.rule.ruleId, second.rule.ruleVersion)}`;
+        const sourceKey = (candidate: ScoringRuleRelationCandidateV1) =>
+          "sourceVersionRef" in candidate
+            ? versionKey(candidate.sourceVersionRef.reference)
+            : `project-rule-clause:${versionKey(candidate.clauseInventoryRef)}`;
+        const firstKey = `${sourceKey(first)}:${scoringRuleIdentityKey(first.rule.ruleId, first.rule.ruleVersion)}`;
+        const secondKey = `${sourceKey(second)}:${scoringRuleIdentityKey(second.rule.ruleId, second.rule.ruleVersion)}`;
         return firstKey < secondKey ? -1 : firstKey > secondKey ? 1 : 0;
       })
       .map((candidate) => candidate.rule.ruleVersion);
@@ -1347,10 +1585,13 @@ export const detectRuleRelations = (
         overlapDigest,
         retainedRuleVersionRef,
         excludedRuleVersionRef,
-        evidenceReferences: [...(input.evidenceReferences ?? [])].slice(
-          0,
-          SCORING_RULES_MAX_RELATION_EVIDENCE_V1,
-        ),
+        evidenceReferences: [
+          ...(input.evidenceReferences ??
+            [left.evidenceLocator, right.evidenceLocator].filter(
+              (locator): locator is Extract<typeof locator, { kind: "project-rule-clause" }> =>
+                "kind" in locator,
+            )),
+        ].slice(0, SCORING_RULES_MAX_RELATION_EVIDENCE_V1),
       });
     }
   };

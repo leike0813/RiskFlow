@@ -14,6 +14,7 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   ArtifactPutResultV1Schema,
+  ArtifactReadRequestV1Schema,
   type ArtifactPutCommandV1,
   type ArtifactPutResultV1,
   type ArtifactRefV1,
@@ -65,7 +66,18 @@ import {
   type RetrievalPointPayloadV1,
   type RetrievalProjectionPortV1,
   type RetrievalSourceKindV1,
+  normalizeRetrievalMembersV2,
+  retrievalSharedCollectionNameFor,
+  HybridRetrievalQueryInputV2Schema,
+  HybridRetrievalResultPayloadV2Schema,
+  RetrievalGenerationV2Schema,
+  type RetrievalSharedGenerationStoreV2,
+  type RetrievalSharedProjectionPortV2,
+  type SharedRetrievalFactReaderV2,
+  type RetrievalHybridQueryV2,
+  type RetrievalHybridQueryResultV2,
 } from "@riskflow/core/retrieval";
+import { RetrievalFrozenFactReaderV2 } from "../../src/retrieval/postgres-retrieval-adapter.js";
 
 /**
  * C20 查询服务在端口边界上的行为证据（IP-06 / V-05）。
@@ -841,6 +853,424 @@ const createHarness = (): HarnessV1 => {
   });
   return { service, inputReader, store, projection, facts, gateway, artifacts, failures };
 };
+
+/** 合成端口夹具只验证V2服务收口；真实共享索引另由Qdrant/PG回归验证。 */
+const createSharedHarness = () => {
+  const legacy = createHarness();
+  const roots = [
+    {
+      kind: "published-material" as const,
+      ownerScope: { kind: "system" as const },
+      materialId: "public-standard",
+      publicationRef: {
+        kind: "knowledge-release" as const,
+        reference: { entityId: "public-release", versionId: "1" },
+      },
+      originalRef: {
+        kind: "material-original" as const,
+        reference: { entityId: "public-original", versionId: "1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result" as const,
+        reference: { entityId: "public-parse", versionId: "1" },
+      },
+    },
+    {
+      kind: "knowledge" as const,
+      ownerScope: { kind: "project" as const, projectId: PROJECT_ID },
+      evidenceBaseReleaseRef: EVIDENCE_BASE_RELEASE_REF,
+      memberReleaseRefs: generation.identity.memberReleaseRefs,
+    },
+  ];
+  const normalized = roots.map((source) => {
+    const root = source;
+    const result = normalizeRetrievalMembersV2({
+      identity: {
+        source,
+        policyRef: policy.policyRef,
+        modelDeploymentRef: policy.modelDeploymentRef,
+        projectionCompatibilityRef: policy.projectionCompatibilityRef,
+      },
+      policy,
+      authorizationScopeDigest: HEX_LOW,
+      members:
+        root.kind === "published-material"
+          ? [
+              {
+                source: {
+                  kind: "material-text",
+                  blockId: "public-block",
+                  ownerScope: root.ownerScope,
+                  materialId: root.materialId,
+                  publicationRef: root.publicationRef,
+                  evidence: {
+                    kind: "file",
+                    originalRef: root.originalRef,
+                    parseResultRef: root.parseResultRef,
+                    locator: {
+                      sourceSegmentId: "public-segment",
+                      location: { kind: "document", pageNumber: 1, headingPath: ["规范"] },
+                    },
+                  },
+                },
+                text: "公共规范原文",
+              },
+            ]
+          : [
+              {
+                source: {
+                  kind: "knowledge-entry",
+                  ownerScope: root.ownerScope,
+                  sourceKind: "risk-mechanism",
+                  sourceReleaseRef: RISK_MECHANISM_RELEASE_REF,
+                  sourceEntryId: "private-mechanism",
+                },
+                text: "本工程机理",
+              },
+            ],
+    });
+    if (result.kind !== "succeeded") throw new Error(result.detailCode);
+    return result;
+  });
+  const manifests = normalized.map((item) => item.manifest);
+  const generations = manifests.map((manifest, index) =>
+    RetrievalGenerationV2Schema.parse({
+      ...generation,
+      schemaVersion: "2",
+      generationRef: manifest.generationRef,
+      identity: {
+        source: manifest.source,
+        policyRef: policy.policyRef,
+        modelDeploymentRef: policy.modelDeploymentRef,
+        projectionCompatibilityRef: policy.projectionCompatibilityRef,
+      },
+      sourceEventId: `synthetic-shared-${index}`,
+      manifestArtifactRef: {
+        kind: "content-artifact",
+        reference: { entityId: `shared-manifest-${index}`, versionId: `sha256:${HEX_LOW}` },
+      },
+      collectionName: retrievalSharedCollectionNameFor(policy),
+      expectedMemberCount: manifest.members.length,
+      manifestSha256: manifest.membersSha256,
+    }),
+  );
+  const facts = {
+    manifests,
+    members: manifests.flatMap((manifest, index) =>
+      manifest.members.map((member) => ({
+        ...member,
+        generationRef: manifest.generationRef,
+        text: normalized[index]!.points.find((point) => point.pointId === member.pointId)!.text,
+      })),
+    ),
+    materialAccessDecisions: [],
+    parentArtifactRefs: [],
+  };
+  const { evidenceBaseReleaseRef: _legacyRoot, ...base } = makeFrozenInput();
+  void _legacyRoot;
+  const frozen = HybridRetrievalQueryInputV2Schema.parse({
+    ...base,
+    schemaVersion: "2",
+    generationRefs: generations.map((item) => item.generationRef),
+    visibleMembersRef: {
+      kind: "content-artifact",
+      reference: { entityId: "visible-members", versionId: `sha256:${HEX_LOW}` },
+    },
+    authorizationScopeDigest: sha256CanonicalJson(
+      facts.members.map((member) => member.pointId).sort(),
+    ),
+  });
+  const result: RetrievalHybridQueryResultV2 = {
+    collectionName: retrievalSharedCollectionNameFor(policy),
+    generationRefs: frozen.generationRefs,
+    serviceVersion: "1.19.0",
+    fusedQueryDurationMs: 1,
+    denseRoute: facts.members.map((member, index) => ({
+      pointId: member.pointId,
+      rank: index + 1,
+      score: 1 - index / 10,
+    })),
+    bm25Route: facts.members.map((member, index) => ({
+      pointId: member.pointId,
+      rank: index + 1,
+      score: 10 - index,
+    })),
+    fused: facts.members.map((member, index) => ({
+      pointId: member.pointId,
+      rank: index + 1,
+      score: 2 / (policy.rrf.k + index + 1),
+      payload: {
+        schemaVersion: "2",
+        generationRef: member.generationRef,
+        generationKey: member.generationRef.reference.versionId,
+        source: member.source,
+        contentDigest: member.contentDigest,
+        authorizationScopeDigest: member.authorizationScopeDigest,
+      },
+    })),
+  };
+  const state = {
+    frozen,
+    facts,
+    result,
+    status: "active",
+    revoked: false,
+    revokeBeforeResult: false,
+    reads: 0,
+    existing: undefined as StoredQueryResultV1 | undefined,
+    queries: [] as RetrievalHybridQueryV2[],
+    registrations: [] as Parameters<RetrievalSharedGenerationStoreV2["registerQueryResult"]>[0][],
+  };
+  const unused = async (): Promise<never> => {
+    throw new Error("unused shared query port");
+  };
+  const sharedStore: RetrievalSharedGenerationStoreV2 = {
+    ensureBuildingGeneration: unused,
+    appendTransition: unused,
+    activateGeneration: unused,
+    readExactActivation: unused,
+    readCurrentSharedActivation: unused,
+    readExactGeneration: async (ref) =>
+      generations.find((item) => JSON.stringify(item.generationRef) === JSON.stringify(ref)),
+    readGenerationStatus: async () => state.status,
+    readQueryResult: async () => state.existing,
+    registerQueryResult: async (input) => {
+      state.registrations.push(input);
+      return { kind: "registered", replayed: false };
+    },
+  };
+  const sharedProjection: RetrievalSharedProjectionPortV2 = {
+    ensureCollection: unused,
+    upsertMembers: unused,
+    inspectSharedGeneration: unused,
+    deleteSharedGenerationPoints: unused,
+    queryHybrid: async (query) => {
+      state.queries.push(query);
+      return state.result;
+    },
+  };
+  const sourceFacts: SharedRetrievalFactReaderV2 = {
+    readFrozenMembers: async () => {
+      state.reads++;
+      if (state.revoked || (state.revokeBeforeResult && state.reads > 1))
+        throw new Error("source revoked");
+      return state.facts;
+    },
+  };
+  const service = new HybridRetrievalService({
+    inputReader: { readExact: async () => ({ kind: "succeeded", input: state.frozen }) },
+    generationStore: legacy.store,
+    projection: legacy.projection,
+    sourceFacts: legacy.facts,
+    modelGateway: legacy.gateway,
+    artifactStore: legacy.artifacts,
+    shared: { generationStore: sharedStore, projection: sharedProjection, sourceFacts },
+    budgetPolicyRef: BUDGET_POLICY_REF,
+    now: () => new Date(TIMESTAMP),
+  });
+  return { ...legacy, service, state, generations };
+};
+
+describe("共享公共原文与工程成员的查询服务", () => {
+  it("同一查询混合公共原文与工程成员，冻结旧代际保持可读", async () => {
+    const h = createSharedHarness();
+    h.state.status = "superseded";
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("succeeded");
+    expect(h.state.queries).toHaveLength(1);
+    expect(h.state.queries[0]!.filter.visiblePointIds).toEqual(
+      h.state.facts.members.map((m) => m.pointId).sort(),
+    );
+    expect(h.state.registrations[0]!.generationRefs).toEqual(h.state.frozen.generationRefs);
+    const payload = HybridRetrievalResultPayloadV2Schema.parse(
+      JSON.parse(h.artifacts.puts[0]!.bytes.toString("utf8")),
+    );
+    expect(payload.hits.map((hit) => hit.source.kind)).toEqual([
+      "material-text",
+      "knowledge-entry",
+    ]);
+    expect(h.state.reads).toBe(2);
+  });
+  it.each(["missing-route", "foreign-route", "drifted-source", "building"])(
+    "%s不能生成正式结果",
+    async (scenario) => {
+      const h = createSharedHarness();
+      if (scenario === "missing-route") h.state.result.bm25Route = [];
+      if (scenario === "foreign-route")
+        h.state.result.denseRoute.push({ pointId: "foreign", rank: 3, score: 1 });
+      if (scenario === "drifted-source") h.state.result.fused[0]!.payload.contentDigest = HEX_ZERO;
+      if (scenario === "building") h.state.status = "building";
+      expect((await h.service.retrieve(makeQuery())).kind).toBe("failed");
+      expect(h.state.registrations).toHaveLength(0);
+    },
+  );
+  it("已有结果仍复验来源撤回，不依赖索引事件消费", async () => {
+    const h = createSharedHarness();
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("succeeded");
+    h.state.existing = h.state.registrations[0]!;
+    h.state.revoked = true;
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("failed");
+    expect(h.state.queries).toHaveLength(1);
+  });
+  it("投影查询期间发生撤回时不登记正式结果", async () => {
+    const h = createSharedHarness();
+    h.state.revokeBeforeResult = true;
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("failed");
+    expect(h.state.queries).toHaveLength(1);
+    expect(h.state.registrations).toHaveLength(0);
+    expect(h.artifacts.puts).toHaveLength(0);
+  });
+});
+
+describe("冻结成员从精确工件和当前来源读取", () => {
+  const setup = async (mixed = false) => {
+    const h = createSharedHarness();
+    await h.service.retrieve(makeQuery());
+    const manifestMetadata = h.artifacts.results[0]!.manifest;
+    const generation = h.generations[0]!;
+    const manifest = h.state.facts.manifests[0]!;
+    const member = h.state.facts.members[0]!;
+    const privateMember = h.state.facts.members[1]!;
+    const selected = mixed ? h.state.facts.members : [member];
+    const frozen = {
+      ...h.state.frozen,
+      generationRefs: mixed ? h.state.frozen.generationRefs : [generation.generationRef],
+      authorizationScopeDigest: sha256CanonicalJson(selected.map((item) => item.pointId).sort()),
+    };
+    const visible = {
+      schemaVersion: "2",
+      projectId: PROJECT_ID,
+      generationRefs: frozen.generationRefs,
+      members: selected.map((item) => ({
+        generationRef: item.generationRef,
+        pointId: item.pointId,
+      })),
+    };
+    const state = {
+      revoked: false,
+      privateVisible: true,
+      text: member.text,
+      visible,
+      manifest,
+      reads: [] as string[],
+      publicRefs: [] as KnowledgeReleaseRefV1[],
+    };
+    const artifacts: ArtifactStoreV1 = {
+      put: (command, content) => h.artifacts.put(command, content),
+      open: async (request) => {
+        ArtifactReadRequestV1Schema.parse(request);
+        state.reads.push(request.purposeCode);
+        const body =
+          request.purposeCode === "retrieval-index-manifest"
+            ? request.artifactRef.reference.entityId ===
+              generation.manifestArtifactRef.reference.entityId
+              ? state.manifest
+              : h.state.facts.manifests[1]
+            : state.visible;
+        return {
+          manifest: manifestMetadata,
+          content: (async function* () {
+            yield Buffer.from(JSON.stringify(body));
+          })(),
+          completed: Promise.resolve({
+            schemaVersion: "1",
+            requestId: request.requestId,
+            artifactRef: request.artifactRef,
+            content: manifestMetadata.content,
+            authorizationContextRef: request.authorization.authorizationContextRef,
+            verifiedAt: TIMESTAMP,
+          }),
+        };
+      },
+    };
+    const reader = new RetrievalFrozenFactReaderV2({
+      generations: {
+        readExactGeneration: async (ref) =>
+          h.generations.find(
+            (item) => item.generationRef.reference.versionId === ref.reference.versionId,
+          ),
+      },
+      artifacts,
+      knowledge: {
+        readExact: (input) => h.facts.readExact(input),
+        readVisibleEntries: async () =>
+          privateMember.source.kind !== "knowledge-entry" || !state.privateVisible
+            ? []
+            : [
+                {
+                  sourceKind: privateMember.source.sourceKind,
+                  sourceReleaseRef: privateMember.source.sourceReleaseRef,
+                  sourceEntryId: privateMember.source.sourceEntryId,
+                  entry: { mechanismType: privateMember.text },
+                },
+              ],
+      },
+      materials: {
+        readExact: async (input) => {
+          if (state.revoked) throw new Error("publication withdrawn");
+          state.publicRefs.push(input.publicationRef);
+          if (generation.identity.source.kind !== "published-material")
+            throw new Error("unexpected synthetic root");
+          return {
+            source: generation.identity.source,
+            members: [{ source: member.source, text: state.text }],
+            authorization: {
+              ...authorization,
+              projectId: "riskflow-system",
+              grantedCapabilities: ["material-library.read"],
+            },
+            materialAccessDecisions: [],
+            parentArtifactRefs: [],
+          };
+        },
+      },
+    });
+    return { reader, state, frozen, member, generation };
+  };
+
+  it("使用已存清单和精确发布正文，重读时立即检查撤回", async () => {
+    const h = await setup();
+    const result = await h.reader.readFrozenMembers({
+      frozen: h.frozen,
+      invocationId: "read-frozen",
+    });
+    expect(result.members).toEqual([h.member]);
+    expect(h.state.reads).toEqual(["retrieval-index-manifest", "retrieval-visible-members"]);
+    expect(h.state.publicRefs).toEqual([
+      h.generation.identity.source.kind === "published-material"
+        ? h.generation.identity.source.publicationRef
+        : undefined,
+    ]);
+    h.state.revoked = true;
+    await expect(
+      h.reader.readFrozenMembers({ frozen: h.frozen, invocationId: "read-after-withdrawal" }),
+    ).rejects.toThrow();
+  });
+
+  it("工程成员失去读取资格时不能只返回剩余公共成员", async () => {
+    const h = await setup(true);
+    expect(
+      (await h.reader.readFrozenMembers({ frozen: h.frozen, invocationId: "read-mixed" })).members,
+    ).toHaveLength(2);
+    h.state.privateVisible = false;
+    await expect(
+      h.reader.readFrozenMembers({ frozen: h.frozen, invocationId: "read-private-revoked" }),
+    ).rejects.toThrow();
+  });
+
+  it.each(["duplicate", "foreign", "source-drift", "manifest-drift"])(
+    "%s不会被当作有效冻结成员",
+    async (scenario) => {
+      const h = await setup();
+      if (scenario === "duplicate") h.state.visible.members.push(h.state.visible.members[0]!);
+      if (scenario === "foreign") h.state.visible.members[0]!.pointId = "not-frozen";
+      if (scenario === "source-drift") h.state.text = "另一次解析正文";
+      if (scenario === "manifest-drift") h.state.manifest.membersSha256 = HEX_ZERO;
+      await expect(
+        h.reader.readFrozenMembers({ frozen: h.frozen, invocationId: `read-${scenario}` }),
+      ).rejects.toThrow();
+    },
+  );
+});
 
 // ------------------------------------------------------------------ 断言助手
 

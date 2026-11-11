@@ -19,7 +19,10 @@ import {
   mergeArtifactAccessSnapshots,
   mergeEvidenceReferences,
   normalizeArtifactAccessSnapshot,
+  normalizeEvidenceReferences,
 } from "../src/artifacts/index.js";
+import { canonicalJson, sha256CanonicalJson } from "../src/persistence/canonical-json.js";
+import type { EvidenceReferenceV2 } from "@riskflow/contracts/common";
 
 const authorization = {
   schemaVersion: "1" as const,
@@ -129,6 +132,76 @@ const makeManifest = () =>
   });
 
 describe("content-addressed artifact schemas", () => {
+  it("保留旧清单摘要及顺序，新证据按实际来源与解析区分", () => {
+    const legacy = { ...makeManifest(), evidenceReferences: [evidence] };
+    const hashInput: Record<string, unknown> = { ...legacy };
+    delete hashInput.persistedAt;
+    delete hashInput.auditTrailRef;
+    expect(manifestSha256(ArtifactManifestV1Schema.parse(legacy))).toBe(
+      sha256CanonicalJson(hashInput),
+    );
+    const file: EvidenceReferenceV2 = {
+      kind: "file",
+      originalRef: {
+        kind: "material-original",
+        reference: { entityId: "original", versionId: "1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result",
+        reference: { entityId: "parse", versionId: "1" },
+      },
+      locator: {
+        sourceSegmentId: "S01-c1-s1",
+        location: { kind: "document", pageNumber: 1, headingPath: [] },
+      },
+    };
+    const manual: EvidenceReferenceV2 = {
+      kind: "manual",
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: "delivery", versionId: "1" },
+      },
+      recordKey: "row-1",
+    };
+    const interfaceEvidence: EvidenceReferenceV2 = {
+      ...manual,
+      kind: "interface",
+      sourceRef: { entityId: "interface", versionId: "1" },
+    };
+    const differentParse = {
+      ...file,
+      parseResultRef: { ...file.parseResultRef, reference: { entityId: "parse", versionId: "2" } },
+    };
+    const references = normalizeEvidenceReferences([
+      file,
+      evidence,
+      manual,
+      interfaceEvidence,
+      differentParse,
+      file,
+    ]);
+    expect(references).toHaveLength(5);
+    expect(
+      ArtifactManifestV1Schema.parse({ ...legacy, evidenceReferences: references })
+        .evidenceReferences,
+    ).toEqual(references);
+    expect(mergeEvidenceReferences([references, references])).toEqual(references);
+    expect(
+      canonicalJson(
+        ArtifactPutCommandV1Schema.parse({ ...makePut(), evidenceReferences: references })
+          .evidenceReferences,
+      ),
+    ).toBe(canonicalJson(references));
+    const noPage = {
+      ...file,
+      locator: {
+        ...file.locator,
+        location: { kind: "document" as const, headingPath: [], pageNumber: undefined },
+      },
+    };
+    const stored = ArtifactPutCommandV1Schema.parse({ ...makePut(), evidenceReferences: [noPage] });
+    expect(() => canonicalJson(stored.evidenceReferences)).not.toThrow();
+  });
   it.each([
     ["put command", () => makePut()],
     ["manifest", () => makeManifest()],

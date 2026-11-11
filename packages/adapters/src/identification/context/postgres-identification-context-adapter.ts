@@ -17,10 +17,7 @@ import type {
   TransactionContextV1,
   TransactionUnitV1,
 } from "@riskflow/core/persistence";
-import {
-  HybridRetrievalResultPayloadV1Schema,
-  type HybridRetrievalResultPayloadV1,
-} from "@riskflow/core/retrieval";
+import { PersistedHybridRetrievalResultPayloadSchema } from "@riskflow/core/retrieval";
 import type { AuthorizationContextV1, ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
@@ -415,7 +412,7 @@ export class PostgresOfficialHybridResultReader implements OfficialHybridResultR
       };
     }
 
-    const parsed = HybridRetrievalResultPayloadV1Schema.safeParse(payload);
+    const parsed = PersistedHybridRetrievalResultPayloadSchema.safeParse(payload);
     if (!parsed.success) {
       return { kind: "failed", code: "SOURCE_FACT_DRIFT", detailCode: "hybrid-payload-invalid" };
     }
@@ -425,7 +422,7 @@ export class PostgresOfficialHybridResultReader implements OfficialHybridResultR
         requestDigest: stored.requestDigest,
         knowledgeQueryResultRef: stored.knowledgeQueryResultRef,
         resultArtifactRef: stored.resultArtifactRef,
-        payload: parsed.data as HybridRetrievalResultPayloadV1,
+        payload: parsed.data,
       },
     };
   }

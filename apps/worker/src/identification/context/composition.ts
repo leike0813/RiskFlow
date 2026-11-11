@@ -8,6 +8,7 @@ import {
   type AgentTaskSnapshotReaderV1,
   type IdentificationContextAuthorizationPortV1,
   type IdentificationContextInputReaderV1,
+  type IdentificationContextServiceOptionsV1,
   type RetrievalReviewPolicyV1,
 } from "@riskflow/core/identification/context";
 import type { IdentificationKnowledgeReleaseReaderV1 } from "@riskflow/core/identification-knowledge";
@@ -40,6 +41,7 @@ import {
  * 任一必需依赖缺失时构造阶段拒绝，不产生部分组合，也不提供内存回退。
  */
 export interface IdentificationContextCompositionOptionsV1 {
+  readonly shared?: IdentificationContextServiceOptionsV1["shared"];
   /** PostgreSQL 事实存储（C21 登记表 + C20 只读结果行）。 */
   readonly db: unknown;
   readonly transactionUnit: TransactionUnitV1;
@@ -109,6 +111,7 @@ export const createIdentificationContextComposition = (
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   const service = new IdentificationContextService({
+    ...(options.shared ? { shared: options.shared } : {}),
     inputReader: options.inputReader,
     authorization: options.authorization,
     resultStore: adapter,
@@ -142,7 +145,10 @@ export const createIdentificationContextComposition = (
           artifactKind: "content",
           purposeCode,
           mediaType: "application/json",
-          parentArtifactRefs: [],
+          parentArtifactRefs:
+            task.envelope.frozenInputRef.kind === "content-artifact"
+              ? [task.envelope.frozenInputRef]
+              : [],
           evidenceReferences: [],
           additionalSpatialScopeRefs: [],
           additionalSourceAccessGrantRefs: [],

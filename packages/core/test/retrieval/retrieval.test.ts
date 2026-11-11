@@ -28,6 +28,13 @@ import {
   reconcileRrfResult,
   retrievalCollectionNameFor,
   retrievalGenerationRefFor,
+  retrievalGenerationRefForV2,
+  retrievalSharedCollectionNameFor,
+  normalizeRetrievalMembersV2,
+  PersistedRetrievalGenerationSchema,
+  RetrievalGenerationIdentityInputsV2Schema,
+  type RetrievalGenerationIdentityInputsV2,
+  type RetrievalMemberSourceV2,
   retrievalMemberContentDigest,
   retrievalMemberPointId,
   retrievalMemberRefFor,
@@ -620,6 +627,145 @@ describe("retrieval identity is deterministic and content addressed", () => {
         ],
       }),
     ).not.toBe(authorizationScopeDigest(authorization));
+  });
+});
+
+describe("公共原文V2代际与成员", () => {
+  const source = () => ({
+    kind: "published-material" as const,
+    ownerScope: { kind: "system" as const },
+    materialId: "public-standard",
+    publicationRef: knowledgeRelease("public-publication"),
+    originalRef: { kind: "material-original" as const, reference: versionRef("public-original") },
+    parseResultRef: {
+      kind: "material-parse-result" as const,
+      reference: versionRef("public-parse"),
+    },
+  });
+  const identity = (): RetrievalGenerationIdentityInputsV2 => ({
+    source: source(),
+    policyRef: makePolicy().policyRef,
+    modelDeploymentRef: makePolicy().modelDeploymentRef,
+    projectionCompatibilityRef: makePolicy().projectionCompatibilityRef,
+  });
+  const member = (segmentId = "block-1"): RetrievalMemberSourceV2 => ({
+    kind: "material-text",
+    blockId: segmentId,
+    ownerScope: { kind: "system" },
+    materialId: source().materialId,
+    publicationRef: source().publicationRef,
+    evidence: {
+      kind: "file",
+      originalRef: source().originalRef,
+      parseResultRef: source().parseResultRef,
+      locator: {
+        sourceSegmentId: segmentId,
+        location: { kind: "document", pageNumber: 1, headingPath: ["支护"] },
+      },
+    },
+  });
+  const normalize = (members: { source: RetrievalMemberSourceV2; text: string }[]) =>
+    normalizeRetrievalMembersV2({
+      identity: identity(),
+      policy: makePolicy(),
+      authorizationScopeDigest: SCOPE_DIGEST,
+      members,
+    });
+  it("公共原文不需要三类提炼知识，身份不带消费工程，兼容集合可以共用", () => {
+    expect(RetrievalGenerationIdentityInputsV2Schema.safeParse(identity()).success).toBe(true);
+    const normalized = normalize([{ source: member(), text: "支护应及时闭合。" }]);
+    expect(normalized.kind).toBe("succeeded");
+    if (normalized.kind !== "succeeded")
+      throw new Error("synthetic raw material did not normalize");
+    expect(normalized.manifest.source).toEqual(source());
+    expect(normalized.manifest.members).toHaveLength(1);
+    expect(retrievalGenerationRefForV2(identity())).toEqual(normalized.manifest.generationRef);
+    expect(
+      retrievalGenerationRefForV2({
+        ...identity(),
+        source: {
+          ...source(),
+          parseResultRef: { ...source().parseResultRef, reference: versionRef("new-parse") },
+        },
+      }),
+    ).not.toEqual(normalized.manifest.generationRef);
+    expect(retrievalSharedCollectionNameFor(makePolicy({ topK: 10 }))).toBe(
+      retrievalSharedCollectionNameFor(makePolicy()),
+    );
+    expect(
+      retrievalSharedCollectionNameFor(
+        makePolicy({ modelDeploymentRef: versionRef("different-model") }),
+      ),
+    ).not.toBe(retrievalSharedCollectionNameFor(makePolicy()));
+    expect(
+      PersistedRetrievalGenerationSchema.safeParse({
+        schemaVersion: "2",
+        generationRef: normalized.manifest.generationRef,
+        identity: identity(),
+        collectionName: retrievalSharedCollectionNameFor(makePolicy()),
+        sourceEventId: "public-index-request",
+        manifestArtifactRef: {
+          kind: "content-artifact",
+          reference: versionRef("public-index-manifest"),
+        },
+        authorizationScopeDigest: SCOPE_DIGEST,
+        expectedMemberCount: 1,
+        manifestSha256: "a".repeat(64),
+        createdAt: TIMESTAMP,
+        createdBy: "maintainer",
+        authorizationContextRef,
+      }).success,
+    ).toBe(true);
+  });
+  it("同一原文的成员顺序不改清单，错解析和跨归属成员被拒绝", () => {
+    const first = { source: member("block-1"), text: "支护要求" };
+    const second = { source: member("block-2"), text: "监测要求" };
+    const normal = normalize([first, second]);
+    const reverse = normalize([second, first]);
+    expect(normal.kind).toBe("succeeded");
+    if (normal.kind !== "succeeded" || reverse.kind !== "succeeded")
+      throw new Error("synthetic members did not normalize");
+    expect(normal.manifest).toEqual(reverse.manifest);
+    const wrong = member();
+    if (wrong.kind !== "material-text") throw new Error("expected file evidence");
+    expect(
+      normalize([
+        {
+          source: {
+            ...wrong,
+            evidence: {
+              ...wrong.evidence,
+              parseResultRef: {
+                ...wrong.evidence.parseResultRef,
+                reference: versionRef("wrong-parse"),
+              },
+            },
+          },
+          text: "wrong source",
+        },
+      ]),
+    ).toMatchObject({ kind: "failed", code: "SOURCE_FACT_DRIFT" });
+    expect(
+      normalize([
+        {
+          source: {
+            kind: "knowledge-entry",
+            ownerScope: { kind: "project", projectId: "private-project" },
+            sourceKind: "standard-library",
+            sourceReleaseRef: knowledgeRelease("private-release"),
+            sourceEntryId: "entry-1",
+          },
+          text: "private source",
+        },
+      ]),
+    ).toMatchObject({ kind: "failed", code: "SOURCE_FACT_DRIFT" });
+  });
+  it("超限和重复成员明确失败，不把单份资料截断成可用索引", () => {
+    const entry = { source: member(), text: "支护" };
+    expect(normalize([entry, entry])).toMatchObject({ kind: "failed", code: "SOURCE_FACT_DRIFT" });
+    expect(
+      normalize([{ ...entry, text: "a".repeat(makePolicy().memberByteLimit + 1) }]),
+    ).toMatchObject({ kind: "failed", code: "RESOURCE_LIMIT_EXCEEDED" });
   });
 });
 

@@ -10,7 +10,10 @@ import type {
   SpatialScopeRefV1,
   SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
-import type { IdentificationInputSnapshotV1 } from "@riskflow/contracts/workflows";
+import type {
+  PersistedIdentificationInputSnapshot,
+  IdentificationInputSnapshotV2,
+} from "@riskflow/contracts/workflows";
 
 import type {
   AgentDomainToolExecutionContextV1,
@@ -24,7 +27,7 @@ import type { TransactionUnitV1 } from "../../persistence/index.js";
 import type { RetrievalGenerationStoreV1 } from "../../retrieval/ports.js";
 import type {
   HybridRetrievalPolicyV1,
-  HybridRetrievalResultPayloadV1,
+  PersistedHybridRetrievalResultPayload,
 } from "../../retrieval/schema.js";
 
 import type { IdentificationContextResultRowV1, RetrievalReviewPolicyV1 } from "./schema.js";
@@ -52,7 +55,7 @@ export interface IdentificationContextWorkItemV1 {
 }
 
 export interface IdentificationContextExactInputV1 {
-  readonly inputSnapshot: IdentificationInputSnapshotV1;
+  readonly inputSnapshot: PersistedIdentificationInputSnapshot;
   readonly workItem: IdentificationContextWorkItemV1;
 }
 
@@ -162,7 +165,7 @@ export interface OfficialHybridResultV1 {
   readonly requestDigest: string;
   readonly knowledgeQueryResultRef: KnowledgeQueryResultRefV1;
   readonly resultArtifactRef: ArtifactRefV1;
-  readonly payload: HybridRetrievalResultPayloadV1;
+  readonly payload: PersistedHybridRetrievalResultPayload;
 }
 
 /** C20 检索策略精确解析（同一策略引用在基线与补搜之间不得更换）。 */
@@ -207,6 +210,22 @@ export interface RetrievalReviewValidationOutcomeV1 {
 
 /** 由组合根注入的 C21 服务依赖；任一必需项缺失时构造失败，不产生部分组合。 */
 export interface IdentificationContextServiceOptionsV1 {
+  readonly shared?: {
+    readonly facts: import("../../retrieval/ports.js").SharedRetrievalFactReaderV2;
+    readonly readRules: (input: {
+      readonly snapshot: IdentificationInputSnapshotV2;
+      readonly nodeId: string;
+      readonly authorization: AuthorizationContextV1;
+      readonly requestId: string;
+    }) => Promise<
+      readonly import("@riskflow/contracts/project-rules").ProjectRuleRuntimeMemberV1[]
+    >;
+    readonly checkRules: (input: {
+      readonly snapshot: IdentificationInputSnapshotV2;
+      readonly authorization: AuthorizationContextV1;
+      readonly requestId: string;
+    }) => Promise<boolean>;
+  };
   readonly inputReader: IdentificationContextInputReaderV1;
   readonly authorization: IdentificationContextAuthorizationPortV1;
   readonly resultStore: IdentificationContextResultStoreV1;

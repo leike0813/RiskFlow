@@ -32,6 +32,7 @@ import {
   type IdentificationContextResultStoreV1,
   type IdentificationContextResultRowV1,
   type IdentificationContextAuthorizationPortV1,
+  type IdentificationContextServiceOptionsV1,
 } from "../../src/identification/context/index.js";
 import {
   HybridRetrievalPolicyV1Schema,
@@ -586,6 +587,7 @@ const taskSnapshot = (candidateSetRef?: ArtifactRefV1): AgentTaskSnapshotV1 => {
 };
 
 interface HarnessOverrides {
+  readonly shared?: IdentificationContextServiceOptionsV1["shared"];
   readonly inputReader?: Partial<Record<string, unknown>>;
   readonly workItemSourceVersionRefs?: readonly {
     readonly kind: "source-version";
@@ -837,6 +839,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   };
 
   const service = new IdentificationContextService({
+    ...(overrides.shared ? { shared: overrides.shared } : {}),
     inputReader: (overrides.inputReader ?? inputReader) as never,
     authorization: authorizationPort as never,
     resultStore,
@@ -1899,6 +1902,103 @@ describe("C21 relationship-context and retrieval review", () => {
       kind: "failed",
       code: "RETRIEVAL_INPUT_DRIFT",
       detailCode: "query-text-unresolved",
+    });
+  });
+
+  it("V2查询只读冻结成员，并在规则来源失效后停止下一次查询", async () => {
+    let rulesCurrent = true;
+    const generationRef = {
+      kind: "retrieval-generation",
+      reference: versionRef("public-generation"),
+    };
+    const harness = makeHarness({
+      inputReader: {
+        async readExact() {
+          return {
+            kind: "succeeded",
+            read: {
+              inputSnapshot: {
+                ...inputSnapshot(),
+                schemaVersion: "2",
+                retrievalVisibleMembersRef: visibleMembersRef,
+                projectRuleSnapshot: {
+                  schemaVersion: "1",
+                  projectId: PROJECT,
+                  projectRevisionRef: { kind: "project-revision", reference: versionRef(PROJECT) },
+                  applicabilitySnapshotRef: {
+                    kind: "applicability-metadata-snapshot",
+                    reference: versionRef("applicability"),
+                  },
+                  target: NODE_ID,
+                  observedAt: TIMESTAMP,
+                  bindings: [
+                    {
+                      scopeId: "scope-a",
+                      releaseRef: releaseRef("project-rule-release"),
+                      documentRef: {
+                        kind: "content-artifact",
+                        reference: versionRef("rule-document"),
+                      },
+                      requiredManifestRef: {
+                        kind: "content-artifact",
+                        reference: versionRef("required-members"),
+                      },
+                      manualCheckRefs: [],
+                    },
+                  ],
+                },
+              },
+              workItem: {
+                workItemRef,
+                nodeId: NODE_ID,
+                spatialScopeRefs: [],
+                sourceVersionRefs: [],
+                frozenQueryText: "变径空间扩挖 受力依赖",
+              },
+            },
+          };
+        },
+      },
+      shared: {
+        readRules: async () => [],
+        checkRules: async () => rulesCurrent,
+        facts: {
+          async readFrozenMembers() {
+            throw new Error("query input must not read projections");
+          },
+        },
+      },
+    });
+    const visibleMembersRef = await harness.putValue("frozen-visible-members", {
+      schemaVersion: "2",
+      projectId: PROJECT,
+      generationRefs: [generationRef],
+      members: [{ generationRef, pointId: "public-point-a" }],
+    });
+    const request = {
+      refs: { inputSnapshotRef, workItemRef, retrievalPolicyRef: versionRef("retrieval-policy") },
+      projectId: PROJECT,
+      actorId: ACTOR,
+      requestedAt: TIMESTAMP,
+      authorization: authorization(),
+      queryId: baselineQueryIdFor(NODE_ID, workItemRef),
+    };
+    expect(await harness.service.queryInputReader.readExact(request)).toMatchObject({
+      kind: "succeeded",
+      input: {
+        schemaVersion: "2",
+        generationRefs: [generationRef],
+        visibleMembersRef,
+        authorizationContextRef: authorization().authorizationContextRef,
+        authorizationScopeDigest: createHash("sha256")
+          .update(JSON.stringify(["public-point-a"]))
+          .digest("hex"),
+      },
+    });
+    rulesCurrent = false;
+    expect(await harness.service.queryInputReader.readExact(request)).toMatchObject({
+      kind: "failed",
+      code: "RETRIEVAL_INPUT_DRIFT",
     });
   });
 

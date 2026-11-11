@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -414,7 +414,7 @@ export const CandidateValidationCheckV1Schema = z.strictObject({
   checkId: IdentifierSchema,
   passed: z.boolean(),
   reasonCode: IdentifierSchema,
-  evidenceRefs: z.array(EvidenceReferenceSchema),
+  evidenceRefs: z.array(PersistedEvidenceReferenceSchema),
 });
 export type CandidateValidationCheckV1 = z.infer<typeof CandidateValidationCheckV1Schema>;
 
@@ -546,8 +546,8 @@ export const IdentificationGroupMemberV1Schema = z.strictObject({
   nodeId: IdentifierSchema,
   sourceSegmentIds: uniqueIdentifiers,
   mechanismEntryIds: uniqueIdentifiers,
-  /** 该候选实际见到并据以判定的证据引用，登记时已按 `locator+sourceVersion` 定型，不重新解析。 */
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
+  /** 候选实际使用的真实来源与定位，登记后不按当前解析结果重建。 */
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
   modelConfidence: unitInterval,
 });
 export type IdentificationGroupMemberV1 = z.infer<typeof IdentificationGroupMemberV1Schema>;
@@ -885,7 +885,7 @@ export const StandardizedRiskRecordWriteV1Schema = z.strictObject({
   spatialScopeRefs: z.array(SpatialScopeRefV1Schema).min(1).max(64),
   sourceVersionRefs: z.array(SourceVersionRefV1Schema).min(1).max(64),
   /** 组内成员见到并据以判定的证据引用并集；为空表示该组没有任何带版本的证据登记事实。 */
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
   authorizationScopeDigest: digestSchema,
   authorizationContextRef: AuthorizationContextRefV1Schema,
   actorRef: IdentifierSchema,

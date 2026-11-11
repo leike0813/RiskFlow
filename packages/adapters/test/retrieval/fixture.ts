@@ -8,11 +8,15 @@ import {
   HybridRetrievalAcceptancePolicyV1Schema,
   HybridRetrievalPolicyV1Schema,
   normalizeRetrievalMembers,
+  normalizeRetrievalMembersV2,
+  retrievalSharedCollectionNameFor,
   retrievalGenerationRefFor,
   type HybridRetrievalPolicyV1,
   type RetrievalIndexManifestV1,
   type RetrievalMemberSourceV1,
   type RetrievalSourceKindV1,
+  type RetrievalCorpusSourceV2,
+  type RetrievalMemberSourceV2,
 } from "@riskflow/core/retrieval";
 
 /**
@@ -197,6 +201,120 @@ export const buildAcceptanceManifest = (input: {
     collectionName: `riskflow-retrieval-${generationRef.reference.versionId.replace(/^sha256:/u, "").slice(0, 32)}`,
     memberIdByPointId,
     memberTextByPointId,
+  };
+};
+
+/** 同一固定语料分成公共原文与工程知识；正文/向量/相关性标注不变。 */
+export const buildSharedAcceptanceManifest = (input: {
+  readonly dataset: SyntheticRetrievalDatasetV1;
+  readonly policy: HybridRetrievalPolicyV1;
+}) => {
+  const legacy = buildAcceptanceManifest(input);
+  const reference = (entityId: string) => ({ entityId, versionId: "1" });
+  const publicRoot = {
+    kind: "published-material" as const,
+    ownerScope: { kind: "system" as const },
+    materialId: "synthetic-public-standard",
+    publicationRef: {
+      kind: "knowledge-release" as const,
+      reference: reference("synthetic-publication"),
+    },
+    originalRef: { kind: "material-original" as const, reference: reference("synthetic-original") },
+    parseResultRef: {
+      kind: "material-parse-result" as const,
+      reference: reference("synthetic-parse"),
+    },
+  };
+  const projectRoot: RetrievalCorpusSourceV2 = {
+    kind: "knowledge",
+    ownerScope: { kind: "project", projectId: input.dataset.projectId },
+    evidenceBaseReleaseRef: {
+      kind: "retrieval-evidence-base-release",
+      reference: reference("retrieval-evidence-base-release"),
+    },
+    memberReleaseRefs: {
+      riskMechanismRef: {
+        kind: "knowledge-release",
+        reference: reference("risk-mechanism-release"),
+      },
+      standardLibraryRef: {
+        kind: "knowledge-release",
+        reference: reference("standard-library-release"),
+      },
+      caseLibraryRef: { kind: "knowledge-release", reference: reference("case-library-release") },
+    },
+  };
+  const corpora = [publicRoot, projectRoot].map((source) => {
+    const members = legacy.manifest.members
+      .filter((member) =>
+        source.kind === "published-material"
+          ? member.sourceKind === "standard-library"
+          : member.sourceKind !== "standard-library",
+      )
+      .map((member) => {
+        const memberSource: RetrievalMemberSourceV2 =
+          source.kind === "published-material"
+            ? {
+                kind: "material-text",
+                ownerScope: source.ownerScope,
+                materialId: source.materialId,
+                publicationRef: source.publicationRef,
+                blockId: member.sourceEntryId,
+                evidence: {
+                  kind: "file",
+                  originalRef: source.originalRef,
+                  parseResultRef: source.parseResultRef,
+                  locator: {
+                    sourceSegmentId: member.sourceEntryId,
+                    location: { kind: "document", pageNumber: 1, headingPath: [] },
+                  },
+                },
+              }
+            : {
+                kind: "knowledge-entry",
+                ownerScope: source.ownerScope,
+                sourceKind: member.sourceKind,
+                sourceReleaseRef: member.sourceReleaseRef,
+                sourceEntryId: member.sourceEntryId,
+              };
+        return { source: memberSource, text: legacy.memberTextByPointId.get(member.pointId)! };
+      });
+    const result = normalizeRetrievalMembersV2({
+      identity: {
+        source,
+        policyRef: input.policy.policyRef,
+        modelDeploymentRef: input.policy.modelDeploymentRef,
+        projectionCompatibilityRef: input.policy.projectionCompatibilityRef,
+      },
+      policy: input.policy,
+      authorizationScopeDigest: "0".repeat(64),
+      members,
+    });
+    if (result.kind !== "succeeded") throw new Error(result.detailCode);
+    return result;
+  });
+  return {
+    collectionName: retrievalSharedCollectionNameFor(input.policy),
+    manifests: corpora.map((corpus) => corpus.manifest),
+    generationRefs: corpora.map((corpus) => corpus.manifest.generationRef),
+    memberIdByPointId: new Map(
+      corpora.flatMap((corpus) =>
+        corpus.manifest.members.map(
+          (member) =>
+            [
+              member.pointId,
+              member.source.kind === "material-text"
+                ? member.source.blockId
+                : member.source.sourceEntryId,
+            ] as const,
+        ),
+      ),
+    ),
+    memberTextByPointId: new Map(
+      corpora.flatMap((corpus) =>
+        corpus.points.map((point) => [point.pointId, point.text] as const),
+      ),
+    ),
   };
 };
 

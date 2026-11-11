@@ -1,10 +1,23 @@
 import { TextDecoder } from "node:util";
 
 import { sql, type Kysely } from "kysely";
+import {
+  MaterialOriginalRefV1Schema,
+  type MaterialOriginalRefV1,
+} from "@riskflow/contracts/common";
+import {
+  MaterialPublicationSourceV1Schema,
+  MaterialPublicationV1Schema,
+} from "@riskflow/contracts/materials";
+import { MaterialError, type MaterialPublicationLookupV1 } from "@riskflow/core/materials";
+import type { TransactionContextV1 } from "@riskflow/core/persistence";
 
 import {
   KnowledgeGovernanceReadQueryV1Schema,
   DiagnosticArtifactRefV1Schema,
+  ReviewDecisionRefV1Schema,
+  KnowledgeReleaseRefV1Schema,
+  type KnowledgeReleaseRefV1,
   MODULE_BRANCH_CAPABILITY_V1,
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceLifecycleFilterV1,
@@ -58,6 +71,7 @@ import {
   deriveKnowledgeRevisionStatus,
   KnowledgeReviewLinkV1Schema,
   parseKnowledgeRevision,
+  KnowledgePublicationOriginSchema,
 } from "@riskflow/core/knowledge-governance";
 import {
   APPLICABLE_RULE_SET_ARTIFACT_PURPOSE_CODE_V1,
@@ -72,6 +86,97 @@ import {
 } from "../identification-knowledge/purposes.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 import type { PostgresAssessmentConfigurationAdapter } from "../assessment-config/index.js";
+import { SYSTEM_NAMESPACE, getPostgresTransaction } from "../postgres/transaction-unit.js";
+
+/** 服务端登记事实端口；正文入口仍须经过 C06 和 C04。 */
+export class PostgresMaterialPublicationReaderV1 implements MaterialPublicationLookupV1 {
+  constructor(
+    private readonly db: Kysely<PostgresDatabase>,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  readCurrentPublication(materialId: string) {
+    return this.#read(materialId);
+  }
+
+  readPublicationForOriginal(materialId: string, originalRef: MaterialOriginalRefV1) {
+    return this.#read(materialId, MaterialOriginalRefV1Schema.parse(originalRef));
+  }
+
+  readPublication(reference: KnowledgeReleaseRefV1, context?: TransactionContextV1) {
+    return this.#read(undefined, undefined, KnowledgeReleaseRefV1Schema.parse(reference), context);
+  }
+
+  async #read(
+    materialId: string | undefined,
+    originalRef?: MaterialOriginalRefV1,
+    publicationRef?: KnowledgeReleaseRefV1,
+    context?: TransactionContextV1,
+  ) {
+    const at = this.now();
+    const result = await sql<{
+      release_id: string;
+      version_id: string;
+      material_publication_source: unknown;
+      publication_origin: unknown;
+      review_decision_ref: unknown;
+      actor_ref: string;
+      action: string;
+      recorded_at: Date | string;
+      withdrawn: boolean;
+    }>`SELECT r.release_id, r.version_id, r.material_publication_source,
+      r.publication_origin, r.review_decision_ref, r.actor_ref,
+      a.action, a.recorded_at,
+      EXISTS (SELECT 1 FROM business.knowledge_release_decisions x
+        WHERE x.project_id = r.project_id AND x.release_id = r.release_id
+          AND x.release_version_id = r.version_id AND x.decision = 'deactivated'
+          AND x.occurred_at <= ${at} AND x.recorded_at <= ${at}) AS withdrawn
+      FROM business.knowledge_definitions d
+      JOIN business.knowledge_releases r ON r.project_id = d.project_id
+        AND r.definition_id = d.definition_id AND r.definition_version_id = d.version_id
+      JOIN audit.entries a ON a.project_id = r.project_id AND a.audit_entry_id = r.audit_entry_id
+      WHERE d.owner_kind = 'system' AND d.project_id = ${SYSTEM_NAMESPACE}
+        AND d.definition_type = 'material-publication'
+        AND r.definition_type = 'material-publication'
+        AND r.material_publication_source->>'materialId' = d.subject_key
+        ${materialId === undefined ? sql`` : sql`AND d.subject_key = ${materialId}`}
+        ${publicationRef === undefined ? sql`` : sql`AND r.release_id = ${publicationRef.reference.entityId} AND r.version_id = ${publicationRef.reference.versionId}`}
+        AND r.effective_from <= ${at} AND r.recorded_at <= ${at}
+        ${originalRef === undefined ? sql`` : sql`AND r.material_publication_source->'originalRef' = ${JSON.stringify(originalRef)}::jsonb`}
+      ORDER BY r.effective_from DESC, r.recorded_at DESC, r.release_id DESC
+      LIMIT 1`.execute(context === undefined ? this.db : getPostgresTransaction(context));
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    const source = MaterialPublicationSourceV1Schema.parse(row.material_publication_source);
+    const origin =
+      row.publication_origin === null
+        ? undefined
+        : KnowledgePublicationOriginSchema.parse(row.publication_origin);
+    if (
+      origin?.kind === "derived-approved" ||
+      (origin?.kind === "preapproved-package" && origin.registeredBy !== row.actor_ref)
+    )
+      throw new MaterialError("BUSINESS_BLOCKED");
+    return MaterialPublicationV1Schema.parse({
+      ...source,
+      publicationRef: {
+        kind: "knowledge-release",
+        reference: { entityId: row.release_id, versionId: row.version_id },
+      },
+      approval:
+        origin?.kind === "preapproved-package"
+          ? origin
+          : {
+              kind: "user-confirmed",
+              decisionRef: ReviewDecisionRefV1Schema.parse(
+                origin?.reviewDecisionRef ?? row.review_decision_ref,
+              ).reference,
+            },
+      status: row.withdrawn ? "withdrawn" : "published",
+      audit: { actorId: row.actor_ref, action: row.action, recordedAt: asIso(row.recorded_at) },
+    });
+  }
+}
 
 /**
  * 定义类型 → 该类正文工件允许的用途码集合。
@@ -1031,7 +1136,11 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
               ...(names.get(member.rule.indicatorItem) === undefined
                 ? {}
                 : { indicatorName: names.get(member.rule.indicatorItem) }),
-              binding: {
+              binding: "kind" in member.binding ? (() => {
+                const { sources: _sources, ...binding } = member.binding;
+                void _sources;
+                return binding;
+              })() : {
                 sourceVersionRef: member.binding.sourceVersionRef,
                 evidenceReferences: member.binding.evidenceReferences,
               },
@@ -1357,7 +1466,7 @@ const linkFromRow = (row: KnowledgeReviewLinkRow): unknown => ({
   reviewPolicyRef: row.review_policy_ref,
   validationSnapshotRef: row.validation_snapshot_ref,
   evidenceSnapshotRef: row.evidence_snapshot_ref,
-  waitingRunRef: row.waiting_run_ref,
+  waitingRunRef: row.waiting_run_ref ?? undefined,
   ...(row.review_task_ref === null ? {} : { reviewTaskRef: row.review_task_ref }),
   ...(row.review_decision_ref === null ? {} : { reviewDecisionRef: row.review_decision_ref }),
   state: row.state,

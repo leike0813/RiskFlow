@@ -8,6 +8,9 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  EvidenceReferenceV2Schema,
+  PersistedEvidenceReferenceSchema,
+  MonitoringDeliveryRefV1Schema,
 } from "../common/index.js";
 import { MonitoringIndicatorSchema } from "../vocabulary/index.js";
 import {
@@ -42,6 +45,110 @@ export const MonitoringSourceMetadataV2Schema = z.strictObject({
   note: z.string().max(4000).optional(),
 });
 export type MonitoringSourceMetadataV2 = z.infer<typeof MonitoringSourceMetadataV2Schema>;
+
+export const MonitoringDeliverySourceV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("file"),
+    preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
+    reviewRef: VersionReferenceSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("manual"),
+    recordedBy: IdentifierSchema,
+    recordedAt: IsoDateTimeSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("interface"),
+    sourceRef: VersionReferenceSchema,
+    originalDeliveryKey: IdentifierSchema,
+  }),
+]);
+export type MonitoringDeliverySourceV1 = z.infer<typeof MonitoringDeliverySourceV1Schema>;
+export const MonitoringSourceProvenanceV3Schema = z
+  .strictObject({
+    preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
+    reviewRef: VersionReferenceSchema,
+    original: z.strictObject({
+      value: z.string().max(200_000),
+      unit: z.string().max(500),
+      observedAt: z.string().max(500),
+    }),
+    origins: z.array(SourceIngestionLocationV1Schema).min(1).max(32),
+    correctionIds: z.array(IdentifierSchema).max(256),
+    baseline: SourceIngestionBaselineResultV1Schema.optional(),
+  })
+  .superRefine((value, context) => {
+    for (const field of ["origins", "correctionIds"] as const) {
+      const keys = value[field].map((entry) => JSON.stringify(entry));
+      if (new Set(keys).size !== keys.length)
+        context.addIssue({
+          code: "custom",
+          path: [field],
+          message: "collection must not contain duplicates",
+        });
+    }
+  });
+export type MonitoringSourceProvenanceV3 = z.infer<typeof MonitoringSourceProvenanceV3Schema>;
+export const NormalizedMonitoringObservationV1Schema = z.strictObject({
+  recordKey: IdentifierSchema,
+  monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  observedAt: IsoDateTimeSchema,
+  value: z.number().finite(),
+  unit,
+  quality: MonitoringSourceMetadataV2Schema,
+  evidenceReferences: z.array(EvidenceReferenceV2Schema).min(1).max(128),
+  sourceProvenance: MonitoringSourceProvenanceV3Schema.optional(),
+  correctionOf: z
+    .strictObject({ deliveryRef: MonitoringDeliveryRefV1Schema, recordKey: IdentifierSchema })
+    .optional(),
+});
+export type NormalizedMonitoringObservationV1 = z.infer<
+  typeof NormalizedMonitoringObservationV1Schema
+>;
+export const NormalizedMonitoringDeliveryV1Schema = z
+  .strictObject({
+    contractVersion: z.literal("1"),
+    deliveryId: IdentifierSchema,
+    sourceRef: MonitoringDeliverySourceV1Schema,
+    observations: z
+      .array(NormalizedMonitoringObservationV1Schema)
+      .min(1)
+      .max(MONITORING_WORKSPACE_LIMITS_V1.samples),
+  })
+  .superRefine((delivery, context) => {
+    const keys = new Set<string>();
+    for (const [index, observation] of delivery.observations.entries()) {
+      if (keys.has(observation.recordKey))
+        context.addIssue({
+          code: "custom",
+          path: ["observations", index, "recordKey"],
+          message: "duplicate record key",
+        });
+      keys.add(observation.recordKey);
+    }
+  });
+export type NormalizedMonitoringDeliveryV1 = z.infer<typeof NormalizedMonitoringDeliveryV1Schema>;
+
+export const MonitoringDeliveryReceiptV1Schema = z.strictObject({
+  deliveryRef: MonitoringDeliveryRefV1Schema,
+  sourceRef: MonitoringDeliverySourceV1Schema,
+  recordedBy: IdentifierSchema,
+  recordedAt: IsoDateTimeSchema,
+  sequences: z
+    .array(
+      z.strictObject({
+        monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+        status: z.enum(["succeeded", "failed"]),
+        monitoringBatchRefs: z
+          .array(MonitoringBatchRefV1Schema)
+          .max(MONITORING_WORKSPACE_LIMITS_V1.samples),
+        errorCode: IdentifierSchema.optional(),
+      }),
+    )
+    .max(MONITORING_WORKSPACE_LIMITS_V1.series),
+});
+export type MonitoringDeliveryReceiptV1 = z.infer<typeof MonitoringDeliveryReceiptV1Schema>;
+
 const sampleView = z.strictObject({
   sampleVersionRef: z.strictObject({
     kind: z.literal("monitoring-sample-version"),
@@ -54,17 +161,8 @@ const sampleView = z.strictObject({
   canonicalValue: z.number().finite(),
   canonicalUnit: unit,
   sourceMetadata: MonitoringSourceMetadataV2Schema.optional(),
-  sourceProvenance: z
-    .strictObject({
-      preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
-      reviewRef: VersionReferenceSchema,
-      original: z.strictObject({ value: z.string(), unit: z.string(), observedAt: z.string() }),
-      origins: z.array(SourceIngestionLocationV1Schema).min(1).max(32),
-      correctionIds: z.array(IdentifierSchema).max(256),
-      baseline: SourceIngestionBaselineResultV1Schema.optional(),
-    })
-    .optional(),
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(128),
+  sourceProvenance: MonitoringSourceProvenanceV3Schema.optional(),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(128),
 });
 export const MonitoringMeasurementTransformV1Schema = z.strictObject({
   kind: z.literal("baseline-difference"),

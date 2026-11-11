@@ -30,6 +30,7 @@ import type {
 export const AGENT_TASK_TYPE_LABELS: Readonly<Record<string, string>> = {
   "data-cleaning": "数据清洗与部分可用判断",
   "knowledge-authoring": "非结构化知识编制",
+  "project-rule-compilation": "工程规则编制",
   "retrieval-review": "识别检索审阅与有界补搜",
   "response-recommendation": "处置建议组合排序",
   "calibration-suggestion": "偏差超限后的校准建议候选",

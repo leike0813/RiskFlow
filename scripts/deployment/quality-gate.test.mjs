@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
 import { authorizationScopeDigest } from "../../packages/core/dist/retrieval/index.js";
+import { sha256CanonicalJson } from "../../packages/core/dist/persistence/index.js";
 
 import { createDeploymentBuildQualityGateV1 } from "./composition/quality-gate.mjs";
 import { startRetrievalFixture } from "../../packages/adapters/test/retrieval/postgres-retrieval-fixture.ts";
@@ -786,3 +787,422 @@ describe("C20 构建门禁的部署组合", () => {
 
 const gateWithDrift = (harness, driftedManifest) =>
   harness.gate.evaluate(harness.input({ manifest: driftedManifest }));
+
+const PUBLIC_PROJECT_ID = "riskflow-system";
+const publicAuthorizationContextRef = Object.freeze({
+  kind: "authorization-context",
+  reference: Object.freeze({ entityId: "authorization-context-public", versionId: "1" }),
+});
+const publicAuthorization = Object.freeze({
+  schemaVersion: "1",
+  authorizationContextRef: publicAuthorizationContextRef,
+  actorId: "actor-public",
+  projectId: PUBLIC_PROJECT_ID,
+  grantedCapabilities: ["material-library.read"],
+  spatialScopeRefs: [],
+  sourceAccessGrantRefs: [],
+  authorizationPolicyRef: { entityId: "authorization-policy-public", versionId: "1" },
+  decidedAt: TIMESTAMP,
+  invocation: { kind: "human" },
+});
+const publicBudgetPolicyRef = { entityId: "budget-policy-public", versionId: "1" };
+const parentArtifactRef = {
+  kind: "content-artifact",
+  reference: { entityId: "public-benchmark-parent", versionId: `sha256:${"c".repeat(64)}` },
+};
+
+const publicSource = (suffix) => {
+  const evidence = {
+    originalRef: {
+      kind: "material-original",
+      reference: { entityId: `public-original-${suffix}`, versionId: "1" },
+    },
+    parseResultRef: {
+      kind: "material-parse-result",
+      reference: { entityId: `public-parse-${suffix}`, versionId: "1" },
+    },
+  };
+  return {
+    ...evidence,
+    kind: "published-material",
+    ownerScope: { kind: "system" },
+    materialId: `public-material-${suffix}`,
+    publicationRef: knowledgeReleaseRef(`public-publication-${suffix}`),
+  };
+};
+const PUBLIC_SOURCES = [publicSource("a"), publicSource("b")];
+const CURRENT_SOURCE = publicSource("current");
+const publicMaterialDecision = {
+  schemaVersion: "1",
+  context: publicAuthorization,
+  ownerScope: { kind: "system" },
+  capability: "material-library.read",
+  materialIds: PUBLIC_SOURCES.map((source) => source.materialId),
+  artifactRefs: [],
+};
+
+const publicMember = (source, suffix) => {
+  const contentDigest = sha256CanonicalJson([source.publicationRef, suffix]);
+  return {
+    memberRef: {
+      kind: "retrieval-member",
+      reference: { entityId: `public-member-${suffix}`, versionId: `sha256:${contentDigest}` },
+    },
+    pointId: `public-point-${suffix}`,
+    source: {
+      kind: "material-text",
+      blockId: `public-block-${suffix}`,
+      ownerScope: { kind: "system" },
+      materialId: source.materialId,
+      publicationRef: source.publicationRef,
+      evidence: {
+        kind: "file",
+        originalRef: source.originalRef,
+        parseResultRef: source.parseResultRef,
+        locator: {
+          sourceSegmentId: `public-segment-${suffix}`,
+          location: { kind: "text", offsetRange: { start: 0, end: 1 } },
+        },
+      },
+    },
+    contentDigest,
+    authorizationScopeDigest: authorizationScopeDigest(publicAuthorization),
+    denseDimensions: 4,
+    bm25Language: "chinese",
+  };
+};
+const PUBLIC_MEMBERS = PUBLIC_SOURCES.map((source, index) =>
+  publicMember(source, index === 0 ? "a" : "b"),
+);
+const CURRENT_MEMBER = publicMember(CURRENT_SOURCE, "current");
+const v2GenerationRef = (suffix) => ({
+  kind: "retrieval-generation",
+  reference: { entityId: `retrieval-generation-${suffix}`, versionId: `g2-${suffix}` },
+});
+const BENCHMARK_GENERATION_REFS = PUBLIC_SOURCES.map((_, index) =>
+  v2GenerationRef(index === 0 ? "a" : "b"),
+);
+const CURRENT_GENERATION_REF = v2GenerationRef("current");
+const PUBLIC_COLLECTION = "riskflow-retrieval-v2-quality-test";
+const publicManifest = (source, generation, members) => ({
+  schemaVersion: "2",
+  generationRef: generation,
+  policyRef: policy.policyRef,
+  modelDeploymentRef: policy.modelDeploymentRef,
+  projectionCompatibilityRef: policy.projectionCompatibilityRef,
+  source,
+  membersSha256: sha256CanonicalJson(members),
+  members,
+});
+const publicGeneration = (source, generation, members) => ({
+  schemaVersion: "2",
+  generationRef: generation,
+  identity: {
+    source,
+    policyRef: policy.policyRef,
+    modelDeploymentRef: policy.modelDeploymentRef,
+    projectionCompatibilityRef: policy.projectionCompatibilityRef,
+  },
+  collectionName: PUBLIC_COLLECTION,
+  authorizationScopeDigest: authorizationScopeDigest(publicAuthorization),
+  expectedMemberCount: members.length,
+  manifestSha256: sha256CanonicalJson(members),
+  createdAt: TIMESTAMP,
+  createdBy: publicAuthorization.actorId,
+  authorizationContextRef: publicAuthorizationContextRef,
+  sourceEventId: `public-benchmark-${generation.reference.versionId}`,
+  manifestArtifactRef: {
+    kind: "content-artifact",
+    reference: {
+      entityId: `public-manifest-${generation.reference.versionId}`,
+      versionId: `sha256:${sha256CanonicalJson(generation)}`,
+    },
+  },
+});
+const BASELINE_MANIFESTS = PUBLIC_SOURCES.map((source, index) =>
+  publicManifest(source, BENCHMARK_GENERATION_REFS[index], [PUBLIC_MEMBERS[index]]),
+);
+const CURRENT_MANIFEST = publicManifest(CURRENT_SOURCE, CURRENT_GENERATION_REF, [CURRENT_MEMBER]);
+const CURRENT_GENERATION = publicGeneration(CURRENT_SOURCE, CURRENT_GENERATION_REF, [
+  CURRENT_MEMBER,
+]);
+const v2Dataset = {
+  schemaVersion: "2",
+  ownerScope: { kind: "system" },
+  datasetRef: { entityId: "retrieval-dataset-public", versionId: "v2" },
+  sources: PUBLIC_SOURCES,
+  syntheticSample: true,
+  sampleNotice: "合成样本、待甲方复核",
+  queries: PUBLIC_MEMBERS.map((member, index) => ({
+    queryId: `public-query-${index + 1}`,
+    queryText: index === 0 ? "公共标准条文" : "公共材料案例",
+    relevance: [{ source: member.source, grade: index + 2 }],
+  })),
+};
+const v2AcceptancePolicy = {
+  ...acceptancePolicy,
+  datasetRef: v2Dataset.datasetRef,
+};
+
+const publicPayload = (member, generation) => ({
+  schemaVersion: "2",
+  generationRef: generation,
+  generationKey: generation.reference.versionId,
+  source: member.source,
+  contentDigest: member.contentDigest,
+  authorizationScopeDigest: member.authorizationScopeDigest,
+});
+const publicQueryResult = (findMember, generation) => ({
+  collectionName: PUBLIC_COLLECTION,
+  generationRefs: BENCHMARK_GENERATION_REFS,
+  serviceVersion: "2.4.0",
+  fused: [
+    {
+      pointId: findMember.pointId,
+      rank: 1,
+      score: 1,
+      payload: publicPayload(findMember, generation),
+    },
+  ],
+  denseRoute: [{ pointId: findMember.pointId, rank: 1, score: 1 }],
+  bm25Route: [{ pointId: findMember.pointId, rank: 1, score: 1 }],
+  fusedQueryDurationMs: 7,
+});
+
+const createV2Harness = (options = {}) => {
+  const state = {
+    benchmarkCalls: 0,
+    exactCalls: [],
+    embeds: [],
+    queries: [],
+    reports: [],
+    contexts: [],
+  };
+  let benchmark = options.benchmark;
+  let reportFails = options.reportFails ?? false;
+  const gate = createDeploymentBuildQualityGateV1({
+    datasets: [v2Dataset],
+    acceptancePolicies: [{ projectId: PUBLIC_PROJECT_ID, policy: v2AcceptancePolicy }],
+    generationStore: {
+      readGeneration: async () => {
+        throw new Error("V2 must not use readGeneration");
+      },
+      readExactGeneration: async (ref, context) => {
+        state.exactCalls.push({ ref, context });
+        return ref.reference.versionId === CURRENT_GENERATION_REF.reference.versionId
+          ? structuredClone(CURRENT_GENERATION)
+          : undefined;
+      },
+    },
+    shared: {
+      budgetPolicyRef: publicBudgetPolicyRef,
+      readBenchmark: async (request) => {
+        state.benchmarkCalls += 1;
+        if (benchmark) return benchmark(request);
+        return {
+          generationRefs: BENCHMARK_GENERATION_REFS,
+          manifests: BASELINE_MANIFESTS,
+          authorization: publicAuthorization,
+          materialAccessDecisions: [publicMaterialDecision],
+          parentArtifactRefs: [parentArtifactRef],
+        };
+      },
+    },
+    projection: {
+      queryHybrid: async (query) => {
+        state.queries.push(query);
+        const index = query.queryText === v2Dataset.queries[0].queryText ? 0 : 1;
+        return publicQueryResult(PUBLIC_MEMBERS[index], BENCHMARK_GENERATION_REFS[index]);
+      },
+      serviceVersion: async () => ({ version: options.serviceVersion ?? "2.4.0" }),
+    },
+    modelGateway: {
+      embed: async (request, signal) => {
+        state.embeds.push({ request, signal });
+        return {
+          vectors: [[1, 0, 0, 0]],
+          dimensions: 4,
+          modelDeploymentRef: policy.modelDeploymentRef,
+        };
+      },
+    },
+    access: {
+      verifyDeploymentContext: async () => {
+        throw new Error("V2 must use benchmark authorization");
+      },
+    },
+    budgetPolicyRef: { entityId: "budget-policy-project", versionId: "1" },
+    timeoutMs: 2000,
+    containerRuntime: "docker-27.1.1",
+    onReport: async (report, context) => {
+      if (reportFails) {
+        reportFails = false;
+        throw new Error("REPORT_FAILED");
+      }
+      state.reports.push(report);
+      state.contexts.push(context);
+    },
+  });
+  return {
+    gate,
+    state,
+    setBenchmark: (next) => {
+      benchmark = next;
+    },
+    input: (overrides = {}) => ({
+      projectId: PUBLIC_PROJECT_ID,
+      generationRef: CURRENT_GENERATION_REF,
+      manifest: CURRENT_MANIFEST,
+      reconciliation: { consistent: true, checkedMemberCount: 1, differences: [] },
+      policy,
+      ...overrides,
+    }),
+  };
+};
+
+describe("C20 V2 固定公共基准质量门", () => {
+  it("复用唯一质量算法，测量实际 baseline 可见成员并持久化配置信封", async () => {
+    const harness = createV2Harness();
+    await expect(harness.gate.evaluate(harness.input())).resolves.toEqual({
+      passed: true,
+      detailCode: "acceptance-gates-passed",
+    });
+
+    expect(harness.state.exactCalls).toHaveLength(1);
+    expect(harness.state.exactCalls[0].ref).toEqual(CURRENT_GENERATION_REF);
+    expect(harness.state.queries).toHaveLength(6);
+    const visiblePointIds = PUBLIC_MEMBERS.map((member) => member.pointId).sort();
+    for (const query of harness.state.queries) {
+      expect(query).toMatchObject({
+        collectionName: PUBLIC_COLLECTION,
+        generationRefs: BENCHMARK_GENERATION_REFS,
+        filter: {
+          projectId: PUBLIC_PROJECT_ID,
+          generationRefs: BENCHMARK_GENERATION_REFS,
+          visiblePointIds,
+          authorizationScopeDigest: sha256CanonicalJson(visiblePointIds),
+        },
+      });
+    }
+    expect(harness.state.embeds).toHaveLength(2);
+    expect(harness.state.embeds[0].request).toMatchObject({
+      projectId: PUBLIC_PROJECT_ID,
+      actorId: publicAuthorization.actorId,
+      authorization: publicAuthorization,
+      requiredCapability: "material-library.read",
+      budgetPolicyRef: publicBudgetPolicyRef,
+      materialAccessDecisions: [publicMaterialDecision],
+      parentArtifactRefs: [parentArtifactRef],
+    });
+    expect(harness.state.reports).toHaveLength(1);
+    expect(harness.state.contexts[0]).toEqual({
+      schemaVersion: "2",
+      datasetRef: v2Dataset.datasetRef,
+      policyRef: policy.policyRef,
+      modelDeploymentRef: policy.modelDeploymentRef,
+      projectionCompatibilityRef: policy.projectionCompatibilityRef,
+      collectionName: PUBLIC_COLLECTION,
+      generationRefs: BENCHMARK_GENERATION_REFS,
+      serviceVersion: "2.4.0",
+    });
+  });
+
+  it("同源同配置只复用通过报告；缓存命中和撤回都重新验代际与来源", async () => {
+    const harness = createV2Harness();
+    await expect(harness.gate.evaluate(harness.input())).resolves.toMatchObject({ passed: true });
+    const firstCalls = harness.state.queries.length;
+
+    await expect(harness.gate.evaluate(harness.input())).resolves.toMatchObject({ passed: true });
+    expect(harness.state.queries).toHaveLength(firstCalls);
+    expect(harness.state.embeds).toHaveLength(2);
+    expect(harness.state.reports).toHaveLength(1);
+    expect(harness.state.exactCalls).toHaveLength(2);
+    expect(harness.state.benchmarkCalls).toBe(2);
+
+    await expect(
+      harness.gate.evaluate(
+        harness.input({
+          reconciliation: {
+            consistent: true,
+            checkedMemberCount: 1,
+            differences: [{ code: "MEMBER_MISSING" }],
+          },
+        }),
+      ),
+    ).resolves.toEqual({ passed: false, detailCode: "reconciliation-mismatch" });
+    expect(harness.state.queries).toHaveLength(firstCalls);
+
+    harness.setBenchmark(() => {
+      throw new Error("DEPLOYMENT_BENCHMARK_NOT_READY");
+    });
+    await expect(harness.gate.evaluate(harness.input())).resolves.toEqual({
+      passed: false,
+      detailCode: "benchmark-not-ready",
+    });
+    expect(harness.state.queries).toHaveLength(firstCalls);
+    expect(harness.state.exactCalls).toHaveLength(4);
+  });
+
+  it("报告耐久保存失败不缓存，下一次重新真实测量", async () => {
+    const harness = createV2Harness({ reportFails: true });
+    await expect(harness.gate.evaluate(harness.input())).resolves.toEqual({
+      passed: false,
+      detailCode: "quality-gate-report-not-saved",
+    });
+    expect(harness.state.embeds).toHaveLength(2);
+    await expect(harness.gate.evaluate(harness.input())).resolves.toMatchObject({ passed: true });
+    expect(harness.state.embeds).toHaveLength(4);
+    expect(harness.state.reports).toHaveLength(1);
+  });
+
+  it("基准代际、成员总数和公开资料决定在查询前按合同上限拒绝", async () => {
+    const boundedPolicy = (memberLimit) => ({
+      ...policy,
+      memberLimit,
+      topK: memberLimit,
+      densePrefetchLimit: memberLimit,
+      bm25PrefetchLimit: memberLimit,
+    });
+    const generationLimit = createV2Harness();
+    await expect(
+      generationLimit.gate.evaluate(generationLimit.input({ policy: boundedPolicy(1) })),
+    ).resolves.toEqual({ passed: false, detailCode: "benchmark-generation-limit-exceeded" });
+
+    const extraMember = publicMember(PUBLIC_SOURCES[0], "a2");
+    const memberLimit = createV2Harness({
+      benchmark: () => ({
+        generationRefs: BENCHMARK_GENERATION_REFS,
+        manifests: [
+          publicManifest(PUBLIC_SOURCES[0], BENCHMARK_GENERATION_REFS[0], [
+            PUBLIC_MEMBERS[0],
+            extraMember,
+          ]),
+          BASELINE_MANIFESTS[1],
+        ],
+        authorization: publicAuthorization,
+        materialAccessDecisions: [publicMaterialDecision],
+        parentArtifactRefs: [parentArtifactRef],
+      }),
+    });
+    await expect(
+      memberLimit.gate.evaluate(memberLimit.input({ policy: boundedPolicy(2) })),
+    ).resolves.toEqual({ passed: false, detailCode: "benchmark-member-limit-exceeded" });
+
+    const decisionLimit = createV2Harness({
+      benchmark: () => ({
+        generationRefs: BENCHMARK_GENERATION_REFS,
+        manifests: BASELINE_MANIFESTS,
+        authorization: publicAuthorization,
+        materialAccessDecisions: Array.from({ length: 257 }, () => publicMaterialDecision),
+        parentArtifactRefs: [parentArtifactRef],
+      }),
+    });
+    await expect(decisionLimit.gate.evaluate(decisionLimit.input())).resolves.toEqual({
+      passed: false,
+      detailCode: "benchmark-material-decision-limit-exceeded",
+    });
+    expect(generationLimit.state.embeds).toHaveLength(0);
+    expect(memberLimit.state.queries).toHaveLength(0);
+    expect(decisionLimit.state.reports).toHaveLength(0);
+  });
+});

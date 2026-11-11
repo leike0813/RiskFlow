@@ -1,10 +1,10 @@
 import {
   ReviewDecisionCommandV1Schema,
-  ReviewRequestV1Schema,
   type ReviewDecisionCommandV1,
   type ReviewRequestV1,
   type ReviewTaskRefV1,
   type ReviewTargetRefV1,
+  type AuthorizationContextV1,
 } from "@riskflow/contracts/ports";
 import { IsoDateTimeSchema, IdentifierSchema } from "@riskflow/contracts/common";
 
@@ -26,8 +26,8 @@ export const reviewTaskRefEquals = (left: ReviewTaskRefV1, right: ReviewTaskRefV
   left.reviewType === right.reviewType &&
   left.reference.entityId === right.reference.entityId &&
   left.reference.versionId === right.reference.versionId &&
-  left.waitingRunRef.reference.entityId === right.waitingRunRef.reference.entityId &&
-  left.waitingRunRef.reference.versionId === right.waitingRunRef.reference.versionId &&
+  left.waitingRunRef?.reference.entityId === right.waitingRunRef?.reference.entityId &&
+  left.waitingRunRef?.reference.versionId === right.waitingRunRef?.reference.versionId &&
   reviewTargetEquals(left.targetRef, right.targetRef);
 
 export const reviewTargetEntityKey = (target: ReviewTargetRefV1): string =>
@@ -41,21 +41,23 @@ export const reviewTaskIdentityKey = (input: {
 }): string =>
   [
     input.projectId,
-    input.waitingRunRef.reference.entityId,
-    input.waitingRunRef.reference.versionId,
+    input.waitingRunRef?.reference.entityId ?? "",
+    input.waitingRunRef?.reference.versionId ?? "",
     input.reviewType,
     input.targetRef.kind,
     input.targetRef.reference.entityId,
   ].join("\u0000");
 
 export const createPendingReviewTask = (input: {
-  readonly request: ReviewRequestV1;
+  readonly request: Omit<ReviewRequestV1, "authorization"> & {
+    readonly authorization: AuthorizationContextV1;
+  };
   readonly reviewTaskRef: ReviewTaskRefV1;
   readonly requestedAt: string;
   readonly recordedAt?: string;
   readonly persistedAt?: string;
 }): ReviewTaskStateV1 => {
-  const request = ReviewRequestV1Schema.parse(input.request);
+  const request = input.request;
   return ReviewTaskStateV1Schema.parse({
     reviewTaskRef: input.reviewTaskRef,
     projectId: request.projectId,
@@ -99,9 +101,12 @@ export type ReviewDecisionValidationV1 =
 
 export const validateReviewDecision = (
   task: ReviewTaskStateV1,
-  command: ReviewDecisionCommandV1,
+  command: Pick<ReviewDecisionCommandV1, "projectId" | "payload">,
 ): ReviewDecisionValidationV1 => {
-  const valid = ReviewDecisionCommandV1Schema.parse(command);
+  const valid = {
+    projectId: IdentifierSchema.parse(command.projectId),
+    payload: ReviewDecisionCommandV1Schema.options[0].shape.payload.parse(command.payload),
+  };
   if (task.projectId !== valid.projectId) {
     return { ok: false, resultCode: "STALE_VERSION", reasonCode: "review-task-project-mismatch" };
   }

@@ -6,7 +6,10 @@
  * 版本、命令/幂等/授权摘要与业务/记录/持久化时点，正文只入 C04。
  */
 import { z } from "zod";
-import { ResponseForecastInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
+import {
+  ResponseForecastInputSnapshotV1Schema,
+  ProjectRuleCompilationStageV1Schema,
+} from "@riskflow/contracts/workflows";
 import {
   CalibrationInputSnapshotRefV1Schema,
   CalibrationTargetDefinitionTypeV1Schema,
@@ -81,7 +84,11 @@ export { WorkflowSkippedTailKindV1Schema, WORKFLOW_SKIPPED_TAIL_KINDS_V1 };
 export type { WorkflowSkippedTailKindV1 } from "@riskflow/contracts/ports";
 
 /** 运行阶段：父运行取 `RiskFlowStageV1`，评估子运行取 `AssessmentStageV1`。 */
-export const WorkflowRunStageV1Schema = z.union([RiskFlowStageV1Schema, AssessmentStageV1Schema]);
+export const WorkflowRunStageV1Schema = z.union([
+  RiskFlowStageV1Schema,
+  AssessmentStageV1Schema,
+  ProjectRuleCompilationStageV1Schema,
+]);
 export type WorkflowRunStageV1 = z.infer<typeof WorkflowRunStageV1Schema>;
 
 export const WORKFLOW_GRAPH_ERROR_CODES_V1 = [

@@ -38,6 +38,7 @@ import {
   type WorkflowEntryModeV1,
   type WorkflowRunRefV1,
   type WorkflowRunStatusV1,
+  type WorkflowPortV1,
 } from "@riskflow/contracts/ports";
 import {
   IdentificationGraphStateV1Schema,
@@ -100,7 +101,11 @@ import {
   type RiskFlowGraphRuntimeOptionsV1,
 } from "../../src/risk-flow/index.js";
 import { IdentificationGraphRunErrorV1 } from "../../src/identification/graph/index.js";
-import { pairingFrozenRefsV1, toRiskFlowGraphError } from "../../src/risk-flow/graph.js";
+import {
+  assessmentEntryModeFor,
+  pairingFrozenRefsV1,
+  toRiskFlowGraphError,
+} from "../../src/risk-flow/graph.js";
 
 const PROJECT_ID = "project-c30-runtime";
 const ACTOR_ID = "actor-c30-runtime";
@@ -875,6 +880,12 @@ it.each([true, false])("逐空间评估子运行只保留显式配对的现场�
   expect(frozen.filter((ref) => ref.kind === "content-artifact")).toEqual(supplied ? [site] : []);
 });
 
+it("工程规则编制入口不进入评估子运行", () => {
+  expect(() => assessmentEntryModeFor("project-rule-compilation")).toThrow(
+    "ASSESSMENT_ENTRY_MODE_UNSUPPORTED",
+  );
+});
+
 /** 评估子运行等待引用（替身用它表示子运行停在人工确认等待）。 */
 const USER_CONFIRMATION_WAITING: WaitingRefV1 = {
   kind: "user-confirmation",
@@ -934,6 +945,89 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     rows
       .filter((row) => row.resultKind === "run-state")
       .map((row) => `${row.resultId}/${row.resultVersionId}`);
+
+  it("公开编制入口分发独立工作流并复用原命令绑定，异载荷及撤权不进入编制", async () => {
+    const startRun = vi.fn<WorkflowPortV1["startRun"]>(async () => ({
+      kind: "succeeded",
+      result: { workflowRunRef: runRef, disposition: "created" },
+    }));
+    const runtime = createRiskFlowGraphRuntime({
+      ports: harness.ports,
+      graph: harness.graph,
+      authorization: harness.runtimeAuthorization.port,
+      humanDecisionProof: harness.humanDecisionProof.port,
+      projectRuleCompilation: { startRun, resumeRun: vi.fn(), cancelRun: vi.fn() },
+      now: () => clock.now(),
+    });
+    const command: StartWorkflowRunCommandV1 = {
+      kind: "start-run",
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      commandId: "compilation-dispatch",
+      idempotencyKey: "compilation-dispatch",
+      issuedAt: TIMESTAMP,
+      authorization: authorizationFor("workflow.start", [SPACE_A, SPACE_B]),
+      payload: {
+        entryMode: "project-rule-compilation",
+        graphVersion: GRAPH_VERSION,
+        retryPolicyRef: RETRY_POLICY_REF,
+        projectRevisionRef: PROJECT_REVISION_REF,
+        compilationSessionRef: {
+          kind: "rule-compilation-session",
+          reference: { entityId: "synthetic-session", versionId: "1" },
+        },
+        expectedRevision: 1,
+        inputManifestRef: {
+          kind: "content-artifact",
+          reference: {
+            entityId: "synthetic-manifest",
+            versionId: `sha256:${sha("synthetic-manifest")}`,
+          },
+        },
+        feedbackRefs: [],
+        userRequest: "合成编制分发验收",
+      },
+    };
+    if (command.payload.entryMode !== "project-rule-compilation")
+      throw new Error("compilation expected");
+    const runRef = workflowRunIdentityFor({
+      projectId: PROJECT_ID,
+      entryMode: command.payload.entryMode,
+      graphVersion: GRAPH_VERSION,
+      entryIdentity: workflowEntryIdentityFor({
+        projectId: PROJECT_ID,
+        entryMode: command.payload.entryMode,
+        executionBatchId: command.commandId,
+        frozenRefs: [
+          command.payload.compilationSessionRef,
+          command.payload.projectRevisionRef,
+          command.payload.inputManifestRef,
+        ],
+      }),
+    }).runRef;
+    expect(await runtime.workflowPort.startRun(command)).toMatchObject({
+      kind: "succeeded",
+      result: { workflowRunRef: runRef },
+    });
+    expect(startRun).toHaveBeenCalledWith(command);
+    expect(
+      await runtime.workflowPort.startRun({
+        ...command,
+        payload: { ...command.payload, userRequest: "不同输入" },
+      } as StartWorkflowRunCommandV1),
+    ).toMatchObject({ kind: "failed" });
+    expect(startRun).toHaveBeenCalledTimes(1);
+    harness.runtimeAuthorization.revoke();
+    try {
+      expect(await runtime.workflowPort.startRun(command)).toMatchObject({
+        kind: "failed",
+        error: { code: "AUTHORIZATION_DENIED" },
+      });
+      expect(startRun).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.runtimeAuthorization.restore();
+    }
+  });
 
   /** `identify-and-assess` 入口先等在识别阶段，`inputs-ready` 事件到达后才推进识别与评估。 */
   const applyPreparation = (runRef: WorkflowRunRefV1) =>

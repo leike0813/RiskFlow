@@ -2,10 +2,15 @@ import { z } from "zod";
 
 import {
   EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
+import {
+  ProjectRuleRuntimeSnapshotV1Schema,
+  ProjectRuleRuntimeMemberV1Schema,
+} from "@riskflow/contracts/project-rules";
 import { ApplicabilityConditionsSchema } from "@riskflow/contracts/records";
 import {
   AgentTaskRefV1Schema,
@@ -30,7 +35,12 @@ import {
   StateParameterDescriptionSchema,
 } from "@riskflow/contracts/vocabulary";
 
-import { RetrievalMemberRefV1Schema, RetrievalSourceKindV1Schema } from "../../retrieval/schema.js";
+import {
+  RetrievalMemberRefV1Schema,
+  RetrievalSourceKindV1Schema,
+  RetrievalMemberSourceV2Schema,
+  RetrievalGenerationRefV1Schema,
+} from "../../retrieval/schema.js";
 import {
   AgentTaskBudgetPolicySchema,
   AgentValidationItemV1Schema,
@@ -204,6 +214,23 @@ export const RetrievalReviewCandidateV1Schema = z.strictObject({
   fusionScore: z.number().finite(),
 });
 export type RetrievalReviewCandidateV1 = z.infer<typeof RetrievalReviewCandidateV1Schema>;
+export const RetrievalReviewCandidateV2Schema = RetrievalReviewCandidateV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+  evidenceSourceVersionRefs: true,
+}).extend({
+  source: RetrievalMemberSourceV2Schema,
+  generationRef: RetrievalGenerationRefV1Schema,
+  evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
+});
+export const PersistedRetrievalReviewCandidateSchema = z.union([
+  RetrievalReviewCandidateV1Schema,
+  RetrievalReviewCandidateV2Schema,
+]);
+export type PersistedRetrievalReviewCandidate = z.infer<
+  typeof PersistedRetrievalReviewCandidateSchema
+>;
 
 export const RetrievalReviewResupplementV1Schema = z.strictObject({
   resupplementRef: VersionReferenceSchema,
@@ -247,6 +274,21 @@ export const RetrievalReviewCandidateSetV1Schema = z.strictObject({
   frozenAt: IsoDateTimeSchema,
 });
 export type RetrievalReviewCandidateSetV1 = z.infer<typeof RetrievalReviewCandidateSetV1Schema>;
+export const RetrievalReviewCandidateSetV2Schema = RetrievalReviewCandidateSetV1Schema.omit({
+  generationRef: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  visibleMembersRef: ContentArtifactRefV1Schema,
+  members: z.array(RetrievalReviewCandidateV2Schema).min(1),
+});
+export const PersistedRetrievalReviewCandidateSetSchema = z.discriminatedUnion("schemaVersion", [
+  RetrievalReviewCandidateSetV1Schema,
+  RetrievalReviewCandidateSetV2Schema,
+]);
+export type PersistedRetrievalReviewCandidateSet = z.infer<
+  typeof PersistedRetrievalReviewCandidateSetSchema
+>;
 
 export const RetrievalReviewModelObservationV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -256,7 +298,7 @@ export const RetrievalReviewModelObservationV1Schema = z.discriminatedUnion("kin
     candidateSetRef: ContentArtifactRefV1Schema,
     candidateVersion: positiveInt,
     queryResultRef: KnowledgeQueryResultRefV1Schema,
-    members: z.array(RetrievalReviewCandidateV1Schema),
+    members: z.array(PersistedRetrievalReviewCandidateSchema),
     resupplements: z.array(RetrievalReviewResupplementV1Schema),
   }),
   z.strictObject({
@@ -274,7 +316,7 @@ export type RetrievalReviewModelObservationV1 = z.infer<
 export const RetrievalReviewSelectOperationV1Schema = z.strictObject({
   operation: z.literal("select"),
   memberRef: RetrievalMemberRefV1Schema,
-  evidence: evidenceListSchema,
+  evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
   rationaleCode: IdentifierSchema,
 });
 export type RetrievalReviewSelectOperationV1 = z.infer<
@@ -390,6 +432,22 @@ export const ReviewedRetrievalMemberV1Schema = z.strictObject({
   }),
 });
 export type ReviewedRetrievalMemberV1 = z.infer<typeof ReviewedRetrievalMemberV1Schema>;
+export const ReviewedRetrievalMemberV2Schema = ReviewedRetrievalMemberV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+}).extend({
+  source: RetrievalMemberSourceV2Schema,
+  generationRef: RetrievalGenerationRefV1Schema,
+  evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
+});
+export const PersistedReviewedRetrievalMemberSchema = z.union([
+  ReviewedRetrievalMemberV1Schema,
+  ReviewedRetrievalMemberV2Schema,
+]);
+export type PersistedReviewedRetrievalMember = z.infer<
+  typeof PersistedReviewedRetrievalMemberSchema
+>;
 
 /** `retrieval-artifact-set` 的正式正文；正文只入 C04，登记行只存引用。 */
 export const ReviewedRetrievalSetV1Schema = z.strictObject({
@@ -417,6 +475,15 @@ export const ReviewedRetrievalSetV1Schema = z.strictObject({
   completedAt: IsoDateTimeSchema,
 });
 export type ReviewedRetrievalSetV1 = z.infer<typeof ReviewedRetrievalSetV1Schema>;
+export const ReviewedRetrievalSetV2Schema = ReviewedRetrievalSetV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  selectedMembers: z.array(ReviewedRetrievalMemberV2Schema).min(1),
+});
+export const PersistedReviewedRetrievalSetSchema = z.discriminatedUnion("schemaVersion", [
+  ReviewedRetrievalSetV1Schema,
+  ReviewedRetrievalSetV2Schema,
+]);
+export type PersistedReviewedRetrievalSet = z.infer<typeof PersistedReviewedRetrievalSetSchema>;
 
 // ------------------------------------------------ RI-S56 五项上下文（D-07）
 
@@ -479,6 +546,15 @@ export const ModelContextRetrievalEvidenceV1Schema = z.strictObject({
   }),
 });
 export type ModelContextRetrievalEvidenceV1 = z.infer<typeof ModelContextRetrievalEvidenceV1Schema>;
+export const ModelContextRetrievalEvidenceV2Schema = ModelContextRetrievalEvidenceV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+}).extend({
+  source: RetrievalMemberSourceV2Schema,
+  generationRef: RetrievalGenerationRefV1Schema,
+  evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
+});
 
 /** 五项依据恰好五组，全部非空；缺任一项即阻断，不以模型补足。 */
 export const ModelContextPayloadV1Schema = z.strictObject({
@@ -505,6 +581,17 @@ export const ModelContextPayloadV1Schema = z.strictObject({
   assembledAt: IsoDateTimeSchema,
 });
 export type ModelContextPayloadV1 = z.infer<typeof ModelContextPayloadV1Schema>;
+export const ModelContextPayloadV2Schema = ModelContextPayloadV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  projectRuleSnapshot: ProjectRuleRuntimeSnapshotV1Schema,
+  requiredRules: z.array(ProjectRuleRuntimeMemberV1Schema).max(10000),
+  retrievalEvidence: z.array(ModelContextRetrievalEvidenceV2Schema).min(1),
+});
+export const PersistedModelContextPayloadSchema = z.discriminatedUnion("schemaVersion", [
+  ModelContextPayloadV1Schema,
+  ModelContextPayloadV2Schema,
+]);
+export type PersistedModelContextPayload = z.infer<typeof PersistedModelContextPayloadSchema>;
 
 // ------------------------------------------------------------ 正式结果登记行
 

@@ -435,6 +435,9 @@ export interface PostgresWorkflowAdapterV1 {
       agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1;
     }[]
   >;
+  listProjectRuleCompilationWaits(input: {
+    afterRunId?: string;
+  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentScoringWaits"]>;
   readEventParentRun(
     input: WorkflowEventReadV1 &
       ({ readonly runRef: WorkflowRunRefV1 } | { readonly identificationRunRef: WorkflowRunRefV1 }),
@@ -1220,14 +1223,26 @@ class WorkflowGraphPersistence {
 
   /** 已登记事实按持久化时间与稳定键排序，分页读取不改变顺序。 */
   async listAssessmentScoringWaits(input: { afterRunId?: string }) {
+    return this.#listAgentTaskWaits(input, "assessment-scoring", "A3");
+  }
+
+  async listProjectRuleCompilationWaits(input: { afterRunId?: string }) {
+    return this.#listAgentTaskWaits(input, "project-rule-compilation", "authoring");
+  }
+
+  async #listAgentTaskWaits(
+    input: { afterRunId?: string },
+    taskType: "assessment-scoring" | "project-rule-compilation",
+    stage: string,
+  ) {
     const rows = await this.#db
       .selectFrom(RESULTS_TABLE)
       .select(["project_id", "run_id", "waiting_ref"])
       .distinctOn(["run_id"])
       .where("result_kind", "=", "waiting")
-      .where("stage", "=", "A3")
+      .where("stage", "=", stage)
       .where(
-        sql<SqlBool>`waiting_ref->>'kind' = 'agent-task' AND waiting_ref->'agentTaskRef'->>'taskType' = 'assessment-scoring'`,
+        sql<SqlBool>`waiting_ref->>'kind' = 'agent-task' AND waiting_ref->'agentTaskRef'->>'taskType' = ${taskType}`,
       )
       .where(
         sql<SqlBool>`NOT EXISTS (
@@ -1249,7 +1264,7 @@ class WorkflowGraphPersistence {
       const waiting = WaitingRefV1Schema.safeParse(row.waiting_ref);
       return waiting.success &&
         waiting.data.kind === "agent-task" &&
-        waiting.data.agentTaskRef.taskType === "assessment-scoring"
+        waiting.data.agentTaskRef.taskType === taskType
         ? [
             {
               projectId: row.project_id,
@@ -2552,6 +2567,7 @@ export const createPostgresWorkflowAdapter = (
   };
   return {
     listAssessmentScoringWaits: (input) => persistence.listAssessmentScoringWaits(input),
+    listProjectRuleCompilationWaits: (input) => persistence.listProjectRuleCompilationWaits(input),
     readEventParentRun: (input) => persistence.readEventParentRun(input),
     verifyEventConsumption: (input) => persistence.verifyEventConsumption(input),
     verifyCheckpointDomainReference: (input) => persistence.verifyCheckpointDomainReference(input),

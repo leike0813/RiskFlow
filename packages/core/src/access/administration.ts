@@ -20,6 +20,7 @@ import {
   DisplayNameV1Schema,
   OpenProjectCommandV1Schema,
   ResetPasswordCommandV1Schema,
+  ReviseMaterialLibraryGrantCommandV1Schema,
   ReviseMembershipCommandV1Schema,
   SuspendProjectCommandV1Schema,
   AccessErrorV1Schema,
@@ -95,6 +96,13 @@ export const SystemAccountDirectoryItemV1Schema = z.strictObject({
   displayName: DisplayNameV1Schema,
   status: LocalAccountStatusV1Schema,
   passwordChangeRequired: z.boolean(),
+  materialLibraryAccess: z
+    .strictObject({
+      canMaintain: z.boolean(),
+      inherited: z.boolean(),
+      revisionRef: accessReference.optional(),
+    })
+    .optional(),
 });
 export type SystemAccountDirectoryItemV1 = z.infer<typeof SystemAccountDirectoryItemV1Schema>;
 
@@ -134,8 +142,7 @@ export const SystemAdministrationReadResultPayloadV1Schema = z.discriminatedUnio
     kind: z.literal("identity"),
     isSystemAdministrator: z.boolean(),
     accountRef: accessReference.optional(),
-    /** 六项原系统管理动作中当前获准的动作子集。 */
-    allowedActions: z.array(z.enum(SYSTEM_ACCESS_ACTIONS_V1)).max(6),
+    allowedActions: z.array(z.enum(SYSTEM_ACCESS_ACTIONS_V1)).max(SYSTEM_ACCESS_ACTIONS_V1.length),
   }),
   z.strictObject({
     kind: z.literal("accounts"),
@@ -193,6 +200,7 @@ export const SystemAdministrationCommandPayloadV1Schema = z.discriminatedUnion("
   CreateAccountCommandV1Schema.omit(commandEnvelopeFields),
   DisableAccountCommandV1Schema.omit(commandEnvelopeFields),
   ResetPasswordCommandV1Schema.omit(commandEnvelopeFields),
+  ReviseMaterialLibraryGrantCommandV1Schema.omit(commandEnvelopeFields),
   OpenProjectCommandV1Schema.omit(commandEnvelopeFields),
   SuspendProjectCommandV1Schema.omit(commandEnvelopeFields),
   ReviseMembershipCommandV1Schema.omit(commandEnvelopeFields),

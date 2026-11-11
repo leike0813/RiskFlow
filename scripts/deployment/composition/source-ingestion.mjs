@@ -150,8 +150,6 @@ export const createDeploymentSourceIngestionV1 = ({
         source.reference.batchId,
         source.reference.itemId,
       );
-      if (!isDeepStrictEqual(item.parsedBodyRef, source.reference.parsedBodyRef))
-        throw new TypeError("SOURCE_INGESTION_STALE_DRAFT");
       const decision = await access.authorizeBusinessAction({
         invocationId: commandId,
         projectId,
@@ -186,7 +184,7 @@ export const createDeploymentSourceIngestionV1 = ({
       });
       if (result.kind !== "succeeded")
         throw result.error ?? new TypeError("SOURCE_INGESTION_BIND_FAILED");
-      return sourceVersionRef;
+      return { sourceVersionRef, conversionRef: result.result.conversionRef };
     },
   });
   const steps = new Map();

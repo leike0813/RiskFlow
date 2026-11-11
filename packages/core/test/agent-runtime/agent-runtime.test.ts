@@ -118,11 +118,13 @@ const definition = (
           ? ["content-artifact"]
           : taskType === "knowledge-authoring"
             ? ["knowledge-revision"]
-            : taskType === "retrieval-review"
-              ? ["retrieval-artifact-set"]
-              : taskType === "response-recommendation"
-                ? ["recommendation-candidate", "response-recommendation"]
-                : ["calibration-suggestion"],
+            : taskType === "project-rule-compilation"
+              ? ["project-rule-draft"]
+              : taskType === "retrieval-review"
+                ? ["retrieval-artifact-set"]
+                : taskType === "response-recommendation"
+                  ? ["recommendation-candidate", "response-recommendation"]
+                  : ["calibration-suggestion"],
     },
     budgetPolicy: taskPolicy,
     actionSchema: schema,
@@ -321,6 +323,7 @@ describe("agent runtime core", () => {
         [
           "data-cleaning",
           "knowledge-authoring",
+          "project-rule-compilation",
           "retrieval-review",
           "response-recommendation",
           "calibration-suggestion",
@@ -330,7 +333,7 @@ describe("agent runtime core", () => {
       ).map(definition),
     );
     registry.assertComplete();
-    expect(registry.values()).toHaveLength(7);
+    expect(registry.values()).toHaveLength(8);
     expect(registry.has("retrieval-review")).toBe(true);
     expect(registry.has("source-ingestion")).toBe(true);
     expect(AgentTaskRefV1Schema.safeParse({ ...startCommand.payload, extra: true }).success).toBe(
@@ -372,6 +375,10 @@ describe("agent runtime core", () => {
       {
         taskType: "source-ingestion",
         primaryRef: artifact("content-artifact", "source-ingestion"),
+      },
+      {
+        taskType: "project-rule-compilation",
+        primaryRef: contractRef("project-rule-draft", "compiled-project-rules"),
       },
     ];
     for (const { taskType, primaryRef } of taskTypes) {

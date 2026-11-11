@@ -55,9 +55,10 @@ import {
   type TransactionUnitV1,
 } from "@riskflow/core/persistence";
 
-import { getPostgresTransaction } from "../postgres/transaction-unit.js";
+import { getPostgresTransaction, SYSTEM_NAMESPACE } from "../postgres/transaction-unit.js";
 import { mapPostgresError } from "../postgres/pool.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
 
 type ArtifactManifestRow = {
   artifact_id: string;
@@ -71,6 +72,7 @@ type ArtifactManifestRow = {
   spatial_scope_refs: JsonValue;
   source_access_grant_refs: JsonValue;
   authorization_policy_refs: JsonValue;
+  material_access_requirements?: JsonValue | null | undefined;
   write_policy_ref: JsonValue;
   parent_artifact_refs: JsonValue;
   evidence_references: JsonValue;
@@ -185,12 +187,26 @@ const authorizationPolicyRefs = (authorization: AuthorizationContextV1) => [
   authorization.authorizationPolicyRef,
 ];
 
-const accessForAuthorization = (authorization: AuthorizationContextV1): ArtifactAccessSnapshotV1 =>
+const accessForAuthorization = (
+  authorization: AuthorizationContextV1,
+  materialDecision?: MaterialAccessDecisionV1,
+): ArtifactAccessSnapshotV1 =>
   normalizeArtifactAccessSnapshot({
     projectId: authorization.projectId,
     spatialScopeRefs: authorization.spatialScopeRefs,
     sourceAccessGrantRefs: authorization.sourceAccessGrantRefs,
     authorizationPolicyRefs: authorizationPolicyRefs(authorization),
+    ...(materialDecision === undefined || materialDecision.materialIds.length === 0
+      ? {}
+      : {
+          materialAccessRequirements: [
+            {
+              ownerScope: materialDecision.ownerScope,
+              materialIds: materialDecision.materialIds,
+              artifactRefs: [],
+            },
+          ],
+        }),
   });
 
 const containsAll = <T>(
@@ -227,6 +243,15 @@ const manifestFromRow = (row: ArtifactManifestRow): ArtifactManifestV1 =>
           spatialScopeRefs: row.spatial_scope_refs,
           sourceAccessGrantRefs: row.source_access_grant_refs,
           authorizationPolicyRefs: row.authorization_policy_refs,
+          ...(row.material_access_requirements == null
+            ? {}
+            : {
+                materialAccessRequirements: row.material_access_requirements,
+                ownerScope:
+                  row.project_id === SYSTEM_NAMESPACE
+                    ? { kind: "system" }
+                    : { kind: "project", projectId: row.project_id },
+              }),
         },
         "registry.access",
       ),
@@ -283,6 +308,11 @@ const rowFromManifest = (
   spatial_scope_refs: jsonValue(manifest.access.spatialScopeRefs),
   source_access_grant_refs: jsonValue(manifest.access.sourceAccessGrantRefs),
   authorization_policy_refs: jsonValue(manifest.access.authorizationPolicyRefs),
+  ...(manifest.access.materialAccessRequirements === undefined
+    ? {}
+    : {
+        material_access_requirements: jsonValue(manifest.access.materialAccessRequirements),
+      }),
   write_policy_ref: jsonValue(manifest.writePolicyRef),
   parent_artifact_refs: jsonValue(manifest.parentArtifactRefs),
   evidence_references: jsonValue(manifest.evidenceReferences),
@@ -314,9 +344,14 @@ const commandPayload = (
     expectedHash: command.expectedHash ?? null,
     expectedByteLength: command.expectedByteLength ?? null,
     parentArtifactRefs: command.parentArtifactRefs,
-    evidenceReferences: command.evidenceReferences,
+    evidenceReferences: JSON.parse(JSON.stringify(command.evidenceReferences)) as JsonValue,
     additionalSpatialScopeRefs: command.additionalSpatialScopeRefs,
     additionalSourceAccessGrantRefs: command.additionalSourceAccessGrantRefs,
+    ...(manifest.access.materialAccessRequirements === undefined
+      ? {}
+      : {
+          materialAccessRequirements: manifest.access.materialAccessRequirements,
+        }),
     actualContent: manifest.content,
     writePolicyRef: manifest.writePolicyRef,
   };
@@ -333,17 +368,58 @@ export const assertArtifactAccess = (
   purposeCode: string,
   requiredCapability: ArtifactReferenceCheckRequestV1["requiredCapability"],
   authorization: AuthorizationContextV1,
+  materialAccessDecisions: readonly MaterialAccessDecisionV1[] = [],
 ): void => {
+  const materialRequirements = manifest.access.materialAccessRequirements;
+  const materialAllowed = materialRequirements?.every((requirement) => {
+    const matching = materialAccessDecisions.filter(
+      (decision) =>
+        decision.context.actorId === authorization.actorId &&
+        decision.ownerScope.kind === requirement.ownerScope.kind &&
+        (decision.ownerScope.kind !== "project" ||
+          (requirement.ownerScope.kind === "project" &&
+            decision.ownerScope.projectId === requirement.ownerScope.projectId)) &&
+        requirement.materialIds.every((id) => decision.materialIds.includes(id)),
+    );
+    return (
+      matching.some((decision) => decision.capability === "material-library.maintain") ||
+      (requirement.artifactRefs.every((ref) =>
+        matching.some((decision) =>
+          decision.artifactRefs.some((allowed) => refKey(ref) === refKey(allowed)),
+        ),
+      ) &&
+        matching.length > 0)
+    );
+  });
+  const own = materialAccessDecisions.find(
+    (decision) =>
+      refKey(decision.context.authorizationContextRef) ===
+        refKey(authorization.authorizationContextRef) &&
+      decision.context.actorId === authorization.actorId,
+  );
+  const exactArtifactAllowed =
+    own === undefined ||
+    (own.capability === "material-library.maintain" && materialRequirements !== undefined) ||
+    own.artifactRefs.some((ref) => refKey(ref) === refKey(manifest.artifactRef));
   const allowed =
     projectId === authorization.projectId &&
-    projectId === manifest.access.projectId &&
+    exactArtifactAllowed &&
+    (projectId === manifest.access.projectId || materialAllowed === true) &&
     authorization.grantedCapabilities.includes(requiredCapability) &&
-    containsAll(authorization.spatialScopeRefs, manifest.access.spatialScopeRefs, accessIdentity) &&
-    containsAll(
-      authorization.sourceAccessGrantRefs,
-      manifest.access.sourceAccessGrantRefs,
-      accessIdentity,
-    );
+    (projectId !== manifest.access.projectId ||
+      containsAll(
+        authorization.spatialScopeRefs,
+        manifest.access.spatialScopeRefs,
+        accessIdentity,
+      )) &&
+    (projectId !== manifest.access.projectId ||
+      containsAll(
+        authorization.sourceAccessGrantRefs,
+        manifest.access.sourceAccessGrantRefs,
+        accessIdentity,
+      )) &&
+    (materialRequirements === undefined || materialAllowed === true) &&
+    (!requiredCapability.startsWith("material-library.") || materialRequirements !== undefined);
   if (!allowed || purposeCode !== manifest.purposeCode) {
     throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.authorization");
   }
@@ -488,6 +564,7 @@ const manifestColumns = [
   "occurred_at",
   "recorded_at",
   "persisted_at",
+  "material_access_requirements",
 ] as const;
 
 const accessAction = (outcome: ArtifactAccessOutcomeV1): string =>
@@ -637,7 +714,7 @@ export class PostgresArtifactRegistry {
   }
 
   async #readManifestRecord(
-    projectId: string,
+    projectId: string | undefined,
     artifactRef: ArtifactRefV1,
   ): Promise<
     { readonly manifest: ArtifactManifestV1; readonly manifestSha256: string } | undefined
@@ -648,7 +725,7 @@ export class PostgresArtifactRegistry {
       const row = await this.#db
         .selectFrom("business.artifact_manifests")
         .selectAll()
-        .where("project_id", "=", projectId)
+        .$if(projectId !== undefined, (query) => query.where("project_id", "=", projectId!))
         .where("artifact_id", "=", parsedRef.data.reference.entityId)
         .where(
           "artifact_kind",
@@ -710,10 +787,25 @@ export class PostgresArtifactRegistry {
     const parsed = ArtifactPutCommandV1Schema.safeParse(command);
     if (!parsed.success) throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.put-command");
     const value = parsed.data;
-    const snapshots: ArtifactAccessSnapshotV1[] = [accessForAuthorization(value.authorization)];
+    const ownMaterialDecision = value.materialAccessDecisions?.find(
+      (decision) =>
+        decision.context.authorizationContextRef.reference.entityId ===
+          value.authorization.authorizationContextRef.reference.entityId &&
+        decision.context.authorizationContextRef.reference.versionId ===
+          value.authorization.authorizationContextRef.reference.versionId &&
+        decision.context.actorId === value.actorId,
+    );
+    const snapshots: ArtifactAccessSnapshotV1[] = [
+      accessForAuthorization(value.authorization, ownMaterialDecision),
+    ];
     const evidenceGroups: ArtifactManifestV1["evidenceReferences"][] = [value.evidenceReferences];
     for (const parentRef of value.parentArtifactRefs) {
-      const parent = await this.readManifest(value.projectId, parentRef);
+      const parent = (
+        await this.#readManifestRecord(
+          value.materialAccessDecisions === undefined ? value.projectId : undefined,
+          parentRef,
+        )
+      )?.manifest;
       if (parent === undefined) {
         throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.parent-access", [parentRef]);
       }
@@ -724,6 +816,7 @@ export class PostgresArtifactRegistry {
           parent.purposeCode,
           value.requiredCapability,
           value.authorization,
+          value.materialAccessDecisions,
         );
       } catch (error) {
         if (error instanceof ArtifactStoreError) {
@@ -747,6 +840,15 @@ export class PostgresArtifactRegistry {
           ...access.authorizationPolicyRefs,
           value.authorization.authorizationPolicyRef,
         ],
+        ...(access.materialAccessRequirements === undefined
+          ? {}
+          : {
+              materialAccessRequirements: access.materialAccessRequirements,
+              ownerScope:
+                value.projectId === SYSTEM_NAMESPACE
+                  ? { kind: "system" }
+                  : { kind: "project", projectId: value.projectId },
+            }),
       }),
       evidenceReferences: mergeEvidenceReferences(evidenceGroups),
     };
@@ -795,7 +897,9 @@ export class PostgresArtifactRegistry {
             const parentRow = await transaction
               .selectFrom("business.artifact_manifests")
               .selectAll()
-              .where("project_id", "=", value.projectId)
+              .$if(value.materialAccessDecisions === undefined, (query) =>
+                query.where("project_id", "=", value.projectId),
+              )
               .where("artifact_id", "=", parentRef.reference.entityId)
               .where(
                 "artifact_kind",
@@ -817,6 +921,7 @@ export class PostgresArtifactRegistry {
                 parent.purposeCode,
                 value.requiredCapability,
                 value.authorization,
+                value.materialAccessDecisions,
               );
             } catch (error) {
               if (error instanceof ArtifactStoreError)
@@ -1004,6 +1109,7 @@ export class PostgresArtifactRegistry {
         value.purposeCode,
         value.requiredCapability,
         value.authorization,
+        value.materialAccessDecisions,
       );
       return ArtifactReferenceCheckResultV1Schema.parse({
         artifactRef: manifest.artifactRef,
@@ -1023,7 +1129,11 @@ export class PostgresArtifactRegistry {
     manifest: ArtifactManifestV1,
     request: Pick<
       ArtifactReferenceCheckRequestV1,
-      "projectId" | "purposeCode" | "requiredCapability" | "authorization"
+      | "projectId"
+      | "purposeCode"
+      | "requiredCapability"
+      | "authorization"
+      | "materialAccessDecisions"
     >,
   ): void {
     const parsed = ArtifactReferenceCheckRequestV1Schema.safeParse({
@@ -1038,6 +1148,7 @@ export class PostgresArtifactRegistry {
       parsed.data.purposeCode,
       parsed.data.requiredCapability,
       parsed.data.authorization,
+      parsed.data.materialAccessDecisions,
     );
   }
 

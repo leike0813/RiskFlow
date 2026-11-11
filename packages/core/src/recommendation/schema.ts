@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema as EvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   ValidationResultSchema,

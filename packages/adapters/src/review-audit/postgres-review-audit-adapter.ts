@@ -13,7 +13,11 @@ import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
   type LocalIdentityAccessV1,
+  MaterialAccessDecisionV1Schema,
+  type MaterialAccessDecisionV1,
+  type MaterialAuthorizationPortV1,
 } from "@riskflow/core/access";
+import { MaterialError } from "@riskflow/core/materials";
 import {
   createPendingReviewTask,
   reviewTargetEquals,
@@ -68,6 +72,7 @@ import {
   type IdentificationGroupRefV1,
   type KnowledgeRevisionApprovalProofQueryV1,
   type KnowledgeRevisionApprovalProofResultV1,
+  type KnowledgeRevisionRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
   type ReviewAuditPortV1,
@@ -87,7 +92,7 @@ import { IdentifierSchema, VersionReferenceSchema } from "@riskflow/contracts/co
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 
 import { makePersistenceError, mapPostgresError } from "../postgres/pool.js";
-import { getPostgresTransaction } from "../postgres/transaction-unit.js";
+import { getPostgresTransaction, SYSTEM_NAMESPACE } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 
 type JsonColumn = ColumnType<JsonValue, JsonValue, JsonValue>;
@@ -103,9 +108,9 @@ interface ReviewTaskRow {
   target_entity_id: string;
   target_version_id: string;
   target_ref: JsonColumn;
-  waiting_run_entity_id: string;
-  waiting_run_version_id: string;
-  waiting_run_ref: JsonColumn;
+  waiting_run_entity_id: string | null;
+  waiting_run_version_id: string | null;
+  waiting_run_ref: JsonColumn | null;
   review_task_ref: JsonColumn;
   validation_snapshot_ref: JsonColumn;
   evidence_snapshot_ref: JsonColumn;
@@ -136,7 +141,7 @@ interface ReviewDecisionRow {
   reason_code: string;
   validation_snapshot_ref: JsonColumn;
   evidence_snapshot_ref: JsonColumn;
-  waiting_run_ref: JsonColumn;
+  waiting_run_ref: JsonColumn | null;
   review_policy_ref: JsonColumn;
   actor_ref: string;
   authorization_context_ref: JsonColumn;
@@ -152,7 +157,7 @@ interface ReviewRejectionRow {
   idempotency_key: string;
   review_task_ref: JsonColumn;
   target_ref: JsonColumn;
-  waiting_run_ref: JsonColumn;
+  waiting_run_ref: JsonColumn | null;
   actor_ref: string;
   authorization_context_ref: JsonColumn;
   result_code: "STALE_VERSION" | "ENTITY_NOT_FOUND";
@@ -178,6 +183,12 @@ type ReviewAuditDatabase = PostgresDatabase & {
   "audit.review_activity_v1": ReviewActivityRow;
 };
 type ReviewTransaction = Transaction<ReviewAuditDatabase>;
+type ReviewWriteRequestV1 = Omit<ReviewRequestV1, "authorization"> & {
+  readonly authorization: AuthorizationContextV1;
+};
+type ReviewWriteDecisionV1 = Omit<ReviewDecisionCommandV1, "authorization"> & {
+  readonly authorization: AuthorizationContextV1;
+};
 
 const asReviewTransaction = (context: TransactionContextV1): ReviewTransaction =>
   getPostgresTransaction(context) as unknown as ReviewTransaction;
@@ -204,8 +215,6 @@ const targetAsContractReference = (target: ReviewTargetRefV1): ContractReference
 
 const taskAsContractReference = (task: ReviewTaskRefV1): ContractReferenceV1 =>
   task as ContractReferenceV1;
-
-const waitingRunFromTask = (task: ReviewTaskRefV1) => task.waitingRunRef;
 
 const referenceKey = (reference: ContractReferenceV1): { entityId: string; versionId: string } =>
   "reference" in reference
@@ -252,9 +261,12 @@ const taskRow = (
   target_entity_id: task.reviewTaskRef.targetRef.reference.entityId,
   target_version_id: task.reviewTaskRef.targetRef.reference.versionId,
   target_ref: jsonValue(task.reviewTaskRef.targetRef),
-  waiting_run_entity_id: task.reviewTaskRef.waitingRunRef.reference.entityId,
-  waiting_run_version_id: task.reviewTaskRef.waitingRunRef.reference.versionId,
-  waiting_run_ref: jsonValue(task.reviewTaskRef.waitingRunRef),
+  waiting_run_entity_id: task.reviewTaskRef.waitingRunRef?.reference.entityId ?? null,
+  waiting_run_version_id: task.reviewTaskRef.waitingRunRef?.reference.versionId ?? null,
+  waiting_run_ref:
+    task.reviewTaskRef.waitingRunRef === undefined
+      ? null
+      : jsonValue(task.reviewTaskRef.waitingRunRef),
   review_task_ref: jsonValue(task.reviewTaskRef),
   validation_snapshot_ref: jsonValue(task.validationSnapshotRef),
   evidence_snapshot_ref: jsonValue(task.evidenceSnapshotRef),
@@ -297,7 +309,7 @@ const auditTrailRef = (auditEntryId: string) => ({
 });
 
 const makeRequestEvent = (
-  request: ReviewRequestV1,
+  request: ReviewWriteRequestV1,
   task: ReviewTaskRefV1,
   auditEntryId: string,
   recordedAt: string,
@@ -312,7 +324,7 @@ const makeRequestEvent = (
     occurredAt: request.issuedAt,
     recordedAt,
     causationId: request.commandId,
-    correlationId: task.waitingRunRef.reference.entityId,
+    correlationId: task.waitingRunRef?.reference.entityId ?? request.commandId,
     producerCommandId: request.commandId,
     idempotencyKey: request.idempotencyKey,
     authorizationContextRef: request.authorization.authorizationContextRef,
@@ -320,12 +332,12 @@ const makeRequestEvent = (
     payload: {
       reviewTaskRef: task,
       targetRef: targetAsContractReference(task.targetRef),
-      waitingRunRef: waitingRunFromTask(task),
+      ...(task.waitingRunRef === undefined ? {} : { waitingRunRef: task.waitingRunRef }),
     },
   });
 
 const makeDecisionEvent = (
-  command: ReviewDecisionCommandV1,
+  command: ReviewWriteDecisionV1,
   task: ReviewTaskRefV1,
   decisionRef: ReviewDecisionRefV1,
   auditEntryId: string,
@@ -341,7 +353,7 @@ const makeDecisionEvent = (
     occurredAt: command.issuedAt,
     recordedAt,
     causationId: command.commandId,
-    correlationId: task.waitingRunRef.reference.entityId,
+    correlationId: task.waitingRunRef?.reference.entityId ?? command.commandId,
     producerCommandId: command.commandId,
     idempotencyKey: command.idempotencyKey,
     authorizationContextRef: command.authorization.authorizationContextRef,
@@ -349,7 +361,7 @@ const makeDecisionEvent = (
     payload: {
       reviewTaskRef: task,
       reviewDecisionRef: decisionRef,
-      resumeRunRef: task.waitingRunRef,
+      ...(task.waitingRunRef === undefined ? {} : { resumeRunRef: task.waitingRunRef }),
     },
   });
 
@@ -528,6 +540,7 @@ export interface PostgresReviewAuditAdapterOptions {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
+  readonly materialAccess?: Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision">;
   readonly now?: () => Date;
 }
 
@@ -556,12 +569,14 @@ export class PostgresReviewAuditAdapter
   readonly #transactionUnit: TransactionUnitV1;
   readonly #access: LocalIdentityAccessV1;
   readonly #now: () => Date;
+  readonly #materialAccess: PostgresReviewAuditAdapterOptions["materialAccess"];
 
   constructor(options: PostgresReviewAuditAdapterOptions) {
     this.#db = options.db as unknown as Kysely<ReviewAuditDatabase>;
     this.#transactionUnit = options.transactionUnit;
     this.#access = options.access;
     this.#now = options.now ?? (() => new Date());
+    this.#materialAccess = options.materialAccess;
   }
 
   async requestReview(request: ReviewRequestV1): Promise<ReviewRequestResultV1> {
@@ -573,6 +588,16 @@ export class PostgresReviewAuditAdapter
       };
     }
     const valid = parsed.data;
+    if (valid.payload.waitingRunRef === undefined) {
+      return {
+        kind: "failed",
+        error: moduleError({
+          code: "AUTHORIZATION_DENIED",
+          branch: "review-audit.request-review",
+          causalRunId: valid.commandId,
+        }),
+      };
+    }
     try {
       await this.#verify(
         valid.authorization,
@@ -591,7 +616,7 @@ export class PostgresReviewAuditAdapter
         kind: "failed",
         error: await this.#mapError(error, {
           branch: "review-audit.request-review",
-          causalRunId: valid.payload.waitingRunRef.reference.entityId,
+          causalRunId: valid.payload.waitingRunRef?.reference.entityId ?? valid.commandId,
           command: valid,
         }),
       };
@@ -607,7 +632,18 @@ export class PostgresReviewAuditAdapter
       };
     }
     const valid = parsed.data;
-    const causalRunId = valid.payload.reviewTaskRef.waitingRunRef.reference.entityId;
+    const causalRunId =
+      valid.payload.reviewTaskRef.waitingRunRef?.reference.entityId ?? valid.commandId;
+    if (valid.payload.reviewTaskRef.waitingRunRef === undefined) {
+      return {
+        kind: "failed",
+        error: moduleError({
+          code: "AUTHORIZATION_DENIED",
+          branch: "review-audit.decide-review",
+          causalRunId,
+        }),
+      };
+    }
     try {
       await this.#verify(
         valid.authorization,
@@ -735,6 +771,196 @@ export class PostgresReviewAuditAdapter
     }
   }
 
+  /** 公共确认参与调用方事务，权限来自当前资料维护决定。 */
+  async confirmProjectRuleRevisionInTransaction(
+    context: TransactionContextV1,
+    input: {
+      commandId: string;
+      idempotencyKey: string;
+      issuedAt: string;
+      projectId: string;
+      revisionRef: KnowledgeRevisionRefV1;
+      waitingRunRef: import("@riskflow/contracts/ports").WorkflowRunRefV1;
+      validationSnapshotRef: ContractReferenceV1;
+      evidenceSnapshotRef: ContractReferenceV1;
+      reviewPolicyRef: { entityId: string; versionId: string };
+      requestAuthorization: AuthorizationContextV1;
+      decisionAuthorization: AuthorizationContextV1;
+    },
+  ) {
+    for (const [authorization, branch] of [
+      [input.requestAuthorization, "review-audit.request-review"],
+      [input.decisionAuthorization, "review-audit.decide-review"],
+    ] as const) {
+      if (
+        authorization.actorId !== input.decisionAuthorization.actorId ||
+        authorization.invocation.kind !== "human"
+      )
+        throw new TypeError("PROJECT_RULE_CONFIRMATION_REQUIRES_HUMAN");
+      await this.#verify(authorization, input.projectId, input.commandId, branch);
+    }
+    const request: ReviewWriteRequestV1 = {
+      kind: "request-review",
+      projectId: input.projectId,
+      actorId: input.decisionAuthorization.actorId,
+      commandId: input.commandId,
+      idempotencyKey: input.idempotencyKey,
+      issuedAt: input.issuedAt,
+      authorization: input.requestAuthorization,
+      payload: {
+        reviewType: "knowledge-revision",
+        targetRef: input.revisionRef,
+        waitingRunRef: input.waitingRunRef,
+        validationSnapshotRef: input.validationSnapshotRef,
+        evidenceSnapshotRef: input.evidenceSnapshotRef,
+        reviewPolicyRef: input.reviewPolicyRef,
+      },
+    };
+    const requested = await this.#requestInTransaction(context, request);
+    const reviewTaskRef = ReviewTaskRefV1Schema.parse(requested.resultRef);
+    const decided = await this.#decideInTransaction(context, {
+      ...request,
+      kind: "decide-review",
+      authorization: input.decisionAuthorization,
+      payload: {
+        reviewTaskRef,
+        targetRef: input.revisionRef,
+        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
+        reasonCode: "project-rule-confirmed",
+      },
+    });
+    const reviewDecisionRef = ReviewDecisionRefV1Schema.parse(decided.resultRef);
+    const proof = await this.#projectDecisionWithTask({
+      projectId: input.projectId,
+      reviewDecisionRef,
+      context,
+    });
+    if (
+      !proof ||
+      proof.decision.kind !== "approve-publication" ||
+      !reviewTargetEquals(proof.taskRef.targetRef, input.revisionRef)
+    )
+      throw new TypeError("PROJECT_RULE_CONFIRMATION_PROOF_MISMATCH");
+    return {
+      reviewTaskRef,
+      reviewDecisionRef,
+      decidedAt: proof.decidedAt,
+      events: [...requested.events, ...decided.events],
+    };
+  }
+
+  async readProjectRuleApprovalInTransaction(
+    context: TransactionContextV1,
+    input: {
+      projectId: string;
+      revisionRef: KnowledgeRevisionRefV1;
+      reviewDecisionRef: ReviewDecisionRefV1;
+    },
+  ) {
+    const proof = await this.#projectDecisionWithTask({
+      projectId: input.projectId,
+      reviewDecisionRef: input.reviewDecisionRef,
+      context,
+    });
+    if (
+      !proof ||
+      proof.decision.kind !== "approve-publication" ||
+      !reviewTargetEquals(proof.taskRef.targetRef, input.revisionRef)
+    )
+      throw new TypeError("PROJECT_RULE_CONFIRMATION_PROOF_MISMATCH");
+    return {
+      kind: "approved" as const,
+      revisionRef: input.revisionRef,
+      reviewTaskRef: proof.taskRef,
+      reviewDecisionRef: proof.decisionRef,
+      decidedAt: proof.decidedAt,
+    };
+  }
+
+  async confirmMaterialRevisionInTransaction(
+    context: TransactionContextV1,
+    input: {
+      readonly commandId: string;
+      readonly idempotencyKey: string;
+      readonly issuedAt: string;
+      readonly revisionRef: KnowledgeRevisionRefV1;
+      readonly validationSnapshotRef: ContractReferenceV1;
+      readonly evidenceSnapshotRef: ContractReferenceV1;
+      readonly reviewPolicyRef: { readonly entityId: string; readonly versionId: string };
+      readonly access: MaterialAccessDecisionV1;
+    },
+  ) {
+    const access = MaterialAccessDecisionV1Schema.parse(input.access);
+    if (
+      access.ownerScope.kind !== "system" ||
+      access.capability !== "material-library.maintain" ||
+      access.context.invocation.kind !== "human" ||
+      !(await this.#materialAccess?.verifyMaterialAccessDecision(access, input.commandId))
+    )
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    const tx = getPostgresTransaction(context);
+    const definition = await sql<{ subject_key: string }>`
+      SELECT d.subject_key FROM business.knowledge_revisions r
+      JOIN business.knowledge_definitions d ON d.definition_id = r.definition_id
+        AND d.version_id = r.definition_version_id AND d.project_id = r.project_id
+      WHERE r.revision_id = ${input.revisionRef.reference.entityId}
+        AND r.version_id = ${input.revisionRef.reference.versionId}
+        AND r.project_id = ${SYSTEM_NAMESPACE} AND r.definition_type = 'material-publication'
+        AND d.owner_kind = 'system' AND d.definition_type = 'material-publication'
+    `.execute(tx);
+    if (
+      definition.rows.length !== 1 ||
+      !access.materialIds.includes(definition.rows[0]!.subject_key)
+    )
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    const request: ReviewWriteRequestV1 = {
+      kind: "request-review",
+      projectId: SYSTEM_NAMESPACE,
+      actorId: access.context.actorId,
+      commandId: input.commandId,
+      idempotencyKey: input.idempotencyKey,
+      issuedAt: input.issuedAt,
+      authorization: access.context,
+      payload: {
+        reviewType: "knowledge-revision",
+        targetRef: input.revisionRef,
+        validationSnapshotRef: input.validationSnapshotRef,
+        evidenceSnapshotRef: input.evidenceSnapshotRef,
+        reviewPolicyRef: input.reviewPolicyRef,
+      },
+    };
+    const requested = await this.#requestInTransaction(context, request);
+    const reviewTaskRef = ReviewTaskRefV1Schema.parse(requested.resultRef);
+    const decided = await this.#decideInTransaction(context, {
+      ...request,
+      kind: "decide-review",
+      payload: {
+        reviewTaskRef,
+        targetRef: input.revisionRef,
+        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
+        reasonCode: "material-maintainer-confirmed",
+      },
+    });
+    const reviewDecisionRef = ReviewDecisionRefV1Schema.parse(decided.resultRef);
+    const proof = await this.#projectDecisionWithTask({
+      projectId: SYSTEM_NAMESPACE,
+      reviewDecisionRef,
+      context,
+    });
+    if (
+      proof === undefined ||
+      proof.decision.kind !== "approve-publication" ||
+      !reviewTargetEquals(proof.taskRef.targetRef, input.revisionRef)
+    )
+      throw new TypeError("material publication requires its exact approval");
+    return {
+      reviewTaskRef,
+      reviewDecisionRef,
+      decidedAt: proof.decidedAt,
+      events: [...requested.events, ...decided.events],
+    };
+  }
+
   /**
    * C29 专用证明查询：复用知识修订证明的授权先行与按工程/决定精确投影路径，
    * 只把合法决定收窄为 `approve-draft-creation`；不写业务审计、拒绝审计、回执或 Outbox。
@@ -816,6 +1042,7 @@ export class PostgresReviewAuditAdapter
   async #projectDecisionWithTask(input: {
     readonly projectId: string;
     readonly reviewDecisionRef: ReviewDecisionRefV1;
+    readonly context?: TransactionContextV1;
   }): Promise<
     | {
         readonly decisionRef: ReviewDecisionRefV1;
@@ -825,7 +1052,7 @@ export class PostgresReviewAuditAdapter
       }
     | undefined
   > {
-    const row = await this.#db
+    const row = await (input.context === undefined ? this.#db : asReviewTransaction(input.context))
       .selectFrom("business.review_decisions as decision")
       .innerJoin("business.review_tasks as task", (join) =>
         join
@@ -1434,6 +1661,7 @@ export class PostgresReviewAuditAdapter
       if (
         task.project_id !== input.projectId ||
         task.review_type !== "assessment-scoring" ||
+        taskRef.reviewType !== "assessment-scoring" ||
         task.target_kind !== "content-artifact" ||
         task.review_task_id !== taskRef.reference.entityId ||
         task.version_id !== taskRef.reference.versionId ||
@@ -1553,7 +1781,7 @@ export class PostgresReviewAuditAdapter
 
   async #requestInTransaction(
     context: TransactionContextV1,
-    request: ReviewRequestV1,
+    request: ReviewWriteRequestV1,
   ): Promise<AtomicCommitV1> {
     const tx = asReviewTransaction(context);
     const target = request.payload.targetRef;
@@ -1571,8 +1799,16 @@ export class PostgresReviewAuditAdapter
       .selectFrom("business.review_tasks")
       .selectAll()
       .where("project_id", "=", request.projectId)
-      .where("waiting_run_entity_id", "=", request.payload.waitingRunRef.reference.entityId)
-      .where("waiting_run_version_id", "=", request.payload.waitingRunRef.reference.versionId)
+      .where(
+        "waiting_run_entity_id",
+        request.payload.waitingRunRef === undefined ? "is" : "=",
+        request.payload.waitingRunRef?.reference.entityId ?? null,
+      )
+      .where(
+        "waiting_run_version_id",
+        request.payload.waitingRunRef === undefined ? "is" : "=",
+        request.payload.waitingRunRef?.reference.versionId ?? null,
+      )
       .where("review_type", "=", request.payload.reviewType)
       .where("target_kind", "=", target.kind)
       .where("target_entity_id", "=", target.reference.entityId)
@@ -1633,7 +1869,9 @@ export class PostgresReviewAuditAdapter
       reference: { entityId: randomId("review-task"), versionId: "1" },
       reviewType: request.payload.reviewType,
       targetRef: request.payload.targetRef,
-      waitingRunRef: request.payload.waitingRunRef,
+      ...(request.payload.waitingRunRef === undefined
+        ? {}
+        : { waitingRunRef: request.payload.waitingRunRef }),
     });
     const task = createPendingReviewTask({
       request,
@@ -1664,7 +1902,7 @@ export class PostgresReviewAuditAdapter
 
   async #decideInTransaction(
     context: TransactionContextV1,
-    command: ReviewDecisionCommandV1,
+    command: ReviewWriteDecisionV1,
   ): Promise<AtomicCommitV1> {
     const tx = asReviewTransaction(context);
     const taskRef = command.payload.reviewTaskRef;
@@ -1714,7 +1952,10 @@ export class PostgresReviewAuditAdapter
         reason_code: command.payload.reasonCode,
         validation_snapshot_ref: jsonValue(task.validationSnapshotRef),
         evidence_snapshot_ref: jsonValue(task.evidenceSnapshotRef),
-        waiting_run_ref: jsonValue(task.reviewTaskRef.waitingRunRef),
+        waiting_run_ref:
+          task.reviewTaskRef.waitingRunRef === undefined
+            ? null
+            : jsonValue(task.reviewTaskRef.waitingRunRef),
         review_policy_ref: jsonValue(task.reviewPolicyRef),
         actor_ref: command.actorId,
         authorization_context_ref: jsonValue(command.authorization.authorizationContextRef),
@@ -1782,7 +2023,8 @@ export class PostgresReviewAuditAdapter
           idempotency_key: rejection.idempotencyKey,
           review_task_ref: jsonValue(rejection.reviewTaskRef),
           target_ref: jsonValue(rejection.targetRef),
-          waiting_run_ref: jsonValue(rejection.waitingRunRef),
+          waiting_run_ref:
+            rejection.waitingRunRef === undefined ? null : jsonValue(rejection.waitingRunRef),
           actor_ref: rejection.actorRef,
           authorization_context_ref: jsonValue(rejection.authorizationContextRef),
           result_code: rejection.resultCode,

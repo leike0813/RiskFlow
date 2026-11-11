@@ -9,6 +9,7 @@ import {
 import { sha256CanonicalJson } from "../../src/persistence/index.js";
 import {
   deriveKnowledgeRevisionStatus,
+  definitionIdentityEquals,
   KnowledgeLifecycleError,
   KnowledgeReleaseV1Schema,
   KnowledgeReleaseSchema,
@@ -150,17 +151,51 @@ const derivedReleaseFor = (
   recordedAt,
 });
 
-const expectFailure = (action: () => void, code: string, reasonCode: string) => {
+const expectFailure = (action: () => void, code: string, reasonCode?: string) => {
   try {
     action();
     throw new Error("expected lifecycle failure");
   } catch (error) {
     expect(error).toBeInstanceOf(KnowledgeLifecycleError);
-    expect((error as KnowledgeLifecycleError).failure).toMatchObject({ code, reasonCode });
+    expect((error as KnowledgeLifecycleError).failure).toMatchObject({
+      code,
+      ...(reasonCode === undefined ? {} : { reasonCode }),
+    });
   }
 };
 
 describe("knowledge-governance core", () => {
+  it("同类型资料按subject区分，旧工程定义保留默认身份", () => {
+    const shared = {
+      projectId,
+      definitionType: "material-publication" as const,
+      subjectKey: "material-a",
+    };
+    expect(definitionIdentityEquals(shared, { ...shared })).toBe(true);
+    expect(definitionIdentityEquals(shared, { ...shared, subjectKey: "material-b" })).toBe(false);
+    const legacy = { projectId, definitionType: "process-model" as const };
+    expect(definitionIdentityEquals(legacy, { ...legacy, subjectKey: "" })).toBe(true);
+    const revision = revisionFor();
+    const base = releaseFor(revision, "cross-subject-base", recordedAt);
+    expectFailure(
+      () =>
+        validateRevisionBase({
+          projectId,
+          definitionType: revision.definitionType,
+          hasDefinition: true,
+          definitionRef: {
+            kind: "knowledge-definition",
+            reference: { entityId: "other-definition", versionId: "1" },
+          },
+          baseReleaseRef: base.releaseRef,
+          baseRevisionRef: base.revisionRef,
+          baseRelease: base,
+          latestRelease: base,
+        }),
+      "STALE_VERSION",
+    );
+  });
+
   it("enforces first submission and exact published base", () => {
     const revision = revisionFor();
     const base = releaseFor(revision, "release-1", recordedAt);
@@ -407,6 +442,43 @@ describe("knowledge-governance core", () => {
           ...origin,
           reviewTaskRef: { ...origin.reviewTaskRef, targetRef: revisionRef("other-revision") },
         },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("预置公共资料保留外部批准，不伪造人工审阅或放宽其他定义", () => {
+    const human = humanV2For(releaseFor(revisionFor(), "preapproved-release", recordedAt));
+    const release = {
+      ...human,
+      projectId: "riskflow-system",
+      definitionType: "material-publication" as const,
+      publicationOrigin: {
+        kind: "preapproved-package" as const,
+        packageRef: {
+          kind: "content-artifact" as const,
+          reference: {
+            entityId: "synthetic-approved-package",
+            versionId: `sha256:${"a".repeat(64)}`,
+          },
+        },
+        approvalRecord: "合成外部批准记录，仅用于契约测试",
+        approvedBy: "external-reviewer",
+        approvedAt: recordedAt,
+        registeredBy: human.actorId,
+      },
+    };
+    const parsed = parseKnowledgeRelease(release);
+    expect("publicationOrigin" in parsed && parsed.publicationOrigin.kind).toBe(
+      "preapproved-package",
+    );
+    expect("reviewTaskRef" in parsed).toBe(false);
+    expect(
+      KnowledgeReleaseSchema.safeParse({ ...release, definitionType: "process-model" }).success,
+    ).toBe(false);
+    expect(
+      KnowledgeReleaseSchema.safeParse({
+        ...release,
+        publicationOrigin: { ...release.publicationOrigin, registeredBy: "someone-else" },
       }).success,
     ).toBe(false);
   });

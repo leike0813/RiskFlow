@@ -58,8 +58,8 @@ import type {
 import { IdentificationPlanCommandV1Schema, WaitingRefV1Schema } from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
-  IdentificationInputSnapshotV1,
   IdentificationStageResultV1,
+  PersistedIdentificationInputSnapshot,
 } from "@riskflow/contracts/workflows";
 
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
@@ -431,7 +431,7 @@ export interface PostgresIdentificationGraphAdapterV1 {
   readRegisteredWorkPlan(command: IdentificationPlanCommandV1): Promise<IdentificationPlanResultV1>;
   readInputSnapshotBody(
     input: PostgresIdentificationGraphInputSnapshotBodyReadV1,
-  ): Promise<IdentificationInputSnapshotV1 | undefined>;
+  ): Promise<PersistedIdentificationInputSnapshot | undefined>;
   readStageResultBody(input: {
     readonly projectId: string;
     readonly runId: string;
@@ -1740,7 +1740,7 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
 
   async readInputSnapshotBody(
     input: PostgresIdentificationGraphInputSnapshotBodyReadV1,
-  ): Promise<IdentificationInputSnapshotV1 | undefined> {
+  ): Promise<PersistedIdentificationInputSnapshot | undefined> {
     const verified = await this.#persistence.verifyAuthorization({
       authorization: input.authorization,
       projectId: input.projectId,

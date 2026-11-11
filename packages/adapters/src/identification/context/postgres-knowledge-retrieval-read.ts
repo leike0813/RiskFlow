@@ -15,6 +15,7 @@ import {
   KnowledgeRetrievalReadQueryV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
   RetrievalReadHybridSuccessV1Schema,
+  RetrievalReadHybridSuccessV2Schema,
   RetrievalReadRelationshipSuccessV1Schema,
   type KnowledgeRetrievalReadPortV1,
   type KnowledgeRetrievalReadQueryV1,
@@ -210,6 +211,27 @@ export class PostgresKnowledgeRetrievalReadAdapter implements KnowledgeRetrieval
       )
     ) {
       return denied(query.queryId);
+    }
+    if (payload.schemaVersion === "2") {
+      const parsed = RetrievalReadHybridSuccessV2Schema.safeParse({
+        kind: "hybrid-evidence",
+        schemaVersion: "2",
+        knowledgeQueryResultRef: query.payload.knowledgeQueryResultRef,
+        policyRef: payload.policyRef,
+        generationRefs: payload.generationRefs,
+        visibleMembersRef: payload.visibleMembersRef,
+        topK: payload.topK,
+        hits: payload.hits.slice(0, 100).map((hit) => ({
+          rank: hit.rank,
+          memberRef: hit.memberRef,
+          generationRef: hit.generationRef,
+          source: hit.source,
+          denseContribution: hit.denseContribution,
+          bm25Contribution: hit.bm25Contribution,
+          fusionScore: hit.fusionScore,
+        })),
+      });
+      return parsed.success ? { kind: "succeeded", result: parsed.data } : denied(query.queryId);
     }
     const success = RetrievalReadHybridSuccessV1Schema.safeParse({
       kind: "hybrid-evidence",

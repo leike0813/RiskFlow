@@ -157,11 +157,22 @@ const FULL_STAGE_SEQUENCE_V1: readonly AssessmentStageV1[] = [
   "A9",
 ];
 
+/** 本图只消费原有六种评估入口；工程规则编制由独立图执行。 */
+export type AssessmentGraphEntryModeV1 = Extract<
+  WorkflowEntryModeV1,
+  | "identify-and-assess"
+  | "assess"
+  | "reassess"
+  | "historical-backfill"
+  | "forecast-response"
+  | "record-response-feedback"
+>;
+
 /**
  * 每个公共入口的有限阶段计划（design D-03/D-04）：预测与反馈分段不跨日等待，
  * 只在各自声明的阶段内组合已成立的领域事实。
  */
-const STAGE_PLAN_V1: Readonly<Record<WorkflowEntryModeV1, readonly AssessmentStageV1[]>> = {
+const STAGE_PLAN_V1: Readonly<Record<AssessmentGraphEntryModeV1, readonly AssessmentStageV1[]>> = {
   "identify-and-assess": FULL_STAGE_SEQUENCE_V1,
   assess: FULL_STAGE_SEQUENCE_V1,
   reassess: FULL_STAGE_SEQUENCE_V1,
@@ -214,7 +225,7 @@ export interface AssessmentGraphRunContextV1 {
   readonly validAt: string;
   readonly runRef: WorkflowRunRefV1;
   readonly parentRunRef: WorkflowRunRefV1 | undefined;
-  readonly entryMode: WorkflowEntryModeV1;
+  readonly entryMode: AssessmentGraphEntryModeV1;
   readonly entryIdentity: VersionReference;
   readonly frozenRefs: readonly ContractReferenceV1[];
   readonly acceptedRiskRecordRef: ContractReferenceV1 | undefined;
@@ -3973,7 +3984,7 @@ const skippedTailsFor = (input: {
   readonly rows: readonly WorkflowGraphResultRowV1[];
 }): readonly WorkflowSkippedTailV1[] => {
   const expectedByEntry: Readonly<
-    Record<WorkflowEntryModeV1, readonly WorkflowSkippedTailV1["tailKind"][]>
+    Record<AssessmentGraphEntryModeV1, readonly WorkflowSkippedTailV1["tailKind"][]>
   > = {
     "identify-and-assess": ["warning", "recommendation"],
     assess: ["warning", "recommendation"],

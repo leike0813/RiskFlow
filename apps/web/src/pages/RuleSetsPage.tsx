@@ -7,6 +7,9 @@ import { useSearchParams } from "react-router-dom";
 import type {
   GovernanceBodyView,
   GradeIntervalView,
+  ScoringRuleBindingView,
+  ScoringRuleMemberView,
+  ScoringRuleView,
   ScoringThresholdView,
 } from "../api/operations";
 import {
@@ -64,6 +67,64 @@ const REVIEW_STATUS_LABEL: Record<string, string> = {
   approved: "已复核",
   rejected: "复核未通过",
 };
+
+type CompiledScoringRuleBinding = Extract<
+  ScoringRuleBindingView,
+  { readonly kind: "project-rule-compilation" }
+>;
+type ScoringEvidenceReference = CompiledScoringRuleBinding["evidenceReferences"][number];
+
+const referenceText = (reference: { readonly entityId: string; readonly versionId: string }) =>
+  `${reference.entityId}@${reference.versionId}`;
+
+const scoringLocatorText = (locator: ScoringRuleView["evidenceLocator"]): string =>
+  "kind" in locator
+    ? `条款 ${locator.clauseId}（清单 ${referenceText(locator.clauseInventoryRef)}）`
+    : `资料段 ${locator.sourceSegmentId}`;
+
+const scoringEvidenceText = (evidence: ScoringEvidenceReference): string => {
+  if (!("kind" in evidence)) {
+    return `资料 ${referenceText(evidence.sourceVersion)} · 段 ${evidence.locator.sourceSegmentId}`;
+  }
+  switch (evidence.kind) {
+    case "project-rule-clause":
+      return `条款 ${evidence.clauseId}（清单 ${referenceText(evidence.clauseInventoryRef)}）`;
+    case "file":
+      return `资料 ${referenceText(evidence.originalRef.reference)} · 解析 ${referenceText(evidence.parseResultRef.reference)} · 段 ${evidence.locator.sourceSegmentId}`;
+    case "manual":
+      return `人工记录 ${evidence.recordKey}（交付 ${referenceText(evidence.deliveryRef.reference)}）`;
+    case "interface":
+      return `接口 ${referenceText(evidence.sourceRef)} · 记录 ${evidence.recordKey}（交付 ${referenceText(evidence.deliveryRef.reference)}）`;
+  }
+};
+
+function ScoringRuleEvidence({ member }: { readonly member: ScoringRuleMemberView }) {
+  const { binding } = member;
+  if (!("kind" in binding)) {
+    return (
+      <>
+        {binding.evidenceReferences.slice(0, 2).map((reference) => (
+          <EvidenceLink
+            key={reference.sourceSegmentId}
+            segmentId={reference.sourceSegmentId}
+            sourceVersionRef={reference.sourceVersionRef}
+            referencedBy={member.rule.ruleId}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <div className="krs-thresholds" data-scoring-binding="project-rule-compilation">
+      <div>规则定位：{scoringLocatorText(member.rule.evidenceLocator)}</div>
+      <div>编制来源：{binding.sourceIds.join("、")}</div>
+      <div>条款清单：{referenceText(binding.clauseInventoryRef)}</div>
+      {binding.evidenceReferences.map((evidence, index) => (
+        <div key={`${scoringEvidenceText(evidence)}:${index}`}>{scoringEvidenceText(evidence)}</div>
+      ))}
+    </div>
+  );
+}
 
 const scoringRuleColumns: DataTableColumn[] = [
   {
@@ -140,25 +201,11 @@ const scoringRuleColumns: DataTableColumn[] = [
   {
     key: "evidenceReferences",
     secondary: true,
-    title: "证据",
+    title: "来源与证据",
     width: 220,
     render: (row) => {
-      const references = row.evidenceReferences as {
-        sourceSegmentId: string;
-        sourceVersionRef: { entityId: string; versionId: string };
-      }[];
-      return (
-        <>
-          {references.slice(0, 2).map((reference) => (
-            <EvidenceLink
-              key={reference.sourceSegmentId}
-              segmentId={reference.sourceSegmentId}
-              sourceVersionRef={reference.sourceVersionRef}
-              referencedBy={row.ruleId as string}
-            />
-          ))}
-        </>
-      );
+      const member = row.member as ScoringRuleMemberView;
+      return <ScoringRuleEvidence member={member} />;
     },
   },
 ];
@@ -227,7 +274,7 @@ export default function RuleSetsPage() {
 }
 
 /** 当前发布与历史精确版本共用同一正文呈现：字段、成员、筛选决定与快照都不省略。 */
-function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
+export function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
   switch (body.definitionType) {
     case "structured-scoring-rule":
       return (
@@ -266,7 +313,7 @@ function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
                 gradeIntervals: member.rule.gradeIntervals,
                 exceptionClauses: member.rule.exceptionClauses,
               },
-              evidenceReferences: member.evidenceReferences,
+              member,
             }))}
           />
           <TechnicalDetails

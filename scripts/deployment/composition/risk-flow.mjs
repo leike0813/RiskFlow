@@ -386,6 +386,9 @@ export const createDeploymentRiskFlowV1 = (options) => {
       runtimeAuthorization,
       humanDecisionProof,
       identificationPreparation,
+      ...(options.projectRuleCompilation
+        ? { projectRuleCompilation: options.projectRuleCompilation }
+        : {}),
       checkpointer,
       identificationRuntime,
       assessmentRuntime,
@@ -411,9 +414,14 @@ export const createDeploymentRiskFlowV1 = (options) => {
   const workflow = {
     async startRun(command) {
       const binding = bindings.find(({ projectId }) => projectId === command.projectId);
+      const graphVersion =
+        command.payload?.entryMode === "project-rule-compilation"
+          ? resolveProject.resolveProject(command.projectId).policies["project-rule-compilation"]
+              ?.graphVersion
+          : binding?.graphVersions.riskFlow;
       if (
         binding === undefined ||
-        !sameRef(command.payload?.graphVersion, binding.graphVersions.riskFlow) ||
+        !sameRef(command.payload?.graphVersion, graphVersion) ||
         !sameRef(command.payload?.retryPolicyRef, binding.policyRefs.retry)
       ) {
         throw new TypeError("DEPLOYMENT_RISK_FLOW_START_BINDING_MISMATCH");

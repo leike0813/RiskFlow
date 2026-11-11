@@ -23,6 +23,7 @@ import { dockContributionsV1, RightDock } from "../src/shell/dock/RightDock.js";
 import { AppShell, type AppShellPropsV1 } from "../src/shell/AppShell.js";
 import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js";
 import RiskOverviewPage from "../src/pages/RiskOverviewPage.js";
+import { RuleBody } from "../src/pages/RuleSetsPage.js";
 import {
   createWebRouteRegistry,
   resolveWebRoute,
@@ -45,6 +46,7 @@ import {
   IdentificationCandidateSection,
   REVIEW_DECIDE_BRANCH,
   ReviewTaskBody,
+  ReviewTaskFactsCard,
   reviewDecisionOptions,
 } from "../src/pages/ReviewDetailPage.js";
 import { ScoringReviewForm } from "../src/pages/AssessmentScoringReview.js";
@@ -57,7 +59,11 @@ import type {
   AgentTaskRefView,
   ReviewTaskDetailView,
 } from "../src/api/agentAuditOperations.js";
-import type { CalibrationView, ReviewTaskRefView } from "../src/api/operations.js";
+import type {
+  CalibrationView,
+  GovernanceBodyView,
+  ReviewTaskRefView,
+} from "../src/api/operations.js";
 import type { ModelOutputResult } from "@riskflow/contracts/records";
 
 const metadata = {
@@ -850,6 +856,22 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     ],
   });
 
+  it.each([true, false])("知识确认只为真实绑定的运行呈现链接：%s", (hasRun) => {
+    const detail = reviewDetailOf("knowledge-revision");
+    const markup = withProviders(
+      <ReviewTaskFactsCard
+        detail={{
+          ...detail,
+          reviewTaskRef: {
+            ...detail.reviewTaskRef,
+            waitingRunRef: hasRun ? reviewTaskRef.waitingRunRef : undefined,
+          },
+        }}
+      />,
+    );
+    expect(markup.match(/href="[^"]*\/runs\//gu) ?? []).toHaveLength(hasRun ? 1 : 0);
+  });
+
   const renderReviewBody = (reviewType: string): string =>
     renderToStaticMarkup(
       <MemoryRouter>
@@ -1182,6 +1204,104 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
       new URL("../src/pages/IdentificationReviewPage.tsx", import.meta.url),
     );
     expect(existsSync(standalone)).toBe(false);
+  });
+});
+
+describe("评分规则来源呈现", () => {
+  it("工程编制规则呈现全部真实条款与来源，不伪造资料段", () => {
+    const reference = (entityId: string, versionId: string) => ({ entityId, versionId });
+    function kindReference<K extends string>(kind: K, entityId: string, versionId: string) {
+      return { kind, reference: reference(entityId, versionId) };
+    }
+    const inventoryRef = reference("inventory-1", "v2");
+    const body: GovernanceBodyView = {
+      definitionType: "structured-scoring-rule",
+      members: [
+        {
+          indicatorName: "围岩变形",
+          rule: {
+            ruleId: "compiled-rule",
+            indicatorItem: "deformation",
+            applicability: {
+              constructionMethod: ["shield"],
+              stratumCondition: ["soil"],
+              engineeringStage: ["construction"],
+            },
+            ruleVersion: reference("compiled-rule", "v3"),
+            reviewStatus: "approved",
+            scoringThresholds: [
+              { thresholdId: "threshold-1", score: 5, operator: "gte", value: 10 },
+            ],
+            gradeIntervals: [{ grade: "level-1", lowerBound: 0, upperBound: 10 }],
+            exceptionClauses: [],
+            evidenceLocator: {
+              kind: "project-rule-clause",
+              clauseInventoryRef: inventoryRef,
+              clauseId: "clause-1",
+            },
+          },
+          binding: {
+            kind: "project-rule-compilation",
+            sessionRef: kindReference("rule-compilation-session", "session-1", "v1"),
+            draftRef: kindReference("project-rule-draft", "draft-1", "v1"),
+            clauseInventoryRef: inventoryRef,
+            clauseInventoryArtifactRef: kindReference(
+              "content-artifact",
+              "inventory-artifact-1",
+              "v1",
+            ),
+            inputManifestRef: kindReference("content-artifact", "input-1", "v1"),
+            sourceIds: ["material-1", "confirmed-text-1"],
+            evidenceReferences: [
+              {
+                kind: "project-rule-clause",
+                clauseInventoryRef: inventoryRef,
+                clauseId: "clause-1",
+              },
+              {
+                kind: "project-rule-clause",
+                clauseInventoryRef: inventoryRef,
+                clauseId: "clause-2",
+              },
+              {
+                kind: "file",
+                originalRef: kindReference("material-original", "material-1", "v1"),
+                parseResultRef: kindReference("material-parse-result", "parse-1", "v1"),
+                locator: {
+                  sourceSegmentId: "segment-7",
+                  location: { kind: "document", headingPath: ["第 3 章"] },
+                },
+              },
+            ],
+            agentTaskRef: {
+              ...kindReference("agent-task", "agent-task-1", "v1"),
+              taskType: "project-rule-compilation",
+              triggerMode: "embedded",
+              modelDeploymentRef: reference("model-1", "v1"),
+              promptTemplateRef: reference("prompt-1", "v1"),
+              toolPolicyRef: reference("tools-1", "v1"),
+              budgetPolicyRef: reference("budget-1", "v1"),
+              incrementSchemaRef: reference("increment-1", "v1"),
+              validationPolicyRef: reference("validation-1", "v1"),
+            },
+            validationArtifactRef: kindReference("content-artifact", "validation-artifact-1", "v1"),
+          },
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(<RuleBody body={body} />);
+    expect(html).toContain('data-scoring-binding="project-rule-compilation"');
+    for (const value of [
+      "material-1",
+      "confirmed-text-1",
+      "inventory-1@v2",
+      "clause-1",
+      "clause-2",
+      "segment-7",
+    ]) {
+      expect(html).toContain(value);
+    }
   });
 });
 

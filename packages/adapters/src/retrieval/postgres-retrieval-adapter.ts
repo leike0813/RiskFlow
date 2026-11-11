@@ -1,19 +1,39 @@
 import { sql, type Kysely, type Transaction } from "kysely";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   RetrievalActivationV1Schema,
+  RetrievalActivationV2Schema,
+  PersistedRetrievalActivationSchema,
   RetrievalGenerationRefV1Schema,
   RetrievalGenerationTransitionV1Schema,
   RetrievalGenerationV1Schema,
+  RetrievalGenerationV2Schema,
+  PersistedRetrievalGenerationSchema,
   assertGenerationTransition,
+  RetrievalIndexManifestV2Schema,
+  RetrievalVisibleMembersV2Schema,
+  retrievalMemberContentDigest,
+  retrievalMemberText,
+  type PublishedMaterialRetrievalSourceReaderV2,
+  type SharedRetrievalFactReaderV2,
+  type RetrievalIndexManifestV2,
+  type RetrievalMemberSourceV2,
   type HybridRetrievalFailureV1,
   type RetrievalActivationV1,
+  type RetrievalActivationV2,
+  type PersistedRetrievalActivation,
+  type RetrievalCorpusSourceV2,
   type RetrievalEvidenceBaseReleaseRefV1,
   type RetrievalGenerationRefV1,
   type RetrievalGenerationStatusV1,
   type RetrievalGenerationStoreV1,
+  type RetrievalSharedGenerationStoreV2,
+  type RegisterSharedRetrievalResultInputV2,
   type RetrievalGenerationTransitionV1,
   type RetrievalGenerationV1,
+  type RetrievalGenerationV2,
+  type PersistedRetrievalGeneration,
   type Sha256V1,
 } from "@riskflow/core/retrieval";
 import type {
@@ -26,20 +46,217 @@ import type {
   TransactionOptionsV1,
   TransactionUnitV1,
 } from "@riskflow/core/persistence";
+import { canonicalJson, sha256CanonicalJson } from "@riskflow/core/persistence";
 import {
   AuthorizationContextRefV1Schema,
   KnowledgeQueryResultRefV1Schema,
   type AuthorizationContextRefV1,
   type ContractReferenceV1,
   type KnowledgeQueryResultRefV1,
+  type KnowledgeReleaseRefV1,
+  type AuthorizationContextV1,
+  type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
-import { ArtifactRefV1Schema, type ArtifactRefV1 } from "@riskflow/core/artifacts";
+import {
+  ArtifactRefV1Schema,
+  type ArtifactRefV1,
+  type ArtifactStoreV1,
+} from "@riskflow/core/artifacts";
+import type { IdentificationKnowledgeReleaseReaderV1 } from "@riskflow/core/identification-knowledge";
+import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
 
 import { mapPostgresError, makePersistenceError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 
 const MAX_SERIALIZATION_ATTEMPTS_V1 = 3;
+
+/** 精确冻结清单与当前来源资格共同约束查询，索引载荷不能充当正文。 */
+export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 {
+  constructor(
+    private readonly options: {
+      readonly generations: Pick<RetrievalSharedGenerationStoreV2, "readExactGeneration">;
+      readonly artifacts: ArtifactStoreV1;
+      readonly materials: PublishedMaterialRetrievalSourceReaderV2;
+      readonly knowledge: IdentificationKnowledgeReleaseReaderV1;
+    },
+  ) {}
+
+  async readFrozenMembers(input: Parameters<SharedRetrievalFactReaderV2["readFrozenMembers"]>[0]) {
+    const { frozen, invocationId } = input;
+    if (frozen.generationRefs.length > frozen.policy.memberLimit)
+      throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
+    const manifests: RetrievalIndexManifestV2[] = [];
+    const available = new Map<
+      string,
+      RetrievalIndexManifestV2["members"][number] & {
+        generationRef: RetrievalGenerationRefV1;
+        text: string;
+      }
+    >();
+    const materialAccessDecisions: MaterialAccessDecisionV1[] = [];
+    const parents = new Map<string, ArtifactRefV1>();
+    const seenGenerations = new Set<string>();
+    let scannedMembers = 0;
+    for (const generationRef of frozen.generationRefs) {
+      const key = canonicalJson(generationRef);
+      if (seenGenerations.has(key)) throw new TypeError("RETRIEVAL_DUPLICATE_GENERATION");
+      seenGenerations.add(key);
+      const generation = await this.options.generations.readExactGeneration(generationRef);
+      if (!generation || generation.schemaVersion !== "2")
+        throw new TypeError("RETRIEVAL_GENERATION_MISSING");
+      const root = generation.identity.source;
+      if (root.ownerScope.kind === "project" && root.ownerScope.projectId !== frozen.projectId)
+        throw new TypeError("RETRIEVAL_FOREIGN_GENERATION");
+      let decisions: readonly MaterialAccessDecisionV1[] = [];
+      let sourceMembers: readonly { source: RetrievalMemberSourceV2; text: string }[];
+      if (root.kind === "published-material") {
+        const read = await this.options.materials.readExact({
+          publicationRef: root.publicationRef,
+          principal: { actorId: frozen.actorId },
+          invocationId: `${invocationId}:${generationRef.reference.versionId}`,
+          policy: frozen.policy,
+        });
+        if (!isDeepStrictEqual(read.source, root))
+          throw new TypeError("RETRIEVAL_PUBLIC_SOURCE_DRIFT");
+        sourceMembers = read.members;
+        decisions = read.materialAccessDecisions;
+        materialAccessDecisions.push(...decisions);
+        for (const ref of read.parentArtifactRefs) parents.set(canonicalJson(ref), ref);
+      } else {
+        const reader = this.options.knowledge.readVisibleEntries;
+        if (!reader) throw new TypeError("RETRIEVAL_VISIBLE_ENTRY_READER_MISSING");
+        const entries = await reader.call(this.options.knowledge, {
+          projectId: frozen.projectId,
+          releaseRefs: Object.values(root.memberReleaseRefs),
+          authorization: frozen.authorization,
+        });
+        sourceMembers = entries.map((entry) => ({
+          source: {
+            kind: "knowledge-entry",
+            ownerScope: root.ownerScope,
+            sourceKind: entry.sourceKind,
+            sourceReleaseRef: entry.sourceReleaseRef,
+            sourceEntryId: entry.sourceEntryId,
+          },
+          text: retrievalMemberText(entry.sourceKind, entry.entry),
+        }));
+      }
+      const manifest = RetrievalIndexManifestV2Schema.parse(
+        await this.#readJson(
+          generation.manifestArtifactRef,
+          frozen.authorization,
+          invocationId,
+          "retrieval-index-manifest",
+          "knowledge-modeling.retrieve",
+          decisions,
+        ),
+      );
+      if (
+        !isDeepStrictEqual(manifest.generationRef, generationRef) ||
+        !isDeepStrictEqual(manifest.source, root) ||
+        manifest.members.length !== generation.expectedMemberCount ||
+        manifest.membersSha256 !== generation.manifestSha256 ||
+        sha256CanonicalJson(manifest.members) !== manifest.membersSha256
+      )
+        throw new TypeError("RETRIEVAL_MANIFEST_DRIFT");
+      scannedMembers += manifest.members.length;
+      if (scannedMembers > frozen.policy.memberLimit)
+        throw new RangeError("RETRIEVAL_MEMBER_LIMIT");
+      const sourceTexts = new Map(
+        sourceMembers.map((member) => [canonicalJson(member.source), member.text]),
+      );
+      for (const member of manifest.members) {
+        const text = sourceTexts.get(canonicalJson(member.source));
+        if (text === undefined) continue;
+        if (
+          Buffer.byteLength(text, "utf8") > frozen.policy.memberByteLimit ||
+          retrievalMemberContentDigest(text) !== member.contentDigest
+        )
+          throw new TypeError("RETRIEVAL_MEMBER_DRIFT");
+        const memberKey = `${key}:${member.pointId}`;
+        if (available.has(memberKey)) throw new TypeError("RETRIEVAL_DUPLICATE_MEMBER");
+        available.set(memberKey, { ...member, generationRef, text });
+      }
+      manifests.push(manifest);
+      parents.set(canonicalJson(generation.manifestArtifactRef), generation.manifestArtifactRef);
+    }
+    const visible = RetrievalVisibleMembersV2Schema.parse(
+      await this.#readJson(
+        frozen.visibleMembersRef,
+        frozen.authorization,
+        invocationId,
+        "retrieval-visible-members",
+        "knowledge-modeling.retrieve",
+        materialAccessDecisions,
+      ),
+    );
+    if (
+      visible.projectId !== frozen.projectId ||
+      !isDeepStrictEqual(visible.generationRefs, frozen.generationRefs)
+    )
+      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
+    if (visible.members.length > frozen.policy.memberLimit)
+      throw new RangeError("RETRIEVAL_MEMBER_LIMIT");
+    const selected = new Set<string>();
+    const members = visible.members.map((member) => {
+      const key = `${canonicalJson(member.generationRef)}:${member.pointId}`;
+      const current = available.get(key);
+      if (!current || selected.has(key)) throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
+      selected.add(key);
+      return current;
+    });
+    if (
+      sha256CanonicalJson(members.map((member) => member.pointId).sort()) !==
+      frozen.authorizationScopeDigest
+    )
+      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
+    return {
+      manifests,
+      members,
+      materialAccessDecisions,
+      parentArtifactRefs: [...parents.values()],
+    };
+  }
+
+  async #readJson(
+    ref: ContentArtifactRefV1,
+    authorization: AuthorizationContextV1,
+    invocationId: string,
+    purposeCode: string,
+    requiredCapability: "knowledge-modeling.retrieve",
+    materialAccessDecisions: readonly MaterialAccessDecisionV1[],
+  ): Promise<unknown> {
+    const readId = `retrieval-source:${sha256CanonicalJson({ invocationId, ref, authorization: authorization.authorizationContextRef })}`;
+    const handle = await this.options.artifacts.open({
+      schemaVersion: "1",
+      requestId: readId,
+      idempotencyKey: readId,
+      artifactRef: ref,
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      requestedAt: authorization.decidedAt,
+      purposeCode,
+      requiredCapability,
+      authorization,
+      ...(materialAccessDecisions.length
+        ? { materialAccessDecisions: [...materialAccessDecisions] }
+        : {}),
+    });
+    void handle.completed.catch(() => undefined);
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const chunk of handle.content) {
+      bytes += chunk.byteLength;
+      if (bytes > 16 * 1024 * 1024) throw new RangeError("RETRIEVAL_MANIFEST_TOO_LARGE");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    ) as unknown;
+  }
+}
 
 /**
  * 状态序号由适配器与投影 handler 共同冻结：1=building、2=ready、9000=failed 由投影侧写入，
@@ -53,14 +270,16 @@ interface GenerationRow {
   schema_version: string;
   project_id: string;
   source_event_id: string;
-  evidence_base_release_entity_id: string;
-  evidence_base_release_version_id: string;
-  risk_mechanism_release_entity_id: string;
-  risk_mechanism_release_version_id: string;
-  standard_library_release_entity_id: string;
-  standard_library_release_version_id: string;
-  case_library_release_entity_id: string;
-  case_library_release_version_id: string;
+  evidence_base_release_entity_id: string | null;
+  evidence_base_release_version_id: string | null;
+  risk_mechanism_release_entity_id: string | null;
+  risk_mechanism_release_version_id: string | null;
+  standard_library_release_entity_id: string | null;
+  standard_library_release_version_id: string | null;
+  case_library_release_entity_id: string | null;
+  case_library_release_version_id: string | null;
+  identity_v2: JsonValue | null;
+  manifest_artifact_ref: JsonValue | null;
   policy_entity_id: string;
   policy_version_id: string;
   model_deployment_entity_id: string;
@@ -97,9 +316,15 @@ interface TransitionRow {
 }
 
 interface ActivationRow {
+  schema_version: string;
+  source_ref: JsonValue | null;
+  profile_key: string;
+  source_kind: string;
+  source_entity_id: string;
+  source_version_id: string;
   project_id: string;
-  evidence_base_release_entity_id: string;
-  evidence_base_release_version_id: string;
+  evidence_base_release_entity_id: string | null;
+  evidence_base_release_version_id: string | null;
   activation_ordinal: number;
   generation_id: string;
   generation_version_id: string;
@@ -117,11 +342,13 @@ interface ActivationRow {
 }
 
 interface QueryResultRow {
+  schema_version: string;
+  generation_refs: JsonValue | null;
   project_id: string;
   query_id: string;
   request_digest: string;
-  generation_id: string;
-  generation_version_id: string;
+  generation_id: string | null;
+  generation_version_id: string | null;
   policy_entity_id: string;
   policy_version_id: string;
   authorization_scope_digest: string;
@@ -181,15 +408,16 @@ const asIso = (value: Date | string): string =>
 
 const versionedRef = <const T extends string>(
   kind: T,
-  entityId: string,
-  versionId: string,
+  entityId: string | null,
+  versionId: string | null,
 ): {
   readonly kind: T;
   readonly reference: { readonly entityId: string; readonly versionId: string };
-} => ({
-  kind,
-  reference: { entityId, versionId },
-});
+} => {
+  if (entityId === null || versionId === null)
+    throw makePersistenceError("TRANSACTION_FAILED", "retrieval.reference-missing");
+  return { kind, reference: { entityId, versionId } };
+};
 
 const sameRef = (
   left: { readonly entityId: string; readonly versionId: string },
@@ -279,6 +507,100 @@ const activationFromRow = (row: ActivationRow): RetrievalActivationV1 =>
     authorizationContextRef: AuthorizationContextRefV1Schema.parse(row.authorization_context_ref),
   });
 
+const exactGenerationFromRow = (row: GenerationRow): PersistedRetrievalGeneration =>
+  row.schema_version === "1"
+    ? generationFromRow(row)
+    : RetrievalGenerationV2Schema.parse({
+        schemaVersion: row.schema_version,
+        generationRef: generationRowRef(row),
+        identity: row.identity_v2,
+        manifestArtifactRef: row.manifest_artifact_ref,
+        sourceEventId: row.source_event_id,
+        collectionName: row.collection_name,
+        authorizationScopeDigest: row.authorization_scope_digest,
+        expectedMemberCount: row.expected_member_count,
+        manifestSha256: row.manifest_sha256,
+        createdAt: asIso(row.created_at),
+        createdBy: row.created_by,
+        authorizationContextRef: row.authorization_context_ref,
+      });
+
+const exactActivationFromRow = (row: ActivationRow): PersistedRetrievalActivation =>
+  row.schema_version === "1"
+    ? activationFromRow(row)
+    : RetrievalActivationV2Schema.parse({
+        schemaVersion: row.schema_version,
+        generationRef: generationRowRef(row),
+        source: row.source_ref,
+        profileKey: row.profile_key,
+        policyRef: { entityId: row.policy_entity_id, versionId: row.policy_version_id },
+        authorizationScopeDigest: row.authorization_scope_digest,
+        activationOrdinal: row.activation_ordinal,
+        ...(row.previous_generation_id === null || row.previous_generation_version_id === null
+          ? {}
+          : {
+              previousGenerationRef: versionedRef(
+                "retrieval-generation",
+                row.previous_generation_id,
+                row.previous_generation_version_id,
+              ),
+            }),
+        activatedAt: asIso(row.activated_at),
+        actorRef: row.actor_ref,
+        authorizationContextRef: row.authorization_context_ref,
+      });
+
+const activationNamespace = (activation: PersistedRetrievalActivation): string =>
+  activation.schemaVersion === "1"
+    ? activation.projectId
+    : activation.source.ownerScope.kind === "system"
+      ? "riskflow-system"
+      : activation.source.ownerScope.projectId;
+const activationSourceRef = (activation: PersistedRetrievalActivation) =>
+  activation.schemaVersion === "1"
+    ? activation.evidenceBaseReleaseRef
+    : activation.source.kind === "published-material"
+      ? activation.source.publicationRef
+      : activation.source.evidenceBaseReleaseRef;
+type ActivateGenerationInput<A extends PersistedRetrievalActivation> = {
+  readonly activation: A;
+  readonly contextRefs: readonly ContractReferenceV1[];
+  readonly context?: TransactionContextV1;
+};
+type ActivateGenerationResult =
+  { readonly kind: "activated" } | { readonly kind: "activation-conflict" };
+type RegisterResultInput =
+  | Parameters<RetrievalGenerationStoreV1["registerQueryResult"]>[0]
+  | RegisterSharedRetrievalResultInputV2;
+
+const generationNamespace = (generation: PersistedRetrievalGeneration): string =>
+  generation.schemaVersion === "1"
+    ? generation.identity.projectId
+    : generation.identity.source.ownerScope.kind === "system"
+      ? "riskflow-system"
+      : generation.identity.source.ownerScope.projectId;
+
+const generationSourceRef = (generation: PersistedRetrievalGeneration) =>
+  generation.schemaVersion === "1"
+    ? generation.identity.evidenceBaseReleaseRef
+    : generation.identity.source.kind === "published-material"
+      ? generation.identity.source.publicationRef
+      : generation.identity.source.evidenceBaseReleaseRef;
+
+type EnsureGenerationInput<G extends PersistedRetrievalGeneration> = {
+  readonly generation: G;
+  readonly transitionRef: RetrievalGenerationTransitionV1["transitionRef"];
+  readonly actorRef: string;
+  readonly authorizationContextRef: AuthorizationContextRefV1;
+  readonly occurredAt: string;
+  readonly context?: TransactionContextV1;
+};
+type EnsureGenerationResult<G extends PersistedRetrievalGeneration> = {
+  readonly generation: G;
+  readonly created: boolean;
+  readonly status: string;
+};
+
 /**
  * 审计目标必须落在公共引用联合内；代际/成员引用是 C20 局部类型，因此审计一律以
  * 发布或查询结果引用为目标，并以 `version` 记录其版本。
@@ -352,7 +674,9 @@ const refLikeOf = (value: unknown): string => {
  * 传入 `context` 时必须复用该 ambient 事务，使 ready/激活/替换/审计/消费者回执同事务提交；
  * 未传时以 C03 `TransactionUnitV1` 自开事务并追加审计。
  */
-export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
+export class PostgresRetrievalAdapter
+  implements RetrievalGenerationStoreV1, RetrievalSharedGenerationStoreV2
+{
   readonly #db: RetrievalQueryExecutorV1;
   readonly #transactionUnit: TransactionUnitV1;
   readonly #now: () => Date;
@@ -365,19 +689,16 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
 
   // -------------------------------------------------------------- 代际事实
 
-  async ensureBuildingGeneration(input: {
-    readonly generation: RetrievalGenerationV1;
-    readonly transitionRef: RetrievalGenerationTransitionV1["transitionRef"];
-    readonly actorRef: string;
-    readonly authorizationContextRef: AuthorizationContextRefV1;
-    readonly occurredAt: string;
-    readonly context?: TransactionContextV1;
-  }): Promise<{
-    readonly generation: RetrievalGenerationV1;
-    readonly created: boolean;
-    readonly status: string;
-  }> {
-    const generation = RetrievalGenerationV1Schema.parse(input.generation);
+  ensureBuildingGeneration(
+    input: EnsureGenerationInput<RetrievalGenerationV1>,
+  ): Promise<EnsureGenerationResult<RetrievalGenerationV1>>;
+  ensureBuildingGeneration(
+    input: EnsureGenerationInput<RetrievalGenerationV2>,
+  ): Promise<EnsureGenerationResult<RetrievalGenerationV2>>;
+  async ensureBuildingGeneration(
+    input: EnsureGenerationInput<PersistedRetrievalGeneration>,
+  ): Promise<EnsureGenerationResult<PersistedRetrievalGeneration>> {
+    const generation = PersistedRetrievalGenerationSchema.parse(input.generation);
     // building 是代际唯一合法首状态，必须先过核心状态机再落库。
     const building = RetrievalGenerationTransitionV1Schema.parse({
       schemaVersion: "1",
@@ -387,7 +708,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       status: "building",
       occurredAt: input.occurredAt,
     });
-    const stableKey = `${generation.identity.projectId}:${generation.generationRef.reference.versionId}`;
+    const stableKey = `${generationNamespace(generation)}:${generation.generationRef.reference.versionId}`;
     const auditEntryId = auditEntryIdFor("generation-ensure", stableKey);
     const body = (scope: RetrievalWriteScopeV1) =>
       this.#ensureBuildingGenerationInScope(
@@ -405,11 +726,10 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       });
       return value;
     }
-    let outcome:
-      { generation: RetrievalGenerationV1; created: boolean; status: string } | undefined;
+    let outcome: EnsureGenerationResult<PersistedRetrievalGeneration> | undefined;
     const receipt = await this.#executeWithRetry(
       commandFor({
-        projectId: generation.identity.projectId,
+        projectId: generationNamespace(generation),
         commandKind: "retrieval.generation-ensure",
         stableKey: `generation-ensure:${stableKey}`,
         payload: {
@@ -432,7 +752,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
         });
         outcome = handled.value;
         return {
-          resultRef: generation.identity.evidenceBaseReleaseRef,
+          resultRef: generationSourceRef(generation),
           audit: handled.audit,
           events: [],
         };
@@ -508,7 +828,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
   async recordProjectionFailure(input: {
     readonly projectId: string;
     readonly eventId: string;
-    readonly targetRef: RetrievalEvidenceBaseReleaseRefV1;
+    readonly targetRef: RetrievalEvidenceBaseReleaseRefV1 | KnowledgeReleaseRefV1;
     readonly failure: HybridRetrievalFailureV1;
     readonly actorRef: string;
     readonly authorizationContextRef: AuthorizationContextRefV1;
@@ -529,16 +849,22 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     );
   }
 
-  async activateGeneration(input: {
-    readonly activation: RetrievalActivationV1;
-    readonly contextRefs: readonly ContractReferenceV1[];
-    readonly context?: TransactionContextV1;
-  }): Promise<{ readonly kind: "activated" } | { readonly kind: "activation-conflict" }> {
-    const activation = RetrievalActivationV1Schema.parse(input.activation);
+  activateGeneration(
+    input: ActivateGenerationInput<RetrievalActivationV1>,
+  ): Promise<ActivateGenerationResult>;
+  activateGeneration(
+    input: ActivateGenerationInput<RetrievalActivationV2>,
+  ): Promise<ActivateGenerationResult>;
+  async activateGeneration(
+    input: ActivateGenerationInput<PersistedRetrievalActivation>,
+  ): Promise<ActivateGenerationResult> {
+    const activation = PersistedRetrievalActivationSchema.parse(input.activation);
+    const sourceRef = activationSourceRef(activation);
     const stableKey = [
-      activation.projectId,
-      activation.evidenceBaseReleaseRef.reference.entityId,
-      activation.evidenceBaseReleaseRef.reference.versionId,
+      activationNamespace(activation),
+      sourceRef.reference.entityId,
+      sourceRef.reference.versionId,
+      ...(activation.schemaVersion === "2" ? [activation.profileKey] : []),
       activation.generationRef.reference.versionId,
       String(activation.activationOrdinal),
     ].join(":");
@@ -560,12 +886,14 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     let outcome: { kind: "activated" } | { kind: "activation-conflict" } | undefined;
     const receipt = await this.#executeWithRetry(
       commandFor({
-        projectId: activation.projectId,
+        projectId: activationNamespace(activation),
         commandKind: "retrieval.generation-activate",
         stableKey: `generation-activate:${stableKey}:${activation.activatedAt}`,
         payload: {
           generationRef: activation.generationRef,
-          evidenceBaseReleaseRef: activation.evidenceBaseReleaseRef,
+          ...(activation.schemaVersion === "1"
+            ? { evidenceBaseReleaseRef: activation.evidenceBaseReleaseRef }
+            : { source: activation.source, profileKey: activation.profileKey }),
           policyRef: activation.policyRef,
           authorizationScopeDigest: activation.authorizationScopeDigest,
           activationOrdinal: activation.activationOrdinal,
@@ -584,7 +912,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
         });
         outcome = handled.value;
         return {
-          resultRef: activation.evidenceBaseReleaseRef,
+          resultRef: sourceRef,
           audit: handled.audit,
           events: [],
         };
@@ -597,20 +925,15 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     return outcome;
   }
 
-  async registerQueryResult(input: {
-    readonly projectId: string;
-    readonly queryId: string;
-    readonly requestDigest: Sha256V1;
-    readonly generationRef: RetrievalGenerationRefV1;
-    readonly policyRef: RetrievalGenerationV1["identity"]["policyRef"];
-    readonly authorizationScopeDigest: Sha256V1;
-    readonly resultArtifactRef: ArtifactRefV1;
-    readonly knowledgeQueryResultRef: KnowledgeQueryResultRefV1;
-    readonly recordedAt: string;
-    readonly actorRef: string;
-    readonly authorizationContextRef: AuthorizationContextRefV1;
-    readonly context?: TransactionContextV1;
-  }): Promise<
+  registerQueryResult(
+    input: Parameters<RetrievalGenerationStoreV1["registerQueryResult"]>[0],
+  ): ReturnType<RetrievalGenerationStoreV1["registerQueryResult"]>;
+  registerQueryResult(
+    input: RegisterSharedRetrievalResultInputV2,
+  ): ReturnType<RetrievalGenerationStoreV1["registerQueryResult"]>;
+  async registerQueryResult(
+    input: RegisterResultInput,
+  ): Promise<
     | { readonly kind: "registered"; readonly replayed: boolean }
     | { readonly kind: "idempotency-conflict" }
   > {
@@ -624,17 +947,9 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       this.#registerQueryResultInScope(
         scope,
         {
-          projectId: input.projectId,
-          queryId: input.queryId,
-          requestDigest: input.requestDigest,
-          generationRef: input.generationRef,
-          policyRef: input.policyRef,
-          authorizationScopeDigest: input.authorizationScopeDigest,
+          ...input,
           resultArtifactRef,
           knowledgeQueryResultRef,
-          recordedAt: input.recordedAt,
-          actorRef: input.actorRef,
-          authorizationContextRef: input.authorizationContextRef,
         },
         auditEntryId,
       );
@@ -656,7 +971,9 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
         payload: {
           queryId: input.queryId,
           requestDigest: input.requestDigest,
-          generationRef: input.generationRef,
+          ...("generationRefs" in input
+            ? { generationRefs: input.generationRefs }
+            : { generationRef: input.generationRef }),
           policyRef: input.policyRef,
           authorizationScopeDigest: input.authorizationScopeDigest,
           resultArtifactRef,
@@ -698,11 +1015,21 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     generationRef: RetrievalGenerationRefV1,
     context?: TransactionContextV1,
   ): Promise<RetrievalGenerationV1 | undefined> {
+    const generation = await this.readExactGeneration(generationRef, context);
+    if (generation?.schemaVersion === "2")
+      throw makePersistenceError("TRANSACTION_FAILED", "retrieval.generation-version");
+    return generation;
+  }
+
+  async readExactGeneration(
+    generationRef: RetrievalGenerationRefV1,
+    context?: TransactionContextV1,
+  ): Promise<PersistedRetrievalGeneration | undefined> {
     try {
       const ref = RetrievalGenerationRefV1Schema.parse(generationRef);
       const db = this.#executor(context);
       const row = await this.#selectGenerationRow(db, ref);
-      return row === undefined ? undefined : generationFromRow(row);
+      return row === undefined ? undefined : exactGenerationFromRow(row);
     } catch (error) {
       throw mapPostgresError(error, "retrieval.generation-read");
     }
@@ -765,6 +1092,16 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     generationRef: RetrievalGenerationRefV1,
     context?: TransactionContextV1,
   ): Promise<RetrievalActivationV1 | undefined> {
+    const activation = await this.readExactActivation(generationRef, context);
+    if (activation?.schemaVersion === "2")
+      throw makePersistenceError("TRANSACTION_FAILED", "retrieval.activation-version");
+    return activation;
+  }
+
+  async readExactActivation(
+    generationRef: RetrievalGenerationRefV1,
+    context?: TransactionContextV1,
+  ): Promise<PersistedRetrievalActivation | undefined> {
     try {
       const ref = RetrievalGenerationRefV1Schema.parse(generationRef);
       const row = await this.#executor(context)
@@ -775,7 +1112,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
         .orderBy("activation_ordinal", "desc")
         .limit(1)
         .executeTakeFirst();
-      return row === undefined ? undefined : activationFromRow(row);
+      return row === undefined ? undefined : exactActivationFromRow(row);
     } catch (error) {
       throw mapPostgresError(error, "retrieval.activation-read");
     }
@@ -800,6 +1137,16 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     } catch (error) {
       throw mapPostgresError(error, "retrieval.current-activation-read");
     }
+  }
+
+  async readCurrentSharedActivation(input: {
+    readonly source: RetrievalCorpusSourceV2;
+    readonly profileKey: string;
+    readonly context?: TransactionContextV1;
+  }): Promise<RetrievalActivationV2 | undefined> {
+    const row = await this.#selectLatestSharedActivationRow(this.#executor(input.context), input);
+    if (!row) return undefined;
+    return RetrievalActivationV2Schema.parse(exactActivationFromRow(row));
   }
 
   async readQueryResult(
@@ -834,37 +1181,45 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
 
   async #ensureBuildingGenerationInScope(
     scope: RetrievalWriteScopeV1,
-    generation: RetrievalGenerationV1,
+    generation: PersistedRetrievalGeneration,
     building: RetrievalGenerationTransitionV1,
     actorRef: string,
     auditEntryId: string,
   ): Promise<{
-    readonly value: { generation: RetrievalGenerationV1; created: boolean; status: string };
+    readonly value: EnsureGenerationResult<PersistedRetrievalGeneration>;
     readonly audit: AuditAppendV1;
   }> {
     const identity = generation.identity;
+    const legacy = generation.schemaVersion === "1" ? generation.identity : undefined;
     const inserted = await scope.transaction
       .insertInto("business.retrieval_generations")
       .values({
         generation_id: generation.generationRef.reference.entityId,
         generation_version_id: generation.generationRef.reference.versionId,
         schema_version: generation.schemaVersion,
-        project_id: identity.projectId,
-        source_event_id: identity.sourceEventId,
-        evidence_base_release_entity_id: identity.evidenceBaseReleaseRef.reference.entityId,
-        evidence_base_release_version_id: identity.evidenceBaseReleaseRef.reference.versionId,
+        project_id: generationNamespace(generation),
+        source_event_id:
+          generation.schemaVersion === "1"
+            ? generation.identity.sourceEventId
+            : generation.sourceEventId,
+        identity_v2: generation.schemaVersion === "2" ? jsonValue(generation.identity) : null,
+        manifest_artifact_ref:
+          generation.schemaVersion === "2" ? jsonValue(generation.manifestArtifactRef) : null,
+        evidence_base_release_entity_id: legacy?.evidenceBaseReleaseRef.reference.entityId ?? null,
+        evidence_base_release_version_id:
+          legacy?.evidenceBaseReleaseRef.reference.versionId ?? null,
         risk_mechanism_release_entity_id:
-          identity.memberReleaseRefs.riskMechanismRef.reference.entityId,
+          legacy?.memberReleaseRefs.riskMechanismRef.reference.entityId ?? null,
         risk_mechanism_release_version_id:
-          identity.memberReleaseRefs.riskMechanismRef.reference.versionId,
+          legacy?.memberReleaseRefs.riskMechanismRef.reference.versionId ?? null,
         standard_library_release_entity_id:
-          identity.memberReleaseRefs.standardLibraryRef.reference.entityId,
+          legacy?.memberReleaseRefs.standardLibraryRef.reference.entityId ?? null,
         standard_library_release_version_id:
-          identity.memberReleaseRefs.standardLibraryRef.reference.versionId,
+          legacy?.memberReleaseRefs.standardLibraryRef.reference.versionId ?? null,
         case_library_release_entity_id:
-          identity.memberReleaseRefs.caseLibraryRef.reference.entityId,
+          legacy?.memberReleaseRefs.caseLibraryRef.reference.entityId ?? null,
         case_library_release_version_id:
-          identity.memberReleaseRefs.caseLibraryRef.reference.versionId,
+          legacy?.memberReleaseRefs.caseLibraryRef.reference.versionId ?? null,
         policy_entity_id: identity.policyRef.entityId,
         policy_version_id: identity.policyRef.versionId,
         model_deployment_entity_id: identity.modelDeploymentRef.entityId,
@@ -886,10 +1241,12 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     // 身份输入唯一约束与主键都可能命中；两种情况都必须返回已存在事实供调用方判定漂移。
     const stored =
       (await this.#selectGenerationRow(scope.transaction, generation.generationRef)) ??
-      (await this.#selectGenerationRowByIdentity(scope.transaction, identity));
+      (legacy ? await this.#selectGenerationRowByIdentity(scope.transaction, legacy) : undefined);
     if (stored === undefined) {
       throw makePersistenceError("TRANSACTION_FAILED", "retrieval.generation-ensure");
     }
+    if (stored.schema_version !== generation.schemaVersion)
+      throw makePersistenceError("IDEMPOTENCY_CONFLICT", "retrieval.generation-version");
     if (created) {
       await this.#insertTransitionRow(scope.transaction, building, {
         projectId: stored.project_id,
@@ -910,7 +1267,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       auditEntryId,
       projectId: stored.project_id,
       action: "retrieval-generation.ensure",
-      targetRef: identity.evidenceBaseReleaseRef,
+      targetRef: generationSourceRef(generation),
       actorRef,
       authorizationContextRef: generation.authorizationContextRef,
       occurredAt: building.occurredAt,
@@ -918,7 +1275,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     });
     if (scope.appendAuditRow) await this.#appendAuditRow(scope.transaction, audit);
     return {
-      value: { generation: generationFromRow(stored), created, status: latest.status },
+      value: { generation: exactGenerationFromRow(stored), created, status: latest.status },
       audit,
     };
   }
@@ -984,33 +1341,39 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
    */
   async #activateGenerationInScope(
     scope: RetrievalWriteScopeV1,
-    activation: RetrievalActivationV1,
+    activation: PersistedRetrievalActivation,
     contextRefs: readonly ContractReferenceV1[],
     auditEntryId: string,
   ): Promise<{
     readonly value: { kind: "activated" } | { kind: "activation-conflict" };
     readonly audit: AuditAppendV1;
   }> {
-    const projectId = activation.projectId;
-    const evidenceBaseReleaseRef = activation.evidenceBaseReleaseRef;
+    const projectId = activationNamespace(activation);
+    const sourceRef = activationSourceRef(activation);
     const ref = activation.generationRef;
     const previous = activation.previousGenerationRef;
-    await this.#lockActivationSeries(scope.transaction, projectId, evidenceBaseReleaseRef);
+    if (activation.schemaVersion === "1")
+      await this.#lockActivationSeries(
+        scope.transaction,
+        projectId,
+        activation.evidenceBaseReleaseRef,
+      );
+    else
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([projectId, activation.source, activation.profileKey])}, 0))`.execute(
+        scope.transaction,
+      );
     const decide = (kind: "activated" | "activation-conflict"): AuditAppendV1 =>
       auditFor({
         auditEntryId,
         projectId,
         action: `retrieval-generation.activate.${kind}`,
-        targetRef: evidenceBaseReleaseRef,
+        targetRef: sourceRef,
         actorRef: activation.actorRef,
         authorizationContextRef: activation.authorizationContextRef,
         occurredAt: activation.activatedAt,
         recordedAt: nowIso(this.#now),
       });
-    const current = await this.#selectLatestActivationRow(scope.transaction, {
-      projectId,
-      evidenceBaseReleaseRef,
-    });
+    const current = await this.#selectActivationFor(scope.transaction, activation);
     if (
       current !== undefined &&
       sameRef(generationRowRef(current).reference, ref.reference) &&
@@ -1035,6 +1398,14 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     if (generation === undefined || generation.project_id !== projectId) {
       throw makePersistenceError("TRANSACTION_FAILED", "retrieval.activation-generation");
     }
+    if (
+      generation.schema_version !== activation.schemaVersion ||
+      (activation.schemaVersion === "2" &&
+        (generation.collection_name !== activation.profileKey ||
+          canonicalJson((generation.identity_v2 as { source?: unknown } | null)?.source) !==
+            canonicalJson(activation.source)))
+    )
+      throw makePersistenceError("TRANSACTION_FAILED", "retrieval.activation-source");
     const latest = await this.#selectLatestTransitionRow(scope.transaction, ref);
     if (latest === undefined || !assertGenerationTransition(latest.status, "active")) {
       throw makePersistenceError("TRANSACTION_FAILED", "retrieval.activation-not-ready");
@@ -1052,8 +1423,17 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       .insertInto("business.retrieval_activations")
       .values({
         project_id: projectId,
-        evidence_base_release_entity_id: evidenceBaseReleaseRef.reference.entityId,
-        evidence_base_release_version_id: evidenceBaseReleaseRef.reference.versionId,
+        schema_version: activation.schemaVersion,
+        source_ref: activation.schemaVersion === "2" ? jsonValue(activation.source) : null,
+        profile_key: activation.schemaVersion === "2" ? activation.profileKey : "",
+        evidence_base_release_entity_id:
+          activation.schemaVersion === "1"
+            ? activation.evidenceBaseReleaseRef.reference.entityId
+            : null,
+        evidence_base_release_version_id:
+          activation.schemaVersion === "1"
+            ? activation.evidenceBaseReleaseRef.reference.versionId
+            : null,
         activation_ordinal: activation.activationOrdinal,
         generation_id: ref.reference.entityId,
         generation_version_id: ref.reference.versionId,
@@ -1072,10 +1452,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       .execute();
     if ((inserted[0]?.numInsertedOrUpdatedRows ?? 0n) === 0n) {
       // 主键即 CAS 守卫：并发事务已占用该序号，按复读结果区分幂等与冲突，绝不覆盖历史。
-      const settled = await this.#selectLatestActivationRow(scope.transaction, {
-        projectId,
-        evidenceBaseReleaseRef,
-      });
+      const settled = await this.#selectActivationFor(scope.transaction, activation);
       const mine =
         settled !== undefined &&
         sameRef(generationRowRef(settled).reference, ref.reference) &&
@@ -1150,32 +1527,45 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
 
   async #registerQueryResultInScope(
     scope: RetrievalWriteScopeV1,
-    input: {
-      readonly projectId: string;
-      readonly queryId: string;
-      readonly requestDigest: Sha256V1;
-      readonly generationRef: RetrievalGenerationRefV1;
-      readonly policyRef: RetrievalGenerationV1["identity"]["policyRef"];
-      readonly authorizationScopeDigest: Sha256V1;
-      readonly resultArtifactRef: ArtifactRefV1;
-      readonly knowledgeQueryResultRef: KnowledgeQueryResultRefV1;
-      readonly recordedAt: string;
-      readonly actorRef: string;
-      readonly authorizationContextRef: AuditAppendV1["authorizationContextRef"];
-    },
+    input: RegisterResultInput,
     auditEntryId: string,
   ): Promise<{
     readonly value: { kind: "registered"; replayed: boolean } | { kind: "idempotency-conflict" };
     readonly audit: AuditAppendV1;
   }> {
+    if ("generationRefs" in input) {
+      const refs = input.generationRefs.map(
+        (ref) => RetrievalGenerationRefV1Schema.parse(ref).reference,
+      );
+      if (!refs.length)
+        throw makePersistenceError("TRANSACTION_FAILED", "retrieval.query-generations");
+      const generations = await sql<{ project_id: string; schema_version: string }>`
+        SELECT g.project_id, g.schema_version FROM business.retrieval_generations g
+        JOIN jsonb_to_recordset(${JSON.stringify(refs)}::jsonb) AS r("entityId" text, "versionId" text)
+          ON g.generation_id = r."entityId" AND g.generation_version_id = r."versionId"`.execute(
+        scope.transaction,
+      );
+      if (
+        generations.rows.length !== refs.length ||
+        generations.rows.some(
+          (generation) =>
+            generation.schema_version !== "2" ||
+            ![input.projectId, "riskflow-system"].includes(generation.project_id),
+        )
+      )
+        throw makePersistenceError("TRANSACTION_FAILED", "retrieval.query-generations");
+    }
     const inserted = await scope.transaction
       .insertInto("business.retrieval_query_results")
       .values({
         project_id: input.projectId,
         query_id: input.queryId,
         request_digest: input.requestDigest,
-        generation_id: input.generationRef.reference.entityId,
-        generation_version_id: input.generationRef.reference.versionId,
+        schema_version: "generationRefs" in input ? "2" : "1",
+        generation_refs: "generationRefs" in input ? jsonValue(input.generationRefs) : null,
+        generation_id: "generationRef" in input ? input.generationRef.reference.entityId : null,
+        generation_version_id:
+          "generationRef" in input ? input.generationRef.reference.versionId : null,
         policy_entity_id: input.policyRef.entityId,
         policy_version_id: input.policyRef.versionId,
         authorization_scope_digest: input.authorizationScopeDigest,
@@ -1418,6 +1808,7 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
       .selectFrom("business.retrieval_activations")
       .selectAll()
       .where("project_id", "=", input.projectId)
+      .where("schema_version", "=", "1")
       .where(
         "evidence_base_release_entity_id",
         "=",
@@ -1428,6 +1819,39 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
         "=",
         input.evidenceBaseReleaseRef.reference.versionId,
       )
+      .orderBy("activation_ordinal", "desc")
+      .limit(1)
+      .executeTakeFirst();
+  }
+
+  #selectActivationFor(db: RetrievalQueryExecutorV1, activation: PersistedRetrievalActivation) {
+    return activation.schemaVersion === "1"
+      ? this.#selectLatestActivationRow(db, activation)
+      : this.#selectLatestSharedActivationRow(db, activation);
+  }
+
+  #selectLatestSharedActivationRow(
+    db: RetrievalQueryExecutorV1,
+    input: { readonly source: RetrievalCorpusSourceV2; readonly profileKey: string },
+  ) {
+    const sourceRef =
+      input.source.kind === "published-material"
+        ? input.source.publicationRef
+        : input.source.evidenceBaseReleaseRef;
+    const namespace =
+      input.source.ownerScope.kind === "system"
+        ? "riskflow-system"
+        : input.source.ownerScope.projectId;
+    return db
+      .selectFrom("business.retrieval_activations")
+      .selectAll()
+      .where("project_id", "=", namespace)
+      .where("source_kind", "=", input.source.kind)
+      .where("source_entity_id", "=", sourceRef.reference.entityId)
+      .where("source_version_id", "=", sourceRef.reference.versionId)
+      .where("schema_version", "=", "2")
+      .where("profile_key", "=", input.profileKey)
+      .where("source_ref", "=", jsonValue(input.source))
       .orderBy("activation_ordinal", "desc")
       .limit(1)
       .executeTakeFirst();
@@ -1453,14 +1877,14 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     return row;
   }
 
-  async #readEnsuredGeneration(generation: RetrievalGenerationV1): Promise<{
-    readonly generation: RetrievalGenerationV1;
-    readonly created: boolean;
-    readonly status: string;
-  }> {
+  async #readEnsuredGeneration(
+    generation: PersistedRetrievalGeneration,
+  ): Promise<EnsureGenerationResult<PersistedRetrievalGeneration>> {
     const stored =
       (await this.#selectGenerationRow(this.#db, generation.generationRef)) ??
-      (await this.#selectGenerationRowByIdentity(this.#db, generation.identity));
+      (generation.schemaVersion === "1"
+        ? await this.#selectGenerationRowByIdentity(this.#db, generation.identity)
+        : undefined);
     if (stored === undefined) {
       throw makePersistenceError("TRANSACTION_FAILED", "retrieval.generation-ensure-replay");
     }
@@ -1468,16 +1892,13 @@ export class PostgresRetrievalAdapter implements RetrievalGenerationStoreV1 {
     if (latest === undefined) {
       throw makePersistenceError("TRANSACTION_FAILED", "retrieval.generation-ensure-status");
     }
-    return { generation: generationFromRow(stored), created: false, status: latest.status };
+    return { generation: exactGenerationFromRow(stored), created: false, status: latest.status };
   }
 
   async #readActivationOutcome(
-    activation: RetrievalActivationV1,
+    activation: PersistedRetrievalActivation,
   ): Promise<{ readonly kind: "activated" } | { readonly kind: "activation-conflict" }> {
-    const current = await this.#selectLatestActivationRow(this.#db, {
-      projectId: activation.projectId,
-      evidenceBaseReleaseRef: activation.evidenceBaseReleaseRef,
-    });
+    const current = await this.#selectActivationFor(this.#db, activation);
     if (
       current !== undefined &&
       sameRef(generationRowRef(current).reference, activation.generationRef.reference) &&

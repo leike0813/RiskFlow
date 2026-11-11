@@ -28,6 +28,7 @@ import {
 import {
   DEPLOYMENT_RETRIEVAL_QUERY_TEXT_MAX_BYTES_V1,
   DeploymentRetrievalDatasetV1Schema,
+  DeploymentRetrievalDatasetV2Schema,
   DeploymentSyntheticSiteContextPackV1Schema,
 } from "../../src/deployment/schema.js";
 import type { ArtifactReadHandleV1, ArtifactStoreV1 } from "@riskflow/core/artifacts";
@@ -819,6 +820,26 @@ const budgetEntryV2 = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 
+const projectRuleCompilationPolicy = {
+  schemaVersion: "1" as const,
+  policyRef: { entityId: "project-rule-compilation-policy", versionId: "v1" },
+  graphVersion: { entityId: "project-rule-compilation-graph", versionId: "v1" },
+  definitionRef: { entityId: "project-rule-compilation-definition", versionId: "v1" },
+  incrementSchemaRef: { entityId: "project-rule-compilation-increment", versionId: "v1" },
+  validationPolicyRef: { entityId: "project-rule-compilation-validation", versionId: "v1" },
+  catalogToolRef: { entityId: "project-rule-catalog-tool", versionId: "v1" },
+  sourceToolRef: { entityId: "project-rule-source-tool", versionId: "v1" },
+  budgetPolicyRef: retrievalReviewBudget.policyRef,
+};
+
+const projectRuleCompilationEntry = (overrides: Record<string, unknown> = {}) =>
+  catalogEntry({
+    policyType: "project-rule-compilation",
+    policyRef: projectRuleCompilationPolicy.policyRef,
+    body: projectRuleCompilationPolicy,
+    ...overrides,
+  });
+
 describe("统一 harness 策略与 V2 任务预算", () => {
   const codeOf = (run: () => unknown): string | undefined => {
     try {
@@ -921,6 +942,85 @@ describe("统一 harness 策略与 V2 任务预算", () => {
     });
     if (policy.budgetPolicy.schemaVersion !== "2") throw new Error("示例必须使用 V2 预算");
     expect(reader.resolveHarnessPolicy(policy.budgetPolicy.harnessPolicyRef)).toEqual(harness);
+  });
+
+  it("工程规则编制策略按精确 ref 解析已批准预算", () => {
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([projectRuleCompilationEntry()], [budgetEntry()]),
+    );
+    const policy = reader.resolve({
+      projectId,
+      policyType: "project-rule-compilation",
+      policyRef: projectRuleCompilationPolicy.policyRef,
+    });
+    expect(policy).toEqual({
+      ...projectRuleCompilationPolicy,
+      budgetPolicy: retrievalReviewBudget,
+    });
+    expect(Object.isFrozen(policy.budgetPolicy)).toBe(true);
+  });
+
+  it("工程规则编制策略拒绝未批准条目、未知 ref 与缺失或错版预算", () => {
+    expect(() => buildCatalog([projectRuleCompilationEntry({ approval: undefined })])).toThrow();
+
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([projectRuleCompilationEntry()], [budgetEntry()]),
+    );
+    expect(
+      codeOf(() =>
+        reader.resolve({
+          projectId,
+          policyType: "project-rule-compilation",
+          policyRef: { ...projectRuleCompilationPolicy.policyRef, versionId: "v9" },
+        }),
+      ),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.missing);
+    expect(
+      codeOf(() =>
+        createDeploymentPolicyCatalogReaderV1(buildCatalog([projectRuleCompilationEntry()])),
+      ),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.missing);
+    expect(
+      codeOf(() =>
+        createDeploymentPolicyCatalogReaderV1(
+          buildCatalog(
+            [
+              projectRuleCompilationEntry({
+                body: {
+                  ...projectRuleCompilationPolicy,
+                  budgetPolicyRef: { ...retrievalReviewBudget.policyRef, versionId: "v2" },
+                },
+              }),
+            ],
+            [budgetEntry()],
+          ),
+        ),
+      ),
+    ).toBe(DEPLOYMENT_POLICY_ERROR_V1.missing);
+  });
+
+  it("工程规则编制策略保留 V2 预算的 harness 引用", () => {
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog(
+        [
+          projectRuleCompilationEntry({
+            body: { ...projectRuleCompilationPolicy, budgetPolicyRef: taskBudgetV2.policyRef },
+          }),
+          harnessEntry(),
+        ],
+        [budgetEntryV2()],
+      ),
+    );
+    const policy = reader.resolve({
+      projectId,
+      policyType: "project-rule-compilation",
+      policyRef: projectRuleCompilationPolicy.policyRef,
+    });
+    expect(policy.budgetPolicy).toEqual(taskBudgetV2);
+    if (policy.budgetPolicy.schemaVersion !== "2") throw new Error("必须引用 V2 预算");
+    expect(reader.resolveHarnessPolicy(policy.budgetPolicy.harnessPolicyRef)).toEqual(
+      harnessPolicy,
+    );
   });
 });
 
@@ -1265,6 +1365,67 @@ describe("功能验收合成输入夹具", () => {
         ...retrievalDataset,
         queries: [{ ...query, relevance: [query.relevance[0], query.relevance[0]] }],
       }),
+    ).toBe(false);
+  });
+  it("V2公共基准使用真实原文成员且拒绝重复来源和缺失合成标记", () => {
+    const source = {
+      kind: "published-material",
+      ownerScope: { kind: "system" },
+      materialId: "public-benchmark",
+      publicationRef: {
+        kind: "knowledge-release",
+        reference: { entityId: "public-release", versionId: "1" },
+      },
+      originalRef: {
+        kind: "material-original",
+        reference: { entityId: "original", versionId: "1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result",
+        reference: { entityId: "parse", versionId: "1" },
+      },
+    };
+    const raw = {
+      schemaVersion: "2",
+      ownerScope: { kind: "system" },
+      datasetRef: { entityId: "public-benchmark", versionId: "1" },
+      sources: [source],
+      syntheticSample: true,
+      sampleNotice: "合成样本、待甲方复核",
+      queries: [
+        {
+          queryId: "public-query",
+          queryText: "支护",
+          relevance: [
+            {
+              source: {
+                kind: "material-text",
+                ownerScope: source.ownerScope,
+                materialId: source.materialId,
+                publicationRef: source.publicationRef,
+                blockId: "block-1",
+                evidence: {
+                  kind: "file",
+                  originalRef: source.originalRef,
+                  parseResultRef: source.parseResultRef,
+                  locator: {
+                    sourceSegmentId: "segment-1",
+                    location: { kind: "document", pageNumber: 1, headingPath: [] },
+                  },
+                },
+              },
+              grade: 3,
+            },
+          ],
+        },
+      ],
+    };
+    expect(DeploymentRetrievalDatasetV2Schema.safeParse(raw).success).toBe(true);
+    expect(
+      DeploymentRetrievalDatasetV2Schema.safeParse({ ...raw, sources: [source, source] }).success,
+    ).toBe(false);
+    expect(
+      DeploymentRetrievalDatasetV2Schema.safeParse({ ...raw, sampleNotice: undefined }).success,
     ).toBe(false);
   });
 });

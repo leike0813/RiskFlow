@@ -18,6 +18,7 @@ import {
 } from "@riskflow/core/artifacts";
 import {
   RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
+  IdentificationGroupMemberV1Schema,
   RiskCandidateFinalizationResultRowV1Schema,
   RiskCandidateGenerationExecutionV1Schema,
   StandardizedRiskRecordWriteV1Schema,
@@ -603,6 +604,8 @@ const recordWrite = (input: {
   readonly requestDigest: string;
   readonly versionId: string;
   readonly decisionSource: "route-decision" | "review-decision";
+  readonly evidenceReferences?: StandardizedRiskRecordWriteV1["evidenceReferences"];
+  readonly sourceSegmentIds?: readonly string[];
 }): StandardizedRiskRecordWriteV1 =>
   StandardizedRiskRecordWriteV1Schema.parse({
     riskRecordId: input.riskRecordId,
@@ -640,11 +643,11 @@ const recordWrite = (input: {
     representativeCandidateRefs: [
       refOf("content-artifact", "candidate-artifact-1", `sha256:${sha("candidate-1")}`),
     ],
-    sourceSegmentIds: ["segment-1"],
+    sourceSegmentIds: input.sourceSegmentIds ?? ["segment-1"],
     mechanismEntryIds: ["mechanism-1"],
     spatialScopeRefs: [refOf("spatial-scope", "spatial-scope-c22")],
     sourceVersionRefs: [refOf("source-version", "source-version-c22")],
-    evidenceReferences: [
+    evidenceReferences: input.evidenceReferences ?? [
       {
         locator: { sourceSegmentId: "segment-1" },
         sourceVersion: { entityId: "source-version-c22", versionId: "v1" },
@@ -1168,11 +1171,48 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
   it("reads registered rows and records only for their own project and identity", async () => {
     const row = resultRowFor("route-decision", "read");
     await registerThroughTransaction(fixture!, row, "first");
+
+    // 合成公共资料证据：组内成员同时携带旧 V1 与完整 V2 file 引用，写入时不得补造来源版本。
+    const groupMember = IdentificationGroupMemberV1Schema.parse({
+      candidateId: "candidate-file-evidence",
+      candidateVersion: 1,
+      candidateRef: refOf(
+        "content-artifact",
+        "candidate-artifact-file-evidence",
+        `sha256:${sha("candidate-file-evidence")}`,
+      ),
+      workItemRef: refOf("identification-work-item", "work-item"),
+      nodeId: "process-node-1",
+      sourceSegmentIds: ["segment-1", "segment-public-1"],
+      mechanismEntryIds: ["mechanism-1"],
+      evidenceReferences: [
+        {
+          locator: { sourceSegmentId: "segment-1" },
+          sourceVersion: { entityId: "source-version-c22", versionId: "v1" },
+        },
+        {
+          kind: "file",
+          originalRef: refOf("material-original", "synthetic-public-original"),
+          parseResultRef: refOf("material-parse-result", "synthetic-public-parse"),
+          locator: {
+            sourceSegmentId: "segment-public-1",
+            location: {
+              kind: "document",
+              pageNumber: 2,
+              headingPath: ["合成资料", "风险管理"],
+            },
+          },
+        },
+      ],
+      modelConfidence: 0.8,
+    });
     const write = recordWrite({
       riskRecordId: "risk-record-read",
       versionId: sha("risk-record-version-read"),
       requestDigest: sha("risk-record-request-read"),
       decisionSource: "route-decision",
+      sourceSegmentIds: groupMember.sourceSegmentIds,
+      evidenceReferences: groupMember.evidenceReferences,
     });
     const inserted = await insertRecordsThroughTransaction(fixture!, {
       rows: [write],
@@ -1182,6 +1222,21 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
     });
     expect(inserted.failed).toBe(false);
     expect(inserted.outcome).toMatchObject({ kind: "inserted" });
+
+    const stored = await sql<{
+      evidence_references: StandardizedRiskRecordWriteV1["evidenceReferences"];
+      source_version_refs: StandardizedRiskRecordWriteV1["sourceVersionRefs"];
+    }>`
+      SELECT evidence_references, source_version_refs
+      FROM business.standardized_risk_records
+      WHERE project_id = ${PROJECT_ID} AND risk_record_id = ${write.riskRecordId}
+    `.execute(fixture!.runtime.db);
+    expect(stored.rows).toEqual([
+      {
+        evidence_references: groupMember.evidenceReferences,
+        source_version_refs: write.sourceVersionRefs,
+      },
+    ]);
 
     expect(
       await fixture!.adapter.readResult({

@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { ArtifactRefV1Schema } from "../../artifacts/schema.js";
 
-import { IdentifierSchema, IsoDateTimeSchema } from "@riskflow/contracts/common";
+import {
+  IdentifierSchema,
+  IsoDateTimeSchema,
+  VersionReferenceSchema,
+} from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
   SourceVersionRefV1Schema,
@@ -15,6 +19,7 @@ import {
   SourceSegmentLocatorV1Schema,
   SourceSegmentKindV1Schema,
   SpatialScopeRefSetV1Schema,
+  MaterialDocumentConversionInputV1Schema,
 } from "../context-source/schema.js";
 
 export const DOCUMENT_CONVERSION_SCHEMA_VERSION_V1 = "1" as const;
@@ -215,6 +220,29 @@ export const ParsedDocumentV1Schema = z.strictObject({
 });
 export type ParsedDocumentV1 = z.infer<typeof ParsedDocumentV1Schema>;
 
+const validateTextBlock = (
+  block: {
+    text: string;
+    blockId: string;
+    previousBlockId?: string | undefined;
+    nextBlockId?: string | undefined;
+  },
+  context: z.RefinementCtx,
+) => {
+  if (Array.from(block.text).length > DOCUMENT_CONVERSION_MAX_BLOCK_CODE_POINTS)
+    context.addIssue({
+      code: "custom",
+      path: ["text"],
+      message: "text block exceeds 512 code points",
+    });
+  if (block.previousBlockId === block.blockId || block.nextBlockId === block.blockId)
+    context.addIssue({
+      code: "custom",
+      path: [],
+      message: "text block pointer cannot be self-referential",
+    });
+};
+
 export const TextBlockV1Schema = z
   .strictObject({
     blockId: nonEmptyIdentifier,
@@ -229,22 +257,7 @@ export const TextBlockV1Schema = z
     coordinate: DocumentCoordinateV1Schema.optional(),
     confidence: confidenceSchema.optional(),
   })
-  .superRefine((block, context) => {
-    if (Array.from(block.text).length > DOCUMENT_CONVERSION_MAX_BLOCK_CODE_POINTS) {
-      context.addIssue({
-        code: "custom",
-        path: ["text"],
-        message: "text block exceeds 512 code points",
-      });
-    }
-    if (block.previousBlockId === block.blockId || block.nextBlockId === block.blockId) {
-      context.addIssue({
-        code: "custom",
-        path: [],
-        message: "text block pointer cannot be self-referential",
-      });
-    }
-  });
+  .superRefine(validateTextBlock);
 export type TextBlockV1 = z.infer<typeof TextBlockV1Schema>;
 
 export const StructureEntityTypeV1Schema = z.enum([
@@ -401,6 +414,67 @@ export const StructuredDocumentJsonLdV1Schema = z.strictObject({
   processSteps: z.array(ProcessStepV1Schema).optional(),
 });
 export type StructuredDocumentJsonLdV1 = z.infer<typeof StructuredDocumentJsonLdV1Schema>;
+
+const { sourceVersionRef: _blockVersion, ...materialTextBlockFields } = TextBlockV1Schema.shape;
+const { sourceVersionRef: _relationVersion, ...materialRelationFields } =
+  StructureRelationV1Schema.shape;
+const { sourceVersionRef: _evidenceVersion, ...materialEvidenceFields } =
+  EvidenceFragmentV1Schema.shape;
+const { spatialScopeRefs: _segmentScopes, ...materialSegmentFields } =
+  SourceSegmentDraftV1Schema.shape;
+void [_blockVersion, _relationVersion, _evidenceVersion, _segmentScopes];
+export const MaterialTextBlockV2Schema = z
+  .strictObject(materialTextBlockFields)
+  .superRefine(validateTextBlock);
+export type MaterialTextBlockV2 = z.infer<typeof MaterialTextBlockV2Schema>;
+export const MaterialDocumentMetadataV2Schema = z.strictObject({
+  binding: MaterialDocumentConversionInputV1Schema,
+  segmentSetRef: VersionReferenceSchema,
+  mediaType: nonEmptyIdentifier,
+});
+export const NormalizedMaterialDocumentV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
+  inputKind: DocumentInputKindV1Schema,
+  sourceId: identifierPart,
+  metadata: MaterialDocumentMetadataV2Schema,
+  textBlocks: z.array(MaterialTextBlockV2Schema).min(1).max(DOCUMENT_CONVERSION_MAX_TEXT_BLOCKS),
+  entities: NormalizedDocumentV1Schema.shape.entities,
+  relations: z
+    .array(z.strictObject(materialRelationFields))
+    .max(DOCUMENT_CONVERSION_MAX_BLOCKS * 2),
+  evidenceFragments: z
+    .array(z.strictObject(materialEvidenceFields))
+    .min(1)
+    .max(DOCUMENT_CONVERSION_MAX_TEXT_BLOCKS),
+  sourceSegments: z
+    .array(z.strictObject(materialSegmentFields))
+    .min(1)
+    .max(DOCUMENT_CONVERSION_MAX_BLOCKS),
+  pageExtents: pageExtentsSchema.optional(),
+  tableFields: NormalizedDocumentV1Schema.shape.tableFields,
+  processSteps: NormalizedDocumentV1Schema.shape.processSteps,
+  statistics: DocumentConversionStatisticsV1Schema,
+});
+export type NormalizedMaterialDocumentV2 = z.infer<typeof NormalizedMaterialDocumentV2Schema>;
+export const StructuredDocumentJsonLdV2Schema = NormalizedMaterialDocumentV2Schema.omit({
+  inputKind: true,
+  statistics: true,
+}).extend({
+  "@context": z.strictObject({
+    "@version": z.literal(1.1),
+    riskflow: z.literal("urn:riskflow:structured-document:v2#"),
+  }),
+  "@id": nonEmptyIdentifier,
+  "@type": z.literal("riskflow:StructuredDocument"),
+});
+export type StructuredDocumentJsonLdV2 = z.infer<typeof StructuredDocumentJsonLdV2Schema>;
+export const PersistedStructuredDocumentJsonLdSchema = z.discriminatedUnion("schemaVersion", [
+  StructuredDocumentJsonLdV1Schema,
+  StructuredDocumentJsonLdV2Schema,
+]);
+export type PersistedStructuredDocumentJsonLd = z.infer<
+  typeof PersistedStructuredDocumentJsonLdSchema
+>;
 
 export const NormalizedDocumentResultV1Schema = z.strictObject({
   document: NormalizedDocumentV1Schema,

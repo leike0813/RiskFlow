@@ -6,6 +6,9 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  MaterialParseResultRefV1Schema,
+  MaterialOriginalRefV1Schema,
+  OwnerScopeV2Schema,
 } from "@riskflow/contracts/common";
 import { ApplicabilityMetadataSchema, ScalarValueSchema } from "@riskflow/contracts/records";
 import {
@@ -260,6 +263,29 @@ export const SourceProcessingInputV1Schema = z.strictObject({
 });
 export type SourceProcessingInputV1 = z.infer<typeof SourceProcessingInputV1Schema>;
 
+export const MaterialDocumentConversionInputV1Schema = z
+  .strictObject({
+    ownerScope: OwnerScopeV2Schema,
+    materialId: IdentifierSchema,
+    originalRef: MaterialOriginalRefV1Schema,
+    parseResultRef: MaterialParseResultRefV1Schema,
+    sourceArtifactRef: ContentArtifactRefV1Schema,
+    parserRef: VersionReferenceSchema,
+    policyRef: VersionReferenceSchema,
+    spatialScopeRefs: SpatialScopeRefSetV1Schema.optional(),
+  })
+  .superRefine((input, context) => {
+    if ((input.ownerScope.kind === "project") !== (input.spatialScopeRefs !== undefined))
+      context.addIssue({
+        code: "custom",
+        path: ["spatialScopeRefs"],
+        message: "project material requires real spatial scopes; system material has none",
+      });
+  });
+export type MaterialDocumentConversionInputV1 = z.infer<
+  typeof MaterialDocumentConversionInputV1Schema
+>;
+
 export const SegmentIndexRangeV1Schema = z
   .strictObject({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() })
   .superRefine((value, context) => {
@@ -330,6 +356,7 @@ export const SourceSegmentSetV1Schema = z
   .strictObject({
     sourceSegmentSetRef: SourceSegmentSetRefV1Schema,
     sourceVersionRef: SourceVersionRefV1Schema,
+    materialParseResultRef: MaterialParseResultRefV1Schema.optional(),
     sourceId: component,
     segments: z.array(SourceSegmentV1Schema).min(1).max(CONTEXT_SOURCE_MAX_SEGMENTS),
     recordedAt: IsoDateTimeSchema,
@@ -410,6 +437,7 @@ export type EngineeringContextRevisionCommandV1 = z.infer<
 export const RegisterSourceSegmentSetCommandV1Schema = z.strictObject({
   ...commandBase,
   sourceVersionRef: SourceVersionRefV1Schema,
+  materialParseResultRef: MaterialParseResultRefV1Schema.optional(),
   sourceId: component,
   segments: z.array(SourceSegmentV1Schema).min(1).max(CONTEXT_SOURCE_MAX_SEGMENTS),
 });

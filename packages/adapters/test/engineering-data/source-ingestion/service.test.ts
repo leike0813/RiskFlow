@@ -417,6 +417,7 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
     return {
       batch,
       bodyRef,
+      body,
       reference: {
         kind: "draft-item" as const,
         batchId: options.batchId,
@@ -476,8 +477,14 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
       confirmDraft: async ({ source, commandId }) => {
         confirmedDrafts.push({ sourceKey: source.sourceKey, commandId });
         return {
-          kind: "source-version",
-          reference: { entityId: `source-version-${source.sourceKey}`, versionId: "1" },
+          sourceVersionRef: {
+            kind: "source-version",
+            reference: { entityId: `source-version-${source.sourceKey}`, versionId: "1" },
+          },
+          conversionRef: {
+            kind: "structured-document-conversion",
+            reference: { entityId: `source-parse-${source.sourceKey}`, versionId: "1" },
+          },
         };
       },
       ...overrides,
@@ -540,6 +547,94 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
       code: "ARTIFACT_INPUT_INVALID",
       stage: "source-ingestion.agent-not-completed",
     });
+  });
+
+  it("草稿重解析后既有工作区仍读取原正文，新分析不能冒用旧引用", async () => {
+    const isolated = makeService({ policy: undefined, startTask: undefined });
+    const draft = await seedDraft({ batchId: nextId("reparse-draft"), itemId: "item" });
+    const workspaceId = nextId("frozen-workspace");
+    await isolated.executeAuthorized(
+      command({
+        kind: "analyze",
+        workspaceId,
+        sources: [draft.reference],
+        relatedSources: [],
+      }),
+      ownerAuthorization(),
+    );
+    const nextBody = SourceIngestionDraftBodyV1Schema.parse({
+      ...draft.body,
+      parsedBody: {
+        ...draft.body.parsedBody,
+        blocks: draft.body.parsedBody.blocks.map((block) =>
+          block.blockId === "cell-table-1-2-4" ? { ...block, text: "99.9" } : block,
+        ),
+      },
+    });
+    const newBodyRef = await putArtifact(
+      nextId("new-parse"),
+      JSON.stringify(nextBody),
+      "source-ingestion.draft-body",
+    );
+    const stored = await fixture.runtime.db
+      .selectFrom("business.source_import_batches")
+      .select("state")
+      .where("batch_id", "=", draft.batch.batchId)
+      .executeTakeFirstOrThrow();
+    const state = stored.state as unknown as { batch: unknown; private: unknown };
+    await fixture.runtime.db
+      .updateTable("business.source_import_batches")
+      .set({
+        revision: 2,
+        state: json({
+          batch: {
+            ...draft.batch,
+            revision: 2,
+            items: draft.batch.items.map((item) => ({ ...item, parsedBodyRef: newBodyRef })),
+          },
+          private: state.private,
+        }),
+      })
+      .where("batch_id", "=", draft.batch.batchId)
+      .execute();
+    const slice = sliceOf(
+      await isolated.read(
+        query({ kind: "source-slice", workspaceId, sourceKey: "1", tableId: "table-1" }),
+      ),
+    );
+    expect(slice.cells.some((cell) => cell.text === "1O.5")).toBe(true);
+    await expect(
+      isolated.executeAuthorized(
+        command({
+          kind: "analyze",
+          workspaceId: nextId("stale-workspace"),
+          sources: [draft.reference],
+          relatedSources: [],
+        }),
+        ownerAuthorization(),
+      ),
+    ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+    const newerWorkspace = nextId("newer-workspace");
+    await isolated.executeAuthorized(
+      command({
+        kind: "analyze",
+        workspaceId: newerWorkspace,
+        sources: [{ ...draft.reference, parsedBodyRef: newBodyRef }],
+        relatedSources: [],
+      }),
+      ownerAuthorization(),
+    );
+    const newer = sliceOf(
+      await isolated.read(
+        query({
+          kind: "source-slice",
+          workspaceId: newerWorkspace,
+          sourceKey: "1",
+          tableId: "table-1",
+        }),
+      ),
+    );
+    expect(newer.cells.some((cell) => cell.text === "99.9")).toBe(true);
   });
 
   it.each(["running", "terminal-failure"])("Agent 为 %s 时不能保存或确认方案", async (status) => {
@@ -726,6 +821,10 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
           kind: "source-version",
           reference: { entityId: "source-version-1", versionId: "1" },
         },
+        conversionRef: {
+          kind: "structured-document-conversion",
+          reference: { entityId: "source-parse-1", versionId: "1" },
+        },
       },
     ]);
     expect(prepared?.rows[0]).toMatchObject({
@@ -834,7 +933,13 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
           failAfterRegistration = false;
           throw new Error("simulated interruption after registration");
         }
-        return result;
+        return {
+          sourceVersionRef: result,
+          conversionRef: {
+            kind: "structured-document-conversion",
+            reference: { entityId: "registered-parse", versionId: "1" },
+          },
+        };
       },
     });
     const draft = await seedDraft({ batchId: nextId("recovery-batch"), itemId: "item" });

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Kysely } from "kysely";
 
 import type {
   AuthorizationContextV1,
@@ -21,8 +22,10 @@ import {
 
 import {
   createPostgresKnowledgeGovernanceReadAdapter,
+  PostgresMaterialPublicationReaderV1,
   type PostgresKnowledgeGovernanceReadAdapter,
 } from "../../src/knowledge-governance/index.js";
+import type { PostgresDatabase } from "../../src/postgres/types.js";
 // C17 同一类正文的两种真实登记用途码：治理读必须按 manifest 原用途读取，不接受自造码。
 import {
   IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
@@ -1791,5 +1794,404 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
     if (databaseFailure.kind === "failed") {
       expect(databaseFailure.error).toMatchObject({ code: "TRANSIENT_FAILURE", retryable: true });
     }
+  });
+});
+
+// ── C16 资料发布读模型 ────────────────────────────────────────────────────────
+// 下列种子只登记"已登记的发布事实"，用于验证读模型如何解释这些事实；它们不代表
+// 正式发布流程、人工复核或甲方审批已真实执行。
+const materialPublicationProject = "riskflow-system";
+const materialPublicationActor = "system-registrar";
+const materialPublicationRecordedAt = "2030-01-01T00:00:00.000Z";
+const materialPublicationAuthorizationRef = JSON.stringify({
+  kind: "authorization-context",
+  reference: { entityId: "authorization-material-publication", versionId: "1" },
+});
+const materialPublicationDigest = "d".repeat(64);
+const materialPublicationEvidence = JSON.stringify([
+  {
+    locator: { sourceSegmentId: "MP-S1-SEG1" },
+    sourceVersion: { entityId: "mp-s1", versionId: "1" },
+  },
+]);
+
+/** 一次登记发布的来源：普通人工复核与甲方预置包审批互斥，且都由发布行自身登记。 */
+type MaterialPublicationSeed = {
+  readonly materialId: string;
+  readonly releaseId: string;
+  readonly originalId: string;
+  readonly originalVersionId: string;
+  readonly effectiveFrom: string;
+  /** 是否登记明确的停用决定。 */
+  readonly deactivated?: boolean;
+} & (
+  | { readonly approval: { readonly kind: "human-review"; readonly decisionId: string } }
+  | {
+      readonly approval: {
+        readonly kind: "preapproved-package";
+        readonly packageId: string;
+        readonly approvalRecord: string;
+        readonly approvedBy: string;
+        readonly approvedAt: string;
+      };
+    }
+);
+
+const seedMaterialDefinition = async (
+  db: Kysely<PostgresDatabase>,
+  materialId: string,
+): Promise<void> => {
+  const definitionId = `def-${materialId}`;
+  const auditEntryId = `audit-${definitionId}`;
+  const commandId = `cmd-${definitionId}`;
+  const definitionRef = JSON.stringify({ entityId: definitionId, versionId: "1" });
+  await db
+    .insertInto("audit.entries")
+    .values({
+      audit_entry_id: auditEntryId,
+      project_id: materialPublicationProject,
+      action: "knowledge-modeling.material-publication.register",
+      target_ref: definitionRef,
+      actor_ref: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      version_ref: definitionRef,
+      occurred_at: materialPublicationRecordedAt,
+      recorded_at: materialPublicationRecordedAt,
+      persisted_at: materialPublicationRecordedAt,
+      command_id: commandId,
+      idempotency_key: commandId,
+      run_id: null,
+      thread_id: null,
+      reason_ref: null,
+    })
+    .execute();
+  await db
+    .insertInto("business.command_receipts")
+    .values({
+      project_id: materialPublicationProject,
+      command_kind: "knowledge-modeling.definition.register",
+      idempotency_key: commandId,
+      command_id: commandId,
+      payload_sha256: materialPublicationDigest,
+      result_ref: JSON.stringify({
+        kind: "knowledge-definition",
+        reference: { entityId: definitionId, versionId: "1" },
+      }),
+      audit_entry_id: auditEntryId,
+      event_ids: [],
+      actor_ref: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      run_id: null,
+      thread_id: null,
+      completed_at: materialPublicationRecordedAt,
+      created_at: materialPublicationRecordedAt,
+    })
+    .execute();
+  await db
+    .insertInto("business.knowledge_definitions" as never)
+    .values({
+      definition_id: definitionId,
+      version_id: "1",
+      project_id: materialPublicationProject,
+      definition_type: "material-publication",
+      owner_kind: "system",
+      subject_key: materialId,
+      created_by: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      command_id: commandId,
+      audit_entry_id: auditEntryId,
+      created_at: materialPublicationRecordedAt,
+      occurred_at: materialPublicationRecordedAt,
+      recorded_at: materialPublicationRecordedAt,
+      persisted_at: materialPublicationRecordedAt,
+    } as never)
+    .execute();
+};
+
+const seedMaterialPublication = async (
+  db: Kysely<PostgresDatabase>,
+  seed: MaterialPublicationSeed,
+): Promise<void> => {
+  const definitionId = `def-${seed.materialId}`;
+  // 定义与它的全部发布行共享同一次登记命令，避免为每条发布重复整套命令事实。
+  const auditEntryId = `audit-${definitionId}`;
+  const commandId = `cmd-${definitionId}`;
+  const revisionId = `rev-${seed.releaseId}`;
+  const publicationOrigin =
+    seed.approval.kind === "preapproved-package"
+      ? {
+          kind: "preapproved-package",
+          packageRef: {
+            kind: "content-artifact",
+            reference: { entityId: seed.approval.packageId, versionId: "1" },
+          },
+          approvalRecord: seed.approval.approvalRecord,
+          approvedBy: seed.approval.approvedBy,
+          approvedAt: seed.approval.approvedAt,
+          registeredBy: materialPublicationActor,
+        }
+      : null;
+  await db
+    .insertInto("business.knowledge_revisions" as never)
+    .values({
+      revision_id: revisionId,
+      version_id: "1",
+      definition_id: definitionId,
+      definition_version_id: "1",
+      project_id: materialPublicationProject,
+      definition_type: "material-publication",
+      candidate_artifact_entity_id: `art-${seed.releaseId}`,
+      candidate_artifact_version_id: "1",
+      candidate_artifact_ref: JSON.stringify({
+        kind: "content-artifact",
+        reference: { entityId: `art-${seed.releaseId}`, versionId: "1" },
+      }),
+      evidence_references: materialPublicationEvidence,
+      base_release_ref: null,
+      base_revision_ref: null,
+      artifact_identity_digest: materialPublicationDigest,
+      command_id: commandId,
+      actor_ref: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      audit_entry_id: auditEntryId,
+      occurred_at: materialPublicationRecordedAt,
+      recorded_at: materialPublicationRecordedAt,
+      persisted_at: materialPublicationRecordedAt,
+    } as never)
+    .execute();
+  await db
+    .insertInto("business.knowledge_releases" as never)
+    .values({
+      release_id: seed.releaseId,
+      version_id: "1",
+      definition_id: definitionId,
+      definition_version_id: "1",
+      project_id: materialPublicationProject,
+      definition_type: "material-publication",
+      revision_id: revisionId,
+      revision_version_id: "1",
+      revision_ref: JSON.stringify({
+        kind: "knowledge-revision",
+        reference: { entityId: revisionId, versionId: "1" },
+      }),
+      review_task_ref:
+        seed.approval.kind === "preapproved-package"
+          ? null
+          : JSON.stringify({
+              kind: "review-task",
+              reference: { entityId: `rt-${seed.releaseId}`, versionId: "1" },
+            }),
+      review_decision_ref:
+        seed.approval.kind === "preapproved-package"
+          ? null
+          : JSON.stringify({
+              kind: "review-decision",
+              reference: { entityId: seed.approval.decisionId, versionId: "1" },
+            }),
+      material_publication_source: JSON.stringify({
+        materialId: seed.materialId,
+        originalRef: {
+          kind: "material-original",
+          reference: { entityId: seed.originalId, versionId: seed.originalVersionId },
+        },
+        parseResultRef: {
+          kind: "material-parse-result",
+          reference: { entityId: `pr-${seed.releaseId}`, versionId: "1" },
+        },
+        visibility: { kind: "library-shared" },
+      }),
+      publication_origin: publicationOrigin === null ? null : JSON.stringify(publicationOrigin),
+      effective_from: seed.effectiveFrom,
+      restored_from_release_ref: null,
+      reason_code: null,
+      command_id: commandId,
+      actor_ref: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      audit_entry_id: auditEntryId,
+      occurred_at: materialPublicationRecordedAt,
+      recorded_at: materialPublicationRecordedAt,
+      persisted_at: materialPublicationRecordedAt,
+    } as never)
+    .execute();
+  if (seed.deactivated !== true) return;
+  await db
+    .insertInto("business.knowledge_release_decisions" as never)
+    .values({
+      decision_id: `dec-${seed.releaseId}`,
+      version_id: "1",
+      release_id: seed.releaseId,
+      release_version_id: "1",
+      project_id: materialPublicationProject,
+      definition_id: definitionId,
+      release_ref: JSON.stringify({
+        kind: "knowledge-release",
+        reference: { entityId: seed.releaseId, versionId: "1" },
+      }),
+      decision: "deactivated",
+      reason_code: "superseded",
+      command_id: commandId,
+      actor_ref: materialPublicationActor,
+      authorization_context_ref: materialPublicationAuthorizationRef,
+      audit_entry_id: auditEntryId,
+      occurred_at: materialPublicationRecordedAt,
+      recorded_at: materialPublicationRecordedAt,
+      persisted_at: materialPublicationRecordedAt,
+    } as never)
+    .execute();
+};
+
+const materialPublicationSeeds: readonly MaterialPublicationSeed[] = [
+  // mat-alpha：同一资料两代原件，v2 上架后按精确原件仍读到 v1 原记录。
+  {
+    materialId: "mat-alpha",
+    releaseId: "rel-alpha-1",
+    originalId: "orig-alpha",
+    originalVersionId: "1",
+    effectiveFrom: "2030-01-02T00:00:00.000Z",
+    approval: { kind: "human-review", decisionId: "rd-alpha-1" },
+  },
+  {
+    materialId: "mat-alpha",
+    releaseId: "rel-alpha-2",
+    originalId: "orig-alpha",
+    originalVersionId: "2",
+    effectiveFrom: "2030-01-05T00:00:00.000Z",
+    approval: { kind: "human-review", decisionId: "rd-alpha-2" },
+  },
+  // mat-beta：最新一次发布被明确停用，旧版不得回退顶上；它同时是最新可见发布，
+  // 用来验证读取 mat-alpha 时不会串到另一个 material subject。
+  {
+    materialId: "mat-beta",
+    releaseId: "rel-beta-1",
+    originalId: "orig-beta",
+    originalVersionId: "1",
+    effectiveFrom: "2030-01-02T00:00:00.000Z",
+    approval: { kind: "human-review", decisionId: "rd-beta-1" },
+  },
+  {
+    materialId: "mat-beta",
+    releaseId: "rel-beta-2",
+    originalId: "orig-beta",
+    originalVersionId: "2",
+    effectiveFrom: "2030-01-06T00:00:00.000Z",
+    approval: { kind: "human-review", decisionId: "rd-beta-2" },
+    deactivated: true,
+  },
+  // mat-gamma：已登记但尚未到生效时间。
+  {
+    materialId: "mat-gamma",
+    releaseId: "rel-gamma-1",
+    originalId: "orig-gamma",
+    originalVersionId: "1",
+    effectiveFrom: "2030-01-20T00:00:00.000Z",
+    approval: { kind: "human-review", decisionId: "rd-gamma-1" },
+  },
+  // mat-epsilon：甲方预置包审批来源。
+  {
+    materialId: "mat-epsilon",
+    releaseId: "rel-epsilon-1",
+    originalId: "orig-epsilon",
+    originalVersionId: "1",
+    effectiveFrom: "2030-01-03T00:00:00.000Z",
+    approval: {
+      kind: "preapproved-package",
+      packageId: "pkg-epsilon",
+      approvalRecord: "甲方预置资料包审批单 MP-001",
+      approvedBy: "party-a-approver",
+      approvedAt: "2029-12-01T00:00:00.000Z",
+    },
+  },
+];
+
+describe("C16 资料发布读模型（合成登记事实）", () => {
+  let fixture: KnowledgeGovernancePostgresFixture;
+  let db: Kysely<PostgresDatabase>;
+  let reader: PostgresMaterialPublicationReaderV1;
+
+  beforeAll(async () => {
+    fixture = await startKnowledgeGovernanceFixture();
+    db = fixture.runtime.db;
+    for (const materialId of new Set(materialPublicationSeeds.map((seed) => seed.materialId))) {
+      await seedMaterialDefinition(db, materialId);
+    }
+    for (const seed of materialPublicationSeeds) {
+      await seedMaterialPublication(db, seed);
+    }
+    reader = new PostgresMaterialPublicationReaderV1(
+      db,
+      () => new Date("2030-01-10T00:00:00.000Z"),
+    );
+  }, 240_000);
+
+  afterAll(async () => {
+    await fixture?.close();
+  }, 60_000);
+
+  it("同类型不同 material subject 各读各的发布，不串读", async () => {
+    const alpha = await reader.readCurrentPublication("mat-alpha");
+    expect(alpha?.publicationRef.reference.entityId).toBe("rel-alpha-2");
+    const beta = await reader.readCurrentPublication("mat-beta");
+    expect(beta?.publicationRef.reference.entityId).toBe("rel-beta-2");
+    expect(await reader.readCurrentPublication("mat-unknown")).toBeUndefined();
+  });
+
+  it("v2 上架后按精确原件仍读到 v1 原记录", async () => {
+    const current = await reader.readCurrentPublication("mat-alpha");
+    expect(current?.publicationRef.reference.entityId).toBe("rel-alpha-2");
+    const first = await reader.readPublicationForOriginal("mat-alpha", {
+      kind: "material-original",
+      reference: { entityId: "orig-alpha", versionId: "1" },
+    });
+    expect(first?.publicationRef.reference.entityId).toBe("rel-alpha-1");
+    expect(first?.originalRef.reference.versionId).toBe("1");
+    expect(
+      (
+        await reader.readPublication({
+          kind: "knowledge-release",
+          reference: { entityId: "rel-alpha-1", versionId: "1" },
+        })
+      )?.publicationRef,
+    ).toEqual(first?.publicationRef);
+  });
+
+  it("明确停用的发布返回 withdrawn，且不回退旧版", async () => {
+    const current = await reader.readCurrentPublication("mat-beta");
+    expect(current?.status).toBe("withdrawn");
+    expect(current?.publicationRef.reference.entityId).toBe("rel-beta-2");
+    expect((await reader.readPublication(current!.publicationRef))?.status).toBe("withdrawn");
+  });
+
+  it("未到生效时间的发布不暴露", async () => {
+    expect(await reader.readCurrentPublication("mat-gamma")).toBeUndefined();
+    const afterEffective = new PostgresMaterialPublicationReaderV1(
+      db,
+      () => new Date("2030-01-25T00:00:00.000Z"),
+    );
+    const published = await afterEffective.readCurrentPublication("mat-gamma");
+    expect(published?.publicationRef.reference.entityId).toBe("rel-gamma-1");
+  });
+
+  it("普通人工复核返回真实复核决定引用", async () => {
+    const alpha = await reader.readCurrentPublication("mat-alpha");
+    expect(alpha?.approval).toEqual({
+      kind: "user-confirmed",
+      decisionRef: { entityId: "rd-alpha-2", versionId: "1" },
+    });
+  });
+
+  it("预置包审批返回真实包审批，且不伪造复核决定", async () => {
+    const epsilon = await reader.readCurrentPublication("mat-epsilon");
+    expect(epsilon?.approval).toEqual({
+      kind: "preapproved-package",
+      packageRef: {
+        kind: "content-artifact",
+        reference: { entityId: "pkg-epsilon", versionId: "1" },
+      },
+      approvalRecord: "甲方预置资料包审批单 MP-001",
+      approvedBy: "party-a-approver",
+      approvedAt: "2029-12-01T00:00:00.000Z",
+      registeredBy: "system-registrar",
+    });
+    expect(epsilon?.approval).not.toHaveProperty("decisionRef");
   });
 });

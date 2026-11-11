@@ -23,6 +23,7 @@ import type { AtomicCommandV1, AtomicCommitV1 } from "@riskflow/core/persistence
 import {
   authorizationScopeDigest,
   HybridRetrievalResultPayloadV1Schema,
+  HybridRetrievalResultPayloadV2Schema,
   type HybridRetrievalResultPayloadV1,
 } from "@riskflow/core/retrieval";
 import {
@@ -525,6 +526,7 @@ describe("C32 PostgreSQL knowledge retrieval read adapter", () => {
       authorization,
       requestDigest,
     });
+
     const { access, register } = accessDouble();
     register(authorization);
     const adapter = adapterWith(access, undefined);
@@ -554,6 +556,81 @@ describe("C32 PostgreSQL knowledge retrieval read adapter", () => {
       retrievalEvidenceBaseReleaseRef: refOf("knowledge-release", "evidence-base-release"),
     });
   }, 90_000);
+
+  it("V2混合结果保留公共发布、原件、解析与真实块身份", async () => {
+    const authorization = retrievalAuthorization();
+    const requestDigest = sha("c32-public-hybrid-request");
+    const legacy = hybridPayload(authorization, requestDigest);
+    const {
+      generationRef,
+      evidenceBaseReleaseRef: _base,
+      memberReleaseRefs: _members,
+      ...base
+    } = legacy;
+    void _base;
+    void _members;
+    const oldHit = legacy.hits[0]!;
+    const payload = HybridRetrievalResultPayloadV2Schema.parse({
+      ...base,
+      schemaVersion: "2",
+      generationRefs: [generationRef],
+      visibleMembersRef: refOf("content-artifact", "visible-members", `sha256:${sha("visible")}`),
+      hits: [
+        {
+          memberRef: oldHit.memberRef,
+          generationRef,
+          rank: oldHit.rank,
+          fusionScore: oldHit.fusionScore,
+          denseContribution: oldHit.denseContribution,
+          bm25Contribution: oldHit.bm25Contribution,
+          contentDigest: oldHit.contentDigest,
+          source: {
+            kind: "material-text",
+            ownerScope: { kind: "system" },
+            materialId: "synthetic-public",
+            publicationRef: refOf("knowledge-release", "synthetic-public-release"),
+            blockId: "block-1",
+            evidence: {
+              kind: "file",
+              originalRef: refOf("material-original", "public-original"),
+              parseResultRef: refOf("material-parse-result", "public-parse"),
+              locator: {
+                sourceSegmentId: "public-segment",
+                location: { kind: "document", pageNumber: 1, headingPath: ["合成规范"] },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const artifactRef = await putArtifact(fixture!, {
+      artifactId: "public-hybrid-result",
+      purposeCode: "hybrid-retrieval-query-result",
+      content: Buffer.from(JSON.stringify(payload)),
+      authorization,
+    });
+    const { access, register } = accessDouble();
+    register(authorization);
+    const adapter = adapterWith(access, {
+      requestDigest,
+      knowledgeQueryResultRef: payload.knowledgeQueryResultRef,
+      resultArtifactRef: artifactRef,
+    });
+    expect(
+      await adapter.read(
+        queryFor("c32-read-public", payload.knowledgeQueryResultRef, authorization),
+      ),
+    ).toMatchObject({
+      kind: "succeeded",
+      result: {
+        kind: "hybrid-evidence",
+        schemaVersion: "2",
+        generationRefs: [generationRef],
+        visibleMembersRef: payload.visibleMembersRef,
+        hits: [{ source: payload.hits[0]!.source }],
+      },
+    });
+  });
 
   it("引用不存在、类型不符与越权同形失败（授权摘要漂移不再拒绝）", async () => {
     const authorization = retrievalAuthorization({ policyVersion: "v-failure" });

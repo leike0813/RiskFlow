@@ -1,11 +1,16 @@
 import { z } from "zod";
-import { IdentifierSchema, IsoDateTimeSchema } from "../common/index.js";
+import {
+  IdentifierSchema,
+  IsoDateTimeSchema,
+  MaterialParseResultRefV1Schema,
+} from "../common/index.js";
 import {
   SourceVersionRefV1Schema,
   ContentArtifactRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
 } from "../ports/index.js";
 import { SourceWorkspaceMetadataV1Schema } from "./source-metadata.js";
+import { MaterialMetadataInputV1Schema } from "../materials/index.js";
 export {
   SourceWorkspaceMetadataV1Schema,
   type SourceWorkspaceMetadataV1,
@@ -104,7 +109,8 @@ export const SourceImportCommandPayloadV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("revise-source"),
     sourceVersionRef: SourceVersionRefV1Schema,
-    metadata: SourceWorkspaceMetadataV1Schema,
+    expectedRevision: z.number().int().positive(),
+    metadata: MaterialMetadataInputV1Schema,
   }),
 ]);
 const commandEnvelope = {
@@ -157,10 +163,15 @@ export const SourceDocumentQueryV1Schema = z.strictObject({
       sourceItemId: IdentifierSchema,
       cursor: text.optional(),
     }),
-    z.strictObject({ kind: z.literal("metadata"), ...sourceTarget }),
+    z.strictObject({
+      kind: z.literal("metadata"),
+      ...sourceTarget,
+      metadataRevision: z.number().int().positive().optional(),
+    }),
     z.strictObject({
       kind: z.literal("content"),
       ...sourceTarget,
+      parseResultRef: MaterialParseResultRefV1Schema.optional(),
       cursor: text.optional(),
       sourceSegmentId: text.optional(),
       tableId: text.optional(),
@@ -210,6 +221,8 @@ export const SourceDocumentBlockV1Schema = z.strictObject({
 export type SourceDocumentBlockV1 = z.infer<typeof SourceDocumentBlockV1Schema>;
 export const SourceDocumentLibraryItemV1Schema = z.strictObject({
   sourceItemId: IdentifierSchema,
+  revision: z.number().int().positive(),
+  metadataRevision: z.number().int().positive(),
   sourceVersionRef: SourceVersionRefV1Schema,
   versionSequence: z.number().int().positive(),
   previousSourceVersionRef: SourceVersionRefV1Schema.optional(),
@@ -240,6 +253,7 @@ export const SourceDocumentResultV1Schema = z.strictObject({
     z.strictObject({
       kind: z.literal("content"),
       sourceVersionRef: SourceVersionRefV1Schema,
+      parseResultRef: MaterialParseResultRefV1Schema.optional(),
       blocks: z.array(SourceDocumentBlockV1Schema).max(50),
       nextCursor: text.optional(),
       totalBlocks: z.number().int().nonnegative(),

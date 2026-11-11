@@ -1,4 +1,10 @@
 import { TextDecoder } from "node:util";
+import {
+  MaterialParseResultRefV1Schema,
+  type MaterialParseResultRefV1,
+} from "@riskflow/contracts/common";
+import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
+import { MaterialMetadataRevisionV1Schema } from "@riskflow/contracts/materials";
 
 import { sql, type Kysely } from "kysely";
 
@@ -31,7 +37,6 @@ import {
 } from "@riskflow/core/artifacts";
 import {
   SourceDeliveryDescriptorV1Schema,
-  SourceMetadataV1Schema,
   type SourceProcessingInputV1,
 } from "@riskflow/core/engineering-data/context-source";
 import {
@@ -77,10 +82,8 @@ interface DocumentSourceVersionRow {
 interface DocumentDeliveryRow {
   source_delivery_id: string;
   project_id: string;
-  source_name: string;
   source_category: string;
   descriptor: JsonColumn;
-  source_metadata: JsonColumn;
   occurred_at: Date;
 }
 
@@ -103,12 +106,11 @@ type DocumentRow = Pick<
   | "previous_source_version_id"
   | "recorded_at"
 > &
-  Pick<
-    DocumentDeliveryRow,
-    "source_name" | "source_category" | "descriptor" | "source_metadata" | "occurred_at"
-  > & {
+  Pick<DocumentDeliveryRow, "source_category" | "descriptor" | "occurred_at"> & {
     conversion_status: string | null;
     source_segment_count: number;
+    material_revision: number;
+    material_metadata: JsonColumn;
   };
 
 export interface SourceDocumentReaderOptionsV1 {
@@ -140,7 +142,11 @@ const latestConversionStatus = sql<string | null>`(
   FROM business.structured_document_conversions AS conversion
   WHERE conversion.project_id = version.project_id
     AND conversion.source_version_ref = version.source_version_ref
-  ORDER BY conversion.completed_at DESC, conversion.conversion_id COLLATE "C" DESC,
+  ORDER BY (conversion.status = 'succeeded') DESC,
+    (SELECT p.request_sequence FROM business.material_parse_results p
+      WHERE p.owner_namespace = conversion.project_id AND p.parse_result_id = conversion.conversion_id
+        AND p.version_id = conversion.version_id) DESC NULLS LAST,
+    conversion.started_at DESC, conversion.conversion_id COLLATE "C" DESC,
     conversion.version_id COLLATE "C" DESC
   LIMIT 1
 )`;
@@ -150,6 +156,14 @@ const sourceSegmentCount = sql<number>`(
   FROM business.source_segments AS segment
   WHERE segment.project_id = version.project_id
     AND segment.source_version_id = version.source_version_id
+    AND segment.source_segment_set_id = coalesce((SELECT c.source_segment_set_ref#>>'{reference,entityId}'
+      FROM business.structured_document_conversions c LEFT JOIN business.material_parse_results p
+        ON p.owner_namespace = c.project_id AND p.parse_result_id = c.conversion_id AND p.version_id = c.version_id
+      WHERE c.project_id = version.project_id AND c.source_version_ref = version.source_version_ref AND c.status = 'succeeded'
+      ORDER BY p.request_sequence DESC NULLS LAST, c.started_at DESC, c.conversion_id DESC LIMIT 1),
+      (SELECT s.source_segment_set_id FROM business.source_segment_sets s
+       WHERE s.project_id = version.project_id AND s.source_version_id = version.source_version_id
+         AND s.material_parse_result_ref IS NULL ORDER BY s.recorded_at DESC, s.source_segment_set_id DESC LIMIT 1))
 )`;
 
 const computedParseStatus = sql<string>`CASE
@@ -482,6 +496,7 @@ export const mapParsedDocumentStructureBlocks = (
 
 interface PaginationOptions {
   readonly sourceVersionRef: SourceVersionRefV1;
+  readonly parseResultRef?: MaterialParseResultRefV1;
   readonly state: "ready" | "not-parsed" | "failed";
   readonly originalStructure: boolean;
   readonly cursor?: string;
@@ -566,7 +581,16 @@ export const pageSourceDocumentBlocks = (
   const next = start + page.length;
   return {
     blocks: page,
-    ...(next < blocks.length ? { nextCursor: encodeCursor({ offset: next }) } : {}),
+    ...(next < blocks.length
+      ? {
+          nextCursor: encodeCursor({
+            offset: next,
+            ...(options.parseResultRef === undefined
+              ? {}
+              : { parseResultRef: options.parseResultRef }),
+          }),
+        }
+      : {}),
   };
 };
 
@@ -579,13 +603,30 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     this.#db = options.db as unknown as Kysely<DocumentDatabase>;
   }
 
-  #documentRows(projectId: string) {
+  #documentRows(projectId: string, metadataRevision?: number) {
     return this.#db
       .selectFrom("business.source_versions as version")
       .innerJoin("business.source_deliveries as delivery", (join) =>
         join
           .onRef("delivery.source_delivery_id", "=", "version.source_delivery_id")
           .onRef("delivery.project_id", "=", "version.project_id"),
+      )
+      .innerJoin("business.material_items as material", (join) =>
+        join
+          .onRef("material.material_id", "=", "version.source_item_id")
+          .onRef("material.owner_namespace", "=", "version.project_id"),
+      )
+      .innerJoinLateral(
+        (eb) => {
+          let information = eb
+            .selectFrom("business.material_metadata_revisions as information")
+            .select("information.metadata")
+            .whereRef("information.material_id", "=", "material.material_id");
+          if (metadataRevision !== undefined)
+            information = information.where("information.revision", "=", metadataRevision);
+          return information.orderBy("information.revision", "desc").limit(1).as("information");
+        },
+        (join) => join.onTrue(),
       )
       .select([
         "version.source_version_id",
@@ -598,11 +639,11 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         "version.source_artifact_ref",
         "version.previous_source_version_id",
         "version.recorded_at",
-        "delivery.source_name",
         "delivery.source_category",
         "delivery.descriptor",
-        "delivery.source_metadata",
         "delivery.occurred_at",
+        "material.revision as material_revision",
+        "information.metadata as material_metadata",
         latestConversionStatus.as("conversion_status"),
         sourceSegmentCount.as("source_segment_count"),
       ])
@@ -743,7 +784,8 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     }
     const scopes = row.spatial_scope_refs.map((scope) => SpatialScopeRefV1Schema.parse(scope));
     const projectRevisionRef = ProjectRevisionRefV1Schema.parse(row.project_revision_ref);
-    const sourceMetadata = SourceMetadataV1Schema.safeParse(row.source_metadata);
+    const information = MaterialMetadataRevisionV1Schema.parse(row.material_metadata);
+    if (information.materialId !== row.source_item_id) throw stale();
     const descriptor = SourceDeliveryDescriptorV1Schema.safeParse(row.descriptor);
     const media = await this.#artifactFields(
       projectId,
@@ -751,6 +793,8 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     );
     return SourceDocumentLibraryItemV1Schema.parse({
       sourceItemId: row.source_item_id,
+      revision: row.material_revision,
+      metadataRevision: information.revision,
       sourceVersionRef,
       versionSequence: row.source_version_sequence,
       ...(row.previous_source_version_id === null
@@ -761,22 +805,20 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
               reference: { entityId: row.previous_source_version_id, versionId: "1" },
             }),
           }),
-      name: row.source_name,
+      name: information.name,
       category: row.source_category,
       metadata: {
-        name: row.source_name,
+        name: information.name,
         category: row.source_category,
-        ...(sourceMetadata.success && sourceMetadata.data.documentType !== undefined
-          ? { documentType: sourceMetadata.data.documentType }
+        ...(information.documentType !== undefined
+          ? { documentType: information.documentType }
           : {}),
-        ...(sourceMetadata.success && sourceMetadata.data.sourceOrganization !== undefined
-          ? { sourceOrganization: sourceMetadata.data.sourceOrganization }
+        ...(information.sourceOrganization !== undefined
+          ? { sourceOrganization: information.sourceOrganization }
           : {}),
-        ...(sourceMetadata.success && sourceMetadata.data.formedAt !== undefined
-          ? { formedAt: sourceMetadata.data.formedAt }
-          : {}),
-        ...(sourceMetadata.success && sourceMetadata.data.externalVersion !== undefined
-          ? { externalVersion: sourceMetadata.data.externalVersion }
+        ...(information.formedAt !== undefined ? { formedAt: information.formedAt } : {}),
+        ...(information.externalVersion !== undefined
+          ? { externalVersion: information.externalVersion }
           : {}),
         occurredAt: iso(row.occurred_at),
         projectRevisionRef,
@@ -810,7 +852,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
       )`);
     if (request.payload.search !== undefined) {
       query = query.where(sql<boolean>`(
-        position(lower(${request.payload.search}) in lower(delivery.source_name)) > 0
+        position(lower(${request.payload.search}) in lower(information.metadata->>'name')) > 0
         OR position(lower(${request.payload.search}) in lower(delivery.source_category)) > 0
       )`);
     }
@@ -912,7 +954,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
   async #metadata(request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1) {
     if (request.payload.kind !== "metadata") throw new Error("metadata query required");
     await this.#authorizeSource(request, request.payload.sourceVersionRef);
-    const row = await this.#documentRows(request.projectId)
+    const row = await this.#documentRows(request.projectId, request.payload.metadataRevision)
       .where("version.source_version_id", "=", request.payload.sourceVersionRef.reference.entityId)
       .where("version.version_id", "=", request.payload.sourceVersionRef.reference.versionId)
       .executeTakeFirst();
@@ -929,13 +971,56 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
       request,
       request.payload.sourceVersionRef,
     );
-    const conversion = (
-      await this.#options.converter.listBySourceVersion({
-        projectId: request.projectId,
-        sourceVersionRef: input.sourceVersionRef,
-        limit: 1,
-      })
-    )[0];
+    const materials = new PostgresMaterialStoreV1(this.#options.db);
+    const original = await materials.readSourceOriginal(request.projectId, input.sourceVersionRef);
+    const cursorParse =
+      request.payload.cursor === undefined
+        ? undefined
+        : decodeCursor(request.payload.cursor, "source-document-reader.content-cursor")
+            .parseResultRef;
+    const cursorRef =
+      cursorParse === undefined ? undefined : MaterialParseResultRefV1Schema.parse(cursorParse);
+    if (
+      cursorRef !== undefined &&
+      request.payload.parseResultRef !== undefined &&
+      referenceKey(cursorRef) !== referenceKey(request.payload.parseResultRef)
+    )
+      throw inputInvalid("source-document-reader.content-cursor");
+    const requestedParse = request.payload.parseResultRef ?? cursorRef;
+    const parse =
+      requestedParse !== undefined
+        ? await materials.readParseResult(requestedParse)
+        : request.payload.sourceSegmentId !== undefined
+          ? await materials.readSegmentParse(request.projectId, request.payload.sourceSegmentId)
+          : original === undefined
+            ? undefined
+            : await materials.readCurrentSourceParse(request.projectId, input.sourceVersionRef);
+    if (
+      (requestedParse !== undefined || request.payload.sourceSegmentId !== undefined) &&
+      parse === undefined
+    )
+      throw stale();
+    if (
+      parse !== undefined &&
+      (original === undefined ||
+        referenceKey(parse.originalRef) !== referenceKey(original.originalRef) ||
+        parse.contentHash !== original.contentHash)
+    )
+      throw stale();
+    const conversion =
+      parse === undefined
+        ? (
+            await this.#options.converter.listBySourceVersion({
+              projectId: request.projectId,
+              sourceVersionRef: input.sourceVersionRef,
+              limit: 1,
+            })
+          )[0]
+        : await this.#options.converter.readRecordByRef(request.projectId, {
+            kind: "structured-document-conversion",
+            reference: parse.parseResultRef.reference,
+          });
+    if (parse !== undefined && conversion === undefined) throw stale();
     if (conversion === undefined) {
       return SourceDocumentResultV1Schema.parse({
         kind: "succeeded",
@@ -996,6 +1081,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
           })();
     const page = pageSourceDocumentBlocks(selected, {
       sourceVersionRef: input.sourceVersionRef,
+      ...(parse === undefined ? {} : { parseResultRef: parse.parseResultRef }),
       state: "ready",
       originalStructure: false,
       ...(request.payload.cursor === undefined ? {} : { cursor: request.payload.cursor }),
@@ -1006,6 +1092,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         kind: "content",
         sourceVersionRef: input.sourceVersionRef,
         blocks: page.blocks,
+        ...(parse === undefined ? {} : { parseResultRef: parse.parseResultRef }),
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
         totalBlocks: selected.length,
         state: "ready",

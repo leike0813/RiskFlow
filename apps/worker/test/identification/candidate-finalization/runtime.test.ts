@@ -16,6 +16,7 @@ import {
 } from "@riskflow/core/identification/candidate-finalization";
 import {
   ModelContextPayloadV1Schema,
+  ModelContextPayloadV2Schema,
   type ModelContextPayloadV1,
 } from "@riskflow/core/identification/context";
 import {
@@ -315,6 +316,121 @@ const setup = (options: {
 };
 
 describe("C22 RI-S57 model runtime", () => {
+  it("V2五项上下文携带完整必需规则及真实公共文件证据，沿原调用和预算", async () => {
+    const calls: StructuredCompletionRequestV1[] = [];
+    const { runtime } = setup({
+      completeStructured: (async (request) => {
+        calls.push(request);
+        return structuredResult(request, { candidates: [modelOutput()] }) as never;
+      }) as ModelGatewayPortV1["completeStructured"],
+    });
+    const file = {
+      kind: "file",
+      originalRef: { kind: "material-original", reference: versionRef("public-original") },
+      parseResultRef: { kind: "material-parse-result", reference: versionRef("public-parse") },
+      locator: {
+        sourceSegmentId: "public-segment",
+        location: { kind: "document", headingPath: ["规范"], pageNumber: 1 },
+      },
+    };
+    const context = ModelContextPayloadV2Schema.parse({
+      ...modelContext(),
+      schemaVersion: "2",
+      projectRuleSnapshot: {
+        schemaVersion: "1",
+        projectId: PROJECT,
+        projectRevisionRef: { kind: "project-revision", reference: versionRef(PROJECT) },
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot",
+          reference: versionRef("applicability"),
+        },
+        target: NODE_ID,
+        observedAt: TIMESTAMP,
+        bindings: [
+          {
+            scopeId: "scope-a",
+            releaseRef: releaseRef("rules"),
+            documentRef: { kind: "content-artifact", reference: versionRef("rules-doc") },
+            requiredManifestRef: {
+              kind: "content-artifact",
+              reference: versionRef("required-rules"),
+            },
+            manualCheckRefs: [],
+          },
+        ],
+      },
+      requiredRules: [
+        {
+          scopeId: "scope-a",
+          releaseRef: releaseRef("rules"),
+          rule: {
+            ruleId: "mandatory-1",
+            versionId: "1",
+            name: "合成强制规则",
+            scopeIds: ["scope-a"],
+            applicability: {
+              constructionMethod: ["合成工法"],
+              stratumCondition: ["合成地层"],
+              engineeringStage: ["合成阶段"],
+            },
+            inputs: [],
+            sourceIds: ["public-material"],
+            exceptionRuleRefs: [],
+            purpose: "identification-constraint",
+            requirement: "风险判断应引用实际工程证据",
+            requiredEvidence: [],
+          },
+        },
+      ],
+      retrievalEvidence: [
+        {
+          memberRef: { kind: "retrieval-member", reference: versionRef("public-member") },
+          generationRef: {
+            kind: "retrieval-generation",
+            reference: versionRef("public-generation"),
+          },
+          source: {
+            kind: "material-text",
+            ownerScope: { kind: "system" },
+            materialId: "public-material",
+            publicationRef: releaseRef("public-release"),
+            blockId: "block-1",
+            evidence: file,
+          },
+          text: "合成公共条文",
+          evidence: [file],
+          rankingSignal: {
+            rank: 1,
+            fusionScore: 0.1,
+            scoreSemantics: "ranking-signal-not-confidence",
+          },
+        },
+      ],
+    });
+    const contextArtifactRef = {
+      kind: "content-artifact" as const,
+      reference: versionRef("governed-context", `sha256:${sha("governed-context")}`),
+    };
+    expect(
+      (
+        await runtime.generateCandidates(
+          modelRequest({ modelContext: context, parentArtifactRefs: [contextArtifactRef] }),
+        )
+      ).kind,
+    ).toBe("succeeded");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.parentArtifactRefs).toEqual([contextArtifactRef]);
+    expect(JSON.parse(calls[0]!.messages[1]!.content)).toMatchObject({
+      requiredRules: context.requiredRules,
+      projectRuleSnapshot: context.projectRuleSnapshot,
+      retrievalEvidence: context.retrievalEvidence,
+      processNode: context.processNode,
+      stateParameters: context.stateParameters,
+      forceDependencies: context.forceDependencies,
+      mechanisms: context.mechanisms,
+    });
+    expect(calls[0]!.budgetPolicyRef).toEqual(BUDGET_POLICY);
+  });
   it("V2 修正保留冻结输入、先前 assistant 回答和校验反馈", async () => {
     const calls: StructuredCompletionRequestV1[] = [];
     const store = makeArtifactStore();
@@ -692,80 +808,101 @@ describe("C22 RI-S57 model runtime", () => {
     });
   });
 
-  it("persists one C04 vector artifact and returns one vector per text", async () => {
-    const requests: EmbeddingRequestV1[] = [];
-    const texts = ["扩径期间掌子面失稳", "盾体扩径支护失效"];
-    const vectors = [
-      [0.1, 0.2, 0.3],
-      [0.4, 0.5, 0.6],
-    ];
-    const { runtime, artifactStore } = setup({
-      completeStructured: (async () => {
-        throw new Error("generation is not part of this scenario");
-      }) as ModelGatewayPortV1["completeStructured"],
-      embed: (async (request) => {
-        EmbeddingRequestV1Schema.parse(request);
-        requests.push(request);
-        return {
-          schemaVersion: "1" as const,
-          invocationId: request.invocationId,
-          modelDeploymentRef: request.modelDeploymentRef,
-          serverBuildRef: versionRef("server-build"),
-          modelVersionRef: versionRef("model-version"),
-          usage: { available: false },
-          rawResponseRef: RAW_RESPONSE,
-          vectors,
-          dimensions: 3,
-        } as never;
-      }) as ModelGatewayPortV1["embed"],
-    });
+  it.each([false, true])(
+    "向量请求与工件保留实际父引用=%s，并逐文本返回向量",
+    async (withParent) => {
+      const requests: EmbeddingRequestV1[] = [];
+      const texts = ["扩径期间掌子面失稳", "盾体扩径支护失效"];
+      const vectors = [
+        [0.1, 0.2, 0.3],
+        [0.4, 0.5, 0.6],
+      ];
+      const { runtime, artifactStore } = setup({
+        completeStructured: (async () => {
+          throw new Error("generation is not part of this scenario");
+        }) as ModelGatewayPortV1["completeStructured"],
+        embed: (async (request) => {
+          EmbeddingRequestV1Schema.parse(request);
+          requests.push(request);
+          return {
+            schemaVersion: "1" as const,
+            invocationId: request.invocationId,
+            modelDeploymentRef: request.modelDeploymentRef,
+            serverBuildRef: versionRef("server-build"),
+            modelVersionRef: versionRef("model-version"),
+            usage: { available: false },
+            rawResponseRef: RAW_RESPONSE,
+            vectors,
+            dimensions: 3,
+          } as never;
+        }) as ModelGatewayPortV1["embed"],
+      });
 
-    const embeddingRequest: RiskCandidateEmbeddingRequestV1 = {
-      projectId: PROJECT,
-      actorId: ACTOR,
-      invocationId: "identification-run-1:embed",
-      requestedAt: TIMESTAMP,
-      deadlineAt: DEADLINE,
-      projectWorkPlanEntityId: "work-plan-1",
-      embeddingDeploymentRef: EMBEDDING_DEPLOYMENT,
-      budgetPolicyRef: versionRef("embedding-budget-policy"),
-      texts,
-      authorization: { ...authorization(), grantedCapabilities: ["risk-identification.finalize"] },
-    };
-    const outcome = await runtime.embedRiskEvents(embeddingRequest);
+      const embeddingRequest: RiskCandidateEmbeddingRequestV1 = {
+        ...(withParent
+          ? {
+              parentArtifactRefs: [
+                {
+                  kind: "content-artifact" as const,
+                  reference: versionRef(
+                    "validated-candidates",
+                    `sha256:${sha("validated-candidates")}`,
+                  ),
+                },
+              ],
+            }
+          : {}),
+        projectId: PROJECT,
+        actorId: ACTOR,
+        invocationId: "identification-run-1:embed",
+        requestedAt: TIMESTAMP,
+        deadlineAt: DEADLINE,
+        projectWorkPlanEntityId: "work-plan-1",
+        embeddingDeploymentRef: EMBEDDING_DEPLOYMENT,
+        budgetPolicyRef: versionRef("embedding-budget-policy"),
+        texts,
+        authorization: {
+          ...authorization(),
+          grantedCapabilities: ["risk-identification.finalize"],
+        },
+      };
+      const outcome = await runtime.embedRiskEvents(embeddingRequest);
 
-    expect(requests).toHaveLength(1);
-    expect(requests[0]!.texts).toEqual(texts);
-    expect(requests[0]!.modelDeploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
-    expect(requests[0]!.requiredCapability).toBe("risk-identification.finalize");
-    expect(
-      EmbeddingRequestV1Schema.safeParse({ ...requests[0]!, authorization: authorization() })
-        .success,
-    ).toBe(false);
-    expect(requests[0]!.maxBatchItems).toBeLessThanOrEqual(4096);
-    expect(requests[0]!.maxInputBytes).toBeGreaterThan(0);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.texts).toEqual(texts);
+      expect(requests[0]!.parentArtifactRefs).toEqual(embeddingRequest.parentArtifactRefs ?? []);
+      expect(requests[0]!.modelDeploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
+      expect(requests[0]!.requiredCapability).toBe("risk-identification.finalize");
+      expect(
+        EmbeddingRequestV1Schema.safeParse({ ...requests[0]!, authorization: authorization() })
+          .success,
+      ).toBe(false);
+      expect(requests[0]!.maxBatchItems).toBeLessThanOrEqual(4096);
+      expect(requests[0]!.maxInputBytes).toBeGreaterThan(0);
 
-    expect(outcome.kind).toBe("succeeded");
-    if (outcome.kind !== "succeeded") throw new Error("embedding must succeed");
-    expect(outcome.vectors).toEqual(vectors);
-    expect(outcome.dimensions).toBe(3);
-    expect(outcome.deploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
-    expect(outcome.rawResponseRef).toEqual(RAW_RESPONSE);
+      expect(outcome.kind).toBe("succeeded");
+      if (outcome.kind !== "succeeded") throw new Error("embedding must succeed");
+      expect(outcome.vectors).toEqual(vectors);
+      expect(outcome.dimensions).toBe(3);
+      expect(outcome.deploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
+      expect(outcome.rawResponseRef).toEqual(RAW_RESPONSE);
 
-    expect(artifactStore.puts).toHaveLength(1);
-    const put = artifactStore.puts[0]!;
-    expect(put.command.purposeCode).toBe(
-      RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.riskEventVector,
-    );
-    expect(put.command.artifactKind).toBe("content");
-    expect(put.command.mediaType).toBe("application/json");
-    expect(put.command.requiredCapability).toBe("risk-identification.finalize");
-    expect(put.command.artifactId).toBe(
-      `${embeddingRequest.invocationId}:risk-candidate-risk-event-vector`,
-    );
-    expect(JSON.parse(put.text)).toMatchObject({ vectors, dimensions: 3 });
-    expect(outcome.embeddingArtifactRef.kind).toBe("content-artifact");
-  });
+      expect(artifactStore.puts).toHaveLength(1);
+      const put = artifactStore.puts[0]!;
+      expect(put.command.parentArtifactRefs).toEqual(embeddingRequest.parentArtifactRefs ?? []);
+      expect(put.command.purposeCode).toBe(
+        RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.riskEventVector,
+      );
+      expect(put.command.artifactKind).toBe("content");
+      expect(put.command.mediaType).toBe("application/json");
+      expect(put.command.requiredCapability).toBe("risk-identification.finalize");
+      expect(put.command.artifactId).toBe(
+        `${embeddingRequest.invocationId}:risk-candidate-risk-event-vector`,
+      );
+      expect(JSON.parse(put.text)).toMatchObject({ vectors, dimensions: 3 });
+      expect(outcome.embeddingArtifactRef.kind).toBe("content-artifact");
+    },
+  );
 
   it.each(["MODEL_EMBEDDING_INVALID", "MODEL_AUTHORIZATION_DENIED"] as const)(
     "maps embedding %s to a structured module error",

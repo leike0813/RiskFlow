@@ -7,7 +7,7 @@ import { unzipSync } from "fflate";
 
 import { ArtifactRefV1Schema } from "@riskflow/core/artifacts";
 import { IdentifierSchema } from "@riskflow/contracts/common";
-import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
+import { ContentArtifactRefV1Schema, type ContentArtifactRefV1 } from "@riskflow/contracts/ports";
 
 import {
   bindParsedDocumentBody,
@@ -17,6 +17,10 @@ import {
   type DocumentInputKindV1,
   type DraftParsedDocumentBodyV1,
 } from "@riskflow/core/engineering-data/document-conversion";
+import {
+  MaterialDocumentConversionInputV1Schema,
+  type MaterialDocumentConversionInputV1,
+} from "@riskflow/core/engineering-data/context-source";
 
 import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
@@ -25,8 +29,11 @@ import {
   type DocumentParserInputV1,
   type DocumentParserContextV1,
   type DraftDocumentServiceParserOutcomeV1,
+  type DraftDocumentServiceParserV1,
   type DraftDocumentParserContextV1,
+  type MaterialDocumentServiceParserV1,
   type ParseDraftDocumentInputV1,
+  type ParseMaterialDocumentInputV1,
   parseResourcePolicy,
 } from "./schema.js";
 import { parseMarkdown } from "./markdown.js";
@@ -1309,8 +1316,8 @@ export const parseTextPlain = (
 ): ParsedDocumentV1 =>
   bindParsedDocumentBody(parseTextPlainBody(bytes, context, configuredPolicy), context.source);
 
-const DRAFT_PARSE_DEADLINE_MS = 120_000;
-const draftInputKinds: Readonly<
+const PARSE_DEADLINE_MS = 120_000;
+const documentInputKinds: Readonly<
   Record<string, { readonly kind: DocumentInputKindV1; readonly format?: "plain" | "markdown" }>
 > = {
   "text/plain": { kind: "text-plain", format: "plain" },
@@ -1323,6 +1330,18 @@ const draftInputKinds: Readonly<
   "image/png": { kind: "ocr-layout" },
   "image/jpeg": { kind: "ocr-layout" },
 };
+
+const SERVICE_INPUT_KINDS: readonly DocumentInputKindV1[] = ["docx", "text-pdf", "ocr-layout"];
+
+type ParserSubjectV1 = "draft" | "material";
+
+interface NormalizedDocumentInputV1 {
+  readonly sourceArtifactRef: ContentArtifactRefV1;
+  readonly mediaType: string;
+  readonly inputKind: DocumentInputKindV1;
+  readonly format: "plain" | "markdown" | undefined;
+  readonly policy: DocumentConversionResourcePolicyV1;
+}
 
 export const parseDraftStructuredDocumentBody = async (
   bytes: Uint8Array,
@@ -1348,34 +1367,43 @@ export const parseDraftStructuredDocumentBody = async (
   }
 };
 
-/** 从真实原件与草稿身份解析正文；不登记、不生成正式资料版本。 */
-export const parseDraftDocument = async (
-  input: ParseDraftDocumentInputV1,
-): Promise<DraftDocumentServiceParserOutcomeV1> => {
-  const draftRef = input.draftRef;
+/** 中性输入校验：种类检测、格式判定与资源限制由草稿与公共资料两条路径共用。 */
+const normalizeDocumentInput = (
+  input: {
+    readonly sourceArtifactRef: unknown;
+    readonly bytes: Uint8Array;
+    readonly mediaType: string;
+    readonly fileName: string;
+    readonly resourcePolicy?: DocumentConversionResourcePolicyV1 | undefined;
+  },
+  subject: ParserSubjectV1,
+): NormalizedDocumentInputV1 => {
+  const invalid = (): DocumentParserError =>
+    new DocumentParserError(
+      `${subject.toUpperCase()}_INPUT_INVALID`,
+      `${subject} parser input is invalid`,
+    );
   if (
-    typeof draftRef !== "object" ||
-    draftRef === null ||
-    !IdentifierSchema.safeParse(draftRef.batchId).success ||
-    !IdentifierSchema.safeParse(draftRef.itemId).success ||
-    !IdentifierSchema.safeParse(input.projectId).success ||
     typeof input.mediaType !== "string" ||
     typeof input.fileName !== "string" ||
     input.fileName.trim().length === 0 ||
     input.fileName.length > 512 ||
-    // eslint-disable-next-line no-control-regex -- 草稿文件名必须拒绝路径和控制字符。
+    // eslint-disable-next-line no-control-regex -- 文件名必须拒绝路径和控制字符。
     /[\u0000-\u001f\u007f/\\]/u.test(input.fileName)
   ) {
-    throw new DocumentParserError("DRAFT_INPUT_INVALID", "draft parser input is invalid");
+    throw invalid();
   }
   const sourceArtifact = ContentArtifactRefV1Schema.safeParse(input.sourceArtifactRef);
   if (!sourceArtifact.success || !(input.bytes instanceof Uint8Array)) {
-    throw new DocumentParserError("DRAFT_INPUT_INVALID", "draft parser input is invalid");
+    throw invalid();
   }
   const mediaType = input.mediaType.trim().toLowerCase();
-  const definition = draftInputKinds[mediaType];
+  const definition = documentInputKinds[mediaType];
   if (definition === undefined) {
-    throw new DocumentParserError("MEDIA_TYPE_UNSUPPORTED", "draft media type is not supported");
+    throw new DocumentParserError(
+      "MEDIA_TYPE_UNSUPPORTED",
+      `${subject} media type is not supported`,
+    );
   }
   const policy = parseResourcePolicy(input.resourcePolicy);
   if (input.bytes.byteLength === 0 || input.bytes.byteLength > policy.maxInputBytes) {
@@ -1393,21 +1421,96 @@ export const parseDraftDocument = async (
         ? "markdown"
         : "plain"
       : definition.format;
+  return {
+    sourceArtifactRef: sourceArtifact.data,
+    mediaType,
+    inputKind: definition.kind,
+    format,
+    policy,
+  };
+};
+
+/** 服务返回的正文必须与本次真实输入一致，草稿与公共资料共用同一校验。 */
+const validateServiceOutcome = (
+  outcome: DraftDocumentServiceParserOutcomeV1,
+  expected: {
+    readonly inputKind: DocumentInputKindV1;
+    readonly mediaType: string;
+    readonly inputBytes: number;
+  },
+  subject: ParserSubjectV1,
+): DraftDocumentServiceParserOutcomeV1 => {
+  const parsedBody = DraftParsedDocumentBodyV1Schema.safeParse(outcome.parsedBody);
+  if (
+    !parsedBody.success ||
+    parsedBody.data.inputKind !== expected.inputKind ||
+    parsedBody.data.mediaType !== expected.mediaType ||
+    parsedBody.data.inputBytes !== expected.inputBytes
+  ) {
+    throw new DocumentParserError(
+      "PARSED_DOCUMENT_BODY_MISMATCH",
+      `document service body does not match the ${subject} input`,
+    );
+  }
+  const parents = outcome.additionalParentArtifactRefs.map((reference) =>
+    ArtifactRefV1Schema.parse(reference),
+  );
+  return {
+    parsedBody: parsedBody.data,
+    additionalParentArtifactRefs: parents,
+    diagnostic: JSON.parse(
+      JSON.stringify(outcome.diagnostic),
+    ) as DraftDocumentServiceParserOutcomeV1["diagnostic"],
+  };
+};
+
+const materialDiagnostic = (
+  binding: MaterialDocumentConversionInputV1,
+  parser: DocumentInputKindV1,
+): DraftDocumentServiceParserOutcomeV1["diagnostic"] =>
+  JSON.parse(
+    JSON.stringify({ schemaVersion: "1", parser, materialBinding: binding }),
+  ) as DraftDocumentServiceParserOutcomeV1["diagnostic"];
+
+const materialServiceParser = (
+  parser: DraftDocumentServiceParserV1 | MaterialDocumentServiceParserV1 | undefined,
+): MaterialDocumentServiceParserV1 | undefined =>
+  parser !== undefined && "parseMaterial" in parser ? parser : undefined;
+
+/** 从真实原件与草稿身份解析正文；不登记、不生成正式资料版本。 */
+export const parseDraftDocument = async (
+  input: ParseDraftDocumentInputV1,
+): Promise<DraftDocumentServiceParserOutcomeV1> => {
+  const draftRef = input.draftRef;
+  if (
+    typeof draftRef !== "object" ||
+    draftRef === null ||
+    !IdentifierSchema.safeParse(draftRef.batchId).success ||
+    !IdentifierSchema.safeParse(draftRef.itemId).success ||
+    !IdentifierSchema.safeParse(input.projectId).success
+  ) {
+    throw new DocumentParserError("DRAFT_INPUT_INVALID", "draft parser input is invalid");
+  }
+  const normalized = normalizeDocumentInput(input, "draft");
   const context: DraftDocumentParserContextV1 = {
     draftRef: { batchId: draftRef.batchId, itemId: draftRef.itemId },
     projectId: input.projectId,
-    sourceArtifactRef: sourceArtifact.data,
+    sourceArtifactRef: normalized.sourceArtifactRef,
     fileName: input.fileName,
-    inputKind: definition.kind,
-    mediaType,
-    ...(format === undefined ? {} : { format }),
+    inputKind: normalized.inputKind,
+    mediaType: normalized.mediaType,
+    ...(normalized.format === undefined ? {} : { format: normalized.format }),
   };
-  if (!["docx", "text-pdf", "ocr-layout"].includes(definition.kind)) {
-    const parsedBody = await parseDraftStructuredDocumentBody(input.bytes, context, policy);
+  if (!SERVICE_INPUT_KINDS.includes(normalized.inputKind)) {
+    const parsedBody = await parseDraftStructuredDocumentBody(
+      input.bytes,
+      context,
+      normalized.policy,
+    );
     return {
       parsedBody,
       additionalParentArtifactRefs: [],
-      diagnostic: { schemaVersion: "1", parser: definition.kind, draftRef: context.draftRef },
+      diagnostic: { schemaVersion: "1", parser: normalized.inputKind, draftRef: context.draftRef },
     };
   }
   if (input.documentServiceParser === undefined) {
@@ -1432,33 +1535,86 @@ export const parseDraftDocument = async (
     mediaType: context.mediaType,
     fileName: context.fileName,
     bytes: input.bytes,
-    deadlineAt: new Date(Date.now() + DRAFT_PARSE_DEADLINE_MS).toISOString(),
-    resourcePolicy: policy,
+    deadlineAt: new Date(Date.now() + PARSE_DEADLINE_MS).toISOString(),
+    resourcePolicy: normalized.policy,
     signal: input.signal,
     persistRawResponse: input.persistRawResponse,
   });
-  const parsedBody = DraftParsedDocumentBodyV1Schema.safeParse(outcome.parsedBody);
-  if (
-    !parsedBody.success ||
-    parsedBody.data.inputKind !== definition.kind ||
-    parsedBody.data.mediaType !== mediaType ||
-    parsedBody.data.inputBytes !== input.bytes.byteLength
-  ) {
+  return validateServiceOutcome(
+    outcome,
+    {
+      inputKind: normalized.inputKind,
+      mediaType: normalized.mediaType,
+      inputBytes: input.bytes.byteLength,
+    },
+    "draft",
+  );
+};
+
+/** 从真实资料绑定与原件解析正文；不伪造草稿批次或工程来源身份。 */
+export const parseMaterialDocument = async (
+  input: ParseMaterialDocumentInputV1,
+): Promise<DraftDocumentServiceParserOutcomeV1> => {
+  const binding = MaterialDocumentConversionInputV1Schema.safeParse(input.binding);
+  if (!binding.success) {
+    throw new DocumentParserError("MATERIAL_INPUT_INVALID", "material parser input is invalid");
+  }
+  const normalized = normalizeDocumentInput(
+    { ...input, sourceArtifactRef: binding.data.sourceArtifactRef },
+    "material",
+  );
+  const context: DocumentParserInputV1 = {
+    inputKind: normalized.inputKind,
+    mediaType: normalized.mediaType,
+    ...(normalized.format === undefined ? {} : { format: normalized.format }),
+  };
+  if (!SERVICE_INPUT_KINDS.includes(normalized.inputKind)) {
+    const parsedBody = await parseDraftStructuredDocumentBody(
+      input.bytes,
+      context,
+      normalized.policy,
+    );
+    return {
+      parsedBody,
+      additionalParentArtifactRefs: [],
+      diagnostic: materialDiagnostic(binding.data, normalized.inputKind),
+    };
+  }
+  const parser = materialServiceParser(input.documentServiceParser);
+  if (parser === undefined) {
     throw new DocumentParserError(
-      "PARSED_DOCUMENT_BODY_MISMATCH",
-      "document service body does not match the draft input",
+      "MINERU_DEPLOYMENT_NOT_FOUND",
+      "document service parser is not configured",
     );
   }
-  const parents = outcome.additionalParentArtifactRefs.map((reference) =>
-    ArtifactRefV1Schema.parse(reference),
+  if (input.persistRawResponse === undefined) {
+    throw new DocumentParserError(
+      "MINERU_ARTIFACT_PERSISTENCE_FAILED",
+      "material document service requires durable raw responses",
+      true,
+    );
+  }
+  const outcome = await parser.parseMaterial({
+    kind: "material",
+    binding: binding.data,
+    inputKind: normalized.inputKind,
+    mediaType: normalized.mediaType,
+    fileName: input.fileName,
+    bytes: input.bytes,
+    deadlineAt: new Date(Date.now() + PARSE_DEADLINE_MS).toISOString(),
+    resourcePolicy: normalized.policy,
+    signal: input.signal,
+    persistRawResponse: input.persistRawResponse,
+  });
+  return validateServiceOutcome(
+    outcome,
+    {
+      inputKind: normalized.inputKind,
+      mediaType: normalized.mediaType,
+      inputBytes: input.bytes.byteLength,
+    },
+    "material",
   );
-  return {
-    parsedBody: parsedBody.data,
-    additionalParentArtifactRefs: parents,
-    diagnostic: JSON.parse(
-      JSON.stringify(outcome.diagnostic),
-    ) as DraftDocumentServiceParserOutcomeV1["diagnostic"],
-  };
 };
 
 export const parseStructuredDocument = async (

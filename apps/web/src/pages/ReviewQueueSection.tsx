@@ -168,7 +168,9 @@ export default function ReviewQueueSection() {
         decisionLabel: option.label,
         ok,
         ...(ok ? { decisionRefId: detail } : { code: detail }),
-        ...(ok ? { waitingRunId: item.reviewTaskRef.waitingRunRef.reference.entityId } : {}),
+        ...(ok && item.reviewTaskRef.waitingRunRef !== undefined
+          ? { waitingRunId: item.reviewTaskRef.waitingRunRef.reference.entityId }
+          : {}),
       },
       ...prev,
     ]);
@@ -629,10 +631,14 @@ export default function ReviewQueueSection() {
                     label: `复核对象 ${index + 1}`,
                     value: `${item.reviewTaskRef.targetRef.reference.entityId}@${item.reviewTaskRef.targetRef.reference.versionId}`,
                   },
-                  {
-                    label: `等待中的识别任务 ${index + 1}`,
-                    value: item.reviewTaskRef.waitingRunRef.reference.entityId,
-                  },
+                  ...(item.reviewTaskRef.waitingRunRef === undefined
+                    ? []
+                    : [
+                        {
+                          label: `等待中的识别任务 ${index + 1}`,
+                          value: item.reviewTaskRef.waitingRunRef.reference.entityId,
+                        },
+                      ]),
                   { label: `复核类型 ${index + 1}`, value: item.reviewType },
                 ])}
               />

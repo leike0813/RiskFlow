@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { sql, type Kysely, type Transaction, type RawBuilder } from "kysely";
 import { z } from "zod";
+import { AuthorizationContextRefV1Schema } from "@riskflow/contracts/ports";
 import type { AgentTaskSnapshotV1 } from "@riskflow/core/agent-runtime";
 
 import {
@@ -41,6 +42,9 @@ import {
   LoginCommandV1Schema,
   LogoutCommandV1Schema,
   ModuleBranchV1Schema,
+  MaterialAccessDecisionV1Schema,
+  MaterialCapabilityV1Schema,
+  MaterialArtifactRefV1Schema,
   PasswordV1Schema,
   ProjectAccessCommandV1Schema,
   ProjectAccessPresentationRequestV1Schema,
@@ -61,6 +65,9 @@ import {
   type AuthorizationDecisionV1,
   type AuthorizationRequestV1,
   type BusinessActionAuthorizationInputV1,
+  type MaterialBusinessActionAuthorizationInputV1,
+  type MaterialAccessDecisionV1,
+  type MaterialAccessTargetV1,
   type ChangePasswordCommandV1,
   type IdentityAdministrationCommandV1,
   type LoginCommandV1,
@@ -123,7 +130,12 @@ import {
   mapPostgresError,
   type PostgresConnectionConfig,
 } from "../postgres/pool.js";
-import { getPostgresTransaction, PostgresTransactionUnit } from "../postgres/transaction-unit.js";
+import {
+  getPostgresTransaction,
+  PostgresTransactionUnit,
+  SYSTEM_NAMESPACE,
+  ownerScopeNamespace,
+} from "../postgres/transaction-unit.js";
 import type {
   AccessDb,
   AccessPostgresDatabase,
@@ -149,7 +161,7 @@ import {
   verifyPassword,
 } from "./crypto.js";
 
-const SYSTEM_NAMESPACE = "riskflow-system";
+export { SYSTEM_NAMESPACE } from "../postgres/transaction-unit.js";
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 const CONTEXT_TTL_MS = 5 * 60 * 1000;
@@ -162,6 +174,10 @@ const LOGIN_FAILURE_LIMIT = 5;
 type AccessTransaction = Transaction<AccessPostgresDatabase>;
 
 export interface LocalIdentityAccessConfig extends PostgresConnectionConfig {
+  readonly materialAccessTargetReader?: (
+    materialIds: readonly string[],
+    requestedArtifactRefs: readonly import("@riskflow/core/access").MaterialArtifactRefV1[],
+  ) => Promise<readonly MaterialAccessTargetV1[]>;
   readonly projectNameReader?: (projectIds: readonly string[]) => Promise<
     readonly {
       projectId: string;
@@ -225,6 +241,17 @@ export type WorkspaceVisibilityV1 = (
 ) => RawBuilder<boolean>;
 
 export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
+  authorizeMaterialBusinessAction(
+    input: MaterialBusinessActionAuthorizationInputV1,
+  ): Promise<MaterialAccessDecisionV1>;
+  verifyMaterialAccessDecision(
+    decision: MaterialAccessDecisionV1,
+    invocationId: string,
+  ): Promise<boolean>;
+  /** 只读登记来源；调用者仍须复验当前资料资格。 */
+  readMaterialAccessDecision(
+    reference: AuthorizationContextRefV1,
+  ): Promise<MaterialAccessDecisionV1 | undefined>;
   authorizeBusinessAction(
     input: BusinessActionAuthorizationInputV1,
   ): Promise<AuthorizationDecisionV1>;
@@ -1139,6 +1166,7 @@ export const createPostgresLocalIdentityAccess = (
     randomBytes,
     registeredTaskReader,
     projectNameReader,
+    materialAccessTargetReader,
     ...connection
   } = config;
   if (
@@ -1175,35 +1203,37 @@ export const createPostgresLocalIdentityAccess = (
     const canonicalCreateLoginName =
       valid.kind === "create-account" ? valid.loginName.trim().toLowerCase() : undefined;
     const sanitizedPayload: JsonValue =
-      valid.kind === "create-account"
-        ? {
-            kind: valid.kind,
-            commandId: valid.commandId,
-            idempotencyKey: valid.idempotencyKey,
-            expectedVersion: valid.expectedVersion,
-            authorizationContextRef: valid.authorizationContextRef,
-            loginName: canonicalCreateLoginName ?? valid.loginName,
-            displayName: valid.displayName,
-            passwordProvided: true,
-          }
-        : valid.kind === "reset-password"
+      valid.kind === "revise-material-library-grant"
+        ? jsonValue(valid)
+        : valid.kind === "create-account"
           ? {
               kind: valid.kind,
               commandId: valid.commandId,
               idempotencyKey: valid.idempotencyKey,
               expectedVersion: valid.expectedVersion,
               authorizationContextRef: valid.authorizationContextRef,
-              accountId: valid.accountId,
+              loginName: canonicalCreateLoginName ?? valid.loginName,
+              displayName: valid.displayName,
               passwordProvided: true,
             }
-          : {
-              kind: valid.kind,
-              commandId: valid.commandId,
-              idempotencyKey: valid.idempotencyKey,
-              expectedVersion: valid.expectedVersion,
-              authorizationContextRef: valid.authorizationContextRef,
-              accountId: valid.accountId,
-            };
+          : valid.kind === "reset-password"
+            ? {
+                kind: valid.kind,
+                commandId: valid.commandId,
+                idempotencyKey: valid.idempotencyKey,
+                expectedVersion: valid.expectedVersion,
+                authorizationContextRef: valid.authorizationContextRef,
+                accountId: valid.accountId,
+                passwordProvided: true,
+              }
+            : {
+                kind: valid.kind,
+                commandId: valid.commandId,
+                idempotencyKey: valid.idempotencyKey,
+                expectedVersion: valid.expectedVersion,
+                authorizationContextRef: valid.authorizationContextRef,
+                accountId: valid.accountId,
+              };
     try {
       if (valid.kind === "create-account") {
         try {
@@ -1271,6 +1301,44 @@ export const createPostgresLocalIdentityAccess = (
           const account = await queryAccount(tx, valid.accountId, true);
           if (account === undefined)
             throw makeAccessError("AUTHORIZATION_DENIED", `identity.${valid.kind}`, clock);
+          if (valid.kind === "revise-material-library-grant") {
+            const prior = await tx
+              .selectFrom("business.material_library_grants")
+              .select(["revision"])
+              .where("account_id", "=", valid.accountId)
+              .orderBy("revision", "desc")
+              .limit(1)
+              .executeTakeFirst();
+            const entityId = `material-library-grant:${valid.accountId}`;
+            if (!expectedVersionMatches(valid.expectedVersion, entityId, prior?.revision ?? 0))
+              throw makeAccessError(
+                "STALE_ACCESS_VERSION",
+                "identity.material-library-grant",
+                clock,
+              );
+            const revision = (prior?.revision ?? 0) + 1;
+            const version = ref(entityId, String(revision));
+            const commit = await commitWithSecurityAudit(
+              tx,
+              valid,
+              actor,
+              targetRef(entityId, String(revision)),
+              version,
+              clock,
+            );
+            await tx
+              .insertInto("business.material_library_grants")
+              .values({
+                account_id: valid.accountId,
+                revision,
+                can_maintain: valid.canMaintain,
+                recorded_by: actor,
+                recorded_at: nowDate(clock),
+                audit_entry_id: commit.audit.auditEntryId,
+              })
+              .execute();
+            return commit;
+          }
           if (
             !expectedVersionMatches(
               valid.expectedVersion,
@@ -3400,6 +3468,233 @@ export const createPostgresLocalIdentityAccess = (
     }
   };
 
+  const authorizeMaterialBusinessAction = async (
+    input: MaterialBusinessActionAuthorizationInputV1,
+    persistDecision = true,
+  ): Promise<MaterialAccessDecisionV1> => {
+    const stage = "authorize.material-business-action";
+    const capability = MaterialCapabilityV1Schema.parse(input.capability);
+    const materialIds = z.array(IdentifierSchema).max(256).parse(input.materialIds);
+    const requestedArtifactRefs = z
+      .array(MaterialArtifactRefV1Schema)
+      .max(512)
+      .parse(input.requestedArtifactRefs ?? []);
+    const artifactKey = (ref: import("@riskflow/core/access").MaterialArtifactRefV1) =>
+      `${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`;
+    if (new Set(materialIds).size !== materialIds.length) throw authorizationDenied(stage);
+    try {
+      return await db.transaction().execute(async (transaction) => {
+        const tx = transaction as unknown as AccessDb;
+        const account =
+          "sessionToken" in input.principal
+            ? (await authenticateSession(tx, input.principal.sessionToken, stage)).account
+            : assertActiveAccount(await queryAccount(tx, input.principal.actorId), stage, clock);
+        if (account.password_change_required) throw authorizationDenied(stage);
+        const namespace = ownerScopeNamespace(input.ownerScope);
+        if (input.ownerScope.kind === "project" && namespace === SYSTEM_NAMESPACE)
+          throw authorizationDenied(stage);
+        if (input.frozenDecision !== undefined) {
+          const frozen = MaterialAccessDecisionV1Schema.parse(input.frozenDecision);
+          const stored = await tx
+            .selectFrom("business.authorization_contexts")
+            .select("context_json")
+            .where("context_id", "=", frozen.context.authorizationContextRef.reference.entityId)
+            .where("version_id", "=", frozen.context.authorizationContextRef.reference.versionId)
+            .where("actor_id", "=", account.account_id)
+            .where("project_id", "=", namespace)
+            .executeTakeFirst();
+          const recorded = MaterialAccessDecisionV1Schema.safeParse(stored?.context_json);
+          if (
+            !recorded.success ||
+            recorded.data.capability !== capability ||
+            !isAuthorizationSubset(recorded.data.context, frozen.context) ||
+            !requestedArtifactRefs.every((ref) =>
+              recorded.data.artifactRefs.some(
+                (allowed) => artifactKey(allowed) === artifactKey(ref),
+              ),
+            ) ||
+            !materialIds.every((id) => recorded.data.materialIds.includes(id))
+          )
+            throw authorizationDenied(stage);
+        }
+        const targets =
+          materialIds.length === 0
+            ? []
+            : await materialAccessTargetReader?.(materialIds, requestedArtifactRefs);
+        if (
+          targets === undefined ||
+          targets.length !== materialIds.length ||
+          materialIds.some((id) => !targets.some((target) => target.item.materialId === id))
+        )
+          throw authorizationDenied(stage);
+        for (const target of targets) {
+          if (
+            target.item.ownerScope.kind !== input.ownerScope.kind ||
+            (target.item.ownerScope.kind === "project" &&
+              target.item.ownerScope.projectId !== namespace)
+          )
+            throw authorizationDenied(stage);
+        }
+        let available = targets.flatMap((target) => target.artifactRefs ?? []);
+        let spatialScopeRefs: readonly SpatialScopeRefV1[] = [];
+        let sourceAccessGrantRefs: readonly SourceAccessGrantRefV1[] = [];
+        if (input.ownerScope.kind === "system") {
+          const grant = await tx
+            .selectFrom("business.material_library_grants")
+            .select("can_maintain")
+            .where("account_id", "=", account.account_id)
+            .orderBy("revision", "desc")
+            .limit(1)
+            .executeTakeFirst();
+          const maintainer = isSystemAdministrator(account) || grant?.can_maintain === true;
+          if (capability === "material-library.read")
+            available = targets.flatMap((target) =>
+              maintainer || target.item.createdBy === account.account_id
+                ? (target.artifactRefs ?? [])
+                : (target.publishedArtifactRefs ?? []),
+            );
+          if (
+            targets.some(
+              (target) =>
+                target.publication?.status === "published" &&
+                target.publication.visibility.kind === "specified" &&
+                !target.publication.visibility.accountIds.includes(account.account_id),
+            )
+          )
+            throw authorizationDenied(stage);
+          if (capability === "material-library.maintain" && !maintainer)
+            throw authorizationDenied(stage);
+          if (capability === "material-library.read") {
+            for (const target of targets) {
+              const publication = target.publication;
+              const visible =
+                publication?.status === "published"
+                  ? publication.materialId === target.item.materialId &&
+                    (publication.visibility.kind === "library-shared" ||
+                      publication.visibility.accountIds.includes(account.account_id))
+                  : maintainer || target.item.createdBy === account.account_id;
+              if (!visible) throw authorizationDenied(stage);
+            }
+          }
+        } else {
+          if (
+            capability === "material-library.read" &&
+            targets.some(
+              (target) =>
+                target.sourceVersionRefs.length === 0 &&
+                target.item.createdBy !== account.account_id,
+            )
+          )
+            throw authorizationDenied(stage);
+          const registeredScopes = await queryCurrentScopeRevisions(tx, namespace);
+          const scopeRequests = [
+            ...new Map(
+              [
+                ...targets.flatMap((target) => target.spatialScopeRefs),
+                ...(input.requestedSpatialScopeRefs ?? []),
+              ].map((ref) => [ref.reference.entityId, ref]),
+            ).values(),
+          ];
+          const requestedScopes = scopeRequests.map((ref) => {
+            const registered = registeredScopes.find(
+              (scope) => scope.scope_id === ref.reference.entityId,
+            );
+            if (!registered) throw authorizationDenied(stage);
+            return scopeRef(registered.scope_id, registered.revision_id);
+          });
+          const current = await evaluateCurrentAccess(
+            tx,
+            account.account_id,
+            namespace,
+            capability === "material-library.read"
+              ? "engineering-data.evidence-access"
+              : "engineering-data.register-source-delivery",
+            requestedScopes,
+            targets.flatMap((target) => target.sourceVersionRefs),
+            stage,
+          );
+          if (current.redacted) throw authorizationDenied(stage);
+          spatialScopeRefs = current.spatialScopeRefs;
+          sourceAccessGrantRefs = current.sourceAccessGrantRefs;
+        }
+        const now = nowDate(clock);
+        if (
+          !requestedArtifactRefs.every((ref) =>
+            available.some((candidate) => artifactKey(candidate) === artifactKey(ref)),
+          )
+        )
+          throw authorizationDenied(stage);
+        const decision = MaterialAccessDecisionV1Schema.parse({
+          schemaVersion: "1",
+          context: {
+            schemaVersion: "1",
+            authorizationContextRef:
+              !persistDecision && input.frozenDecision !== undefined
+                ? input.frozenDecision.context.authorizationContextRef
+                : contextRef(randomId("material-access"), "1"),
+            actorId: account.account_id,
+            projectId: namespace,
+            grantedCapabilities:
+              input.ownerScope.kind === "system"
+                ? [capability]
+                : [
+                    capability,
+                    capability === "material-library.read"
+                      ? "engineering-data.read"
+                      : "engineering-data.write",
+                  ],
+            spatialScopeRefs,
+            sourceAccessGrantRefs,
+            authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+            decidedAt: iso(now),
+            invocation: { kind: "human" },
+          },
+          ownerScope: input.ownerScope,
+          capability,
+          materialIds,
+          artifactRefs: requestedArtifactRefs,
+        });
+        if (persistDecision)
+          await tx
+            .insertInto("business.authorization_contexts")
+            .values({
+              context_id: decision.context.authorizationContextRef.reference.entityId,
+              version_id: "1",
+              invocation_id: randomId("material-business-action"),
+              project_id: namespace,
+              actor_id: account.account_id,
+              branch: capability,
+              context_kind: "c02",
+              context_json: jsonValue(decision),
+              parent_context_id: null,
+              causal_run_ref: null,
+              policy_ref: jsonValue(ACCESS_POLICY_REF_V1),
+              revision_snapshot: { materialIds },
+              expires_at: new Date(now.getTime() + CONTEXT_TTL_MS),
+              decided_at: now,
+            })
+            .execute();
+        await appendSecurityAudit(
+          tx,
+          securityAudit("authorize", "success", "AUTHORIZED", now, {
+            subject_ref: account.account_id,
+            project_ref: namespace,
+            request_ref: input.invocationId,
+            context_ref: jsonValue(decision.context.authorizationContextRef),
+            policy_ref: jsonValue(ACCESS_POLICY_REF_V1),
+          }),
+        );
+        return decision;
+      });
+    } catch (error) {
+      const mapped = asAccessError(error, stage, clock);
+      await appendSecurityOutcomeOrThrow("authorize", "rejected", mapped.details.code, {
+        request_ref: input.invocationId,
+      });
+      throw mapped;
+    }
+  };
+
   const filterVisibleSources: NonNullable<LocalIdentityAccessV1["filterVisibleSources"]> = async (
     input,
   ) => {
@@ -3859,7 +4154,24 @@ export const createPostgresLocalIdentityAccess = (
         "status",
         "password_change_required",
         "security_version",
+        "system_administrator",
       ])
+      .select((eb) =>
+        eb
+          .selectFrom("business.material_library_grants as g")
+          .select(
+            sql<{
+              canMaintain: boolean;
+              revision: number;
+            }>`jsonb_build_object('canMaintain', g.can_maintain, 'revision', g.revision)`.as(
+              "permission",
+            ),
+          )
+          .whereRef("g.account_id", "=", "business.local_accounts.account_id")
+          .orderBy("g.revision", "desc")
+          .limit(1)
+          .as("material_grant"),
+      )
       .where("account_id", ">", cursor ?? "")
       .orderBy("account_id")
       .limit(pageSize + 1)
@@ -3873,6 +4185,18 @@ export const createPostgresLocalIdentityAccess = (
         displayName: row.display_name,
         status: row.status,
         passwordChangeRequired: row.password_change_required,
+        materialLibraryAccess: {
+          canMaintain: row.system_administrator || row.material_grant?.canMaintain || false,
+          inherited: row.system_administrator,
+          ...(row.material_grant
+            ? {
+                revisionRef: ref(
+                  `material-library-grant:${row.account_id}`,
+                  String(row.material_grant.revision),
+                ),
+              }
+            : {}),
+        },
       })),
       ...(rows.length > pageSize && page.length > 0
         ? { nextCursor: page[page.length - 1]!.account_id }
@@ -4971,6 +5295,45 @@ export const createPostgresLocalIdentityAccess = (
     readSession,
     authorize,
     authorizeBusinessAction,
+    authorizeMaterialBusinessAction,
+    readMaterialAccessDecision: async (reference) => {
+      const ref = AuthorizationContextRefV1Schema.parse(reference);
+      const row = await db
+        .selectFrom("business.authorization_contexts")
+        .select(["context_json", "actor_id", "project_id", "branch"])
+        .where("context_id", "=", ref.reference.entityId)
+        .where("version_id", "=", ref.reference.versionId)
+        .executeTakeFirst();
+      const parsed = MaterialAccessDecisionV1Schema.safeParse(row?.context_json);
+      if (
+        !parsed.success ||
+        parsed.data.context.actorId !== row?.actor_id ||
+        parsed.data.context.projectId !== row.project_id ||
+        parsed.data.capability !== row.branch ||
+        parsed.data.context.authorizationContextRef.reference.entityId !== ref.reference.entityId ||
+        parsed.data.context.authorizationContextRef.reference.versionId !== ref.reference.versionId
+      )
+        return undefined;
+      return parsed.data;
+    },
+    verifyMaterialAccessDecision: async (decision, invocationId) => {
+      const current = await authorizeMaterialBusinessAction(
+        {
+          principal: { actorId: decision.context.actorId },
+          ownerScope: decision.ownerScope,
+          capability: decision.capability,
+          materialIds: decision.materialIds,
+          requestedArtifactRefs: decision.artifactRefs,
+          requestedSpatialScopeRefs: decision.context.spatialScopeRefs,
+          invocationId,
+          frozenDecision: decision,
+        },
+        false,
+      );
+      if (!isAuthorizationSubset(current.context, decision.context))
+        throw authorizationDenied("verify.material-business-action");
+      return true;
+    },
     filterVisibleSources,
     verify,
     workspaceVisibility,

@@ -34,7 +34,9 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   IdentificationInputSnapshotV1Schema,
-  type IdentificationInputSnapshotV1,
+  IdentificationInputSnapshotV2Schema,
+  type IdentificationInputSnapshotV2,
+  type PersistedIdentificationInputSnapshot,
   type IdentificationPreparationSnapshotV1,
   type IdentificationStageV1,
 } from "@riskflow/contracts/workflows";
@@ -176,9 +178,17 @@ export const resolveIdentificationInputSnapshot = (input: {
   readonly auditTrailRef: AuditTrailRefV1;
   readonly createdBy: string;
   readonly createdAt: string;
-}): IdentificationInputSnapshotV1 =>
-  IdentificationInputSnapshotV1Schema.parse({
-    schemaVersion: IDENTIFICATION_GRAPH_SCHEMA_VERSION_V1,
+  readonly governedContext?: Pick<
+    IdentificationInputSnapshotV2,
+    "retrievalVisibleMembersRef" | "projectRuleSnapshot"
+  >;
+}): PersistedIdentificationInputSnapshot =>
+  (input.governedContext
+    ? IdentificationInputSnapshotV2Schema
+    : IdentificationInputSnapshotV1Schema
+  ).parse({
+    schemaVersion: input.governedContext ? "2" : IDENTIFICATION_GRAPH_SCHEMA_VERSION_V1,
+    ...input.governedContext,
     ...(input.identificationRunRef === undefined
       ? {}
       : { identificationRunRef: input.identificationRunRef }),
@@ -222,7 +232,7 @@ export const buildIdentificationWorkPlan = (input: {
   readonly projectId: string;
   readonly workPlanRef: IdentificationWorkPlanRefV1;
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
-  readonly inputSnapshot: IdentificationInputSnapshotV1;
+  readonly inputSnapshot: PersistedIdentificationInputSnapshot;
   readonly preparationSnapshot: IdentificationPreparationSnapshotV1;
   readonly applicableProcessNodes: readonly IdentificationGraphProcessNodeFactV1[];
 }):

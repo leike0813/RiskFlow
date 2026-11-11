@@ -5,8 +5,14 @@ import {
   parseSourceSegmentId,
   SourceProcessingInputV1Schema,
   type SourceProcessingInputV1,
+  MaterialDocumentConversionInputV1Schema,
+  type MaterialDocumentConversionInputV1,
 } from "../context-source/schema.js";
 import { SourceSegmentIdV1Schema } from "@riskflow/contracts/engineering-workspace";
+import {
+  MaterialParseResultRefV1Schema,
+  type MaterialParseResultRefV1,
+} from "@riskflow/contracts/common";
 import {
   CONTROLLED_JSON_LD_CONTEXT_V1,
   DOCUMENT_CONVERSION_SCHEMA_VERSION_V1,
@@ -32,6 +38,10 @@ import {
   type StructuredDocumentJsonLdV1,
   type TableFieldV1,
   type TextBlockV1,
+  type MaterialTextBlockV2,
+  NormalizedMaterialDocumentV2Schema,
+  type NormalizedMaterialDocumentV2,
+  StructuredDocumentJsonLdV2Schema,
 } from "./schema.js";
 
 /** 将已验证的草稿正文绑定到正式来源；只重建身份字段，不改写解析块。 */
@@ -64,6 +74,20 @@ export interface DocumentConversionStrategyV1 {
   readonly strategyVersion: string;
   readonly maxTextBlockCodePoints?: number;
 }
+
+export const bindDocumentParseNamespace = (
+  document: ParsedDocumentV1,
+  reference: MaterialParseResultRefV1,
+): ParsedDocumentV1 => {
+  const namespace = `p${sha256CanonicalJson(MaterialParseResultRefV1Schema.parse(reference))}`;
+  return ParsedDocumentV1Schema.parse({
+    ...document,
+    blocks: document.blocks.map((block) => ({
+      ...block,
+      chapterId: `${namespace}_${block.chapterId ?? stablePart(block.headingPath[0] ?? "document", "chapter")}`,
+    })),
+  });
+};
 
 const maxCodePoints = 512;
 const sentenceBoundary = /[。！？!?；;\n]/u;
@@ -134,12 +158,22 @@ const splitText = (text: string, limit = maxCodePoints): string[] => {
 export const chunkNormalizedBlocks = (
   parsed: Pick<ParsedDocumentV1, "sourceVersionRef" | "sourceId" | "blocks">,
   strategy: DocumentConversionStrategyV1,
-): TextBlockV1[] => {
+): TextBlockV1[] =>
+  chunkDocumentBlocks(parsed, parsed.sourceVersionRef, strategy).map((block) => ({
+    ...block,
+    sourceVersionRef: parsed.sourceVersionRef,
+  }));
+
+const chunkDocumentBlocks = (
+  parsed: Pick<ParsedDocumentV1, "sourceId" | "blocks">,
+  identity: ParsedDocumentV1["sourceVersionRef"] | MaterialParseResultRefV1,
+  strategy: DocumentConversionStrategyV1,
+): MaterialTextBlockV2[] => {
   const limit = strategy.maxTextBlockCodePoints ?? maxCodePoints;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxCodePoints) {
     throw new RangeError("text block limit must be between 1 and 512 code points");
   }
-  const chunks: TextBlockV1[] = [];
+  const chunks: MaterialTextBlockV2[] = [];
   for (const [blockIndex, block] of parsed.blocks.entries()) {
     if (block.text.length === 0) continue;
     const chapterId = block.chapterId ?? stablePart(block.headingPath[0] ?? "document", "chapter");
@@ -148,7 +182,7 @@ export const chunkNormalizedBlocks = (
     const pieces = splitText(block.text, limit);
     for (const [pieceIndex, text] of pieces.entries()) {
       const blockId = `text-${sha256CanonicalJson({
-        sourceVersionRef: parsed.sourceVersionRef,
+        sourceVersionRef: identity,
         sourceBlockId: block.blockId,
         pieceIndex,
         strategyVersion: strategy.strategyVersion,
@@ -156,7 +190,6 @@ export const chunkNormalizedBlocks = (
       chunks.push({
         blockId,
         sourceBlockId: block.blockId,
-        sourceVersionRef: parsed.sourceVersionRef,
         sourceSegmentId,
         sequence: chunks.length + 1,
         text,
@@ -178,13 +211,17 @@ const entityTypeFor = (block: NormalizedBlockV1): StructureEntityV1["entityType"
 const entityIdFor = (blockId: string): string => `entity-${blockId}`;
 
 const buildEntitiesAndRelations = (
-  parsed: ParsedDocumentV1,
-  textBlocks: readonly TextBlockV1[],
-): { entities: StructureEntityV1[]; relations: StructureRelationV1[] } => {
+  parsed: Pick<ParsedDocumentV1, "sourceId" | "blocks">,
+  textBlocks: readonly MaterialTextBlockV2[],
+  identity: ParsedDocumentV1["sourceVersionRef"] | MaterialParseResultRefV1,
+): {
+  entities: StructureEntityV1[];
+  relations: Omit<StructureRelationV1, "sourceVersionRef">[];
+} => {
   const entities: StructureEntityV1[] = [
     { entityId: `document-${parsed.sourceId}`, entityType: "document" },
   ];
-  const relations: StructureRelationV1[] = [];
+  const relations: Omit<StructureRelationV1, "sourceVersionRef">[] = [];
   const seen = new Set<string>(entities.map((entity) => entity.entityId));
   const blockById = new Map(parsed.blocks.map((block) => [block.blockId, block]));
   const tableEntities = new Map<string, string>();
@@ -199,11 +236,10 @@ const buildEntitiesAndRelations = (
       parentEntityId: `document-${parsed.sourceId}`,
     });
     relations.push({
-      relationId: `relation-${sha256CanonicalJson(["contains", parsed.sourceVersionRef, entityId]).slice(0, 24)}`,
+      relationId: `relation-${sha256CanonicalJson(["contains", identity, entityId]).slice(0, 24)}`,
       relationType: "contains",
       fromEntityId: `document-${parsed.sourceId}`,
       toEntityId: entityId,
-      sourceVersionRef: parsed.sourceVersionRef,
     });
     if (block.tableId !== undefined) {
       const tableId = tableEntities.get(block.tableId) ?? entityId;
@@ -214,7 +250,6 @@ const buildEntitiesAndRelations = (
           relationType: "has-cell",
           fromEntityId: tableId,
           toEntityId: entityId,
-          sourceVersionRef: parsed.sourceVersionRef,
         });
       }
     }
@@ -234,7 +269,6 @@ const buildEntitiesAndRelations = (
         relationType: "follows",
         fromEntityId: previousEntity,
         toEntityId: currentEntity,
-        sourceVersionRef: parsed.sourceVersionRef,
       });
     }
   }
@@ -242,9 +276,9 @@ const buildEntitiesAndRelations = (
 };
 
 const buildSegments = (
-  parsed: ParsedDocumentV1,
-  textBlocks: readonly TextBlockV1[],
-): SourceSegmentDraftV1[] => {
+  parsed: Pick<ParsedDocumentV1, "sourceId" | "blocks">,
+  textBlocks: readonly MaterialTextBlockV2[],
+): Omit<SourceSegmentDraftV1, "spatialScopeRefs">[] => {
   const blocksById = new Map(parsed.blocks.map((block) => [block.blockId, block]));
   const tableBlocks = new Map(
     parsed.blocks
@@ -282,7 +316,6 @@ const buildSegments = (
       chapterId,
       segmentId,
       kind: segmentKindFor(locatorBlock),
-      spatialScopeRefs: parsed.spatialScopeRefs,
       locator: segmentLocatorFor(locatorBlock),
       textBlockIds: group.textBlockIds,
     };
@@ -296,7 +329,7 @@ const scalarFromBlock = (block: NormalizedBlockV1): TableFieldV1["value"] => {
   return (block.unrecognizedImages?.length ?? 0) > 0 ? null : block.text;
 };
 
-const buildTableFields = (parsed: ParsedDocumentV1): TableFieldV1[] =>
+const buildTableFields = (parsed: Pick<ParsedDocumentV1, "blocks">): TableFieldV1[] =>
   parsed.blocks
     .filter((block) => block.kind === "cell")
     .map((block) => {
@@ -335,8 +368,8 @@ const buildTableFields = (parsed: ParsedDocumentV1): TableFieldV1[] =>
     });
 
 const buildProcessSteps = (
-  parsed: ParsedDocumentV1,
-  textBlocks: readonly TextBlockV1[],
+  parsed: Pick<ParsedDocumentV1, "blocks">,
+  textBlocks: readonly MaterialTextBlockV2[],
 ): ProcessStepV1[] => {
   const bySource = new Map<string, string[]>();
   for (const block of textBlocks) {
@@ -355,7 +388,7 @@ const buildProcessSteps = (
     .filter((step) => step.textBlockIds.length > 0);
 };
 
-const countPages = (parsed: ParsedDocumentV1): number => {
+const countPages = (parsed: Pick<ParsedDocumentV1, "blocks">): number => {
   const pages = new Set<number>();
   for (const block of parsed.blocks) {
     if (block.coordinate?.kind === "page") pages.add(block.coordinate.pageNumber);
@@ -365,9 +398,9 @@ const countPages = (parsed: ParsedDocumentV1): number => {
 };
 
 const buildStatistics = (
-  parsed: ParsedDocumentV1,
-  textBlocks: readonly TextBlockV1[],
-  sourceSegments: readonly SourceSegmentDraftV1[],
+  parsed: Pick<ParsedDocumentV1, "blocks" | "inputBytes">,
+  textBlocks: readonly MaterialTextBlockV2[],
+  sourceSegments: readonly Omit<SourceSegmentDraftV1, "spatialScopeRefs">[],
   tableFields: readonly TableFieldV1[],
 ): DocumentConversionStatisticsV1 =>
   DocumentConversionStatisticsV1Schema.parse({
@@ -388,8 +421,15 @@ export const normalizeStructuredDocument = (
   const parsed = ParsedDocumentV1Schema.parse(input);
   const textBlocks = chunkNormalizedBlocks(parsed, strategy);
   if (textBlocks.length === 0) throw new Error("document contains no text blocks");
-  const sourceSegments = buildSegments(parsed, textBlocks);
-  const { entities, relations } = buildEntitiesAndRelations(parsed, textBlocks);
+  const sourceSegments = buildSegments(parsed, textBlocks).map((segment) => ({
+    ...segment,
+    spatialScopeRefs: parsed.spatialScopeRefs,
+  }));
+  const { entities, relations } = buildEntitiesAndRelations(
+    parsed,
+    textBlocks,
+    parsed.sourceVersionRef,
+  );
   const tableFields = buildTableFields(parsed);
   const processSteps = buildProcessSteps(parsed, textBlocks);
   return NormalizedDocumentV1Schema.parse({
@@ -401,7 +441,10 @@ export const normalizeStructuredDocument = (
     metadata: parsed.metadata,
     textBlocks,
     entities,
-    relations,
+    relations: relations.map((relation) => ({
+      ...relation,
+      sourceVersionRef: parsed.sourceVersionRef,
+    })),
     evidenceFragments: sourceSegments.map((segment) => ({
       evidenceId: `evidence-${segment.sourceSegmentId}`,
       sourceVersionRef: parsed.sourceVersionRef,
@@ -416,8 +459,90 @@ export const normalizeStructuredDocument = (
   });
 };
 
+export const normalizeMaterialDocument = (
+  bodyInput: DraftParsedDocumentBodyV1,
+  bindingInput: MaterialDocumentConversionInputV1,
+  strategy: DocumentConversionStrategyV1,
+): NormalizedMaterialDocumentV2 => {
+  const body = DraftParsedDocumentBodyV1Schema.parse(bodyInput);
+  const binding = MaterialDocumentConversionInputV1Schema.parse(bindingInput);
+  const sourceId = `m${sha256CanonicalJson(binding.originalRef).slice(0, 32)}`;
+  const namespace = `p${sha256CanonicalJson(binding.parseResultRef)}`;
+  const parsed = {
+    ...body,
+    sourceId,
+    blocks: body.blocks.map((block) => ({
+      ...block,
+      chapterId: `${namespace}_${block.chapterId ?? stablePart(block.headingPath[0] ?? "document", "chapter")}`,
+    })),
+  };
+  const textBlocks = chunkDocumentBlocks(parsed, binding.parseResultRef, strategy);
+  const sourceSegments = buildSegments(parsed, textBlocks);
+  const structure = buildEntitiesAndRelations(parsed, textBlocks, binding.parseResultRef);
+  const tableFields = buildTableFields(parsed);
+  const processSteps = buildProcessSteps(parsed, textBlocks);
+  return NormalizedMaterialDocumentV2Schema.parse({
+    schemaVersion: "2",
+    inputKind: body.inputKind,
+    sourceId,
+    metadata: {
+      binding,
+      segmentSetRef: binding.parseResultRef.reference,
+      mediaType: body.mediaType,
+    },
+    textBlocks,
+    ...structure,
+    evidenceFragments: sourceSegments.map((segment) => ({
+      evidenceId: `evidence-${segment.sourceSegmentId}`,
+      sourceSegmentId: segment.sourceSegmentId,
+      textBlockIds: segment.textBlockIds,
+    })),
+    sourceSegments,
+    ...(body.pageExtents ? { pageExtents: body.pageExtents } : {}),
+    ...(tableFields.length ? { tableFields } : {}),
+    ...(processSteps.length ? { processSteps } : {}),
+    statistics: buildStatistics(parsed, textBlocks, sourceSegments, tableFields),
+  });
+};
+
+export const convertMaterialDocument = (
+  body: DraftParsedDocumentBodyV1,
+  binding: MaterialDocumentConversionInputV1,
+  strategy: DocumentConversionStrategyV1,
+) => {
+  const document = normalizeMaterialDocument(body, binding, strategy);
+  const compliance = validateNormalizedDocument(document);
+  if (!compliance.passed) throw new DocumentConversionValidationError(compliance);
+  const { inputKind: _inputKind, statistics: _statistics, ...content } = document;
+  void [_inputKind, _statistics];
+  const jsonLd = StructuredDocumentJsonLdV2Schema.parse({
+    ...content,
+    "@context": { "@version": 1.1, riskflow: "urn:riskflow:structured-document:v2#" },
+    "@id": `material-parse-${document.metadata.binding.parseResultRef.reference.entityId}-${document.metadata.binding.parseResultRef.reference.versionId}`,
+    "@type": "riskflow:StructuredDocument",
+  });
+  return {
+    document: {
+      ...document,
+      statistics: {
+        ...document.statistics,
+        outputBytes: new TextEncoder().encode(JSON.stringify(jsonLd)).byteLength,
+      },
+    },
+    compliance,
+    jsonLd,
+  };
+};
+
 export const validateNormalizedDocument = (document: unknown): ComplianceReportV1 => {
-  const parsed = NormalizedDocumentV1Schema.safeParse(document);
+  const parsed = (
+    typeof document === "object" &&
+    document !== null &&
+    "schemaVersion" in document &&
+    document.schemaVersion === "2"
+      ? NormalizedMaterialDocumentV2Schema
+      : NormalizedDocumentV1Schema
+  ).safeParse(document);
   if (!parsed.success) {
     return {
       schemaVersion: DOCUMENT_CONVERSION_SCHEMA_VERSION_V1,
@@ -452,8 +577,11 @@ export const validateNormalizedDocument = (document: unknown): ComplianceReportV
       issues.push(issue("DANGLING_RELATION", "relations"));
     }
     if (
-      relation.sourceVersionRef.reference.entityId !== value.sourceVersionRef.reference.entityId ||
-      relation.sourceVersionRef.reference.versionId !== value.sourceVersionRef.reference.versionId
+      "sourceVersionRef" in value &&
+      "sourceVersionRef" in relation &&
+      (relation.sourceVersionRef.reference.entityId !== value.sourceVersionRef.reference.entityId ||
+        relation.sourceVersionRef.reference.versionId !==
+          value.sourceVersionRef.reference.versionId)
     ) {
       issues.push(issue("CROSS_VERSION_RELATION", "relations"));
     }
@@ -463,8 +591,12 @@ export const validateNormalizedDocument = (document: unknown): ComplianceReportV
     if (textBlockIds.has(textBlock.blockId)) issues.push(issue("DUPLICATE_TEXT_BLOCK", "fields"));
     textBlockIds.add(textBlock.blockId);
     if (
-      textBlock.sourceVersionRef.reference.entityId !== value.sourceVersionRef.reference.entityId ||
-      textBlock.sourceVersionRef.reference.versionId !== value.sourceVersionRef.reference.versionId
+      "sourceVersionRef" in value &&
+      "sourceVersionRef" in textBlock &&
+      (textBlock.sourceVersionRef.reference.entityId !==
+        value.sourceVersionRef.reference.entityId ||
+        textBlock.sourceVersionRef.reference.versionId !==
+          value.sourceVersionRef.reference.versionId)
     ) {
       issues.push(issue("CROSS_VERSION_TEXT_BLOCK", "fields", textBlock.sourceSegmentId));
     }
@@ -484,8 +616,11 @@ export const validateNormalizedDocument = (document: unknown): ComplianceReportV
     if (evidence.textBlockIds.some((id) => !blockIds.has(id)))
       issues.push(issue("DANGLING_EVIDENCE_BLOCK", "segments"));
     if (
-      evidence.sourceVersionRef.reference.entityId !== value.sourceVersionRef.reference.entityId ||
-      evidence.sourceVersionRef.reference.versionId !== value.sourceVersionRef.reference.versionId
+      "sourceVersionRef" in value &&
+      "sourceVersionRef" in evidence &&
+      (evidence.sourceVersionRef.reference.entityId !== value.sourceVersionRef.reference.entityId ||
+        evidence.sourceVersionRef.reference.versionId !==
+          value.sourceVersionRef.reference.versionId)
     ) {
       issues.push(issue("CROSS_VERSION_EVIDENCE", "segments", evidence.sourceSegmentId));
     }
@@ -508,6 +643,7 @@ export const validateNormalizedDocument = (document: unknown): ComplianceReportV
       issues.push(issue("DANGLING_SEGMENT_BLOCK", "segments", segment.sourceSegmentId));
     }
   }
+  const versionedBlocks = value.schemaVersion === "1" ? value.textBlocks : undefined;
   for (let index = 0; index < value.textBlocks.length; index += 1) {
     const current = value.textBlocks[index]!;
     const previous = value.textBlocks[index - 1];
@@ -515,16 +651,21 @@ export const validateNormalizedDocument = (document: unknown): ComplianceReportV
     if (current.previousBlockId !== previous?.blockId)
       issues.push(issue("BROKEN_PREVIOUS_POINTER", "fields"));
     if (current.nextBlockId !== next?.blockId) issues.push(issue("BROKEN_NEXT_POINTER", "fields"));
+    const currentVersion = versionedBlocks?.[index];
+    const previousVersion = versionedBlocks?.[index - 1];
+    const nextVersion = versionedBlocks?.[index + 1];
     if (
-      (previous !== undefined &&
-        (current.sourceVersionRef.reference.entityId !==
-          previous.sourceVersionRef.reference.entityId ||
-          current.sourceVersionRef.reference.versionId !==
-            previous.sourceVersionRef.reference.versionId)) ||
-      (next !== undefined &&
-        (current.sourceVersionRef.reference.entityId !== next.sourceVersionRef.reference.entityId ||
-          current.sourceVersionRef.reference.versionId !==
-            next.sourceVersionRef.reference.versionId))
+      currentVersion &&
+      ((previousVersion &&
+        (currentVersion.sourceVersionRef.reference.entityId !==
+          previousVersion.sourceVersionRef.reference.entityId ||
+          currentVersion.sourceVersionRef.reference.versionId !==
+            previousVersion.sourceVersionRef.reference.versionId)) ||
+        (nextVersion &&
+          (currentVersion.sourceVersionRef.reference.entityId !==
+            nextVersion.sourceVersionRef.reference.entityId ||
+            currentVersion.sourceVersionRef.reference.versionId !==
+              nextVersion.sourceVersionRef.reference.versionId)))
     ) {
       issues.push(issue("CROSS_VERSION_POINTER", "fields", current.sourceSegmentId));
     }

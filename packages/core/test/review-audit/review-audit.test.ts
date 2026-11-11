@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ReviewDecisionCommandV1Schema,
   ReviewDecisionV1Schema,
+  ReviewTaskRefV1Schema,
   ReviewRequestV1Schema,
   type ReviewRequestV1,
   type ReviewTargetRefV1,
@@ -87,6 +88,39 @@ const taskRefFor = (request: ReviewRequestV1, suffix: string) => ({
   reviewType: request.payload.reviewType,
   targetRef: request.payload.targetRef,
   waitingRunRef: request.payload.waitingRunRef,
+});
+
+it("公共知识确认可不绑定运行，其他复核仍需真实运行", () => {
+  const knowledge = requestFor(
+    "knowledge-revision",
+    target("knowledge-revision", "public-revision"),
+  );
+  const standalone = { ...knowledge, payload: { ...knowledge.payload, waitingRunRef: undefined } };
+  expect(ReviewRequestV1Schema.safeParse(standalone).success).toBe(true);
+  const task = { ...taskRefFor(knowledge, "standalone"), waitingRunRef: undefined };
+  expect(ReviewTaskRefV1Schema.safeParse(task).success).toBe(true);
+  const state = createPendingReviewTask({
+    request: standalone,
+    reviewTaskRef: ReviewTaskRefV1Schema.parse(task),
+    requestedAt: timestamp,
+  });
+  expect(validateReviewDecision(state, decisionFor(knowledge, task))).toEqual({ ok: true });
+  const identification = requestFor(
+    "identification-group",
+    target("identification-group", "group"),
+  );
+  expect(
+    ReviewRequestV1Schema.safeParse({
+      ...identification,
+      payload: { ...identification.payload, waitingRunRef: undefined },
+    }).success,
+  ).toBe(false);
+  expect(
+    ReviewTaskRefV1Schema.safeParse({
+      ...taskRefFor(identification, "missing"),
+      waitingRunRef: undefined,
+    }).success,
+  ).toBe(false);
 });
 
 const decisionFor = (request: ReviewRequestV1, taskRef: ReturnType<typeof taskRefFor>) =>

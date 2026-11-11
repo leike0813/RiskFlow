@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import {
   PostgresKnowledgeGovernanceAdapter,
   type KnowledgeGovernanceReviewAuthorizationProviderV1,
+  type KnowledgeGovernanceReviewAuthorizationRequestV1,
   type PostgresKnowledgeGovernanceAdapterOptionsV1,
 } from "../../src/knowledge-governance/index.js";
 import {
@@ -173,6 +174,7 @@ export const startKnowledgeGovernanceFixture = async (options?: {
     transactionUnit: base.transactionUnit,
     access,
     reviewAudit,
+    projectRuleReview: reviewAudit,
     now: () => new Date("2030-01-01T00:00:01.000Z"),
     reviewAuthorizationProvider,
     ...(options?.assessmentConfigurationPolicy === undefined

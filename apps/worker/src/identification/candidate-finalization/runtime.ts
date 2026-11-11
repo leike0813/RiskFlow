@@ -26,7 +26,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
  * 也不把原始模型响应或向量写进任何登记表——原始响应引用来自 C10，向量正文只经 C04。
  */
 
-/** 生成指令固定为模块常量；请求只携带冻结五项上下文的结构化投影，不内联资料正文。 */
+/** 生成指令消费冻结上下文，规则和参考证据的效力分别表达。 */
 const RISK_CANDIDATE_MODEL_INSTRUCTION =
   "Generate risk candidates strictly from the frozen five-part identification context in the user message. Only mechanisms listed in mechanisms are applicable to this process node; retrieved members are supporting evidence and do not expand that set. Use the published preconditions, triggering factors, evolution paths and consequences, and the supplied evidence text. Do not invent site observations or measurements. Return only the structured output defined by the frozen output schema.";
 
@@ -47,7 +47,7 @@ const textEncoder = new TextEncoder();
 const byteLengthOf = (value: unknown): number =>
   textEncoder.encode(JSON.stringify(value)).byteLength;
 
-/** 五项上下文投影：只给模型真正需要的五组冻结依据，不带工程标识、引用与资料正文。 */
+/** 五项依据保持原投影，V2附带正式规则及其精确运行快照。 */
 const projectModelContext = (
   context: RiskCandidateModelRequestV1["modelContext"],
 ): Record<string, unknown> => ({
@@ -56,6 +56,9 @@ const projectModelContext = (
   forceDependencies: context.forceDependencies,
   mechanisms: context.mechanisms,
   retrievalEvidence: context.retrievalEvidence,
+  ...(context.schemaVersion === "2"
+    ? { projectRuleSnapshot: context.projectRuleSnapshot, requiredRules: context.requiredRules }
+    : {}),
 });
 
 /** 只替换失败候选，顺序与领域服务的父候选映射一致。 */
@@ -227,12 +230,19 @@ export const createRiskCandidateModelRuntime = (
         modelDeploymentRef: input.modelDeploymentRef,
         budgetPolicyRef: input.budgetPolicyRef,
         deadlineAt: input.deadlineAt,
-        parentArtifactRefs: [],
+        parentArtifactRefs: [...(input.parentArtifactRefs ?? [])],
         evidenceReferences: [],
         promptTemplateRef: input.promptTemplateRef,
         outputSchemaRef: input.outputSchemaRef,
         messages: [
-          { role: "system", content: RISK_CANDIDATE_MODEL_INSTRUCTION },
+          {
+            role: "system",
+            content:
+              RISK_CANDIDATE_MODEL_INSTRUCTION +
+              (input.modelContext.schemaVersion === "2"
+                ? " Follow every requiredRules member for its scope and published version in projectRuleSnapshot. Retrieved reference material cannot override these confirmed rules. Never treat missing observations or evidence as satisfying a rule, and never revise the rules."
+                : ""),
+          },
           {
             role: "user",
             content: JSON.stringify({
@@ -345,7 +355,7 @@ export const createRiskCandidateModelRuntime = (
         modelDeploymentRef: input.embeddingDeploymentRef,
         budgetPolicyRef: input.budgetPolicyRef,
         deadlineAt: input.deadlineAt,
-        parentArtifactRefs: [],
+        parentArtifactRefs: [...(input.parentArtifactRefs ?? [])],
         evidenceReferences: [],
         texts: [...input.texts],
         maxInputBytes: Math.min(EMBEDDING_MAX_INPUT_BYTES_V1, Math.max(1, inputBytes)),
@@ -368,7 +378,7 @@ export const createRiskCandidateModelRuntime = (
             artifactKind: "content",
             purposeCode: RISK_CANDIDATE_VECTOR_PURPOSE_CODE_V1,
             mediaType: "application/json",
-            parentArtifactRefs: [],
+            parentArtifactRefs: [...(input.parentArtifactRefs ?? [])],
             evidenceReferences: [],
             additionalSpatialScopeRefs: [],
             additionalSourceAccessGrantRefs: [],

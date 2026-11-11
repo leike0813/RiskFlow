@@ -8,7 +8,10 @@ import type {
   AgentTaskResultRefV1,
   AgentTaskRefV1,
 } from "@riskflow/contracts/ports";
-import type { IdentificationGraphStateV1 } from "@riskflow/contracts/workflows";
+import type {
+  IdentificationGraphStateV1,
+  IdentificationInputSnapshotV2,
+} from "@riskflow/contracts/workflows";
 
 import type {
   IdentificationGraphPolicySetV1,
@@ -27,6 +30,29 @@ export type IdentificationGraphAuthorizeDownstreamV1 = (input: {
   readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
   readonly causalRunRef?: WorkflowRunRefV1;
 }) => Promise<AuthorizationContextV1>;
+
+/** 新运行准备时冻结；缺资料投影或正式规则时返回等待，不回退为 V1。 */
+export interface IdentificationGovernedInputProviderV2 {
+  prepare(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
+    readonly retrievalEvidenceBaseReleaseRef: IdentificationInputSnapshotV2["retrievalEvidenceBaseReleaseRef"];
+    readonly policySet: IdentificationGraphPolicySetV1;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<
+    | {
+        readonly kind: "prepared";
+        readonly context: Pick<
+          IdentificationInputSnapshotV2,
+          "retrievalVisibleMembersRef" | "projectRuleSnapshot"
+        >;
+      }
+    | { readonly kind: "waiting"; readonly reasonCode: string }
+  >;
+}
 
 /**
  * 由组合根注入的已审核策略目录（design D-03）：只按精确引用解析同一版本组合，保留历史版本，

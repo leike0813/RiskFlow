@@ -297,333 +297,380 @@ const makeStore = (overrides: Record<string, unknown> = {}) => {
 };
 
 describe("agent runtime worker", () => {
-  it.each(["progress", "long-progress", "repair", "unknown-usage", "exhausted", "resume"])(
-    "runs V2 durable turns and conversation: %s",
-    async (scenario) => {
-      const policy = {
-        schemaVersion: "2" as const,
-        policyRef: taskRef.budgetPolicyRef,
-        modelDeploymentRef: taskRef.modelDeploymentRef,
-        promptTemplateRef: taskRef.promptTemplateRef,
-        toolPolicyRef: taskRef.toolPolicyRef,
-        harnessPolicyRef: { entityId: "harness", versionId: "1" },
-        maxTurns: 2,
-        maxWeightedTokens: 524288,
-        outputTokenWeight: 4,
-        maxCandidates: 10,
-        maxObjects: 1000,
-        maxTransientRetries: 0,
-        maxConcurrentActions: 1,
-        maxWallClockMs: 60000,
+  it.each([
+    "progress",
+    "long-progress",
+    "repair",
+    "unknown-usage",
+    "exhausted",
+    "resume",
+    "inherited",
+    "inherited-long",
+  ])("runs V2 durable turns and conversation: %s", async (scenario) => {
+    const policy = {
+      schemaVersion: "2" as const,
+      policyRef: taskRef.budgetPolicyRef,
+      modelDeploymentRef: taskRef.modelDeploymentRef,
+      promptTemplateRef: taskRef.promptTemplateRef,
+      toolPolicyRef: taskRef.toolPolicyRef,
+      harnessPolicyRef: { entityId: "harness", versionId: "1" },
+      maxTurns: 2,
+      maxWeightedTokens: 524288,
+      outputTokenWeight: 4,
+      maxCandidates: 10,
+      maxObjects: 1000,
+      maxTransientRetries: 0,
+      maxConcurrentActions: 1,
+      maxWallClockMs: 60000,
+    };
+    let current: AgentTaskSnapshotV1 = {
+      ...structuredClone(task),
+      budgetPolicy: policy,
+      budgetLedger: initialAgentBudgetLedger(policy, "2030-01-01T00:00:00.000Z"),
+    };
+    const harness = AgentHarnessPolicyV1Schema.parse({
+      schemaVersion: "1",
+      policyRef: policy.harnessPolicyRef,
+      maxGeneratedTokensPerLoop: 131072,
+      toolHistoryWindow: 20,
+      repeatedObservationThreshold: 4,
+      repeatedErrorNudgeThreshold: 3,
+      repeatedErrorStopThreshold: 4,
+      cycleRepetitions: 3,
+      contextHighWatermark: 0.8,
+      contextTargetWatermark: 0.6,
+      recentLoopsToKeep: 4,
+    });
+    const records = new Map<string, unknown>();
+    const transcript: unknown[] = [];
+    const reservations = new Map<string, typeof reservation>();
+    const recoveredActions = new Map<string, AgentTaskActionV1>();
+    if (scenario === "resume") {
+      const ledger = startAgentTurn(
+        policy,
+        AgentBudgetLedgerV2Schema.parse(current.budgetLedger),
+        "2030-01-01T00:00:00.000Z",
+      );
+      current = {
+        ...current,
+        budgetLedger: {
+          ...ledger,
+          used: { ...ledger.used, modelInvocations: 1, inputTokens: 10, outputTokens: 2 },
+          usedWeightedTokens: 18,
+        },
+        execution: {
+          turnNumber: 1,
+          loopNumber: 1,
+          phase: "awaiting-model",
+          lastTranscriptSequence: 2,
+          guardState: { interactions: [] },
+        },
       };
-      let current: AgentTaskSnapshotV1 = {
-        ...structuredClone(task),
-        budgetPolicy: policy,
-        budgetLedger: initialAgentBudgetLedger(policy, "2030-01-01T00:00:00.000Z"),
-      };
-      const harness = AgentHarnessPolicyV1Schema.parse({
-        schemaVersion: "1",
-        policyRef: policy.harnessPolicyRef,
-        maxGeneratedTokensPerLoop: 131072,
-        toolHistoryWindow: 20,
-        repeatedObservationThreshold: 4,
-        repeatedErrorNudgeThreshold: 3,
-        repeatedErrorStopThreshold: 4,
-        cycleRepetitions: 3,
-        contextHighWatermark: 0.8,
-        contextTargetWatermark: 0.6,
-        recentLoopsToKeep: 4,
+      const saved = (id: string) => ({
+        ...artifact,
+        reference: { ...artifact.reference, entityId: id },
       });
-      const records = new Map<string, unknown>();
-      const transcript: unknown[] = [];
-      const reservations = new Map<string, typeof reservation>();
-      const recoveredActions = new Map<string, AgentTaskActionV1>();
-      if (scenario === "resume") {
-        const ledger = startAgentTurn(
-          policy,
-          AgentBudgetLedgerV2Schema.parse(current.budgetLedger),
-          "2030-01-01T00:00:00.000Z",
+      const actionId = taskRef.reference.entityId + ":action:2";
+      records.set("resume-input", {
+        entry: {
+          sequence: 1,
+          turnNumber: 1,
+          loopNumber: 0,
+          message: { role: "user", content: "original frozen task" },
+          required: true,
+        },
+      });
+      records.set("resume-observation", {
+        entry: {
+          sequence: 2,
+          turnNumber: 1,
+          loopNumber: 1,
+          message: { role: "user", content: "previous tool evidence" },
+          required: false,
+        },
+      });
+      records.set("resume-result", { observationArtifactRef: artifact });
+      records.set("resume-intent", { toolRef, input: { operation: "candidate" } });
+      transcript.push(
+        {
+          sequence: 1,
+          turnNumber: 1,
+          loopNumber: 0,
+          kind: "task-input",
+          contentArtifactRef: saved("resume-input"),
+          actionId: taskRef.reference.entityId + ":action:1",
+        },
+        {
+          sequence: 2,
+          turnNumber: 1,
+          loopNumber: 1,
+          kind: "tool-observation",
+          contentArtifactRef: saved("resume-observation"),
+          actionId,
+        },
+      );
+      recoveredActions.set(actionId, {
+        actionId,
+        actionType: "domain-tool",
+        status: "completed",
+        resultArtifactRef: saved("resume-result"),
+        intentArtifactRef: saved("resume-intent"),
+      } as AgentTaskActionV1);
+    }
+    let toolCount = 0;
+    let validationCount = 0;
+    let modelCount = 0;
+    const failures: unknown[] = [];
+    const candidate = () => ({
+      schemaVersion: "1" as const,
+      taskRef,
+      candidateVersion: validationCount + 1,
+      parentCandidateVersion: validationCount,
+      candidateArtifactRef: artifact,
+      incrementArtifactRef: artifact,
+      disposition: "pending" as const,
+      createdAt: "2030-01-01T00:00:00.000Z",
+    });
+    const def = {
+      ...definition(async () => {
+        toolCount++;
+        return { observationArtifactRef: artifact, effect: "none" };
+      }),
+      budgetPolicy: policy,
+      validateCandidate: () => {
+        const rejected = scenario === "repair" && validationCount++ === 0;
+        return {
+          schemaVersion: "1" as const,
+          items: rejected
+            ? [
+                {
+                  checkId: "field",
+                  disposition: "rejected" as const,
+                  reasonCode: "field-format-invalid",
+                  rejectionClass: "repairable" as const,
+                  evidenceReferences: [],
+                },
+              ]
+            : [],
+          disposition: rejected ? ("rejected" as const) : ("accepted" as const),
+          ...(rejected ? { rejectionClass: "repairable" as const } : {}),
+          validationArtifactRef: artifact,
+          validatedAt: "2030-01-01T00:00:00.000Z",
+        };
+      },
+    };
+    const store = makeStore({
+      claim: async () => ({ ...claim, task: current }),
+      saveExecution: async (input) => {
+        let ledger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
+        if (input.execution.turnNumber > ledger.startedTurns)
+          ledger = startAgentTurn(policy, ledger, "2030-01-01T00:00:00.000Z");
+        current = { ...current, execution: input.execution, budgetLedger: ledger };
+        transcript.push(...input.entries);
+        return current;
+      },
+      readTranscript: async ({ afterSequence }) =>
+        transcript.filter((entry) => (entry as { sequence: number }).sequence > afterSequence),
+      findAction: async (_taskRef, id) => recoveredActions.get(id),
+      reserveAction: async (input) => {
+        const result = reserveAgentBudget(policy, current.budgetLedger, {
+          ...input,
+          now: "2030-01-01T00:00:00.000Z",
+        });
+        reservations.set(input.actionId, result.reservation);
+        current = { ...current, budgetLedger: result.ledger };
+        return { task: current, reservation: result.reservation };
+      },
+      completeAction: async (input) => {
+        const ledger = AgentBudgetLedgerV2Schema.parse(
+          settleAgentBudget(
+            policy,
+            current.budgetLedger,
+            reservations.get(input.actionId)!,
+            input.usage,
+            "2030-01-01T00:00:00.000Z",
+          ),
         );
+        if (input.usageQuality) ledger.usageQuality = input.usageQuality;
         current = {
           ...current,
-          budgetLedger: {
-            ...ledger,
-            used: { ...ledger.used, modelInvocations: 1, inputTokens: 10, outputTokens: 2 },
-            usedWeightedTokens: 18,
-          },
-          execution: {
-            turnNumber: 1,
-            loopNumber: 1,
-            phase: "awaiting-model",
-            lastTranscriptSequence: 2,
-            guardState: { interactions: [] },
-          },
+          budgetLedger: ledger,
+          ...(input.execution ? { execution: input.execution } : {}),
         };
-        const saved = (id: string) => ({
-          ...artifact,
-          reference: { ...artifact.reference, entityId: id },
-        });
-        const actionId = taskRef.reference.entityId + ":action:2";
-        records.set("resume-input", {
-          entry: {
-            sequence: 1,
-            turnNumber: 1,
-            loopNumber: 0,
-            message: { role: "user", content: "original frozen task" },
-            required: true,
-          },
-        });
-        records.set("resume-observation", {
-          entry: {
-            sequence: 2,
-            turnNumber: 1,
-            loopNumber: 1,
-            message: { role: "user", content: "previous tool evidence" },
-            required: false,
-          },
-        });
-        records.set("resume-result", { observationArtifactRef: artifact });
-        records.set("resume-intent", { toolRef, input: { operation: "candidate" } });
-        transcript.push(
-          {
-            sequence: 1,
-            turnNumber: 1,
-            loopNumber: 0,
-            kind: "task-input",
-            contentArtifactRef: saved("resume-input"),
-            actionId: taskRef.reference.entityId + ":action:1",
-          },
-          {
-            sequence: 2,
-            turnNumber: 1,
-            loopNumber: 1,
-            kind: "tool-observation",
-            contentArtifactRef: saved("resume-observation"),
-            actionId,
-          },
-        );
-        recoveredActions.set(actionId, {
-          actionId,
-          actionType: "domain-tool",
-          status: "completed",
-          resultArtifactRef: saved("resume-result"),
-          intentArtifactRef: saved("resume-intent"),
-        } as AgentTaskActionV1);
-      }
-      let toolCount = 0;
-      let validationCount = 0;
-      let modelCount = 0;
-      const failures: unknown[] = [];
-      const candidate = () => ({
-        schemaVersion: "1" as const,
-        taskRef,
-        candidateVersion: validationCount + 1,
-        parentCandidateVersion: validationCount,
-        candidateArtifactRef: artifact,
-        incrementArtifactRef: artifact,
-        disposition: "pending" as const,
-        createdAt: "2030-01-01T00:00:00.000Z",
-      });
-      const def = {
-        ...definition(async () => {
-          toolCount++;
-          return { observationArtifactRef: artifact, effect: "none" };
-        }),
-        budgetPolicy: policy,
-        validateCandidate: () => {
-          const rejected = scenario === "repair" && validationCount++ === 0;
-          return {
-            schemaVersion: "1" as const,
-            items: rejected
-              ? [
-                  {
-                    checkId: "field",
-                    disposition: "rejected" as const,
-                    reasonCode: "field-format-invalid",
-                    rejectionClass: "repairable" as const,
-                    evidenceReferences: [],
-                  },
-                ]
-              : [],
-            disposition: rejected ? ("rejected" as const) : ("accepted" as const),
-            ...(rejected ? { rejectionClass: "repairable" as const } : {}),
-            validationArtifactRef: artifact,
-            validatedAt: "2030-01-01T00:00:00.000Z",
-          };
-        },
-      };
-      const store = makeStore({
-        claim: async () => ({ ...claim, task: current }),
-        saveExecution: async (input) => {
-          let ledger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
-          if (input.execution.turnNumber > ledger.startedTurns)
-            ledger = startAgentTurn(policy, ledger, "2030-01-01T00:00:00.000Z");
-          current = { ...current, execution: input.execution, budgetLedger: ledger };
-          transcript.push(...input.entries);
-          return current;
-        },
-        readTranscript: async ({ afterSequence }) =>
-          transcript.filter((entry) => (entry as { sequence: number }).sequence > afterSequence),
-        findAction: async (_taskRef, id) => recoveredActions.get(id),
-        reserveAction: async (input) => {
-          const result = reserveAgentBudget(policy, current.budgetLedger, {
-            ...input,
-            now: "2030-01-01T00:00:00.000Z",
-          });
-          reservations.set(input.actionId, result.reservation);
-          current = { ...current, budgetLedger: result.ledger };
-          return { task: current, reservation: result.reservation };
-        },
-        completeAction: async (input) => {
-          const ledger = AgentBudgetLedgerV2Schema.parse(
-            settleAgentBudget(
-              policy,
-              current.budgetLedger,
-              reservations.get(input.actionId)!,
-              input.usage,
-              "2030-01-01T00:00:00.000Z",
+        transcript.push(...(input.entries ?? []));
+        return current;
+      },
+      failAction: async (input) => {
+        failures.push(input.error);
+        return current;
+      },
+      failTask: async (input) => {
+        failures.push(input.error);
+        return current;
+      },
+    });
+    const gateway = {
+      completeStructured: vi.fn(async (request) => {
+        modelCount++;
+        return {
+          schemaVersion: "1",
+          invocationId: request.invocationId,
+          modelDeploymentRef: request.modelDeploymentRef,
+          promptTemplateRef: request.promptTemplateRef,
+          outputSchemaRef: request.outputSchemaRef,
+          rawResponseRef: artifact,
+          value: { operation: "candidate" },
+          usage:
+            scenario === "unknown-usage" || scenario === "exhausted"
+              ? { available: false }
+              : { available: true, inputTokens: 10, outputTokens: 2 },
+          serverBuildRef: toolRef,
+          modelVersionRef: toolRef,
+          finishReason: "stop",
+        };
+      }),
+    } as unknown as ModelGatewayPortV1;
+    const render = vi.fn(() => ({
+      messages: [
+        ...(scenario.startsWith("inherited")
+          ? [{ role: "system" as const, content: "stable task instruction" }]
+          : []),
+        { role: "user" as const, content: "frozen business task" },
+      ],
+      ...(scenario.startsWith("inherited")
+        ? {
+            initialContext: Array.from(
+              { length: scenario === "inherited-long" ? 120 : 2 },
+              (_, i) => ({
+                sequence: 1000 + i,
+                turnNumber: 1,
+                loopNumber: 1,
+                required: false,
+                message: {
+                  role: i % 2 ? ("user" as const) : ("assistant" as const),
+                  content: `prior interaction ${i}`,
+                },
+                summary: { role: "user" as const, content: JSON.stringify({ priorMessage: i }) },
+              }),
             ),
-          );
-          if (input.usageQuality) ledger.usageQuality = input.usageQuality;
-          current = {
-            ...current,
-            budgetLedger: ledger,
-            ...(input.execution ? { execution: input.execution } : {}),
-          };
-          transcript.push(...(input.entries ?? []));
-          return current;
-        },
-        failAction: async (input) => {
-          failures.push(input.error);
-          return current;
-        },
-        failTask: async (input) => {
-          failures.push(input.error);
-          return current;
-        },
-      });
-      const gateway = {
-        completeStructured: vi.fn(async (request) => {
-          modelCount++;
-          return {
-            schemaVersion: "1",
-            invocationId: request.invocationId,
-            modelDeploymentRef: request.modelDeploymentRef,
-            promptTemplateRef: request.promptTemplateRef,
-            outputSchemaRef: request.outputSchemaRef,
-            rawResponseRef: artifact,
-            value: { operation: "candidate" },
-            usage:
-              scenario === "unknown-usage" || scenario === "exhausted"
-                ? { available: false }
-                : { available: true, inputTokens: 10, outputTokens: 2 },
-            serverBuildRef: toolRef,
-            modelVersionRef: toolRef,
-            finishReason: "stop",
-          };
+          }
+        : {}),
+      maxOutputTokens: 131072,
+    }));
+    const runner = new AgentRuntimeRunner({
+      store,
+      registry: new AgentTaskDefinitionRegistry([def]),
+      workerId: "worker-1",
+      leaseDurationMs: 30000,
+      maxConcurrentTasks: 1,
+      modelGateway: gateway,
+      resolveHarnessPolicy: () => harness,
+      modelContextLimits: () => ({
+        maxInputTokens: 65536,
+        maxInputBytes: 131072,
+        maxMessages: scenario === "long-progress" || scenario === "inherited-long" ? 20 : 100,
+        maxOutputTokens: 16384,
+      }),
+      renderModelStep: render,
+      interpretModelStep: () =>
+        (scenario === "progress" && modelCount <= 2) ||
+        (scenario === "long-progress" && modelCount <= 50) ||
+        scenario === "exhausted"
+          ? { kind: "tool-request", toolRef, toolInput: { operation: "candidate" } }
+          : {
+              kind: "completed",
+              candidate: candidate(),
+              candidatePayload: { operation: "candidate" },
+              increment: { operation: "candidate" },
+            },
+      persistArtifact: async ({ actionId: id, value }) => {
+        records.set(id, value);
+        return { ...artifact, reference: { ...artifact.reference, entityId: id } };
+      },
+      artifactStore: {
+        open: async ({ artifactRef: ref }) => ({
+          manifest: {},
+          content: (async function* () {
+            yield new TextEncoder().encode(
+              JSON.stringify(records.get(ref.reference.entityId) ?? { page: toolCount }),
+            );
+          })(),
+          completed: Promise.resolve({}),
         }),
-      } as unknown as ModelGatewayPortV1;
-      const render = vi.fn(() => ({
-        messages: [{ role: "user" as const, content: "frozen business task" }],
-        maxOutputTokens: 131072,
-      }));
-      const runner = new AgentRuntimeRunner({
-        store,
-        registry: new AgentTaskDefinitionRegistry([def]),
-        workerId: "worker-1",
-        leaseDurationMs: 30000,
-        maxConcurrentTasks: 1,
-        modelGateway: gateway,
-        resolveHarnessPolicy: () => harness,
-        modelContextLimits: () => ({
-          maxInputTokens: 65536,
-          maxInputBytes: 131072,
-          maxMessages: scenario === "long-progress" ? 20 : 100,
-          maxOutputTokens: 16384,
-        }),
-        renderModelStep: render,
-        interpretModelStep: () =>
-          (scenario === "progress" && modelCount <= 2) ||
-          (scenario === "long-progress" && modelCount <= 50) ||
-          scenario === "exhausted"
-            ? { kind: "tool-request", toolRef, toolInput: { operation: "candidate" } }
-            : {
-                kind: "completed",
-                candidate: candidate(),
-                candidatePayload: { operation: "candidate" },
-                increment: { operation: "candidate" },
-              },
-        persistArtifact: async ({ actionId: id, value }) => {
-          records.set(id, value);
-          return { ...artifact, reference: { ...artifact.reference, entityId: id } };
-        },
-        artifactStore: {
-          open: async ({ artifactRef: ref }) => ({
-            manifest: {},
-            content: (async function* () {
-              yield new TextEncoder().encode(
-                JSON.stringify(records.get(ref.reference.entityId) ?? { page: toolCount }),
-              );
-            })(),
-            completed: Promise.resolve({}),
-          }),
-        } as unknown as ArtifactStoreV1,
-        now: () => "2030-01-01T00:00:00.000Z",
-      });
-      await runner.runOnce();
-      if (scenario === "exhausted") {
-        expect(failures).toEqual([expect.objectContaining({ code: "AGENT_BUDGET_EXHAUSTED" })]);
-        expect(toolCount).toBe(0);
-        expect(modelCount).toBe(1);
-        return;
-      }
-      expect(failures).toEqual([]);
-      expect(store.calls).toContain("complete-task");
-      expect(render).toHaveBeenCalledOnce();
-      expect(current.budgetLedger.schemaVersion).toBe("2");
-      const ledger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
-      expect(ledger.startedTurns).toBe(scenario === "repair" ? 2 : 1);
-      expect(ledger.used.modelInvocations).toBe(
-        scenario === "long-progress"
-          ? 51
-          : scenario === "progress"
-            ? 3
-            : scenario === "repair" || scenario === "resume"
-              ? 2
-              : 1,
+      } as unknown as ArtifactStoreV1,
+      now: () => "2030-01-01T00:00:00.000Z",
+    });
+    await runner.runOnce();
+    if (scenario === "exhausted") {
+      expect(failures).toEqual([expect.objectContaining({ code: "AGENT_BUDGET_EXHAUSTED" })]);
+      expect(toolCount).toBe(0);
+      expect(modelCount).toBe(1);
+      return;
+    }
+    expect(failures).toEqual([]);
+    expect(store.calls).toContain("complete-task");
+    expect(render).toHaveBeenCalledOnce();
+    expect(current.budgetLedger.schemaVersion).toBe("2");
+    const ledger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
+    expect(ledger.startedTurns).toBe(scenario === "repair" ? 2 : 1);
+    expect(ledger.used.modelInvocations).toBe(
+      scenario === "long-progress"
+        ? 51
+        : scenario === "progress"
+          ? 3
+          : scenario === "repair" || scenario === "resume"
+            ? 2
+            : 1,
+    );
+    expect(toolCount).toBe(scenario === "long-progress" ? 50 : scenario === "progress" ? 2 : 0);
+    if (scenario === "resume") {
+      const messages = (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+        .messages;
+      expect(messages.map((message: { content: string }) => message.content)).toContain(
+        "original frozen task",
       );
-      expect(toolCount).toBe(scenario === "long-progress" ? 50 : scenario === "progress" ? 2 : 0);
-      if (scenario === "resume") {
-        const messages = (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[0]![0]
-          .messages;
-        expect(messages.map((message: { content: string }) => message.content)).toContain(
-          "original frozen task",
-        );
-        expect(messages.map((message: { content: string }) => message.content)).toContain(
-          "previous tool evidence",
-        );
-      }
-      if (scenario === "long-progress") {
-        expect(current.execution?.guardState.interactions).toHaveLength(20);
-        expect(current.execution?.currentProjectionRef).toBeDefined();
-      }
-      if (scenario === "repair")
-        expect(
-          JSON.stringify(
-            (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[1]?.[0].messages,
-          ),
-        ).toContain("field-format-invalid");
-      if (scenario === "progress")
-        expect(
-          (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[2]?.[0].messages,
-        ).toHaveLength(6);
-      if (scenario === "unknown-usage") {
-        expect(ledger.usedWeightedTokens).toBe(policy.maxWeightedTokens);
-        expect(ledger.usageQuality).toBe("reserved-upper-bound");
-      }
-      expect(transcript.length).toBeGreaterThan(1);
-    },
-  );
+      expect(messages.map((message: { content: string }) => message.content)).toContain(
+        "previous tool evidence",
+      );
+    }
+    if (scenario === "inherited") {
+      const messages = (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+        .messages;
+      expect(messages.slice(0, 4).map((message: { content: string }) => message.content)).toEqual([
+        "stable task instruction",
+        "prior interaction 0",
+        "prior interaction 1",
+        "frozen business task",
+      ]);
+    }
+    if (scenario === "inherited-long") {
+      const messages = (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+        .messages;
+      expect(messages.length).toBeLessThanOrEqual(20);
+      expect(current.execution?.currentProjectionRef).toBeDefined();
+      expect(JSON.stringify(messages)).toContain("earlierInteractions");
+      expect(JSON.stringify(messages)).toContain("priorMessage");
+    }
+    if (scenario === "long-progress") {
+      expect(current.execution?.guardState.interactions).toHaveLength(20);
+      expect(current.execution?.currentProjectionRef).toBeDefined();
+    }
+    if (scenario === "repair")
+      expect(
+        JSON.stringify(
+          (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[1]?.[0].messages,
+        ),
+      ).toContain("field-format-invalid");
+    if (scenario === "progress")
+      expect(
+        (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[2]?.[0].messages,
+      ).toHaveLength(6);
+    if (scenario === "unknown-usage") {
+      expect(ledger.usedWeightedTokens).toBe(policy.maxWeightedTokens);
+      expect(ledger.usageQuality).toBe("reserved-upper-bound");
+    }
+    expect(transcript.length).toBeGreaterThan(1);
+  });
   it.each(["direct", "after-tool", "wrong-task", "wrong-action", "wrong-candidate-task"])(
     "恢复完整候选校验且保持原证据：%s",
     async (scenario) => {

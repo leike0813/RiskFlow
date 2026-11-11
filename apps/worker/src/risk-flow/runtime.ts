@@ -214,6 +214,7 @@ export interface RiskFlowGraphRuntimeOptionsV1 {
    * 必需注入（组合根缺失即拒绝构造）：缺失时绝不据恢复原因自行推进等待态运行。
    */
   readonly humanDecisionProof: HumanDecisionProofPortV1;
+  readonly projectRuleCompilation?: WorkflowPortV1;
   readonly identificationPreparation?: {
     read(input: {
       readonly projectId: string;
@@ -666,6 +667,8 @@ const pairingsOfPayload = (input: {
   readonly payload: WorkflowStartPayloadV1;
   readonly gate: RiskFlowEntryReadyV1;
 }): readonly RiskFlowAssessmentPairingV1[] => {
+  if (input.payload.entryMode === "project-rule-compilation")
+    throw new TypeError("ASSESSMENT_ENTRY_MODE_UNSUPPORTED");
   if (input.payload.entryMode === "identify-and-assess") return input.gate.assessmentContexts;
   // 分段入口没有逐空间配对：冻结引用已由门禁证明，父运行不建入口快照行（design D-01/D-04）。
   if (
@@ -1697,6 +1700,9 @@ export const createRiskFlowGraphRuntime = (
       parsed.payload.executionBatchId !== undefined
         ? { executionBatchId: parsed.payload.executionBatchId }
         : {}),
+      ...(parsed.payload.entryMode === "project-rule-compilation"
+        ? { executionBatchId: parsed.commandId }
+        : {}),
     });
     const { runRef, threadId } = workflowRunIdentityFor({
       projectId: parsed.projectId,
@@ -1706,6 +1712,27 @@ export const createRiskFlowGraphRuntime = (
     });
     const primaryRiskRef = primaryRiskRefOfPayload(parsed.payload);
     try {
+      if (entryMode === "project-rule-compilation") {
+        await verifyCurrent({
+          authorization: parsed.authorization,
+          projectId: parsed.projectId,
+          actorId: parsed.actorId,
+          operation: "start",
+          targetId: runRef.reference.entityId,
+          branch: "workflow.start-run",
+          requestedAt: options.now().toISOString(),
+          stage: "preparing",
+          issuedInvocationId: parsed.commandId,
+        });
+        if (!options.projectRuleCompilation)
+          throw runFailure({
+            stage: "preparing",
+            code: "CONTRACT_INVALID",
+            retryable: false,
+            detailCode: "project-rule-compilation-unavailable",
+            occurredAt: options.now().toISOString(),
+          });
+      }
       // 命令身份绑定事务（design D-08）：在 Schema/入口检查通过后、任何图调用前，用现有
       // TransactionUnit 留下一次短的确定性绑定。授权签名刻意不进入载荷摘要，因此换主体或
       // 换授权重试不会误判异载荷；当前授权仍由下面的 `start` 在任何图动作前重新复验。
@@ -1735,6 +1762,8 @@ export const createRiskFlowGraphRuntime = (
           }),
         };
       }
+      if (entryMode === "project-rule-compilation")
+        return await options.projectRuleCompilation!.startRun(parsed);
       const outcome = await start({
         projectId: parsed.projectId,
         actorId: parsed.actorId,
@@ -1829,6 +1858,21 @@ export const createRiskFlowGraphRuntime = (
     const parsed = ResumeWorkflowRunCommandV1Schema.parse(command);
     const runRef = parsed.payload.workflowRunRef;
     try {
+      const registered =
+        options.projectRuleCompilation &&
+        (await ports.registrationStore.readLatestRunState({
+          projectId: parsed.projectId,
+          runId: runRef.reference.entityId,
+          actorId: parsed.actorId,
+          invocationId: parsed.commandId,
+          requestedAt: options.now().toISOString(),
+          authorization: parsed.authorization,
+        }));
+      if (
+        registered?.state.entryMode === "project-rule-compilation" &&
+        options.projectRuleCompilation
+      )
+        return await options.projectRuleCompilation.resumeRun(parsed);
       const outcome = await resume({
         projectId: parsed.projectId,
         actorId: parsed.actorId,
@@ -1887,6 +1931,21 @@ export const createRiskFlowGraphRuntime = (
     const parsed = CancelWorkflowRunCommandV1Schema.parse(command);
     const runRef = parsed.payload.workflowRunRef;
     try {
+      const registered =
+        options.projectRuleCompilation &&
+        (await ports.registrationStore.readLatestRunState({
+          projectId: parsed.projectId,
+          runId: runRef.reference.entityId,
+          actorId: parsed.actorId,
+          invocationId: parsed.commandId,
+          requestedAt: options.now().toISOString(),
+          authorization: parsed.authorization,
+        }));
+      if (
+        registered?.state.entryMode === "project-rule-compilation" &&
+        options.projectRuleCompilation
+      )
+        return await options.projectRuleCompilation.cancelRun(parsed);
       const outcome = await cancel({
         projectId: parsed.projectId,
         actorId: parsed.actorId,

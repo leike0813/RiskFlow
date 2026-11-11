@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DocumentServiceParserError } from "../../../../src/engineering-data/document-conversion/structured-document-converter.js";
 import { createMineruDocumentParser } from "../../../../src/engineering-data/document-conversion/mineru/index.js";
-import { parseDraftDocument } from "../../../../src/engineering-data/document-conversion/index.js";
+import {
+  parseDraftDocument,
+  parseMaterialDocument,
+} from "../../../../src/engineering-data/document-conversion/index.js";
 import { MineruConfigV1Schema } from "../../../../src/engineering-data/document-conversion/mineru/schema.js";
 import {
   makeConfig,
@@ -347,6 +350,66 @@ describe("MinerU transport protocols", () => {
     expect(formalParse).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(parserCalls);
     expect(harness.registered).toHaveLength(1);
+  });
+
+  it("parses a public material with its real binding identity and no draft or project identity", async () => {
+    const submitted: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/v1/tasks?")) {
+        expect(init?.method).toBe("POST");
+        submitted.push(url);
+        return jsonResponse({ task_id: "material-task", status: "queued" }, 202);
+      }
+      if (url.endsWith("/v1/tasks/material-task"))
+        return jsonResponse({ task_id: "material-task", status: "completed" });
+      return jsonResponse({
+        task_id: "material-task",
+        status: "completed",
+        files: [{ status: "completed", content: { middle_json: middle } }],
+      });
+    });
+    const persistRawResponse = vi.fn(makeRequest().persistRawResponse);
+    const binding = {
+      ownerScope: { kind: "system" as const },
+      materialId: "material_1",
+      originalRef: {
+        kind: "material-original" as const,
+        reference: { entityId: "original_1", versionId: "1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result" as const,
+        reference: { entityId: "parse_1", versionId: "1" },
+      },
+      sourceArtifactRef: {
+        kind: "content-artifact" as const,
+        reference: { entityId: "original_1", versionId: `sha256:${"d".repeat(64)}` },
+      },
+      parserRef: { entityId: "mineru-deployment", versionId: "v1" },
+      policyRef: { entityId: "document-conversion-policy", versionId: "1" },
+    };
+
+    const outcome = await parseMaterialDocument({
+      binding,
+      bytes: pdfBytes,
+      mediaType: "application/pdf",
+      fileName: "公共资料.pdf",
+      documentServiceParser: createMineruDocumentParser({
+        config: makeConfig("self-hosted-v1"),
+        fetch,
+      }),
+      persistRawResponse,
+    });
+
+    expect(
+      outcome.parsedBody.blocks.some((block) => block.text.includes("transport fixture")),
+    ).toBe(true);
+    expect(outcome.diagnostic).toMatchObject({ materialBinding: binding });
+    expect(outcome.diagnostic).not.toHaveProperty("draftRef");
+    expect(outcome.diagnostic).not.toHaveProperty("projectId");
+    expect(submitted[0]).toMatch(/filename=material_[0-9a-f]{48}\.pdf/u);
+    expect(persistRawResponse).toHaveBeenCalled();
+    expect(outcome.additionalParentArtifactRefs.length).toBeGreaterThan(0);
   });
 
   it("refuses a draft body that does not match the formal source instead of reparsing", async () => {

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -370,7 +371,7 @@ export const IndicatorActualValueV1Schema = z.strictObject({
     .string()
     .regex(/^[\x21-\x7e]{1,32}$/u)
     .optional(),
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
 });
 export type IndicatorActualValueV1 = z.infer<typeof IndicatorActualValueV1Schema>;
 
@@ -417,7 +418,7 @@ export const AssessmentTriggerFactV1Schema = z.strictObject({
   metric: AssessmentConfigurationMetricV1Schema.optional(),
   actualValue: ScalarValueSchema.optional(),
   thresholdValue: z.string().min(1).max(200).optional(),
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
 });
 export type AssessmentTriggerFactV1 = z.infer<typeof AssessmentTriggerFactV1Schema>;
 

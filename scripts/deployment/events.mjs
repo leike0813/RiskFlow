@@ -1,7 +1,7 @@
 /**
  * C37 D-21：Outbox 事件的闭合 dispatch 表。
  *
- * 13 个已知事件逐项登记：
+ * 已知事件逐项登记：
  * - 有消费者的交给该消费者在其原事务内产生幂等回执后才 acknowledge；
  * - 无后台消费者的做**显式 no-background-consumer 登记**，事件仍留在耐久日志与 SSE，
  *   acknowledge 不删除任何事实；
@@ -16,30 +16,17 @@ export const NO_BACKGROUND_CONSUMER = "no-background-consumer";
 /** 有后台消费者的处理方式标识。 */
 export const BACKGROUND_CONSUMER = "background-consumer";
 
-/**
- * 闭合事件清单。键是 eventType，值声明该事件的投递语义。
- * 新增或遗漏事件都会在注册时被拒绝，保持清单与实现同源。
- */
-export const CLOSED_OUTBOX_EVENT_TYPES_V1 = Object.freeze([
-  "engineering.source-import-processing-requested.v1",
-  "engineering.monitoring-import-requested.v1",
-  "knowledge.identification-basis-published.v1",
-  "warning.warning-recorded.v1",
-  "review.review-resolved.v1",
-  "engineering.inputs-ready.v1",
-  "identification.risk-record-accepted.v1",
-  "engineering.assessment-input-changed.v1",
-  "knowledge.assessment-basis-published.v1",
-  "assessment.recorded.v1",
-  "warning.warning-acknowledged.v1",
-  "warning.feedback-recorded.v1",
-  "warning.calibration-suggestion-created.v1",
-  "review.review-requested.v1",
-  "warning.task-closed.v1",
-]);
-
 /** 每个事件对应的消费者名；稳定身份用于重投与幂等。 */
 export const OUTBOX_CONSUMER_NAMES_V1 = Object.freeze({
+  "materials.material-catalog-changed.v1": "project-rule-source-impact",
+  "materials.material-adoption-changed.v1": "project-rule-source-impact",
+  "materials.material-publication-changed.v1": "project-rule-source-impact",
+  "materials.material-index-requested.v1": "materials-publication-retrieval-projection.v1",
+  "materials.material-parse-corrected.v1": "project-rule-source-impact",
+  "materials.material-parse-completed.v1": NO_BACKGROUND_CONSUMER,
+  "knowledge.project-rule-set-published.v1": NO_BACKGROUND_CONSUMER,
+  "knowledge.project-rule-set-source-invalidated.v1": NO_BACKGROUND_CONSUMER,
+  "engineering.monitoring-delivery-recorded.v1": NO_BACKGROUND_CONSUMER,
   "engineering.source-import-processing-requested.v1": "source-import",
   "engineering.monitoring-import-requested.v1": "monitoring-import",
   "knowledge.identification-basis-published.v1": "projection",
@@ -56,6 +43,8 @@ export const OUTBOX_CONSUMER_NAMES_V1 = Object.freeze({
   "review.review-requested.v1": NO_BACKGROUND_CONSUMER,
   "warning.task-closed.v1": NO_BACKGROUND_CONSUMER,
 });
+
+export const CLOSED_OUTBOX_EVENT_TYPES_V1 = Object.freeze(Object.keys(OUTBOX_CONSUMER_NAMES_V1));
 
 export class UnknownOutboxEventError extends Error {
   constructor(eventType) {

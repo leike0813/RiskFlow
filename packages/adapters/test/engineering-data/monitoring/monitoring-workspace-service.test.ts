@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { normalizeMonitoringMeasurement } from "@riskflow/core/engineering-data/monitoring";
-import { MonitoringImportRequestV1Schema } from "@riskflow/contracts/engineering-workspace";
+import {
+  MonitoringImportRequestV1Schema,
+  type NormalizedMonitoringDeliveryV1,
+} from "@riskflow/contracts/engineering-workspace";
+import type { EvidenceReference, EvidenceReferenceV2 } from "@riskflow/contracts/common";
 import { StructuredDocumentJsonLdV1Schema } from "@riskflow/core/engineering-data/document-conversion";
 import {
   mapMonitoringTableV1,
@@ -438,8 +442,22 @@ const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
     workspaceRef,
     reviewRef: { entityId: "review-1", versionId: "1" },
     sources: [
-      { sourceKey: "s1", sourceVersionRef: input.table.sourceVersionRef },
-      { sourceKey: "s2", sourceVersionRef: baselineSourceRef },
+      {
+        sourceKey: "s1",
+        sourceVersionRef: input.table.sourceVersionRef,
+        conversionRef: {
+          kind: "structured-document-conversion" as const,
+          reference: { entityId: "parse-s1", versionId: "1" },
+        },
+      },
+      {
+        sourceKey: "s2",
+        sourceVersionRef: baselineSourceRef,
+        conversionRef: {
+          kind: "structured-document-conversion" as const,
+          reference: { entityId: "parse-s2", versionId: "1" },
+        },
+      },
     ],
     rows: [
       {
@@ -543,13 +561,27 @@ const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
       }),
     },
     converter: {
-      listBySourceVersion: async () => [
-        {
+      readRecordByRef: vi.fn(
+        async (_projectId: string, conversionRef: { reference: { entityId: string } }) => ({
+          status: "succeeded",
+          sourceVersionRef:
+            conversionRef.reference.entityId === "parse-s1"
+              ? input.table.sourceVersionRef
+              : baselineSourceRef,
           input: { kind: "csv" },
           jsonLdArtifactRef: mapped.artifactRef,
           sourceSegmentSetRef: mapped.segmentSetRef,
+        }),
+      ),
+      listBySourceVersion: vi.fn(async () => [
+        {
+          status: "succeeded",
+          jsonLdArtifactRef: {
+            kind: "content-artifact",
+            reference: { entityId: "newer-different-content", versionId: "2" },
+          },
         },
-      ],
+      ]),
     },
     readManifest: async () => ({
       content: { byteLength: 4096 },
@@ -566,6 +598,35 @@ const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
     },
     monitoring: {
       reviseSeries: vi.fn(async () => ({ kind: "succeeded" })),
+      resolveFileEvidence: vi.fn(
+        async (_projectId: string, references: readonly EvidenceReference[]) =>
+          references.map(syntheticFileEvidence),
+      ),
+      registerDelivery: vi.fn(async (command: { delivery: NormalizedMonitoringDeliveryV1 }) => ({
+        deliveryRef: {
+          kind: "monitoring-delivery",
+          reference: { entityId: "delivery", versionId: "1" },
+        },
+        sourceRef: {
+          kind: "file",
+          preparedWorkspaceRef: workspaceRef,
+          reviewRef: prepared.reviewRef,
+        },
+        recordedBy: "actor",
+        recordedAt: at,
+        sequences: [
+          {
+            monitoringSeriesRef: command.delivery.observations[0]!.monitoringSeriesRef,
+            status: "succeeded",
+            monitoringBatchRefs: [
+              {
+                kind: "monitoring-batch",
+                reference: { entityId: "batch-v4", versionId: "1" },
+              },
+            ],
+          },
+        ],
+      })),
       registerBatch: vi.fn(async () => ({
         kind: "succeeded",
         result: {
@@ -592,12 +653,33 @@ const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
   return { service, options, prepared, preparedInput, baselineSourceRef };
 };
 
-const artifactLines = async (put: unknown): Promise<string[]> => {
-  const stream = (put as { mock: { calls: unknown[][] } }).mock
-    .calls[0]![1] as AsyncIterable<Uint8Array>;
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8").trimEnd().split("\n");
+const syntheticFileEvidence = (reference: EvidenceReference): EvidenceReferenceV2 => {
+  // Synthetic V2 refs: the observation uses a table locator, the baseline a document locator.
+  const baseline = reference.sourceVersion.entityId === "baseline-source";
+  const role = baseline ? "baseline" : "observation";
+  return {
+    kind: "file",
+    originalRef: {
+      kind: "material-original",
+      reference: { entityId: `synthetic-${role}-original`, versionId: "1" },
+    },
+    parseResultRef: {
+      kind: "material-parse-result",
+      reference: { entityId: `synthetic-${role}-parse`, versionId: "1" },
+    },
+    locator: {
+      sourceSegmentId: reference.locator.sourceSegmentId,
+      location: baseline
+        ? { kind: "document", headingPath: ["synthetic-baseline-section"] }
+        : {
+            kind: "table",
+            sheet: "synthetic-sheet",
+            table: "synthetic-table",
+            rowRange: { start: 1, end: 2 },
+            columnRange: { start: 3, end: 4 },
+          },
+    },
+  };
 };
 
 describe("monitoring prepared import", () => {
@@ -615,8 +697,8 @@ describe("monitoring prepared import", () => {
     expect(response.result.valid).toBe(true);
     expect(response.result.rows[0]?.canonicalValue).toBeCloseTo(0.8);
   });
-  it("imports a confirmed prepared result as V3 samples keeping raw values and corrections", async () => {
-    const { service, options, prepared, preparedInput } = preparedWorkspace();
+  it("delivers confirmed prepared values with V2 file evidence and source provenance", async () => {
+    const { service, options, prepared, preparedInput, baselineSourceRef } = preparedWorkspace();
     await service.runOnce();
     expect(options.readPrepared).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceRef: prepared.workspaceRef, actorId: "actor" }),
@@ -629,39 +711,101 @@ describe("monitoring prepared import", () => {
         ]),
       }),
     );
-    const lines = await artifactLines(options.artifactStore.put);
-    const envelope = JSON.parse(lines[0]!);
-    expect(envelope).toMatchObject({
-      schemaVersion: "3",
+    const command = options.monitoring.registerDelivery.mock.calls[0]![0] as {
+      delivery: NormalizedMonitoringDeliveryV1;
+    };
+    const [observation] = command.delivery.observations;
+    expect(command.delivery.sourceRef).toEqual({
+      kind: "file",
       preparedWorkspaceRef: prepared.workspaceRef,
       reviewRef: prepared.reviewRef,
-      sources: prepared.sources.map((source) => ({
-        sourceKey: source.sourceKey,
-        sourceVersionRef: source.sourceVersionRef,
-      })),
     });
-    const sample = JSON.parse(lines[1]!);
-    expect(sample.value).toBe(6199.2);
-    expect(sample.sourceProvenance.original).toEqual({
-      value: "6199.2",
+    expect(observation).toMatchObject({
+      recordKey: "sample-1",
+      monitoringSeriesRef: preparedInput.groups[0]!.monitoringSeriesRef,
+      observedAt: new Date(at).toISOString(),
+      value: 6199.2,
       unit: "mm",
-      observedAt: "2030-01-01 00:00",
+      sourceProvenance: {
+        preparedWorkspaceRef: prepared.workspaceRef,
+        reviewRef: prepared.reviewRef,
+        original: {
+          value: "6199.2",
+          unit: "mm",
+          observedAt: "2030-01-01 00:00",
+        },
+        origins: prepared.rows[0]!.origins,
+        correctionIds: ["correction-1"],
+        baseline: prepared.baselines[0],
+      },
     });
-    expect(sample.sourceProvenance.correctionIds).toEqual(["correction-1"]);
-    expect(sample.sourceProvenance.baseline).toMatchObject({ value: 6200, unit: "mm" });
-    expect(sample.evidenceReferences[0]?.sourceVersion).toEqual(
-      prepared.sources[0]!.sourceVersionRef.reference,
+    const requestedEvidence = [
+      {
+        sourceVersion: prepared.sources[0]!.sourceVersionRef.reference,
+        locator: { sourceSegmentId: "source-chapter-row_2" },
+      },
+      {
+        sourceVersion: baselineSourceRef.reference,
+        locator: { sourceSegmentId: "source-chapter-row_3" },
+      },
+    ] satisfies EvidenceReference[];
+    expect(observation?.evidenceReferences).toEqual(requestedEvidence.map(syntheticFileEvidence));
+    expect(
+      observation?.evidenceReferences.map((evidence) => evidence.locator.location.kind),
+    ).toEqual(["table", "document"]);
+    expect(options.monitoring.resolveFileEvidence).toHaveBeenCalledWith(
+      "project",
+      requestedEvidence,
     );
     expect(options.monitoring.reviseSeries).toHaveBeenCalledWith(
       expect.objectContaining({
         measurementTransform: expect.objectContaining({ baselineValue: 6200 }),
       }),
     );
-    expect(options.monitoring.registerBatch).toHaveBeenCalledOnce();
+    expect(options.monitoring.registerDelivery).toHaveBeenCalledOnce();
+    expect(options.monitoring.registerBatch).not.toHaveBeenCalled();
+    expect(options.artifactStore.put).not.toHaveBeenCalled();
+    expect(options.converter.listBySourceVersion).not.toHaveBeenCalled();
+    for (const source of prepared.sources)
+      expect(options.converter.readRecordByRef).toHaveBeenCalledWith(
+        "project",
+        source.conversionRef,
+      );
     expect(preparedInput.groups[0]!.pointId).toBe("SUP-01");
   });
 
-  it("does not register a batch when a prepared source is revoked", async () => {
+  it("keeps the confirmed parse when a newer parse has different cells", async () => {
+    const { service, options, prepared, preparedInput } = preparedWorkspace();
+    const result = await service.read({
+      projectId: "project",
+      sessionToken: "session",
+      queryId: "frozen-parse",
+      requestedAt: at,
+      payload: { kind: "preview-prepared", input: preparedInput },
+    });
+    if (result.result.kind !== "preview") throw new Error("preview required");
+    expect(result.result.rows[0]?.value).toBe(String(prepared.rows[0]!.value));
+    expect(options.converter.listBySourceVersion).not.toHaveBeenCalled();
+  });
+
+  it("requires review for historical prepared input without an exact parse", async () => {
+    const { service, options, prepared, preparedInput } = preparedWorkspace();
+    Reflect.deleteProperty(prepared.sources[0]!, "conversionRef");
+    await expect(
+      service.read({
+        projectId: "project",
+        sessionToken: "session",
+        queryId: "missing-parse",
+        requestedAt: at,
+        payload: { kind: "preview-prepared", input: preparedInput },
+      }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED", blockerKind: "needs-source-review" });
+    expect(options.converter.readRecordByRef).not.toHaveBeenCalled();
+    expect(options.monitoring.registerDelivery).not.toHaveBeenCalled();
+    expect(options.monitoring.registerBatch).not.toHaveBeenCalled();
+  });
+
+  it("does not register a delivery when a prepared source is revoked", async () => {
     const { service, options, baselineSourceRef } = preparedWorkspace();
     const allowed = await options.access.authorize();
     options.access.authorize.mockImplementation(async (...args: unknown[]) => {
@@ -678,6 +822,8 @@ describe("monitoring prepared import", () => {
     });
     await service.runOnce();
     expect(options.readPrepared).toHaveBeenCalledOnce();
+    expect(options.monitoring.resolveFileEvidence).not.toHaveBeenCalled();
+    expect(options.monitoring.registerDelivery).not.toHaveBeenCalled();
     expect(options.monitoring.registerBatch).not.toHaveBeenCalled();
   });
 
@@ -694,6 +840,7 @@ describe("monitoring prepared import", () => {
     });
     expect(result).toMatchObject({ kind: "succeeded", result: { kind: "job" } });
     expect(options.readPrepared).toHaveBeenCalledOnce();
+    expect(options.monitoring.registerDelivery).not.toHaveBeenCalled();
     expect(options.monitoring.registerBatch).not.toHaveBeenCalled();
   });
 });

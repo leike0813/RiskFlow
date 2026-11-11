@@ -176,6 +176,7 @@ export interface ScoringRulesPostgresFixtureV1 {
   readonly scoringRules: PostgresScoringRulesAdapter;
   readonly agentTasks: PostgresAgentTaskAdapter;
   readonly policy: ScoringRulesPolicyV1;
+  setCurrentTime(at: string): void;
   setPreparationProjection(projection: AssessmentPreparationProjectionV1): void;
   putJson(input: {
     readonly projectId: string;
@@ -286,7 +287,8 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
     ),
   } as unknown as LocalIdentityAccessV1;
 
-  const now = () => new Date(SCORING_RULES_TEST_ISSUED_AT);
+  let currentTime = SCORING_RULES_TEST_ISSUED_AT;
+  const now = () => new Date(currentTime);
   const reviewAudit = new PostgresReviewAuditAdapter({
     db,
     transactionUnit,
@@ -671,6 +673,9 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
     scoringRules,
     agentTasks,
     policy,
+    setCurrentTime(at) {
+      currentTime = at;
+    },
     setPreparationProjection(projection) {
       projectionRef.current = AssessmentPreparationProjectionV1Schema.parse(projection);
     },

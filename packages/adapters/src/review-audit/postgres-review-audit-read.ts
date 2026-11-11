@@ -63,9 +63,9 @@ interface ReviewTaskDetailRow {
   target_entity_id: string;
   target_version_id: string;
   target_ref: JsonColumn;
-  waiting_run_ref: JsonColumn;
-  waiting_run_entity_id: string;
-  waiting_run_version_id: string;
+  waiting_run_ref: JsonColumn | null;
+  waiting_run_entity_id: string | null;
+  waiting_run_version_id: string | null;
   review_task_ref: JsonColumn;
   validation_snapshot_ref: JsonColumn;
   evidence_snapshot_ref: JsonColumn;
@@ -158,7 +158,7 @@ const referenceKey = (reference: ContractReferenceV1): VersionReference =>
 const taskRefEquals = (left: ReviewTaskRefV1, right: ReviewTaskRefV1): boolean =>
   left.reviewType === right.reviewType &&
   refEquals(left, right) &&
-  refEquals(left.waitingRunRef, right.waitingRunRef) &&
+  isDeepStrictEqual(left.waitingRunRef, right.waitingRunRef) &&
   left.targetRef.kind === right.targetRef.kind &&
   refEquals(left.targetRef, right.targetRef);
 
@@ -346,6 +346,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       authorization.actorId !== input.actorId ||
       authorization.grantedCapabilities.length !== 1 ||
       authorization.grantedCapabilities[0] !== CAPABILITY_V1 ||
+      taskRef.waitingRunRef === undefined ||
       !refEquals(taskRef.waitingRunRef, parentRunRef)
     )
       return false;
@@ -468,7 +469,9 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
 
     const storedRef = ReviewTaskRefV1Schema.safeParse(row.review_task_ref);
     const storedTarget = ReviewTargetRefV1Schema.safeParse(row.target_ref);
-    const storedWaitingRun = WorkflowRunRefV1Schema.safeParse(row.waiting_run_ref);
+    const storedWaitingRun = WorkflowRunRefV1Schema.optional().safeParse(
+      row.waiting_run_ref ?? undefined,
+    );
     if (!storedRef.success || !storedTarget.success || !storedWaitingRun.success) {
       throw closed("task-detail-fact-mismatch");
     }
@@ -481,9 +484,9 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       !isDeepStrictEqual(storedRef.data.targetRef, storedTarget.data) ||
       storedTarget.data.reference.entityId !== row.target_entity_id ||
       storedTarget.data.reference.versionId !== row.target_version_id ||
-      !refEquals(storedRef.data.waitingRunRef, storedWaitingRun.data) ||
-      storedWaitingRun.data.reference.entityId !== row.waiting_run_entity_id ||
-      storedWaitingRun.data.reference.versionId !== row.waiting_run_version_id
+      !isDeepStrictEqual(storedRef.data.waitingRunRef, storedWaitingRun.data) ||
+      (storedWaitingRun.data?.reference.entityId ?? null) !== row.waiting_run_entity_id ||
+      (storedWaitingRun.data?.reference.versionId ?? null) !== row.waiting_run_version_id
     ) {
       throw closed("task-detail-fact-mismatch");
     }

@@ -253,7 +253,7 @@ export const makeScoringRule = (overrides?: {
   readonly gradeIntervals?: readonly GradeInterval[];
   readonly judgmentRubric?: StructuredScoringRule["judgmentRubric"];
   readonly exceptionClauses?: readonly string[];
-  readonly evidenceLocator?: { readonly sourceSegmentId: string };
+  readonly evidenceLocator?: StructuredScoringRule["evidenceLocator"];
   readonly reviewStatus?: StructuredScoringRule["reviewStatus"];
 }): StructuredScoringRule => ({
   ruleId: overrides?.ruleId ?? "rule-ground-settlement",
@@ -270,9 +270,9 @@ export const makeScoringRule = (overrides?: {
 });
 
 export const makeScoringRuleSourceBinding = (overrides?: {
-  readonly sourceVersionRef?: ScoringRuleSourceBindingV1["sourceVersionRef"];
-  readonly evidenceReferences?: ScoringRuleSourceBindingV1["evidenceReferences"];
-}): ScoringRuleSourceBindingV1 => {
+  readonly sourceVersionRef?: Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }>["sourceVersionRef"];
+  readonly evidenceReferences?: Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }>["evidenceReferences"];
+}): Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }> => {
   const sourceVersionRef = overrides?.sourceVersionRef ?? REAL_STANDARD_SOURCE_VERSION;
   return {
     sourceVersionRef,

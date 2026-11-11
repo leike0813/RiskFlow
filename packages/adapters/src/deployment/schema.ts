@@ -4,6 +4,7 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  OwnerScopeV2Schema,
 } from "@riskflow/contracts/common";
 import { ArtifactStorePolicyV1Schema } from "@riskflow/core/artifacts";
 import { OutboxDeliveryPolicyV1Schema } from "@riskflow/core/persistence";
@@ -14,6 +15,8 @@ import { DeploymentPolicyTypeV1Schema } from "./policies.js";
 import {
   HYBRID_RETRIEVAL_SAMPLE_NOTICE_V1,
   RetrievalSourceKindV1Schema,
+  RetrievalCorpusSourceV2Schema,
+  RetrievalMemberSourceV2Schema,
 } from "@riskflow/core/retrieval";
 import {
   KnowledgeReleaseRefV1Schema,
@@ -299,6 +302,12 @@ export const DeploymentConfigV1Schema = z
     health: healthBudget,
     log: logBudget,
     projectBindings: z.array(businessPolicyBinding),
+    publicRetrieval: z
+      .strictObject({
+        policyRef: VersionReferenceSchema,
+        budgetPolicyRef: VersionReferenceSchema,
+      })
+      .optional(),
     sourceIngestionBindings: z
       .array(
         z.strictObject({
@@ -408,7 +417,10 @@ export const DeploymentConfigV1Schema = z
     const dataRoot = config.localRoots.dataRoot.replace(/\/$/, "");
     const datasetKeys = new Set<string>();
     for (const [index, dataset] of config.retrievalQuality.datasets.entries()) {
-      if (!boundProjectIds.has(dataset.projectId)) {
+      if (
+        !boundProjectIds.has(dataset.projectId) &&
+        !(config.publicRetrieval && dataset.projectId === "riskflow-system")
+      ) {
         context.addIssue({
           code: "custom",
           path: ["retrievalQuality", "datasets", index, "projectId"],
@@ -697,3 +709,74 @@ export const DeploymentRetrievalDatasetV1Schema = z
     });
   });
 export type DeploymentRetrievalDatasetV1 = z.infer<typeof DeploymentRetrievalDatasetV1Schema>;
+
+export const DeploymentRetrievalDatasetV2Schema = z
+  .strictObject({
+    schemaVersion: z.literal("2"),
+    ownerScope: OwnerScopeV2Schema,
+    datasetRef: VersionReferenceSchema,
+    sources: z.array(RetrievalCorpusSourceV2Schema).min(1).max(256),
+    syntheticSample: z.boolean(),
+    sampleNotice: z.literal(HYBRID_RETRIEVAL_SAMPLE_NOTICE_V1).optional(),
+    queries: z
+      .array(
+        z.strictObject({
+          queryId: IdentifierSchema,
+          queryText: retrievalQuerySchema.shape.queryText,
+          relevance: z
+            .array(
+              z.strictObject({
+                source: RetrievalMemberSourceV2Schema,
+                grade: z.number().int().min(1).max(3),
+              }),
+            )
+            .min(1)
+            .max(256),
+        }),
+      )
+      .min(1)
+      .max(256),
+  })
+  .superRefine((dataset, context) => {
+    if (
+      dataset.sources.some(
+        (source) =>
+          source.ownerScope.kind === "project" &&
+          (dataset.ownerScope.kind !== "project" ||
+            source.ownerScope.projectId !== dataset.ownerScope.projectId),
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["sources"],
+        message: "source owner must belong to the dataset scope",
+      });
+    if (dataset.syntheticSample && !dataset.sampleNotice)
+      context.addIssue({
+        code: "custom",
+        path: ["sampleNotice"],
+        message: "synthetic dataset notice required",
+      });
+    if (new Set(dataset.queries.map((query) => query.queryId)).size !== dataset.queries.length)
+      context.addIssue({ code: "custom", path: ["queries"], message: "duplicate query" });
+    if (
+      new Set(dataset.sources.map((source) => JSON.stringify(source))).size !==
+      dataset.sources.length
+    )
+      context.addIssue({ code: "custom", path: ["sources"], message: "duplicate source" });
+    for (const [index, query] of dataset.queries.entries())
+      if (
+        new Set(query.relevance.map((entry) => JSON.stringify(entry.source))).size !==
+        query.relevance.length
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["queries", index, "relevance"],
+          message: "duplicate relevance source",
+        });
+  });
+export type DeploymentRetrievalDatasetV2 = z.infer<typeof DeploymentRetrievalDatasetV2Schema>;
+export const PersistedDeploymentRetrievalDatasetSchema = z.discriminatedUnion("schemaVersion", [
+  DeploymentRetrievalDatasetV1Schema,
+  DeploymentRetrievalDatasetV2Schema,
+]);

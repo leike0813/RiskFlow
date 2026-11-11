@@ -18,6 +18,7 @@ import {
   computeMonitoringFeatures,
   convertMonitoringValue,
   normalizeMonitoringMeasurement,
+  selectMonitoringObservations,
 } from "../../src/engineering-data/monitoring/index.js";
 import { MonitoringSourceMetadataV2Schema } from "@riskflow/contracts/engineering-workspace";
 
@@ -29,6 +30,40 @@ const scopeRef = {
   kind: "spatial-scope" as const,
   reference: { entityId: "scope-1", versionId: "1" },
 };
+
+describe("观测更正与冲突选择", () => {
+  const sample = (id: string, value: number, prior?: string) => ({
+    sampleVersionRef: {
+      kind: "monitoring-sample-version" as const,
+      reference: { entityId: id, versionId: "1" },
+    },
+    canonicalValue: value,
+    relationKind: prior === undefined ? ("original" as const) : ("correction" as const),
+    ...(prior === undefined
+      ? {}
+      : {
+          previousSampleVersionRef: {
+            kind: "monitoring-sample-version" as const,
+            reference: { entityId: prior, versionId: "1" },
+          },
+        }),
+  });
+  it("只替代明确被更正的样本，同值多来源仍保留", () => {
+    const original = sample("a", 10);
+    const corrected = sample("b", 11, "a");
+    expect(selectMonitoringObservations([corrected, original])).toEqual([corrected]);
+    const same = sample("c", 11);
+    expect(selectMonitoringObservations([original, same, corrected])).toEqual([same, corrected]);
+  });
+  it("不同来源异值及并行分叉更正不会按到达顺序胜出", () => {
+    const original = sample("a", 10);
+    for (const values of [
+      [original, sample("other", 20)],
+      [original, sample("b", 11, "a"), sample("c", 12, "a")],
+    ])
+      expect(() => selectMonitoringObservations(values)).toThrow(RangeError);
+  });
+});
 
 const policy = MonitoringAvailabilityPolicyV1Schema.parse({
   availabilityPolicyRef: { entityId: "monitoring-policy", versionId: "1" },

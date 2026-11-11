@@ -8,11 +8,15 @@ import type {
 import { ModuleBranchV1Schema } from "@riskflow/contracts/ports";
 import {
   branchCapability,
+  isAuthorizationSubset,
   type AuthorizationDecisionV1,
   type BusinessActionAuthorizationInputV1,
+  type MaterialBusinessActionAuthorizationInputV1,
+  type MaterialAccessDecisionV1,
 } from "@riskflow/core/access";
 import type { PostgresLocalIdentityAccess } from "./postgres-local-identity-access.js";
 import type { DeploymentDownstreamAuthorizationPolicyV1 } from "../deployment/policies.js";
+import type { ArtifactAuthorizationVerifierV1 } from "../artifacts/artifact-stream-service-handler.js";
 
 export const DEPLOYMENT_AUTHORIZATION_ERROR_V1 = {
   rootNotGranted: "DEPLOYMENT_AUTHORIZATION_ROOT_NOT_GRANTED",
@@ -44,6 +48,9 @@ export interface DeploymentDownstreamReadInputV1 {
 }
 
 export interface DeploymentAuthorizationAdapterV1 {
+  authorizeMaterialBusinessAction(
+    input: MaterialBusinessActionAuthorizationInputV1,
+  ): Promise<MaterialAccessDecisionV1>;
   authorizeBusinessAction(
     input: BusinessActionAuthorizationInputV1,
   ): Promise<AuthorizationDecisionV1>;
@@ -65,6 +72,7 @@ export interface DeploymentAuthorizationAdapterOptionsV1 {
 export const createDeploymentAuthorizationAdapterV1 = (
   options: DeploymentAuthorizationAdapterOptionsV1,
 ): DeploymentAuthorizationAdapterV1 => ({
+  authorizeMaterialBusinessAction: (input) => options.access.authorizeMaterialBusinessAction(input),
   authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
   async readDownstreamContext(input) {
     const branch = ModuleBranchV1Schema.parse(input.branch);
@@ -94,6 +102,46 @@ export const createDeploymentAuthorizationAdapterV1 = (
 });
 
 export type DeploymentAuthorizationDecisionV1 = AuthorizationDecisionV1;
+
+export const createMaterialArtifactAuthorizationVerifierV1 = (
+  access: Pick<PostgresLocalIdentityAccess, "verifyMaterialAccessDecision">,
+  projectVerifier: ArtifactAuthorizationVerifierV1,
+): ArtifactAuthorizationVerifierV1 => {
+  const verify = async (
+    input:
+      | Parameters<ArtifactAuthorizationVerifierV1["verifyPut"]>[0]
+      | Parameters<ArtifactAuthorizationVerifierV1["verifyOpen"]>[0],
+    fallback: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    const decisions = input.materialAccessDecisions ?? [];
+    for (const decision of decisions) {
+      if (
+        decision.context.actorId !== input.actorId ||
+        !(await access.verifyMaterialAccessDecision(
+          decision,
+          "commandId" in input ? input.commandId : input.requestId,
+        ))
+      )
+        return false;
+    }
+    const own = decisions.find(
+      (decision) =>
+        decision.context.authorizationContextRef.reference.entityId ===
+          input.authorization.authorizationContextRef.reference.entityId &&
+        decision.context.authorizationContextRef.reference.versionId ===
+          input.authorization.authorizationContextRef.reference.versionId &&
+        decision.context.projectId === input.projectId &&
+        decision.context.grantedCapabilities.includes(input.requiredCapability),
+    );
+    return own === undefined
+      ? await fallback()
+      : isAuthorizationSubset(own.context, input.authorization);
+  };
+  return {
+    verifyPut: (command) => verify(command, () => projectVerifier.verifyPut(command)),
+    verifyOpen: (request) => verify(request, () => projectVerifier.verifyOpen(request)),
+  };
+};
 
 export type RegisteredResourceAuthorizerV1 = (input: {
   readonly authorization: AuthorizationContextV1;

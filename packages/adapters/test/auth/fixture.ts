@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 
 import type { PostgresConnectionConfig } from "../../src/postgres/pool.js";
-import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import { runPostgresMigrations } from "../../src/postgres/migrations/run.js";
 import { startPostgresFixture, type PostgresTestFixture } from "../postgres/fixture.js";
 import * as artifactManifestsMigration from "../../src/postgres/migrations/platform/deliver-content-addressed-artifact-store/000002_artifact_manifests.js";
@@ -45,6 +44,16 @@ import * as warningTaskClosureMigration from "../../src/postgres/migrations/warn
 import * as traceQueryLinkSnapshotMigration from "../../src/postgres/migrations/workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.js";
 import * as plainTextConversionMigration from "../../src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.js";
 import * as documentWorkspaceMigration from "../../src/postgres/migrations/engineering-data/refactor-engineering-document-workspace/000063_document_workspace.js";
+import * as monitoringWorkspaceMigration from "../../src/postgres/migrations/engineering-data/repair-engineering-ingestion-acceptance-gaps/000064_monitoring_workspace.js";
+import * as sourceIngestionMigration from "../../src/postgres/migrations/engineering-data/add-agent-assisted-source-ingestion/000065_source_ingestion.js";
+import * as agentTurnExecutionMigration from "../../src/postgres/migrations/agent-task/unify-agent-turn-budgets-and-loop-guards/000066_agent_turn_execution.js";
+import * as candidateExecutionMigration from "../../src/postgres/migrations/risk-identification/unify-agent-turn-budgets-and-loop-guards/000067_risk_candidate_generation_execution.js";
+import * as materialCatalogMigration from "../../src/postgres/migrations/platform/reorganize-materials-and-governed-project-rules/000068_material_catalog_and_access.js";
+import * as materialParseMigration from "../../src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000069_material_parse_identity.js";
+import * as ruleCompilationMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000070_project_rule_compilation.js";
+import * as monitoringDeliveryMigration from "../../src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000071_monitoring_delivery_provenance.js";
+import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000072_project_rule_source_impacts.js";
+import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 
 export interface AuthPostgresFixture extends PostgresTestFixture {
   runMigrations(): Promise<void>;
@@ -53,6 +62,53 @@ export interface AuthPostgresFixture extends PostgresTestFixture {
 export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> => {
   const base = await startPostgresFixture();
   const migrationModules = new Map<string, unknown>([
+    ...(
+      [
+        [
+          "engineering-data/repair-engineering-ingestion-acceptance-gaps/000064_monitoring_workspace.ts",
+          monitoringWorkspaceMigration,
+        ],
+        [
+          "engineering-data/add-agent-assisted-source-ingestion/000065_source_ingestion.ts",
+          sourceIngestionMigration,
+        ],
+        [
+          "agent-task/unify-agent-turn-budgets-and-loop-guards/000066_agent_turn_execution.ts",
+          agentTurnExecutionMigration,
+        ],
+        [
+          "risk-identification/unify-agent-turn-budgets-and-loop-guards/000067_risk_candidate_generation_execution.ts",
+          candidateExecutionMigration,
+        ],
+        [
+          "platform/reorganize-materials-and-governed-project-rules/000068_material_catalog_and_access.ts",
+          materialCatalogMigration,
+        ],
+        [
+          "engineering-data/reorganize-materials-and-governed-project-rules/000069_material_parse_identity.ts",
+          materialParseMigration,
+        ],
+        [
+          "knowledge-modeling/reorganize-materials-and-governed-project-rules/000070_project_rule_compilation.ts",
+          ruleCompilationMigration,
+        ],
+        [
+          "engineering-data/reorganize-materials-and-governed-project-rules/000071_monitoring_delivery_provenance.ts",
+          monitoringDeliveryMigration,
+        ],
+        [
+          "knowledge-modeling/reorganize-materials-and-governed-project-rules/000072_project_rule_source_impacts.ts",
+          sourceImpactsMigration,
+        ],
+        [
+          "knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.ts",
+          sharedRetrievalMigration,
+        ],
+      ] as const
+    ).map(([path, module]): [string, unknown] => [
+      resolve(base.productionMigrationRoot, path),
+      module,
+    ]),
     [
       resolve(
         base.productionMigrationRoot,
@@ -347,20 +403,12 @@ export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> =
     throw new Error(`unexpected migration: ${filePath}`);
   };
   try {
+    // 后续资料表引用账号，隔离库沿完整迁移创建，不单独拆回账号表。
     await runPostgresMigrations({
       connection: base.migrator,
       migrationRoot: base.productionMigrationRoot,
       loadModule,
     });
-    const runtime = createPostgresRuntime(base.migrator, "riskflow_migrator");
-    try {
-      await reviewAuditMigration.down(runtime.db);
-      await authorizationMigration.down(runtime.db);
-      await authorizationMigration.up(runtime.db);
-      await reviewAuditMigration.up(runtime.db);
-    } finally {
-      await runtime.close();
-    }
   } catch (error) {
     await base.close();
     throw error;

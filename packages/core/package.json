@@ -8,6 +8,10 @@
     "zod": "4.5.4"
   },
   "exports": {
+    "./materials": {
+      "types": "./dist/materials/index.d.ts",
+      "import": "./dist/materials/index.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -95,6 +99,10 @@
     "./scoring-rules": {
       "types": "./dist/scoring-rules/index.d.ts",
       "import": "./dist/scoring-rules/index.js"
+    },
+    "./project-rules": {
+      "types": "./dist/project-rules/index.d.ts",
+      "import": "./dist/project-rules/index.js"
     },
     "./risk-assessment/engine": {
       "types": "./dist/risk-assessment/engine/index.d.ts",

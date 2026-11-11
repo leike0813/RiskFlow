@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   AuthorizationContextV1Schema,
@@ -26,6 +27,9 @@ import type {
   HybridRetrievalInputReaderV1,
   RetrievalGenerationStoreV1,
   RetrievalProjectionPortV1,
+  RetrievalSharedGenerationStoreV2,
+  RetrievalSharedProjectionPortV2,
+  SharedRetrievalFactReaderV2,
 } from "./ports.js";
 import {
   HybridRetrievalAcceptanceMeasurementsV1Schema,
@@ -40,8 +44,12 @@ import {
   RetrievalHybridQueryResultV1Schema,
   RetrievalHybridQueryV1Schema,
   RetrievalIndexManifestV1Schema,
+  RetrievalGenerationIdentityInputsV2Schema,
+  RetrievalIndexManifestV2Schema,
+  RetrievalMemberSourceV2Schema,
   RetrievalMemberRefV1Schema,
   RetrievalProjectionObservationV1Schema,
+  RetrievalProjectionObservationV2Schema,
   RetrievalReconciliationV1Schema,
   RETRIEVAL_SOURCE_KINDS_V1,
   type HybridRetrievalAcceptancePolicyV1,
@@ -52,7 +60,6 @@ import {
   type HybridRetrievalHitV1,
   type HybridRetrievalPolicyV1,
   type HybridRetrievalQueryInputV1,
-  type HybridRetrievalResultPayloadV1,
   type RetrievalGenerationRefV1,
   type RetrievalGenerationStatusV1,
   type RetrievalGenerationV1,
@@ -63,6 +70,19 @@ import {
   type RetrievalProjectionObservationV1,
   type RetrievalReconciliationV1,
   type RetrievalSourceKindV1,
+  type RetrievalGenerationIdentityInputsV2,
+  type RetrievalMemberSourceV2,
+  type RetrievalIndexManifestV2,
+  type RetrievalMemberRefV1,
+  HybridRetrievalQueryInputV2Schema,
+  HybridRetrievalResultPayloadV2Schema,
+  RetrievalHybridQueryV2Schema,
+  RetrievalHybridQueryResultV2Schema,
+  type HybridRetrievalQueryInputV2,
+  type HybridRetrievalHitV2,
+  type RetrievalGenerationV2,
+  type RetrievalHybridQueryResultV2,
+  type RetrievalProjectionObservationV2,
 } from "./schema.js";
 
 /**
@@ -141,6 +161,128 @@ export const projectionCompatibilityRefFor = (input: {
 /** 一代一 collection；名称由代际身份确定性派生，便于精确删除与重建对账。 */
 export const retrievalCollectionNameFor = (generationRef: RetrievalGenerationRefV1): string =>
   `riskflow-retrieval-${generationRef.reference.versionId.replace(/^sha256:/u, "").slice(0, 32)}`;
+
+export const retrievalSharedCollectionNameFor = (policy: HybridRetrievalPolicyV1): string =>
+  `riskflow-retrieval-v2-${sha256CanonicalJson({
+    modelDeploymentRef: policy.modelDeploymentRef,
+    projectionCompatibilityRef: policy.projectionCompatibilityRef,
+  }).slice(0, 32)}`;
+
+export const retrievalGenerationRefForV2 = (
+  input: RetrievalGenerationIdentityInputsV2,
+): RetrievalGenerationRefV1 => {
+  const identity = RetrievalGenerationIdentityInputsV2Schema.parse(input);
+  return {
+    kind: "retrieval-generation",
+    reference: {
+      entityId: `retrieval-generation:${sha256CanonicalJson(identity.source)}`,
+      versionId: `sha256:${sha256CanonicalJson(identity)}`,
+    },
+  };
+};
+
+export const normalizeRetrievalMembersV2 = (input: {
+  readonly identity: RetrievalGenerationIdentityInputsV2;
+  readonly policy: HybridRetrievalPolicyV1;
+  readonly authorizationScopeDigest: string;
+  readonly members: readonly { readonly source: RetrievalMemberSourceV2; readonly text: string }[];
+}):
+  | {
+      kind: "succeeded";
+      manifest: RetrievalIndexManifestV2;
+      points: { pointId: string; text: string }[];
+    }
+  | { kind: "failed"; code: HybridRetrievalFailureCodeV1; detailCode: string } => {
+  const identity = RetrievalGenerationIdentityInputsV2Schema.parse(input.identity);
+  const policy = HybridRetrievalPolicyV1Schema.parse(input.policy);
+  for (const key of ["policyRef", "modelDeploymentRef", "projectionCompatibilityRef"] as const)
+    if (canonicalJson(identity[key]) !== canonicalJson(policy[key]))
+      return { kind: "failed", code: "POLICY_INCOMPATIBLE", detailCode: key };
+  if (!input.members.length)
+    return { kind: "failed", code: "SOURCE_FACT_DRIFT", detailCode: "empty-corpus" };
+  if (input.members.length > policy.memberLimit)
+    return { kind: "failed", code: "RESOURCE_LIMIT_EXCEEDED", detailCode: "member-count" };
+  const root = identity.source;
+  const generationRef = retrievalGenerationRefForV2(identity);
+  const members: RetrievalIndexManifestV2["members"] = [];
+  const points: { pointId: string; text: string }[] = [];
+  const seen = new Set<string>();
+  for (const entry of input.members) {
+    const source = RetrievalMemberSourceV2Schema.parse(entry.source);
+    const sourceKey = canonicalJson(source);
+    const belongs =
+      canonicalJson(source.ownerScope) === canonicalJson(root.ownerScope) &&
+      (root.kind === "published-material"
+        ? source.kind === "material-text" &&
+          source.materialId === root.materialId &&
+          canonicalJson(source.publicationRef) === canonicalJson(root.publicationRef) &&
+          canonicalJson(source.evidence.originalRef) === canonicalJson(root.originalRef) &&
+          canonicalJson(source.evidence.parseResultRef) === canonicalJson(root.parseResultRef) &&
+          (source.contextEvidence ?? []).every(
+            (evidence) =>
+              canonicalJson(evidence.originalRef) === canonicalJson(root.originalRef) &&
+              canonicalJson(evidence.parseResultRef) === canonicalJson(root.parseResultRef),
+          )
+        : source.kind === "knowledge-entry" &&
+          canonicalJson(source.sourceReleaseRef) ===
+            canonicalJson(
+              root.memberReleaseRefs[
+                source.sourceKind === "risk-mechanism"
+                  ? "riskMechanismRef"
+                  : source.sourceKind === "standard-library"
+                    ? "standardLibraryRef"
+                    : "caseLibraryRef"
+              ],
+            ));
+    if (!belongs || seen.has(sourceKey) || !entry.text.trim())
+      return {
+        kind: "failed",
+        code: "SOURCE_FACT_DRIFT",
+        detailCode: !belongs
+          ? "member-source"
+          : seen.has(sourceKey)
+            ? "duplicate-member"
+            : "empty-member",
+      };
+    if (Buffer.byteLength(entry.text, "utf8") > policy.memberByteLimit)
+      return { kind: "failed", code: "RESOURCE_LIMIT_EXCEEDED", detailCode: "member-bytes" };
+    seen.add(sourceKey);
+    const contentDigest = retrievalMemberContentDigest(entry.text);
+    const memberRef = {
+      kind: "retrieval-member" as const,
+      reference: {
+        entityId: `retrieval-member:${sha256CanonicalJson({ generationRef, source })}`,
+        versionId: `sha256:${contentDigest}`,
+      },
+    };
+    const pointId = retrievalMemberPointId(sha256CanonicalJson(memberRef));
+    points.push({ pointId, text: entry.text });
+    members.push({
+      memberRef,
+      pointId,
+      source,
+      contentDigest,
+      authorizationScopeDigest: input.authorizationScopeDigest,
+      denseDimensions: policy.dense.dimensions,
+      bm25Language: policy.bm25.language,
+    });
+  }
+  members.sort((a, b) => a.pointId.localeCompare(b.pointId));
+  return {
+    kind: "succeeded",
+    points,
+    manifest: RetrievalIndexManifestV2Schema.parse({
+      schemaVersion: "2",
+      source: root,
+      generationRef,
+      policyRef: identity.policyRef,
+      modelDeploymentRef: identity.modelDeploymentRef,
+      projectionCompatibilityRef: identity.projectionCompatibilityRef,
+      membersSha256: sha256CanonicalJson(members),
+      members,
+    }),
+  };
+};
 
 const MEMBER_TEXT_FIELDS: Readonly<Record<RetrievalSourceKindV1, readonly string[]>> = {
   "risk-mechanism": [
@@ -371,13 +513,22 @@ export const assertGenerationTransition = (
 /** 双索引清单逐项对账（design D5 步骤 5）；Qdrant 载荷永远不被提升为事实源。 */
 export const reconcileDualIndexManifest = (input: {
   readonly projectId: string;
-  readonly expected: RetrievalIndexManifestV1;
-  readonly observed: RetrievalProjectionObservationV1;
+  readonly expected: RetrievalIndexManifestV1 | RetrievalIndexManifestV2;
+  readonly observed: RetrievalProjectionObservationV1 | RetrievalProjectionObservationV2;
 }): RetrievalReconciliationV1 => {
-  const observed = RetrievalProjectionObservationV1Schema.parse(input.observed);
-  const expected = RetrievalIndexManifestV1Schema.parse(input.expected);
+  const expected = (
+    input.expected.schemaVersion === "2"
+      ? RetrievalIndexManifestV2Schema
+      : RetrievalIndexManifestV1Schema
+  ).parse(input.expected);
+  const observed = (
+    expected.schemaVersion === "2"
+      ? RetrievalProjectionObservationV2Schema
+      : RetrievalProjectionObservationV1Schema
+  ).parse(input.observed);
   const differences: RetrievalManifestDifferenceV1[] = [];
-  const memberRef = (member: RetrievalMemberManifestEntryV1) => member.memberRef.reference.entityId;
+  const memberRef = (member: { memberRef: RetrievalMemberRefV1 }) =>
+    member.memberRef.reference.entityId;
 
   if (observed.generationRef.reference.versionId !== expected.generationRef.reference.versionId) {
     differences.push({ code: "GENERATION_MISMATCH" });
@@ -407,13 +558,15 @@ export const reconcileDualIndexManifest = (input: {
       continue;
     }
     if (
-      payload.projectId !== input.projectId ||
       payload.generationRef.reference.versionId !== expected.generationRef.reference.versionId ||
       payload.generationKey !== expected.generationRef.reference.versionId ||
-      payload.sourceKind !== member.sourceKind ||
-      payload.sourceEntryId !== member.sourceEntryId ||
-      payload.sourceReleaseRef.reference.entityId !== member.sourceReleaseRef.reference.entityId ||
-      payload.sourceReleaseRef.reference.versionId !== member.sourceReleaseRef.reference.versionId
+      ("source" in member
+        ? !("source" in payload) || !isDeepStrictEqual(payload.source, member.source)
+        : !("projectId" in payload) ||
+          payload.projectId !== input.projectId ||
+          payload.sourceKind !== member.sourceKind ||
+          payload.sourceEntryId !== member.sourceEntryId ||
+          !isDeepStrictEqual(payload.sourceReleaseRef, member.sourceReleaseRef))
     ) {
       differences.push({ code: "SOURCE_REFERENCE_MISMATCH", memberRef: memberRef(member) });
     }
@@ -444,10 +597,14 @@ export const rrfContribution = (weight: number, k: number, rank: number): number
  */
 export const reconcileRrfResult = (input: {
   readonly policy: HybridRetrievalPolicyV1;
-  readonly result: RetrievalHybridQueryResultV1;
+  readonly result: RetrievalHybridQueryResultV1 | RetrievalHybridQueryResultV2;
 }): RetrievalReconciliationV1 => {
   const policy = HybridRetrievalPolicyV1Schema.parse(input.policy);
-  const result = RetrievalHybridQueryResultV1Schema.parse(input.result);
+  const result = (
+    "generationRefs" in input.result
+      ? RetrievalHybridQueryResultV2Schema
+      : RetrievalHybridQueryResultV1Schema
+  ).parse(input.result);
   const differences: RetrievalManifestDifferenceV1[] = [];
   const denseRanks = new Map(result.denseRoute.map((hit) => [hit.pointId, hit.rank]));
   const bm25Ranks = new Map(result.bm25Route.map((hit) => [hit.pointId, hit.rank]));
@@ -700,6 +857,11 @@ export const retrievalRequestDigest = (input: {
 export interface HybridRetrievalServiceOptionsV1 {
   readonly inputReader: HybridRetrievalInputReaderV1;
   readonly generationStore: RetrievalGenerationStoreV1;
+  readonly shared?: {
+    readonly generationStore: RetrievalSharedGenerationStoreV2;
+    readonly projection: RetrievalSharedProjectionPortV2;
+    readonly sourceFacts: SharedRetrievalFactReaderV2;
+  };
   readonly projection: RetrievalProjectionPortV1;
   /** C17 发布事实窄读；正式命中必须经此回查并复验当前权限。 */
   readonly sourceFacts: IdentificationKnowledgeReleaseReaderV1;
@@ -883,6 +1045,7 @@ export class HybridRetrievalService {
         occurredAt: this.#now().toISOString(),
       });
     }
+    if (frozen.schemaVersion === "2") return this.#retrieveSharedEvidence(query, frozen);
     const generation = await generationStore.readActiveGeneration({
       projectId: query.projectId,
       evidenceBaseReleaseRef: frozen.evidenceBaseReleaseRef,
@@ -987,9 +1150,244 @@ export class HybridRetrievalService {
     return this.#persistResult(query, frozen, generation, facts.hits, requestDigest);
   }
 
+  async #retrieveSharedEvidence(
+    query: HybridQuery,
+    input: HybridRetrievalQueryInputV2,
+  ): Promise<KnowledgeRetrievalResultV1> {
+    const shared = this.#options.shared;
+    const frozen = HybridRetrievalQueryInputV2Schema.parse(input);
+    const policy = frozen.policy;
+    const fail = (
+      code: HybridRetrievalFailureCodeV1,
+      detailCode: string,
+      stage: HybridRetrievalFailureStageV1 = "query",
+      retryable = false,
+    ) =>
+      this.#fail(
+        query,
+        frozen.visibleMembersRef,
+        this.#failure({
+          code,
+          detailCode,
+          stage,
+          retryable,
+          projectId: query.projectId,
+          queryId: query.queryId,
+        }),
+      );
+    if (!shared) return fail("GENERATION_NOT_READY", "shared-retrieval-unavailable");
+    if (
+      frozen.generationRefs.length > policy.memberLimit ||
+      new Set(frozen.generationRefs.map((ref) => canonicalJson(ref))).size !==
+        frozen.generationRefs.length
+    )
+      return fail("RESOURCE_LIMIT_EXCEEDED", "frozen-generation-count");
+    const collectionName = retrievalSharedCollectionNameFor(policy);
+    const generations = new Map<string, RetrievalGenerationV2>();
+    for (const ref of frozen.generationRefs) {
+      const generation = await shared.generationStore.readExactGeneration(ref);
+      const status = await shared.generationStore.readGenerationStatus(ref);
+      if (
+        !generation ||
+        generation.schemaVersion !== "2" ||
+        (status !== "active" && status !== "superseded")
+      )
+        return fail("GENERATION_NOT_READY", "frozen-generation-unavailable");
+      const owner = generation.identity.source.ownerScope;
+      if (owner.kind === "project" && owner.projectId !== query.projectId)
+        return fail("AUTHORIZATION_DENIED", "foreign-generation", "authorization");
+      if (
+        generation.collectionName !== collectionName ||
+        !isDeepStrictEqual(generation.identity.modelDeploymentRef, policy.modelDeploymentRef) ||
+        !isDeepStrictEqual(
+          generation.identity.projectionCompatibilityRef,
+          policy.projectionCompatibilityRef,
+        )
+      )
+        return fail("POLICY_INCOMPATIBLE", "shared-projection-profile");
+      generations.set(canonicalJson(ref), generation);
+    }
+    let facts: Awaited<ReturnType<SharedRetrievalFactReaderV2["readFrozenMembers"]>>;
+    try {
+      facts = await shared.sourceFacts.readFrozenMembers({
+        frozen,
+        invocationId: `hybrid-retrieval-facts:${query.queryId}`,
+      });
+    } catch {
+      return fail("AUTHORIZATION_DENIED", "frozen-source-unavailable", "authorization");
+    }
+    if (facts.members.length > policy.memberLimit || facts.manifests.length !== generations.size)
+      return fail("RESOURCE_LIMIT_EXCEEDED", "frozen-member-count");
+    const manifests = new Map<string, RetrievalIndexManifestV2>();
+    const manifestMembers = new Map<string, RetrievalIndexManifestV2["members"][number]>();
+    for (const raw of facts.manifests) {
+      const manifest = RetrievalIndexManifestV2Schema.parse(raw);
+      const key = canonicalJson(manifest.generationRef);
+      const generation = generations.get(key);
+      if (
+        !generation ||
+        manifests.has(key) ||
+        !isDeepStrictEqual(manifest.source, generation.identity.source) ||
+        !isDeepStrictEqual(manifest.policyRef, generation.identity.policyRef) ||
+        !isDeepStrictEqual(manifest.modelDeploymentRef, generation.identity.modelDeploymentRef) ||
+        !isDeepStrictEqual(
+          manifest.projectionCompatibilityRef,
+          generation.identity.projectionCompatibilityRef,
+        ) ||
+        manifest.membersSha256 !== generation.manifestSha256 ||
+        manifest.membersSha256 !== sha256CanonicalJson(manifest.members) ||
+        manifest.members.length !== generation.expectedMemberCount
+      )
+        return fail("SOURCE_FACT_DRIFT", "frozen-manifest-mismatch", "reconciliation");
+      manifests.set(key, manifest);
+      if (manifestMembers.size + manifest.members.length > policy.memberLimit)
+        return fail("RESOURCE_LIMIT_EXCEEDED", "manifest-member-count");
+      for (const member of manifest.members) {
+        const memberKey = `${key}:${member.pointId}`;
+        if (manifestMembers.has(memberKey))
+          return fail("SOURCE_FACT_DRIFT", "duplicate-manifest-member", "reconciliation");
+        manifestMembers.set(memberKey, member);
+      }
+    }
+    const members = new Map<string, (typeof facts.members)[number]>();
+    for (const member of facts.members) {
+      const expected = manifestMembers.get(
+        `${canonicalJson(member.generationRef)}:${member.pointId}`,
+      );
+      const { generationRef: _generationRef, text, ...identity } = member;
+      void _generationRef;
+      if (
+        !expected ||
+        members.has(member.pointId) ||
+        !isDeepStrictEqual(identity, expected) ||
+        Buffer.byteLength(text, "utf8") > policy.memberByteLimit ||
+        retrievalMemberContentDigest(text) !== expected.contentDigest
+      )
+        return fail("SOURCE_FACT_DRIFT", "frozen-member-mismatch", "reconciliation");
+      members.set(member.pointId, member);
+    }
+    const visiblePointIds = [...members.keys()].sort();
+    if (sha256CanonicalJson(visiblePointIds) !== frozen.authorizationScopeDigest)
+      return fail("AUTHORIZATION_RECONCILIATION_FAILED", "frozen-member-scope", "authorization");
+    const requestDigest = sha256CanonicalJson({
+      refs: frozen.refs,
+      generationRefs: frozen.generationRefs,
+      visibleMembersRef: frozen.visibleMembersRef,
+      policyRef: policy.policyRef,
+      authorizationScopeDigest: frozen.authorizationScopeDigest,
+      queryText: frozen.queryText,
+      topK: policy.topK,
+    });
+    const existing = await shared.generationStore.readQueryResult({
+      projectId: query.projectId,
+      queryId: query.queryId,
+    });
+    if (existing) {
+      if (existing.requestDigest !== requestDigest)
+        return fail("IDEMPOTENCY_CONFLICT", "query-id-reused-with-different-payload");
+      return {
+        kind: "succeeded",
+        result: { knowledgeQueryResultRef: existing.knowledgeQueryResultRef },
+      };
+    }
+    const first = generations.values().next().value!;
+    if (visiblePointIds.length === 0)
+      return this.#persistResult(query, frozen, first, [], requestDigest, facts);
+    const embedding = await this.#embedQuery(query, frozen);
+    if (embedding.kind === "failed")
+      return this.#fail(query, frozen.visibleMembersRef, embedding.failure);
+    let result: RetrievalHybridQueryResultV2;
+    try {
+      result = RetrievalHybridQueryResultV2Schema.parse(
+        await shared.projection.queryHybrid(
+          RetrievalHybridQueryV2Schema.parse({
+            collectionName,
+            generationRefs: frozen.generationRefs,
+            queryDenseVector: embedding.vector,
+            queryText: frozen.queryText,
+            policy,
+            filter: {
+              projectId: query.projectId,
+              generationRefs: frozen.generationRefs,
+              visiblePointIds,
+              authorizationScopeDigest: frozen.authorizationScopeDigest,
+            },
+          }),
+        ),
+      );
+    } catch {
+      return fail("QDRANT_UNAVAILABLE", "shared-hybrid-query-unavailable", "projection", true);
+    }
+    if (
+      result.collectionName !== collectionName ||
+      !isDeepStrictEqual(result.generationRefs, frozen.generationRefs)
+    )
+      return fail("DUAL_INDEX_MISMATCH", "query-generation-mismatch", "reconciliation");
+    if (
+      [...result.denseRoute, ...result.bm25Route, ...result.fused].some(
+        (hit) => !members.has(hit.pointId),
+      )
+    )
+      return fail("AUTHORIZATION_RECONCILIATION_FAILED", "unfrozen-route-member", "authorization");
+    const reconciliation = reconcileRrfResult({ policy, result });
+    if (!reconciliation.consistent)
+      return fail(
+        "FUSION_RECONCILIATION_FAILED",
+        reconciliation.differences[0]?.detailCode ?? "fusion-mismatch",
+        "reconciliation",
+      );
+    const denseRanks = new Map(result.denseRoute.map((hit) => [hit.pointId, hit.rank]));
+    const bm25Ranks = new Map(result.bm25Route.map((hit) => [hit.pointId, hit.rank]));
+    const hits: HybridRetrievalHitV2[] = [];
+    for (const [index, hit] of result.fused.entries()) {
+      const member = members.get(hit.pointId)!;
+      if (
+        !isDeepStrictEqual(hit.payload.source, member.source) ||
+        !isDeepStrictEqual(hit.payload.generationRef, member.generationRef) ||
+        hit.payload.generationKey !== member.generationRef.reference.versionId ||
+        hit.payload.contentDigest !== member.contentDigest ||
+        hit.payload.authorizationScopeDigest !== member.authorizationScopeDigest
+      )
+        return fail("SOURCE_FACT_DRIFT", "candidate-member-mismatch", "reconciliation");
+      const denseRank = denseRanks.get(hit.pointId),
+        bm25Rank = bm25Ranks.get(hit.pointId);
+      hits.push({
+        rank: index + 1,
+        memberRef: member.memberRef,
+        generationRef: member.generationRef,
+        source: member.source,
+        contentDigest: member.contentDigest,
+        ...(denseRank === undefined ? {} : { denseRank }),
+        ...(bm25Rank === undefined ? {} : { bm25Rank }),
+        denseContribution:
+          denseRank === undefined
+            ? 0
+            : rrfContribution(policy.rrf.denseWeight, policy.rrf.k, denseRank),
+        bm25Contribution:
+          bm25Rank === undefined
+            ? 0
+            : rrfContribution(policy.rrf.bm25Weight, policy.rrf.k, bm25Rank),
+        fusionScore: hit.score,
+      });
+    }
+    // 模型与投影期间可撤权，正式结果登记前再次读取同一冻结集合。
+    let current;
+    try {
+      current = await shared.sourceFacts.readFrozenMembers({
+        frozen,
+        invocationId: `hybrid-retrieval-submit:${query.queryId}`,
+      });
+    } catch {
+      return fail("AUTHORIZATION_DENIED", "source-revoked-before-result", "authorization");
+    }
+    if (!isDeepStrictEqual(current.members, facts.members))
+      return fail("SOURCE_FACT_DRIFT", "source-changed-before-result", "source-read");
+    return this.#persistResult(query, frozen, first, hits, requestDigest, current);
+  }
+
   async #embedQuery(
     query: HybridQuery,
-    frozen: HybridRetrievalQueryInputV1,
+    frozen: HybridRetrievalQueryInputV1 | HybridRetrievalQueryInputV2,
   ): Promise<
     | { readonly kind: "succeeded"; readonly vector: readonly number[] }
     | { readonly kind: "failed"; readonly failure: HybridRetrievalFailureContextV1 }
@@ -1257,10 +1655,11 @@ export class HybridRetrievalService {
 
   async #persistResult(
     query: HybridQuery,
-    frozen: HybridRetrievalQueryInputV1,
-    generation: RetrievalGenerationV1,
-    hits: readonly HybridRetrievalHitV1[],
+    frozen: HybridRetrievalQueryInputV1 | HybridRetrievalQueryInputV2,
+    generation: RetrievalGenerationV1 | RetrievalGenerationV2,
+    hits: readonly HybridRetrievalHitV1[] | readonly HybridRetrievalHitV2[],
     requestDigest: string,
+    lineage?: Awaited<ReturnType<SharedRetrievalFactReaderV2["readFrozenMembers"]>>,
   ): Promise<KnowledgeRetrievalResultV1> {
     const policy = frozen.policy;
     const knowledgeQueryResultRef: KnowledgeQueryResultRefV1 = {
@@ -1272,17 +1671,13 @@ export class HybridRetrievalService {
     };
     const completedAt = this.#now().toISOString();
     // 先按类型装配再运行期校验：两者不一致时在编译期就暴露，而不是等 parse 抛错。
-    const payloadValue: HybridRetrievalResultPayloadV1 = {
-      schemaVersion: HYBRID_RETRIEVAL_SCHEMA_VERSION_V1,
+    const commonPayload = {
       queryId: query.queryId,
       projectId: query.projectId,
       actorId: query.actorId,
       requestedAt: query.requestedAt,
       completedAt,
       refs: frozen.refs,
-      evidenceBaseReleaseRef: frozen.evidenceBaseReleaseRef,
-      memberReleaseRefs: generation.identity.memberReleaseRefs,
-      generationRef: generation.generationRef,
       collectionName: generation.collectionName,
       projectionCompatibilityRef: policy.projectionCompatibilityRef,
       policyRef: policy.policyRef,
@@ -1306,7 +1701,26 @@ export class HybridRetrievalService {
       scoreSemantics: HYBRID_RETRIEVAL_SCORE_SEMANTICS_V1,
       knowledgeQueryResultRef,
     };
-    const payload = HybridRetrievalResultPayloadV1Schema.parse(payloadValue);
+    const payload =
+      frozen.schemaVersion === "2"
+        ? HybridRetrievalResultPayloadV2Schema.parse({
+            ...commonPayload,
+            schemaVersion: "2",
+            generationRefs: frozen.generationRefs,
+            visibleMembersRef: frozen.visibleMembersRef,
+          })
+        : generation.schemaVersion === "1"
+          ? HybridRetrievalResultPayloadV1Schema.parse({
+              ...commonPayload,
+              schemaVersion: "1",
+              evidenceBaseReleaseRef: frozen.evidenceBaseReleaseRef,
+              memberReleaseRefs: generation.identity.memberReleaseRefs,
+              generationRef: generation.generationRef,
+            })
+          : undefined;
+    if (!payload) throw new TypeError("retrieval result schema mismatch");
+    const blockerRef =
+      frozen.schemaVersion === "1" ? frozen.evidenceBaseReleaseRef : frozen.visibleMembersRef;
     let artifactRef;
     try {
       const put = await this.#options.artifactStore.put(
@@ -1323,8 +1737,16 @@ export class HybridRetrievalService {
           artifactKind: "content",
           purposeCode: "hybrid-retrieval-query-result",
           mediaType: "application/json",
-          parentArtifactRefs: [],
+          parentArtifactRefs: lineage
+            ? [
+                ...lineage.parentArtifactRefs,
+                ...(frozen.schemaVersion === "2" ? [frozen.visibleMembersRef] : []),
+              ]
+            : [],
           evidenceReferences: [],
+          ...(lineage?.materialAccessDecisions.length
+            ? { materialAccessDecisions: lineage.materialAccessDecisions }
+            : {}),
           additionalSpatialScopeRefs: [],
           additionalSourceAccessGrantRefs: [],
         }),
@@ -1334,7 +1756,7 @@ export class HybridRetrievalService {
       );
       artifactRef = put.artifactRef;
     } catch {
-      return this.#fail(query, frozen.evidenceBaseReleaseRef, {
+      return this.#fail(query, blockerRef, {
         stage: "result-persistence",
         code: "RESULT_PERSISTENCE_FAILED",
         detailCode: "result-artifact-put-failed",
@@ -1348,11 +1770,10 @@ export class HybridRetrievalService {
 
     let registered;
     try {
-      registered = await this.#options.generationStore.registerQueryResult({
+      const registration = {
         projectId: query.projectId,
         queryId: query.queryId,
         requestDigest,
-        generationRef: generation.generationRef,
         policyRef: policy.policyRef,
         authorizationScopeDigest: frozen.authorizationScopeDigest,
         resultArtifactRef: artifactRef,
@@ -1360,9 +1781,19 @@ export class HybridRetrievalService {
         recordedAt: completedAt,
         actorRef: query.actorId,
         authorizationContextRef: frozen.authorizationContextRef,
-      });
+      };
+      registered =
+        frozen.schemaVersion === "2"
+          ? await this.#options.shared!.generationStore.registerQueryResult({
+              ...registration,
+              generationRefs: frozen.generationRefs,
+            })
+          : await this.#options.generationStore.registerQueryResult({
+              ...registration,
+              generationRef: generation.generationRef,
+            });
     } catch {
-      return this.#fail(query, frozen.evidenceBaseReleaseRef, {
+      return this.#fail(query, blockerRef, {
         stage: "result-persistence",
         code: "RESULT_PERSISTENCE_FAILED",
         detailCode: "result-registration-failed",
@@ -1376,7 +1807,7 @@ export class HybridRetrievalService {
     if (registered.kind === "idempotency-conflict") {
       return this.#fail(
         query,
-        frozen.evidenceBaseReleaseRef,
+        blockerRef,
         {
           stage: "result-persistence",
           code: "IDEMPOTENCY_CONFLICT",

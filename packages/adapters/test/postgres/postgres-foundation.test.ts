@@ -84,6 +84,16 @@ import * as warningTaskClosureMigration from "../../src/postgres/migrations/warn
 import * as traceSnapshotMigration from "../../src/postgres/migrations/workflow/fix-visible-functional-acceptance-regressions/000061_trace_query_link_snapshot.js";
 import * as plainTextConversionMigration from "../../src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.js";
 import * as documentWorkspaceMigration from "../../src/postgres/migrations/engineering-data/refactor-engineering-document-workspace/000063_document_workspace.js";
+import * as monitoringWorkspaceMigration from "../../src/postgres/migrations/engineering-data/repair-engineering-ingestion-acceptance-gaps/000064_monitoring_workspace.js";
+import * as sourceIngestionMigration from "../../src/postgres/migrations/engineering-data/add-agent-assisted-source-ingestion/000065_source_ingestion.js";
+import * as agentTurnExecutionMigration from "../../src/postgres/migrations/agent-task/unify-agent-turn-budgets-and-loop-guards/000066_agent_turn_execution.js";
+import * as candidateExecutionMigration from "../../src/postgres/migrations/risk-identification/unify-agent-turn-budgets-and-loop-guards/000067_risk_candidate_generation_execution.js";
+import * as materialCatalogMigration from "../../src/postgres/migrations/platform/reorganize-materials-and-governed-project-rules/000068_material_catalog_and_access.js";
+import * as materialParseMigration from "../../src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000069_material_parse_identity.js";
+import * as ruleCompilationMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000070_project_rule_compilation.js";
+import * as monitoringDeliveryMigration from "../../src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000071_monitoring_delivery_provenance.js";
+import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000072_project_rule_source_impacts.js";
+import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -624,6 +634,86 @@ const testMigrationManifest = [
     sequence: 63,
     module: documentWorkspaceMigration,
   },
+  ...(
+    [
+      [
+        64,
+        "engineering-data",
+        "repair-engineering-ingestion-acceptance-gaps",
+        "monitoring_workspace",
+        monitoringWorkspaceMigration,
+      ],
+      [
+        65,
+        "engineering-data",
+        "add-agent-assisted-source-ingestion",
+        "source_ingestion",
+        sourceIngestionMigration,
+      ],
+      [
+        66,
+        "agent-task",
+        "unify-agent-turn-budgets-and-loop-guards",
+        "agent_turn_execution",
+        agentTurnExecutionMigration,
+      ],
+      [
+        67,
+        "risk-identification",
+        "unify-agent-turn-budgets-and-loop-guards",
+        "risk_candidate_generation_execution",
+        candidateExecutionMigration,
+      ],
+      [
+        68,
+        "platform",
+        "reorganize-materials-and-governed-project-rules",
+        "material_catalog_and_access",
+        materialCatalogMigration,
+      ],
+      [
+        69,
+        "engineering-data",
+        "reorganize-materials-and-governed-project-rules",
+        "material_parse_identity",
+        materialParseMigration,
+      ],
+      [
+        70,
+        "knowledge-modeling",
+        "reorganize-materials-and-governed-project-rules",
+        "project_rule_compilation",
+        ruleCompilationMigration,
+      ],
+      [
+        71,
+        "engineering-data",
+        "reorganize-materials-and-governed-project-rules",
+        "monitoring_delivery_provenance",
+        monitoringDeliveryMigration,
+      ],
+      [
+        72,
+        "knowledge-modeling",
+        "reorganize-materials-and-governed-project-rules",
+        "project_rule_source_impacts",
+        sourceImpactsMigration,
+      ],
+      [
+        73,
+        "knowledge-modeling",
+        "reorganize-materials-and-governed-project-rules",
+        "shared_material_retrieval",
+        sharedRetrievalMigration,
+      ],
+    ] as const
+  ).map(([sequence, domain, change, name, module]) => ({
+    root: "production" as const,
+    relativePath: `${domain}/${change}/${String(sequence).padStart(6, "0")}_${name}.ts`,
+    migrationName: `${String(sequence).padStart(6, "0")}_${domain}_${change}_${name}`,
+    sequence,
+    module,
+  })),
   {
     root: "fixture",
     relativePath:
@@ -2061,7 +2151,150 @@ describe("PostgreSQL foundation", () => {
       stage: "checkpointer.runtime-context",
     });
 
+    const projectRuleThreadId = nextId("checkpoint-project-rule-thread");
+    const projectRuleRunRef = workflowRunRef(nextId("checkpoint-project-rule"));
+    const projectRuleGraphVersion = {
+      entityId: "project-rule-compilation-graph",
+      versionId: "v1",
+    };
+    const projectRuleState = {
+      threadId: projectRuleThreadId,
+      runRef: projectRuleRunRef,
+      graphVersion: projectRuleGraphVersion,
+      stage: "authoring" as const,
+    };
+    const projectRuleRuntimeContext: CheckpointRuntimeContextV1 = {
+      ...runtimeContext,
+      threadId: projectRuleThreadId,
+      runRef: projectRuleRunRef,
+      invocationId: nextId("checkpoint-project-rule-invocation"),
+    };
+    const projectRuleConfig = {
+      configurable: {
+        thread_id: projectRuleThreadId,
+        checkpoint_ns: "",
+        [CHECKPOINT_RUNTIME_CONTEXT_KEY_V1]: projectRuleRuntimeContext,
+      },
+    };
+    const projectRuleChannelVersions = {
+      ...Object.fromEntries(Object.keys(projectRuleState).map((channel) => [channel, 1])),
+      __pregel_tasks: 1,
+    };
+    const projectRuleCheckpoint = {
+      v: 4,
+      id: `3f000000-0000-6000-8000-${String(sequence).padStart(12, "0")}`,
+      ts: timestamp,
+      channel_values: { ...projectRuleState, __pregel_tasks: [] },
+      channel_versions: projectRuleChannelVersions,
+      versions_seen: { input: projectRuleChannelVersions },
+    } as Parameters<PostgresCheckpointer["put"]>[1];
+    const projectRuleMetadata = {
+      source: "loop",
+      step: 1,
+      parents: {},
+      schemaVersion: "1",
+      runId: projectRuleRunRef.reference.entityId,
+      threadId: projectRuleThreadId,
+      commandId: nextId("checkpoint-project-rule-command"),
+      eventId: nextId("checkpoint-project-rule-event"),
+      graphVersion: projectRuleGraphVersion,
+    } as Parameters<PostgresCheckpointer["put"]>[2];
+    const savedProjectRuleConfig = await contextSaver.put(
+      projectRuleConfig,
+      projectRuleCheckpoint,
+      projectRuleMetadata,
+      projectRuleChannelVersions,
+    );
+    expect(savedProjectRuleConfig.configurable?.[CHECKPOINT_RUNTIME_CONTEXT_KEY_V1]).toEqual(
+      projectRuleRuntimeContext,
+    );
+    const projectRuleDraftRef = {
+      kind: "project-rule-draft" as const,
+      reference: { entityId: nextId("checkpoint-project-rule-draft"), versionId: "v1" },
+    };
+    await contextSaver.putWrites(
+      savedProjectRuleConfig,
+      [
+        ["stage", "finalize"],
+        ["resultRef", projectRuleDraftRef],
+      ],
+      "checkpoint-project-rule-task",
+    );
+    const projectRuleTuple = await contextSaver.getTuple(savedProjectRuleConfig);
+    expect(projectRuleTuple?.checkpoint.channel_values).toMatchObject(projectRuleState);
+    expect(projectRuleTuple?.metadata).toMatchObject({
+      runId: projectRuleRunRef.reference.entityId,
+      threadId: projectRuleThreadId,
+      graphVersion: projectRuleGraphVersion,
+    });
+    expect(projectRuleTuple?.pendingWrites?.map(([, channel, value]) => [channel, value])).toEqual(
+      expect.arrayContaining([
+        ["stage", "finalize"],
+        ["resultRef", projectRuleDraftRef],
+      ]),
+    );
+    const projectRuleObservations = observed.filter(
+      (context) => context.state.threadId === projectRuleThreadId,
+    );
+    expect(new Set(projectRuleObservations.map((context) => context.operation))).toEqual(
+      new Set(["put", "put-writes", "get"]),
+    );
+    for (const context of projectRuleObservations) {
+      expect(context.runtimeContext).toEqual(projectRuleRuntimeContext);
+      expect(context.state).toEqual(projectRuleState);
+    }
+
+    await expect(
+      contextSaver.put(
+        projectRuleConfig,
+        {
+          ...projectRuleCheckpoint,
+          channel_values: { ...projectRuleState, threadId: otherThread, __pregel_tasks: [] },
+        },
+        projectRuleMetadata,
+        projectRuleChannelVersions,
+      ),
+    ).rejects.toMatchObject({ code: "CHECKPOINT_INCONSISTENT", stage: "checkpointer.thread" });
+    await expect(
+      contextSaver.put(
+        projectRuleConfig,
+        {
+          ...projectRuleCheckpoint,
+          channel_values: {
+            ...projectRuleState,
+            runRef: workflowRunRef(nextId("checkpoint-project-rule-other-run")),
+            __pregel_tasks: [],
+          },
+        },
+        projectRuleMetadata,
+        projectRuleChannelVersions,
+      ),
+    ).rejects.toMatchObject({
+      code: "CHECKPOINT_INCONSISTENT",
+      stage: "checkpointer.runtime-context",
+    });
+    for (const invalidState of [
+      { ...projectRuleState, unexpected: true },
+      { ...projectRuleState, stage: "publish" },
+    ]) {
+      await expect(
+        contextSaver.put(
+          projectRuleConfig,
+          {
+            ...projectRuleCheckpoint,
+            channel_values: { ...invalidState, __pregel_tasks: [] },
+          },
+          projectRuleMetadata,
+          projectRuleChannelVersions,
+        ),
+      ).rejects.toMatchObject({
+        code: "CHECKPOINT_INCONSISTENT",
+        stage: "checkpointer.graph-state",
+      });
+    }
+
     await contextSaver.deleteThread(threadId);
+    await contextSaver.deleteThread(projectRuleThreadId);
     await contextSaver.end();
     await legacySaver.end();
   });

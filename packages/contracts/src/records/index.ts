@@ -3,7 +3,9 @@ import { z } from "zod";
 import {
   AuditInfoSchema,
   EvidenceLocatorSchema,
+  ScoringRuleEvidenceLocatorV1Schema,
   EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   ReviewStatusSchema,
   ValidationResultSchema,
@@ -177,7 +179,7 @@ export const StructuredScoringRuleSchema = z
     gradeIntervals: z.array(GradeIntervalSchema),
     judgmentRubric: AssessmentJudgmentRubricSchema.optional(),
     exceptionClauses: z.array(IdentifierSchema),
-    evidenceLocator: EvidenceLocatorSchema,
+    evidenceLocator: ScoringRuleEvidenceLocatorV1Schema,
     ruleVersion: VersionReferenceSchema,
     reviewStatus: ReviewStatusSchema,
   })
@@ -237,7 +239,7 @@ export const IndicatorResultSchema = z.strictObject({
   baseScore: FiniteNumberSchema,
   weightedScore: FiniteNumberSchema,
   ruleVersion: VersionReferenceSchema,
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
   judgment: z
     .strictObject({
       levelId: IdentifierSchema,
@@ -275,7 +277,7 @@ const RiskAssessmentRecordBaseShape = {
   riskLevel: IdentifierSchema,
   indicatorResults: z.array(IndicatorResultSchema).min(1),
   triggerIndicators: z.array(TriggerIndicatorSchema),
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
   applicableRuleSetVersion: VersionReferenceSchema,
   weightVersion: VersionReferenceSchema,
   riskMatrixVersion: VersionReferenceSchema,
@@ -296,7 +298,7 @@ export const WarningRecordSchema = z.strictObject({
   warningLevel: IdentifierSchema,
   triggerType: WarningTriggerTypeSchema,
   triggerIndicators: z.array(TriggerIndicatorSchema).min(1),
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
   recommendedResponseDirection: IdentifierSchema,
   notificationStatus: IdentifierSchema,
   audit: AuditInfoSchema,

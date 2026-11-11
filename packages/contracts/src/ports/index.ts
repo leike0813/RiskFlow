@@ -4,9 +4,17 @@ import {
   CommandEnvelopeSchema,
   EvidenceLocatorSchema,
   EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
+  OwnerScopeV2Schema,
+  FileEvidenceReferenceV2Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  MaterialOriginalRefV1Schema,
+  MaterialItemRefV1Schema,
+  MaterialAdoptionRefV1Schema,
+  MaterialParseResultRefV1Schema,
+  MonitoringDeliveryRefV1Schema,
 } from "../common/index.js";
 import {
   ApplicabilityConditionsSchema,
@@ -79,6 +87,11 @@ export type SourceVersionRefV1 = z.infer<typeof SourceVersionRefV1Schema>;
 
 export const SourceIngestionWorkspaceRefV1Schema = versionedRef("source-ingestion-workspace");
 export type SourceIngestionWorkspaceRefV1 = z.infer<typeof SourceIngestionWorkspaceRefV1Schema>;
+
+export const RuleCompilationSessionRefV1Schema = versionedRef("rule-compilation-session");
+export type RuleCompilationSessionRefV1 = z.infer<typeof RuleCompilationSessionRefV1Schema>;
+export const ProjectRuleDraftRefV1Schema = versionedRef("project-rule-draft");
+export type ProjectRuleDraftRefV1 = z.infer<typeof ProjectRuleDraftRefV1Schema>;
 
 export const SourceSegmentSetRefV1Schema = versionedRef("source-segment-set");
 export type SourceSegmentSetRefV1 = z.infer<typeof SourceSegmentSetRefV1Schema>;
@@ -334,6 +347,7 @@ export const AgentTaskTypeV1Schema = z.enum([
   "calibration-suggestion",
   "assessment-scoring",
   "source-ingestion",
+  "project-rule-compilation",
 ]);
 export type AgentTaskTypeV1 = z.infer<typeof AgentTaskTypeV1Schema>;
 
@@ -420,6 +434,7 @@ export const ReviewTaskRefV1Schema = z.discriminatedUnion("reviewType", [
     ...reviewTaskBase,
     reviewType: z.literal("knowledge-revision"),
     targetRef: KnowledgeReviewTargetRefV1Schema,
+    waitingRunRef: WorkflowRunRefV1Schema.optional(),
   }),
   z.strictObject({
     ...reviewTaskBase,
@@ -491,7 +506,14 @@ export const AssessmentSourceFieldFactsV1Schema = z
   });
 
 export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
+  MaterialItemRefV1Schema,
+  MaterialAdoptionRefV1Schema,
+  MaterialOriginalRefV1Schema,
+  MaterialParseResultRefV1Schema,
+  MonitoringDeliveryRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
+  RuleCompilationSessionRefV1Schema,
+  ProjectRuleDraftRefV1Schema,
   AuthorizationContextRefV1Schema,
   ProjectRevisionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -571,6 +593,8 @@ export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
 export type ContractReferenceV1 = z.infer<typeof ContractReferenceV1Schema>;
 
 export const ModuleCapabilityV1_VALUES = [
+  "material-library.read",
+  "material-library.maintain",
   "engineering-data.read",
   "engineering-data.write",
   "engineering-data.freeze",
@@ -945,6 +969,13 @@ const AgentTaskCompletedResultV1Schema = z.union([
   z.strictObject({
     ...agentTaskResultBase,
     status: z.literal("completed"),
+    agentTaskRef: agentTaskRefForType("project-rule-compilation"),
+    candidateRef: ProjectRuleDraftRefV1Schema,
+    validationRef: ValidationSnapshotRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    ...agentTaskResultBase,
+    status: z.literal("completed"),
     agentTaskRef: agentTaskRefForType("source-ingestion"),
     incrementRef: ContentArtifactRefV1Schema,
     validationRef: ValidationSnapshotRefV1Schema.optional(),
@@ -1209,6 +1240,7 @@ export const WorkflowEntryModeV1_VALUES = [
   "historical-backfill",
   "forecast-response",
   "record-response-feedback",
+  "project-rule-compilation",
 ] as const;
 export const WorkflowEntryModeV1Schema = z.enum(WorkflowEntryModeV1_VALUES);
 export type WorkflowEntryModeV1 = z.infer<typeof WorkflowEntryModeV1Schema>;
@@ -1514,6 +1546,8 @@ export interface StructuredDocumentConversionPortV1 {
 }
 
 const KnowledgeDefinitionTypeValues = [
+  "material-publication",
+  "project-rule-set",
   "process-model",
   "risk-mechanism",
   "standard-library",
@@ -1538,9 +1572,10 @@ export type KnowledgeDefinitionTypeV1 = z.infer<typeof KnowledgeDefinitionTypeV1
 
 const SubmitRevisionPayloadV1Schema = z.strictObject({
   definitionType: KnowledgeDefinitionTypeV1Schema,
+  subjectKey: IdentifierSchema.optional(),
   baseReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
   candidateArtifactRef: ContentArtifactRefV1Schema,
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
 });
 
 export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
@@ -1990,7 +2025,7 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("agent-task-failed"),
     agentTaskRef: AgentTaskRefV1Schema.extend({
-      taskType: z.enum(["retrieval-review", "assessment-scoring"]),
+      taskType: z.enum(["retrieval-review", "assessment-scoring", "project-rule-compilation"]),
       triggerMode: z.literal("embedded"),
     }),
   }),
@@ -2040,6 +2075,18 @@ const WorkflowAssessmentContextV1Schema = z.strictObject({
 });
 
 const StartWorkflowPayloadV1Schema = z.discriminatedUnion("entryMode", [
+  z.strictObject({
+    ...workflowStartControlShape,
+    entryMode: z.literal("project-rule-compilation"),
+    compilationSessionRef: RuleCompilationSessionRefV1Schema,
+    expectedRevision: z.number().int().positive(),
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    inputManifestRef: ContentArtifactRefV1Schema,
+    baseDraftRef: ContentArtifactRefV1Schema.optional(),
+    previousTaskRef: AgentTaskRefV1Schema.optional(),
+    feedbackRefs: z.array(ContentArtifactRefV1Schema).max(10000),
+    userRequest: z.string().trim().min(1).max(32000),
+  }),
   z.strictObject({
     ...workflowStartControlShape,
     entryMode: z.literal("identify-and-assess"),
@@ -2519,15 +2566,25 @@ const matchingReviewTarget = (left: ReviewTargetRefV1, right: ReviewTargetRefV1)
   left.reference.entityId === right.reference.entityId &&
   left.reference.versionId === right.reference.versionId;
 
+const reviewRequestBase = {
+  targetRef: ReviewTargetRefV1Schema,
+  validationSnapshotRef: ContractReferenceV1Schema,
+  evidenceSnapshotRef: ContractReferenceV1Schema,
+  reviewPolicyRef: VersionReferenceSchema,
+};
 const ReviewRequestPayloadV1Schema = z
-  .strictObject({
-    reviewType: ReviewTypeV1Schema,
-    targetRef: ReviewTargetRefV1Schema,
-    validationSnapshotRef: ContractReferenceV1Schema,
-    evidenceSnapshotRef: ContractReferenceV1Schema,
-    waitingRunRef: WorkflowRunRefV1Schema,
-    reviewPolicyRef: VersionReferenceSchema,
-  })
+  .discriminatedUnion("reviewType", [
+    z.strictObject({
+      ...reviewRequestBase,
+      reviewType: z.literal("knowledge-revision"),
+      waitingRunRef: WorkflowRunRefV1Schema.optional(),
+    }),
+    z.strictObject({
+      ...reviewRequestBase,
+      reviewType: ReviewTypeV1Schema.exclude(["knowledge-revision"]),
+      waitingRunRef: WorkflowRunRefV1Schema,
+    }),
+  ])
   .superRefine((request, context) => {
     if (!reviewTargetMatchesType(request.reviewType, request.targetRef.kind)) {
       context.addIssue({
@@ -3875,7 +3932,7 @@ export const EngineeringReadMonitoringSnapshotV1Schema = z.strictObject({
     anomalyScore: EngineeringReadMonitoringFeatureV1Schema,
   }),
   monitoringBatchRefs: z.array(MonitoringBatchRefV1Schema).max(100),
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
 });
 export type EngineeringReadMonitoringSnapshotV1 = z.infer<
   typeof EngineeringReadMonitoringSnapshotV1Schema
@@ -4059,13 +4116,30 @@ export const RiskMechanismSemanticsV1Schema = GovernanceRiskMechanismEntryV1Sche
   consequences: true,
 });
 
+export const ProjectRuleScoringProvenanceV1Schema = z.strictObject({
+  kind: z.literal("project-rule-compilation"),
+  sessionRef: RuleCompilationSessionRefV1Schema,
+  draftRef: ProjectRuleDraftRefV1Schema,
+  clauseInventoryRef: VersionReferenceSchema,
+  clauseInventoryArtifactRef: ContentArtifactRefV1Schema,
+  inputManifestRef: ContentArtifactRefV1Schema,
+  sourceIds: z.array(IdentifierSchema).min(1).max(128),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(128),
+  agentTaskRef: AgentTaskRefV1Schema,
+  validationArtifactRef: ContentArtifactRefV1Schema,
+});
+export type ProjectRuleScoringProvenanceV1 = z.infer<typeof ProjectRuleScoringProvenanceV1Schema>;
+
 export const GovernanceScoringRuleMemberV1Schema = z.strictObject({
   rule: StructuredScoringRuleSchema,
   indicatorName: z.string().trim().min(1).max(200).optional(),
-  binding: z.strictObject({
-    sourceVersionRef: SourceVersionRefV1Schema,
-    evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(64),
-  }),
+  binding: z.union([
+    ProjectRuleScoringProvenanceV1Schema,
+    z.strictObject({
+      sourceVersionRef: SourceVersionRefV1Schema,
+      evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(64),
+    }),
+  ]),
 });
 export type GovernanceScoringRuleMemberV1 = z.infer<typeof GovernanceScoringRuleMemberV1Schema>;
 
@@ -4474,7 +4548,7 @@ export const KnowledgeGovernanceReadSuccessV1Schema = z.discriminatedUnion("kind
     definitionRef: KnowledgeDefinitionRefV1Schema,
     definitionType: KnowledgeDefinitionTypeV1Schema,
     revisionStatus: KnowledgeRevisionLifecycleStatusV1Schema,
-    evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+    evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
     body: KnowledgeGovernanceReadBodyV1Schema,
   }),
   z.strictObject({
@@ -4485,7 +4559,7 @@ export const KnowledgeGovernanceReadSuccessV1Schema = z.discriminatedUnion("kind
     revisionRef: KnowledgeRevisionRefV1Schema,
     effectiveFrom: IsoDateTimeSchema,
     deactivatedAt: IsoDateTimeSchema.optional(),
-    evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+    evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
     body: KnowledgeGovernanceReadBodyV1Schema,
   }),
   z.strictObject({
@@ -4542,6 +4616,43 @@ export const RetrievalReadHybridSuccessV1Schema = z.strictObject({
   hits: z.array(RetrievalReadHitV1Schema).max(100),
 });
 export type RetrievalReadHybridSuccessV1 = z.infer<typeof RetrievalReadHybridSuccessV1Schema>;
+
+export const RetrievalMemberSourceV2Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("knowledge-entry"),
+    ownerScope: OwnerScopeV2Schema,
+    sourceKind: RetrievalReadHitV1Schema.shape.sourceKind,
+    sourceReleaseRef: KnowledgeReleaseRefV1Schema,
+    sourceEntryId: IdentifierSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("material-text"),
+    ownerScope: z.strictObject({ kind: z.literal("system") }),
+    materialId: IdentifierSchema,
+    publicationRef: KnowledgeReleaseRefV1Schema,
+    blockId: IdentifierSchema,
+    evidence: FileEvidenceReferenceV2Schema,
+    contextEvidence: z.array(FileEvidenceReferenceV2Schema).max(128).optional(),
+  }),
+]);
+export type RetrievalMemberSourceV2 = z.infer<typeof RetrievalMemberSourceV2Schema>;
+export const RetrievalReadHitV2Schema = RetrievalReadHitV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+  evidenceSourceVersionRefs: true,
+}).extend({
+  generationRef: RetrievalReadHybridSuccessV1Schema.shape.generationRef,
+  source: RetrievalMemberSourceV2Schema,
+});
+export const RetrievalReadHybridSuccessV2Schema = RetrievalReadHybridSuccessV1Schema.omit({
+  generationRef: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  generationRefs: z.array(RetrievalReadHybridSuccessV1Schema.shape.generationRef).min(1),
+  visibleMembersRef: ContentArtifactRefV1Schema,
+  hits: z.array(RetrievalReadHitV2Schema).max(100),
+});
 
 export const RetrievalReadContextNodeV1Schema = z.strictObject({
   nodeId: IdentifierSchema,
@@ -4612,8 +4723,9 @@ export const KnowledgeRetrievalReadQueryV1Schema = querySchema(
 );
 export type KnowledgeRetrievalReadQueryV1 = z.infer<typeof KnowledgeRetrievalReadQueryV1Schema>;
 
-export const KnowledgeRetrievalReadSuccessV1Schema = z.discriminatedUnion("kind", [
+export const KnowledgeRetrievalReadSuccessV1Schema = z.union([
   RetrievalReadHybridSuccessV1Schema,
+  RetrievalReadHybridSuccessV2Schema,
   RetrievalReadRelationshipSuccessV1Schema,
 ]);
 export type KnowledgeRetrievalReadSuccessV1 = z.infer<typeof KnowledgeRetrievalReadSuccessV1Schema>;
@@ -5279,7 +5391,7 @@ export const AssessmentIndicatorExplanationV1Schema = z.strictObject({
     .optional(),
   canonicalUnit: c34ReadText.optional(),
   sourceReferences: z.array(ContractReferenceV1Schema).max(16),
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
   ruleId: IdentifierSchema,
   ruleVersion: VersionReferenceSchema,
   grade: IdentifierSchema,
@@ -5314,7 +5426,7 @@ export const AssessmentTriggerFactExplanationV1Schema = z.strictObject({
   thresholdId: IdentifierSchema.optional(),
   thresholdValue: c34ReadText.optional(),
   jointRuleId: IdentifierSchema.optional(),
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
 });
 export type AssessmentTriggerFactExplanationV1 = z.infer<
   typeof AssessmentTriggerFactExplanationV1Schema
@@ -5351,7 +5463,7 @@ export const AssessmentRecordViewV1Schema = z.strictObject({
   }),
   matrixPlot: AssessmentMatrixPlotV1Schema,
   triggerFacts: z.array(AssessmentTriggerFactExplanationV1Schema).max(1024),
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
   auditTrailRef: AuditTrailRefV1Schema,
   actions: readActionsV1,
 });
@@ -7389,7 +7501,9 @@ export const ReviewTodoReadSuccessV1Schema = z.strictObject({
 });
 export type ReviewTodoReadSuccessV1 = z.infer<typeof ReviewTodoReadSuccessV1Schema>;
 
-export const ReviewTodoReadResultV1Schema = moduleResultSchema(ReviewTodoReadSuccessV1Schema);
+export const ReviewTodoReadResultV1Schema: ReturnType<
+  typeof moduleResultSchema<typeof ReviewTodoReadSuccessV1Schema>
+> = moduleResultSchema(ReviewTodoReadSuccessV1Schema);
 export type ReviewTodoReadResultV1 = z.infer<typeof ReviewTodoReadResultV1Schema>;
 
 /** 待办公共读端口：一次返回四个来源各自的状态、一页与继续位置。 */

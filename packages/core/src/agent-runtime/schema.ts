@@ -79,6 +79,7 @@ export type AgentRejectionClassV1 = z.infer<typeof AgentRejectionClassV1Schema>;
 export const AGENT_RESULT_FAMILY_VALUES = [
   "content-artifact",
   "knowledge-revision",
+  "project-rule-draft",
   "retrieval-artifact-set",
   "recommendation-candidate",
   "response-recommendation",
@@ -644,6 +645,8 @@ export const primaryResultFamilyForTask = (
   taskType: AgentTaskTypeV1,
   primaryRef: ContractReferenceV1,
 ): AgentResultFamilyV1 | undefined => {
+  if (taskType === "project-rule-compilation" && primaryRef.kind === "project-rule-draft")
+    return "project-rule-draft";
   if (taskType === "source-ingestion" && primaryRef.kind === "content-artifact")
     return "content-artifact";
   if (taskType === "assessment-scoring" && primaryRef.kind === "content-artifact")

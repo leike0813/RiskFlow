@@ -728,6 +728,7 @@ export const createReviewTodoReadService = (
                         },
                       };
                     const waitingRunRef = item.item.reviewTaskRef.waitingRunRef;
+                    if (waitingRunRef === undefined) return item;
                     const identity = JSON.stringify(waitingRunRef);
                     let association = associations.get(identity);
                     if (association === undefined) {

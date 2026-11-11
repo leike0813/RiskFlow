@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
-import { ACCESS_POLICY_REF_V1 } from "@riskflow/core/access";
+import { ACCESS_POLICY_REF_V1, type MaterialAccessTargetV1 } from "@riskflow/core/access";
 import {
   activePasswordDerivations,
   bootstrapInitialSystemAdministrator,
@@ -2089,6 +2089,7 @@ describe.sequential("local identity and project authorization", () => {
       "open-project",
       "suspend-project",
       "revise-membership",
+      "revise-material-library-grant",
     ]);
 
     // 页大小是硬上界；游标是上一页最后一个账号标识，遍历整本目录必须恰好覆盖全部账号一次。
@@ -2549,6 +2550,276 @@ describe.sequential("local identity and project authorization", () => {
     // 管理动作确实落到了原安全审计上。
     expect(auditText.rows[0]!.value).toContain("command-administration-disable");
   }, 180_000);
+
+  it("公共维护资格独立授予，幂等、并发版本和撤销沿原管理员事务收口", async () => {
+    const command = {
+      schemaVersion: "1" as const,
+      commandId: "grant-library-maintenance",
+      idempotencyKey: "grant-library-maintenance",
+      issuedAt: clock.now().toISOString(),
+      sessionToken: administrationSessionToken!,
+      payload: {
+        kind: "revise-material-library-grant" as const,
+        expectedVersion: "none" as const,
+        accountId: userAccountId!,
+        canMaintain: true,
+      },
+    };
+    const granted = await access!.systemAdministration.execute(command);
+    expect(granted).toMatchObject({ kind: "succeeded" });
+    expect(await access!.systemAdministration.execute(command)).toEqual(granted);
+    expect(
+      await access!.systemAdministration.execute({
+        ...command,
+        payload: { ...command.payload, canMaintain: false },
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "IDEMPOTENCY_CONFLICT" } });
+    const directory = await access!.systemAdministration.read({
+      kind: "accounts",
+      schemaVersion: "1",
+      queryId: "read-library-grant",
+      requestedAt: clock.now().toISOString(),
+      sessionToken: administrationSessionToken!,
+      pageSize: 50,
+    });
+    if (directory.kind !== "succeeded" || directory.result.kind !== "accounts")
+      throw new Error("expected account directory");
+    const subject = directory.result.items.find(
+      (item) => item.accountRef.entityId === userAccountId,
+    );
+    expect(subject?.materialLibraryAccess).toMatchObject({
+      canMaintain: true,
+      inherited: false,
+    });
+    const ordinary = await access!.login({
+      kind: "login",
+      loginAttemptId: "library-maintainer-login",
+      loginName: "user001",
+      password: USER_PASSWORD_CHANGED,
+    });
+    const target: MaterialAccessTargetV1 = {
+      item: {
+        materialId: "public-standard",
+        ownerScope: { kind: "system" },
+        category: "standard",
+        revision: 1,
+        createdBy: "account-admin",
+        createdAt: clock.now().toISOString(),
+      },
+      publication: {
+        materialId: "public-standard",
+        originalRef: {
+          kind: "material-original",
+          reference: { entityId: "public-original", versionId: "1" },
+        },
+        parseResultRef: {
+          kind: "material-parse-result",
+          reference: { entityId: "public-parse", versionId: "1" },
+        },
+        publicationRef: {
+          kind: "knowledge-release",
+          reference: { entityId: "public-release", versionId: "1" },
+        },
+        visibility: { kind: "library-shared" },
+        status: "published",
+        approval: {
+          kind: "user-confirmed",
+          decisionRef: { entityId: "public-decision", versionId: "1" },
+        },
+        audit: {
+          actorId: "account-admin",
+          action: "publish",
+          recordedAt: clock.now().toISOString(),
+        },
+      },
+      spatialScopeRefs: [],
+      sourceVersionRefs: [],
+      artifactRefs: [
+        {
+          kind: "content-artifact",
+          reference: { entityId: "public-file", versionId: `sha256:${"a".repeat(64)}` },
+        },
+        {
+          kind: "content-artifact",
+          reference: { entityId: "draft-file", versionId: `sha256:${"b".repeat(64)}` },
+        },
+      ],
+      publishedArtifactRefs: [
+        {
+          kind: "content-artifact",
+          reference: { entityId: "public-file", versionId: `sha256:${"a".repeat(64)}` },
+        },
+      ],
+    };
+    let currentTarget = target;
+    const materialAccess = createPostgresLocalIdentityAccess({
+      ...connection(),
+      materialAccessTargetReader: async (ids) =>
+        ids.includes(currentTarget.item.materialId) ? [currentTarget] : [],
+    });
+    const materialRequest = {
+      principal: { sessionToken: ordinary.sessionToken },
+      ownerScope: { kind: "system" as const },
+      invocationId: "library-permission-check",
+      materialIds: ["public-standard"],
+    };
+    const revoke = {
+      ...command,
+      commandId: "revoke-library-maintenance",
+      idempotencyKey: "revoke-library-maintenance",
+      payload: {
+        ...command.payload,
+        expectedVersion: subject!.materialLibraryAccess!.revisionRef!,
+        canMaintain: false,
+      },
+    };
+    try {
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.maintain",
+        }),
+      ).resolves.toMatchObject({
+        context: { actorId: userAccountId },
+        ownerScope: { kind: "system" },
+      });
+      const frozen = await materialAccess.authorizeMaterialBusinessAction({
+        ...materialRequest,
+        capability: "material-library.read",
+      });
+      expect(
+        await materialAccess.readMaterialAccessDecision(frozen.context.authorizationContextRef),
+      ).toEqual(frozen);
+      expect(
+        await materialAccess.readMaterialAccessDecision({
+          ...frozen.context.authorizationContextRef,
+          reference: { ...frozen.context.authorizationContextRef.reference, versionId: "missing" },
+        }),
+      ).toBeUndefined();
+      const beforeVerify = await fixture!.adminPool.query(
+        "SELECT count(*) FROM business.authorization_contexts",
+      );
+      expect(
+        await materialAccess.verifyMaterialAccessDecision(frozen, "verify-material-read"),
+      ).toBe(true);
+      const afterVerify = await fixture!.adminPool.query(
+        "SELECT count(*) FROM business.authorization_contexts",
+      );
+      expect(afterVerify.rows).toEqual(beforeVerify.rows);
+      await expect(
+        materialAccess.verifyMaterialAccessDecision(
+          {
+            ...frozen,
+            context: {
+              ...frozen.context,
+              grantedCapabilities: [
+                ...frozen.context.grantedCapabilities,
+                "engineering-data.write",
+              ],
+            },
+          },
+          "forged-material-grants",
+        ),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      currentTarget = {
+        ...target,
+        publication: {
+          ...target.publication!,
+          visibility: { kind: "specified", accountIds: ["account-admin"] },
+        },
+      };
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.read",
+          frozenDecision: frozen,
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.maintain",
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      currentTarget = {
+        ...target,
+        item: { ...target.item, ownerScope: { kind: "project", projectId: "project-b" } },
+      };
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          ownerScope: { kind: "project", projectId: "project-b" },
+          capability: "material-library.read",
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      currentTarget = target;
+      expect(
+        await access!.systemAdministration.execute({
+          ...command,
+          commandId: "self-grant",
+          idempotencyKey: "self-grant",
+          sessionToken: ordinary.sessionToken,
+        }),
+      ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+      expect(await access!.systemAdministration.execute(revoke)).toMatchObject({
+        kind: "succeeded",
+      });
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.maintain",
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.read",
+        }),
+      ).resolves.toMatchObject({ materialIds: ["public-standard"] });
+      const publishedRead = await materialAccess.authorizeMaterialBusinessAction({
+        ...materialRequest,
+        capability: "material-library.read",
+        requestedArtifactRefs: target.publishedArtifactRefs!,
+      });
+      expect(publishedRead.artifactRefs).toEqual(target.publishedArtifactRefs);
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.read",
+          requestedArtifactRefs: [target.artifactRefs![1]!],
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      currentTarget = { item: target.item, spatialScopeRefs: [], sourceVersionRefs: [] };
+      await expect(
+        materialAccess.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          capability: "material-library.read",
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    } finally {
+      await materialAccess.close();
+    }
+    expect(
+      await access!.systemAdministration.execute({
+        ...revoke,
+        commandId: "stale-library-maintenance",
+        idempotencyKey: "stale-library-maintenance",
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "STALE_ACCESS_VERSION" } });
+    const grants = await fixture!.adminPool.query(
+      "SELECT revision, can_maintain FROM business.material_library_grants WHERE account_id = $1 ORDER BY revision",
+      [userAccountId],
+    );
+    expect(grants.rows).toEqual([
+      { revision: 1, can_maintain: true },
+      { revision: 2, can_maintain: false },
+    ]);
+    const account = await fixture!.adminPool.query(
+      "SELECT system_administrator FROM business.local_accounts WHERE account_id = $1",
+      [userAccountId],
+    );
+    expect(account.rows[0]!.system_administrator).toBe(false);
+  });
 
   it("system administration forwards audit failures with rollback and honours revocation immediately", async () => {
     // 安全审计写入失败时管理写入整体回滚，账号不留下半条事实。

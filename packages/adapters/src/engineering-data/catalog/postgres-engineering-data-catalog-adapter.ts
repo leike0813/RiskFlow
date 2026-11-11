@@ -41,6 +41,7 @@ import {
   type SourceCatalogItemV1,
   type SourceVersionRefV1,
   SourceVersionRefV1Schema,
+  MonitoringSnapshotCatalogItemV1Schema,
   SourceAccessGrantRefV1Schema,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
@@ -69,7 +70,6 @@ import type {
 } from "@riskflow/core/engineering-data/monitoring";
 import type { PostgresDatabase } from "../../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
-import { monitoringEvidenceSourceVersionRefs } from "../monitoring/postgres-monitoring-store.js";
 
 type TimestampColumn = Date | string;
 
@@ -196,6 +196,7 @@ interface MonitoringSnapshotRow {
   availability: CleaningAvailabilityV1;
   coverage_ratio: number;
   evidence_references: unknown;
+  source_version_refs: unknown;
 }
 
 type CatalogDatabase = PostgresDatabase & {
@@ -1553,7 +1554,10 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
         cutoff: asIso(row.cutoff),
         availability: row.availability,
         coverageRatio: row.coverage_ratio,
-        evidenceSourceVersionRefs: monitoringEvidenceSourceVersionRefs(row.evidence_references),
+        evidenceSourceVersionRefs:
+          MonitoringSnapshotCatalogItemV1Schema.shape.evidenceSourceVersionRefs.parse(
+            row.source_version_refs,
+          ),
       }));
     return succeeded({
       kind: "monitoring-series-detail",

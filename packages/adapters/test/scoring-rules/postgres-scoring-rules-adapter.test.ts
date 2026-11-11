@@ -2132,6 +2132,71 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     }
   }, 180_000);
 
+  it("工程编制读取精确评分成员，不替换版本或接受跨工程请求", async () => {
+    const requestId = `project-rule-exact-${chain!.projectId}`;
+    const authorization = basisAuthorization(chain!.projectId, requestId);
+    const basis = await requireFixture().scoringRules.readAssessmentBasisReleaseSet(
+      basisReadInput({
+        requestId,
+        authorization,
+        assessmentBasisReleaseSetRef: chain!.basisReleaseSetRef,
+      }),
+    );
+    if (basis.kind !== "succeeded") throw new Error("basis unavailable");
+    const releaseRef = basis.scoringRuleMembers[0]!.releaseRef;
+    const body = (await requireFixture().cleaning.readArtifact(
+      basis.scoringRuleMembers[0]!.artifactRef,
+      authorization,
+      STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1,
+    )) as { members: { rule: StructuredScoringRule }[] };
+    const expected = body.members[0]!.rule;
+    const request = {
+      projectId: chain!.projectId,
+      requestId,
+      releaseRef,
+      memberRef: expected.ruleVersion,
+      authorization,
+    };
+    expect(await requireFixture().scoringRules.readScoringMember(request)).toBeUndefined();
+    requireFixture().setCurrentTime(RULE_AUTHORING_AT);
+    try {
+      expect(await requireFixture().scoringRules.readScoringMember(request)).toEqual(expected);
+      for (const invalid of [
+        { ...request, projectId: `${request.projectId}-other` },
+        { ...request, memberRef: { ...request.memberRef, versionId: "missing" } },
+        {
+          ...request,
+          releaseRef: {
+            ...releaseRef,
+            reference: { ...releaseRef.reference, versionId: "missing" },
+          },
+        },
+      ])
+        expect(await requireFixture().scoringRules.readScoringMember(invalid)).toBeUndefined();
+      const failure = new Error("storage unavailable");
+      const open = vi
+        .spyOn(requireFixture().cleaning.artifactStore, "open")
+        .mockRejectedValueOnce(failure);
+      try {
+        await expect(requireFixture().scoringRules.readScoringMember(request)).rejects.toBe(
+          failure,
+        );
+      } finally {
+        open.mockRestore();
+      }
+      requireFixture().revokeAuthorization(authorization.authorizationContextRef);
+      try {
+        await expect(
+          requireFixture().scoringRules.readScoringMember(request),
+        ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      } finally {
+        requireFixture().restoreAuthorizations();
+      }
+    } finally {
+      requireFixture().setCurrentTime(SCORING_RULES_TEST_ISSUED_AT);
+    }
+  }, 180_000);
+
   it("basis 集合缺失时每次查看记录 unavailable，不占用业务回执", async () => {
     expect(chain).toBeDefined();
     const request = basisReadInput({
@@ -2243,6 +2308,26 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       }),
     );
     expect(deactivated.kind).toBe("succeeded");
+    const scoringDocument = (await requireFixture().cleaning.readArtifact(
+      before.scoringRuleMembers[0]!.artifactRef,
+      basisAuthorization(chain!.projectId, `withdrawn-body-${chain!.projectId}`),
+      STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1,
+    )) as { members: { rule: StructuredScoringRule }[] };
+    requireFixture().setCurrentTime("2030-01-01T00:00:05.000Z");
+    try {
+      const requestId = `withdrawn-member-${chain!.projectId}`;
+      expect(
+        await requireFixture().scoringRules.readScoringMember({
+          projectId: chain!.projectId,
+          requestId,
+          releaseRef: memberReleaseRef,
+          memberRef: scoringDocument.members[0]!.rule.ruleVersion,
+          authorization: basisAuthorization(chain!.projectId, requestId),
+        }),
+      ).toBeUndefined();
+    } finally {
+      requireFixture().setCurrentTime(SCORING_RULES_TEST_ISSUED_AT);
+    }
     const nextRequestId = `c19-basis-frozen-after-${chain!.projectId}`;
     const after = await requireFixture().scoringRules.readAssessmentBasisReleaseSet({
       ...basisReadInput({

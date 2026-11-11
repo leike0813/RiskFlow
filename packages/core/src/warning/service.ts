@@ -12,7 +12,7 @@ import type {
   WarningResponseRecordResultV1,
   WarningResponseTaskRefV1,
 } from "@riskflow/contracts/ports";
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import type { TriggerIndicator } from "@riskflow/contracts/records";
 import {
   WARNING_TRIGGER_TYPE_VALUES,
@@ -147,9 +147,9 @@ const canonicalIndicators = (
 };
 
 const canonicalEvidence = (
-  evidence: readonly EvidenceReference[],
-): readonly EvidenceReference[] => {
-  const unique = new Map<string, EvidenceReference>();
+  evidence: readonly PersistedEvidenceReference[],
+): readonly PersistedEvidenceReference[] => {
+  const unique = new Map<string, PersistedEvidenceReference>();
   for (const reference of evidence) unique.set(evidenceReferenceKey(reference), reference);
   return [...unique.entries()]
     .sort(([left], [right]) => (left < right ? -1 : 1))

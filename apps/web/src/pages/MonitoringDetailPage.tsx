@@ -1273,7 +1273,11 @@ function MonitoringDetailView() {
                       render: (_value, sample) =>
                         sample.evidenceReferences[0] === undefined
                           ? "—"
-                          : sample.evidenceReferences[0].locator.sourceSegmentId +
+                          : ("locator" in sample.evidenceReferences[0]
+                              ? sample.evidenceReferences[0].locator.sourceSegmentId
+                              : sample.evidenceReferences[0].kind === "project-rule-clause"
+                                ? sample.evidenceReferences[0].clauseId
+                                : sample.evidenceReferences[0].recordKey) +
                             (sample.evidenceReferences.length > 1
                               ? " 等 " + sample.evidenceReferences.length + " 处"
                               : ""),

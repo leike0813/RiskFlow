@@ -3,6 +3,9 @@ import { z } from "zod";
 import {
   AuditInfoSchema,
   EvidenceReferenceSchema,
+  EvidenceReferenceV2Schema,
+  PersistedEvidenceReferenceSchema,
+  MonitoringDeliveryRefV1Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -21,6 +24,7 @@ import {
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
+  StructuredDocumentConversionRefV1Schema,
   ModuleErrorV1Schema,
   type AuthorizationContextV1,
   type SourceIngestionWorkspaceRefV1,
@@ -29,12 +33,13 @@ import { MonitoringIndicatorSchema } from "@riskflow/contracts/vocabulary";
 import {
   MonitoringSampleVersionRefV1Schema,
   SourceIngestionBaselineResultV1Schema,
-  SourceIngestionLocationV1Schema,
   SourceIngestionObservationV1Schema,
+  MonitoringSourceProvenanceV3Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
   MonitoringMeasurementTransformV1Schema,
   MonitoringSourceMetadataV2Schema,
+  MonitoringDeliverySourceV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import type { ModuleErrorV1 } from "@riskflow/contracts/ports";
 
@@ -191,24 +196,14 @@ export const MonitoringSampleInputV2Schema = MonitoringSampleInputV1Schema.exten
 });
 export type MonitoringSampleInputV2 = z.infer<typeof MonitoringSampleInputV2Schema>;
 
-export const MonitoringSourceProvenanceV3Schema = z.strictObject({
-  preparedWorkspaceRef: SourceIngestionWorkspaceRefV1Schema,
-  reviewRef: VersionReferenceSchema,
-  original: z.strictObject({
-    value: z.string().max(200_000),
-    unit: z.string().max(500),
-    observedAt: z.string().max(500),
-  }),
-  origins: uniqueBy(SourceIngestionLocationV1Schema, (value) => JSON.stringify(value), 32, 1),
-  correctionIds: uniqueBy(IdentifierSchema, (value) => value, 256),
-  baseline: SourceIngestionBaselineResultV1Schema.optional(),
-});
+export { MonitoringSourceProvenanceV3Schema } from "@riskflow/contracts/engineering-workspace";
 export type MonitoringSourceProvenanceV3 = z.infer<typeof MonitoringSourceProvenanceV3Schema>;
 
 /** 已确认的 source-ingestion prepared 工件；由宿主注入的读取器返回。 */
 export const MonitoringPreparedSourceV1Schema = z.strictObject({
   sourceKey: IdentifierSchema,
   sourceVersionRef: SourceVersionRefV1Schema,
+  conversionRef: StructuredDocumentConversionRefV1Schema.optional(),
 });
 export type MonitoringPreparedSourceV1 = z.infer<typeof MonitoringPreparedSourceV1Schema>;
 export const MonitoringPreparedImportV1Schema = z.strictObject({
@@ -237,6 +232,22 @@ export const MonitoringSampleInputV3Schema = MonitoringSampleInputV2Schema.exten
   sourceProvenance: MonitoringSourceProvenanceV3Schema,
 });
 export type MonitoringSampleInputV3 = z.infer<typeof MonitoringSampleInputV3Schema>;
+
+export const MonitoringSampleInputV4Schema = MonitoringSampleInputV2Schema.omit({
+  evidenceReferences: true,
+  sourceSampleKey: true,
+}).extend({
+  sourceSampleKey: IdentifierSchema,
+  evidenceReferences: z.array(EvidenceReferenceV2Schema).min(1).max(128),
+  sourceProvenance: MonitoringSourceProvenanceV3Schema.optional(),
+  correctionOf: z
+    .strictObject({
+      deliveryRef: MonitoringDeliveryRefV1Schema,
+      recordKey: IdentifierSchema,
+    })
+    .optional(),
+});
+export type MonitoringSampleInputV4 = z.infer<typeof MonitoringSampleInputV4Schema>;
 
 export const MonitoringSampleArtifactEnvelopeV1Schema = z.strictObject({
   schemaVersion: z.literal(MONITORING_SCHEMA_VERSION_V1),
@@ -272,6 +283,24 @@ export const MonitoringSampleArtifactEnvelopeV3Schema =
   });
 export type MonitoringSampleArtifactEnvelopeV3 = z.infer<
   typeof MonitoringSampleArtifactEnvelopeV3Schema
+>;
+export const MonitoringSampleArtifactEnvelopeV4Schema =
+  MonitoringSampleArtifactEnvelopeV1Schema.omit({
+    sourceVersionRef: true,
+    sourceSegmentSetRef: true,
+    schemaVersion: true,
+  }).extend({
+    schemaVersion: z.literal("4"),
+    deliveryRef: MonitoringDeliveryRefV1Schema,
+    sourceRef: MonitoringDeliverySourceV1Schema,
+    sources: uniqueBy(
+      MonitoringSampleArtifactEnvelopeV3Schema.shape.sources.element,
+      (source) => source.sourceKey,
+      50,
+    ),
+  });
+export type MonitoringSampleArtifactEnvelopeV4 = z.infer<
+  typeof MonitoringSampleArtifactEnvelopeV4Schema
 >;
 export const MonitoringSampleArtifactV1Schema = MonitoringSampleArtifactEnvelopeV1Schema;
 export type MonitoringSampleArtifactV1 = MonitoringSampleArtifactEnvelopeV1;
@@ -309,6 +338,21 @@ export const MonitoringBatchV1Schema = z.strictObject({
   audit: AuditInfoSchema,
 });
 export type MonitoringBatchV1 = z.infer<typeof MonitoringBatchV1Schema>;
+export const MonitoringBatchV4Schema = MonitoringBatchV1Schema.omit({
+  sourceVersionRef: true,
+  sourceSegmentSetRef: true,
+}).extend({
+  deliverySource: z.strictObject({
+    deliveryRef: MonitoringDeliveryRefV1Schema,
+    sourceRef: MonitoringDeliverySourceV1Schema,
+    sources: MonitoringSampleArtifactEnvelopeV4Schema.shape.sources,
+  }),
+});
+export const MonitoringBatchReadSchema = z.union([
+  MonitoringBatchV1Schema,
+  MonitoringBatchV4Schema,
+]);
+export type MonitoringBatchRead = z.infer<typeof MonitoringBatchReadSchema>;
 
 export const MonitoringSampleVersionV1Schema = z.strictObject({
   sampleVersionRef: MonitoringSampleVersionRefV1Schema,
@@ -344,6 +388,18 @@ export const MonitoringSampleVersionV3Schema = MonitoringSampleVersionV1Schema.o
   sourceProvenance: MonitoringSourceProvenanceV3Schema,
 });
 export type MonitoringSampleVersionV3 = z.infer<typeof MonitoringSampleVersionV3Schema>;
+export const MonitoringSampleVersionV4Schema = MonitoringSampleVersionV1Schema.omit({
+  sourceVersionRef: true,
+  sourceSegmentSetRef: true,
+  evidenceReferences: true,
+  sourceSampleKey: true,
+}).extend({
+  sourceSampleKey: IdentifierSchema,
+  deliverySource: MonitoringBatchV4Schema.shape.deliverySource,
+  evidenceReferences: z.array(EvidenceReferenceV2Schema).min(1).max(128),
+  sourceProvenance: MonitoringSourceProvenanceV3Schema.optional(),
+});
+export type MonitoringSampleVersionV4 = z.infer<typeof MonitoringSampleVersionV4Schema>;
 
 const algorithmVersions = z.strictObject({
   alignment: IdentifierSchema,
@@ -579,7 +635,11 @@ export const MonitoringSnapshotV1Schema = z.strictObject({
   availability: MonitoringAvailabilityV1Schema,
   coverageRatio: finiteNumber.min(0).max(1),
   availabilityReasons: z.array(IdentifierSchema).max(32),
-  evidenceReferences: uniqueBy(EvidenceReferenceSchema, evidenceKey, 100_000),
+  evidenceReferences: uniqueBy(
+    PersistedEvidenceReferenceSchema,
+    (value) => JSON.stringify(value),
+    100_000,
+  ),
   authorizationSnapshot: z.strictObject({
     authorizationContextRef: AuthorizationContextRefV1Schema,
     spatialScopeRefs: uniqueBy(SpatialScopeRefV1Schema, refKey, 128),

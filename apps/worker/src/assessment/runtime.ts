@@ -157,6 +157,14 @@ const graphConfig = (run: AssessmentGraphRunContextV1): LangGraphRunnableConfig 
   },
 });
 
+const assessmentMode = (
+  entryMode: WorkflowGraphRunCommandV1["entryMode"],
+): AssessmentGraphRunContextV1["entryMode"] => {
+  if (entryMode === "project-rule-compilation")
+    throw new TypeError("ASSESSMENT_ENTRY_MODE_UNSUPPORTED");
+  return entryMode;
+};
+
 const runContextOf = (input: {
   readonly command: WorkflowGraphRunCommandV1;
   readonly authorization: AuthorizationContextV1;
@@ -171,7 +179,7 @@ const runContextOf = (input: {
   validAt: input.command.validAt,
   runRef: input.command.runRef,
   parentRunRef: input.command.parentRunRef,
-  entryMode: input.command.entryMode,
+  entryMode: assessmentMode(input.command.entryMode),
   entryIdentity: input.command.entryIdentity,
   frozenRefs: input.command.frozenRefs,
   acceptedRiskRecordRef: input.command.acceptedRiskRecordRef,

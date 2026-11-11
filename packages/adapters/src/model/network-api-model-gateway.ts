@@ -1281,6 +1281,9 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
       evidenceReferences: request.evidenceReferences,
       additionalSpatialScopeRefs: [],
       additionalSourceAccessGrantRefs: [],
+      ...(request.materialAccessDecisions === undefined
+        ? {}
+        : { materialAccessDecisions: request.materialAccessDecisions }),
     });
   }
 

@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-import { IdentifierSchema, IsoDateTimeSchema, VersionReferenceSchema } from "../common/index.js";
+import {
+  IdentifierSchema,
+  IsoDateTimeSchema,
+  VersionReferenceSchema,
+  OwnerScopeV2Schema,
+  MaterialOriginalRefV1Schema,
+  MaterialParseResultRefV1Schema,
+  MonitoringDeliveryRefV1Schema,
+} from "../common/index.js";
+import { MaterialCatalogChangeV1Schema } from "../materials/index.js";
+import { ProjectRuleImpactSeverityV1Schema } from "../project-rules/index.js";
 import {
   ApplicabilityMetadataSnapshotRefV1Schema,
   AssessmentInputSnapshotRefV1Schema,
@@ -147,6 +157,82 @@ const IdentificationBasisPublishedPayloadV1Schema = z
   });
 
 export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
+  eventSchema("materials.material-catalog-changed.v1", MaterialCatalogChangeV1Schema),
+  eventSchema(
+    "materials.material-publication-changed.v1",
+    z.strictObject({
+      ownerScope: OwnerScopeV2Schema,
+      materialId: IdentifierSchema,
+      originalRef: MaterialOriginalRefV1Schema,
+      publicationRef: KnowledgeReleaseRefV1Schema,
+      status: z.enum(["published", "withdrawn"]),
+    }),
+  ),
+  eventSchema(
+    "materials.material-index-requested.v1",
+    z.strictObject({ publicationRef: KnowledgeReleaseRefV1Schema }),
+  ),
+  eventSchema(
+    "materials.material-adoption-changed.v1",
+    z.strictObject({
+      adoptionRef: VersionReferenceSchema,
+      originalRef: MaterialOriginalRefV1Schema,
+      previousRevision: z.number().int().nonnegative(),
+      revision: z.number().int().positive(),
+      status: z.enum(["active", "withdrawn"]),
+      catalogRevision: z.number().int().positive().optional(),
+      spatialScopeRefs: z.array(VersionReferenceSchema).max(128).optional(),
+      previousSpatialScopeRefs: z.array(VersionReferenceSchema).max(128).optional(),
+    }),
+  ),
+  eventSchema(
+    "materials.material-parse-completed.v1",
+    z.strictObject({
+      ownerScope: OwnerScopeV2Schema,
+      materialId: IdentifierSchema,
+      originalRef: MaterialOriginalRefV1Schema,
+      parseResultRef: MaterialParseResultRefV1Schema,
+      status: z.enum(["succeeded", "failed"]),
+    }),
+  ),
+  eventSchema(
+    "materials.material-parse-corrected.v1",
+    z.strictObject({
+      ownerScope: OwnerScopeV2Schema,
+      materialId: IdentifierSchema,
+      correctionRef: VersionReferenceSchema,
+      originalRef: MaterialOriginalRefV1Schema,
+      previousParseResultRef: MaterialParseResultRefV1Schema,
+      correctedParseResultRef: MaterialParseResultRefV1Schema,
+      reason: z.string().trim().min(1).max(4000),
+    }),
+  ),
+  eventSchema(
+    "knowledge.project-rule-set-published.v1",
+    z.strictObject({
+      releaseRef: KnowledgeReleaseRefV1Schema,
+      draftRef: VersionReferenceSchema,
+      scopeIds: z.array(IdentifierSchema).min(1).max(10000),
+    }),
+  ),
+  eventSchema(
+    "knowledge.project-rule-set-source-invalidated.v1",
+    z.strictObject({
+      releaseRef: KnowledgeReleaseRefV1Schema,
+      impactRef: VersionReferenceSchema,
+      sourceRef: VersionReferenceSchema,
+      scopeIds: z.array(IdentifierSchema).min(1).max(10000),
+      reason: z.enum(["source-changed", "source-withdrawn", "source-added"]),
+      severity: ProjectRuleImpactSeverityV1Schema.optional(),
+    }),
+  ),
+  eventSchema(
+    "engineering.monitoring-delivery-recorded.v1",
+    z.strictObject({
+      deliveryRef: MonitoringDeliveryRefV1Schema,
+      batchRefs: z.array(VersionReferenceSchema).min(1).max(50),
+    }),
+  ),
   eventSchema(
     "engineering.monitoring-import-requested.v1",
     z.strictObject({ jobId: IdentifierSchema }),
@@ -278,16 +364,38 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
     z.strictObject({
       reviewTaskRef: ReviewTaskRefV1Schema,
       targetRef: ContractReferenceV1Schema,
-      waitingRunRef: WorkflowRunRefV1Schema,
+      waitingRunRef: WorkflowRunRefV1Schema.optional(),
     }),
-  ),
+  ).superRefine((event, context) => {
+    const expected = event.payload.reviewTaskRef.waitingRunRef;
+    if (
+      expected?.reference.entityId !== event.payload.waitingRunRef?.reference.entityId ||
+      expected?.reference.versionId !== event.payload.waitingRunRef?.reference.versionId
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["payload", "waitingRunRef"],
+        message: "review run mismatch",
+      });
+  }),
   eventSchema(
     "review.review-resolved.v1",
     z.strictObject({
       reviewTaskRef: ReviewTaskRefV1Schema,
       reviewDecisionRef: ReviewDecisionRefV1Schema,
-      resumeRunRef: WorkflowRunRefV1Schema,
+      resumeRunRef: WorkflowRunRefV1Schema.optional(),
     }),
-  ),
+  ).superRefine((event, context) => {
+    const expected = event.payload.reviewTaskRef.waitingRunRef;
+    if (
+      expected?.reference.entityId !== event.payload.resumeRunRef?.reference.entityId ||
+      expected?.reference.versionId !== event.payload.resumeRunRef?.reference.versionId
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["payload", "resumeRunRef"],
+        message: "review run mismatch",
+      });
+  }),
 ]);
 export type DomainEventV1 = z.infer<typeof DomainEventV1Schema>;

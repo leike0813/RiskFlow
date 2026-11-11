@@ -1533,6 +1533,7 @@ export const buildCompletedAgentTaskResult = (
       ? { incrementRef: primaryRef }
       : {}),
     ...(family === "knowledge-revision" ? { candidateRef: primaryRef } : {}),
+    ...(family === "project-rule-draft" ? { candidateRef: primaryRef } : {}),
     ...(family === "retrieval-artifact-set" ? { incrementRef: primaryRef } : {}),
     ...(family === "recommendation-candidate" ? { candidateRef: primaryRef } : {}),
     ...(family === "response-recommendation" ? { formalResultRef: primaryRef } : {}),

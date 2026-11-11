@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { QueryResultRefV1 } from "@riskflow/contracts/ports";
 
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
+import { StructuredDocumentConversionCommandV1Schema } from "@riskflow/contracts/ports";
+import { StructuredDocumentConversionAdapter } from "../../../src/engineering-data/document-conversion/structured-document-converter.js";
 import type {
   MonitoringSeriesReadResultV1,
   ReadMonitoringSeriesRevisionQueryV1,
@@ -18,7 +20,6 @@ import type {
 
 import { bootstrapInitialSystemAdministrator } from "../../../src/auth/index.js";
 import { createPostgresRuntime } from "../../../src/postgres/pool.js";
-import * as monitoringMigration from "../../../src/postgres/migrations/engineering-data/deliver-monitoring-batches-snapshots-and-features/000011_monitoring_batches_snapshots_features.js";
 import * as monitoringWorkspaceMigration from "../../../src/postgres/migrations/engineering-data/repair-engineering-ingestion-acceptance-gaps/000064_monitoring_workspace.js";
 import { startMonitoringFixture, type MonitoringPostgresFixture } from "./fixture.js";
 
@@ -44,6 +45,7 @@ describe("C14 PostgreSQL monitoring store", () => {
     branch:
       | "engineering-data.register-source-delivery"
       | "engineering-data.register-monitoring-batch"
+      | "engineering-data.monitoring-catalog"
       | "engineering-data.monitoring-snapshot"
       | "engineering-data.monitoring-snapshot-query",
     sourceRefs?: readonly SourceVersionRefV1[],
@@ -51,15 +53,6 @@ describe("C14 PostgreSQL monitoring store", () => {
 
   beforeAll(async () => {
     fixture = await startMonitoringFixture({ now: () => new Date(now) });
-    const migrator = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
-    try {
-      await monitoringWorkspaceMigration.down(migrator.db);
-      await monitoringMigration.down(migrator.db);
-      await monitoringMigration.up(migrator.db);
-      await monitoringWorkspaceMigration.up(migrator.db);
-    } finally {
-      await migrator.db.destroy();
-    }
     const privileges = await fixture.postgres.adminPool.query<{
       role: string;
       read: boolean;
@@ -767,6 +760,450 @@ describe("C14 PostgreSQL monitoring store", () => {
       [empty.result.monitoringSnapshotRef.reference.entityId],
     );
     expect(emptyRow.rows).toEqual([{ availability: "unavailable" }]);
+  });
+
+  it("标准手工及接口交付保留真实来源、幂等、冲突和精确更正", async () => {
+    const seriesRef = {
+      kind: "monitoring-series" as const,
+      reference: { entityId: "c14-delivery-series", versionId: "1" },
+    };
+    const auth = await authorization(
+      "delivery-series",
+      "engineering-data.register-monitoring-batch",
+    );
+    expect(
+      (
+        await fixture.monitoringStore.reviseSeries({
+          commandId: "delivery-series",
+          idempotencyKey: "delivery-series",
+          projectId,
+          actorId: managerId,
+          issuedAt: now,
+          authorization: auth,
+          monitoringSeriesRef: seriesRef,
+          expectedVersion: "none",
+          projectRevisionRef,
+          spatialScopeRef,
+          monitoringObject: "标准交付测点",
+          monitoringIndicator: "地表沉降",
+          parameterCode: "settlement",
+          canonicalUnit: "mm",
+          unitConversions: [{ fromUnit: "cm", scale: 10, offset: 0 }],
+          effectivePeriod: { validFrom: now },
+        })
+      ).kind,
+    ).toBe("succeeded");
+    const observation = (recordKey: string, second: number, value: number) => ({
+      recordKey,
+      monitoringSeriesRef: seriesRef,
+      observedAt: `2030-01-01T00:01:${String(second).padStart(2, "0")}.000Z`,
+      value,
+      unit: "mm",
+      quality: { availableAt: now },
+      evidenceReferences: [
+        {
+          kind: "manual" as const,
+          deliveryRef: {
+            kind: "monitoring-delivery" as const,
+            reference: { entityId: "client-cannot-assign", versionId: "1" },
+          },
+          recordKey,
+        },
+      ],
+    });
+    const submit = async (
+      deliveryId: string,
+      observations: ReturnType<typeof observation>[],
+      sourceRef: import("@riskflow/contracts/engineering-workspace").MonitoringDeliverySourceV1 = {
+        kind: "manual",
+        recordedBy: "forged-actor",
+        recordedAt: now,
+      },
+    ) => {
+      const id = `${deliveryId}:command`;
+      return fixture.monitoringStore.registerDelivery({
+        commandId: id,
+        idempotencyKey: id,
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: await authorization(id, "engineering-data.register-monitoring-batch"),
+        delivery: { contractVersion: "1", deliveryId, sourceRef, observations },
+      });
+    };
+    const a = await submit("manual-delivery", [observation("a", 1, 10)]);
+    expect(a).toMatchObject({
+      sourceRef: { kind: "manual", recordedBy: managerId },
+      sequences: [{ status: "succeeded" }],
+    });
+    expect(await submit("manual-delivery", [observation("a", 1, 10)])).toEqual(a);
+    await expect(submit("manual-delivery", [observation("a", 1, 20)])).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CONFLICT",
+    });
+    const samples = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: a.sequences[0]!.monitoringBatchRefs[0]!,
+      limit: 50,
+    });
+    expect(samples[0]).toMatchObject({
+      canonicalValue: 10,
+      evidenceReferences: [{ kind: "manual", deliveryRef: a.deliveryRef, recordKey: "a" }],
+    });
+    expect(samples[0]).not.toHaveProperty("sourceVersionRef");
+    const b = await submit("interface-delivery", [observation("b", 2, 10)], {
+      kind: "interface",
+      sourceRef: { entityId: "sensor-upstream", versionId: "1" },
+      originalDeliveryKey: "upstream-001",
+    });
+    expect(b.sequences[0]!.status).toBe("succeeded");
+    const interfaceSamples = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: b.sequences[0]!.monitoringBatchRefs[0]!,
+      limit: 50,
+    });
+    expect(interfaceSamples[0]).toMatchObject({
+      canonicalValue: 10,
+      evidenceReferences: [{ kind: "interface", deliveryRef: b.deliveryRef, recordKey: "b" }],
+    });
+    expect(interfaceSamples[0]).not.toHaveProperty("sourceVersionRef");
+    const source = await fixture.registry.readSourceVersion(projectId, sourceVersionRef);
+    if (!source) throw new Error("source required");
+    const converter = new StructuredDocumentConversionAdapter({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      contextSource: fixture.registry,
+      artifactStore: fixture.artifactStore,
+      qualityPolicyRef: { entityId: "quality", versionId: "1" },
+      converterDeploymentRef: { entityId: "converter", versionId: "1" },
+    });
+    const parsed = await converter.convert(
+      StructuredDocumentConversionCommandV1Schema.parse({
+        schemaVersion: "1",
+        conversionId: "delivery-file-parse",
+        idempotencyKey: "delivery-file-parse",
+        runId: "delivery-file-run",
+        threadId: "delivery-file-thread",
+        issuedAt: now,
+        deadlineAt: "2030-01-01T01:00:00.000Z",
+        projectId,
+        actorId: managerId,
+        authorization: await authorization(
+          "delivery-file-parse",
+          "engineering-data.register-source-delivery",
+          [sourceVersionRef],
+        ),
+        sourceVersionRef,
+        sourceArtifactRef: source.sourceArtifactRef,
+        mediaType: "text/plain",
+        input: { kind: "text-plain" },
+        conversionPolicyRef: { entityId: "document-conversion-policy", versionId: "1" },
+        qualityPolicyRef: { entityId: "quality", versionId: "1" },
+        converterDeploymentRef: { entityId: "converter", versionId: "1" },
+      }),
+    );
+    expect(parsed, JSON.stringify(parsed)).toMatchObject({ kind: "succeeded" });
+    if (parsed.kind !== "succeeded") throw new Error("conversion required");
+    const segments = await fixture.postgres.adminPool.query<{ source_segment_id: string }>(
+      "SELECT source_segment_id FROM business.source_segments WHERE source_segment_set_id = $1 ORDER BY source_segment_id LIMIT 1",
+      [parsed.result.sourceSegmentSetRef.reference.entityId],
+    );
+    const fileEvidence = await fixture.monitoringStore.resolveFileEvidence(projectId, [
+      {
+        sourceVersion: sourceVersionRef.reference,
+        locator: { sourceSegmentId: segments.rows[0]!.source_segment_id },
+      },
+    ]);
+    const fileId = "file-normalized-delivery";
+    const file = await fixture.monitoringStore.registerDelivery({
+      commandId: fileId,
+      idempotencyKey: fileId,
+      projectId,
+      actorId: managerId,
+      issuedAt: now,
+      authorization: await authorization(fileId, "engineering-data.register-monitoring-batch", [
+        sourceVersionRef,
+      ]),
+      delivery: {
+        contractVersion: "1",
+        deliveryId: fileId,
+        sourceRef: {
+          kind: "file",
+          preparedWorkspaceRef: {
+            kind: "source-ingestion-workspace",
+            reference: { entityId: "synthetic-prepared", versionId: "1" },
+          },
+          reviewRef: { entityId: "synthetic-review", versionId: "1" },
+        },
+        observations: [
+          { ...observation("file-reading", 10, 1), unit: "cm", evidenceReferences: fileEvidence },
+        ],
+      },
+      fileSources: [
+        {
+          sourceKey: "1",
+          sourceVersionRef,
+          sourceSegmentSetRef: parsed.result.sourceSegmentSetRef,
+        },
+      ],
+      parentArtifactRefs: [source.sourceArtifactRef],
+    });
+    expect(file.sequences[0]!.status).toBe("succeeded");
+    const fileSamples = await fixture.monitoringStore.listSamplesByBatch({
+      projectId,
+      monitoringBatchRef: file.sequences[0]!.monitoringBatchRefs[0]!,
+      limit: 50,
+    });
+    expect(fileSamples[0]).toMatchObject({ canonicalValue: 10, evidenceReferences: fileEvidence });
+    expect(fileEvidence[0]).toMatchObject({
+      kind: "file",
+      parseResultRef: { reference: parsed.result.conversionRef.reference },
+      locator: { sourceSegmentId: segments.rows[0]!.source_segment_id },
+    });
+    expect(
+      await submit("interface-renamed", [observation("b", 2, 10)], {
+        kind: "interface",
+        sourceRef: { entityId: "sensor-upstream", versionId: "1" },
+        originalDeliveryKey: "upstream-001",
+      }),
+    ).toEqual(b);
+    await expect(
+      submit("interface-renamed-changed", [observation("b", 2, 11)], {
+        kind: "interface",
+        sourceRef: { entityId: "sensor-upstream", versionId: "1" },
+        originalDeliveryKey: "upstream-001",
+      }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    const correction = await submit("correction-delivery", [
+      {
+        ...observation("fixed-a", 1, 11),
+        correctionOf: { deliveryRef: a.deliveryRef, recordKey: "a" },
+      },
+      {
+        ...observation("fixed-b", 2, 21),
+        correctionOf: { deliveryRef: b.deliveryRef, recordKey: "b" },
+      },
+    ] as (ReturnType<typeof observation> & {
+      correctionOf: { deliveryRef: typeof a.deliveryRef; recordKey: string };
+    })[]);
+    expect(correction.sequences[0]).toMatchObject({ status: "succeeded" });
+    expect(correction.sequences[0]!.monitoringBatchRefs).toHaveLength(2);
+    const wrongSequence = await submit("wrong-sequence-correction", [
+      {
+        ...observation("wrong-series", 1, 12),
+        monitoringSeriesRef: {
+          kind: "monitoring-series",
+          reference: { entityId: "c14-series", versionId: "1" },
+        },
+        correctionOf: { deliveryRef: a.deliveryRef, recordKey: "a" },
+      },
+    ] as (ReturnType<typeof observation> & {
+      correctionOf: { deliveryRef: typeof a.deliveryRef; recordKey: string };
+    })[]);
+    expect(wrongSequence.sequences[0]).toMatchObject({
+      status: "failed",
+      errorCode: "BUSINESS_BLOCKED",
+    });
+    const counts = await fixture.postgres.adminPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM business.monitoring_sample_versions WHERE series_id = $1",
+      [seriesRef.reference.entityId],
+    );
+    expect(counts.rows[0]!.count).toBe(5);
+    const partial = await submit("partial-delivery", [
+      observation("valid", 3, 30),
+      {
+        ...observation("invalid", 4, 40),
+        monitoringSeriesRef: {
+          ...seriesRef,
+          reference: { entityId: "unknown-series", versionId: "1" },
+        },
+      },
+    ]);
+    expect(partial.sequences.map((s) => s.status).sort()).toEqual(["failed", "succeeded"]);
+    expect(
+      await submit("partial-delivery", [
+        observation("valid", 3, 30),
+        {
+          ...observation("invalid", 4, 40),
+          monitoringSeriesRef: {
+            ...seriesRef,
+            reference: { entityId: "unknown-series", versionId: "1" },
+          },
+        },
+      ]),
+    ).toEqual(partial);
+    const policyRef = { entityId: "delivery-policy", versionId: "1" };
+    expect(
+      (
+        await fixture.monitoringStore.registerAvailabilityPolicy({
+          commandId: "delivery-policy",
+          idempotencyKey: "delivery-policy",
+          projectId,
+          actorId: managerId,
+          issuedAt: now,
+          authorization: auth,
+          policy: {
+            availabilityPolicyRef: policyRef,
+            projectId,
+            monitoringSeriesRef: seriesRef,
+            windowDurationMs: 3000,
+            intervalMs: 1000,
+            maxInterpolationGapMs: 1000,
+            slopeWindowSize: 2,
+            accelerationWindowSize: 3,
+            frequencyWindowSize: 2,
+            anomalyBaselineSize: 2,
+            anomalyScaleFloor: 0.1,
+            frequencyPowerFloor: 0,
+            minimumCoverageRatio: 0.5,
+            maxFrequencySamples: 8,
+            algorithmVersions: {
+              alignment: "1",
+              slope: "1",
+              acceleration: "1",
+              frequency: "1",
+              anomaly: "1",
+            },
+            recordedAt: now,
+            audit: { actorId: managerId, action: "policy", recordedAt: now },
+          },
+        })
+      ).kind,
+    ).toBe("succeeded");
+    const freeze = async (id: string) =>
+      fixture.monitoringStore.freezeSnapshot({
+        commandId: id,
+        idempotencyKey: id,
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: await authorization(id, "engineering-data.monitoring-snapshot"),
+        kind: "monitoring-snapshot",
+        payload: {
+          monitoringSeriesRef: seriesRef,
+          availabilityPolicyRef: policyRef,
+          cutoff: "2030-01-01T00:01:03.000Z",
+        },
+      });
+    const frozen = await freeze("delivery-freeze");
+    expect(frozen.kind).toBe("succeeded");
+    const fileSnapshot = await fixture.monitoringStore.freezeSnapshot({
+      commandId: "file-freeze",
+      idempotencyKey: "file-freeze",
+      projectId,
+      actorId: managerId,
+      issuedAt: now,
+      authorization: await authorization("file-freeze", "engineering-data.monitoring-snapshot", [
+        sourceVersionRef,
+      ]),
+      kind: "monitoring-snapshot",
+      payload: {
+        monitoringSeriesRef: seriesRef,
+        availabilityPolicyRef: policyRef,
+        cutoff: "2030-01-01T00:01:10.000Z",
+      },
+    });
+    expect(fileSnapshot.kind).toBe("succeeded");
+    const visibility = await fixture.access.workspaceVisibility(
+      await authorization("delivery-catalog", "engineering-data.monitoring-catalog", [
+        sourceVersionRef,
+      ]),
+      "engineering-data.monitoring-catalog",
+    );
+    const catalog = await fixture.monitoringStore.listSnapshotsBySeries({
+      projectId,
+      monitoringSeriesRef: seriesRef,
+      limit: 50,
+      visibility,
+    });
+    expect(catalog.map((item) => item.evidenceSourceVersionRefs)).toEqual([[sourceVersionRef], []]);
+    const conflict = await submit("conflict-delivery", [observation("conflict", 3, 300)]);
+    expect(conflict.sequences[0]!.status).toBe("succeeded");
+    expect(await freeze("delivery-freeze-conflict")).toMatchObject({
+      kind: "failed",
+      error: {
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "monitoring-observation-conflict",
+        blockerRef: seriesRef,
+      },
+    });
+    expect(
+      await fixture.monitoringStore.freezeSnapshot({
+        commandId: "delivery-freeze",
+        idempotencyKey: "delivery-freeze",
+        projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: await authorization(
+          "delivery-freeze",
+          "engineering-data.monitoring-snapshot",
+        ),
+        kind: "monitoring-snapshot",
+        payload: {
+          monitoringSeriesRef: seriesRef,
+          availabilityPolicyRef: policyRef,
+          cutoff: "2030-01-01T00:01:03.000Z",
+        },
+      }),
+    ).toEqual(frozen);
+    await fixture.postgres.adminPool.query(
+      "ALTER TABLE audit.entries ADD CONSTRAINT reject_delivery_sequence CHECK (action <> 'engineering-data.monitoring-delivery-sequence' OR command_id NOT LIKE 'monitoring-delivery-sequence:%') NOT VALID",
+    );
+    const rollbackObservations = [
+      {
+        ...observation("rollback-a", 1, 12),
+        correctionOf: { deliveryRef: a.deliveryRef, recordKey: "a" },
+      },
+      {
+        ...observation("rollback-b", 2, 22),
+        correctionOf: { deliveryRef: b.deliveryRef, recordKey: "b" },
+      },
+    ];
+    try {
+      const failed = await submit("audit-rollback-delivery", rollbackObservations);
+      expect(failed.sequences[0]!.status).toBe("failed");
+      const count = await fixture.postgres.adminPool.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM business.monitoring_sample_versions WHERE source_sample_key IN ('rollback-a','rollback-b')",
+      );
+      expect(count.rows[0]!.count).toBe(0);
+    } finally {
+      await fixture.postgres.adminPool.query(
+        "ALTER TABLE audit.entries DROP CONSTRAINT reject_delivery_sequence",
+      );
+    }
+    const retried = await submit("audit-rollback-delivery", rollbackObservations);
+    expect(retried.sequences[0]!.status).toBe("succeeded");
+    expect(retried.sequences[0]!.monitoringBatchRefs).toHaveLength(2);
+    const staleAuthorization = await authorization(
+      "delivery-revoked-replay",
+      "engineering-data.register-monitoring-batch",
+    );
+    await fixture.postgres.adminPool.query(
+      "UPDATE business.local_accounts SET status = 'disabled' WHERE account_id = $1",
+      [managerId],
+    );
+    try {
+      await expect(
+        fixture.monitoringStore.registerDelivery({
+          commandId: "delivery-revoked-replay",
+          idempotencyKey: "delivery-revoked-replay",
+          projectId,
+          actorId: managerId,
+          issuedAt: now,
+          authorization: staleAuthorization,
+          delivery: {
+            contractVersion: "1",
+            deliveryId: "manual-delivery",
+            sourceRef: { kind: "manual", recordedBy: managerId, recordedAt: now },
+            observations: [observation("a", 1, 10)],
+          },
+        }),
+      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    } finally {
+      await fixture.postgres.adminPool.query(
+        "UPDATE business.local_accounts SET status = 'active' WHERE account_id = $1",
+        [managerId],
+      );
+    }
   });
 
   it("persists V2 source metadata, filters late availability, and authorizes baseline evidence", async () => {

@@ -18,10 +18,14 @@ import {
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
+  ProjectRuleScoringProvenanceV1Schema,
+  RetrievalMemberSourceV2Schema,
+  type RetrievalMemberSourceV2,
   type RiskInputFactFieldV1,
   RiskDashboardReadSuccessV1Schema,
   RiskRecordReadSuccessV1Schema,
   type ContractReferenceV1,
+  type ProjectRuleScoringProvenanceV1,
   type RiskDashboardReadSuccessV1,
   type RiskRecordReadSuccessV1,
   type SpatialScopeRefV1,
@@ -33,7 +37,11 @@ import {
   type RiskAssessmentRecord,
 } from "@riskflow/contracts/records";
 import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
-import type { EvidenceReference } from "@riskflow/contracts/common";
+import {
+  ScoringRuleEvidenceLocatorV1Schema,
+  type EvidenceReference,
+  type ScoringRuleEvidenceLocatorV1,
+} from "@riskflow/contracts/common";
 
 // ------------------------------------------------------------------ 解码工具
 
@@ -874,14 +882,20 @@ export interface ScoringRuleView {
   readonly scoringThresholds: ScoringThresholdView[];
   readonly gradeIntervals: GradeIntervalView[];
   readonly exceptionClauses: string[];
-  readonly evidenceLocator: { readonly sourceSegmentId: string };
+  readonly evidenceLocator: ScoringRuleEvidenceLocatorV1;
 }
+
+export type ScoringRuleBindingView =
+  | ProjectRuleScoringProvenanceV1
+  | {
+      readonly sourceVersionRef: VersionRef;
+      readonly evidenceReferences: EvidenceReferenceView[];
+    };
 
 export interface ScoringRuleMemberView {
   readonly rule: ScoringRuleView;
   readonly indicatorName?: string;
-  readonly sourceVersionRef: VersionRef;
-  readonly evidenceReferences: EvidenceReferenceView[];
+  readonly binding: ScoringRuleBindingView;
 }
 
 export interface RuleSetMemberView {
@@ -1190,11 +1204,28 @@ const asGradeInterval = (value: unknown): GradeIntervalView => {
   };
 };
 
+const asScoringRuleEvidenceLocator = (value: unknown): ScoringRuleEvidenceLocatorV1 => {
+  const parsed = ScoringRuleEvidenceLocatorV1Schema.safeParse(value);
+  if (!parsed.success) throw drift();
+  return parsed.data;
+};
+
+const asScoringRuleBinding = (value: unknown): ScoringRuleBindingView => {
+  const record = asRecord(value);
+  if (record.kind === "project-rule-compilation") {
+    const parsed = ProjectRuleScoringProvenanceV1Schema.safeParse(record);
+    if (!parsed.success) throw drift();
+    return parsed.data;
+  }
+  return {
+    sourceVersionRef: asVersionRef(asRecord(record.sourceVersionRef).reference),
+    evidenceReferences: asEvidenceList(record.evidenceReferences),
+  };
+};
+
 const asScoringRuleMember = (value: unknown): ScoringRuleMemberView => {
   const record = asRecord(value);
   const rule = asRecord(record.rule);
-  const binding = asRecord(record.binding);
-  const locator = asRecord(rule.evidenceLocator);
   return {
     ...(record.indicatorName === undefined
       ? {}
@@ -1208,10 +1239,9 @@ const asScoringRuleMember = (value: unknown): ScoringRuleMemberView => {
       scoringThresholds: asArray(rule.scoringThresholds).map(asScoringThreshold),
       gradeIntervals: asArray(rule.gradeIntervals).map(asGradeInterval),
       exceptionClauses: asStringArray(rule.exceptionClauses),
-      evidenceLocator: { sourceSegmentId: asString(locator.sourceSegmentId) },
+      evidenceLocator: asScoringRuleEvidenceLocator(rule.evidenceLocator),
     },
-    sourceVersionRef: asVersionRef(asRecord(binding.sourceVersionRef).reference),
-    evidenceReferences: asEvidenceList(binding.evidenceReferences),
+    binding: asScoringRuleBinding(record.binding),
   };
 };
 
@@ -1661,6 +1691,7 @@ export const readCurrentReleaseSet = async (
 // ------------------------------------------------------------------ 检索结果再读取（retrieval-result）
 
 export interface RetrievalHitView {
+  readonly source?: RetrievalMemberSourceV2;
   readonly rank: number;
   readonly memberRef: KindRef;
   readonly sourceKind: string;
@@ -1676,7 +1707,8 @@ export interface RetrievalHybridView {
   readonly kind: "hybrid-evidence";
   readonly knowledgeQueryResultRef: KindRef;
   readonly policyRef: VersionRef;
-  readonly generationRef: KindRef;
+  readonly generationRef?: KindRef;
+  readonly generationRefs?: readonly KindRef[];
   readonly topK: number;
   readonly hits: RetrievalHitView[];
 }
@@ -1717,10 +1749,29 @@ export const readRetrievalResult = async (
       kind: "hybrid-evidence",
       knowledgeQueryResultRef: asKindRef(result.knowledgeQueryResultRef),
       policyRef: asVersionRef(result.policyRef),
-      generationRef: asKindRef(result.generationRef),
+      ...(result.schemaVersion === "2"
+        ? { generationRefs: asArray(result.generationRefs).map(asKindRef) }
+        : { generationRef: asKindRef(result.generationRef) }),
       topK: asNumber(result.topK),
       hits: asArray(result.hits).map((hit) => {
         const record = asRecord(hit);
+        if (result.schemaVersion === "2") {
+          const source = RetrievalMemberSourceV2Schema.parse(record.source);
+          return {
+            rank: asNumber(record.rank),
+            memberRef: asKindRef(record.memberRef),
+            source,
+            sourceKind: source.kind === "knowledge-entry" ? source.sourceKind : "material-text",
+            sourceReleaseRef:
+              source.kind === "knowledge-entry" ? source.sourceReleaseRef : source.publicationRef,
+            sourceEntryId:
+              source.kind === "knowledge-entry" ? source.sourceEntryId : source.blockId,
+            denseContribution: asNumber(record.denseContribution),
+            bm25Contribution: asNumber(record.bm25Contribution),
+            fusionScore: asNumber(record.fusionScore),
+            evidenceSourceVersionRefs: [],
+          };
+        }
         return {
           rank: asNumber(record.rank),
           memberRef: asKindRef(record.memberRef),
@@ -1922,7 +1973,7 @@ export interface AgentTaskRefView {
 /** 复核任务引用：字段与契约 ReviewTaskRefV1 一一对应，可原样回构为 decide-review 命令载荷。 */
 export interface ReviewTaskRefView {
   readonly reviewTaskRef: KindRef;
-  readonly waitingRunRef: KindRef;
+  readonly waitingRunRef?: KindRef;
   readonly reviewType: string;
   readonly targetRef: KindRef;
 }
@@ -1940,9 +1991,13 @@ const asAgentTaskRef = (value: unknown): AgentTaskRefView => {
 const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
   const record = asRecord(value);
   if (asString(record.kind) !== "review-task") throw drift();
+  if (record.waitingRunRef === undefined && record.reviewType !== "knowledge-revision")
+    throw drift();
   return {
     reviewTaskRef: { kind: "review-task", reference: asVersionRef(record.reference) },
-    waitingRunRef: asKindRef(record.waitingRunRef),
+    ...(record.waitingRunRef === undefined
+      ? {}
+      : { waitingRunRef: asKindRef(record.waitingRunRef) }),
     reviewType: asString(record.reviewType),
     targetRef: asKindRef(record.targetRef),
   };
@@ -2382,7 +2437,9 @@ export const prepareReviewDecision = (
       reviewTaskRef: {
         kind: "review-task",
         reference: input.reviewTaskRef.reviewTaskRef.reference,
-        waitingRunRef: input.reviewTaskRef.waitingRunRef,
+        ...(input.reviewTaskRef.waitingRunRef === undefined
+          ? {}
+          : { waitingRunRef: input.reviewTaskRef.waitingRunRef }),
         reviewType: input.reviewTaskRef.reviewType,
         targetRef: input.reviewTaskRef.targetRef,
       },

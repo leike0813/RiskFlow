@@ -15,11 +15,18 @@ import type { ModuleErrorV1 } from "@riskflow/contracts/ports";
 import {
   IdentifierSchema,
   IsoDateTimeSchema,
-  EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
+  type PersistedEvidenceReference,
   VersionReferenceSchema,
+  OwnerScopeV2Schema,
 } from "@riskflow/contracts/common";
 
-import { sha256CanonicalJson } from "../persistence/canonical-json.js";
+import { canonicalJson, sha256CanonicalJson } from "../persistence/canonical-json.js";
+import {
+  MaterialAccessDecisionV1Schema,
+  MaterialAccessRequirementV1Schema,
+  type MaterialAccessRequirementV1,
+} from "../access/authorization.js";
 
 const safeInteger = z.number().int().refine(Number.isSafeInteger, "must be a safe integer");
 const nonNegativeSafeInteger = safeInteger.nonnegative();
@@ -44,11 +51,11 @@ const versionKey = (value: { entityId: string; versionId: string }) =>
   `${value.entityId}/${value.versionId}`;
 const compareKeys = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
-const evidenceKey = (value: {
-  locator: { sourceSegmentId: string };
-  sourceVersion: { entityId: string; versionId: string };
-}) =>
-  `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`;
+const evidenceKey = (value: PersistedEvidenceReference) =>
+  "kind" in value
+    ? // 以JSON落库形态取键，省略仅存在于JS对象中的undefined。
+      canonicalJson(JSON.parse(JSON.stringify(value)))
+    : `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`;
 const hashKey = (value: { value: string }): string => value.value;
 
 const sortedUnique = <T>(schema: z.ZodType<T>, key: (value: T) => string, minimum = 0) =>
@@ -110,9 +117,11 @@ export type ArtifactRefV1 = z.infer<typeof ArtifactRefV1Schema>;
 
 export const ArtifactAccessSnapshotV1Schema = z.strictObject({
   projectId: IdentifierSchema,
+  ownerScope: OwnerScopeV2Schema.optional(),
   spatialScopeRefs: sortedUnique(SpatialScopeRefV1Schema, referenceKey),
   sourceAccessGrantRefs: sortedUnique(SourceAccessGrantRefV1Schema, referenceKey),
   authorizationPolicyRefs: sortedUnique(VersionReferenceSchema, versionKey, 1),
+  materialAccessRequirements: z.array(MaterialAccessRequirementV1Schema).min(1).max(256).optional(),
 });
 export type ArtifactAccessSnapshotV1 = z.infer<typeof ArtifactAccessSnapshotV1Schema>;
 
@@ -156,9 +165,10 @@ export const ArtifactPutCommandV1Schema = z
     expectedHash: ArtifactHashV1Schema.optional(),
     expectedByteLength: nonNegativeSafeInteger.optional(),
     parentArtifactRefs: normalizedSet(ArtifactRefV1Schema, referenceKey),
-    evidenceReferences: normalizedSet(EvidenceReferenceSchema, evidenceKey),
+    evidenceReferences: normalizedSet(PersistedEvidenceReferenceSchema, evidenceKey),
     additionalSpatialScopeRefs: normalizedSet(SpatialScopeRefV1Schema, referenceKey),
     additionalSourceAccessGrantRefs: normalizedSet(SourceAccessGrantRefV1Schema, referenceKey),
+    materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
   })
   .superRefine((command, context) => {
     if (command.projectId !== command.authorization.projectId) {
@@ -180,6 +190,25 @@ export const ArtifactPutCommandV1Schema = z
         code: "custom",
         path: ["requiredCapability"],
         message: "required capability is not granted",
+      });
+    }
+    if (
+      command.requiredCapability.startsWith("material-library.") &&
+      !command.materialAccessDecisions?.some(
+        (decision) =>
+          decision.capability === command.requiredCapability &&
+          decision.materialIds.length > 0 &&
+          decision.context.actorId === command.actorId &&
+          decision.context.authorizationContextRef.reference.entityId ===
+            command.authorization.authorizationContextRef.reference.entityId &&
+          decision.context.authorizationContextRef.reference.versionId ===
+            command.authorization.authorizationContextRef.reference.versionId,
+      )
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["materialAccessDecisions"],
+        message: "material access decision is required",
       });
     }
     const scopeKeys = new Set(command.authorization.spatialScopeRefs.map(referenceKey));
@@ -216,7 +245,7 @@ export const ArtifactManifestV1Schema = z
     access: ArtifactAccessSnapshotV1Schema,
     writePolicyRef: VersionReferenceSchema,
     parentArtifactRefs: sortedUnique(ArtifactRefV1Schema, referenceKey),
-    evidenceReferences: sortedUnique(EvidenceReferenceSchema, evidenceKey),
+    evidenceReferences: sortedUnique(PersistedEvidenceReferenceSchema, evidenceKey),
     producerCommandId: IdentifierSchema,
     authorizationContextRef: AuthorizationContextRefV1Schema,
     auditTrailRef: AuditTrailRefV1Schema,
@@ -272,6 +301,7 @@ export const ArtifactReadRequestV1Schema = z
     purposeCode: IdentifierSchema,
     requiredCapability: ModuleCapabilityV1Schema,
     authorization: AuthorizationContextV1Schema,
+    materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
   })
   .superRefine((request, context) => {
     if (request.projectId !== request.authorization.projectId) {
@@ -316,6 +346,7 @@ export const ArtifactReferenceCheckRequestV1Schema = z
     purposeCode: IdentifierSchema,
     requiredCapability: ModuleCapabilityV1Schema,
     authorization: AuthorizationContextV1Schema,
+    materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
   })
   .superRefine((request, context) => {
     if (request.projectId !== request.authorization.projectId) {
@@ -341,7 +372,7 @@ export const ArtifactReferenceCheckResultV1Schema = z.strictObject({
   content: ArtifactContentIdentityV1Schema,
   mediaType: text,
   access: ArtifactAccessSnapshotV1Schema,
-  evidenceReferences: sortedUnique(EvidenceReferenceSchema, evidenceKey),
+  evidenceReferences: sortedUnique(PersistedEvidenceReferenceSchema, evidenceKey),
 });
 export type ArtifactReferenceCheckResultV1 = z.infer<typeof ArtifactReferenceCheckResultV1Schema>;
 
@@ -855,7 +886,7 @@ export const evidenceReferencesSha256 = (
 export const normalizeArtifactReferences = <T extends ArtifactRefV1>(values: readonly T[]): T[] =>
   normalizeSortedUnique(values, referenceKey);
 
-export const normalizeEvidenceReferences = <T extends z.infer<typeof EvidenceReferenceSchema>>(
+export const normalizeEvidenceReferences = <T extends PersistedEvidenceReference>(
   values: readonly T[],
 ): T[] => normalizeSortedUnique(values, evidenceKey);
 
@@ -871,6 +902,13 @@ export const normalizeArtifactAccessSnapshot = (
 ): ArtifactAccessSnapshotV1 =>
   ArtifactAccessSnapshotV1Schema.parse({
     ...snapshot,
+    ...(snapshot.materialAccessRequirements === undefined
+      ? {}
+      : {
+          materialAccessRequirements: normalizeMaterialRequirements(
+            snapshot.materialAccessRequirements,
+          ),
+        }),
     spatialScopeRefs: [...snapshot.spatialScopeRefs]
       .sort((left, right) => compareKeys(referenceKey(left), referenceKey(right)))
       .filter(
@@ -888,22 +926,65 @@ export const normalizeArtifactAccessSnapshot = (
       ),
   });
 
+const normalizeMaterialRequirements = (
+  requirements: readonly MaterialAccessRequirementV1[],
+): MaterialAccessRequirementV1[] => {
+  const grouped = new Map<string, MaterialAccessRequirementV1>();
+  for (const requirement of requirements) {
+    const scopeKey =
+      requirement.ownerScope.kind === "system"
+        ? "system"
+        : `project:${requirement.ownerScope.projectId}`;
+    const materialIds = [...new Set(requirement.materialIds)].sort();
+    const key = `${scopeKey}\u0000${JSON.stringify(materialIds)}`;
+    const previous = grouped.get(key);
+    grouped.set(key, {
+      ownerScope: requirement.ownerScope,
+      materialIds,
+      artifactRefs: normalizeArtifactReferences([
+        ...(previous?.artifactRefs ?? []),
+        ...requirement.artifactRefs,
+      ]),
+    });
+  }
+  return [...grouped.entries()]
+    .sort(([left], [right]) => compareKeys(left, right))
+    .map(([, value]) => value);
+};
+
 export const mergeArtifactAccessSnapshots = (
   snapshots: readonly ArtifactAccessSnapshotV1[],
 ): ArtifactAccessSnapshotV1 => {
   const first = snapshots[0];
   if (first === undefined) throw new Error("at least one access snapshot is required");
-  if (snapshots.some((snapshot) => snapshot.projectId !== first.projectId)) {
+  if (
+    snapshots.some(
+      (snapshot) =>
+        snapshot.projectId !== first.projectId && snapshot.materialAccessRequirements === undefined,
+    )
+  ) {
     throw makeArtifactError("ARTIFACT_INHERITANCE_CONFLICT", "access.project");
   }
   return normalizeArtifactAccessSnapshot({
     projectId: first.projectId,
-    spatialScopeRefs: snapshots.flatMap((snapshot) => snapshot.spatialScopeRefs),
-    sourceAccessGrantRefs: snapshots.flatMap((snapshot) => snapshot.sourceAccessGrantRefs),
+    ...(first.ownerScope === undefined ? {} : { ownerScope: first.ownerScope }),
+    spatialScopeRefs: snapshots
+      .filter((snapshot) => snapshot.projectId === first.projectId)
+      .flatMap((snapshot) => snapshot.spatialScopeRefs),
+    sourceAccessGrantRefs: snapshots
+      .filter((snapshot) => snapshot.projectId === first.projectId)
+      .flatMap((snapshot) => snapshot.sourceAccessGrantRefs),
     authorizationPolicyRefs: snapshots.flatMap((snapshot) => snapshot.authorizationPolicyRefs),
+    ...(snapshots.some((snapshot) => snapshot.materialAccessRequirements !== undefined)
+      ? {
+          materialAccessRequirements: snapshots.flatMap(
+            (snapshot) => snapshot.materialAccessRequirements ?? [],
+          ),
+        }
+      : {}),
   });
 };
 
-export const mergeEvidenceReferences = (
-  references: readonly (readonly z.infer<typeof EvidenceReferenceSchema>[])[],
-): z.infer<typeof EvidenceReferenceSchema>[] => normalizeEvidenceReferences(references.flat());
+export const mergeEvidenceReferences = <T extends PersistedEvidenceReference>(
+  references: readonly (readonly T[])[],
+): T[] => normalizeEvidenceReferences(references.flat());

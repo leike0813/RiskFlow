@@ -403,12 +403,10 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
           <dt>复核类型</dt>
           <dd>{REVIEW_TYPE_LABEL[detail.reviewType] ?? detail.reviewType}</dd>
         </div>
-        <div className="rv-field">
-          <dt>{waitingRunLabel}</dt>
-          <dd>
-            {waitingRunRef === undefined ? (
-              <span className="rv-muted">未登记</span>
-            ) : (
+        {waitingRunRef !== undefined && (
+          <div className="rv-field">
+            <dt>{waitingRunLabel}</dt>
+            <dd>
               <Link
                 to={projectPath(
                   `/${scoringReview ? "assessment" : "identification"}/runs/${encodeURIComponent(
@@ -418,9 +416,9 @@ export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDet
               >
                 {`查看${waitingRunLabel}`}
               </Link>
-            )}
-          </dd>
-        </div>
+            </dd>
+          </div>
+        )}
         <div className="rv-field">
           <dt>请求人</dt>
           <dd>{detail.requestedBy}</dd>
@@ -813,6 +811,8 @@ function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyCon
   const task = props.taskRef;
   const { state, retry } = usePageQuery(
     async (projectId, signal) => {
+      if (task.waitingRunRef === undefined || task.reviewType !== "identification-group")
+        throw clientError("CONTRACT_INVALID");
       const reviewGroupRef =
         task.targetRef.kind === "identification-group"
           ? { kind: "identification-group" as const, reference: task.targetRef.reference }
@@ -839,7 +839,7 @@ function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyCon
       };
     },
     [
-      task.waitingRunRef.reference.entityId,
+      task.waitingRunRef?.reference.entityId,
       task.reviewTaskRef.reference.entityId,
       task.reviewTaskRef.reference.versionId,
       task.targetRef.kind,
@@ -954,7 +954,9 @@ export const useLocatedReviewTask = (
           reviewTaskRef: { kind: "review-task", reference: detail.reviewTaskRef.reference },
           reviewType: detail.reviewTaskRef.reviewType,
           targetRef: detail.reviewTaskRef.targetRef,
-          waitingRunRef: detail.reviewTaskRef.waitingRunRef,
+          ...(detail.reviewTaskRef.waitingRunRef === undefined
+            ? {}
+            : { waitingRunRef: detail.reviewTaskRef.waitingRunRef }),
         },
         detail,
       };

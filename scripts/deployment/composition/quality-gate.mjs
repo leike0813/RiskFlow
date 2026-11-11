@@ -10,22 +10,36 @@ import { cpus } from "node:os";
 import { randomUUID } from "node:crypto";
 import { clearTimeout, setTimeout } from "node:timers";
 
-import { DeploymentRetrievalDatasetV1Schema } from "../../../packages/adapters/dist/deployment/index.js";
+import { PersistedDeploymentRetrievalDatasetSchema } from "../../../packages/adapters/dist/deployment/index.js";
 import { VersionReferenceSchema } from "../../../packages/contracts/dist/index.js";
+import { AuthorizationContextV1Schema } from "../../../packages/contracts/dist/ports/index.js";
+import { MaterialAccessDecisionV1Schema } from "../../../packages/core/dist/access/index.js";
 import { EmbeddingRequestV1Schema } from "../../../packages/core/dist/model/index.js";
+import {
+  canonicalJson,
+  sha256CanonicalJson,
+} from "../../../packages/core/dist/persistence/index.js";
 import {
   authorizationScopeDigest,
   evaluateRetrievalAcceptance,
   HybridRetrievalAcceptancePolicyV1Schema,
   HybridRetrievalPolicyV1Schema,
   RetrievalGenerationV1Schema,
+  RetrievalGenerationV2Schema,
+  RetrievalGenerationRefV1Schema,
   RetrievalHybridQueryV1Schema,
+  RetrievalHybridQueryV2Schema,
+  RetrievalHybridQueryResultV2Schema,
   RetrievalIndexManifestV1Schema,
+  RetrievalIndexManifestV2Schema,
   RetrievalReconciliationV1Schema,
   retrievalQueryEmbeddingText,
 } from "../../../packages/core/dist/retrieval/index.js";
 
 const REQUIRED_CAPABILITY_V1 = "knowledge-modeling.retrieve";
+const SYSTEM_NAMESPACE_V1 = "riskflow-system";
+const PUBLIC_MATERIAL_CAPABILITIES_V1 = ["material-library.read", "material-library.maintain"];
+const MAX_MATERIAL_ACCESS_DECISIONS_V1 = 256;
 const PASSED_DETAIL_CODE_V1 = "acceptance-gates-passed";
 
 /** 代际成员发布槽位与成员 sourceKind 的精确对应（与 C16 组合发布槽位同源）。 */
@@ -87,6 +101,40 @@ const sameVersionedRef = (left, right) =>
 const sameReference = (left, right) =>
   left?.entityId === right?.entityId && left?.versionId === right?.versionId;
 
+const sameJson = (left, right) => canonicalJson(left) === canonicalJson(right);
+
+const projectIdOfDataset = (dataset) =>
+  dataset.schemaVersion === "1"
+    ? dataset.projectId
+    : dataset.ownerScope.kind === "system"
+      ? SYSTEM_NAMESPACE_V1
+      : dataset.ownerScope.projectId;
+
+const memberBelongsToSourceV2 = (memberSource, rootSource) => {
+  if (rootSource.kind === "knowledge") {
+    return (
+      memberSource.kind === "knowledge-entry" &&
+      sameJson(memberSource.ownerScope, rootSource.ownerScope) &&
+      sameVersionedRef(
+        memberSource.sourceReleaseRef,
+        rootSource.memberReleaseRefs[MEMBER_RELEASE_SLOTS_V1[memberSource.sourceKind]],
+      )
+    );
+  }
+  if (memberSource.kind !== "material-text") return false;
+  const evidence = [memberSource.evidence, ...(memberSource.contextEvidence ?? [])];
+  return (
+    sameJson(memberSource.ownerScope, rootSource.ownerScope) &&
+    memberSource.materialId === rootSource.materialId &&
+    sameVersionedRef(memberSource.publicationRef, rootSource.publicationRef) &&
+    evidence.every(
+      (entry) =>
+        sameVersionedRef(entry.originalRef, rootSource.originalRef) &&
+        sameVersionedRef(entry.parseResultRef, rootSource.parseResultRef),
+    )
+  );
+};
+
 const memberKey = (sourceKind, sourceReleaseRef, sourceEntryId) =>
   [
     sourceKind,
@@ -122,6 +170,73 @@ const ndcgAtK = (retrieved, gradeByPointId, k) => {
     .slice(0, k)
     .reduce((total, grade, index) => total + (2 ** grade - 1) / Math.log2(index + 2), 0);
   return ideal === 0 ? 0 : dcg / ideal;
+};
+
+/** V1/V2 共用同一测量与阈值判定；这里只收窄端口调用差异，不改原质量算法。 */
+const measureQueries = async ({
+  queries,
+  gradeByQuery,
+  acceptancePolicy,
+  embedQueryText,
+  runQuery,
+  leakageOf,
+  reconciliation,
+}) => {
+  let authorizationLeakage = 0;
+  const denseRecalls = [];
+  const bm25Recalls = [];
+  const rrfRecalls = [];
+  const rrfNdcgs = [];
+  const latencies = [];
+
+  for (const [index, query] of queries.entries()) {
+    const gradeByPointId = gradeByQuery[index];
+    const relevantPointIds = [...gradeByPointId.keys()];
+    const vector = await embedQueryText(query);
+    const result = await runQuery(query.queryText, vector);
+    authorizationLeakage += leakageOf(result);
+    const densePointIds = result.denseRoute.map((hit) => hit.pointId);
+    const bm25PointIds = result.bm25Route.map((hit) => hit.pointId);
+    const fusedPointIds = result.fused.map((hit) => hit.pointId);
+    denseRecalls.push(recallAtK(densePointIds, relevantPointIds, acceptancePolicy.topK));
+    bm25Recalls.push(recallAtK(bm25PointIds, relevantPointIds, acceptancePolicy.topK));
+    rrfRecalls.push(recallAtK(fusedPointIds, relevantPointIds, acceptancePolicy.topK));
+    rrfNdcgs.push(ndcgAtK(fusedPointIds, gradeByPointId, acceptancePolicy.topK));
+    if (index !== 0) continue;
+    // p95 门固定在同一探针查询：预热不计入样本，测量轮次按策略固定。
+    for (let run = 0; run < acceptancePolicy.warmupRuns + acceptancePolicy.measuredRuns; run += 1) {
+      const probe = await runQuery(query.queryText, vector);
+      authorizationLeakage += leakageOf(probe);
+      if (run >= acceptancePolicy.warmupRuns) latencies.push(probe.fusedQueryDurationMs);
+    }
+  }
+
+  return {
+    denseRecallAt5: mean(denseRecalls),
+    bm25RecallAt5: mean(bm25Recalls),
+    rrfRecallAt5: mean(rrfRecalls),
+    rrfNdcgAt5: mean(rrfNdcgs),
+    reconciliationRatio: reconciliation.consistent ? 1 : 0,
+    authorizationLeakage,
+    qdrantQueryP95Ms: nearestRankP95(latencies),
+    queryCount: queries.length,
+    memberCount: reconciliation.checkedMemberCount,
+    p95SampleCount: latencies.length,
+  };
+};
+
+const environmentOf = (serviceVersion, containerRuntime) => {
+  const cpuModel = cpus()[0]?.model;
+  if (typeof serviceVersion !== "string" || serviceVersion.length === 0 || cpuModel === undefined) {
+    fail("environment-unavailable");
+  }
+  return {
+    nodeVersion: process.version,
+    containerRuntime,
+    qdrantServiceRef: serviceVersion,
+    cpuModel,
+    platform: `${process.platform}/${process.arch}`,
+  };
 };
 
 /** 报告只暴露安全 detailCode：首个失败硬门标识，绝不回传异常文案或分数明细。 */
@@ -167,12 +282,27 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
   const onReport = requiredFunction(options?.onReport, "onReport");
 
   const parsedDatasets = datasets.map((dataset) =>
-    DeploymentRetrievalDatasetV1Schema.parse(dataset),
+    PersistedDeploymentRetrievalDatasetSchema.parse(dataset),
   );
   const parsedAcceptancePolicies = acceptancePolicies.map((entry) => ({
     projectId: requiredText(entry?.projectId, "acceptancePolicies[].projectId"),
     policy: HybridRetrievalAcceptancePolicyV1Schema.parse(entry?.policy),
   }));
+  const hasV2Dataset = parsedDatasets.some((dataset) => dataset.schemaVersion === "2");
+  if (hasV2Dataset) requiredMethod(generationStore, "generationStore", "readExactGeneration");
+  const shared =
+    options?.shared === undefined
+      ? undefined
+      : {
+          readBenchmark: requiredFunction(options.shared.readBenchmark, "shared.readBenchmark"),
+          budgetPolicyRef:
+            options.shared.budgetPolicyRef === undefined
+              ? budgetPolicyRef
+              : VersionReferenceSchema.parse(options.shared.budgetPolicyRef),
+        };
+  if (hasV2Dataset && shared === undefined) {
+    throw new TypeError("DEPLOYMENT_QUALITY_GATE_DEPENDENCY_MISSING:shared.readBenchmark");
+  }
 
   // 目录按精确键唯一：重复键说明宿主装配歧义，必须拒装而不是取首个命中。
   const uniqueByKey = (entries, keyOf, name) => {
@@ -186,7 +316,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
   uniqueByKey(
     parsedDatasets,
     (dataset) =>
-      `${dataset.projectId}|${dataset.datasetRef.entityId}@${dataset.datasetRef.versionId}`,
+      `${projectIdOfDataset(dataset)}|${dataset.datasetRef.entityId}@${dataset.datasetRef.versionId}`,
     "datasets",
   );
   uniqueByKey(parsedAcceptancePolicies, (entry) => entry.projectId, "acceptancePolicies");
@@ -195,6 +325,16 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       throw new TypeError("DEPLOYMENT_QUALITY_GATE_MEASURED_RUNS_EXCEEDED");
     }
   }
+
+  const acceptanceFor = (projectId) =>
+    parsedAcceptancePolicies.find((entry) => entry.projectId === projectId);
+
+  const datasetFor = (projectId, acceptance) =>
+    parsedDatasets.find(
+      (dataset) =>
+        projectIdOfDataset(dataset) === projectId &&
+        sameReference(dataset.datasetRef, acceptance.policy.datasetRef),
+    );
 
   /** 按代际读正式事实并逐项精确核对身份；任一漂移都不是本代证据。 */
   const verifyFormalIdentity = async (input, transactionContext) => {
@@ -213,17 +353,14 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       fail("gate-input-schema-invalid");
     }
 
-    const acceptance = parsedAcceptancePolicies.find((entry) => entry.projectId === projectId);
+    const acceptance = acceptanceFor(projectId);
     if (acceptance === undefined) fail("acceptance-policy-not-found");
     if (!sameReference(policy.acceptancePolicyRef, acceptance.policy.acceptancePolicyRef)) {
       fail("acceptance-policy-ref-mismatch");
     }
-    const dataset = parsedDatasets.find(
-      (candidate) =>
-        candidate.projectId === projectId &&
-        sameReference(candidate.datasetRef, acceptance.policy.datasetRef),
-    );
+    const dataset = datasetFor(projectId, acceptance);
     if (dataset === undefined) fail("retrieval-dataset-not-found");
+    if (dataset.schemaVersion !== "1") fail("retrieval-dataset-version-mismatch");
 
     let read;
     try {
@@ -309,6 +446,126 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
     };
   };
 
+  /** V2 本代事实与固定基准分开验证；缓存命中前也必须完整重做本函数。 */
+  const verifyV2Generation = async (input, transactionContext) => {
+    const projectId = requiredText(input?.projectId, "projectId");
+    const generationRef = required(input?.generationRef, "generationRef");
+    let policy;
+    let manifest;
+    let reconciliation;
+    try {
+      policy = HybridRetrievalPolicyV1Schema.parse(required(input?.policy, "policy"));
+      manifest = RetrievalIndexManifestV2Schema.parse(required(input?.manifest, "manifest"));
+      reconciliation = RetrievalReconciliationV1Schema.parse(
+        required(input?.reconciliation, "reconciliation"),
+      );
+      RetrievalGenerationRefV1Schema.parse(generationRef);
+    } catch {
+      fail("gate-input-schema-invalid");
+    }
+
+    const acceptance = acceptanceFor(projectId);
+    if (acceptance === undefined) fail("acceptance-policy-not-found");
+    if (!sameReference(policy.acceptancePolicyRef, acceptance.policy.acceptancePolicyRef)) {
+      fail("acceptance-policy-ref-mismatch");
+    }
+    const dataset = datasetFor(projectId, acceptance);
+    if (dataset === undefined) fail("retrieval-dataset-not-found");
+    if (dataset.schemaVersion !== "2") fail("retrieval-dataset-version-mismatch");
+
+    let read;
+    try {
+      read = await generationStore.readExactGeneration(generationRef, transactionContext);
+    } catch {
+      fail("generation-read-failed");
+    }
+    if (read === undefined || read === null) fail("generation-not-found");
+    let generation;
+    try {
+      generation = RetrievalGenerationV2Schema.parse(read);
+    } catch {
+      fail("generation-schema-invalid");
+    }
+
+    if (!sameVersionedRef(generation.generationRef, generationRef)) fail("generation-ref-mismatch");
+    const sourceProjectId =
+      generation.identity.source.ownerScope.kind === "system"
+        ? SYSTEM_NAMESPACE_V1
+        : generation.identity.source.ownerScope.projectId;
+    if (sourceProjectId !== projectId) fail("generation-project-mismatch");
+    if (!sameReference(generation.identity.policyRef, policy.policyRef)) {
+      fail("generation-policy-mismatch");
+    }
+    if (!sameReference(generation.identity.modelDeploymentRef, policy.modelDeploymentRef)) {
+      fail("generation-model-mismatch");
+    }
+    if (
+      !sameReference(
+        generation.identity.projectionCompatibilityRef,
+        policy.projectionCompatibilityRef,
+      )
+    ) {
+      fail("generation-projection-compatibility-mismatch");
+    }
+    if (!sameVersionedRef(manifest.generationRef, generationRef)) {
+      fail("manifest-generation-mismatch");
+    }
+    if (!sameReference(manifest.policyRef, policy.policyRef)) fail("manifest-policy-mismatch");
+    if (!sameReference(manifest.modelDeploymentRef, policy.modelDeploymentRef)) {
+      fail("manifest-model-mismatch");
+    }
+    if (
+      !sameReference(
+        manifest.projectionCompatibilityRef,
+        generation.identity.projectionCompatibilityRef,
+      )
+    ) {
+      fail("manifest-projection-compatibility-mismatch");
+    }
+    if (!sameJson(manifest.source, generation.identity.source)) fail("manifest-source-mismatch");
+    if (manifest.membersSha256 !== sha256CanonicalJson(manifest.members)) {
+      fail("manifest-digest-mismatch");
+    }
+    if (manifest.membersSha256 !== generation.manifestSha256) fail("manifest-digest-mismatch");
+    if (generation.expectedMemberCount !== manifest.members.length) {
+      fail("manifest-member-count-mismatch");
+    }
+    if (
+      manifest.members.some(
+        (member) => member.authorizationScopeDigest !== generation.authorizationScopeDigest,
+      )
+    ) {
+      fail("member-scope-digest-mismatch");
+    }
+    const pointIds = new Set();
+    for (const member of manifest.members) {
+      if (pointIds.has(member.pointId)) fail("duplicate-member-point-id");
+      if (!memberBelongsToSourceV2(member.source, manifest.source)) {
+        fail("member-source-mismatch");
+      }
+      pointIds.add(member.pointId);
+    }
+    if (
+      !reconciliation.consistent ||
+      reconciliation.differences.length > 0 ||
+      reconciliation.checkedMemberCount !== manifest.members.length
+    ) {
+      fail("reconciliation-mismatch");
+    }
+
+    return {
+      projectId,
+      generationRef,
+      policy,
+      acceptancePolicy: acceptance.policy,
+      dataset,
+      manifest,
+      reconciliation,
+      generation,
+      collectionName: generation.collectionName,
+    };
+  };
+
   /** 真实三路测量：查询文本真实 Embedding，逐查询真实查询Hybrid，另有预热后 p95 采样。 */
   const measure = async (context, signal) => {
     const {
@@ -324,7 +581,6 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       visiblePointIds,
     } = context;
     const queries = dataset.queries;
-    const { warmupRuns, measuredRuns } = acceptancePolicy;
     // 全部查询的相关性先按本清单核对：映射不到的成员必须在任何 Embedding 之前失败。
     const gradeByQuery = queries.map((query) => {
       const gradeByPointId = new Map();
@@ -483,69 +739,349 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       return result;
     };
 
-    let authorizationLeakage = 0;
-    const denseRecalls = [];
-    const bm25Recalls = [];
-    const rrfRecalls = [];
-    const rrfNdcgs = [];
-    const latencies = [];
-
-    for (const [index, query] of queries.entries()) {
-      const gradeByPointId = gradeByQuery[index];
-      const relevantPointIds = [...gradeByPointId.keys()];
-      const vector = await embedQueryText(query);
-      const result = await runQuery(query.queryText, vector);
-      authorizationLeakage += leakageOf(result);
-      const densePointIds = result.denseRoute.map((hit) => hit.pointId);
-      const bm25PointIds = result.bm25Route.map((hit) => hit.pointId);
-      const fusedPointIds = result.fused.map((hit) => hit.pointId);
-      denseRecalls.push(recallAtK(densePointIds, relevantPointIds, acceptancePolicy.topK));
-      bm25Recalls.push(recallAtK(bm25PointIds, relevantPointIds, acceptancePolicy.topK));
-      rrfRecalls.push(recallAtK(fusedPointIds, relevantPointIds, acceptancePolicy.topK));
-      rrfNdcgs.push(ndcgAtK(fusedPointIds, gradeByPointId, acceptancePolicy.topK));
-      if (index !== 0) continue;
-      // p95 门固定在同一探针查询：预热不计入样本，测量轮次按策略固定。
-      for (let run = 0; run < warmupRuns + measuredRuns; run += 1) {
-        const probe = await runQuery(query.queryText, vector);
-        authorizationLeakage += leakageOf(probe);
-        if (run >= warmupRuns) latencies.push(probe.fusedQueryDurationMs);
-      }
-    }
+    const metrics = await measureQueries({
+      queries,
+      gradeByQuery,
+      acceptancePolicy,
+      embedQueryText,
+      runQuery,
+      leakageOf,
+      reconciliation,
+    });
 
     const service = await projection.serviceVersion();
-    const cpuModel = cpus()[0]?.model;
-    if (
-      typeof service?.version !== "string" ||
-      service.version.length === 0 ||
-      cpuModel === undefined
-    ) {
-      fail("environment-unavailable");
-    }
+    const environment = environmentOf(service?.version, containerRuntime);
 
     return {
       policy: acceptancePolicy,
       measurements: {
-        denseRecallAt5: mean(denseRecalls),
-        bm25RecallAt5: mean(bm25Recalls),
-        rrfRecallAt5: mean(rrfRecalls),
-        rrfNdcgAt5: mean(rrfNdcgs),
-        reconciliationRatio: reconciliation.consistent ? 1 : 0,
-        authorizationLeakage,
-        qdrantQueryP95Ms: nearestRankP95(latencies),
-        queryCount: queries.length,
-        memberCount: reconciliation.checkedMemberCount,
-        p95SampleCount: latencies.length,
-        environment: {
-          nodeVersion: process.version,
-          containerRuntime,
-          qdrantServiceRef: service.version,
-          cpuModel,
-          platform: `${process.platform}/${process.arch}`,
-        },
+        ...metrics,
+        environment,
         measuredAt: new Date().toISOString(),
       },
     };
   };
+
+  /** 固定基准只消费宿主从真实来源重建并 inspect 的清单；未就绪或证据不成立直接失败。 */
+  const verifyBenchmark = async (context, input, transactionContext, signal) => {
+    let raw;
+    try {
+      raw = await shared.readBenchmark({
+        dataset: context.dataset,
+        policy: context.policy,
+        input,
+        transactionContext,
+        signal,
+      });
+    } catch (error) {
+      if (error?.message === "DEPLOYMENT_BENCHMARK_NOT_READY") fail("benchmark-not-ready");
+      if (error?.message === "DEPLOYMENT_BENCHMARK_SOURCE_DRIFT") {
+        fail("benchmark-source-mismatch");
+      }
+      fail("benchmark-read-failed");
+    }
+
+    if (
+      !Array.isArray(raw?.generationRefs) ||
+      !Array.isArray(raw?.manifests) ||
+      !Array.isArray(raw?.materialAccessDecisions) ||
+      !Array.isArray(raw?.parentArtifactRefs) ||
+      raw.generationRefs.length === 0 ||
+      raw.generationRefs.length !== raw.manifests.length
+    ) {
+      fail("benchmark-result-invalid");
+    }
+
+    let authorization;
+    let materialAccessDecisions;
+    let generationRefs;
+    let manifests;
+    try {
+      authorization = AuthorizationContextV1Schema.parse(raw.authorization);
+      materialAccessDecisions = raw.materialAccessDecisions.map((decision) =>
+        MaterialAccessDecisionV1Schema.parse(decision),
+      );
+      generationRefs = raw.generationRefs.map((ref) => RetrievalGenerationRefV1Schema.parse(ref));
+      manifests = raw.manifests.map((manifest) => RetrievalIndexManifestV2Schema.parse(manifest));
+    } catch {
+      fail("benchmark-result-invalid");
+    }
+    if (authorization.projectId !== context.projectId) fail("benchmark-authorization-mismatch");
+    if (generationRefs.length > context.policy.memberLimit) {
+      fail("benchmark-generation-limit-exceeded");
+    }
+    if (materialAccessDecisions.length > MAX_MATERIAL_ACCESS_DECISIONS_V1) {
+      fail("benchmark-material-decision-limit-exceeded");
+    }
+
+    const datasetSources = new Map(
+      context.dataset.sources.map((source) => [canonicalJson(source), source]),
+    );
+    const manifestByGeneration = new Map();
+    for (const manifest of manifests) {
+      const generationKey = canonicalJson(manifest.generationRef);
+      if (manifestByGeneration.has(generationKey)) fail("benchmark-duplicate-generation");
+      manifestByGeneration.set(generationKey, manifest);
+    }
+    if (manifestByGeneration.size !== generationRefs.length) fail("benchmark-result-invalid");
+
+    const seenGenerations = new Set();
+    const seenSources = new Set();
+    const memberByPointId = new Map();
+    let manifestMemberCount = 0;
+    if (manifests.length !== context.dataset.sources.length) fail("benchmark-source-mismatch");
+    for (const generationRef of generationRefs) {
+      const generationKey = canonicalJson(generationRef);
+      if (seenGenerations.has(generationKey)) fail("benchmark-duplicate-generation");
+      seenGenerations.add(generationKey);
+      const manifest = manifestByGeneration.get(generationKey);
+      if (manifest === undefined) fail("benchmark-manifest-missing");
+      const sourceKey = canonicalJson(manifest.source);
+      if (!datasetSources.has(sourceKey)) fail("benchmark-source-mismatch");
+      if (seenSources.has(sourceKey)) fail("benchmark-source-duplicate");
+      seenSources.add(sourceKey);
+      if (!sameReference(manifest.policyRef, context.policy.policyRef)) {
+        fail("benchmark-policy-mismatch");
+      }
+      if (!sameReference(manifest.modelDeploymentRef, context.policy.modelDeploymentRef)) {
+        fail("benchmark-model-mismatch");
+      }
+      if (
+        !sameReference(
+          manifest.projectionCompatibilityRef,
+          context.policy.projectionCompatibilityRef,
+        )
+      ) {
+        fail("benchmark-projection-compatibility-mismatch");
+      }
+      if (manifest.membersSha256 !== sha256CanonicalJson(manifest.members)) {
+        fail("benchmark-manifest-digest-mismatch");
+      }
+      manifestMemberCount += manifest.members.length;
+      if (manifestMemberCount > context.policy.memberLimit) {
+        fail("benchmark-member-limit-exceeded");
+      }
+      for (const member of manifest.members) {
+        if (!memberBelongsToSourceV2(member.source, manifest.source)) {
+          fail("benchmark-member-source-mismatch");
+        }
+        if (memberByPointId.has(member.pointId)) fail("benchmark-duplicate-member-point-id");
+        memberByPointId.set(member.pointId, {
+          member,
+          generationRef,
+          authorizationScopeDigest: member.authorizationScopeDigest,
+        });
+      }
+    }
+    if (seenSources.size !== datasetSources.size) fail("benchmark-source-mismatch");
+
+    const publicMaterialIds = context.dataset.sources
+      .filter((source) => source.kind === "published-material")
+      .map((source) => source.materialId);
+    let requiredCapability = REQUIRED_CAPABILITY_V1;
+    if (context.dataset.ownerScope.kind === "system" && publicMaterialIds.length > 0) {
+      const rootDecision = materialAccessDecisions.find(
+        (decision) =>
+          PUBLIC_MATERIAL_CAPABILITIES_V1.includes(decision.capability) &&
+          authorization.grantedCapabilities.includes(decision.capability) &&
+          decision.context.actorId === authorization.actorId &&
+          decision.context.projectId === authorization.projectId &&
+          sameJson(
+            decision.context.authorizationContextRef,
+            authorization.authorizationContextRef,
+          ) &&
+          decision.ownerScope.kind === "system" &&
+          publicMaterialIds.every((materialId) => decision.materialIds.includes(materialId)),
+      );
+      if (rootDecision === undefined) fail("benchmark-material-decision-mismatch");
+      requiredCapability = rootDecision.capability;
+    } else if (!authorization.grantedCapabilities.includes(requiredCapability)) {
+      fail("benchmark-authorization-mismatch");
+    }
+
+    const visiblePointIds = [...memberByPointId.keys()].sort();
+    return {
+      ...context,
+      generationRefs,
+      manifests,
+      authorization,
+      materialAccessDecisions,
+      parentArtifactRefs: raw.parentArtifactRefs,
+      requiredCapability,
+      collectionName: context.collectionName,
+      memberByPointId,
+      visiblePointIds,
+      visibleMembersDigest: sha256CanonicalJson(visiblePointIds),
+    };
+  };
+
+  /** V2 测量只在固定基准成员上执行；本代完整性已由调用前验证单独闭环。 */
+  const measureV2 = async (context, signal) => {
+    const {
+      policy,
+      acceptancePolicy,
+      dataset,
+      reconciliation,
+      generationRefs,
+      collectionName,
+      authorization,
+      materialAccessDecisions,
+      parentArtifactRefs,
+      requiredCapability,
+      memberByPointId,
+      visiblePointIds,
+      visibleMembersDigest,
+    } = context;
+    const queries = dataset.queries;
+    const pointIdBySource = new Map(
+      [...memberByPointId.values()].map(({ member }) => [
+        canonicalJson(member.source),
+        member.pointId,
+      ]),
+    );
+    const gradeByQuery = queries.map((query) => {
+      const gradeByPointId = new Map();
+      for (const entry of query.relevance) {
+        const pointId = pointIdBySource.get(canonicalJson(entry.source));
+        if (pointId === undefined) fail("relevance-member-unmapped");
+        gradeByPointId.set(pointId, Math.max(gradeByPointId.get(pointId) ?? 0, entry.grade));
+      }
+      return gradeByPointId;
+    });
+
+    const leakageOf = (result) => {
+      let leaked = 0;
+      for (const hit of result.fused) {
+        const expected = memberByPointId.get(hit.pointId);
+        const payload = hit.payload;
+        if (
+          expected === undefined ||
+          payload.schemaVersion !== "2" ||
+          !sameVersionedRef(payload.generationRef, expected.generationRef) ||
+          payload.authorizationScopeDigest !== expected.authorizationScopeDigest ||
+          !sameJson(payload.source, expected.member.source) ||
+          payload.contentDigest !== expected.member.contentDigest
+        ) {
+          leaked += 1;
+        }
+      }
+      for (const route of [result.denseRoute, result.bm25Route]) {
+        leaked += route.filter((hit) => !memberByPointId.has(hit.pointId)).length;
+      }
+      return leaked;
+    };
+    const deadlineEpoch = Date.now() + timeoutMs;
+    const stopIfAborted = () => {
+      if (signal.aborted) fail("quality-gate-deadline-exceeded");
+    };
+
+    const embedQueryText = async (query) => {
+      stopIfAborted();
+      const issuedAt = new Date().toISOString();
+      const invocationId = `deployment-quality-gate-v2-embed:${context.projectId}:${query.queryId}:${randomUUID()}`;
+      const request = EmbeddingRequestV1Schema.parse({
+        schemaVersion: "1",
+        invocationId,
+        idempotencyKey: invocationId,
+        issuedAt,
+        projectId: authorization.projectId,
+        actorId: authorization.actorId,
+        authorization,
+        requiredCapability,
+        modelDeploymentRef: policy.modelDeploymentRef,
+        budgetPolicyRef:
+          dataset.ownerScope.kind === "system" ? shared.budgetPolicyRef : budgetPolicyRef,
+        deadlineAt: new Date(
+          Math.min(deadlineEpoch, Date.parse(issuedAt) + policy.embeddingTimeoutMs),
+        ).toISOString(),
+        parentArtifactRefs,
+        evidenceReferences: [],
+        ...(materialAccessDecisions.length === 0 ? {} : { materialAccessDecisions }),
+        texts: [retrievalQueryEmbeddingText(query.queryText, policy)],
+        maxInputBytes: policy.memberByteLimit,
+        maxBatchItems: 1,
+      });
+      let embedding;
+      try {
+        embedding = await modelGateway.embed(request, signal);
+      } catch {
+        fail(signal.aborted ? "quality-gate-deadline-exceeded" : "query-embedding-failed");
+      }
+      stopIfAborted();
+      const vector = embedding.vectors[0];
+      if (
+        !sameReference(embedding.modelDeploymentRef, policy.modelDeploymentRef) ||
+        embedding.dimensions !== policy.dense.dimensions ||
+        vector === undefined ||
+        vector.length !== policy.dense.dimensions
+      ) {
+        fail("embedding-identity-mismatch");
+      }
+      return [...vector];
+    };
+
+    const runQuery = async (queryText, vector) => {
+      stopIfAborted();
+      let result;
+      try {
+        result = RetrievalHybridQueryResultV2Schema.parse(
+          await projection.queryHybrid(
+            RetrievalHybridQueryV2Schema.parse({
+              collectionName,
+              generationRefs,
+              queryDenseVector: vector,
+              queryText,
+              policy,
+              filter: {
+                projectId: context.projectId,
+                generationRefs,
+                authorizationScopeDigest: visibleMembersDigest,
+                visiblePointIds: [...visiblePointIds],
+              },
+            }),
+          ),
+        );
+      } catch {
+        fail(signal.aborted ? "quality-gate-deadline-exceeded" : "projection-query-failed");
+      }
+      stopIfAborted();
+      if (
+        result.collectionName !== collectionName ||
+        !sameJson(result.generationRefs, generationRefs)
+      ) {
+        fail("query-result-identity-mismatch");
+      }
+      if (
+        result.denseRoute.length === 0 ||
+        result.bm25Route.length === 0 ||
+        result.fused.length === 0
+      ) {
+        fail("query-route-empty");
+      }
+      return result;
+    };
+
+    const metrics = await measureQueries({
+      queries,
+      gradeByQuery,
+      acceptancePolicy,
+      embedQueryText,
+      runQuery,
+      leakageOf,
+      reconciliation,
+    });
+    const environment = environmentOf(context.serviceVersion, containerRuntime);
+    return {
+      policy: acceptancePolicy,
+      measurements: {
+        ...metrics,
+        environment,
+        measuredAt: new Date().toISOString(),
+      },
+    };
+  };
+
+  const passedReportKeys = new Set();
 
   return {
     async evaluate(input, transactionContext) {
@@ -553,16 +1089,70 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       // 总界覆盖整个 evaluate：读取代际、身份核对、真实测量与报告保存都在同一个截止内，
       // 迟到的成功不成立——已开始的动作自行 settle，但绝不能把超时判成通过。
       const run = (async () => {
-        const context = await verifyFormalIdentity(input, transactionContext);
-        const measured = await measure(context, controller.signal);
+        const selectedAcceptance =
+          typeof input?.projectId === "string" ? acceptanceFor(input.projectId) : undefined;
+        const selectedDataset =
+          selectedAcceptance === undefined
+            ? undefined
+            : datasetFor(input.projectId, selectedAcceptance);
+        const isV2 = selectedDataset?.schemaVersion === "2";
+        const context = isV2
+          ? await verifyV2Generation(input, transactionContext)
+          : await verifyFormalIdentity(input, transactionContext);
+        let benchmark;
+        let cacheKey;
+        if (isV2) {
+          benchmark = await verifyBenchmark(context, input, transactionContext, controller.signal);
+          let serviceVersion;
+          try {
+            serviceVersion = (await projection.serviceVersion()).version;
+          } catch {
+            fail("environment-unavailable");
+          }
+          if (typeof serviceVersion !== "string" || serviceVersion.length === 0) {
+            fail("environment-unavailable");
+          }
+          benchmark = { ...benchmark, serviceVersion };
+          cacheKey = sha256CanonicalJson({
+            datasetRef: benchmark.dataset.datasetRef,
+            policyRef: benchmark.policy.policyRef,
+            modelDeploymentRef: benchmark.policy.modelDeploymentRef,
+            projectionCompatibilityRef: benchmark.policy.projectionCompatibilityRef,
+            collectionName: benchmark.collectionName,
+            generationRefs: benchmark.generationRefs,
+            serviceVersion,
+          });
+          if (passedReportKeys.has(cacheKey)) {
+            return { passed: true, detailCode: PASSED_DETAIL_CODE_V1 };
+          }
+        }
+        const measured = isV2
+          ? await measureV2(benchmark, controller.signal)
+          : await measure(context, controller.signal);
         const report = evaluateRetrievalAcceptance({
           policy: measured.policy,
           measurements: measured.measurements,
         });
+        const qualityContext = isV2
+          ? {
+              schemaVersion: "2",
+              datasetRef: benchmark.dataset.datasetRef,
+              policyRef: benchmark.policy.policyRef,
+              modelDeploymentRef: benchmark.policy.modelDeploymentRef,
+              projectionCompatibilityRef: benchmark.policy.projectionCompatibilityRef,
+              collectionName: benchmark.collectionName,
+              generationRefs: benchmark.generationRefs,
+              serviceVersion: benchmark.serviceVersion,
+            }
+          : undefined;
         try {
-          await onReport(report);
+          if (qualityContext === undefined) await onReport(report);
+          else await onReport(report, qualityContext);
         } catch {
           fail("quality-gate-report-not-saved");
+        }
+        if (isV2 && !controller.signal.aborted && report.overall === "passed") {
+          passedReportKeys.add(cacheKey);
         }
         return { passed: report.overall === "passed", detailCode: detailCodeOf(report) };
       })().then(

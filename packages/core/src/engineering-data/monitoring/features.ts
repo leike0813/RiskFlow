@@ -23,6 +23,32 @@ export interface MonitoringFeatureSampleV1 {
   readonly sampleVersionRef?: MonitoringSampleVersionRefV1;
 }
 
+/** 明确更正只替代被引用样本；没有选用策略的异值头节点必须保留冲突。 */
+export const selectMonitoringObservations = <
+  T extends {
+    sampleVersionRef: MonitoringSampleVersionRefV1;
+    previousSampleVersionRef?: MonitoringSampleVersionRefV1;
+    relationKind: "original" | "correction" | "supplement";
+    canonicalValue: number;
+  },
+>(
+  samples: readonly T[],
+): readonly T[] => {
+  const superseded = new Set(
+    samples
+      .filter((sample) => sample.relationKind === "correction")
+      .flatMap((sample) =>
+        sample.previousSampleVersionRef ? [JSON.stringify(sample.previousSampleVersionRef)] : [],
+      ),
+  );
+  const heads = samples.filter(
+    (sample) => !superseded.has(JSON.stringify(sample.sampleVersionRef)),
+  );
+  if (new Set(heads.map((sample) => sample.canonicalValue)).size > 1)
+    throw new RangeError("monitoring-observation-conflict");
+  return heads;
+};
+
 export interface MonitoringFeatureInputV1 {
   readonly samples: readonly MonitoringFeatureSampleV1[];
   readonly cutoff: string | number | Date;

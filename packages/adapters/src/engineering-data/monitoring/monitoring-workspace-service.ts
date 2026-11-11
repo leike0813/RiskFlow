@@ -38,7 +38,7 @@ import {
   type AuthorizationContextV1,
   type ModuleBranchV1,
   type SourceVersionRefV1,
-  SourceVersionRefV1Schema,
+  ModuleErrorV1Schema,
   type SourceSegmentSetRefV1,
   type SpatialScopeRefV1,
   type ContentArtifactRefV1,
@@ -57,6 +57,7 @@ import {
 } from "@riskflow/core/engineering-data/document-conversion";
 import {
   MonitoringPreparedImportV1Schema,
+  MonitoringPreparedSourceV1Schema,
   MonitoringSampleArtifactEnvelopeV3Schema,
   MonitoringSampleInputV2Schema,
   MonitoringSampleInputV3Schema,
@@ -143,14 +144,7 @@ const storedInput = z.union([
   z.strictObject({
     mode: z.literal("prepared"),
     input: MonitoringPreparedImportRequestV1Schema,
-    sources: z
-      .array(
-        z.strictObject({
-          sourceKey: z.string().min(1).max(500),
-          sourceVersionRef: SourceVersionRefV1Schema,
-        }),
-      )
-      .max(50),
+    sources: z.array(MonitoringPreparedSourceV1Schema).max(50),
     work: storedWork,
   }),
   z.strictObject({
@@ -458,7 +452,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
     );
   }
 
-  /** prepared 中的每个来源都按当前授权重新解析，并保留可核对的段定位。 */
+  /** 当前权限复验后读取准备时固定的解析，缺少历史绑定须核对来源。 */
   async #preparedSources(
     r: Request,
     prepared: MonitoringPreparedImportV1,
@@ -471,14 +465,27 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
         source.sourceVersionRef,
       );
       if (!current || current.accessStatus !== "ready") throw denied();
-      const conversion = (
-        await this.options.converter.listBySourceVersion({
-          projectId: r.projectId,
-          sourceVersionRef: source.sourceVersionRef,
-          limit: 1,
-        })
-      )[0];
-      if (!conversion?.jsonLdArtifactRef || !conversion.sourceSegmentSetRef)
+      if (!source.conversionRef)
+        throw ModuleErrorV1Schema.parse({
+          code: "BUSINESS_BLOCKED",
+          category: "business-blocked",
+          retryable: false,
+          blockerKind: "needs-source-review",
+          blockerRef: prepared.workspaceRef,
+          stageCode: "monitoring-prepared.source",
+          occurredAt: r.at,
+          causalRunId: r.id,
+        });
+      const conversion = await this.options.converter.readRecordByRef(
+        r.projectId,
+        source.conversionRef,
+      );
+      if (
+        conversion?.status !== "succeeded" ||
+        !conversion.jsonLdArtifactRef ||
+        !conversion.sourceSegmentSetRef ||
+        JSON.stringify(conversion.sourceVersionRef) !== JSON.stringify(source.sourceVersionRef)
+      )
         throw invalid("prepared-source-conversion");
       const frozen = {
         artifactRef: conversion.jsonLdArtifactRef,
@@ -835,7 +842,9 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
         r,
         "engineering-data.monitoring-snapshot-query",
         [batch.spatialScopeRef],
-        [batch.sourceVersionRef],
+        "sourceVersionRef" in batch
+          ? [batch.sourceVersionRef]
+          : batch.deliverySource.sources.map((source) => source.sourceVersionRef),
       );
       const rows = await this.options.monitoring.listSamplesByBatch({
         projectId: r.projectId,
@@ -1494,64 +1503,125 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
           );
           const samples = prepared.samples.get(item.pointId)!;
           const envelope = prepared.envelopeFor(group);
-          const bytes = Buffer.from(
-            [envelope, ...samples].map((s) => JSON.stringify(s)).join("\n") + "\n",
-          );
-          if (
-            bytes.byteLength > 10 * 1024 * 1024 ||
-            samples.some((s) => Buffer.byteLength(JSON.stringify(s)) > 16 * 1024)
-          )
-            throw makeArtifactError("ARTIFACT_TOO_LARGE", "monitoring-workspace.samples");
-          await assertOwned();
-          const artifact = await this.options.artifactStore.put(
-            ArtifactPutCommandV1Schema.parse({
-              schemaVersion: "1",
-              commandId: workId + ":artifact",
-              idempotencyKey: workId + ":artifact",
+          if (state.mode === "prepared") {
+            const sourceEnvelope = MonitoringSampleArtifactEnvelopeV3Schema.parse(envelope);
+            const baseline = prepared.transforms.get(item.pointId)?.evidenceReferences ?? [];
+            const references = [
+              ...samples.flatMap((sample) => sample.evidenceReferences),
+              ...baseline,
+            ];
+            const resolved = await this.options.monitoring.resolveFileEvidence(
+              r.projectId,
+              references,
+            );
+            const evidenceById = new Map(
+              resolved.map((evidence) => [evidence.locator.sourceSegmentId, evidence]),
+            );
+            const observations = [];
+            for (const sample of samples) {
+              observations.push({
+                recordKey: sample.sourceSampleKey,
+                monitoringSeriesRef: group.monitoringSeriesRef,
+                observedAt: sample.sampledAt,
+                value: sample.value,
+                unit: sample.unit,
+                quality: sample.sourceMetadata,
+                evidenceReferences: [...sample.evidenceReferences, ...baseline].map((evidence) =>
+                  evidenceById.get(evidence.locator.sourceSegmentId)!,
+                ),
+                ...("sourceProvenance" in sample
+                  ? { sourceProvenance: sample.sourceProvenance }
+                  : {}),
+              });
+            }
+            await assertOwned();
+            const receipt = await this.options.monitoring.registerDelivery({
+              commandId: workId + ":delivery",
+              idempotencyKey: workId + ":delivery",
+              projectId: r.projectId,
+              actorId: r.actorId!,
+              issuedAt: work.issuedAt,
+              authorization: work.authorization,
+              delivery: {
+                contractVersion: "1",
+                deliveryId: workId,
+                sourceRef: {
+                  kind: "file",
+                  preparedWorkspaceRef: sourceEnvelope.preparedWorkspaceRef,
+                  reviewRef: sourceEnvelope.reviewRef,
+                },
+                observations,
+              },
+              fileSources: sourceEnvelope.sources,
+              parentArtifactRefs: prepared.parentRefs,
+            });
+            const sequence = receipt.sequences.find(
+              (s) =>
+                JSON.stringify(s.monitoringSeriesRef) === JSON.stringify(group.monitoringSeriesRef),
+            );
+            if (sequence?.status !== "succeeded" || !sequence.monitoringBatchRefs[0])
+              throw { code: sequence?.errorCode ?? "MONITORING_IMPORT_FAILED" };
+            item.monitoringBatchRef = sequence.monitoringBatchRefs[0];
+          } else {
+            const bytes = Buffer.from(
+              [envelope, ...samples].map((s) => JSON.stringify(s)).join("\n") + "\n",
+            );
+            if (
+              bytes.byteLength > 10 * 1024 * 1024 ||
+              samples.some((s) => Buffer.byteLength(JSON.stringify(s)) > 16 * 1024)
+            )
+              throw makeArtifactError("ARTIFACT_TOO_LARGE", "monitoring-workspace.samples");
+            await assertOwned();
+            const artifact = await this.options.artifactStore.put(
+              ArtifactPutCommandV1Schema.parse({
+                schemaVersion: "1",
+                commandId: workId + ":artifact",
+                idempotencyKey: workId + ":artifact",
+                projectId: r.projectId,
+                actorId: r.actorId,
+                issuedAt: work.issuedAt,
+                authorization: work.authorization,
+                requiredCapability: "engineering-data.write",
+                artifactId: workId,
+                artifactKind: "content",
+                purposeCode: "engineering-data.register-monitoring-batch",
+                mediaType: "application/x-ndjson",
+                parentArtifactRefs: [...prepared.parentRefs],
+                evidenceReferences: [],
+                additionalSpatialScopeRefs: work.authorization.spatialScopeRefs,
+                additionalSourceAccessGrantRefs: work.authorization.sourceAccessGrantRefs,
+              }),
+              (async function* () {
+                yield bytes;
+              })(),
+            );
+            const batch = EngineeringDataCommandV1Schema.parse({
+              commandId: workId + ":batch",
+              idempotencyKey: workId + ":batch",
               projectId: r.projectId,
               actorId: r.actorId,
               issuedAt: work.issuedAt,
               authorization: work.authorization,
-              requiredCapability: "engineering-data.write",
-              artifactId: workId,
-              artifactKind: "content",
-              purposeCode: "engineering-data.register-monitoring-batch",
-              mediaType: "application/x-ndjson",
-              parentArtifactRefs: [...prepared.parentRefs],
-              evidenceReferences: [],
-              additionalSpatialScopeRefs: work.authorization.spatialScopeRefs,
-              additionalSourceAccessGrantRefs: work.authorization.sourceAccessGrantRefs,
-            }),
-            (async function* () {
-              yield bytes;
-            })(),
-          );
-          const batch = EngineeringDataCommandV1Schema.parse({
-            commandId: workId + ":batch",
-            idempotencyKey: workId + ":batch",
-            projectId: r.projectId,
-            actorId: r.actorId,
-            issuedAt: work.issuedAt,
-            authorization: work.authorization,
-            kind: "register-monitoring-batch",
-            payload: {
-              monitoringSeriesRef: group.monitoringSeriesRef,
-              deliveryKey: workId,
-              sampleArtifactRef: artifact.artifactRef,
-              window: {
-                from: samples[0]!.sampledAt,
-                to: new Date(Date.parse(samples.at(-1)!.sampledAt) + 1).toISOString(),
+              kind: "register-monitoring-batch",
+              payload: {
+                monitoringSeriesRef: group.monitoringSeriesRef,
+                deliveryKey: workId,
+                sampleArtifactRef: artifact.artifactRef,
+                window: {
+                  from: samples[0]!.sampledAt,
+                  to: new Date(Date.parse(samples.at(-1)!.sampledAt) + 1).toISOString(),
+                },
+                relation: { kind: "original" },
               },
-              relation: { kind: "original" },
-            },
-          });
-          if (batch.kind !== "register-monitoring-batch") throw invalid("batch-command");
-          await assertOwned();
-          const result = await this.options.monitoring.registerBatch(batch);
-          if (result.kind !== "succeeded" || result.result.kind !== "register-monitoring-batch")
-            throw result.kind === "failed" ? result.error : invalid("batch-result");
+            });
+            if (batch.kind !== "register-monitoring-batch") throw invalid("batch-command");
+            await assertOwned();
+            const result = await this.options.monitoring.registerBatch(batch);
+            if (result.kind !== "succeeded" || result.result.kind !== "register-monitoring-batch")
+              throw result.kind === "failed" ? result.error : invalid("batch-result");
+            item.monitoringBatchRef = result.result.monitoringBatchRef;
+          }
           item.status = "succeeded";
-          item.monitoringBatchRef = result.result.monitoringBatchRef;
           delete item.errorCode;
         } catch (error) {
           item.status = "failed";

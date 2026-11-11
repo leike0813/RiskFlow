@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type {
+  EvidenceReference,
+  PersistedEvidenceReference,
+  VersionReference,
+} from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
   KnowledgeRetrievalQueryV1Schema,
@@ -15,7 +19,7 @@ import {
   type KnowledgeRetrievalResultV1,
   type ModuleErrorV1,
 } from "@riskflow/contracts/ports";
-import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
+import { PersistedIdentificationInputSnapshotSchema } from "@riskflow/contracts/workflows";
 
 import {
   AgentRuntimeError,
@@ -39,8 +43,11 @@ import { sha256CanonicalJson } from "../../persistence/index.js";
 import type { TransactionContextV1 } from "../../persistence/transaction.js";
 import { authorizationScopeDigest, retrievalMemberText } from "../../retrieval/service.js";
 import {
-  HybridRetrievalResultPayloadV1Schema,
-  type HybridRetrievalResultPayloadV1,
+  PersistedHybridRetrievalResultPayloadSchema,
+  type PersistedHybridRetrievalResultPayload,
+  RetrievalVisibleMembersV2Schema,
+  type HybridRetrievalInputRefsV1,
+  type RetrievalMemberSourceV2,
 } from "../../retrieval/schema.js";
 import type { HybridRetrievalInputReaderV1 } from "../../retrieval/ports.js";
 
@@ -57,17 +64,17 @@ import {
   IDENTIFICATION_CONTEXT_REASON_CODES_V1,
   IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
   IdentificationContextResultRowV1Schema,
-  ModelContextPayloadV1Schema,
+  PersistedModelContextPayloadSchema,
   RETRIEVAL_REVIEW_TASK_TYPE,
   ReadFrozenResultActionV1Schema,
   RelationshipContextPayloadV1Schema,
   RetrievalReviewActionV1Schema,
-  RetrievalReviewCandidateSetV1Schema,
+  PersistedRetrievalReviewCandidateSetSchema,
   RetrievalReviewModelObservationV1Schema,
   RetrievalReviewIncrementV1Schema,
   RetrievalReviewPolicyV1Schema,
   RetrievalResupplementIntentV1Schema,
-  ReviewedRetrievalSetV1Schema,
+  PersistedReviewedRetrievalSetSchema,
   identificationBasisReadInvocationIdFor,
   isResupplementQueryId,
   modelContextArtifactSetRefFor,
@@ -77,14 +84,15 @@ import {
   resupplementQueryTextFor,
   retrievalArtifactSetRefFor,
   type IdentificationContextResultRowV1,
-  type ModelContextPayloadV1,
+  type PersistedModelContextPayload,
   type RelationshipContextPayloadV1,
-  type RetrievalReviewCandidateSetV1,
-  type RetrievalReviewCandidateV1,
+  type PersistedRetrievalReviewCandidateSet,
+  type PersistedRetrievalReviewCandidate,
   type RetrievalReviewPolicyV1,
   type RetrievalReviewResupplementV1,
-  type ReviewedRetrievalMemberV1,
-  type ReviewedRetrievalSetV1,
+  type PersistedReviewedRetrievalMember,
+  type PersistedReviewedRetrievalSet,
+  PersistedReviewedRetrievalMemberSchema,
 } from "./schema.js";
 
 const MAX_ARTIFACT_BYTES_V1 = 8 * 1024 * 1024;
@@ -390,7 +398,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         return drift;
       throw error;
     }
-    const parsed = ModelContextPayloadV1Schema.safeParse(value);
+    const parsed = PersistedModelContextPayloadSchema.safeParse(value);
     if (!parsed.success) return drift;
     const payload = parsed.data;
     if (
@@ -407,11 +415,38 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       )
     )
       return drift;
+    if (payload.schemaVersion === "2") {
+      const exact = await options.inputReader.readExact({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        queryId: invocationId,
+        inputSnapshotRef: row.inputSnapshotRef,
+        workItemRef: input.workItemRef,
+        authorization: current,
+      });
+      if (
+        exact.kind !== "succeeded" ||
+        exact.read.inputSnapshot.schemaVersion !== "2" ||
+        sha256CanonicalJson(payload.projectRuleSnapshot) !==
+          sha256CanonicalJson(exact.read.inputSnapshot.projectRuleSnapshot)
+      )
+        return drift;
+      if (
+        !options.shared ||
+        !(await options.shared.checkRules({
+          snapshot: exact.read.inputSnapshot,
+          authorization: current,
+          requestId: invocationId,
+        }))
+      )
+        return drift;
+    }
     return {
       kind: "succeeded",
       read: {
         payload,
         payloadDigest: sha256CanonicalJson(payload),
+        artifactRef: row.artifactRef,
         modelContextArtifactSetRef: row.modelContextArtifactSetRef,
         authorizationScopeDigest: authorizationScopeDigest(current),
         authorizationContextRef: current.authorizationContextRef,
@@ -440,7 +475,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             detailCode: exact.detailCode,
           };
         }
-        const snapshot = IdentificationInputSnapshotV1Schema.parse(exact.read.inputSnapshot);
+        const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
         if (!sameRef(snapshot.retrievalPolicyRef, input.refs.retrievalPolicyRef)) {
           return { kind: "failed", code: "RETRIEVAL_INPUT_DRIFT", detailCode: "policy-ref-drift" };
         }
@@ -464,6 +499,57 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             kind: "failed",
             code: "RETRIEVAL_INPUT_DRIFT",
             detailCode: "query-text-unresolved",
+          };
+        }
+        if (snapshot.schemaVersion === "2") {
+          if (
+            !options.shared ||
+            !(await options.shared.checkRules({
+              snapshot,
+              authorization: input.authorization,
+              requestId: input.queryId,
+            }))
+          )
+            return {
+              kind: "failed",
+              code: "RETRIEVAL_INPUT_DRIFT",
+              detailCode: "project-rule-source-unavailable",
+            };
+          const visible = RetrievalVisibleMembersV2Schema.parse(
+            await this.#readArtifactJson({
+              artifactRef: snapshot.retrievalVisibleMembersRef,
+              projectId: input.projectId,
+              actorId: input.actorId,
+              requestedAt: input.requestedAt,
+              purposeCode: "retrieval-visible-members",
+              authorization: input.authorization,
+            }),
+          );
+          if (visible.projectId !== input.projectId || visible.members.length > policy.memberLimit)
+            return {
+              kind: "failed",
+              code: "RETRIEVAL_INPUT_DRIFT",
+              detailCode: "visible-members-binding",
+            };
+          return {
+            kind: "succeeded",
+            input: {
+              schemaVersion: "2",
+              queryId: input.queryId,
+              projectId: input.projectId,
+              actorId: input.actorId,
+              requestedAt: input.requestedAt,
+              refs: input.refs,
+              generationRefs: visible.generationRefs,
+              visibleMembersRef: snapshot.retrievalVisibleMembersRef,
+              policy,
+              queryText,
+              authorizationScopeDigest: sha256CanonicalJson(
+                visible.members.map((member) => member.pointId).sort(),
+              ),
+              authorizationContextRef: input.authorization.authorizationContextRef,
+              authorization: input.authorization,
+            },
           };
         }
         return {
@@ -574,7 +660,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         },
       };
     }
-    const snapshot = IdentificationInputSnapshotV1Schema.parse(exact.read.inputSnapshot);
+    const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
     const verified = await options.authorization.verifyCurrent({
       authorization: query.authorization,
       invocationId: query.queryId,
@@ -736,7 +822,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly requestedAt: string;
     readonly nodeId: string;
     readonly authorization: AuthorizationContextV1;
-    readonly snapshot: import("@riskflow/contracts/workflows").IdentificationInputSnapshotV1;
+    readonly snapshot: import("@riskflow/contracts/workflows").PersistedIdentificationInputSnapshot;
   }): Promise<
     | {
         readonly kind: "succeeded";
@@ -985,6 +1071,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
 
   async #persistResult(input: {
     readonly row: IdentificationContextResultRowV1;
+    readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly occurredAt: string;
     readonly authorization: AuthorizationContextV1;
     readonly artifactId: string;
@@ -1013,6 +1100,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         purposeCode: input.purposeCode,
         authorization: input.authorization,
         value: input.value,
+        parentArtifactRefs: input.parentArtifactRefs ?? [],
         commandId: `${input.artifactId}:put`,
       });
     } catch (error: unknown) {
@@ -1079,6 +1167,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
 
   async #putArtifact(input: {
     readonly artifactId: string;
+    readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
@@ -1111,7 +1200,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         artifactKind: "content",
         purposeCode: input.purposeCode,
         mediaType: "application/json",
-        parentArtifactRefs: [],
+        parentArtifactRefs: input.parentArtifactRefs ?? [],
         evidenceReferences: [],
         additionalSpatialScopeRefs: [],
         additionalSourceAccessGrantRefs: [],
@@ -1210,7 +1299,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             }),
       );
     }
-    const snapshot = IdentificationInputSnapshotV1Schema.parse(exact.read.inputSnapshot);
+    const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
     if (!sameRef(snapshot.retrievalReviewAgentPolicyRef, this.#policy.policyRef)) {
       throw new IdentificationContextError(
         blocked({
@@ -1297,8 +1386,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       origin: "baseline",
       payload: baseline.payload,
     });
-    const candidateSet = RetrievalReviewCandidateSetV1Schema.parse({
-      schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
+    const candidateSet = PersistedRetrievalReviewCandidateSetSchema.parse({
+      schemaVersion: baseline.payload.schemaVersion,
       projectId: input.projectId,
       taskRef: input.taskRef,
       nodeId,
@@ -1307,7 +1396,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       relationshipQueryResultRef,
       baselineQueryResultRef: baseline.knowledgeQueryResultRef,
       baselineRequestDigest: baseline.requestDigest,
-      generationRef: baseline.payload.generationRef,
+      ...(baseline.payload.schemaVersion === "1"
+        ? { generationRef: baseline.payload.generationRef }
+        : {
+            generationRefs: baseline.payload.generationRefs,
+            visibleMembersRef: baseline.payload.visibleMembersRef,
+          }),
       retrievalPolicyRef: snapshot.retrievalPolicyRef,
       reviewAgentPolicyRef: snapshot.retrievalReviewAgentPolicyRef,
       frozenQueryText: exact.read.workItem.frozenQueryText,
@@ -1327,6 +1421,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       purposeCode: CANDIDATE_SET_PURPOSE_CODE_V1,
       authorization: input.authorization,
       value: candidateSet,
+      parentArtifactRefs:
+        baseline.payload.schemaVersion === "2" ? [baseline.resultArtifactRef] : [],
       commandId: `${artifactId}:v1`,
     });
     return { candidateSetRef, candidateSet, baselineQueryResultRef };
@@ -1419,7 +1515,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             }),
       );
     }
-    const payload = HybridRetrievalResultPayloadV1Schema.parse(official.result.payload);
+    const payload = PersistedHybridRetrievalResultPayloadSchema.parse(official.result.payload);
     if (
       payload.projectId !== input.projectId ||
       payload.queryId !== input.queryId ||
@@ -1457,7 +1553,58 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     return official.result;
   }
 
-  /** 把命中解析成冻结候选：成员证据来自 C17 精确发布条目，越界成员直接丢弃。 */
+  async #sharedFacts(input: {
+    projectId: string;
+    actorId: string;
+    queryId: string;
+    requestedAt: string;
+    authorization: AuthorizationContextV1;
+    refs: HybridRetrievalInputRefsV1;
+  }) {
+    const frozen = await this.queryInputReader.readExact(input);
+    if (frozen.kind !== "succeeded" || frozen.input.schemaVersion !== "2" || !this.#options.shared)
+      throw new TypeError("RETRIEVAL_FROZEN_INPUT_UNAVAILABLE");
+    return this.#options.shared.facts.readFrozenMembers({
+      frozen: frozen.input,
+      invocationId: input.queryId,
+    });
+  }
+
+  async #knowledgeEntry(input: {
+    projectId: string;
+    actorId: string;
+    requestedAt: string;
+    authorization: AuthorizationContextV1;
+    queryId: string;
+    source: Extract<RetrievalMemberSourceV2, { kind: "knowledge-entry" }>;
+  }) {
+    const invocationId = identificationBasisReadInvocationIdFor({
+      queryId: input.queryId,
+      releaseRef: input.source.sourceReleaseRef,
+    });
+    const authorization = await this.#options.authorization.issueReadContext({
+      ...input,
+      invocationId,
+      branch: "knowledge-modeling.identification-basis",
+    });
+    const result = await this.#options.knowledgeReader.readExact({
+      ...input,
+      authorization,
+      invocationId,
+      releaseRef: input.source.sourceReleaseRef,
+    });
+    if (result.kind !== "succeeded") throw new TypeError("RETRIEVAL_KNOWLEDGE_MEMBER_UNAVAILABLE");
+    const entry = entryOf(result.read, input.source.sourceKind, input.source.sourceEntryId);
+    const evidence = entryEvidenceOf(
+      result.read,
+      input.source.sourceKind,
+      input.source.sourceEntryId,
+    );
+    if (!entry || !evidence) throw new TypeError("RETRIEVAL_KNOWLEDGE_MEMBER_UNAVAILABLE");
+    return { entry, evidence };
+  }
+
+  /** 把命中解析成冻结候选，来源与当前资格均由精确读取器核对。 */
   async #freezeMembers(input: {
     readonly projectId: string;
     readonly actorId: string;
@@ -1465,10 +1612,56 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly authorization: AuthorizationContextV1;
     readonly originQueryResultRef: KnowledgeQueryResultRefV1;
     readonly origin: "baseline" | "resupplement";
-    readonly payload: HybridRetrievalResultPayloadV1;
-    readonly existing?: readonly RetrievalReviewCandidateV1[];
-  }): Promise<readonly RetrievalReviewCandidateV1[]> {
+    readonly payload: PersistedHybridRetrievalResultPayload;
+    readonly existing?: readonly PersistedRetrievalReviewCandidate[];
+  }): Promise<readonly PersistedRetrievalReviewCandidate[]> {
     const options = this.#options;
+    if (input.payload.schemaVersion === "2") {
+      const facts = await this.#sharedFacts({
+        ...input,
+        queryId: input.payload.queryId,
+        refs: input.payload.refs,
+      });
+      const members: PersistedRetrievalReviewCandidate[] = [...(input.existing ?? [])];
+      const known = new Set(members.map((member) => member.memberRef.reference.entityId));
+      for (const hit of input.payload.hits) {
+        if (known.has(hit.memberRef.reference.entityId)) continue;
+        if (members.length >= this.#policy.maxCandidateMembers) break;
+        const fact = facts.members.find((member) =>
+          sameRef(member.memberRef.reference, hit.memberRef.reference),
+        );
+        if (
+          !fact ||
+          fact.contentDigest !== hit.contentDigest ||
+          sha256CanonicalJson(fact.source) !== sha256CanonicalJson(hit.source)
+        )
+          throw new TypeError("RETRIEVAL_FROZEN_MEMBER_DRIFT");
+        const evidence =
+          hit.source.kind === "material-text"
+            ? [hit.source.evidence, ...(hit.source.contextEvidence ?? [])]
+            : (
+                await this.#knowledgeEntry({
+                  ...input,
+                  queryId: input.payload.queryId,
+                  source: hit.source,
+                })
+              ).evidence;
+        members.push({
+          memberRef: hit.memberRef,
+          source: hit.source,
+          generationRef: hit.generationRef,
+          contentDigest: hit.contentDigest,
+          evidence: [...evidence],
+          origin: input.origin,
+          originQueryResultRef: input.originQueryResultRef,
+          rank: hit.rank,
+          fusionScore: hit.fusionScore,
+        });
+        known.add(hit.memberRef.reference.entityId);
+      }
+      if (!members.length) throw new TypeError("RETRIEVAL_CANDIDATE_SET_EMPTY");
+      return members;
+    }
     const exact = await options.inputReader.readExact({
       projectId: input.projectId,
       actorId: input.actorId,
@@ -1498,7 +1691,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       );
     }
     const cache = new Map<string, IdentificationKnowledgeExactReadV1>();
-    const members: RetrievalReviewCandidateV1[] = [...(input.existing ?? [])];
+    const members: PersistedRetrievalReviewCandidate[] = [...(input.existing ?? [])];
     const known = new Set(members.map((member) => member.memberRef.reference.entityId));
     for (const hit of input.payload.hits) {
       if (known.has(hit.memberRef.reference.entityId)) continue;
@@ -1656,6 +1849,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       issuedAt: this.#now().toISOString(),
       purposeCode: OBSERVATION_PURPOSE_CODE_V1,
       authorization: task.envelope.authorization,
+      parentArtifactRefs: candidateSet.schemaVersion === "2" ? [action.candidateSetRef] : [],
       value: RetrievalReviewModelObservationV1Schema.parse({
         kind: "retrieval-result",
         schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
@@ -1707,7 +1901,15 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         }),
       );
     }
-    const knownEntryIds = new Set(candidateSet.members.map((member) => member.sourceEntryId));
+    const knownEntryIds = new Set(
+      candidateSet.members.map((member) =>
+        "source" in member
+          ? member.source.kind === "material-text"
+            ? member.source.blockId
+            : member.source.sourceEntryId
+          : member.sourceEntryId,
+      ),
+    );
     if (!action.anchorEntryIds.every((entryId) => knownEntryIds.has(entryId))) {
       throw new AgentRuntimeError(
         makeAgentError({
@@ -1814,7 +2016,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       anchorEntryIds: action.anchorEntryIds,
       addedMemberCount: Math.max(0, members.length - candidateSet.members.length),
     };
-    const nextCandidateSet = RetrievalReviewCandidateSetV1Schema.parse({
+    const nextCandidateSet = PersistedRetrievalReviewCandidateSetSchema.parse({
       ...candidateSet,
       candidateVersion: candidateSet.candidateVersion + 1,
       parentCandidateSetRef: action.candidateSetRef,
@@ -1829,6 +2031,10 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       purposeCode: CANDIDATE_SET_PURPOSE_CODE_V1,
       authorization: task.envelope.authorization,
       value: nextCandidateSet,
+      parentArtifactRefs:
+        candidateSet.schemaVersion === "2"
+          ? [action.candidateSetRef, official.resultArtifactRef]
+          : [],
       commandId: `${artifactId}:candidate-set:v${nextCandidateSet.candidateVersion}`,
     });
     const observationArtifactRef = await this.#putArtifact({
@@ -1838,6 +2044,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       issuedAt: this.#now().toISOString(),
       purposeCode: OBSERVATION_PURPOSE_CODE_V1,
       authorization: task.envelope.authorization,
+      parentArtifactRefs: candidateSet.schemaVersion === "2" ? [nextArtifactRef] : [],
       value: RetrievalReviewModelObservationV1Schema.parse({
         kind: "retrieval-result",
         schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
@@ -1931,6 +2138,32 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     )
       invalid();
     await this.#assertCurrentCandidateAuthorization(task, candidateSet);
+    if (candidateSet.schemaVersion === "2") {
+      const facts = await this.#sharedFacts({
+        projectId: task.envelope.projectId,
+        actorId: task.envelope.actorId,
+        queryId: task.envelope.agentTaskRef.reference.entityId,
+        requestedAt: this.#now().toISOString(),
+        authorization: task.envelope.authorization,
+        refs: {
+          inputSnapshotRef: candidateSet.inputSnapshotRef,
+          workItemRef: candidateSet.workItemRef,
+          retrievalPolicyRef: candidateSet.retrievalPolicyRef,
+        },
+      });
+      const members = candidateSet.members.map((member) => {
+        const fact = facts.members.find((fact) =>
+          sameRef(fact.memberRef.reference, member.memberRef.reference),
+        );
+        if (!fact || fact.contentDigest !== member.contentDigest) return invalid();
+        return { ...member, entry: { text: fact.text, source: fact.source } };
+      });
+      return {
+        candidateSetRef,
+        candidateSet: { ...candidateSet, members },
+        ...(observation === undefined ? {} : { previousObservation: observation }),
+      };
+    }
     const releases = new Map<string, IdentificationKnowledgeExactReadV1>();
     const members = [];
     for (const member of candidateSet.members) {
@@ -1977,7 +2210,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
   async #readCandidateSet(
     task: AgentTaskSnapshotV1,
     candidateSetRef: { readonly reference: VersionReference },
-  ): Promise<RetrievalReviewCandidateSetV1> {
+  ): Promise<PersistedRetrievalReviewCandidateSet> {
     const value = await this.#readArtifactJson({
       artifactRef: { kind: "content-artifact", reference: candidateSetRef.reference },
       projectId: task.envelope.projectId,
@@ -1986,7 +2219,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       purposeCode: CANDIDATE_SET_PURPOSE_CODE_V1,
       authorization: task.envelope.authorization,
     });
-    const parsed = RetrievalReviewCandidateSetV1Schema.safeParse(value);
+    const parsed = PersistedRetrievalReviewCandidateSetSchema.safeParse(value);
     if (
       !parsed.success ||
       parsed.data.projectId !== task.envelope.projectId ||
@@ -2014,7 +2247,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
 
   async #currentCandidateAuthorization(
     task: AgentTaskSnapshotV1,
-    candidateSet: RetrievalReviewCandidateSetV1,
+    candidateSet: PersistedRetrievalReviewCandidateSet,
   ): Promise<boolean> {
     const invocationId = `${task.envelope.agentTaskRef.reference.entityId}:validate`;
     const authorization = await this.#options.authorization.issueReadContext({
@@ -2034,6 +2267,24 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       authorization,
     });
     if (exact.kind !== "succeeded") return false;
+    if (exact.read.inputSnapshot.schemaVersion === "2") {
+      try {
+        await this.#sharedFacts({
+          projectId: task.envelope.projectId,
+          actorId: task.envelope.actorId,
+          queryId: invocationId,
+          requestedAt: this.#now().toISOString(),
+          authorization,
+          refs: {
+            inputSnapshotRef: candidateSet.inputSnapshotRef,
+            workItemRef: candidateSet.workItemRef,
+            retrievalPolicyRef: candidateSet.retrievalPolicyRef,
+          },
+        });
+      } catch {
+        return false;
+      }
+    }
     return (
       (await this.#options.authorization.verifyCurrent({
         authorization,
@@ -2047,7 +2298,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
 
   async #assertCurrentCandidateAuthorization(
     task: AgentTaskSnapshotV1,
-    candidateSet: RetrievalReviewCandidateSetV1,
+    candidateSet: PersistedRetrievalReviewCandidateSet,
   ): Promise<void> {
     if (await this.#currentCandidateAuthorization(task, candidateSet)) return;
     throw new AgentRuntimeError(
@@ -2092,7 +2343,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       reasonCode: IDENTIFICATION_CONTEXT_REASON_CODES_V1.accepted,
       evidenceReferences: [],
     });
-    let candidateSet: RetrievalReviewCandidateSetV1 | undefined;
+    let candidateSet: PersistedRetrievalReviewCandidateSet | undefined;
     try {
       candidateSet = await this.#readCandidateSet(task, increment.candidateSetRef);
       if (
@@ -2159,7 +2410,9 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             outside.length === 0
               ? IDENTIFICATION_CONTEXT_REASON_CODES_V1.accepted
               : IDENTIFICATION_CONTEXT_REASON_CODES_V1.evidenceNotFrozen,
-          evidenceReferences: [...outside],
+          evidenceReferences: outside.filter(
+            (evidence): evidence is EvidenceReference => !("kind" in evidence),
+          ),
         });
       }
       const current = await this.#currentCandidateAuthorization(task, candidateSet);
@@ -2230,6 +2483,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       issuedAt: this.#now().toISOString(),
       purposeCode: VALIDATION_PURPOSE_CODE_V1,
       authorization: task.envelope.authorization,
+      parentArtifactRefs: candidateSetRef === undefined ? [] : [candidateSetRef],
       value: RetrievalReviewModelObservationV1Schema.parse({
         kind: "validation",
         schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
@@ -2259,9 +2513,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     const byEntity = new Map(
       candidateSet.members.map((member) => [member.memberRef.reference.entityId, member]),
     );
-    const selected: ReviewedRetrievalMemberV1[] = [];
-    const excluded: { memberRef: ReviewedRetrievalMemberV1["memberRef"]; reasonCode: string }[] =
-      [];
+    const selected: PersistedReviewedRetrievalMember[] = [];
+    const excluded: {
+      memberRef: PersistedReviewedRetrievalMember["memberRef"];
+      reasonCode: string;
+    }[] = [];
     for (const operation of increment.operations) {
       const member = byEntity.get(operation.memberRef.reference.entityId);
       if (member === undefined) {
@@ -2279,20 +2535,26 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         excluded.push({ memberRef: member.memberRef, reasonCode: operation.reasonCode });
         continue;
       }
-      selected.push({
-        memberRef: member.memberRef,
-        sourceKind: member.sourceKind,
-        sourceReleaseRef: member.sourceReleaseRef,
-        sourceEntryId: member.sourceEntryId,
-        contentDigest: member.contentDigest,
-        evidence: [...operation.evidence],
-        originQueryResultRef: member.originQueryResultRef,
-        rankingSignal: {
-          rank: member.rank,
-          fusionScore: member.fusionScore,
-          scoreSemantics: "ranking-signal-not-confidence",
-        },
-      });
+      selected.push(
+        PersistedReviewedRetrievalMemberSchema.parse({
+          memberRef: member.memberRef,
+          ...("source" in member
+            ? { source: member.source, generationRef: member.generationRef }
+            : {
+                sourceKind: member.sourceKind,
+                sourceReleaseRef: member.sourceReleaseRef,
+                sourceEntryId: member.sourceEntryId,
+              }),
+          contentDigest: member.contentDigest,
+          evidence: [...operation.evidence],
+          originQueryResultRef: member.originQueryResultRef,
+          rankingSignal: {
+            rank: member.rank,
+            fusionScore: member.fusionScore,
+            scoreSemantics: "ranking-signal-not-confidence",
+          },
+        }),
+      );
     }
     if (selected.length === 0) {
       throw new AgentRuntimeError(
@@ -2343,8 +2605,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         ["retrieval-artifact-set"],
       );
     }
-    const reviewedSet: ReviewedRetrievalSetV1 = ReviewedRetrievalSetV1Schema.parse({
-      schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
+    const reviewedSet: PersistedReviewedRetrievalSet = PersistedReviewedRetrievalSetSchema.parse({
+      schemaVersion: candidateSet.schemaVersion,
       projectId: task.envelope.projectId,
       taskRef: task.envelope.agentTaskRef,
       nodeId: candidateSet.nodeId,
@@ -2386,6 +2648,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       artifactId: `retrieval-artifact-set-${task.envelope.agentTaskRef.reference.entityId}`,
       purposeCode: REVIEWED_SET_PURPOSE_CODE_V1,
       value: reviewedSet,
+      parentArtifactRefs: candidateSet.schemaVersion === "2" ? [increment.candidateSetRef] : [],
       resultRef: retrievalArtifactSetRef,
       commandKind: "identification.retrieval-artifact-set.register",
     });
@@ -2441,7 +2704,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         }),
       );
     }
-    const snapshot = IdentificationInputSnapshotV1Schema.parse(exact.read.inputSnapshot);
+    const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
     const nodeId = exact.read.workItem.nodeId;
     const relationshipRow = await options.resultStore.readRelationshipResult({
       projectId: input.projectId,
@@ -2540,7 +2803,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         authorization: current,
       }),
     );
-    const reviewedSet = ReviewedRetrievalSetV1Schema.parse(
+    const reviewedSet = PersistedReviewedRetrievalSetSchema.parse(
       await this.#readArtifactJson({
         artifactRef: reviewedRow.artifactRef,
         projectId: input.projectId,
@@ -2607,19 +2870,25 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       ) ||
       !sameRef(baseline.payload.refs.workItemRef.reference, input.workItemRef.reference) ||
       !sameRef(baseline.payload.refs.retrievalPolicyRef, snapshot.retrievalPolicyRef) ||
-      !sameRef(
-        baseline.payload.evidenceBaseReleaseRef.reference,
-        snapshot.retrievalEvidenceBaseReleaseRef.reference,
-      ) ||
-      ![
-        baseline.payload.memberReleaseRefs.riskMechanismRef,
-        baseline.payload.memberReleaseRefs.standardLibraryRef,
-        baseline.payload.memberReleaseRefs.caseLibraryRef,
-      ].every((member) =>
-        relationshipPayload.releaseBinding.compositeMemberReleaseRefs.some((release) =>
-          sameRef(release.reference, member.reference),
-        ),
-      )
+      (baseline.payload.schemaVersion === "1"
+        ? !sameRef(
+            baseline.payload.evidenceBaseReleaseRef.reference,
+            snapshot.retrievalEvidenceBaseReleaseRef.reference,
+          ) ||
+          ![
+            baseline.payload.memberReleaseRefs.riskMechanismRef,
+            baseline.payload.memberReleaseRefs.standardLibraryRef,
+            baseline.payload.memberReleaseRefs.caseLibraryRef,
+          ].every((member) =>
+            relationshipPayload.releaseBinding.compositeMemberReleaseRefs.some((release) =>
+              sameRef(release.reference, member.reference),
+            ),
+          )
+        : snapshot.schemaVersion !== "2" ||
+          !sameRef(
+            baseline.payload.visibleMembersRef.reference,
+            snapshot.retrievalVisibleMembersRef.reference,
+          ))
     ) {
       throw new IdentificationContextError(
         blocked({
@@ -2680,7 +2949,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       }
       return {
         modelContextArtifactSetRef: existing.modelContextArtifactSetRef,
-        payload: ModelContextPayloadV1Schema.parse(
+        payload: PersistedModelContextPayloadSchema.parse(
           await this.#readArtifactJson({
             artifactRef: existing.artifactRef,
             projectId: input.projectId,
@@ -2696,9 +2965,40 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       entityId: randomUUID(),
       requestDigest,
     });
-    const retrievalEvidence: ModelContextPayloadV1["retrievalEvidence"] = [];
+    const retrievalEvidence: PersistedModelContextPayload["retrievalEvidence"][number][] = [];
+    const sharedFacts =
+      reviewedSet.schemaVersion === "2"
+        ? await this.#sharedFacts({
+            projectId: input.projectId,
+            actorId: input.actorId,
+            queryId: input.reviewTaskRef.reference.entityId,
+            requestedAt,
+            authorization: current,
+            refs: {
+              inputSnapshotRef: input.inputSnapshotRef,
+              workItemRef: input.workItemRef,
+              retrievalPolicyRef: snapshot.retrievalPolicyRef,
+            },
+          })
+        : undefined;
     const releases = new Map<string, IdentificationKnowledgeExactReadV1>();
     for (const member of reviewedSet.selectedMembers) {
+      if ("source" in member) {
+        const fact = sharedFacts?.members.find((fact) =>
+          sameRef(fact.memberRef.reference, member.memberRef.reference),
+        );
+        if (!fact || fact.contentDigest !== member.contentDigest)
+          throw incomplete("retrieval-member-missing", reviewedRow.retrievalArtifactSetRef);
+        retrievalEvidence.push({
+          memberRef: member.memberRef,
+          source: member.source,
+          generationRef: member.generationRef,
+          text: fact.text,
+          evidence: member.evidence,
+          rankingSignal: member.rankingSignal,
+        });
+        continue;
+      }
       const key = JSON.stringify(member.sourceReleaseRef);
       let read = releases.get(key);
       if (read === undefined) {
@@ -2742,8 +3042,19 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         rankingSignal: member.rankingSignal,
       });
     }
-    const payload: ModelContextPayloadV1 = ModelContextPayloadV1Schema.parse({
-      schemaVersion: IDENTIFICATION_CONTEXT_SCHEMA_VERSION_V1,
+    const payload: PersistedModelContextPayload = PersistedModelContextPayloadSchema.parse({
+      schemaVersion: snapshot.schemaVersion,
+      ...(snapshot.schemaVersion === "2"
+        ? {
+            projectRuleSnapshot: snapshot.projectRuleSnapshot,
+            requiredRules: await options.shared!.readRules({
+              snapshot,
+              nodeId,
+              authorization: current,
+              requestId: input.reviewTaskRef.reference.entityId,
+            }),
+          }
+        : {}),
       projectId: input.projectId,
       nodeId,
       inputSnapshotRef: input.inputSnapshotRef,
@@ -2809,6 +3120,17 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       artifactId: `identification-model-context-${input.workItemRef.reference.entityId}-${input.reviewTaskRef.reference.entityId}`,
       purposeCode: MODEL_CONTEXT_PURPOSE_CODE_V1,
       value: payload,
+      parentArtifactRefs:
+        snapshot.schemaVersion === "2"
+          ? [
+              reviewedRow.artifactRef,
+              relationshipRow.artifactRef,
+              ...snapshot.projectRuleSnapshot.bindings.flatMap((binding) => [
+                binding.documentRef,
+                binding.requiredManifestRef,
+              ]),
+            ]
+          : [],
       resultRef: modelContextArtifactSetRef,
       commandKind: "identification.model-context.register",
     });
@@ -2845,7 +3167,7 @@ export interface PrepareRetrievalReviewInputV1 {
 
 export interface PrepareRetrievalReviewResultV1 {
   readonly candidateSetRef: ArtifactRefV1;
-  readonly candidateSet: RetrievalReviewCandidateSetV1;
+  readonly candidateSet: PersistedRetrievalReviewCandidateSet;
   readonly baselineQueryResultRef: KnowledgeQueryResultRefV1;
 }
 
@@ -2869,11 +3191,13 @@ export interface AssembleModelContextResultV1 {
     readonly kind: "model-context-artifact-set";
     readonly reference: VersionReference;
   };
-  readonly payload: ModelContextPayloadV1;
+  readonly payload: PersistedModelContextPayload;
 }
 
 const sameRef = (left: VersionReference, right: VersionReference): boolean =>
   left.entityId === right.entityId && left.versionId === right.versionId;
 
-const evidenceReferenceKey = (evidence: EvidenceReference): string =>
-  `${evidence.locator.sourceSegmentId}:${evidence.sourceVersion.entityId}:${evidence.sourceVersion.versionId}`;
+const evidenceReferenceKey = (evidence: PersistedEvidenceReference): string =>
+  "kind" in evidence
+    ? sha256CanonicalJson(evidence)
+    : `${evidence.locator.sourceSegmentId}:${evidence.sourceVersion.entityId}:${evidence.sourceVersion.versionId}`;

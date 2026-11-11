@@ -5,6 +5,10 @@ import {
   HybridRetrievalPolicyV1Schema,
   RETRIEVAL_SOURCE_KINDS_V1,
   normalizeRetrievalMembers,
+  normalizeRetrievalMembersV2,
+  retrievalSharedCollectionNameFor,
+  type RetrievalCorpusSourceV2,
+  type RetrievalMemberSourceV2,
   retrievalCollectionNameFor,
   retrievalGenerationRefFor,
   type HybridRetrievalPolicyV1,
@@ -376,6 +380,171 @@ describe("QdrantRetrievalProjection", () => {
     });
     expect(fixture.serviceVersion).toBe(QDRANT_TEST_SERVICE_VERSION);
   });
+
+  it("公共V2与两工程共用集合，双路隔离私有点且回收只删指定代际", async () => {
+    const sharedPolicy = {
+      ...policy,
+      projectionCompatibilityRef: {
+        entityId: "synthetic-shared-v2",
+        versionId: globalThis.crypto.randomUUID(),
+      },
+    };
+    const collectionName = retrievalSharedCollectionNameFor(sharedPolicy);
+    const ref = (entityId: string) => ({ entityId, versionId: "1" });
+    const publicSource: RetrievalCorpusSourceV2 = {
+      kind: "published-material",
+      ownerScope: { kind: "system" },
+      materialId: "synthetic-shared-material",
+      publicationRef: { kind: "knowledge-release", reference: ref("synthetic-publication") },
+      originalRef: { kind: "material-original", reference: ref("synthetic-original") },
+      parseResultRef: { kind: "material-parse-result", reference: ref("synthetic-parse") },
+    };
+    const publicMember: RetrievalMemberSourceV2 = {
+      kind: "material-text",
+      blockId: "synthetic-block",
+      ownerScope: publicSource.ownerScope,
+      materialId: publicSource.materialId,
+      publicationRef: publicSource.publicationRef,
+      evidence: {
+        kind: "file",
+        originalRef: publicSource.originalRef,
+        parseResultRef: publicSource.parseResultRef,
+        locator: {
+          sourceSegmentId: "synthetic-block",
+          location: { kind: "document", pageNumber: 1, headingPath: ["支护"] },
+        },
+      },
+    };
+    const normalize = (source: RetrievalCorpusSourceV2, member: RetrievalMemberSourceV2) => {
+      const result = normalizeRetrievalMembersV2({
+        identity: {
+          source,
+          policyRef: sharedPolicy.policyRef,
+          modelDeploymentRef: sharedPolicy.modelDeploymentRef,
+          projectionCompatibilityRef: sharedPolicy.projectionCompatibilityRef,
+        },
+        policy: sharedPolicy,
+        authorizationScopeDigest: AUTHORIZATION_SCOPE_DIGEST,
+        members: [{ source: member, text: "SHAREDSUPPORT 支护要求" }],
+      });
+      if (result.kind !== "succeeded") throw new Error("synthetic V2 corpus failed to normalize");
+      return result;
+    };
+    const published = normalize(publicSource, publicMember);
+    const privateCorpus = (projectId: string) => {
+      const ownerScope = { kind: "project" as const, projectId };
+      return normalize(
+        {
+          kind: "knowledge",
+          ownerScope,
+          evidenceBaseReleaseRef: {
+            kind: "retrieval-evidence-base-release",
+            reference: ref(`synthetic-basis-${projectId}`),
+          },
+          memberReleaseRefs: {
+            riskMechanismRef: riskMechanismReleaseRef,
+            standardLibraryRef: standardLibraryReleaseRef,
+            caseLibraryRef: caseLibraryReleaseRef,
+          },
+        },
+        {
+          kind: "knowledge-entry",
+          ownerScope,
+          sourceKind: "risk-mechanism",
+          sourceReleaseRef: riskMechanismReleaseRef,
+          sourceEntryId: `synthetic-${projectId}`,
+        },
+      );
+    };
+    const first = privateCorpus("synthetic-project-a");
+    const second = privateCorpus("synthetic-project-b");
+    const corpora = [published, first, second];
+    await adapter.ensureCollection({ collectionName, policy: sharedPolicy });
+    try {
+      for (const corpus of corpora)
+        await adapter.upsertMembers({
+          collectionName,
+          policy: sharedPolicy,
+          manifest: corpus.manifest,
+          texts: corpus.points,
+          denseVectors: corpus.points.map((point) => ({
+            pointId: point.pointId,
+            vector: DENSE_QUERY_VECTOR,
+          })),
+        });
+      // 相同公共发布重投使用同一点身份，不为第二工程再复制公共点。
+      await adapter.upsertMembers({
+        collectionName,
+        policy: sharedPolicy,
+        manifest: published.manifest,
+        texts: published.points,
+        denseVectors: published.points.map((point) => ({
+          pointId: point.pointId,
+          vector: DENSE_QUERY_VECTOR,
+        })),
+      });
+      expect(await rawScroll(collectionName)).toHaveLength(3);
+      const generationRefs = corpora.map((corpus) => corpus.manifest.generationRef);
+      const ids = corpora.flatMap((corpus) => corpus.points.map((point) => point.pointId));
+      for (const [projectId, own] of [
+        ["synthetic-project-a", first],
+        ["synthetic-project-b", second],
+      ] as const) {
+        const result = await adapter.queryHybrid({
+          collectionName,
+          generationRefs,
+          policy: sharedPolicy,
+          queryText: "SHAREDSUPPORT",
+          queryDenseVector: DENSE_QUERY_VECTOR,
+          filter: {
+            projectId,
+            generationRefs,
+            authorizationScopeDigest: AUTHORIZATION_SCOPE_DIGEST,
+            visiblePointIds: ids,
+          },
+        });
+        const expected = new Set([published.points[0]!.pointId, own.points[0]!.pointId]);
+        expect(new Set(result.fused.map((point) => point.pointId))).toEqual(expected);
+        expect(new Set(result.denseRoute.map((point) => point.pointId))).toEqual(expected);
+        expect(new Set(result.bm25Route.map((point) => point.pointId))).toEqual(expected);
+      }
+      const scan = await adapter.inspectSharedGeneration({
+        collectionName,
+        generationRef: published.manifest.generationRef,
+        pageSize: 1,
+        maxPoints: 10,
+      });
+      expect(scan.complete).toBe(true);
+      expect(scan.points).toHaveLength(1);
+      await expectProjectionError(
+        adapter.deleteGenerationCollection({
+          collectionName,
+          generationRef: published.manifest.generationRef,
+        }),
+        "POLICY_INCOMPATIBLE",
+      );
+      expect(
+        await adapter.deleteSharedGenerationPoints({
+          collectionName,
+          generationRef: published.manifest.generationRef,
+          policy: sharedPolicy,
+        }),
+      ).toEqual({ deleted: true });
+      expect(await rawScroll(collectionName)).toHaveLength(2);
+      expect(
+        (
+          await adapter.inspectSharedGeneration({
+            collectionName,
+            generationRef: first.manifest.generationRef,
+            pageSize: 2,
+            maxPoints: 10,
+          })
+        ).points,
+      ).toHaveLength(1);
+    } finally {
+      await rawDelete(collectionName);
+    }
+  }, 60_000);
 
   it("creates the dual-vector collection once and rejects incompatible re-create", async () => {
     const generationRef = generationFor("event-create");

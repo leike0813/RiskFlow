@@ -7,11 +7,14 @@ import type { IdempotentConsumerV1, TransactionUnitV1 } from "@riskflow/core/per
 import {
   HybridRetrievalService,
   type HybridRetrievalInputReaderV1,
+  type PublishedMaterialRetrievalSourceReaderV2,
+  type SharedRetrievalFactReaderV2,
 } from "@riskflow/core/retrieval";
 
 import {
   PostgresRetrievalAdapter,
   QdrantRetrievalProjection,
+  RetrievalFrozenFactReaderV2,
   type PostgresRetrievalAdapterOptionsV1,
 } from "@riskflow/adapters/retrieval";
 
@@ -20,7 +23,18 @@ import {
   type HybridRetrievalBuildQualityGateV1,
   type HybridRetrievalPolicyProviderV1,
   type HybridRetrievalProjectionAuthorizationSourceV1,
+  type PublishedMaterialRetrievalAuthorizationSourceV2,
+  type PublishedMaterialRetrievalPolicySourceV2,
 } from "./projection-handler.js";
+
+export interface HybridRetrievalProjectionCompositionSharedOptionsV2 {
+  readonly budgetPolicyRef?: VersionReference;
+  readonly materials: PublishedMaterialRetrievalSourceReaderV2;
+  readonly authorize: PublishedMaterialRetrievalAuthorizationSourceV2;
+  readonly resolveMaterialPolicy: PublishedMaterialRetrievalPolicySourceV2["resolveMaterialPolicy"];
+  /** 缺省时用同一 V2 store/C04/material reader 构造生产事实读取器。 */
+  readonly queryFacts?: SharedRetrievalFactReaderV2;
+}
 
 /**
  * C20 生产组合根（design D12）：显式注入全部生产依赖，构建投影 handler 与查询服务，
@@ -42,11 +56,13 @@ export interface HybridRetrievalProjectionCompositionOptionsV1 {
   /** 冻结查询输入窄读；由 C21/C24 组合提供，C20 不实现内存回退。 */
   readonly queryInputReader: HybridRetrievalInputReaderV1;
   readonly authorize: HybridRetrievalProjectionAuthorizationSourceV1;
+  readonly shared?: HybridRetrievalProjectionCompositionSharedOptionsV2;
   readonly budgetPolicyRef: VersionReference;
   readonly now?: () => Date;
 }
 
 export interface HybridRetrievalProjectionCompositionV1 {
+  readonly sharedFacts?: SharedRetrievalFactReaderV2;
   readonly projectionHandler: VersionedHybridRetrievalProjectionHandler;
   readonly retrievalService: HybridRetrievalService;
   /** C17 知识门面的可选委派实现：同一查询对象原样转发。 */
@@ -63,6 +79,30 @@ export const createHybridRetrievalProjectionComposition = (
       ? {}
       : { requestTimeoutMs: options.qdrant.requestTimeoutMs }),
   });
+  const sharedHandler =
+    options.shared === undefined
+      ? undefined
+      : {
+          generationStore,
+          projection,
+          materials: options.shared.materials,
+          artifactStore: options.artifactStore,
+          authorize: options.shared.authorize,
+          resolveMaterialPolicy: options.shared.resolveMaterialPolicy,
+          ...(options.shared.budgetPolicyRef
+            ? { budgetPolicyRef: options.shared.budgetPolicyRef }
+            : {}),
+        };
+  const sharedQueryFacts =
+    options.shared === undefined
+      ? undefined
+      : (options.shared.queryFacts ??
+        new RetrievalFrozenFactReaderV2({
+          generations: generationStore,
+          artifacts: options.artifactStore,
+          materials: options.shared.materials,
+          knowledge: options.sourceFacts,
+        }));
   const projectionHandler = new VersionedHybridRetrievalProjectionHandler({
     idempotentConsumer: options.idempotentConsumer,
     sourceFacts: options.sourceFacts,
@@ -72,6 +112,7 @@ export const createHybridRetrievalProjectionComposition = (
     policyProvider: options.policyProvider,
     qualityGate: options.qualityGate,
     authorize: options.authorize,
+    ...(sharedHandler === undefined ? {} : { shared: sharedHandler }),
     budgetPolicyRef: options.budgetPolicyRef,
     ...(options.now === undefined ? {} : { now: options.now }),
   });
@@ -82,10 +123,20 @@ export const createHybridRetrievalProjectionComposition = (
     sourceFacts: options.sourceFacts,
     modelGateway: options.modelGateway,
     artifactStore: options.artifactStore,
+    ...(sharedHandler === undefined || sharedQueryFacts === undefined
+      ? {}
+      : {
+          shared: {
+            generationStore: sharedHandler.generationStore,
+            projection: sharedHandler.projection,
+            sourceFacts: sharedQueryFacts,
+          },
+        }),
     budgetPolicyRef: options.budgetPolicyRef,
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   return {
+    ...(sharedQueryFacts ? { sharedFacts: sharedQueryFacts } : {}),
     projectionHandler,
     retrievalService,
     retrievalDelegate: { retrieve: (query) => retrievalService.retrieve(query) },

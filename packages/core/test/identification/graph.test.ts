@@ -295,6 +295,65 @@ const firstPlannedItem = PLANNED_WORK_ITEM_REFS[0];
 const secondPlannedItem = PLANNED_WORK_ITEM_REFS[1];
 
 describe("IP-10 输入快照：同一版本组合与确定性身份", () => {
+  it("V2固定检索成员工件和正式规则，旧V1不接收额外依据", () => {
+    const governedContext = {
+      retrievalVisibleMembersRef: {
+        kind: "content-artifact" as const,
+        reference: versionRef("visible-members", "1"),
+      },
+      projectRuleSnapshot: {
+        schemaVersion: "1" as const,
+        projectId: PROJECT,
+        projectRevisionRef: {
+          kind: "project-revision" as const,
+          reference: versionRef(PROJECT, "1"),
+        },
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot" as const,
+          reference: versionRef("applicability", "1"),
+        },
+        target: "prepared-target",
+        observedAt: TIMESTAMP,
+        bindings: [
+          {
+            scopeId: "scope-a",
+            releaseRef: {
+              kind: "knowledge-release" as const,
+              reference: versionRef("project-rule-release", "1"),
+            },
+            documentRef: {
+              kind: "content-artifact" as const,
+              reference: versionRef("project-rule-document", "1"),
+            },
+            requiredManifestRef: {
+              kind: "content-artifact" as const,
+              reference: versionRef("required-rules", "1"),
+            },
+            manualCheckRefs: [],
+          },
+        ],
+      },
+    };
+    const snapshot = resolveIdentificationInputSnapshot({
+      ...validResolveInput(),
+      governedContext,
+    });
+    expect(snapshot).toMatchObject({ schemaVersion: "2", ...governedContext });
+    expect(IdentificationInputSnapshotV1Schema.safeParse(snapshot).success).toBe(false);
+    governedContext.retrievalVisibleMembersRef.reference.versionId = "2";
+    expect(snapshot).toMatchObject({
+      retrievalVisibleMembersRef: { reference: { versionId: "1" } },
+    });
+    expect(() =>
+      resolveIdentificationInputSnapshot({
+        ...validResolveInput(),
+        governedContext: {
+          ...governedContext,
+          projectRuleSnapshot: { ...governedContext.projectRuleSnapshot, bindings: [] },
+        },
+      }),
+    ).toThrow();
+  });
   it("逐字段取自传入的准备快照、策略集与三个发布引用", () => {
     const set = policySet({
       retrievalPolicyRef: versionRef("retrieval-policy-c24", "v3"),

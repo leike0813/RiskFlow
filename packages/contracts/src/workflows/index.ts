@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  ProjectRuleRuntimeSnapshotV1Schema,
+  RuleCompilationSessionRefV1Schema,
+} from "../project-rules/index.js";
 
 import {
   EvidenceReferenceSchema,
@@ -66,12 +70,42 @@ import {
   WaitingRefV1Schema,
   WorkflowErrorRefV1Schema,
   WorkflowRunRefV1Schema,
+  ProjectRuleDraftRefV1Schema,
   WorkflowRunStatusV1Schema,
   WorkflowRunTriggerTypeV1Schema,
   WorkflowEntryModeV1Schema,
 } from "../ports/index.js";
 
 const policyRef = VersionReferenceSchema;
+
+export const ProjectRuleCompilationStageV1Schema = z.enum(["prepare", "authoring", "finalize"]);
+export type ProjectRuleCompilationStageV1 = z.infer<typeof ProjectRuleCompilationStageV1Schema>;
+
+export const ProjectRuleCompilationGraphStateV1Schema = z.strictObject({
+  threadId: IdentifierSchema,
+  runRef: WorkflowRunRefV1Schema,
+  graphVersion: VersionReferenceSchema,
+  stage: ProjectRuleCompilationStageV1Schema,
+  taskRef: AgentTaskRefV1Schema.optional(),
+  resultRef: ProjectRuleDraftRefV1Schema.optional(),
+});
+
+export const ProjectRuleCompilationInputSnapshotV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  workflowRunRef: WorkflowRunRefV1Schema,
+  compilationSessionRef: RuleCompilationSessionRefV1Schema,
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+  inputManifestRef: ContentArtifactRefV1Schema,
+  baseDraftRef: ContentArtifactRefV1Schema.optional(),
+  previousTaskRef: AgentTaskRefV1Schema.optional(),
+  feedbackRefs: z.array(ContentArtifactRefV1Schema).max(10000),
+  userRequest: z.string().trim().min(1).max(32000).optional(),
+  createdBy: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type ProjectRuleCompilationInputSnapshotV1 = z.infer<
+  typeof ProjectRuleCompilationInputSnapshotV1Schema
+>;
 
 export const IdentificationPreparationSnapshotV1Schema = z
   .strictObject({
@@ -126,6 +160,20 @@ export const IdentificationInputSnapshotV1Schema = z.strictObject({
   createdAt: IsoDateTimeSchema,
 });
 export type IdentificationInputSnapshotV1 = z.infer<typeof IdentificationInputSnapshotV1Schema>;
+
+export const IdentificationInputSnapshotV2Schema = IdentificationInputSnapshotV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  retrievalVisibleMembersRef: ContentArtifactRefV1Schema,
+  projectRuleSnapshot: ProjectRuleRuntimeSnapshotV1Schema,
+});
+export type IdentificationInputSnapshotV2 = z.infer<typeof IdentificationInputSnapshotV2Schema>;
+export const PersistedIdentificationInputSnapshotSchema = z.discriminatedUnion("schemaVersion", [
+  IdentificationInputSnapshotV1Schema,
+  IdentificationInputSnapshotV2Schema,
+]);
+export type PersistedIdentificationInputSnapshot = z.infer<
+  typeof PersistedIdentificationInputSnapshotSchema
+>;
 
 export const AssessmentPreparationSnapshotV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),

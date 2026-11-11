@@ -1,4 +1,5 @@
 import { TextDecoder } from "node:util";
+import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
 import {
   sql,
   type ColumnType,
@@ -319,6 +320,7 @@ interface SegmentSetRow {
   source_version_id: string;
   source_id: string;
   source_segment_set_ref: JsonColumn;
+  material_parse_result_ref: JsonColumn | null;
   actor_id: string;
   authorization_context_ref: JsonColumn;
   recorded_at: TimestampColumn;
@@ -1367,11 +1369,26 @@ export class PostgresEngineeringContextSourceRegistry
       }
     | undefined
   > {
+    const parsed = await new PostgresMaterialStoreV1(
+      this.#db as unknown as Kysely<PostgresDatabase>,
+    ).readCurrentSourceParse(projectId, sourceVersionRef);
+    const currentSet = parsed?.status === "succeeded" ? parsed.segmentSetRef : undefined;
     const row = await this.#db
       .selectFrom("business.source_segment_sets")
       .selectAll()
       .where("project_id", "=", projectId)
       .where("source_version_id", "=", sourceVersionRef.reference.entityId)
+      .$if(currentSet !== undefined, (query) =>
+        query
+          .where("source_segment_set_id", "=", currentSet!.entityId)
+          .where("version_id", "=", currentSet!.versionId),
+      )
+      .$if(currentSet === undefined, (query) =>
+        query.where("material_parse_result_ref", "is", null),
+      )
+      .orderBy("recorded_at", "desc")
+      .orderBy("source_segment_set_id", "desc")
+      .limit(1)
       .executeTakeFirst();
     if (row === undefined) return undefined;
     const count = await this.#db
@@ -2381,15 +2398,6 @@ export class PostgresEngineeringContextSourceRegistry
     const sourceVersionByStorageId = new Map(
       sourceVersionRows.map((row) => [`${row.source_version_id}/${row.version_id}`, row] as const),
     );
-    const segmentSetRows = await this.#db
-      .selectFrom("business.source_segment_sets")
-      .selectAll()
-      .where("project_id", "=", projectId)
-      .where("source_version_id", "in", sourceVersionIds)
-      .execute();
-    const segmentSetBySourceVersion = new Map(
-      segmentSetRows.map((row) => [row.source_version_id, row] as const),
-    );
     const segmentRows = await this.#db
       .selectFrom("business.source_segments")
       .selectAll()
@@ -2398,6 +2406,18 @@ export class PostgresEngineeringContextSourceRegistry
         ...new Set(evidenceReferences.map((evidence) => evidence.locator.sourceSegmentId)),
       ])
       .execute();
+    if (segmentRows.length === 0) return undefined;
+    const segmentSetRows = await this.#db
+      .selectFrom("business.source_segment_sets")
+      .selectAll()
+      .where("project_id", "=", projectId)
+      .where("source_segment_set_id", "in", [
+        ...new Set(segmentRows.map((row) => row.source_segment_set_id)),
+      ])
+      .execute();
+    const segmentSetById = new Map(
+      segmentSetRows.map((row) => [row.source_segment_set_id, row] as const),
+    );
     const segmentBySegmentId = new Map(
       segmentRows.map((row) => [row.source_segment_id, row] as const),
     );
@@ -2415,8 +2435,9 @@ export class PostgresEngineeringContextSourceRegistry
       ) {
         return undefined;
       }
-      const segmentSetRow = segmentSetBySourceVersion.get(sourceVersionRow.source_version_id);
       const segmentRow = segmentBySegmentId.get(evidence.locator.sourceSegmentId);
+      const segmentSetRow =
+        segmentRow === undefined ? undefined : segmentSetById.get(segmentRow.source_segment_set_id);
       if (
         segmentSetRow === undefined ||
         segmentRow === undefined ||
@@ -3312,6 +3333,23 @@ export class PostgresEngineeringContextSourceRegistry
       );
     }
     const lockedSourceVersion = toSourceVersion(lockedSourceRow);
+    if (
+      command.materialParseResultRef !== undefined &&
+      !(await new PostgresMaterialStoreV1(
+        this.#db as unknown as Kysely<PostgresDatabase>,
+      ).assertParseRequestSource(context, {
+        projectId: command.projectId,
+        parseResultRef: command.materialParseResultRef,
+        sourceVersionRef: command.sourceVersionRef,
+        requestId: command.commandId,
+      }))
+    )
+      throw preserveDomainError(
+        moduleError("BUSINESS_BLOCKED", command.commandId, {
+          blockerRef: command.materialParseResultRef,
+          blockerKind: "parse-request-source",
+        }),
+      );
     const authorizedScopeIds = new Set(
       command.authorization.spatialScopeRefs.map((scope) => scope.reference.entityId),
     );
@@ -3327,6 +3365,14 @@ export class PostgresEngineeringContextSourceRegistry
       .selectAll()
       .where("project_id", "=", command.projectId)
       .where("source_version_id", "=", sourceVersion.sourceVersionRef.reference.entityId)
+      .$if(command.materialParseResultRef !== undefined, (q) =>
+        q.where(
+          sql<boolean>`material_parse_result_ref = ${JSON.stringify(command.materialParseResultRef)}::jsonb`,
+        ),
+      )
+      .$if(command.materialParseResultRef === undefined, (q) =>
+        q.where("material_parse_result_ref", "is", null),
+      )
       .executeTakeFirst();
     if (existing !== undefined) {
       throw preserveDomainError(
@@ -3357,6 +3403,8 @@ export class PostgresEngineeringContextSourceRegistry
         source_version_id: sourceVersion.sourceVersionRef.reference.entityId,
         source_id: sourceVersion.sourceId,
         source_segment_set_ref: jsonValue(set.sourceSegmentSetRef),
+        material_parse_result_ref:
+          set.materialParseResultRef === undefined ? null : jsonValue(set.materialParseResultRef),
         actor_id: command.actorId,
         authorization_context_ref: jsonValue(command.authorization.authorizationContextRef),
         recorded_at: command.issuedAt,
@@ -3727,7 +3775,17 @@ export class PostgresEngineeringContextSourceRegistry
       })
       .onConflict((conflict) => conflict.columns(["source_version_id", "version_id"]).doNothing())
       .execute();
-    return commit(
+    const catalogChange = await new PostgresMaterialStoreV1(
+      this.#db as unknown as Kysely<PostgresDatabase>,
+    ).registerSourceDelivery(context, {
+      projectId: command.projectId,
+      sourceVersionRef,
+      envelope,
+      sourceManifest: sourceGuard,
+      actorId: command.actorId,
+      recordedAt: command.issuedAt,
+    });
+    const registered = commit(
       command,
       "engineering-data.register-source-delivery",
       sourceVersionRef,
@@ -3735,6 +3793,43 @@ export class PostgresEngineeringContextSourceRegistry
       command.issuedAt,
       auditId,
     );
+    return {
+      ...registered,
+      events: [
+        DomainEventV1Schema.parse({
+          schemaVersion: "1",
+          eventId: `material-catalog:${command.commandId}`,
+          eventVersion: 1,
+          eventType: "materials.material-catalog-changed.v1",
+          projectId: command.projectId,
+          aggregateRef: {
+            kind: "material-item",
+            reference: {
+              entityId: envelope.sourceItemId,
+              versionId: String(catalogChange.revision),
+            },
+          },
+          occurredAt: command.issuedAt,
+          recordedAt: command.issuedAt,
+          causationId: command.commandId,
+          correlationId: command.commandId,
+          producerCommandId: command.commandId,
+          idempotencyKey: command.idempotencyKey,
+          authorizationContextRef: command.authorization.authorizationContextRef,
+          auditTrailRef: {
+            kind: "audit-trail",
+            reference: { entityId: auditId, versionId: registered.audit.version.versionId },
+          },
+          payload: {
+            ownerScope: { kind: "project", projectId: command.projectId },
+            materialId: envelope.sourceItemId,
+            category: "engineering",
+            spatialScopeRefs: envelope.spatialScopeRefs.map((scope) => scope.reference),
+            ...catalogChange,
+          },
+        }),
+      ],
+    };
   }
 
   async #assertArtifact(
@@ -3825,6 +3920,9 @@ export class PostgresEngineeringContextSourceRegistry
     return SourceSegmentSetV1Schema.parse({
       sourceSegmentSetRef: row.source_segment_set_ref,
       sourceVersionRef: ref("source-version", row.source_version_id, "1"),
+      ...(row.material_parse_result_ref == null
+        ? {}
+        : { materialParseResultRef: row.material_parse_result_ref }),
       sourceId: row.source_id,
       segments: await this.#segmentsForSet(
         this.#db as unknown as ContextTransaction,
@@ -4541,12 +4639,20 @@ export class PostgresEngineeringContextSourceRegistry
 
       const textByEvidence = new Map<string, string>();
       let textBytes = 0;
-      for (const sourceVersionRef of sourceVersionRefs) {
-        const document = await this.#readAssessmentEvidenceDocument(input, sourceVersionRef);
+      const evidenceBySet = new Map<string, typeof target.items>();
+      for (const item of target.items) {
+        const key = refKey(item.sourceSegmentSetRef);
+        evidenceBySet.set(key, [...(evidenceBySet.get(key) ?? []), item]);
+      }
+      for (const members of evidenceBySet.values()) {
+        const { sourceVersionRef, sourceSegmentSetRef } = members[0]!;
+        const document = await this.#readAssessmentEvidenceDocument(
+          input,
+          sourceVersionRef,
+          sourceSegmentSetRef,
+        );
         if (document.kind === "failed") return document;
-        for (const evidenceReference of evidenceReferences.filter((evidence) =>
-          sameVersion(evidence.sourceVersion, sourceVersionRef.reference),
-        )) {
+        for (const { evidenceReference } of members) {
           const fragments = document.jsonLd.evidenceFragments.filter(
             (fragment) =>
               fragment.sourceSegmentId === evidenceReference.locator.sourceSegmentId &&
@@ -4635,6 +4741,7 @@ export class PostgresEngineeringContextSourceRegistry
       readonly authorization: AuthorizationContextV1;
     },
     sourceVersionRef: SourceVersionRefV1,
+    sourceSegmentSetRef: SourceSegmentSetRefV1,
   ): Promise<
     | { readonly kind: "succeeded"; readonly jsonLd: StructuredDocumentJsonLdV1 }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
@@ -4650,11 +4757,14 @@ export class PostgresEngineeringContextSourceRegistry
     });
     const rows = await this.#db
       .selectFrom("business.structured_document_conversions")
-      .select(["conversion_id", "version_id", "status", "jsonld_artifact_ref"])
+      .select("jsonld_artifact_ref")
+      .distinct()
       .where("project_id", "=", input.authorization.projectId)
       .where("status", "=", "succeeded")
       .where("jsonld_artifact_ref", "is not", null)
       .where(sql<boolean>`source_version_ref = ${JSON.stringify(sourceVersionRef)}::jsonb`)
+      .where(sql<boolean>`source_segment_set_ref = ${JSON.stringify(sourceSegmentSetRef)}::jsonb`)
+      .limit(2)
       .execute();
     if (rows.length === 0) return blocked("assessment-evidence-body-missing");
     const artifacts = new Map(
@@ -4666,7 +4776,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (artifacts.size !== 1) return blocked("assessment-evidence-conversion-ambiguous");
     const artifactRef = [...artifacts.values()][0]!;
     // C04 访问记录按 (工程, requestId, 结局) 唯一：多来源读取必须各用自己的读取身份。
-    const readScope = `${input.requestId}:evidence-body:${sourceVersionRef.reference.entityId}:${sourceVersionRef.reference.versionId}`;
+    const readScope = `${input.requestId}:evidence-body:${sourceSegmentSetRef.reference.entityId}:${sourceSegmentSetRef.reference.versionId}`;
     let handle;
     try {
       handle = await this.#artifactStore.open(

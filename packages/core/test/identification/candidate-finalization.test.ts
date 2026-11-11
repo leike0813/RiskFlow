@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { VersionReference } from "@riskflow/contracts/common";
 import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
@@ -24,7 +24,10 @@ import {
   type IdentificationFinalizationCommandV1,
   type IdentificationFinalizationResultV1,
 } from "@riskflow/contracts/ports";
-import { ModelContextPayloadV1Schema } from "../../src/identification/context/schema.js";
+import {
+  ModelContextPayloadV1Schema,
+  ModelContextPayloadV2Schema,
+} from "../../src/identification/context/schema.js";
 import { sha256CanonicalJson } from "../../src/persistence/index.js";
 import {
   AcceptanceRouteSetV1Schema,
@@ -43,6 +46,7 @@ import {
   RiskCandidateFinalizationResultRowV1Schema,
   RiskCandidateFinalizationService,
   riskRecordSourceVersionsFor,
+  uniqueEvidenceReferences,
   RiskCandidateGenerationPolicyV1Schema,
   RiskCandidateGenerationPolicyV2Schema,
   RiskCandidateMergePolicyV1Schema,
@@ -1254,6 +1258,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   };
 
   const modelRequests: {
+    readonly parentArtifactRefs?: readonly unknown[];
     readonly replayRawResponseRef?: unknown;
     readonly repair?: unknown;
     readonly invocationId: string;
@@ -1265,6 +1270,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   }[] = [];
   const model = {
     async generateCandidates(request: {
+      readonly parentArtifactRefs?: readonly unknown[];
       readonly repair?: unknown;
       readonly invocationId: string;
       readonly maxOutputTokens: number;
@@ -1537,6 +1543,175 @@ const blockedKindOf = (
 // ============================================================ 严格 Schema 与身份
 
 describe("C22 严格 Schema 与身份", () => {
+  it("公共文件证据保持原件和解析身份，并由实际上下文工件继承访问要求", async () => {
+    const publicEvidence = {
+      kind: "file" as const,
+      originalRef: { kind: "material-original" as const, reference: versionRef("public-original") },
+      parseResultRef: {
+        kind: "material-parse-result" as const,
+        reference: versionRef("public-parse"),
+      },
+      locator: {
+        sourceSegmentId: SEGMENT_MECHANISM,
+        location: { kind: "document" as const, headingPath: ["规范"], pageNumber: 2 },
+      },
+    };
+    const laterParse = {
+      ...publicEvidence,
+      parseResultRef: {
+        ...publicEvidence.parseResultRef,
+        reference: versionRef("public-parse", "v2"),
+      },
+    };
+    const context = ModelContextPayloadV2Schema.parse({
+      ...modelContext(),
+      schemaVersion: "2",
+      requiredRules: [],
+      projectRuleSnapshot: {
+        schemaVersion: "1",
+        projectId: PROJECT,
+        projectRevisionRef: { kind: "project-revision", reference: versionRef(PROJECT) },
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot",
+          reference: versionRef("applicability"),
+        },
+        target: NODE_ID,
+        observedAt: TIMESTAMP,
+        bindings: [
+          {
+            scopeId: "scope-a",
+            releaseRef: { kind: "knowledge-release", reference: versionRef("rules") },
+            documentRef: { kind: "content-artifact", reference: versionRef("rule-document") },
+            requiredManifestRef: {
+              kind: "content-artifact",
+              reference: versionRef("required-rules"),
+            },
+            manualCheckRefs: [],
+          },
+        ],
+      },
+      retrievalEvidence: [
+        {
+          memberRef: { kind: "retrieval-member", reference: versionRef("public-member") },
+          generationRef: {
+            kind: "retrieval-generation",
+            reference: versionRef("public-generation"),
+          },
+          source: {
+            kind: "material-text",
+            ownerScope: { kind: "system" },
+            materialId: "public-material",
+            publicationRef: { kind: "knowledge-release", reference: versionRef("public-release") },
+            blockId: "block-1",
+            evidence: publicEvidence,
+          },
+          evidence: [publicEvidence],
+          text: "合成公共条款",
+          rankingSignal: {
+            rank: 1,
+            fusionScore: 0.9,
+            scoreSemantics: "ranking-signal-not-confidence",
+          },
+        },
+      ],
+    });
+    const visible = buildVisibleEvidenceIndex(context);
+    expect(visible.entries).toContainEqual({
+      sourceSegmentId: SEGMENT_MECHANISM,
+      fileEvidence: publicEvidence,
+    });
+    expect(visible.sourceVersionKeys).toEqual(["source-a\u0000v1"]);
+    const evaluated = evaluateCandidate({
+      candidate: RiskCandidateV1Schema.parse(candidateValue()),
+      candidateRef: versionRef("candidate-v2"),
+      modelContext: context,
+      visible,
+      policy: validationPolicy(),
+    });
+    expect(evaluated.disposition).toBe("accepted");
+    expect(
+      checkOf(evaluated, CANDIDATE_VALIDATION_CHECK_IDS_V1.evidenceReachability).evidenceRefs,
+    ).toContainEqual(publicEvidence);
+    expect(uniqueEvidenceReferences([publicEvidence, publicEvidence, laterParse])).toHaveLength(2);
+    expect(riskRecordSourceVersionsFor([], [publicEvidence, laterParse])).toEqual([]);
+    for (const available of [false, true]) {
+      const harness = makeHarness();
+      const contextArtifact = harness.putValue("public-model-context", context);
+      harness.options.modelContextReader.readExact = async () => ({
+        kind: "succeeded",
+        read: {
+          payload: context,
+          payloadDigest: digestOf(context),
+          modelContextArtifactSetRef,
+          authorizationScopeDigest: DIGEST_A,
+          authorizationContextRef,
+          ...(available ? { artifactRef: contextArtifact } : {}),
+        },
+      });
+      const writes = vi.spyOn(harness.options.artifactStore, "put");
+      const result = await harness.service.analyze(assembleCommand());
+      if (!available) {
+        expect(blockedKindOf(result)).toBe("model-context-artifact-missing");
+        expect(harness.calls.generateCalls).toBe(0);
+        expect(writes).not.toHaveBeenCalled();
+      } else {
+        expect(result.kind).toBe("succeeded");
+        expect(harness.modelRequests[0]!.parentArtifactRefs).toEqual([contextArtifact]);
+        expect(writes).toHaveBeenCalled();
+        for (const [command] of writes.mock.calls)
+          expect(command.parentArtifactRefs).toEqual([contextArtifact]);
+        if (result.kind !== "succeeded" || result.result.kind !== "assemble-and-infer")
+          throw new Error("candidate set required");
+        const validated = await harness.service.analyze(
+          repairCommand({
+            payload: {
+              candidateSetRef: result.result.candidateSetRef,
+              repairPolicyRef: versionRef("repair-policy"),
+              ruleValidationPolicyRef: versionRef("rule-validation-policy"),
+            },
+          }),
+        );
+        expect(validated.kind).toBe("succeeded");
+        if (validated.kind !== "succeeded" || validated.result.kind !== "repair-and-validate")
+          throw new Error("validated set required");
+        const originalPlanRead = harness.options.workPlanReader.readExact;
+        harness.options.workPlanReader.readExact = async (input) => {
+          const plan = await originalPlanRead(input);
+          if (plan.kind === "succeeded")
+            return {
+              ...plan,
+              read: {
+                ...plan.read,
+                validatedCandidateSetRefs: [validated.result.validatedCandidateSetRef],
+              },
+            };
+          return plan;
+        };
+        const merged = await harness.service.finalize(
+          mergeCommand({
+            payload: {
+              workPlanRef,
+              validatedCandidateSetRefs: [validated.result.validatedCandidateSetRef],
+              mergePolicyRef: versionRef("merge-policy"),
+            },
+          }),
+        );
+        expect(merged.kind).toBe("succeeded");
+        const groupRow = [...harness.rows.values()].find(
+          (row) => row.resultKind === "identification-group",
+        );
+        expect(groupRow).toBeDefined();
+        const group = IdentificationGroupV1Schema.parse(
+          JSON.parse(
+            new TextDecoder().decode(
+              harness.artifacts.get(groupRow!.artifactRef.reference.versionId)!,
+            ),
+          ),
+        );
+        expect(group.members[0]!.evidenceReferences).toContainEqual(publicEvidence);
+      }
+    }
+  });
   it("正式来源包含工程输入和证据的每个精确版本且去重", () => {
     const first = { kind: "source-version" as const, reference: versionRef("source-a") };
     const second = { ...first, reference: { ...first.reference, versionId: "2" } };

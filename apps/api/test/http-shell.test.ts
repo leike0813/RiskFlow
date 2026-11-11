@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { makeArtifactError } from "@riskflow/core/artifacts";
+import { MaterialError } from "@riskflow/core/materials";
 
 import { describe, expect, it } from "vitest";
 
@@ -461,6 +462,68 @@ const appFor = (ports: ApiPortsV1 = {}) =>
 const jsonHeaders = { origin: ORIGIN, "content-type": "application/json" };
 
 describe("C09 HTTP shell", () => {
+  it.each([
+    { error: new MaterialError("AUTHORIZATION_DENIED"), status: 404, code: "NOT_FOUND" },
+    { error: new MaterialError("STALE_VERSION"), status: 409, code: "STALE_VERSION" },
+    { error: new MaterialError("BUSINESS_BLOCKED"), status: 422, code: "BUSINESS_BLOCKED" },
+    {
+      error: Object.assign(new Error("IDEMPOTENCY_CONFLICT"), {
+        code: "IDEMPOTENCY_CONFLICT",
+        retryable: false,
+        stage: "transaction.idempotency",
+        occurredAt: NOW,
+        diagnosticRef: {
+          kind: "diagnostic-artifact",
+          reference: { entityId: "conflict", versionId: "1" },
+        },
+        contextRefs: [],
+      }),
+      status: 409,
+      code: "IDEMPOTENCY_CONFLICT",
+    },
+  ])("资料修订失败返回可恢复的HTTP状态 $code", async ({ error, status, code }) => {
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        sourceImports: {
+          execute: async () => {
+            throw error;
+          },
+          read: async () => {
+            throw new Error("unused");
+          },
+        },
+      },
+    });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/source-imports/commands",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: {
+          schemaVersion: "1",
+          commandId: "revision",
+          idempotencyKey: "revision",
+          issuedAt: NOW,
+          payload: {
+            kind: "revise-source",
+            sourceVersionRef: {
+              kind: "source-version",
+              reference: { entityId: "source", versionId: "1" },
+            },
+            expectedRevision: 1,
+            metadata: { name: "资料", documentType: "other" },
+          },
+        },
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json().code).toBe(code);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("creates a secure opaque-cookie session without returning its token", async () => {
     const app = appFor();
     const response = await app.inject({

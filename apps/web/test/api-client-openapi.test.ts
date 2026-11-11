@@ -4,10 +4,82 @@ import { SESSION_REQUIRED_EVENT } from "../src/api/sessionEvents.js";
 import {
   prepareStartAssessment,
   readIdentificationRun,
+  readKnowledgeRelease,
+  readRetrievalResult,
   sendStartAssessment,
 } from "../src/api/operations.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+
+it("公共检索结果保留原件、解析及块身份，不投影为工程来源版本", async () => {
+  const ref = (kind: string, entityId: string) => ({
+    kind,
+    reference: { entityId, versionId: "v1" },
+  });
+  const queryRef = ref("knowledge-query-result", "public-query");
+  const generation = ref("retrieval-generation", "public-generation");
+  const source = {
+    kind: "material-text",
+    ownerScope: { kind: "system" },
+    materialId: "public-material",
+    publicationRef: ref("knowledge-release", "public-release"),
+    blockId: "public-block",
+    evidence: {
+      kind: "file",
+      originalRef: ref("material-original", "public-original"),
+      parseResultRef: ref("material-parse-result", "public-parse"),
+      locator: {
+        sourceSegmentId: "public-segment",
+        location: { kind: "document", pageNumber: 1, headingPath: ["合成资料"] },
+      },
+    },
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        kind: "succeeded",
+        result: {
+          kind: "hybrid-evidence",
+          schemaVersion: "2",
+          knowledgeQueryResultRef: queryRef,
+          generationRefs: [generation],
+          policyRef: { entityId: "policy", versionId: "v1" },
+          topK: 1,
+          hits: [
+            {
+              rank: 1,
+              memberRef: ref("retrieval-member", "public-member"),
+              source,
+              denseContribution: 0.2,
+              bm25Contribution: 0.3,
+              fusionScore: 0.5,
+            },
+          ],
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  try {
+    const view = await readRetrievalResult("project-1", queryRef);
+    expect(view).toMatchObject({
+      kind: "hybrid-evidence",
+      generationRefs: [generation],
+      hits: [
+        {
+          source,
+          sourceKind: "material-text",
+          sourceReleaseRef: source.publicationRef,
+          sourceEntryId: source.blockId,
+          evidenceSourceVersionRefs: [],
+        },
+      ],
+    });
+    expect(view).not.toHaveProperty("generationRef");
+  } finally {
+    fetcher.mockRestore();
+  }
+});
 
 it("both HTTP clients notify the session owner on expiry and retain ordinary access denials", async () => {
   const target = Object.assign(new EventTarget(), {
@@ -730,6 +802,154 @@ describe("identification run review-group read", () => {
         candidateVersion: 2,
         nodeId: "node-1",
         output,
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+});
+
+describe("治理评分来源解码", () => {
+  it("读取工程编制来源与精确条款，同时保留旧资料绑定", async () => {
+    const reference = (entityId: string, versionId: string) => ({ entityId, versionId });
+    const kindReference = (kind: string, entityId: string, versionId: string) => ({
+      kind,
+      reference: reference(entityId, versionId),
+    });
+    const inventoryRef = reference("inventory-1", "v2");
+    const rule = (ruleId: string, evidenceLocator: Record<string, unknown>) => ({
+      ruleId,
+      indicatorItem: `${ruleId}-indicator`,
+      applicabilityConditions: {
+        constructionMethod: ["shield"],
+        stratumCondition: ["soil"],
+        engineeringStage: ["construction"],
+      },
+      scoringThresholds: [{ thresholdId: "threshold-1", score: 5, operator: "gte", value: 10 }],
+      gradeIntervals: [{ grade: "level-1", lowerBound: 0, upperBound: 10 }],
+      exceptionClauses: [],
+      evidenceLocator,
+      ruleVersion: reference(ruleId, "v3"),
+      reviewStatus: "approved",
+    });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            kind: "read-definition-release",
+            releaseRef: kindReference("knowledge-release", "release-1", "v1"),
+            definitionRef: kindReference("knowledge-definition", "definition-1", "v1"),
+            definitionType: "structured-scoring-rule",
+            revisionRef: kindReference("knowledge-revision", "revision-1", "v1"),
+            effectiveFrom: NOW,
+            evidenceReferences: [],
+            body: {
+              definitionType: "structured-scoring-rule",
+              members: [
+                {
+                  indicatorName: "围岩变形",
+                  rule: rule("compiled-rule", {
+                    kind: "project-rule-clause",
+                    clauseInventoryRef: inventoryRef,
+                    clauseId: "clause-1",
+                  }),
+                  binding: {
+                    kind: "project-rule-compilation",
+                    sessionRef: kindReference("rule-compilation-session", "session-1", "v1"),
+                    draftRef: kindReference("project-rule-draft", "draft-1", "v1"),
+                    clauseInventoryRef: inventoryRef,
+                    clauseInventoryArtifactRef: kindReference(
+                      "content-artifact",
+                      "inventory-artifact-1",
+                      "v1",
+                    ),
+                    inputManifestRef: kindReference("content-artifact", "input-1", "v1"),
+                    sourceIds: ["material-1", "confirmed-text-1"],
+                    evidenceReferences: [
+                      {
+                        kind: "project-rule-clause",
+                        clauseInventoryRef: inventoryRef,
+                        clauseId: "clause-1",
+                      },
+                      {
+                        kind: "file",
+                        originalRef: kindReference("material-original", "material-1", "v1"),
+                        parseResultRef: kindReference("material-parse-result", "parse-1", "v1"),
+                        locator: {
+                          sourceSegmentId: "segment-7",
+                          location: { kind: "document", headingPath: ["第 3 章"] },
+                        },
+                      },
+                    ],
+                    agentTaskRef: {
+                      ...kindReference("agent-task", "agent-task-1", "v1"),
+                      taskType: "project-rule-compilation",
+                      triggerMode: "embedded",
+                      modelDeploymentRef: reference("model-1", "v1"),
+                      promptTemplateRef: reference("prompt-1", "v1"),
+                      toolPolicyRef: reference("tools-1", "v1"),
+                      budgetPolicyRef: reference("budget-1", "v1"),
+                      incrementSchemaRef: reference("increment-1", "v1"),
+                      validationPolicyRef: reference("validation-1", "v1"),
+                    },
+                    validationArtifactRef: kindReference(
+                      "content-artifact",
+                      "validation-artifact-1",
+                      "v1",
+                    ),
+                  },
+                },
+                {
+                  rule: rule("legacy-rule", { sourceSegmentId: "legacy-segment" }),
+                  binding: {
+                    sourceVersionRef: kindReference("source-version", "legacy-source", "v1"),
+                    evidenceReferences: [
+                      {
+                        locator: { sourceSegmentId: "legacy-segment" },
+                        sourceVersion: reference("legacy-source", "v1"),
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    try {
+      const release = await readKnowledgeRelease("project-1", {
+        kind: "knowledge-release",
+        reference: reference("release-1", "v1"),
+      });
+      expect(release.body.definitionType).toBe("structured-scoring-rule");
+      if (release.body.definitionType !== "structured-scoring-rule") return;
+      const [compiled, legacy] = release.body.members;
+      expect(compiled?.rule.evidenceLocator).toEqual({
+        kind: "project-rule-clause",
+        clauseInventoryRef: inventoryRef,
+        clauseId: "clause-1",
+      });
+      expect(compiled?.binding).toMatchObject({
+        kind: "project-rule-compilation",
+        sourceIds: ["material-1", "confirmed-text-1"],
+        evidenceReferences: [
+          { kind: "project-rule-clause", clauseId: "clause-1" },
+          { kind: "file", locator: { sourceSegmentId: "segment-7" } },
+        ],
+      });
+      expect(compiled?.binding).not.toHaveProperty("sourceVersionRef");
+      expect(legacy?.rule.evidenceLocator).toEqual({ sourceSegmentId: "legacy-segment" });
+      expect(legacy?.binding).toEqual({
+        sourceVersionRef: { entityId: "legacy-source", versionId: "v1" },
+        evidenceReferences: [
+          {
+            sourceSegmentId: "legacy-segment",
+            sourceVersionRef: { entityId: "legacy-source", versionId: "v1" },
+          },
+        ],
       });
     } finally {
       fetcher.mockRestore();

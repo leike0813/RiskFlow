@@ -33,7 +33,7 @@ import {
   WorkflowRunRefV1Schema,
 } from "@riskflow/contracts/ports";
 import {
-  IdentificationInputSnapshotV1Schema,
+  PersistedIdentificationInputSnapshotSchema,
   IdentificationStageResultV1Schema,
   IdentificationStageV1Schema,
 } from "@riskflow/contracts/workflows";
@@ -111,7 +111,7 @@ export const IdentificationGraphWorkPlanBodyV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   workPlanRef: IdentificationWorkPlanRefV1Schema,
   inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
-  inputSnapshot: IdentificationInputSnapshotV1Schema,
+  inputSnapshot: PersistedIdentificationInputSnapshotSchema,
   workItems: z.array(IdentificationGraphWorkItemV1Schema).min(1),
   excludedWorkItems: z.array(IdentificationGraphExcludedWorkItemV1Schema),
 });
@@ -361,7 +361,7 @@ export type IdentificationGraphResultRowV1 = z.infer<typeof IdentificationGraphR
 export const IdentificationGraphArtifactBodyV1Schema = z.discriminatedUnion("bodyKind", [
   z.strictObject({
     bodyKind: z.literal("input-snapshot"),
-    inputSnapshot: IdentificationInputSnapshotV1Schema,
+    inputSnapshot: PersistedIdentificationInputSnapshotSchema,
   }),
   z.strictObject({
     bodyKind: z.literal("work-plan"),
@@ -392,7 +392,7 @@ export type IdentificationGraphArtifactBodyV1 = z.infer<
 export interface IdentificationGraphWorkPlanReadV1 {
   readonly workPlanRef: IdentificationWorkPlanRefV1;
   readonly inputSnapshotRef: z.infer<typeof IdentificationInputSnapshotRefV1Schema>;
-  readonly inputSnapshot: z.infer<typeof IdentificationInputSnapshotV1Schema>;
+  readonly inputSnapshot: z.infer<typeof PersistedIdentificationInputSnapshotSchema>;
   readonly workItems: readonly {
     readonly workItemRef: z.infer<typeof IdentificationWorkItemRefV1Schema>;
     readonly nodeId: string;

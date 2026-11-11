@@ -678,19 +678,23 @@ export interface ReviewTaskRefView {
   readonly reference: VersionRef;
   readonly reviewType: string;
   readonly targetRef: KindRef;
-  readonly waitingRunRef: KindRef;
+  readonly waitingRunRef?: KindRef;
 }
 
 const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
   const record = asRecord(value);
   const kind = asString(record.kind);
   if (kind !== "review-task") throw drift();
+  if (record.waitingRunRef === undefined && record.reviewType !== "knowledge-revision")
+    throw drift();
   return {
     kind,
     reference: asVersionRef(record.reference),
     reviewType: asString(record.reviewType),
     targetRef: asKindRef(record.targetRef),
-    waitingRunRef: asKindRef(record.waitingRunRef),
+    ...(record.waitingRunRef === undefined
+      ? {}
+      : { waitingRunRef: asKindRef(record.waitingRunRef) }),
   };
 };
 

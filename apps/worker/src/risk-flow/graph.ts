@@ -85,6 +85,7 @@ import {
   workflowGraphInvocationIdV1,
 } from "@riskflow/core/workflow";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
+import type { AssessmentGraphEntryModeV1 as AssessmentEntryModeV1 } from "../assessment/graph.js";
 
 /** 运行上下文在 LangGraph `configurable` 中的稳定键（与其它模块同形，不共用取值）。 */
 export const RISK_FLOW_GRAPH_RUN_CONFIG_KEY_V1 = "riskflowRiskFlowGraphRunV1" as const;
@@ -774,8 +775,20 @@ export const identificationStartCommandFor = (input: {
 };
 
 /** 评估子运行入口模式：识别入口派生的子运行按逐风险评估进入（design D-02）。 */
-export const assessmentEntryModeFor = (entryMode: WorkflowEntryModeV1): WorkflowEntryModeV1 =>
-  entryMode === "identify-and-assess" ? "assess" : entryMode;
+export const assessmentEntryModeFor = (entryMode: WorkflowEntryModeV1): AssessmentEntryModeV1 => {
+  switch (entryMode) {
+    case "identify-and-assess":
+      return "assess";
+    case "project-rule-compilation":
+      throw new TypeError("ASSESSMENT_ENTRY_MODE_UNSUPPORTED:project-rule-compilation");
+    case "assess":
+    case "reassess":
+    case "historical-backfill":
+    case "forecast-response":
+    case "record-response-feedback":
+      return entryMode;
+  }
+};
 
 /** 评估子运行启动命令：每条已验收风险版本恰一个身份，重复事件重放同一身份（design D-02）。 */
 export const assessmentStartCommandFor = (input: {
@@ -838,10 +851,11 @@ export const segmentedAssessmentStartCommandFor = (input: {
   readonly run: RiskFlowGraphRunContextV1;
 }): Parameters<WorkflowGraphRuntimePortV1["start"]>[0] => {
   const pairing = input.run.pairing[0];
+  const entryMode = assessmentEntryModeFor(input.run.entryMode);
   const identity = segmentedAssessmentSubRunIdentityFor({
     projectId: input.run.projectId,
     parentRunRef: input.run.runRef,
-    entryMode: input.run.entryMode,
+    entryMode,
     entryIdentity: input.run.entryIdentity,
   });
   const commandId = `c30-assessment-start:${identity.runRef.reference.versionId}`;
@@ -860,12 +874,12 @@ export const segmentedAssessmentStartCommandFor = (input: {
     retryPolicyRef: input.run.retryPolicyRef,
     runRef: identity.runRef,
     threadId: identity.threadId,
-    entryMode: input.run.entryMode,
+    entryMode,
     // 子运行按自己携带的冻结集声明入口身份，不照抄父运行的入口身份：恢复推进后父运行的冻结
     // 引用会合法增长（如采纳决定引用），照抄会让「身份 ↔ 冻结集」不再自洽，恢复推进时必被
     // 子运行按契约拒绝。运行身份仍由父运行与父入口身份派生，不受此影响。
     entryIdentity: workflowEntryIdentityFor({
-      entryMode: input.run.entryMode,
+      entryMode,
       projectId: input.run.projectId,
       frozenRefs: input.run.frozenRefs,
       ...(input.run.reassessmentEntry === undefined
@@ -1596,8 +1610,8 @@ const reviewWaitingMatchesRun = (input: {
 }): boolean =>
   input.runRefs.some(
     (runRef) =>
-      input.reviewTaskRef.waitingRunRef.reference.entityId === runRef.reference.entityId &&
-      input.reviewTaskRef.waitingRunRef.reference.versionId === runRef.reference.versionId,
+      input.reviewTaskRef.waitingRunRef?.reference.entityId === runRef.reference.entityId &&
+      input.reviewTaskRef.waitingRunRef?.reference.versionId === runRef.reference.versionId,
   );
 
 const aggregateAssessmentSubRuns = async (input: {

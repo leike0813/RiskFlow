@@ -8,6 +8,7 @@ import {
   DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
   DocumentParserError,
   parseDraftDocument,
+  parseMaterialDocument,
   parseCsv,
   parseDocx,
   parseStructuredDocument,
@@ -162,6 +163,42 @@ describe("structured document format adapters", () => {
       projectId: "project_1",
       mediaType: "text/csv",
     });
+  });
+
+  it("parses a public material body with its real binding and no project or draft identity", async () => {
+    const bytes = new TextEncoder().encode("测点,值\nP1,1.2\n");
+    const binding = {
+      ownerScope: { kind: "system" as const },
+      materialId: "material_1",
+      originalRef: {
+        kind: "material-original" as const,
+        reference: { entityId: "original_1", versionId: "1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result" as const,
+        reference: { entityId: "parse_1", versionId: "1" },
+      },
+      sourceArtifactRef: {
+        kind: "content-artifact" as const,
+        reference: { entityId: "original_1", versionId: `sha256:${"d".repeat(64)}` },
+      },
+      parserRef: { entityId: "mineru-deployment", versionId: "v1" },
+      policyRef: { entityId: "document-conversion-policy", versionId: "1" },
+    };
+
+    const outcome = await parseMaterialDocument({
+      binding,
+      bytes,
+      mediaType: "text/csv",
+      fileName: "公共观测.csv",
+    });
+
+    expect(DraftParsedDocumentBodyV1Schema.parse(outcome.parsedBody)).toEqual(outcome.parsedBody);
+    expect(outcome.parsedBody).not.toHaveProperty("sourceVersionRef");
+    expect(outcome.parsedBody.blocks.some((block) => block.text === "P1")).toBe(true);
+    expect(outcome.diagnostic).toMatchObject({ parser: "csv", materialBinding: binding });
+    expect(JSON.stringify(outcome.diagnostic)).not.toContain("draftRef");
+    expect(JSON.stringify(outcome.diagnostic)).not.toContain("projectId");
   });
 
   it("preserves horizontal and vertical DOCX cell spans and rejects orphan continuations", async () => {

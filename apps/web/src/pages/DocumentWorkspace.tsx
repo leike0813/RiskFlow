@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
 import { SourceVersionRefV1Schema, type SourceVersionRefV1 } from "@riskflow/contracts/ports";
+import { MaterialMetadataInputV1Schema } from "@riskflow/contracts/materials";
 import {
   SOURCE_IMPORT_LIMITS_V1,
   type SourceDocumentBlockV1,
@@ -1831,9 +1832,7 @@ function Workspace() {
         width={500}
       >
         <form className="dw-metadata" onSubmit={(event) => event.preventDefault()}>
-          <p className="dw-drawer-copy">
-            {editingFormal ? "保存后生成新版本，历史版本保持可读。" : "留空字段沿用原值。"}
-          </p>
+          {!editingFormal && <p className="dw-drawer-copy">留空字段沿用原值。</p>}
           {(editingFormal || selectedDrafts.length === 1) && (
             <label>
               资料名称
@@ -1905,7 +1904,7 @@ function Workspace() {
               aria-label="交付时间"
               type="datetime-local"
               value={localTime(metadata.occurredAt)}
-              disabled={!writable}
+              disabled={!writable || editingFormal}
               onChange={(event) =>
                 setField(
                   "occurredAt",
@@ -1921,7 +1920,7 @@ function Workspace() {
               aria-label="覆盖业务区段"
               value={metadata.spatialScopeRef?.reference.entityId}
               placeholder="选择覆盖区段"
-              disabled={!writable}
+              disabled={!writable || editingFormal}
               options={
                 base.state.kind === "ready"
                   ? base.state.value.scopes.items.map((scope) => ({
@@ -1957,7 +1956,7 @@ function Workspace() {
               () => {
                 if (!sourceRef || !item) throw new Error("SOURCE_REQUIRED");
                 const revisionMetadata = withDocumentFileName(
-                  mergeMetadata(item.metadata, metadata),
+                  { ...item.metadata, ...metadata },
                   item.fileName ?? item.name,
                 );
                 return plan(
@@ -1966,7 +1965,8 @@ function Workspace() {
                       prepareSourceImport(projectId!, {
                         kind: "revise-source",
                         sourceVersionRef: sourceRef,
-                        metadata: revisionMetadata,
+                        expectedRevision: item.revision,
+                        metadata: MaterialMetadataInputV1Schema.strip().parse(revisionMetadata),
                       }),
                     ],
                   },

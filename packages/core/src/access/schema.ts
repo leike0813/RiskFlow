@@ -112,10 +112,18 @@ export const ResetPasswordCommandV1Schema = z.strictObject({
   password: PasswordV1Schema,
 });
 
+export const ReviseMaterialLibraryGrantCommandV1Schema = z.strictObject({
+  kind: z.literal("revise-material-library-grant"),
+  ...commandIdentity,
+  accountId: IdentifierSchema,
+  canMaintain: z.boolean(),
+});
+
 export const IdentityAdministrationCommandV1Schema = z.discriminatedUnion("kind", [
   CreateAccountCommandV1Schema,
   DisableAccountCommandV1Schema,
   ResetPasswordCommandV1Schema,
+  ReviseMaterialLibraryGrantCommandV1Schema,
 ]);
 export type IdentityAdministrationCommandV1 = z.infer<typeof IdentityAdministrationCommandV1Schema>;
 

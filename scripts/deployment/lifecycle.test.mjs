@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { setTimeout } from "node:timers";
 
 import { describe, expect, it, vi } from "vitest";
+import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
 
 import {
   CLOSED_OUTBOX_EVENT_TYPES_V1,
@@ -23,6 +24,9 @@ const event = (eventType) => ({ eventId: `evt-${eventType}`, eventType });
 
 describe("Outbox 事件闭合清单", () => {
   it("每个已知事件逐项登记，未知事件失败且不静默吞掉", () => {
+    expect(new Set(CLOSED_OUTBOX_EVENT_TYPES_V1)).toEqual(
+      new Set(DomainEventV1Schema.options.map((schema) => schema.shape.eventType.value)),
+    );
     for (const eventType of CLOSED_OUTBOX_EVENT_TYPES_V1) {
       const plan = deliveryPlanV1(eventType);
       expect(plan.eventType).toBe(eventType);
@@ -34,7 +38,14 @@ describe("Outbox 事件闭合清单", () => {
   it("无后台消费者的事件显式登记，ack 不删除事件", async () => {
     const registry = new OutboxDispatchRegistryV1();
     // 任务关闭是 C26 新写入的 Outbox 事实，正式 Worker 不能因缺消费者而失败。
-    for (const eventType of ["warning.warning-acknowledged.v1", "warning.task-closed.v1"]) {
+    for (const eventType of [
+      "warning.warning-acknowledged.v1",
+      "warning.task-closed.v1",
+      "materials.material-parse-completed.v1",
+      "knowledge.project-rule-set-published.v1",
+      "knowledge.project-rule-set-source-invalidated.v1",
+      "engineering.monitoring-delivery-recorded.v1",
+    ]) {
       const plan = deliveryPlanV1(eventType);
       expect(plan.consumerName).toBe(NO_BACKGROUND_CONSUMER);
       expect(plan.hasBackgroundConsumer).toBe(false);
@@ -89,6 +100,11 @@ describe("Outbox 事件闭合清单", () => {
       "engineering.source-import-processing-requested.v1",
       "identification.risk-record-accepted.v1",
       "knowledge.identification-basis-published.v1",
+      "materials.material-adoption-changed.v1",
+      "materials.material-catalog-changed.v1",
+      "materials.material-index-requested.v1",
+      "materials.material-parse-corrected.v1",
+      "materials.material-publication-changed.v1",
       "review.review-resolved.v1",
       "warning.warning-recorded.v1",
     ]);
@@ -121,6 +137,52 @@ describe("Outbox 事件闭合清单", () => {
     const failed = await silent.dispatch(event("knowledge.identification-basis-published.v1"));
     expect(failed.status).toBe("failed");
     expect(failed.durableReceipt).toBeNull();
+  });
+
+  it.each([
+    "materials.material-catalog-changed.v1",
+    "materials.material-adoption-changed.v1",
+    "materials.material-publication-changed.v1",
+    "materials.material-parse-corrected.v1",
+  ])("资料影响事件 %s 等待真实消费者回执", async (eventType) => {
+    const registry = new OutboxDispatchRegistryV1();
+    expect(deliveryPlanV1(eventType)).toMatchObject({
+      consumerName: "project-rule-source-impact",
+      hasBackgroundConsumer: true,
+    });
+    await expect(registry.dispatch(event(eventType))).rejects.toThrow();
+    const receipt = {
+      resultRef: {
+        kind: "material-item",
+        reference: { entityId: "synthetic-material", versionId: "1" },
+      },
+      replayed: false,
+    };
+    registry.register(eventType, "project-rule-source-impact", async () => receipt);
+    expect(await registry.dispatch(event(eventType))).toMatchObject({
+      status: "acknowledged",
+      durableReceipt: receipt,
+      backgroundConsumerAbsent: false,
+    });
+  });
+
+  it("公共索引请求等待独立投影消费者回执，缺少消费者保持非就绪", async () => {
+    const eventType = "materials.material-index-requested.v1";
+    const consumerName = "materials-publication-retrieval-projection.v1";
+    expect(deliveryPlanV1(eventType)).toEqual({
+      eventType,
+      consumerName,
+      hasBackgroundConsumer: true,
+    });
+    const registry = new OutboxDispatchRegistryV1();
+    expect(registry.missingConsumers()).toContain(eventType);
+    await expect(registry.dispatch(event(eventType))).rejects.toThrow(/not bound/);
+    registry.register(eventType, consumerName, async () => ({ receipt: "indexed" }));
+    expect(await registry.dispatch(event(eventType))).toMatchObject({
+      status: "acknowledged",
+      consumerName,
+      durableReceipt: { receipt: "indexed" },
+    });
   });
 
   it("全部绑定后进入就绪", () => {

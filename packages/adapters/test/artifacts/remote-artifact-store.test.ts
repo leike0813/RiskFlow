@@ -8,6 +8,7 @@ import {
   type ArtifactReadRequestV1,
 } from "@riskflow/core/artifacts";
 import { afterEach, describe, expect, it } from "vitest";
+import { createMaterialArtifactAuthorizationVerifierV1 } from "../../src/auth/deployment-authorization.js";
 
 import {
   ARTIFACT_STREAM_FRAME_V1,
@@ -156,8 +157,8 @@ const startStreamFixture = async (
   const fixture = await startArtifactFixture();
   fixtures.push(fixture);
   const allow: ArtifactAuthorizationVerifierV1 = {
-    verifyPut: async () => verifier?.verifyPut?.() ?? true,
-    verifyOpen: async () => verifier?.verifyOpen?.() ?? true,
+    verifyPut: async (command) => verifier?.verifyPut?.(command) ?? true,
+    verifyOpen: async (request) => verifier?.verifyOpen?.(request) ?? true,
   };
   const service = createArtifactStreamServiceV1({
     store: fixture.store,
@@ -236,20 +237,90 @@ describe("帧协议", () => {
 });
 
 describe("跨 VM put", () => {
+  it("公共资料权限决定跨流保留，当前撤权在读正文前拒绝", async () => {
+    let active = true;
+    const seen: string[][] = [];
+    const verifier = createMaterialArtifactAuthorizationVerifierV1(
+      {
+        async verifyMaterialAccessDecision(decision) {
+          seen.push(decision.materialIds);
+          return active;
+        },
+      },
+      { verifyPut: async () => false, verifyOpen: async () => false },
+    );
+    const { client } = await startStreamFixture(verifier);
+    const content = encoder.encode("公共资料原件");
+    const context = AuthorizationContextV1Schema.parse({
+      ...authorization(),
+      projectId: "riskflow-system",
+      grantedCapabilities: ["material-library.maintain"],
+      spatialScopeRefs: [],
+      sourceAccessGrantRefs: [],
+    });
+    const decision = {
+      schemaVersion: "1" as const,
+      context,
+      ownerScope: { kind: "system" as const },
+      materialIds: ["remote-material"],
+      capability: "material-library.maintain" as const,
+    };
+    const result = await client.put(
+      ArtifactPutCommandV1Schema.parse({
+        ...putCommand("public-stream", content),
+        projectId: "riskflow-system",
+        authorization: context,
+        requiredCapability: "material-library.maintain",
+        materialAccessDecisions: [decision],
+      }),
+      textChunks("公共资料原件"),
+    );
+    const request = ArtifactReadRequestV1Schema.parse({
+      ...readRequest("public-stream-read", result.artifactRef.reference),
+      projectId: "riskflow-system",
+      authorization: context,
+      requiredCapability: "material-library.maintain",
+      materialAccessDecisions: [decision],
+    });
+    const handle = await client.open(request);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of handle.content) chunks.push(chunk);
+    await handle.completed;
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from(content));
+    expect(seen).toEqual([["remote-material"], ["remote-material"]]);
+    active = false;
+    await expect(client.open(request)).rejects.toThrow(ArtifactStreamError);
+  }, 180_000);
+
   it("写入后沿原身份读回并返回真实 C04 结果", async () => {
     const { client } = await startStreamFixture();
     const content = encoder.encode("变径盾构 站隧一体化 风险资料");
-    const result = await client.put(
-      putCommand("remote-1", content),
-      textChunks("变径盾构 站隧一体化 风险资料"),
-    );
+    const command = ArtifactPutCommandV1Schema.parse({
+      ...putCommand("remote-1", content),
+      evidenceReferences: [
+        {
+          kind: "interface",
+          sourceRef: { entityId: "monitoring-api", versionId: "1" },
+          deliveryRef: {
+            kind: "monitoring-delivery",
+            reference: { entityId: "interface-batch", versionId: "1" },
+          },
+          recordKey: "sample-1",
+        },
+      ],
+    });
+    const result = await client.put(command, textChunks("变径盾构 站隧一体化 风险资料"));
     expect(result.manifest.content.byteLength).toBe(content.byteLength);
+    expect(result.manifest.evidenceReferences).toEqual(command.evidenceReferences);
+    const opened = await client.open(readRequest("remote-1-v2", result.artifactRef.reference));
+    let byteLength = 0;
+    for await (const chunk of opened.content) byteLength += chunk.byteLength;
+    await opened.completed;
+    expect(byteLength).toBe(content.byteLength);
+    expect(opened.manifest.evidenceReferences).toEqual(command.evidenceReferences);
 
     // 重试沿原 commandId/idempotencyKey，必须是同一次已成立的写入。
-    const replay = await client.put(
-      putCommand("remote-1", content),
-      textChunks("变径盾构 站隧一体化 风险资料"),
-    );
+    const replay = await client.put(command, textChunks("变径盾构 站隧一体化 风险资料"));
     expect(replay.artifactRef).toEqual(result.artifactRef);
     expect(replay.replayed).toBe(true);
   }, 180_000);

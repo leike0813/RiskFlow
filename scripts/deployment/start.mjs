@@ -24,6 +24,12 @@ import {
   SourceDocumentReaderV1,
 } from "../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../packages/adapters/dist/engineering-data/workspace/index.js";
+import {
+  PostgresMaterialStoreV1,
+  PostgresMaterialCatalogWriterV1,
+} from "../../packages/adapters/dist/materials/index.js";
+import { PostgresMaterialPublicationReaderV1 } from "../../packages/adapters/dist/knowledge-governance/index.js";
+import { MaterialCatalogServiceV1 } from "../../packages/core/dist/materials/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
 import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
 import {
@@ -36,6 +42,7 @@ import {
   IdentificationGraphStateV1Schema,
   AssessmentGraphStateV1Schema,
   RiskFlowGraphStateV1Schema,
+  ProjectRuleCompilationGraphStateV1Schema,
 } from "../../packages/contracts/dist/workflows/index.js";
 import {
   CheckpointRuntimeContextV1Schema,
@@ -46,6 +53,7 @@ import {
   createAgentRuntimeRunner,
   KnowledgeAuthoringRunner,
   consumeWarningRecordedForInAppNotification,
+  createProjectRuleSourceImpactConsumerV1,
 } from "../../apps/worker/dist/index.js";
 import {
   AgentTaskDefinitionRegistry,
@@ -67,6 +75,8 @@ import {
 } from "./composition/assessment.mjs";
 import { createDeploymentCalibrationTaskPortV1 } from "./composition/calibration-task.mjs";
 import { createDeploymentSourceIngestionV1 } from "./composition/source-ingestion.mjs";
+import { createDeploymentProjectRulesV1 } from "./composition/project-rules.mjs";
+import { createDeploymentMaterialsV1 } from "./composition/materials.mjs";
 import {
   createDeploymentRiskFlowV1,
   createDeploymentHumanDecisionFeedbackV1,
@@ -97,7 +107,10 @@ import {
   createPostgresIdempotentConsumer,
   createPostgresOutbox,
 } from "../../packages/adapters/dist/postgres/index.js";
-import { AccessServiceError } from "../../packages/core/dist/access/index.js";
+import {
+  AccessServiceError,
+  MaterialAccessDecisionV1Schema,
+} from "../../packages/core/dist/access/index.js";
 import {
   createPostgresLocalIdentityAccess,
   createDeploymentAuthorizationAdapterV1,
@@ -130,9 +143,16 @@ import {
   createDeploymentSecretFileLoaderV1,
   DeploymentPolicyCatalogV1Schema,
   createDeploymentPolicyCatalogReaderV1,
-  DeploymentRetrievalDatasetV1Schema,
+  PersistedDeploymentRetrievalDatasetSchema,
 } from "../../packages/adapters/dist/deployment/index.js";
-import { HybridRetrievalAcceptanceReportV1Schema } from "../../packages/core/dist/retrieval/index.js";
+import {
+  HybridRetrievalAcceptanceReportV1Schema,
+  normalizeRetrievalMembersV2,
+  retrievalSharedCollectionNameFor,
+  authorizationScopeDigest,
+  retrievalMemberText,
+  reconcileDualIndexManifest,
+} from "../../packages/core/dist/retrieval/index.js";
 import {
   PostgresRetrievalAdapter,
   QdrantRetrievalProjection,
@@ -171,6 +191,32 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
     throw new TypeError("DEPLOYMENT_POLICY_CATALOG_IDENTITY_MISMATCH");
   }
   const reader = createDeploymentPolicyCatalogReaderV1(catalog);
+  let publicRetrieval;
+  if (config.publicRetrieval) {
+    const policy = reader.resolve({
+      projectId: "riskflow-system",
+      policyType: "hybrid-retrieval",
+      policyRef: config.publicRetrieval.policyRef,
+    });
+    const acceptance = reader.resolve({
+      projectId: "riskflow-system",
+      policyType: "retrieval-acceptance",
+      policyRef: policy.acceptancePolicyRef,
+    });
+    const deployment = config.models.find(({ config: model }) =>
+      sameRef(model.deploymentRef, policy.modelDeploymentRef),
+    );
+    if (
+      !deployment?.config.capabilities.includes("embed") ||
+      deployment.config.embeddingDimensions !== policy.dense.dimensions
+    )
+      throw new TypeError("DEPLOYMENT_POLICY_MODEL_MISMATCH");
+    publicRetrieval = Object.freeze({
+      policy,
+      acceptance,
+      budgetPolicyRef: config.publicRetrieval.budgetPolicyRef,
+    });
+  }
   const projects = new Map();
   for (const binding of config.projectBindings) {
     requireSameRef(binding.policyCatalogRef, catalog.catalogRef);
@@ -239,6 +285,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
       policies["response-agent"]?.budgetPolicy,
       policies.calibration?.budgetPolicy,
       policies["assessment-scoring"]?.budgetPolicy,
+      policies["project-rule-compilation"]?.budgetPolicy,
     ]) {
       if (agent !== undefined) requireModel(agent.modelDeploymentRef, "completeStructured");
     }
@@ -251,6 +298,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
     "response-agent",
     "calibration",
     "assessment-scoring",
+    "project-rule-compilation",
   ];
   for (const policyType of sharedKinds) {
     const bodies = [...projects.values()].map(({ policies }) => {
@@ -266,6 +314,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
   }
   return {
     reader,
+    publicRetrieval,
     downstreamAuthorization: Object.freeze({
       policyRef: Object.freeze(catalog.downstreamAuthorization.policyRef),
       bindings: Object.freeze(
@@ -342,11 +391,15 @@ export const loadDeploymentRetrievalDatasetsV1 = async (input, policies) => {
       64 * 1024 * 1024,
       "DEPLOYMENT_RETRIEVAL_DATASET_FILE_INVALID",
     );
-    const dataset = DeploymentRetrievalDatasetV1Schema.parse(
+    const dataset = PersistedDeploymentRetrievalDatasetSchema.parse(
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
     );
     if (
-      dataset.projectId !== binding.projectId ||
+      (dataset.schemaVersion === "1"
+        ? dataset.projectId
+        : dataset.ownerScope.kind === "system"
+          ? "riskflow-system"
+          : dataset.ownerScope.projectId) !== binding.projectId ||
       !sameRef(dataset.datasetRef, binding.datasetRef) ||
       (config.purpose === "production" && dataset.syntheticSample)
     ) {
@@ -359,89 +412,330 @@ export const loadDeploymentRetrievalDatasetsV1 = async (input, policies) => {
     if (
       !datasets.some(
         (dataset) =>
-          dataset.projectId === binding.projectId && sameRef(dataset.datasetRef, policy.datasetRef),
+          (dataset.schemaVersion === "1"
+            ? dataset.projectId
+            : dataset.ownerScope.kind === "system"
+              ? "riskflow-system"
+              : dataset.ownerScope.projectId) === binding.projectId &&
+          sameRef(dataset.datasetRef, policy.datasetRef),
       )
     )
       throw new TypeError("DEPLOYMENT_RETRIEVAL_DATASET_BINDING_MISSING");
   }
+  if (
+    policies.publicRetrieval &&
+    !datasets.some(
+      (dataset) =>
+        dataset.schemaVersion === "2" &&
+        dataset.ownerScope.kind === "system" &&
+        sameRef(dataset.datasetRef, policies.publicRetrieval.acceptance.datasetRef),
+    )
+  )
+    throw new TypeError("DEPLOYMENT_RETRIEVAL_DATASET_BINDING_MISSING");
   return datasets;
 };
 
 /** 报告保存成功才可返回门禁结果；正文只使用原报告 Schema。 */
-export const createDeploymentRetrievalReportWriterV1 = (config) => async (input) => {
-  const report = HybridRetrievalAcceptanceReportV1Schema.parse(input);
-  const directory = join(config.localRoots.logRoot, "retrieval-quality");
-  await assertControlledPathV1(dirname(config.localRoots.logRoot), config.localRoots.logRoot);
-  try {
-    await mkdir(directory, { mode: 0o700 });
-    const root = await open(config.localRoots.logRoot, constants.O_RDONLY | constants.O_DIRECTORY);
+export const createDeploymentRetrievalReportWriterV1 =
+  (config) => async (input, qualityContext) => {
+    const report = HybridRetrievalAcceptanceReportV1Schema.parse(input);
+    const directory = join(config.localRoots.logRoot, "retrieval-quality");
+    await assertControlledPathV1(dirname(config.localRoots.logRoot), config.localRoots.logRoot);
     try {
-      await root.sync();
-    } finally {
-      await root.close();
-    }
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-  }
-  await assertControlledPathV1(config.localRoots.logRoot, directory);
-  const id = randomUUID();
-  const temporary = join(directory, `.${id}.tmp`);
-  const target = join(directory, `${id}.json`);
-  try {
-    const file = await open(temporary, "wx", 0o600);
-    try {
-      await file.writeFile(
-        `${JSON.stringify({
-          schemaVersion: 1,
-          instanceId: config.instanceId,
-          releaseId: config.releaseId,
-          configRef: config.configRef,
-          report,
-        })}\n`,
-        "utf8",
+      await mkdir(directory, { mode: 0o700 });
+      const root = await open(
+        config.localRoots.logRoot,
+        constants.O_RDONLY | constants.O_DIRECTORY,
       );
-      await file.sync();
-    } finally {
-      await file.close();
+      try {
+        await root.sync();
+      } finally {
+        await root.close();
+      }
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
     }
-    await rename(temporary, target);
-    const parent = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+    await assertControlledPathV1(config.localRoots.logRoot, directory);
+    const id = randomUUID();
+    const temporary = join(directory, `.${id}.tmp`);
+    const target = join(directory, `${id}.json`);
     try {
-      await parent.sync();
-    } finally {
-      await parent.close();
+      const file = await open(temporary, "wx", 0o600);
+      try {
+        await file.writeFile(
+          `${JSON.stringify({
+            schemaVersion: 1,
+            instanceId: config.instanceId,
+            releaseId: config.releaseId,
+            configRef: config.configRef,
+            report,
+            ...(qualityContext ? { qualityContext } : {}),
+          })}\n`,
+          "utf8",
+        );
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, target);
+      const parent = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined);
+      throw error;
     }
-  } catch (error) {
-    await unlink(temporary).catch(() => undefined);
-    throw error;
-  }
-};
+  };
 
 export const createDeploymentRetrievalQualityGateV1 = ({
   foundation,
   policies,
   datasets,
   modelGateway,
+  materials,
+  readKnowledge,
 }) => {
   const { config } = foundation;
-  const budgetPolicyRef = config.projectBindings[0].retrievalBudgetPolicyRef;
+  const budgetPolicyRef =
+    config.projectBindings[0]?.retrievalBudgetPolicyRef ??
+    policies.publicRetrieval?.budgetPolicyRef;
   if (
     config.projectBindings.some(
       (binding) => !sameRef(binding.retrievalBudgetPolicyRef, budgetPolicyRef),
     )
   )
     throw new TypeError("DEPLOYMENT_IDENTIFICATION_RETRIEVAL_BUDGET_POLICY_MISMATCH");
+  const generationStore = new PostgresRetrievalAdapter({
+    db: foundation.runtime.db,
+    transactionUnit: foundation.transactionUnit,
+  });
+  const projection = new QdrantRetrievalProjection(config.qdrant);
+  const shared = materials
+    ? {
+        budgetPolicyRef: policies.publicRetrieval?.budgetPolicyRef,
+        async readBenchmark({ dataset, policy, input, transactionContext, signal }) {
+          signal?.throwIfAborted();
+          const current = await generationStore.readExactGeneration(
+            input.generationRef,
+            transactionContext,
+          );
+          if (!current || current.schemaVersion !== "2")
+            throw new TypeError("DEPLOYMENT_BENCHMARK_INPUT_MISSING");
+          const materialRoot = await foundation.access.readMaterialAccessDecision(
+            current.authorizationContextRef,
+          );
+          const actorId = current.createdBy;
+          const corpora = [],
+            materialAccessDecisions = [],
+            parentArtifactRefs = [];
+          let authorization =
+            dataset.ownerScope.kind === "project"
+              ? (
+                  await foundation.access.authorizeBusinessAction({
+                    actorId,
+                    projectId: dataset.ownerScope.projectId,
+                    capability: "knowledge-modeling.retrieve",
+                    branch: "knowledge-modeling.hybrid-evidence",
+                    invocationId: `benchmark:${input.generationRef.reference.versionId}:${dataset.ownerScope.projectId}`,
+                    requestedSpatialScopeRefs: [],
+                    requestedSourceVersionRefs: [],
+                  })
+                ).context
+              : undefined;
+          for (const source of dataset.sources) {
+            signal?.throwIfAborted();
+            let members;
+            let sourceAuthorization;
+            if (source.kind === "published-material") {
+              const read = await materials.retrievalSource.readExact({
+                publicationRef: source.publicationRef,
+                principal: { actorId },
+                invocationId: `benchmark:${input.generationRef.reference.versionId}:${source.materialId}`,
+                policy,
+              });
+              if (!isDeepStrictEqual(read.source, source))
+                throw new TypeError("DEPLOYMENT_BENCHMARK_SOURCE_DRIFT");
+              authorization ??= read.authorization;
+              sourceAuthorization = read.authorization;
+              materialAccessDecisions.push(...read.materialAccessDecisions);
+              parentArtifactRefs.push(...read.parentArtifactRefs);
+              members = read.members;
+            } else {
+              if (source.ownerScope.kind !== "project")
+                throw new TypeError("DEPLOYMENT_BENCHMARK_KNOWLEDGE_OWNER");
+              sourceAuthorization = authorization;
+              members = await readKnowledge({ source, authorization: sourceAuthorization });
+            }
+            corpora.push({ source, members, authorization: sourceAuthorization });
+          }
+          const uniqueArtifactRefs = [
+            ...new Map(
+              parentArtifactRefs.map((ref) => [
+                `${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`,
+                ref,
+              ]),
+            ).entries(),
+          ]
+            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+            .map(([, ref]) => ref);
+          if (materialRoot && dataset.ownerScope.kind === "project")
+            throw new TypeError("DEPLOYMENT_BENCHMARK_OWNER_MISMATCH");
+          if (dataset.ownerScope.kind === "system") {
+            if (dataset.sources.some((source) => source.kind !== "published-material"))
+              throw new TypeError("DEPLOYMENT_BENCHMARK_OWNER_MISMATCH");
+            const aggregate = await foundation.access.authorizeMaterialBusinessAction({
+              principal: { actorId },
+              ownerScope: { kind: "system" },
+              capability: "material-library.read",
+              materialIds: [...new Set(dataset.sources.map((source) => source.materialId))],
+              requestedArtifactRefs: uniqueArtifactRefs,
+              invocationId: `benchmark-scope:${input.generationRef.reference.versionId}`,
+            });
+            authorization = aggregate.context;
+            materialAccessDecisions.splice(0, materialAccessDecisions.length, aggregate);
+          }
+          if (!authorization) throw new TypeError("DEPLOYMENT_BENCHMARK_AUTHORIZATION_MISSING");
+          const manifests = [],
+            generationRefs = [];
+          let memberCount = 0;
+          for (const corpus of corpora) {
+            signal?.throwIfAborted();
+            const normalized = normalizeRetrievalMembersV2({
+              identity: {
+                source: corpus.source,
+                policyRef: policy.policyRef,
+                modelDeploymentRef: policy.modelDeploymentRef,
+                projectionCompatibilityRef: policy.projectionCompatibilityRef,
+              },
+              policy,
+              authorizationScopeDigest: authorizationScopeDigest(corpus.authorization),
+              members: corpus.members,
+            });
+            if (normalized.kind !== "succeeded")
+              throw new TypeError("DEPLOYMENT_BENCHMARK_SOURCE_INVALID");
+            memberCount += normalized.manifest.members.length;
+            if (memberCount > policy.memberLimit)
+              throw new RangeError("DEPLOYMENT_BENCHMARK_MEMBER_LIMIT");
+            const collectionName = retrievalSharedCollectionNameFor(policy);
+            const generationRef = normalized.manifest.generationRef;
+            const inspect = () =>
+              projection.inspectSharedGeneration({
+                collectionName,
+                generationRef,
+                pageSize: Math.min(policy.memberLimit, 256),
+                maxPoints: policy.memberLimit,
+              });
+            let observed = await inspect();
+            if (
+              !reconcileDualIndexManifest({
+                projectId: authorization.projectId,
+                expected: normalized.manifest,
+                observed,
+              }).consistent
+            ) {
+              const denseVectors = [];
+              for (
+                let offset = 0;
+                offset < normalized.points.length;
+                offset += policy.memberBatchLimit
+              ) {
+                signal?.throwIfAborted();
+                const batch = normalized.points.slice(offset, offset + policy.memberBatchLimit);
+                const issuedAt = new Date();
+                const capability = authorization.grantedCapabilities.includes(
+                  "knowledge-modeling.retrieve",
+                )
+                  ? "knowledge-modeling.retrieve"
+                  : "material-library.read";
+                const result = await modelGateway.embed(
+                  EmbeddingRequestV1Schema.parse({
+                    schemaVersion: "1",
+                    invocationId: `benchmark-embed:${randomUUID()}`,
+                    idempotencyKey: `benchmark-embed:${randomUUID()}`,
+                    projectId: authorization.projectId,
+                    actorId: authorization.actorId,
+                    authorization,
+                    requiredCapability: capability,
+                    issuedAt: issuedAt.toISOString(),
+                    deadlineAt: new Date(
+                      issuedAt.getTime() + policy.embeddingTimeoutMs,
+                    ).toISOString(),
+                    modelDeploymentRef: policy.modelDeploymentRef,
+                    budgetPolicyRef:
+                      dataset.ownerScope.kind === "system"
+                        ? policies.publicRetrieval.budgetPolicyRef
+                        : budgetPolicyRef,
+                    parentArtifactRefs: [],
+                    evidenceReferences: [],
+                    ...(materialAccessDecisions.length ? { materialAccessDecisions } : {}),
+                    texts: batch.map((point) => point.text),
+                    maxInputBytes: policy.memberByteLimit,
+                    maxBatchItems: policy.memberBatchLimit,
+                  }),
+                  AbortSignal.any([
+                    AbortSignal.timeout(policy.embeddingTimeoutMs),
+                    ...(signal ? [signal] : []),
+                  ]),
+                );
+                if (
+                  result.dimensions !== policy.dense.dimensions ||
+                  result.vectors.length !== batch.length ||
+                  !sameRef(result.modelDeploymentRef, policy.modelDeploymentRef)
+                )
+                  throw new TypeError("DEPLOYMENT_BENCHMARK_EMBEDDING_MISMATCH");
+                batch.forEach((point, index) =>
+                  denseVectors.push({ pointId: point.pointId, vector: result.vectors[index] }),
+                );
+              }
+              signal?.throwIfAborted();
+              await projection.ensureCollection({ collectionName, policy });
+              await projection.upsertMembers({
+                collectionName,
+                policy,
+                manifest: normalized.manifest,
+                texts: normalized.points,
+                denseVectors,
+              });
+              observed = await inspect();
+            }
+            if (
+              !reconcileDualIndexManifest({
+                projectId: authorization.projectId,
+                expected: normalized.manifest,
+                observed,
+              }).consistent
+            )
+              throw new TypeError("DEPLOYMENT_BENCHMARK_INDEX_MISMATCH");
+            manifests.push(normalized.manifest);
+            generationRefs.push(generationRef);
+          }
+          return {
+            generationRefs,
+            manifests,
+            authorization,
+            materialAccessDecisions,
+            parentArtifactRefs: uniqueArtifactRefs,
+          };
+        },
+      }
+    : undefined;
   return createDeploymentBuildQualityGateV1({
     datasets,
-    acceptancePolicies: config.projectBindings.map(({ projectId }) => ({
-      projectId,
-      policy: policies.resolveProject(projectId).policies["retrieval-acceptance"],
-    })),
-    generationStore: new PostgresRetrievalAdapter({
-      db: foundation.runtime.db,
-      transactionUnit: foundation.transactionUnit,
-    }),
-    projection: new QdrantRetrievalProjection(config.qdrant),
+    acceptancePolicies: [
+      ...config.projectBindings.map(({ projectId }) => ({
+        projectId,
+        policy: policies.resolveProject(projectId).policies["retrieval-acceptance"],
+      })),
+      ...(policies.publicRetrieval
+        ? [{ projectId: "riskflow-system", policy: policies.publicRetrieval.acceptance }]
+        : []),
+    ],
+    generationStore,
+    ...(shared ? { shared } : {}),
+    projection,
     modelGateway,
     access: foundation.access,
     budgetPolicyRef,
@@ -527,6 +821,7 @@ export const createDeploymentScoringGovernanceV1 = ({
   review,
 }) => {
   const identification = new SingleBindingV1("C18/C19→C17");
+  const compilation = new SingleBindingV1("C19→project-rule-compilation");
   const common = {
     db: foundation.runtime.db,
     transactionUnit: foundation.transactionUnit,
@@ -576,6 +871,10 @@ export const createDeploymentScoringGovernanceV1 = ({
         foundation.authorizationScope.authorizeCurrent(request),
       conflictDecisions: conflictReview,
       conflictReview,
+      compilationRevisions: {
+        assertScoringCandidate: (...args) =>
+          compilation.useMethod("assertScoringCandidate", ...args),
+      },
       startAgentTask: async () => {
         throw new TypeError("DEPLOYMENT_SCORING_AGENT_AUTHORING_UNAVAILABLE");
       },
@@ -643,6 +942,9 @@ export const createDeploymentScoringGovernanceV1 = ({
     configuration,
     policy,
     basis,
+    readScoringMember: (input) => adapterFor(input.projectId).readScoringMember(input),
+    readScoringBaseline: (input) => adapterFor(input.projectId).readScoringBaseline(input),
+    bindCompilation: (store) => compilation.bind(store),
     assembly: { assemble: (command) => adapterFor(command.projectId).assemble(command) },
     measureReleaseReader: createDeploymentMeasureReleaseReaderV1({ basis, authorizeDownstream }),
     bind(composition) {
@@ -732,6 +1034,7 @@ export const createDeploymentCheckpointValidatorV1 =
       ["identification", IdentificationGraphStateV1Schema],
       ["assessment", AssessmentGraphStateV1Schema],
       ["riskFlow", RiskFlowGraphStateV1Schema],
+      ["projectRuleCompilation", ProjectRuleCompilationGraphStateV1Schema],
     ];
     const graph = schemas
       .map(([kind, schema]) => ({ kind, state: schema.safeParse(validation.state) }))
@@ -742,7 +1045,13 @@ export const createDeploymentCheckpointValidatorV1 =
     return (
       state.threadId === runtime.data.threadId &&
       isDeepStrictEqual(state.runRef, runtime.data.runRef) &&
-      sameRef(state.graphVersion, binding.graphVersions[graph.kind])
+      sameRef(
+        state.graphVersion,
+        graph.kind === "projectRuleCompilation"
+          ? policies.resolveProject(runtime.data.projectId).policies["project-rule-compilation"]
+              ?.graphVersion
+          : binding.graphVersions[graph.kind],
+      )
     );
   };
 
@@ -1057,6 +1366,21 @@ export const createDeploymentAuthorizationScopeV1 = ({
     },
     async runEvent(rawEvent, operation) {
       const event = DomainEventV1Schema.parse(rawEvent);
+      if (event.eventType === "materials.material-index-requested.v1") {
+        const material = await access.readMaterialAccessDecision(event.authorizationContextRef);
+        if (
+          !material ||
+          material.ownerScope.kind !== "system" ||
+          material.context.projectId !== event.projectId ||
+          !(await access.verifyMaterialAccessDecision(material, event.eventId))
+        )
+          throw new TypeError("DEPLOYMENT_EVENT_AUTHORIZATION_DENIED");
+        return operation({
+          source: { context: material.context },
+          materialAccessDecision: material,
+          independent: true,
+        });
+      }
       const source = await access.readDeploymentAuthorizationSource({
         authorizationContextRef: event.authorizationContextRef,
         projectId: event.projectId,
@@ -1166,6 +1490,72 @@ export const createDeploymentAuthorizationScopeV1 = ({
   });
 };
 
+const verifyMaterialRequestV1 = async (request, access) => {
+  const decisions = (request.materialAccessDecisions ?? []).map((value) =>
+    MaterialAccessDecisionV1Schema.parse(value),
+  );
+  for (const decision of decisions) {
+    if (
+      decision.context.actorId !== request.actorId ||
+      !(await access.verifyMaterialAccessDecision(
+        decision,
+        request.requestId ?? request.invocationId ?? request.commandId,
+      ))
+    )
+      throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
+  }
+  if (!request.requiredCapability.startsWith("material-library.")) return undefined;
+  const root = decisions.find(
+    (decision) =>
+      decision.capability === request.requiredCapability &&
+      isDeepStrictEqual(
+        decision.context.authorizationContextRef,
+        request.authorization.authorizationContextRef,
+      ) &&
+      decision.context.projectId === request.projectId &&
+      decision.materialIds.length > 0,
+  );
+  if (!root) throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
+  return { context: root.context, redacted: false };
+};
+
+const materialDecisionsForManifests = async (request, access, manifests) => {
+  const decisions = [...(request.materialAccessDecisions ?? [])];
+  const requirements = [
+    ...new Map(
+      manifests
+        .flatMap((manifest) => manifest.access.materialAccessRequirements ?? [])
+        .map((requirement) => [JSON.stringify(requirement), requirement]),
+    ).values(),
+  ];
+  for (const requirement of requirements) {
+    if (
+      decisions.some(
+        (decision) =>
+          isDeepStrictEqual(decision.ownerScope, requirement.ownerScope) &&
+          requirement.materialIds.every((id) => decision.materialIds.includes(id)) &&
+          requirement.artifactRefs.every((ref) =>
+            decision.artifactRefs.some((actual) => isDeepStrictEqual(actual, ref)),
+          ),
+      )
+    )
+      continue;
+    if (decisions.length >= 256)
+      throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-limit");
+    decisions.push(
+      await access.authorizeMaterialBusinessAction({
+        principal: { actorId: request.actorId },
+        ownerScope: requirement.ownerScope,
+        capability: "material-library.read",
+        materialIds: requirement.materialIds,
+        requestedArtifactRefs: requirement.artifactRefs,
+        invocationId: request.requestId ?? request.invocationId ?? request.commandId,
+      }),
+    );
+  }
+  return decisions;
+};
+
 export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => {
   const verify = async (request) => {
     const manifests = await Promise.all(
@@ -1183,50 +1573,56 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
       ...manifests.flatMap((manifest) => manifest.evidenceReferences),
     ];
     let decision;
+    let materialAccessDecisions;
     try {
-      decision = await access.verifyDeploymentContext({
-        authorizationContextRef: request.authorization.authorizationContextRef,
-        projectId: request.projectId,
-        actorId: request.actorId,
-        requiredCapability: request.requiredCapability,
-        requestedSourceAccessGrantRefs: [
-          ...new Map(
-            [
-              ...("artifactRef" in request ? [] : request.authorization.sourceAccessGrantRefs),
-              ...manifests.flatMap((manifest) => manifest.access.sourceAccessGrantRefs),
-              ...(request.additionalSourceAccessGrantRefs ?? []),
-            ].map((grant) => [grant.reference.entityId, grant]),
-          ).values(),
-        ],
-        requestedSpatialScopeRefs:
-          manifests.length === 0
-            ? request.authorization.spatialScopeRefs
-            : [
-                ...new Map(
-                  manifests.flatMap((manifest) =>
-                    manifest.access.spatialScopeRefs.map((scope) => [
-                      JSON.stringify([
-                        scope.kind,
-                        scope.reference.entityId,
-                        scope.reference.versionId,
+      decision =
+        (await verifyMaterialRequestV1(request, access)) ??
+        (await access.verifyDeploymentContext({
+          authorizationContextRef: request.authorization.authorizationContextRef,
+          projectId: request.projectId,
+          actorId: request.actorId,
+          requiredCapability: request.requiredCapability,
+          requestedSourceAccessGrantRefs: [
+            ...new Map(
+              [
+                ...("artifactRef" in request ? [] : request.authorization.sourceAccessGrantRefs),
+                ...manifests.flatMap((manifest) => manifest.access.sourceAccessGrantRefs),
+                ...(request.additionalSourceAccessGrantRefs ?? []),
+              ].map((grant) => [grant.reference.entityId, grant]),
+            ).values(),
+          ],
+          requestedSpatialScopeRefs:
+            manifests.length === 0
+              ? request.authorization.spatialScopeRefs
+              : [
+                  ...new Map(
+                    manifests.flatMap((manifest) =>
+                      manifest.access.spatialScopeRefs.map((scope) => [
+                        JSON.stringify([
+                          scope.kind,
+                          scope.reference.entityId,
+                          scope.reference.versionId,
+                        ]),
+                        scope,
                       ]),
-                      scope,
-                    ]),
-                  ),
-                ).values(),
-              ],
-        requestedSourceVersionRefs: [
-          ...new Map(
-            evidence.map(({ sourceVersion }) => [
-              JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
-              { kind: "source-version", reference: sourceVersion },
-            ]),
-          ).values(),
-        ],
-        requestedAt: request.requestedAt ?? request.issuedAt,
-      });
+                    ),
+                  ).values(),
+                ],
+          requestedSourceVersionRefs: [
+            ...new Map(
+              evidence
+                .filter((reference) => !("kind" in reference))
+                .map(({ sourceVersion }) => [
+                  JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
+                  { kind: "source-version", reference: sourceVersion },
+                ]),
+            ).values(),
+          ],
+          requestedAt: request.requestedAt ?? request.issuedAt,
+        }));
       if (decision.redacted)
         throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-artifact");
+      materialAccessDecisions = await materialDecisionsForManifests(request, access, manifests);
     } catch (error) {
       if (error instanceof AgentRuntimeError) throw error;
       const code = error?.details?.code;
@@ -1245,8 +1641,13 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
         manifest.purposeCode,
         request.requiredCapability,
         decision.context,
+        materialAccessDecisions,
       );
-    return { ...request, authorization: decision.context };
+    return {
+      ...request,
+      authorization: decision.context,
+      ...(materialAccessDecisions.length ? { materialAccessDecisions } : {}),
+    };
   };
   return Object.freeze({
     async put(command, content) {
@@ -1269,33 +1670,60 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
   });
 };
 
-export const createDeploymentAuthorizedModelGatewayV1 = ({ gateway, access }) => {
+export const createDeploymentAuthorizedModelGatewayV1 = ({
+  gateway,
+  access,
+  readArtifactManifest,
+}) => {
   const verify = async (request) => {
     try {
-      const decision = await access.verifyDeploymentContext({
-        authorizationContextRef: request.authorization.authorizationContextRef,
-        projectId: request.projectId,
-        actorId: request.actorId,
-        requiredCapability: request.requiredCapability,
-        requestedSourceAccessGrantRefs: request.authorization.sourceAccessGrantRefs,
-        requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
-        requestedSourceVersionRefs: [
-          ...new Map(
-            request.evidenceReferences.map(({ sourceVersion }) => [
-              JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
-              {
-                kind: "source-version",
-                reference: sourceVersion,
-              },
-            ]),
-          ).values(),
-        ],
-        requestedAt: request.issuedAt,
-      });
-      return { ...request, authorization: decision.context };
+      const decision =
+        (await verifyMaterialRequestV1(request, access)) ??
+        (await access.verifyDeploymentContext({
+          authorizationContextRef: request.authorization.authorizationContextRef,
+          projectId: request.projectId,
+          actorId: request.actorId,
+          requiredCapability: request.requiredCapability,
+          requestedSourceAccessGrantRefs: request.authorization.sourceAccessGrantRefs,
+          requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
+          requestedSourceVersionRefs: [
+            ...new Map(
+              request.evidenceReferences.map(({ sourceVersion }) => [
+                JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
+                {
+                  kind: "source-version",
+                  reference: sourceVersion,
+                },
+              ]),
+            ).values(),
+          ],
+          requestedAt: request.issuedAt,
+        }));
+      const manifests = readArtifactManifest
+        ? await Promise.all(
+            request.parentArtifactRefs.map(async (ref) => {
+              const manifest = await readArtifactManifest(request.projectId, ref);
+              if (!manifest)
+                throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-model-parent");
+              return manifest;
+            }),
+          )
+        : [];
+      const materialAccessDecisions = await materialDecisionsForManifests(
+        request,
+        access,
+        manifests,
+      );
+      return {
+        ...request,
+        authorization: decision.context,
+        ...(materialAccessDecisions.length ? { materialAccessDecisions } : {}),
+      };
     } catch (error) {
       if (error instanceof AgentRuntimeError) throw error;
-      const code = error?.details?.code;
+      const code =
+        error?.details?.code ??
+        (error?.code === "ARTIFACT_ACCESS_DENIED" ? "AUTHORIZATION_DENIED" : undefined);
       if (typeof code !== "string") throw error;
       throw new ModelGatewayError(
         modelGatewayError({
@@ -1362,6 +1790,7 @@ export const createDeploymentModelGatewayV1 = ({
         manifest.purposeCode,
         request.requiredCapability,
         request.authorization,
+        request.materialAccessDecisions ?? [],
       );
     }
   };
@@ -1409,6 +1838,7 @@ export const createDeploymentModelGatewayV1 = ({
   };
   return createDeploymentAuthorizedModelGatewayV1({
     access,
+    readArtifactManifest,
     gateway: {
       completeStructured: (request, schema, signal) =>
         resolve(request).completeStructured(request, schema, signal),
@@ -1644,6 +2074,12 @@ export const createDeploymentFoundationV1 = async ({
       keyVersion: config.auth.keyVersion,
       registeredTaskReader,
       projectNameReader: (projectIds) => contextSource.readProjectNames(projectIds),
+      materialAccessTargetReader: (ids, refs) =>
+        new PostgresMaterialStoreV1(runtime.db).readAccessTargets(
+          ids,
+          refs,
+          new PostgresMaterialPublicationReaderV1(runtime.db),
+        ),
     });
     closers.push(() => localAccess.close());
     const deploymentAuthorization =
@@ -1837,11 +2273,56 @@ export const createDeploymentGraphsV1 = async (input) => {
     });
     const datasets =
       input.retrievalDatasets ?? (await loadDeploymentRetrievalDatasetsV1(config, policies));
+    const materials = createDeploymentMaterialsV1({ foundation, secrets: input.secrets });
     const qualityGate = createDeploymentRetrievalQualityGateV1({
       foundation,
       policies,
       datasets,
       modelGateway,
+      materials,
+      readKnowledge: async ({ source, authorization }) => {
+        const members = [];
+        for (const releaseRef of Object.values(source.memberReleaseRefs)) {
+          const readAuthorization = await access.authorizeBusinessAction({
+            actorId: authorization.actorId,
+            projectId: authorization.projectId,
+            branch: "knowledge-modeling.identification-basis",
+            capability: "knowledge-modeling.read",
+            invocationId: `benchmark-read:${releaseRef.reference.entityId}:${releaseRef.reference.versionId}`,
+            requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+            requestedSourceVersionRefs: [],
+          });
+          const result = await identification.compositions.knowledge.adapter.readExact({
+            projectId: authorization.projectId,
+            actorId: authorization.actorId,
+            releaseRef,
+            requestedAt: authorization.decidedAt,
+            authorization: readAuthorization.context,
+          });
+          if (result.kind !== "succeeded")
+            throw new TypeError("DEPLOYMENT_BENCHMARK_SOURCE_UNAVAILABLE");
+          const pkg = result.read.package;
+          const sourceKind = pkg.definitionType;
+          if (
+            sourceKind === "risk-mechanism" ||
+            sourceKind === "standard-library" ||
+            sourceKind === "case-library"
+          )
+            for (const entry of sourceKind === "risk-mechanism" ? pkg.mechanisms : pkg.entries)
+              members.push({
+                source: {
+                  kind: "knowledge-entry",
+                  ownerScope: source.ownerScope,
+                  sourceKind,
+                  sourceReleaseRef: releaseRef,
+                  sourceEntryId:
+                    sourceKind === "risk-mechanism" ? entry.mechanismId : entry.entryId,
+                },
+                text: retrievalMemberText(sourceKind, entry),
+              });
+        }
+        return members;
+      },
     });
     const scoring = createDeploymentScoringGovernanceV1({
       foundation,
@@ -1849,8 +2330,20 @@ export const createDeploymentGraphsV1 = async (input) => {
       authorizeDownstream,
       review,
     });
+    const projectRules = createDeploymentProjectRulesV1({
+      foundation,
+      materials,
+      policies,
+      registry,
+      tasks,
+      review,
+      workflowAdapter,
+      scoring,
+    });
     const identification = createDeploymentIdentificationV1({
       foundation,
+      materials,
+      projectRules,
       registry,
       modelGateway,
       checkpointer: foundation.checkpointer,
@@ -1892,7 +2385,7 @@ export const createDeploymentGraphsV1 = async (input) => {
             artifactKind: "content",
             purposeCode,
             mediaType: "application/json",
-            parentArtifactRefs: [],
+            parentArtifactRefs: [task.envelope.frozenInputRef],
             evidenceReferences: [],
             additionalSpatialScopeRefs: [],
             additionalSourceAccessGrantRefs: [],
@@ -1928,6 +2421,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       "data-cleaning": cleaningModelStep,
       "knowledge-authoring": identification.compositions.knowledge.modelStep,
       "retrieval-review": identification.compositions.context.modelStep,
+      ...(projectRules.ready ? { "project-rule-compilation": projectRules.modelStep } : {}),
     };
     const innerModelStep = Object.fromEntries(
       ["renderModelStep", "interpretModelStep"].map((method) => [
@@ -2062,6 +2556,7 @@ export const createDeploymentGraphsV1 = async (input) => {
     };
     routeDecisions.bind(humanDecisionFeedback);
     const riskFlow = createDeploymentRiskFlowV1({
+      ...(projectRules.ready ? { projectRuleCompilation: projectRules.workflowPort } : {}),
       foundation,
       checkpointer: foundation.checkpointer,
       resolveDeploymentPolicies: policies,
@@ -2116,6 +2611,8 @@ export const createDeploymentGraphsV1 = async (input) => {
       assessment,
       scoring,
       riskFlow,
+      projectRules,
+      materials,
       humanDecisionFeedback,
       persistArtifact,
       async close() {
@@ -2276,6 +2773,7 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     runner,
     settleAuthoringFailures: async (signal) => {
       signal?.throwIfAborted();
+      if (host.projectRules?.ready) await host.projectRules.settle(signal);
       if (host.workflowAdapter?.listAssessmentScoringWaits !== undefined) {
         const waits = await host.workflowAdapter.listAssessmentScoringWaits({
           afterRunId: scoringAfterRunId,
@@ -2330,6 +2828,21 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
     access: foundation.access,
   });
   const registry = new OutboxDispatchRegistryV1();
+  if (host.materials?.sourceImpacts) {
+    const consumeSourceImpact = createProjectRuleSourceImpactConsumerV1({
+      consumer,
+      store: host.materials.sourceImpacts,
+    });
+    for (const eventType of [
+      "materials.material-catalog-changed.v1",
+      "materials.material-adoption-changed.v1",
+      "materials.material-publication-changed.v1",
+      "materials.material-parse-corrected.v1",
+    ])
+      registry.register(eventType, "project-rule-source-impact", (event) =>
+        consumeSourceImpact(event),
+      );
+  }
   registry.register("engineering.source-import-processing-requested.v1", "source-import", (event) =>
     host.sourceImports.consume(event),
   );
@@ -2348,6 +2861,17 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
     if (outcome.kind !== "projected") throw new TypeError("DEPLOYMENT_PROJECTION_NOT_CONSUMED");
     return outcome.consumer;
   });
+  bind(
+    "materials.material-index-requested.v1",
+    "materials-publication-retrieval-projection.v1",
+    async (event) => {
+      const handler = identification.worker.handlers[event.eventType];
+      if (!handler) throw new TypeError("DEPLOYMENT_PUBLIC_RETRIEVAL_NOT_READY");
+      const outcome = await handler(event);
+      if (outcome.kind !== "projected") throw new TypeError("DEPLOYMENT_PROJECTION_NOT_CONSUMED");
+      return outcome.consumer;
+    },
+  );
   bind("review.review-resolved.v1", "identification-recovery", async (event, source) => {
     if (event.payload.reviewTaskRef.reviewType !== "assessment-scoring")
       return identification.worker.handlers[event.eventType](event);
@@ -2771,6 +3295,14 @@ export const createDeploymentSystemOperationsV1 = (options) => {
 /** 构造与监听分开；完整真实端口及请求来源作用域就绪后才能显式 listen。 */
 export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {}) => {
   const { access, artifactStore, config } = foundation;
+  const materials = new MaterialCatalogServiceV1(
+    new PostgresMaterialCatalogWriterV1({
+      transactions: foundation.transactionUnit,
+      artifacts: foundation.referenceGuard,
+      access,
+    }),
+    access,
+  );
   const upload = new SourceFileUploadServiceV1({
     access,
     artifactStore,
@@ -2855,41 +3387,23 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
         payload: { kind: "metadata", sourceVersionRef: ref },
       });
       if (resolved.result.kind !== "metadata") throw new TypeError("CONTRACT_INVALID");
-      const original = await foundation.contextSource.readSourceVersion(request.projectId, ref);
-      if (!original) throw new TypeError("SOURCE_NOT_FOUND");
-      const metadata = { ...resolved.result.item.metadata, ...request.payload.metadata };
-      const scope = metadata.spatialScopeRef
-        ? await access.readCurrentSpatialScopeRef(
-            request.projectId,
-            metadata.spatialScopeRef.reference.entityId,
-          )
-        : undefined;
-      if (!scope) throw new TypeError("SOURCE_SCOPE_UNAVAILABLE");
-      const authorization = (
-        await access.authorize({
-          projectId: request.projectId,
-          invocationId: request.commandId,
-          branch: "engineering-data.register-source-delivery",
-          requestedSpatialScopeRefs: [scope],
-          requestedSourceVersionRefs: [ref],
-          requestedAt: request.issuedAt,
-          invocation: { kind: "human-session", sessionToken: request.sessionToken },
-        })
-      ).context;
-      return upload.registerFromArtifact({
-        projectId: request.projectId,
-        commandId: request.commandId,
-        idempotencyKey: request.idempotencyKey,
-        issuedAt: request.issuedAt,
-        authorization,
-        metadata,
-        sourceArtifactRef: original.sourceArtifactRef,
-        fileName: resolved.result.item.fileName ?? "document",
-        mediaType: resolved.result.item.mediaType ?? "application/octet-stream",
-        byteLength: resolved.result.item.byteLength ?? 0,
-        sourceItemId: original.sourceItemId,
-        expectedSourceVersionRef: ref,
+      await materials.execute({
+        principal: { sessionToken: request.sessionToken },
+        ownerScope: { kind: "project", projectId: request.projectId },
+        command: {
+          schemaVersion: "1",
+          commandId: request.commandId,
+          idempotencyKey: request.idempotencyKey,
+          issuedAt: request.issuedAt,
+          action: {
+            kind: "revise-metadata",
+            materialId: resolved.result.item.sourceItemId,
+            expectedRevision: request.payload.expectedRevision,
+            metadata: request.payload.metadata,
+          },
+        },
       });
+      return ref;
     },
   });
   const monitoringWorkspace = new MonitoringWorkspaceServiceV1({
@@ -2921,6 +3435,8 @@ export const createDeploymentApiV1 = async (input) => {
   const { access, artifactStore, authorizationScope, transactionUnit, config } = foundation;
   let app;
   try {
+    const materials =
+      host.materials ?? createDeploymentMaterialsV1({ foundation, secrets: input.secrets });
     const sourceProcessing = new SourceProcessingServiceV1({
       access,
       source: foundation.contextSource,
@@ -3077,6 +3593,7 @@ export const createDeploymentApiV1 = async (input) => {
     let closed = false;
     return {
       ...host,
+      materials,
       capability: administrationOnly ? "administration" : "business",
       app,
       ports,

@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type {
+  EvidenceReference,
+  PersistedEvidenceReference,
+  VersionReference,
+} from "@riskflow/contracts/common";
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import {
   IdentificationAnalysisCommandV1Schema,
@@ -45,7 +49,7 @@ import {
   type TransactionContextV1,
 } from "../../persistence/index.js";
 import { authorizationScopeDigest } from "../../retrieval/service.js";
-import type { ModelContextPayloadV1 } from "../context/schema.js";
+import type { PersistedModelContextPayload } from "../context/schema.js";
 import {
   AgentRuntimeError,
   reserveAgentTokenQuota,
@@ -445,29 +449,56 @@ export interface VisibleEvidenceV1 {
 }
 
 export interface VisibleEvidenceIndexV1 {
-  readonly entries: readonly VisibleEvidenceV1[];
+  readonly entries: readonly (
+    | VisibleEvidenceV1
+    | {
+        readonly sourceSegmentId: string;
+        readonly fileEvidence: Extract<PersistedEvidenceReference, { kind: "file" }>;
+        readonly mechanismEntryId?: string;
+        readonly mechanismType?: string;
+      }
+  )[];
   readonly sourceVersionKeys: readonly string[];
 }
 
-/**
- * 证据引用按 `资料段 + 来源版本` 去重并确定性排序，使登记行与分组成员的证据集合在重放下
- * 逐字节一致（排序键固定，不依赖输入顺序）。
- */
-export const uniqueEvidenceReferences = (
-  references: readonly EvidenceReference[],
-): EvidenceReference[] =>
+const visibleEvidenceReference = (
+  entry: VisibleEvidenceIndexV1["entries"][number],
+): PersistedEvidenceReference =>
+  "fileEvidence" in entry
+    ? entry.fileEvidence
+    : {
+        locator: { sourceSegmentId: entry.sourceSegmentId },
+        sourceVersion: entry.sourceVersion,
+      };
+const legacySourceVersionKeys = (entries: VisibleEvidenceIndexV1["entries"]): string[] =>
   [
-    ...new Map(
-      references.map((reference) => [
-        `${reference.locator.sourceSegmentId}\u0000${reference.sourceVersion.entityId}\u0000${reference.sourceVersion.versionId}`,
-        reference,
-      ]),
-    ).values(),
-  ].sort(
-    (left, right) =>
-      left.locator.sourceSegmentId.localeCompare(right.locator.sourceSegmentId) ||
-      left.sourceVersion.entityId.localeCompare(right.sourceVersion.entityId) ||
-      left.sourceVersion.versionId.localeCompare(right.sourceVersion.versionId),
+    ...new Set(
+      entries.flatMap((entry) =>
+        "fileEvidence" in entry
+          ? []
+          : [`${entry.sourceVersion.entityId}\u0000${entry.sourceVersion.versionId}`],
+      ),
+    ),
+  ].sort();
+const evidenceIdentity = (reference: PersistedEvidenceReference): string =>
+  "kind" in reference
+    ? `1:${sha256CanonicalJson(reference)}`
+    : `0:${reference.locator.sourceSegmentId}\u0000${reference.sourceVersion.entityId}\u0000${reference.sourceVersion.versionId}`;
+
+/**
+ * 旧证据保持资料段与来源版本排序；新证据按完整来源与定位去重，保留不同解析身份。
+ */
+export const uniqueEvidenceReferences = <T extends PersistedEvidenceReference>(
+  references: readonly T[],
+): T[] =>
+  [
+    ...new Map(references.map((reference) => [evidenceIdentity(reference), reference])).values(),
+  ].sort((left, right) =>
+    "kind" in left || "kind" in right
+      ? evidenceIdentity(left).localeCompare(evidenceIdentity(right))
+      : left.locator.sourceSegmentId.localeCompare(right.locator.sourceSegmentId) ||
+        left.sourceVersion.entityId.localeCompare(right.sourceVersion.entityId) ||
+        left.sourceVersion.versionId.localeCompare(right.sourceVersion.versionId),
   );
 
 /**
@@ -485,16 +516,18 @@ export const uniqueRefsByEntityId = <
 
 export const riskRecordSourceVersionsFor = (
   sources: readonly SourceVersionRefV1[],
-  evidence: readonly EvidenceReference[],
+  evidence: readonly PersistedEvidenceReference[],
 ): SourceVersionRefV1[] =>
   [
     ...new Map(
       [
         ...sources,
-        ...evidence.map((entry) => ({
-          kind: "source-version" as const,
-          reference: entry.sourceVersion,
-        })),
+        ...evidence
+          .filter((entry): entry is EvidenceReference => !("kind" in entry))
+          .map((entry) => ({
+            kind: "source-version" as const,
+            reference: entry.sourceVersion,
+          })),
       ].map((ref) => [referenceKey(ref.reference), ref]),
     ).values(),
   ].sort((left, right) =>
@@ -506,17 +539,25 @@ export const riskRecordSourceVersionsFor = (
  * 能否追溯到上下文机理条目裁定，这正是设计 D-05 的“机理引用来自同一发布且适用于节点”。
  */
 export const buildVisibleEvidenceIndex = (
-  modelContext: ModelContextPayloadV1,
+  modelContext: PersistedModelContextPayload,
 ): VisibleEvidenceIndexV1 => {
-  const entries: VisibleEvidenceV1[] = [];
+  const entries: VisibleEvidenceIndexV1["entries"][number][] = [];
   const pushEvidence = (
-    evidence: readonly {
-      readonly locator: { readonly sourceSegmentId: string };
-      readonly sourceVersion: VersionReference;
-    }[],
+    evidence: readonly PersistedEvidenceReference[],
     mechanism?: { readonly mechanismId: string; readonly mechanismType: string },
   ): void => {
     for (const item of evidence) {
+      if ("kind" in item) {
+        if (item.kind === "file")
+          entries.push({
+            sourceSegmentId: item.locator.sourceSegmentId,
+            fileEvidence: item,
+            ...(mechanism
+              ? { mechanismEntryId: mechanism.mechanismId, mechanismType: mechanism.mechanismType }
+              : {}),
+          });
+        continue;
+      }
       entries.push({
         sourceSegmentId: item.locator.sourceSegmentId,
         sourceVersion: item.sourceVersion,
@@ -538,13 +579,7 @@ export const buildVisibleEvidenceIndex = (
   for (const retrieval of modelContext.retrievalEvidence) pushEvidence(retrieval.evidence);
   return {
     entries,
-    sourceVersionKeys: [
-      ...new Set(
-        entries.map(
-          (entry) => `${entry.sourceVersion.entityId}\u0000${entry.sourceVersion.versionId}`,
-        ),
-      ),
-    ].sort(),
+    sourceVersionKeys: legacySourceVersionKeys(entries),
   };
 };
 
@@ -553,7 +588,7 @@ export const buildVisibleEvidenceIndex = (
 export interface CandidateEvaluationInputV1 {
   readonly candidateSet: RiskCandidateSetV1;
   readonly candidateArtifactRefs: ReadonlyMap<string, VersionReference>;
-  readonly modelContext: ModelContextPayloadV1;
+  readonly modelContext: PersistedModelContextPayload;
   readonly policy: RiskCandidateValidationPolicyV1;
 }
 
@@ -585,7 +620,7 @@ const candidateCheck = (input: {
 export const evaluateCandidate = (input: {
   readonly candidate: RiskCandidateV1;
   readonly candidateRef: VersionReference;
-  readonly modelContext: ModelContextPayloadV1;
+  readonly modelContext: PersistedModelContextPayload;
   readonly visible: VisibleEvidenceIndexV1;
   readonly policy: RiskCandidateValidationPolicyV1;
 }): CandidateValidationEntryV1 => {
@@ -674,20 +709,14 @@ export const evaluateCandidate = (input: {
       passed: matched.length > 0,
       okReasonCode: accepted,
       failReasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.evidenceNotFrozen,
-      evidenceRefs: matched.map((entry) => ({
-        locator: { sourceSegmentId: entry.sourceSegmentId },
-        sourceVersion: entry.sourceVersion,
-      })),
+      evidenceRefs: matched.map(visibleEvidenceReference),
     }),
     candidateCheck({
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.mechanismApplicability,
       passed: applicableMechanisms.length > 0,
       okReasonCode: accepted,
       failReasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.mechanismNotApplicable,
-      evidenceRefs: applicableMechanisms.map((entry) => ({
-        locator: { sourceSegmentId: entry.sourceSegmentId },
-        sourceVersion: entry.sourceVersion,
-      })),
+      evidenceRefs: applicableMechanisms.map(visibleEvidenceReference),
     }),
     candidateCheck({
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.ruleConsistency,
@@ -774,7 +803,7 @@ export interface MergeCandidateInputV1 {
   readonly mechanismEntryIds: readonly string[];
   readonly sourceVersionKeys: readonly string[];
   /** 候选见到并据以判定的证据引用：登记时定型，供接受分组阶段原样投影为记录的证据集合。 */
-  readonly evidenceReferences: readonly EvidenceReference[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
 }
 
 export interface MergeGroupDraftV1 {
@@ -1117,7 +1146,7 @@ interface CandidateSetBuildInputV1 {
   readonly modelContextArtifactSetRef: RiskCandidateSetV1["modelContextArtifactSetRef"];
   readonly modelDeploymentRef: VersionReference;
   readonly promptTemplateRef: VersionReference;
-  readonly modelContext: ModelContextPayloadV1;
+  readonly modelContext: PersistedModelContextPayload;
   readonly generationPolicy: RiskCandidateGenerationPolicy;
   readonly candidates: readonly RiskCandidateV1[];
   readonly acceptedCandidates: readonly RiskCandidateV1[];
@@ -1411,6 +1440,7 @@ export class RiskCandidateFinalizationService {
 
   async #putArtifact(input: {
     readonly artifactId: string;
+    readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
@@ -1444,7 +1474,7 @@ export class RiskCandidateFinalizationService {
         artifactKind: "content",
         purposeCode: input.purposeCode,
         mediaType: "application/json",
-        parentArtifactRefs: [],
+        parentArtifactRefs: input.parentArtifactRefs ?? [],
         evidenceReferences: [],
         additionalSpatialScopeRefs: [],
         additionalSourceAccessGrantRefs: [],
@@ -1883,6 +1913,7 @@ export class RiskCandidateFinalizationService {
    */
   async #persistRows(input: {
     readonly requests: readonly ArtifactPersistRequestV1[];
+    readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly occurredAt: string;
     readonly authorization: AuthorizationContextV1;
     readonly actorId: string;
@@ -1906,6 +1937,7 @@ export class RiskCandidateFinalizationService {
         purposeCode: request.purposeCode,
         authorization: input.authorization,
         value: request.value,
+        parentArtifactRefs: input.parentArtifactRefs ?? [],
         commandId: `${request.artifactId}:put`,
       });
       resolved.push(
@@ -2095,6 +2127,7 @@ export class RiskCandidateFinalizationService {
   /** 每个候选单独落一份 C04 正文，使校验条目能引用候选自身的精确内容地址。 */
   async #persistCandidates(input: {
     readonly candidates: readonly RiskCandidateV1[];
+    readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
@@ -2112,6 +2145,7 @@ export class RiskCandidateFinalizationService {
         purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
         authorization: input.authorization,
         value: candidate,
+        parentArtifactRefs: input.parentArtifactRefs ?? [],
         commandId: `${input.commandId}:${artifactId}`,
       });
       refs.set(
@@ -2257,6 +2291,16 @@ export class RiskCandidateFinalizationService {
       );
     }
     const modelContext = modelContextRead.read.payload;
+    if (modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef === undefined) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: command.commandId,
+          occurredAt,
+          blockerKind: "model-context-artifact-missing",
+          blockerRef: command.payload.workItemRef,
+        }),
+      );
+    }
     if (
       !sameRef(modelContext.workItemRef.reference, command.payload.workItemRef.reference) ||
       !sameRef(
@@ -2416,6 +2460,10 @@ export class RiskCandidateFinalizationService {
         ).toISOString(),
         modelContext,
         modelDeploymentRef: command.payload.modelDeploymentRef,
+        parentArtifactRefs:
+          modelContextRead.read.artifactRef === undefined
+            ? []
+            : [modelContextRead.read.artifactRef],
         promptTemplateRef: command.payload.promptTemplateRef,
         outputSchemaRef: generationPolicy.outputSchemaRef,
         budgetPolicyRef: generationPolicy.budgetPolicyRef,
@@ -2550,6 +2598,10 @@ export class RiskCandidateFinalizationService {
         requestDigest: zeroResultDigest,
       });
       const persistedZero = await this.#persistRows({
+        parentArtifactRefs:
+          modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+            ? [modelContextRead.read.artifactRef]
+            : [],
         requests: [
           {
             row: RiskCandidateFinalizationResultRowV1Schema.parse({
@@ -2653,6 +2705,10 @@ export class RiskCandidateFinalizationService {
       generatedAt,
     });
     const candidateArtifactRefs = await this.#persistCandidates({
+      parentArtifactRefs:
+        modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+          ? [modelContextRead.read.artifactRef]
+          : [],
       candidates,
       projectId: command.projectId,
       actorId: command.actorId,
@@ -2685,6 +2741,10 @@ export class RiskCandidateFinalizationService {
       requestDigest: assembled.digest,
     });
     const persisted = await this.#persistRows({
+      parentArtifactRefs:
+        modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+          ? [modelContextRead.read.artifactRef]
+          : [],
       requests: [
         {
           row: RiskCandidateFinalizationResultRowV1Schema.parse({
@@ -2801,6 +2861,16 @@ export class RiskCandidateFinalizationService {
       );
     }
     const modelContext = modelContextRead.read.payload;
+    if (modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef === undefined) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: command.commandId,
+          occurredAt,
+          blockerKind: "model-context-artifact-missing",
+          blockerRef: row.workItemRef,
+        }),
+      );
+    }
     if (!sameRef(modelContext.inputSnapshotRef.reference, initialSet.inputSnapshotRef.reference)) {
       throw new RiskCandidateFinalizationError(
         blocked({
@@ -3026,6 +3096,10 @@ export class RiskCandidateFinalizationService {
         ).toISOString(),
         modelContext,
         modelDeploymentRef: candidateSet.modelDeploymentRef,
+        parentArtifactRefs:
+          modelContextRead.read.artifactRef === undefined
+            ? []
+            : [modelContextRead.read.artifactRef],
         promptTemplateRef: candidateSet.promptTemplateRef,
         outputSchemaRef: candidateSet.outputSchemaRef,
         budgetPolicyRef: candidateSet.budgetPolicyRef,
@@ -3155,6 +3229,10 @@ export class RiskCandidateFinalizationService {
       });
       const roundRefs = new Map(candidateArtifactRefs);
       for (const [key, reference] of await this.#persistCandidates({
+        parentArtifactRefs:
+          modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+            ? [modelContextRead.read.artifactRef]
+            : [],
         candidates: repairedCandidates,
         projectId: command.projectId,
         actorId: command.actorId,
@@ -3191,6 +3269,10 @@ export class RiskCandidateFinalizationService {
         requestDigest: assembled.digest,
       });
       const persistedRound = await this.#persistRows({
+        parentArtifactRefs:
+          modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+            ? [modelContextRead.read.artifactRef]
+            : [],
         requests: [
           {
             row: RiskCandidateFinalizationResultRowV1Schema.parse({
@@ -3287,6 +3369,10 @@ export class RiskCandidateFinalizationService {
       completedAt,
     };
     const persisted = await this.#persistRows({
+      parentArtifactRefs:
+        modelContext.schemaVersion === "2" && modelContextRead.read.artifactRef
+          ? [modelContextRead.read.artifactRef]
+          : [],
       requests: [
         {
           row: RiskCandidateFinalizationResultRowV1Schema.parse({
@@ -3366,7 +3452,7 @@ export class RiskCandidateFinalizationService {
     | {
         readonly kind: "resolved";
         readonly candidates: readonly MergeCandidateInputV1[];
-        readonly contextOfCandidate: ReadonlyMap<string, ModelContextPayloadV1>;
+        readonly contextOfCandidate: ReadonlyMap<string, PersistedModelContextPayload>;
         readonly validationOfCandidate: ReadonlyMap<string, readonly CandidateValidationCheckV1[]>;
       }
     | {
@@ -3377,7 +3463,7 @@ export class RiskCandidateFinalizationService {
   > {
     const options = this.#options;
     const candidates: MergeCandidateInputV1[] = [];
-    const contextOfCandidate = new Map<string, ModelContextPayloadV1>();
+    const contextOfCandidate = new Map<string, PersistedModelContextPayload>();
     const validationOfCandidate = new Map<string, readonly CandidateValidationCheckV1[]>();
     for (const row of input.validatedRows) {
       const validationSet = await this.#readRegistered<CandidateValidationSetV1>({
@@ -3447,11 +3533,12 @@ export class RiskCandidateFinalizationService {
             .map((evidence) => evidence.mechanismEntryId)
             .filter((value): value is string => value !== undefined),
         );
-        // 资料段集合 = 覆盖该定位的全部机理条目自身的证据集合，避免退化为单元素集合。
+        // 定位证据与关联机理的依据一并保留，公共原文没有工程机理条目身份。
         const mechanismEvidence = visible.entries.filter(
           (evidence) =>
-            evidence.mechanismEntryId !== undefined &&
-            matchedMechanismIds.has(evidence.mechanismEntryId),
+            ("fileEvidence" in evidence && evidence.sourceSegmentId === locator) ||
+            (evidence.mechanismEntryId !== undefined &&
+              matchedMechanismIds.has(evidence.mechanismEntryId)),
         );
         const key = referenceKey(reference);
         contextOfCandidate.set(key, modelContext);
@@ -3469,19 +3556,9 @@ export class RiskCandidateFinalizationService {
           ].sort(),
           mechanismEntryIds: [...matchedMechanismIds].sort(),
           evidenceReferences: uniqueEvidenceReferences(
-            mechanismEvidence.map((evidence) => ({
-              locator: { sourceSegmentId: evidence.sourceSegmentId },
-              sourceVersion: evidence.sourceVersion,
-            })),
+            mechanismEvidence.map(visibleEvidenceReference),
           ),
-          sourceVersionKeys: [
-            ...new Set(
-              mechanismEvidence.map(
-                (evidence) =>
-                  `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}`,
-              ),
-            ),
-          ].sort(),
+          sourceVersionKeys: legacySourceVersionKeys(mechanismEvidence),
         });
       }
     }
@@ -3604,6 +3681,10 @@ export class RiskCandidateFinalizationService {
       requestedAt: occurredAt,
       deadlineAt: new Date(Date.parse(occurredAt) + 60_000).toISOString(),
       projectWorkPlanEntityId: command.payload.workPlanRef.reference.entityId,
+      parentArtifactRefs:
+        workPlan.read.inputSnapshot.schemaVersion === "2"
+          ? validatedRows.map((row) => row.artifactRef)
+          : [],
       embeddingDeploymentRef: mergePolicy.embeddingDeploymentRef,
       budgetPolicyRef: mergePolicy.embeddingBudgetPolicyRef,
       texts: resolved.candidates.map((candidate) => candidate.riskEvent),
@@ -3799,6 +3880,10 @@ export class RiskCandidateFinalizationService {
           value: mergePlan,
         },
       ],
+      parentArtifactRefs:
+        workPlan.read.inputSnapshot.schemaVersion === "2"
+          ? validatedRows.map((row) => row.artifactRef)
+          : [],
       occurredAt,
       authorization: current,
       actorId: command.actorId,
@@ -4224,6 +4309,8 @@ export class RiskCandidateFinalizationService {
       );
       const snapshotPersisted = await this.#persistRows({
         requests: routeRequests.splice(routeRequests.length - 2, 2),
+        parentArtifactRefs:
+          workPlan.read.inputSnapshot.schemaVersion === "2" ? [mergeRow.artifactRef] : [],
         occurredAt: this.#now().toISOString(),
         authorization: current,
         actorId: command.actorId,
@@ -4380,6 +4467,8 @@ export class RiskCandidateFinalizationService {
           value: routeSet,
         },
       ],
+      parentArtifactRefs:
+        workPlan.read.inputSnapshot.schemaVersion === "2" ? [mergeRow.artifactRef] : [],
       occurredAt: this.#now().toISOString(),
       authorization: current,
       actorId: command.actorId,
@@ -5397,6 +5486,10 @@ export class RiskCandidateFinalizationService {
       ]),
     );
     const revisedRefs = await this.#persistCandidates({
+      parentArtifactRefs:
+        modelContext.schemaVersion === "2" && contextRead.read.artifactRef
+          ? [contextRead.read.artifactRef]
+          : [],
       candidates: [revisedCandidate],
       projectId: input.projectId,
       actorId: input.actorId,
@@ -5477,6 +5570,10 @@ export class RiskCandidateFinalizationService {
     // 内部命令身份由外层决定命令派生，因此同载荷重放复用引用，异载荷返回幂等冲突。
     const revisionCommandId = `${input.commandId}:revision`;
     const persisted = await this.#persistRows({
+      parentArtifactRefs:
+        modelContext.schemaVersion === "2" && contextRead.read.artifactRef
+          ? [contextRead.read.artifactRef]
+          : [],
       requests: [
         {
           row: RiskCandidateFinalizationResultRowV1Schema.parse({

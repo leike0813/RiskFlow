@@ -1,0 +1,84 @@
+import type {
+  AuthorizationContextV1,
+  ContentArtifactRefV1,
+  KnowledgeReleaseRefV1,
+} from "@riskflow/contracts/ports";
+import type { VersionReference } from "@riskflow/contracts/common";
+import type { StructuredScoringRule } from "@riskflow/contracts/records";
+import type { StructuredScoringRuleDocumentV1 } from "../scoring-rules/schema.js";
+import type { DomainEventV1 } from "@riskflow/contracts/events";
+import type { TransactionContextV1 } from "../persistence/index.js";
+import type {
+  RuleCompilationCandidateV1,
+  RuleCompilationReadActionV1,
+  ProjectRuleSetDocumentV1,
+} from "@riskflow/contracts/project-rules";
+import type { AgentTaskResultRefV1 } from "@riskflow/contracts/ports";
+import type {
+  AgentDomainToolExecutionContextV1,
+  AgentDomainToolResultV1,
+  AgentTaskSnapshotV1,
+  AgentValidationResultV1,
+} from "../agent-runtime/index.js";
+
+export interface ProjectRuleCompilationTaskPortV1 {
+  read(
+    input: RuleCompilationReadActionV1,
+    context: AgentDomainToolExecutionContextV1,
+  ): Promise<AgentDomainToolResultV1>;
+  validate(
+    candidate: RuleCompilationCandidateV1,
+    task: AgentTaskSnapshotV1,
+  ): Promise<AgentValidationResultV1>;
+  complete(
+    candidate: RuleCompilationCandidateV1,
+    task: AgentTaskSnapshotV1,
+  ): Promise<AgentTaskResultRefV1>;
+}
+
+export interface ProjectRuleSourceImpactPortV1 {
+  recordSourceImpacts(
+    context: TransactionContextV1,
+    event: DomainEventV1,
+  ): Promise<{ resultRef: DomainEventV1["aggregateRef"] }>;
+}
+
+/** 读取器负责当前权限及精确发布资格，目录层只消费指定成员正文。 */
+export interface ProjectRulePublicationReaderV1 {
+  readProjectRulePublications(input: {
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly releaseRef?: KnowledgeReleaseRefV1;
+    readonly afterDefinitionId?: string;
+    readonly limit: number;
+  }): Promise<{
+    readonly items: readonly {
+      readonly releaseRef: KnowledgeReleaseRefV1;
+      readonly documentRef: ContentArtifactRefV1;
+    }[];
+    readonly nextCursor?: string;
+  }>;
+}
+
+export interface PublishedProjectRuleDocumentV1 {
+  readonly releaseRef: KnowledgeReleaseRefV1;
+  readonly documentRef: ContentArtifactRefV1;
+  readonly document: ProjectRuleSetDocumentV1;
+}
+
+export interface ProjectRuleScoringMemberReaderV1 {
+  readScoringBaseline?(input: {
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly releaseRef: KnowledgeReleaseRefV1;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<StructuredScoringRuleDocumentV1 | undefined>;
+  readScoringMember(input: {
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly releaseRef: KnowledgeReleaseRefV1;
+    readonly memberRef: VersionReference;
+    readonly authorization: AuthorizationContextV1;
+  }): Promise<StructuredScoringRule | undefined>;
+}

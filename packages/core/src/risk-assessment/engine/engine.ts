@@ -5,7 +5,7 @@ import {
   type ScalarValue,
   type StructuredScoringRule,
 } from "@riskflow/contracts/records";
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import type { AcceptedAssessmentScoringSetV1 } from "../scoring/schema.js";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
@@ -182,7 +182,7 @@ export interface ScoredIndicatorV1 {
   readonly member: AssessmentBasisReleaseSetMemberV1;
   readonly thresholdId: string;
   readonly grade: string;
-  readonly evidenceReferences: readonly EvidenceReference[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
 }
 
 export interface AxisScoreResultV1 {
@@ -221,8 +221,10 @@ export interface DeterministicAssessmentV1 {
 const refKey = (value: { kind: string; reference: { entityId: string; versionId: string } }) =>
   `${value.kind}\u0000${value.reference.entityId}\u0000${value.reference.versionId}`;
 
-const evidenceKeyOf = (evidence: EvidenceReference) =>
-  `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}\u0000${evidence.locator.sourceSegmentId}`;
+const evidenceKeyOf = (evidence: PersistedEvidenceReference) =>
+  "kind" in evidence
+    ? JSON.stringify(evidence)
+    : `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}\u0000${evidence.locator.sourceSegmentId}`;
 
 const monitoringSeriesKey = (indicator: string, parameterCode: string) =>
   `${indicator}\u0000${parameterCode}`;
@@ -510,7 +512,7 @@ export const materializeIndicatorActualValues = (
             : {
                 actualValue: score.judgedValue,
                 canonicalValue: String(score.judgedValue),
-                ...(score.unit===undefined?{}:{canonicalUnit:score.unit}),
+                ...(score.unit === undefined ? {} : { canonicalUnit: score.unit }),
               }),
           evidenceReferences: score.evidenceReferences,
         }),
@@ -775,7 +777,9 @@ const scoreAxis = (
               candidateRef: source.candidateRef,
               acceptedScoringRef: source.acceptedScoringRef,
               agentTaskId: source.agentTaskId,
-              ...(source.reviewDecisionRef===undefined?{}:{reviewDecisionRef:source.reviewDecisionRef}),
+              ...(source.reviewDecisionRef === undefined
+                ? {}
+                : { reviewDecisionRef: source.reviewDecisionRef }),
               valueOrigin: source.estimated ? ("estimate" as const) : ("judgment" as const),
             },
           }),
@@ -935,7 +939,10 @@ const comparisonMatches = (
 const thresholdActualValue = (
   context: AssessmentEngineContextV1,
   threshold: MonitoringWarningThresholdContentV1["thresholds"][number],
-): { readonly value: CanonicalDecimalValueV1; readonly evidence: readonly EvidenceReference[] } => {
+): {
+  readonly value: CanonicalDecimalValueV1;
+  readonly evidence: readonly PersistedEvidenceReference[];
+} => {
   const { snapshot, seriesRevision } = monitoringInputFor(
     context,
     threshold.monitoringIndicator,
@@ -1039,7 +1046,7 @@ export const evaluateAssessmentTriggers = (
           ? matched.length >= 1
           : matched.length >= rule.count;
     if (!hit) continue;
-    const evidence = new Map<string, EvidenceReference>();
+    const evidence = new Map<string, PersistedEvidenceReference>();
     for (const fact of facts) {
       if (fact.triggerType === "风险等级超过风险可接受阈值") continue;
       if (!rule.monitoringThresholdIds.includes(fact.identity)) continue;
@@ -1081,7 +1088,7 @@ export const buildRiskAssessmentRecord = (
     readonly audit: RiskAssessmentAuditV1;
   },
 ): RiskAssessmentRecord => {
-  const evidence = new Map<string, EvidenceReference>();
+  const evidence = new Map<string, PersistedEvidenceReference>();
   for (const item of [
     ...input.score.possibility.perIndicator,
     ...input.score.consequence.perIndicator,
@@ -1116,7 +1123,7 @@ export const buildRiskAssessmentRecord = (
       .sort((left, right) => (left.indicatorId < right.indicatorId ? -1 : 1))
       .map((item) => ({
         indicatorItem: item.indicatorId,
-        ...(item.actualValue===undefined?{}:{actualValue:item.actualValue}),
+        ...(item.actualValue === undefined ? {} : { actualValue: item.actualValue }),
         baseScore: decimalToNearestNumber(item.baseScore),
         weightedScore: item.publicWeightedScore,
         ruleVersion: item.rule.ruleVersion,

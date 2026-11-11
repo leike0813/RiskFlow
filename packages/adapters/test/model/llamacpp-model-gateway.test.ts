@@ -1,6 +1,10 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { describe, expect, it } from "vitest";
 
-import { makeArtifactError } from "@riskflow/core/artifacts";
+import { MaterialAccessDecisionV1Schema } from "@riskflow/core/access";
+import { ArtifactReadRequestV1Schema, makeArtifactError } from "@riskflow/core/artifacts";
 import {
   ConversationRequestV1Schema,
   EmbeddingRequestV1Schema,
@@ -9,6 +13,7 @@ import {
 } from "@riskflow/core/model";
 
 import { createModelGateway } from "../../src/model/index.js";
+import { startArtifactFixture } from "../artifacts/fixture.js";
 
 import {
   ArtifactStoreLatch,
@@ -17,6 +22,7 @@ import {
   modelProbeResponses,
   structuredRequest,
   streamResponse,
+  testAuthorization,
   testDeployment,
   testRequestBase,
 } from "./fixture.js";
@@ -35,6 +41,62 @@ const gatewayWith = (fetcher: ScriptedFetch, store = new ArtifactStoreLatch()) =
 
 const queueProbe = (fetcher: ScriptedFetch): void => {
   for (const response of modelProbeResponses()) fetcher.enqueue(response);
+};
+
+const materialDecision = MaterialAccessDecisionV1Schema.parse({
+  schemaVersion: "1",
+  context: {
+    ...testAuthorization,
+    projectId: "riskflow-system",
+    grantedCapabilities: ["material-library.read"],
+  },
+  ownerScope: { kind: "system" },
+  capability: "material-library.read",
+  materialIds: ["public-standard"],
+});
+
+const materialEmbeddingRequest = () =>
+  EmbeddingRequestV1Schema.parse({
+    ...testRequestBase,
+    invocationId: "material-embedding",
+    idempotencyKey: "material-embedding",
+    projectId: materialDecision.context.projectId,
+    authorization: materialDecision.context,
+    requiredCapability: "material-library.read",
+    materialAccessDecisions: [materialDecision],
+    texts: ["公共资料"],
+    maxInputBytes: 1024,
+    maxBatchItems: 1,
+  });
+
+const startLlamaProtocol = async () => {
+  const server = createServer((request, response) => {
+    request.resume();
+    response.setHeader("content-type", "application/json");
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const body =
+      path === "/health"
+        ? { status: "ok" }
+        : path === "/props"
+          ? { build_info: "build-1", n_ctx: 4096, n_embd: 3 }
+          : path === "/v1/models"
+            ? { data: [{ id: "riskflow-test", meta: { n_embd: 3 } }] }
+            : path === "/tokenize"
+              ? { tokens: [1] }
+              : path === "/v1/embeddings"
+                ? { data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }], usage: { prompt_tokens: 1 } }
+                : undefined;
+    if (body === undefined) response.statusCode = 404;
+    response.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
 };
 
 describe("llama.cpp model gateway", () => {
@@ -201,6 +263,134 @@ describe("llama.cpp model gateway", () => {
     expect(result.dimensions).toBe(3);
     expect(store.events).toEqual(["put:start", "put:done"]);
   });
+
+  it("passes material decisions to raw responses and failure diagnostics", async () => {
+    const protocol = await startLlamaProtocol();
+    try {
+      const store = new ArtifactStoreLatch();
+      const gateway = createModelGateway({
+        deployments: [{ ...deployment(), baseUrl: protocol.baseUrl }],
+        artifactStore: store,
+        parentArtifactPreflight: async (request) => {
+          expect(request.materialAccessDecisions).toEqual([materialDecision]);
+        },
+        now: () => new Date("2030-01-01T00:00:01.000Z"),
+      });
+
+      await gateway.embed({
+        ...materialEmbeddingRequest(),
+        parentArtifactRefs: [
+          {
+            kind: "content-artifact",
+            reference: { entityId: "public-input", versionId: `sha256:${"9".repeat(64)}` },
+          },
+        ],
+      });
+
+      expect(store.commands).toHaveLength(1);
+      expect(store.commands[0]).toMatchObject({
+        purposeCode: "model-raw-response",
+        materialAccessDecisions: [materialDecision],
+      });
+    } finally {
+      await protocol.close();
+    }
+
+    const diagnosticFetcher = new ScriptedFetch();
+    const diagnosticStore = new ArtifactStoreLatch();
+    const { gateway: diagnosticGateway } = gatewayWith(diagnosticFetcher, diagnosticStore);
+    diagnosticFetcher.enqueueError(new TypeError("connection refused"));
+    await expect(diagnosticGateway.embed(materialEmbeddingRequest())).rejects.toMatchObject({
+      code: "MODEL_SERVICE_UNAVAILABLE",
+      diagnosticRef: { kind: "diagnostic-artifact" },
+    });
+    expect(diagnosticStore.commands).toHaveLength(1);
+    expect(diagnosticStore.commands[0]).toMatchObject({
+      purposeCode: "model-diagnostic",
+      materialAccessDecisions: [materialDecision],
+    });
+  });
+
+  it("rejects material decisions from another actor or owner before fetch", async () => {
+    const fetcher = new ScriptedFetch();
+    const { gateway, store } = gatewayWith(fetcher);
+    const request = materialEmbeddingRequest();
+    const decision = request.materialAccessDecisions![0]!;
+    const wrongActor = {
+      ...decision,
+      context: { ...decision.context, actorId: "another-actor" },
+    };
+    const wrongOwner = {
+      ...decision,
+      context: { ...decision.context, projectId: "another-project" },
+      ownerScope: { kind: "project" as const, projectId: "another-project" },
+    };
+
+    for (const materialAccessDecisions of [[wrongActor], [wrongOwner]])
+      await expect(gateway.embed({ ...request, materialAccessDecisions })).rejects.toMatchObject({
+        code: "MODEL_INPUT_INVALID",
+      });
+    expect(fetcher.calls).toHaveLength(0);
+    expect(store.commands).toHaveLength(0);
+  });
+
+  it("reads the persisted raw response with a decision for that exact artifact", async () => {
+    const fixture = await startArtifactFixture();
+    try {
+      const protocol = await startLlamaProtocol();
+      try {
+        const gateway = createModelGateway({
+          deployments: [{ ...deployment(), baseUrl: protocol.baseUrl }],
+          artifactStore: fixture.store,
+          now: () => new Date("2030-01-01T00:00:01.000Z"),
+        });
+        const request = materialEmbeddingRequest();
+        const result = await gateway.embed(request);
+        const readDecision = MaterialAccessDecisionV1Schema.parse({
+          ...request.materialAccessDecisions![0],
+          artifactRefs: [result.rawResponseRef],
+        });
+        const readRequest = ArtifactReadRequestV1Schema.parse({
+          schemaVersion: "1",
+          requestId: "read-material-raw-response",
+          idempotencyKey: "read-material-raw-response",
+          artifactRef: result.rawResponseRef,
+          projectId: request.projectId,
+          actorId: request.actorId,
+          requestedAt: "2030-01-01T00:00:02.000Z",
+          purposeCode: "model-raw-response",
+          requiredCapability: request.requiredCapability,
+          authorization: request.authorization,
+          materialAccessDecisions: [readDecision],
+        });
+
+        const opened = await fixture.store.open(readRequest);
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of opened.content) chunks.push(chunk);
+        await opened.completed;
+        expect(new TextDecoder().decode(Buffer.concat(chunks))).toContain("0.1");
+
+        await expect(
+          fixture.store.open({
+            ...readRequest,
+            requestId: "read-wrong-owner",
+            idempotencyKey: "read-wrong-owner",
+            materialAccessDecisions: [
+              MaterialAccessDecisionV1Schema.parse({
+                ...readDecision,
+                ownerScope: { kind: "project", projectId: "another-project" },
+                context: { ...readDecision.context, projectId: "another-project" },
+              }),
+            ],
+          }),
+        ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      } finally {
+        await protocol.close();
+      }
+    } finally {
+      await fixture.close();
+    }
+  }, 180_000);
 
   it("emits only content deltas and waits for finish, DONE, EOF, and put", async () => {
     const fetcher = new ScriptedFetch();

@@ -20,6 +20,7 @@ export interface ParentArtifactPreflightRequestV1 {
   readonly authorization: ModelInvocationBaseV1["authorization"];
   readonly requiredCapability: ModelInvocationBaseV1["requiredCapability"];
   readonly parentArtifactRefs: ModelInvocationBaseV1["parentArtifactRefs"];
+  readonly materialAccessDecisions?: ModelInvocationBaseV1["materialAccessDecisions"];
   readonly purposeCode: "model-raw-response";
 }
 
@@ -344,6 +345,9 @@ export const preflightParentArtifacts = async (
     authorization: request.authorization,
     requiredCapability: request.requiredCapability,
     parentArtifactRefs: request.parentArtifactRefs,
+    ...(request.materialAccessDecisions
+      ? { materialAccessDecisions: request.materialAccessDecisions }
+      : {}),
     purposeCode: "model-raw-response",
   });
 };

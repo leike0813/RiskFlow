@@ -341,6 +341,9 @@ const segmentSetFromCommand = (
   return SourceSegmentSetV1Schema.parse({
     sourceSegmentSetRef: setRef,
     sourceVersionRef: sourceVersion.sourceVersionRef,
+    ...(command.materialParseResultRef === undefined
+      ? {}
+      : { materialParseResultRef: command.materialParseResultRef }),
     sourceId: sourceVersion.sourceId,
     segments: normalizeSourceSegments(
       segments.map((segment) => ({

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { ProjectRuleSourceV1Schema } from "@riskflow/contracts/project-rules";
 
 import {
   EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -20,6 +22,7 @@ import {
   MODULE_BRANCH_CAPABILITY_V1,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
+  ProjectRuleScoringProvenanceV1Schema,
   SourceVersionRefV1Schema,
   WaitingRefV1Schema,
   type KnowledgeRevisionRefV1,
@@ -238,7 +241,7 @@ export const ScoringRuleRelationV1Schema = z
     retainedRuleVersionRef: VersionReferenceSchema,
     excludedRuleVersionRef: VersionReferenceSchema,
     evidenceReferences: z
-      .array(EvidenceReferenceSchema)
+      .array(PersistedEvidenceReferenceSchema)
       .max(SCORING_RULES_MAX_RELATION_EVIDENCE_V1),
   })
   .superRefine((relation, context) => {
@@ -326,6 +329,9 @@ export const ScoringRuleConfigurationPackageSourceBindingV1Schema = z.strictObje
 });
 
 export const ScoringRuleSourceBindingV1Schema = z.union([
+  ProjectRuleScoringProvenanceV1Schema.extend({
+    sources: z.array(ProjectRuleSourceV1Schema).min(1).max(128),
+  }),
   ScoringRuleAgentSourceBindingV1Schema,
   ScoringRuleConfigurationPackageSourceBindingV1Schema,
 ]);
@@ -470,7 +476,7 @@ const AgentStructuredScoringRuleDocumentV1Schema = z
   })
   .superRefine((document, context) => {
     document.members.forEach((member, index) => {
-      if ("configurationPackageArtifactRef" in member.binding) {
+      if (!("cleaningResultArtifactRef" in member.binding)) {
         context.addIssue({
           code: "custom",
           path: ["members", index, "binding"],
@@ -515,6 +521,18 @@ const ConfigurationPackageStructuredScoringRuleDocumentV1Schema = z
   });
 
 export const StructuredScoringRuleDocumentV1Schema = z.union([
+  z.strictObject({
+    schemaVersion: z.literal("2"),
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    configurationSetRef: VersionReferenceSchema,
+    compatibilityRef: VersionReferenceSchema,
+    scoringPolicyRef: VersionReferenceSchema,
+    compilation: ProjectRuleScoringProvenanceV1Schema.omit({
+      sourceIds: true,
+      evidenceReferences: true,
+    }),
+    members: uniqueSortedDocumentMembers,
+  }),
   AgentStructuredScoringRuleDocumentV1Schema,
   ConfigurationPackageStructuredScoringRuleDocumentV1Schema,
 ]);

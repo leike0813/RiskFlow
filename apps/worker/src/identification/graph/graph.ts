@@ -54,7 +54,8 @@ import {
   IdentificationGraphStateV1Schema,
   IdentificationStageResultV1Schema,
   type IdentificationGraphStateV1,
-  type IdentificationInputSnapshotV1,
+  type PersistedIdentificationInputSnapshot,
+  type IdentificationInputSnapshotV2,
   type IdentificationStageResultV1,
   type IdentificationStageV1,
 } from "@riskflow/contracts/workflows";
@@ -86,6 +87,7 @@ import {
   toWaitingRef,
   type IdentificationGraphErrorV1,
   type IdentificationGraphAuthorizeDownstreamV1,
+  type IdentificationGovernedInputProviderV2,
   type IdentificationGraphPolicySetV1,
   type IdentificationGraphResumeCauseV1,
   type IdentificationGraphProcessNodeFactV1,
@@ -201,7 +203,7 @@ export interface IdentificationGraphBodyPortV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly authorization: AuthorizationContextV1;
-  }): Promise<IdentificationInputSnapshotV1 | undefined>;
+  }): Promise<PersistedIdentificationInputSnapshot | undefined>;
   readStageResultBody(input: {
     readonly projectId: string;
     readonly runId: string;
@@ -295,6 +297,7 @@ export interface IdentificationGraphRegistrationStorePortV1 {
 
 /** 图节点可用的全部注入端口；任一必需项缺失即拒绝构造（design D-03/D-04）。 */
 export interface IdentificationGraphPortsV1 {
+  readonly governedInput?: IdentificationGovernedInputProviderV2;
   readonly authorizeDownstream: IdentificationGraphAuthorizeDownstreamV1;
   readonly transactionUnit: TransactionUnitV1;
   readonly registrationStore: IdentificationGraphRegistrationStorePortV1;
@@ -1551,6 +1554,58 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
     processModelReleaseRef: resolved.processModelReleaseRef.reference,
     retrievalEvidenceBaseReleaseRef: resolved.retrievalEvidenceBaseReleaseRef.reference,
   });
+  const priorSnapshot = await ports.bodies.readInputSnapshotBody({
+    projectId: run.projectId,
+    inputSnapshotRef,
+    actorId: run.actorId,
+    requestedAt: run.issuedAt,
+    authorization: run.authorization,
+  });
+  let governedContext:
+    | Pick<IdentificationInputSnapshotV2, "retrievalVisibleMembersRef" | "projectRuleSnapshot">
+    | undefined;
+  if (priorSnapshot?.schemaVersion === "2")
+    governedContext = {
+      retrievalVisibleMembersRef: priorSnapshot.retrievalVisibleMembersRef,
+      projectRuleSnapshot: priorSnapshot.projectRuleSnapshot,
+    };
+  else if (!priorSnapshot && ports.governedInput) {
+    const prepared = await ports.governedInput.prepare({
+      projectId: run.projectId,
+      actorId: run.actorId,
+      requestId: actionIdFor(run, "I1:governed-input"),
+      requestedAt: run.validAt,
+      preparationSnapshotRef: run.preparationSnapshotRef,
+      policySet: policySet2,
+      retrievalEvidenceBaseReleaseRef: resolved.retrievalEvidenceBaseReleaseRef,
+      authorization: run.authorization,
+    });
+    if (prepared.kind === "waiting") {
+      const waiting = {
+        kind: "knowledge-preparation" as const,
+        preparationSnapshotRef: run.preparationSnapshotRef,
+        reasonCode: prepared.reasonCode,
+      };
+      return waitFor({
+        ports,
+        run,
+        state,
+        stage: "I1",
+        cursor,
+        suffix: "I1",
+        waiting,
+        stageResult: IdentificationStageResultV1Schema.parse({
+          schemaVersion: "1",
+          runRef: run.runRef,
+          recordedAt: occurredAt,
+          stage: "I1",
+          resultKind: "waiting",
+          waitingRef: toWaitingRef({ waiting }),
+        }),
+      });
+    }
+    governedContext = prepared.context;
+  }
   const inputSnapshot = resolveIdentificationInputSnapshot({
     identificationRunRef: run.runRef,
     preparationSnapshotRef: run.preparationSnapshotRef,
@@ -1562,6 +1617,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
     auditTrailRef: auditTrailRefFor(run),
     createdBy: run.actorId,
     createdAt: run.issuedAt,
+    ...(governedContext ? { governedContext } : {}),
   });
   const stageResult = IdentificationStageResultV1Schema.parse({
     schemaVersion: "1",

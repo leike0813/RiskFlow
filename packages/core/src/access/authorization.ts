@@ -1,5 +1,8 @@
 import {
   AuthorizationContextV1Schema,
+  ModuleCapabilityV1Schema,
+  ContentArtifactRefV1Schema,
+  DiagnosticArtifactRefV1Schema,
   type AuthorizationContextV1,
   type AuthorizationContextRefV1,
   type ModuleBranchV1,
@@ -13,6 +16,73 @@ import {
 
 import { isBranchAllowed } from "./policy.js";
 import type { PresetRoleV1, SourceVisibilityV1 } from "@riskflow/contracts/vocabulary";
+import { z } from "zod";
+import { IdentifierSchema, OwnerScopeV2Schema } from "@riskflow/contracts/common";
+import type { MaterialItemV1, MaterialPublicationV1 } from "@riskflow/contracts/materials";
+
+export const MaterialCapabilityV1Schema = ModuleCapabilityV1Schema.extract([
+  "material-library.read",
+  "material-library.maintain",
+]);
+export const MaterialArtifactRefV1Schema = z.discriminatedUnion("kind", [
+  ContentArtifactRefV1Schema,
+  DiagnosticArtifactRefV1Schema,
+]);
+export type MaterialArtifactRefV1 = z.infer<typeof MaterialArtifactRefV1Schema>;
+export const MaterialAccessRequirementV1Schema = z.strictObject({
+  ownerScope: OwnerScopeV2Schema,
+  materialIds: z.array(IdentifierSchema).min(1).max(256),
+  artifactRefs: z.array(MaterialArtifactRefV1Schema).max(512),
+});
+export type MaterialAccessRequirementV1 = z.infer<typeof MaterialAccessRequirementV1Schema>;
+export const MaterialAccessDecisionV1Schema = z
+  .strictObject({
+    schemaVersion: z.literal("1"),
+    context: AuthorizationContextV1Schema,
+    ownerScope: OwnerScopeV2Schema,
+    capability: MaterialCapabilityV1Schema,
+    materialIds: z.array(IdentifierSchema).max(256),
+    artifactRefs: z.array(MaterialArtifactRefV1Schema).max(512).default([]),
+  })
+  .refine(
+    (decision) =>
+      decision.context.grantedCapabilities.includes(decision.capability) &&
+      (decision.ownerScope.kind !== "project" ||
+        decision.ownerScope.projectId === decision.context.projectId),
+    { path: ["context"] },
+  );
+export type MaterialAccessDecisionV1 = z.infer<typeof MaterialAccessDecisionV1Schema>;
+
+/** 资料归属、当前发布和旧来源限制只由已登记资料读取端口提供。 */
+export interface MaterialAccessTargetV1 {
+  readonly item: MaterialItemV1;
+  readonly publication?: MaterialPublicationV1;
+  readonly sourceVersionRefs: readonly SourceVersionRefV1[];
+  readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
+  readonly artifactRefs?: readonly MaterialArtifactRefV1[];
+  readonly publishedArtifactRefs?: readonly MaterialArtifactRefV1[];
+}
+
+export interface MaterialBusinessActionAuthorizationInputV1 {
+  readonly principal: { readonly sessionToken: string } | { readonly actorId: string };
+  readonly ownerScope: z.infer<typeof OwnerScopeV2Schema>;
+  readonly capability: z.infer<typeof MaterialCapabilityV1Schema>;
+  readonly materialIds: readonly string[];
+  readonly requestedArtifactRefs?: readonly MaterialArtifactRefV1[];
+  readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
+  readonly invocationId: string;
+  readonly frozenDecision?: MaterialAccessDecisionV1;
+}
+
+export interface MaterialAuthorizationPortV1 {
+  authorizeMaterialBusinessAction(
+    input: MaterialBusinessActionAuthorizationInputV1,
+  ): Promise<MaterialAccessDecisionV1>;
+  verifyMaterialAccessDecision(
+    decision: MaterialAccessDecisionV1,
+    invocationId: string,
+  ): Promise<boolean>;
+}
 
 /** 服务端业务入口的当前权限检查；任务范围来自已登记事实。 */
 export interface BusinessActionAuthorizationInputV1 {

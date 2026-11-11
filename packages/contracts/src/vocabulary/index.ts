@@ -273,3 +273,31 @@ export const SourceColumnSemanticV1Schema = z.enum(
   SOURCE_COLUMN_SEMANTICS_V1.map((entry) => entry.value),
 );
 export type SourceColumnSemanticV1 = z.infer<typeof SourceColumnSemanticV1Schema>;
+
+export const MATERIAL_CATEGORY_VALUES_V1 = [
+  "standard",
+  "reference",
+  "engineering",
+  "monitoring",
+] as const;
+export const MaterialCategoryV1Schema = z.enum(MATERIAL_CATEGORY_VALUES_V1);
+export type MaterialCategoryV1 = z.infer<typeof MaterialCategoryV1Schema>;
+
+export const PROJECT_RULE_PURPOSE_VALUES_V1 = [
+  "identification-constraint",
+  "objective-scoring",
+  "judgment-scoring",
+  "manual-check",
+] as const;
+export const ProjectRulePurposeV1Schema = z.enum(PROJECT_RULE_PURPOSE_VALUES_V1);
+export type ProjectRulePurposeV1 = z.infer<typeof ProjectRulePurposeV1Schema>;
+
+export const RULE_COVERAGE_STATUS_VALUES_V1 = [
+  "rule",
+  "manual-check",
+  "not-applicable",
+  "needs-input",
+  "unsupported",
+] as const;
+export const RuleCoverageStatusV1Schema = z.enum(RULE_COVERAGE_STATUS_VALUES_V1);
+export type RuleCoverageStatusV1 = z.infer<typeof RuleCoverageStatusV1Schema>;

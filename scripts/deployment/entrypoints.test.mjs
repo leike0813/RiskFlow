@@ -45,6 +45,16 @@ import { OutboxDispatchRegistryV1, OUTBOX_CONSUMER_NAMES_V1 } from "./events.mjs
 import { HybridRetrievalAcceptanceReportV1Schema } from "../../packages/core/dist/retrieval/index.js";
 import { AccessServiceError } from "../../packages/core/dist/access/index.js";
 
+const currentMigrationVersionFor = async (migrationRoot) => {
+  const version = (await readdir(migrationRoot, { recursive: true }))
+    .map((name) => /(?:^|[/\\])(\d{6})_[^/\\]+\.(?:ts|js|mjs|cjs)$/.exec(name)?.[1])
+    .filter(Boolean)
+    .sort()
+    .at(-1);
+  if (!version) throw new Error("MIGRATION_VERSION_MISSING");
+  return version;
+};
+
 describe("knowledge failure settlement source", () => {
   it.each(["valid", "missing", "wrong-project", "wrong-actor", "wrong-task"])(
     "uses a separate control scope with an exact task envelope: %s",
@@ -399,6 +409,7 @@ describe("评估评分等待恢复", () => {
         },
       },
       identification,
+      materials: { sourceImpacts: { recordSourceImpacts: vi.fn() } },
       assessment: {
         compositions: {
           graph: { registrationStore: { readLatestRunState } },
@@ -1190,6 +1201,115 @@ describe("本地工件的当前权限复验", () => {
 });
 
 describe("模型宿主的当前权限复验", () => {
+  it.each(["allowed", "withdrawn", "project-denied"])(
+    "工程请求按已登记父工件解析公共范围：%s",
+    async (state) => {
+      const parent = {
+        kind: "content-artifact",
+        reference: { entityId: "governed-context", versionId: `sha256:${"a".repeat(64)}` },
+      };
+      const requirement = {
+        ownerScope: { kind: "system" },
+        materialIds: ["public-standard"],
+        artifactRefs: [parent],
+      };
+      const material = {
+        schemaVersion: "1",
+        context: {
+          ...testRequestBase.authorization,
+          projectId: "riskflow-system",
+          grantedCapabilities: ["material-library.read"],
+        },
+        ownerScope: requirement.ownerScope,
+        capability: "material-library.read",
+        materialIds: requirement.materialIds,
+        artifactRefs: [parent],
+      };
+      const authorizeMaterialBusinessAction = vi.fn(async (input) => {
+        expect(input.principal).toEqual({ actorId: testRequestBase.actorId });
+        expect(input.materialIds).toEqual(requirement.materialIds);
+        expect(input.requestedArtifactRefs).toEqual([parent]);
+        if (state === "withdrawn") throw { details: { code: "AUTHORIZATION_DENIED" } };
+        return material;
+      });
+      const embed = vi.fn(async (input) => input);
+      const gateway = createDeploymentAuthorizedModelGatewayV1({
+        gateway: { embed },
+        readArtifactManifest: async () => ({
+          access: { materialAccessRequirements: [requirement] },
+        }),
+        access: {
+          authorizeMaterialBusinessAction,
+          verifyDeploymentContext: async () => {
+            if (state === "project-denied") throw { details: { code: "AUTHORIZATION_DENIED" } };
+            return { context: testRequestBase.authorization, redacted: false };
+          },
+        },
+      });
+      const request = {
+        ...testRequestBase,
+        parentArtifactRefs: [parent],
+        texts: ["冻结上下文"],
+        maxInputBytes: 1024,
+        maxBatchItems: 1,
+      };
+      if (state === "allowed")
+        expect(await gateway.embed(request)).toMatchObject({
+          authorization: testRequestBase.authorization,
+          materialAccessDecisions: [material],
+        });
+      else
+        await expect(gateway.embed(request)).rejects.toMatchObject({
+          code: "MODEL_AUTHORIZATION_DENIED",
+        });
+      expect(embed).toHaveBeenCalledTimes(state === "allowed" ? 1 : 0);
+      expect(authorizeMaterialBusinessAction).toHaveBeenCalledTimes(
+        state === "project-denied" ? 0 : 1,
+      );
+    },
+  );
+  it.each([true, false])("公共材料决定当前可用=%s时模型入口按实际资格裁决", async (allowed) => {
+    const authorization = {
+      ...testRequestBase.authorization,
+      projectId: "riskflow-system",
+      grantedCapabilities: ["material-library.read"],
+    };
+    const decision = {
+      schemaVersion: "1",
+      context: authorization,
+      ownerScope: { kind: "system" },
+      capability: "material-library.read",
+      materialIds: ["public-standard"],
+      artifactRefs: [],
+    };
+    const request = {
+      ...testRequestBase,
+      projectId: authorization.projectId,
+      authorization,
+      requiredCapability: decision.capability,
+      texts: ["公共资料"],
+      maxInputBytes: 1024,
+      maxBatchItems: 1,
+      materialAccessDecisions: [decision],
+    };
+    const embed = vi.fn(async (input) => input);
+    const gateway = createDeploymentAuthorizedModelGatewayV1({
+      gateway: { embed },
+      access: {
+        verifyMaterialAccessDecision: vi.fn(async () => allowed),
+        verifyDeploymentContext: vi.fn(async () => {
+          throw new Error("unexpected engineering authorization");
+        }),
+      },
+    });
+    if (allowed)
+      expect(await gateway.embed(request)).toMatchObject({ materialAccessDecisions: [decision] });
+    else
+      await expect(gateway.embed(request)).rejects.toMatchObject({
+        code: "MODEL_AUTHORIZATION_DENIED",
+      });
+    expect(embed).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
   const requests = {
     completeStructured: structuredRequest(),
     embed: {
@@ -1822,6 +1942,31 @@ const expectPolicyCode = (run, code) => {
 };
 
 describe("部署策略绑定解析", () => {
+  it("公共检索独立解析系统策略，缺精确版本不选择工程策略", () => {
+    const { config, catalog } = deploymentPolicies(["project-rail-01"]);
+    const original = catalog.entries.find((entry) => entry.policyType === "hybrid-retrieval");
+    const acceptance = catalog.entries.find((entry) => entry.policyType === "retrieval-acceptance");
+    catalog.entries.push(
+      ...[original, acceptance].map((entry) => ({
+        ...structuredClone(entry),
+        projectId: "riskflow-system",
+      })),
+    );
+    config.publicRetrieval = {
+      policyRef: original.policyRef,
+      budgetPolicyRef: ref("public-retrieval-budget"),
+    };
+    expect(resolveDeploymentPoliciesV1({ config, catalog }).publicRetrieval).toMatchObject({
+      policy: original.body,
+      acceptance: acceptance.body,
+      budgetPolicyRef: config.publicRetrieval.budgetPolicyRef,
+    });
+    config.publicRetrieval.policyRef = ref("missing-public-policy");
+    expectPolicyCode(
+      () => resolveDeploymentPoliciesV1({ config, catalog }),
+      "DEPLOYMENT_POLICY_NOT_FOUND",
+    );
+  });
   it("候选和评分编制只引用目录预算，成员归属由清单确定", () => {
     const { config, catalog } = deploymentPolicies(["project-rail-01"]);
     const candidate = catalog.entries.find((entry) => entry.policyType === "risk-candidate");
@@ -2887,6 +3032,9 @@ describe("部署基础输入装配", () => {
       await import("../../packages/adapters/dist/deployment/index.js");
     const postgres = await startPostgresFixture();
     const root = await mkdtemp(join(tmpdir(), "riskflow-empty-administration-"));
+    const finalMigrationVersion = await currentMigrationVersionFor(
+      postgres.productionMigrationRoot,
+    );
     let host;
     let mineruFetch;
     try {
@@ -2916,7 +3064,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -2935,7 +3083,7 @@ describe("部署基础输入装配", () => {
         [config.database.rolePasswordSecretIds.appRoleName]: postgres.app.password,
         [config.auth.hmacSecretId]: Buffer.alloc(32, 1).toString("base64"),
       };
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000065" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion });
       expect(host.capability).toBe("administration");
       await host.listen({ host: "127.0.0.1", port: 0 });
       const initialProjects = await postgres.adminPool.query(
@@ -3557,7 +3705,7 @@ describe("部署基础输入装配", () => {
           ...secrets,
           [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
         },
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       try {
         for (let round = 0; round < 5; round++) await draftWorker.runOnce();
@@ -3629,7 +3777,7 @@ describe("部署基础输入装配", () => {
           ...secrets,
           [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
         },
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       try {
         expect(sourceWorker.capability).toBe("source-processing");
@@ -3757,7 +3905,7 @@ describe("部署基础输入装配", () => {
           ...secrets,
           [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
         },
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       const failBatchOnce = vi
         .spyOn(monitorWorker.foundation.monitoringStore, "registerBatch")
@@ -3794,7 +3942,7 @@ describe("部署基础输入装配", () => {
           ...secrets,
           [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
         },
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       try {
         await resumedWorker.runOnce();
@@ -3903,21 +4051,38 @@ describe("部署基础输入装配", () => {
           )
         ).statusCode,
       ).toBe(404);
-      const revision = await importCommand("revise-batch-source", {
+      const priorMetadata = await documentQuery("before-batch-metadata", {
+        kind: "metadata",
+        sourceVersionRef: batchRef,
+      });
+      const priorItem = priorMetadata.json().result.item;
+      const materialCounts = async () =>
+        (
+          await postgres.adminPool.query(
+            `SELECT
+              (SELECT count(*)::int FROM business.source_deliveries) AS deliveries,
+              (SELECT count(*)::int FROM business.source_versions) AS sources,
+              (SELECT count(*)::int FROM business.material_originals) AS originals,
+              (SELECT count(*)::int FROM business.material_parse_results) AS parses,
+              (SELECT count(*)::int FROM business.material_metadata_revisions) AS metadata`,
+          )
+        ).rows[0];
+      const beforeRevision = await materialCounts();
+      const revisionPayload = {
         kind: "revise-source",
         sourceVersionRef: batchRef,
-        metadata: { name: "修订后的合成资料", category: "revised-category" },
-      });
-      expect(revision.sourceVersionRef).not.toEqual(batchRef);
+        expectedRevision: priorItem.revision,
+        metadata: { name: "修订后的合成资料", documentType: "other" },
+      };
+      const revision = await importCommand("revise-batch-source", revisionPayload);
+      expect(revision.sourceVersionRef).toEqual(batchRef);
       expect(
-        (
-          await importCommand("revise-batch-source", {
-            kind: "revise-source",
-            sourceVersionRef: batchRef,
-            metadata: { name: "修订后的合成资料", category: "revised-category" },
-          })
-        ).sourceVersionRef,
+        (await importCommand("revise-batch-source", revisionPayload)).sourceVersionRef,
       ).toEqual(revision.sourceVersionRef);
+      expect(await materialCounts()).toEqual({
+        ...beforeRevision,
+        metadata: beforeRevision.metadata + 1,
+      });
       const staleRevision = await host.app.inject({
         method: "POST",
         url: "/api/v1/projects/first-project/source-imports/commands",
@@ -3927,17 +4092,14 @@ describe("部署基础输入装配", () => {
           commandId: "stale-source-revision",
           idempotencyKey: "stale-source-revision",
           issuedAt: now,
-          payload: {
-            kind: "revise-source",
-            sourceVersionRef: batchRef,
-            metadata: { name: "陈旧修改" },
-          },
+          payload: { ...revisionPayload, metadata: { name: "陈旧修改", documentType: "other" } },
         },
       });
       expect(staleRevision.statusCode).toBe(409);
       const oldMetadata = await documentQuery("old-batch-metadata", {
         kind: "metadata",
         sourceVersionRef: batchRef,
+        metadataRevision: priorItem.metadataRevision,
       });
       const newMetadata = await documentQuery("new-batch-metadata", {
         kind: "metadata",
@@ -3946,9 +4108,23 @@ describe("部署基础输入装配", () => {
       expect(oldMetadata.json().result.item.name).toBe("批量资料.md");
       expect(newMetadata.json().result.item).toMatchObject({
         name: "修订后的合成资料",
-        category: "revised-category",
-        parseStatus: "registered",
+        revision: priorItem.revision + 1,
+        metadataRevision: priorItem.metadataRevision + 1,
+        versionSequence: priorItem.versionSequence,
+        category: priorItem.category,
+        parseStatus: "parsed",
       });
+      const revisedBody = await documentQuery("revised-batch-body", {
+        kind: "content",
+        sourceVersionRef: revision.sourceVersionRef,
+      });
+      expect(revisedBody.json().result).toEqual(bodyResult.json().result);
+      const revisedLibrary = await documentQuery("search-revised-name", {
+        kind: "library",
+        search: "修订后的合成资料",
+      });
+      expect(revisedLibrary.json().result.items).toHaveLength(1);
+      expect(revisedLibrary.json().result.items[0].sourceVersionRef).toEqual(batchRef);
       const revisedOriginal = await host.app.inject({
         method: "GET",
         url: `/api/v1/projects/first-project/sources/${revision.sourceVersionRef.reference.entityId}/versions/${revision.sourceVersionRef.reference.versionId}/original`,
@@ -3997,7 +4173,7 @@ describe("部署基础输入装配", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValue(new globalThis.Response(null, { status: 503 }));
       await host.close();
-      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion: "000065" });
+      host = await createDeploymentApiV1({ config, secrets, finalMigrationVersion });
       const pdfUpload = await upload({
         ...uploadRequest,
         commandId: "mineru-pdf-upload",
@@ -4054,6 +4230,9 @@ describe("部署基础输入装配", () => {
     const { initializeDeploymentV1 } =
       await import("../../packages/adapters/dist/deployment/index.js");
     const postgres = await startPostgresFixture();
+    const finalMigrationVersion = await currentMigrationVersionFor(
+      postgres.productionMigrationRoot,
+    );
     const root = await mkdtemp(join(tmpdir(), "riskflow-host-graphs-"));
     let host;
     let workerHost;
@@ -4093,7 +4272,7 @@ describe("部署基础输入装配", () => {
         config,
         migrationConnection: postgres.admin,
         migrationRoot: postgres.productionMigrationRoot,
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
         loginPasswords: {
           migratorRoleName: postgres.migrator.password,
           appRoleName: postgres.app.password,
@@ -4133,7 +4312,7 @@ describe("部署基础输入装配", () => {
         secrets,
         policies,
         role: "api",
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       expect(
         host.registry
@@ -4497,7 +4676,7 @@ describe("部署基础输入装配", () => {
         config,
         secrets,
         policies,
-        finalMigrationVersion: "000065",
+        finalMigrationVersion,
       });
       expect(workerHost.registry.missingConsumers()).toEqual([]);
       expect(await workerHost.runOnce()).toMatchObject([

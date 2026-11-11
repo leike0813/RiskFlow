@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { ArtifactRefV1Schema, type ArtifactRefV1 } from "@riskflow/core/artifacts";
 import type { JsonValue } from "@riskflow/core/persistence";
+import type { MaterialDocumentConversionInputV1 } from "@riskflow/core/engineering-data/context-source";
 import {
   bindParsedDocumentBody,
   ParsedDocumentV1Schema,
@@ -15,6 +16,7 @@ import {
   type DocumentServiceParserOutcomeV1,
   type DocumentServiceParserRequestV1,
 } from "../structured-document-converter.js";
+import type { MaterialDocumentServiceParserRequestV1 } from "../schema.js";
 import { readDocumentPackage } from "../parsers.js";
 import { preflightMineruSourceBody, type MineruParserContextV1 } from "./source.js";
 import { normalizeMineruMiddleBody, type TableImageResolver } from "./normalization.js";
@@ -179,6 +181,7 @@ interface MineruExecutionRequestV1 extends MineruParserContextV1 {
         readonly sourceArtifactRef: DraftDocumentServiceParserRequestV1["sourceArtifactRef"];
       }
     | undefined;
+  readonly materialIdentity?: MaterialDocumentConversionInputV1 | undefined;
 }
 
 export const createMineruDocumentParser = (
@@ -187,6 +190,9 @@ export const createMineruDocumentParser = (
   parse(request: DocumentServiceParserRequestV1): Promise<DocumentServiceParserOutcomeV1>;
   parseDraft(
     request: DraftDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1>;
+  parseMaterial(
+    request: MaterialDocumentServiceParserRequestV1,
   ): Promise<DraftDocumentServiceParserOutcomeV1>;
 } => {
   const config = MineruConfigV1Schema.parse(options.config);
@@ -637,6 +643,9 @@ export const createMineruDocumentParser = (
                 projectId: request.draftIdentity.projectId,
                 sourceArtifactRef: request.draftIdentity.sourceArtifactRef,
               }),
+          ...(request.materialIdentity === undefined
+            ? {}
+            : { materialBinding: request.materialIdentity }),
           normalization: normalized.diagnostic,
         }),
       };
@@ -806,7 +815,27 @@ export const createMineruDocumentParser = (
     });
   };
 
-  return { parse, parseDraft };
+  const parseMaterial = async (
+    request: MaterialDocumentServiceParserRequestV1,
+  ): Promise<DraftDocumentServiceParserOutcomeV1> => {
+    const operationId = `material_${createHash("sha256")
+      .update(JSON.stringify(request.binding))
+      .digest("hex")
+      .slice(0, 48)}`;
+    return execute({
+      operationId,
+      deadlineAt: request.deadlineAt,
+      inputKind: request.inputKind,
+      mediaType: request.mediaType,
+      bytes: request.bytes,
+      resourcePolicy: request.resourcePolicy,
+      signal: request.signal,
+      persistRawResponse: request.persistRawResponse,
+      materialIdentity: request.binding,
+    });
+  };
+
+  return { parse, parseDraft, parseMaterial };
 };
 
 const controlFailure = (control: RequestControl): DocumentServiceParserError =>

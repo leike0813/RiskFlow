@@ -9,6 +9,10 @@ import {
 } from "@riskflow/contracts/common";
 import { ModuleBranchV1Schema } from "@riskflow/contracts/ports";
 import {
+  ProjectRuleCompilationPolicyV1Schema,
+  type ProjectRuleCompilationPolicyV1,
+} from "@riskflow/core/project-rules";
+import {
   AgentHarnessPolicyV1Schema,
   AgentTaskBudgetPolicySchema,
   type AgentHarnessPolicyV1,
@@ -96,6 +100,7 @@ export const DEPLOYMENT_POLICY_TYPE_V1_VALUES = [
   "source-ingestion",
   "cleaning",
   "knowledge-validation",
+  "project-rule-compilation",
   "hybrid-retrieval",
   "retrieval-acceptance",
   "retrieval-review",
@@ -124,6 +129,9 @@ export interface DeploymentPolicyBodyByTypeV1 {
   readonly "source-ingestion": SourceIngestionPolicyV1;
   readonly cleaning: DataCleaningPolicy;
   readonly "knowledge-validation": IdentificationKnowledgeValidationPolicyV1;
+  readonly "project-rule-compilation": ProjectRuleCompilationPolicyV1 & {
+    readonly budgetPolicy: AgentTaskBudgetPolicy;
+  };
   readonly "hybrid-retrieval": HybridRetrievalPolicyV1;
   readonly "retrieval-acceptance": HybridRetrievalAcceptancePolicyV1;
   readonly "retrieval-review": RetrievalReviewPolicyV1;
@@ -306,6 +314,7 @@ export const CalibrationValidationPolicyV2Schema = z
 export type CalibrationValidationPolicyV2 = z.infer<typeof CalibrationValidationPolicyV2Schema>;
 
 const entrySchemas = [
+  catalogEntrySchema("project-rule-compilation", ProjectRuleCompilationPolicyV1Schema),
   catalogEntrySchema("source-ingestion", SourceIngestionPolicyV1Schema),
   catalogEntrySchema("cleaning", z.union([DataCleaningPolicySchema, DataCleaningPolicyV3Schema])),
   catalogEntrySchema(
@@ -561,6 +570,13 @@ export const createDeploymentPolicyCatalogReaderV1 = (
     entry: DeploymentPolicyCatalogEntryV1,
   ): DeploymentPolicyCatalogEntryV1["body"] => {
     switch (entry.policyType) {
+      case "project-rule-compilation": {
+        const normalized = {
+          ...entry.body,
+          budgetPolicy: requireBudget(entry.projectId, entry.body.budgetPolicyRef),
+        };
+        return normalized;
+      }
       case "risk-candidate": {
         if (entry.body.generation.schemaVersion === "1") return entry.body;
         const budgetRef = entry.body.generation.budgetPolicyRef;

@@ -511,7 +511,14 @@ export function WarningRecordSection({
                           })),
                           ...body.data.evidenceReferences.map((reference, index) => ({
                             label: `证据 ${index + 1}`,
-                            value: `${reference.locator.sourceSegmentId} · ${reference.sourceVersion.entityId} · ${reference.sourceVersion.versionId}`,
+                            value:
+                              "kind" in reference
+                                ? reference.kind === "file"
+                                  ? `${reference.locator.sourceSegmentId} · ${reference.parseResultRef.reference.entityId}`
+                                  : reference.kind === "project-rule-clause"
+                                    ? `${reference.clauseId} · ${reference.clauseInventoryRef.entityId} · ${reference.clauseInventoryRef.versionId}`
+                                    : `${reference.kind === "manual" ? "手工录入" : "接口交付"} · ${reference.deliveryRef.reference.entityId} · ${reference.recordKey}`
+                                : `${reference.locator.sourceSegmentId} · ${reference.sourceVersion.entityId} · ${reference.sourceVersion.versionId}`,
                           })),
                         ]
                       : []),

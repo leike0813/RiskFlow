@@ -13,6 +13,10 @@ import {
   IsoDateTimeSchema,
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
+import {
+  MaterialAccessDecisionV1Schema,
+  type MaterialAccessDecisionV1,
+} from "../access/authorization.js";
 import { ArtifactRefV1Schema } from "../artifacts/schema.js";
 
 const safeInteger = z.number().int().refine(Number.isSafeInteger, "must be a safe integer");
@@ -72,6 +76,7 @@ const invocationBaseShape = {
   deadlineAt: IsoDateTimeSchema,
   parentArtifactRefs: sortedUnique(artifactReference, artifactReferenceKey),
   evidenceReferences: sortedUnique(EvidenceReferenceSchema, evidenceReferenceKey),
+  materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
 };
 
 const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void => {
@@ -82,6 +87,7 @@ const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void 
     authorization: AuthorizationContextV1;
     issuedAt: string;
     deadlineAt: string;
+    materialAccessDecisions?: readonly MaterialAccessDecisionV1[];
   };
   if (input.projectId !== input.authorization.projectId) {
     context.addIssue({ code: "custom", path: ["projectId"], message: "project mismatch" });
@@ -98,6 +104,41 @@ const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void 
   }
   if (Date.parse(input.deadlineAt) <= Date.parse(input.issuedAt)) {
     context.addIssue({ code: "custom", path: ["deadlineAt"], message: "deadline must be later" });
+  }
+  if (
+    input.materialAccessDecisions?.some((decision) => decision.context.actorId !== input.actorId)
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["materialAccessDecisions"],
+      message: "material access decision actor mismatch",
+    });
+  }
+  if (
+    input.requiredCapability.startsWith("material-library.") &&
+    !input.materialAccessDecisions?.some(
+      (decision) =>
+        decision.context.authorizationContextRef.kind ===
+          input.authorization.authorizationContextRef.kind &&
+        decision.context.authorizationContextRef.reference.entityId ===
+          input.authorization.authorizationContextRef.reference.entityId &&
+        decision.context.authorizationContextRef.reference.versionId ===
+          input.authorization.authorizationContextRef.reference.versionId &&
+        decision.context.actorId === input.actorId &&
+        decision.context.projectId === input.projectId &&
+        decision.capability === input.requiredCapability &&
+        decision.materialIds.length > 0 &&
+        (input.projectId === "riskflow-system"
+          ? decision.ownerScope.kind === "system"
+          : decision.ownerScope.kind === "project" &&
+            decision.ownerScope.projectId === input.projectId),
+    )
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["materialAccessDecisions"],
+      message: "material access decision is required for the material root",
+    });
   }
 };
 

@@ -5,8 +5,11 @@ import {
   StructuredDocumentJsonLdV1Schema,
   UnrecognizedTableImageRefV1Schema,
   convertParsedDocument,
+  bindDocumentParseNamespace,
   validateNormalizedDocument,
   type ParsedDocumentV1,
+  convertMaterialDocument,
+  PersistedStructuredDocumentJsonLdSchema,
 } from "../../src/engineering-data/document-conversion/index.js";
 
 const sourceVersionRef = {
@@ -45,6 +48,63 @@ const parsed = (text: string): ParsedDocumentV1 => ({
     },
   ],
   inputBytes: new TextEncoder().encode(text).byteLength,
+});
+
+it("公共原件按精确解析生成V2正文，共用分块且不伪造工程身份", () => {
+  const legacy = parsed("公共资料正文。".repeat(100));
+  const body = {
+    schemaVersion: "1" as const,
+    inputKind: legacy.inputKind,
+    mediaType: legacy.metadata.mediaType,
+    blocks: legacy.blocks,
+    inputBytes: legacy.inputBytes,
+  };
+  const binding = {
+    ownerScope: { kind: "system" as const },
+    materialId: "synthetic-standard",
+    originalRef: {
+      kind: "material-original" as const,
+      reference: { entityId: "original", versionId: "1" },
+    },
+    parseResultRef: {
+      kind: "material-parse-result" as const,
+      reference: { entityId: "parse", versionId: "1" },
+    },
+    sourceArtifactRef,
+    parserRef: { entityId: "parser", versionId: "1" },
+    policyRef: { entityId: "policy", versionId: "1" },
+  };
+  const strategy = { strategyVersion: "synthetic-layout" };
+  const first = convertMaterialDocument(body, binding, strategy);
+  expect(first.compliance.passed).toBe(true);
+  expect(first.jsonLd.metadata.binding).toEqual(binding);
+  expect(first.jsonLd.metadata.segmentSetRef).toEqual(binding.parseResultRef.reference);
+  expect(first.jsonLd.textBlocks.map((block) => block.text)).toEqual(
+    convertParsedDocument(legacy, strategy).jsonLd.textBlocks.map((block) => block.text),
+  );
+  expect(first.jsonLd.metadata).not.toHaveProperty("projectId");
+  expect(first.jsonLd.textBlocks[0]).not.toHaveProperty("sourceVersionRef");
+  expect(first.jsonLd.sourceSegments[0]).not.toHaveProperty("spatialScopeRefs");
+  expect(PersistedStructuredDocumentJsonLdSchema.parse(first.jsonLd)).toEqual(first.jsonLd);
+  const second = convertMaterialDocument(
+    body,
+    {
+      ...binding,
+      parseResultRef: {
+        ...binding.parseResultRef,
+        reference: { entityId: "parse-again", versionId: "1" },
+      },
+    },
+    strategy,
+  );
+  expect(second.jsonLd.metadata.binding.originalRef).toEqual(binding.originalRef);
+  expect(second.jsonLd.textBlocks[0]!.blockId).not.toEqual(first.jsonLd.textBlocks[0]!.blockId);
+  const broken = structuredClone(first.document);
+  broken.textBlocks[0]!.nextBlockId = "missing";
+  expect(validateNormalizedDocument(broken)).toMatchObject({
+    passed: false,
+    issues: expect.arrayContaining([expect.objectContaining({ code: "BROKEN_NEXT_POINTER" })]),
+  });
 });
 
 const tableImage = (packageEntryPath: string, entityId = "mineru_raw_1") => ({
@@ -117,6 +177,26 @@ const tableParsed = (cells: readonly CellInput[]): ParsedDocumentV1 => {
 };
 
 describe("structured document conversion core", () => {
+  it("同一原件多次解析保持原来源并形成独立段身份", () => {
+    const document = parsed("解析正文");
+    const result = (id: string) =>
+      convertParsedDocument(
+        bindDocumentParseNamespace(document, {
+          kind: "material-parse-result",
+          reference: { entityId: id, versionId: "1" },
+        }),
+        { strategyVersion: "strategy-v1" },
+      ).document;
+    const first = result("parse-a");
+    const second = result("parse-b");
+    expect(first.sourceVersionRef).toEqual(document.sourceVersionRef);
+    expect(first.sourceArtifactRef).toEqual(document.sourceArtifactRef);
+    expect(first.sourceSegments[0]?.sourceSegmentId).not.toEqual(
+      second.sourceSegments[0]?.sourceSegmentId,
+    );
+    expect(result("parse-a").sourceSegments).toEqual(first.sourceSegments);
+  });
+
   it("chunks Unicode code points deterministically and closes adjacent pointers", () => {
     const text = `${"安全".repeat(255)}😀尾`; // 512 code points, including a surrogate pair.
     const first = convertParsedDocument(parsed(`${text}再${"长".repeat(20)}`), {

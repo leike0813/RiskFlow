@@ -26,17 +26,21 @@ import {
   ContentArtifactRefV1Schema,
   AgentTaskRefV1Schema,
   AgentTaskResultRefV1Schema,
+  ModuleErrorV1Schema,
+  type ContractReferenceV1,
   type ContentArtifactRefV1,
   type AuthorizationContextV1,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type SourceVersionRefV1,
+  type StructuredDocumentConversionRefV1,
 } from "@riskflow/contracts/ports";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
   makeArtifactError,
   type ArtifactStoreV1,
+  type ArtifactManifestV1,
 } from "@riskflow/core/artifacts";
 import {
   AtomicCommandV1Schema,
@@ -74,6 +78,7 @@ import {
 } from "@riskflow/core/engineering-data/monitoring";
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
+import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
 import type { SourceDocumentReaderOptionsV1 } from "../context-source/source-document-reader.js";
 import { SourceMetadataV1Schema } from "@riskflow/core/engineering-data/context-source";
 
@@ -106,7 +111,10 @@ type Options = Pick<
     authorization: AuthorizationContextV1;
     commandId: string;
     issuedAt: string;
-  }) => Promise<SourceVersionRefV1>;
+  }) => Promise<{
+    sourceVersionRef: SourceVersionRefV1;
+    conversionRef: StructuredDocumentConversionRefV1;
+  }>;
 };
 type Row = Selectable<PostgresDatabase["business.source_ingestion_workspaces"]>;
 type Context = {
@@ -122,6 +130,17 @@ const hash = (...values: unknown[]) =>
 const denied = () => makeArtifactError("ARTIFACT_ACCESS_DENIED", "source-ingestion.authorization");
 const invalid = (detail: string) =>
   makeArtifactError("ARTIFACT_INPUT_INVALID", "source-ingestion." + detail);
+const needsSourceReview = (c: Context, target: ContractReferenceV1) =>
+  ModuleErrorV1Schema.parse({
+    code: "BUSINESS_BLOCKED",
+    category: "business-blocked",
+    retryable: false,
+    blockerKind: "needs-source-review",
+    blockerRef: target,
+    stageCode: "source-ingestion.source",
+    occurredAt: c.at,
+    causalRunId: c.id,
+  });
 const ref = (id: string, revision: number) => ({
   kind: "source-ingestion-workspace" as const,
   reference: { entityId: id, versionId: String(revision) },
@@ -140,6 +159,47 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     return typeof this.options.policy === "function"
       ? this.options.policy(projectId)
       : this.options.policy;
+  }
+
+  async #scopeArtifacts(c: Context, manifests: readonly ArtifactManifestV1[], write: boolean) {
+    const identity = (reference: { kind: string; reference: { entityId: string } }) =>
+      reference.kind + "/" + reference.reference.entityId;
+    const scopes = manifests.flatMap((manifest) => manifest.access.spatialScopeRefs);
+    const grants = manifests.flatMap((manifest) => manifest.access.sourceAccessGrantRefs);
+    if (
+      scopes.every((scope) =>
+        c.authorization.spatialScopeRefs.some((allowed) => identity(scope) === identity(allowed)),
+      ) &&
+      grants.every((grant) =>
+        c.authorization.sourceAccessGrantRefs.some(
+          (allowed) => identity(grant) === identity(allowed),
+        ),
+      )
+    )
+      return;
+    if (c.authorization.grantedCapabilities.includes("agent-task.start")) throw denied();
+    const decision = await this.options.access.authorizeBusinessAction({
+      invocationId: c.id + ":artifacts",
+      projectId: c.projectId,
+      actorId: c.ownerId,
+      capability: write ? "engineering-data.write" : "engineering-data.read",
+      branch: write
+        ? "engineering-data.register-source-delivery"
+        : "engineering-data.source-catalog",
+      requestedSpatialScopeRefs: [
+        ...new Map(
+          [...c.authorization.spatialScopeRefs, ...scopes].map((ref) => [identity(ref), ref]),
+        ).values(),
+      ],
+      requestedSourceVersionRefs: [],
+      requestedSourceAccessGrantRefs: [
+        ...new Map(
+          [...c.authorization.sourceAccessGrantRefs, ...grants].map((ref) => [identity(ref), ref]),
+        ).values(),
+      ],
+    });
+    if (decision.redacted || decision.context.actorId !== c.ownerId) throw denied();
+    c.authorization = decision.context;
   }
 
   async #human(
@@ -178,6 +238,15 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
   ) {
     const bytes = Buffer.from(JSON.stringify(value));
     if (bytes.byteLength > MAX_BYTES) throw invalid("artifact-size");
+    const manifests = await Promise.all(
+      parents.map((ref) => this.options.readManifest(c.projectId, ref)),
+    );
+    if (manifests.some((manifest) => manifest === undefined)) throw denied();
+    await this.#scopeArtifacts(
+      c,
+      manifests.filter((manifest): manifest is ArtifactManifestV1 => manifest !== undefined),
+      true,
+    );
     const result = await this.options.artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
         schemaVersion: "1",
@@ -209,6 +278,11 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
   async #open(c: Context, artifact: ContentArtifactRefV1): Promise<unknown> {
     const manifest = await this.options.readManifest(c.projectId, artifact);
     if (!manifest || manifest.content.byteLength > MAX_BYTES) throw denied();
+    await this.#scopeArtifacts(
+      c,
+      [manifest],
+      c.authorization.grantedCapabilities.includes("engineering-data.write"),
+    );
     const requestId = c.id + ":" + hash(artifact).slice(0, 20);
     const handle = await this.options.artifactStore.open(
       ArtifactReadRequestV1Schema.parse({
@@ -253,7 +327,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     return row;
   }
 
-  async #reference(c: Context, reference: SourceIngestionSourceRefV1) {
+  async #reference(c: Context, reference: SourceIngestionSourceRefV1, frozen = false) {
     if (reference.kind === "draft-item") {
       const row = await this.options.db
         .selectFrom("business.source_import_batches")
@@ -271,8 +345,10 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       const item = batch.items.find((i) => i.itemId === reference.itemId);
       if (
         !item ||
-        item.parseStatus !== "succeeded" ||
-        !isDeepStrictEqual(item.parsedBodyRef, reference.parsedBodyRef)
+        !state.private.artifactRefs[item.itemId] ||
+        (!frozen &&
+          (item.parseStatus !== "succeeded" ||
+            !isDeepStrictEqual(item.parsedBodyRef, reference.parsedBodyRef)))
       )
         throw denied();
       return { kind: "draft" as const, item, originalRef: state.private.artifactRefs[item.itemId] };
@@ -299,8 +375,9 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     c: Context,
     reference: SourceIngestionSourceRefV1,
     sourceKey: string,
+    frozen = false,
   ): Promise<SourceIngestionDocumentV1> {
-    const resolved = await this.#reference(c, reference);
+    const resolved = await this.#reference(c, reference, frozen);
     if (resolved.kind === "draft" && reference.kind === "draft-item") {
       const body = SourceIngestionDraftBodyV1Schema.parse(
         await this.#open(c, reference.parsedBodyRef),
@@ -326,15 +403,19 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     }
     if (resolved.kind !== "registered" || reference.kind !== "registered-source") throw denied();
     const { source } = resolved;
-    const conversion = reference.conversionRef
-      ? await this.options.converter.readRecordByRef(c.projectId, reference.conversionRef)
-      : (
-          await this.options.converter.listBySourceVersion({
-            projectId: c.projectId,
-            sourceVersionRef: reference.sourceVersionRef,
-            limit: 1,
-          })
-        )[0];
+    let conversionRef = reference.conversionRef;
+    if (frozen && !conversionRef) throw needsSourceReview(c, reference.sourceVersionRef);
+    if (!conversionRef) {
+      const materials = new PostgresMaterialStoreV1(this.options.db);
+      const original = await materials.readSourceOriginal(c.projectId, reference.sourceVersionRef);
+      const parsed = original && (await materials.readCurrentParse(original.originalRef));
+      if (parsed?.status !== "succeeded") throw invalid("conversion-required");
+      conversionRef = {
+        kind: "structured-document-conversion",
+        reference: parsed.parseResultRef.reference,
+      };
+    }
+    const conversion = await this.options.converter.readRecordByRef(c.projectId, conversionRef);
     if (
       !conversion ||
       conversion.status !== "succeeded" ||
@@ -464,7 +545,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
   }
   async #documents(c: Context, frozen: SourceIngestionFrozenInputV1) {
     return Promise.all(
-      frozen.sources.map((source) => this.#resolve(c, source.reference, source.sourceKey)),
+      frozen.sources.map((source) => this.#resolve(c, source.reference, source.sourceKey, true)),
     );
   }
 
@@ -472,7 +553,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     const frozen = await this.#frozen(c, row);
     const sources = await Promise.all(
       frozen.sources.map(async (source) => {
-        const resolved = await this.#reference(c, source.reference);
+        const resolved = await this.#reference(c, source.reference, true);
         return resolved.kind === "draft" ? { ...source, metadata: resolved.item.metadata } : source;
       }),
     );
@@ -621,6 +702,14 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
           );
           if (!registered) throw denied();
           parents.push(registered.sourceArtifactRef);
+          if (source.reference.conversionRef) {
+            const conversion = await this.options.converter.readRecordByRef(
+              c.projectId,
+              source.reference.conversionRef,
+            );
+            if (!conversion?.jsonLdArtifactRef) throw invalid("conversion-required");
+            parents.push(conversion.jsonLdArtifactRef);
+          }
         }
       }
       const inputRef = await this.#put(c, "source-ingestion-input", "input", frozen, parents);
@@ -692,15 +781,18 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
         const confirmedSources = [];
         for (const source of frozen.sources) {
           if (source.reference.kind === "registered-source") {
+            if (!source.reference.conversionRef)
+              throw needsSourceReview(c, source.reference.sourceVersionRef);
             confirmedSources.push({
               sourceKey: source.sourceKey,
               sourceVersionRef: source.reference.sourceVersionRef,
+              conversionRef: source.reference.conversionRef,
             });
             continue;
           }
           const metadata = review.metadata.find((m) => m.sourceKey === source.sourceKey)?.metadata;
           if (!metadata || !this.options.confirmDraft) throw invalid("metadata-required");
-          const sourceVersionRef = await this.options.confirmDraft({
+          const binding = await this.options.confirmDraft({
             projectId: c.projectId,
             ownerId: c.ownerId,
             source,
@@ -709,7 +801,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
             commandId: "ingestion-confirm-" + hash(row.workspace_id, source.sourceKey).slice(0, 40),
             issuedAt: new Date(row.created_at).toISOString(),
           });
-          confirmedSources.push({ sourceKey: source.sourceKey, sourceVersionRef });
+          confirmedSources.push({ sourceKey: source.sourceKey, ...binding });
         }
         preparedRef = await this.#put(
           c,

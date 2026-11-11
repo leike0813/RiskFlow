@@ -12,6 +12,7 @@ import {
   type KnowledgeReleaseRefV1,
   type ReviewDecisionRefV1,
   type ReviewTaskRefV1,
+  type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import {
   bootstrapInitialSystemAdministrator,
@@ -25,12 +26,23 @@ import {
 } from "../../src/knowledge-governance/index.js";
 import { getPostgresTransaction } from "../../src/postgres/transaction-unit.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
+import { createPostgresWorkflowAdapter } from "../../src/workflow/index.js";
 import * as governanceMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-governed-definition-lifecycle/000007_governed_definition_lifecycle.js";
 import * as assessmentConfigurationMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-assessment-configuration-and-measure-governance/000012_assessment_configuration.js";
 import * as structuredScoringRulesMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-structured-scoring-rules-and-applicable-rule-sets/000028_structured_scoring_rules.js";
 import * as derivedKnowledgeReleaseOriginMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
+import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import { sha256CanonicalJson, type TransactionContextV1 } from "@riskflow/core/persistence";
+import { authorizationScopeDigest } from "@riskflow/core/retrieval";
+import {
+  initialRunVersionId,
+  workflowEntryIdentityFor,
+  workflowRequestDigest,
+  workflowRunIdentityFor,
+  WorkflowGraphResultRowV1Schema,
+  WorkflowGraphRunStateV1Schema,
+} from "@riskflow/core/workflow";
 import {
   AssessmentConfigurationDefinitionTypeV1Schema,
   type AssessmentConfigurationGovernancePolicyV1,
@@ -244,7 +256,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   });
 
   it("supports migration down and up in reverse dependency order", async () => {
-    const migrator = createPostgresRuntime(fixture!.postgres.migrator, "riskflow_migrator");
+    const isolated = await startKnowledgeGovernanceFixture({ identificationKnowledgePolicy });
+    const migrator = createPostgresRuntime(isolated.postgres.migrator, "riskflow_migrator");
     try {
       // 逆依赖顺序：C19 关系事实外键绑定 C16 revision，必须先于 C16 迁移回退。
       await derivedKnowledgeReleaseOriginMigration.down(migrator.db);
@@ -255,14 +268,15 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       await assessmentConfigurationMigration.up(migrator.db);
       await structuredScoringRulesMigration.up(migrator.db);
       await derivedKnowledgeReleaseOriginMigration.up(migrator.db);
-      const restored = await fixture!.postgres.adminPool.query<{ name: string | null }>(
+      const restored = await isolated.postgres.adminPool.query<{ name: string | null }>(
         "SELECT to_regclass('business.assessment_config_revision_metadata') AS name",
       );
       expect(restored.rows[0]?.name).not.toBeNull();
     } finally {
       await migrator.close();
+      await isolated.close();
     }
-  });
+  }, 120_000);
 
   it("submits idempotently and creates a real C07 review task", async () => {
     const projectId = "governance-submit-project";
@@ -337,6 +351,395 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     );
     expect(rejectedPublish).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
   });
+
+  it("confirms a project-rule-set through a real C07 proof in the caller transaction", async () => {
+    const projectId = nextId("project-rule-publication");
+    const actorId = "project-rule-manager";
+    const issuedAt = GOVERNANCE_TEST_TIMESTAMP;
+    const recordedAt = "2030-01-01T00:00:02.000Z";
+    // 合成候选/校验引用只驱动 C16/C07；本用例不声称验证了 C04 工件正文。
+    const candidateArtifactRef = artifactFor("synthetic-project-rule-set");
+    const validationRef = artifactFor("synthetic-project-rule-validation");
+    const submissionAuthorization = governanceAuthorizationFor(projectId, actorId);
+    const publicationAuthorization = AuthorizationContextV1Schema.parse({
+      ...submissionAuthorization,
+      authorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: `${projectId}-publish`, versionId: "1" },
+      },
+    });
+    const reviewAuthorization = reviewAuthorizationFor(projectId, actorId);
+    const requestAuthorization = AuthorizationContextV1Schema.parse({
+      ...reviewAuthorization,
+      authorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: `${projectId}-request`, versionId: "1" },
+      },
+      grantedCapabilities: ["review-audit.request"],
+    });
+    const decisionAuthorization = AuthorizationContextV1Schema.parse({
+      ...reviewAuthorization,
+      authorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: `${projectId}-decision`, versionId: "1" },
+      },
+      grantedCapabilities: ["review-audit.decide"],
+    });
+    const submitCommand = KnowledgeGovernanceCommandV1Schema.parse({
+      kind: "submit-revision",
+      commandId: nextId("project-rule-submit"),
+      idempotencyKey: nextId("project-rule-submit-key"),
+      projectId,
+      actorId,
+      issuedAt,
+      authorization: submissionAuthorization,
+      payload: {
+        definitionType: "project-rule-set",
+        subjectKey: `${projectId}-session`,
+        candidateArtifactRef,
+        evidenceReferences: [
+          {
+            locator: { sourceSegmentId: "synthetic-project-rule-segment" },
+            sourceVersion: { entityId: "synthetic-project-rule-source", versionId: "1" },
+          },
+        ],
+      },
+    });
+    if (submitCommand.kind !== "submit-revision") throw new Error("submit expected");
+
+    const graphVersion = { entityId: "synthetic-project-rule-graph", versionId: "1" };
+    const entryIdentity = workflowEntryIdentityFor({
+      projectId,
+      entryMode: "project-rule-compilation",
+      frozenRefs: [candidateArtifactRef],
+      executionBatchId: projectId,
+    });
+    const identity = workflowRunIdentityFor({
+      projectId,
+      entryMode: "project-rule-compilation",
+      entryIdentity,
+      graphVersion,
+    });
+    const runVersionId = initialRunVersionId({
+      runId: identity.runRef.reference.entityId,
+      entryMode: "project-rule-compilation",
+      recordedAt: issuedAt,
+    });
+    const runState = WorkflowGraphRunStateV1Schema.parse({
+      schemaVersion: "1",
+      projectId,
+      runId: identity.runRef.reference.entityId,
+      runVersionId,
+      entryMode: "project-rule-compilation",
+      entryIdentity,
+      graphVersion,
+      stage: "finalize",
+      status: "completed",
+      assessmentRunRefs: [],
+      acceptedRiskRecordRefs: [],
+      assessmentRecordRefs: [],
+      warningRecordRefs: [],
+      responseRecommendationRefs: [],
+      deviationRecordRefs: [],
+      calibrationSuggestionRefs: [],
+      recordedAt: issuedAt,
+    });
+    const runAuthorization = AuthorizationContextV1Schema.parse({
+      ...submissionAuthorization,
+      authorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: `${projectId}-run`, versionId: "1" },
+      },
+      grantedCapabilities: ["workflow.start"],
+    });
+    const runRow = WorkflowGraphResultRowV1Schema.parse({
+      schemaVersion: "1",
+      projectId,
+      resultKind: "run-state",
+      resultId: identity.runRef.reference.entityId,
+      resultVersionId: runVersionId,
+      runId: identity.runRef.reference.entityId,
+      runVersionId,
+      threadId: identity.threadId,
+      entryMode: "project-rule-compilation",
+      commandId: `${projectId}:run-state`,
+      idempotencyKey: `${projectId}:run-state`,
+      requestDigest: workflowRequestDigest(runState),
+      actorRef: runAuthorization.actorId,
+      authorizationContextRef: runAuthorization.authorizationContextRef,
+      authorizationScopeDigest: authorizationScopeDigest(runAuthorization),
+      validAt: issuedAt,
+      recordedAt: issuedAt,
+      persistedAt: issuedAt,
+      auditEntryId: `${projectId}:run-audit`,
+      stage: "finalize",
+      frozenRefs: [candidateArtifactRef],
+    });
+    const workflow = createPostgresWorkflowAdapter({
+      db: fixture!.runtime.db,
+      transactionUnit: fixture!.transactionUnit,
+      // 本用例只登记 C30 run-state；候选正文与 C04 读取由父级 store 用例覆盖。
+      artifactStore: {} as ArtifactStoreV1,
+      authorization: fixture!.access,
+      now: () => new Date(recordedAt),
+    });
+    await fixture!.transactionUnit.execute(
+      {
+        projectId,
+        commandKind: "workflow.project-rule-fixture.v1",
+        commandId: `${projectId}:register-run`,
+        idempotencyKey: `${projectId}:register-run`,
+        payload: { runId: identity.runRef.reference.entityId },
+        actorRef: runAuthorization.actorId,
+        authorizationContextRef: runAuthorization.authorizationContextRef,
+        issuedAt,
+        runId: identity.runRef.reference.entityId,
+        threadId: identity.threadId,
+      },
+      async (context) => {
+        await workflow.registrationStore.assertCurrentRunVersion(
+          { projectId, runId: identity.runRef.reference.entityId, expectedRunVersionId: undefined },
+          context,
+        );
+        expect(
+          await workflow.registrationStore.registerRow(
+            { row: runRow, occurredAt: runRow.recordedAt },
+            context,
+          ),
+        ).toMatchObject({ kind: "registered", replayed: false });
+        return {
+          resultRef: identity.runRef,
+          audit: {
+            auditEntryId: runRow.auditEntryId,
+            projectId,
+            action: "workflow.project-rule-fixture",
+            targetRef: identity.runRef,
+            actorRef: runAuthorization.actorId,
+            authorizationContextRef: runAuthorization.authorizationContextRef,
+            occurredAt: issuedAt,
+            recordedAt: issuedAt,
+            version: identity.runRef.reference,
+            commandId: `${projectId}:register-run`,
+            idempotencyKey: `${projectId}:register-run`,
+            runId: identity.runRef.reference.entityId,
+            threadId: identity.threadId,
+          },
+          events: [],
+        };
+      },
+    );
+
+    const auditEntryId = `${projectId}:outer-audit`;
+    const outerCommand = {
+      projectId,
+      commandKind: "knowledge.project-rule-confirm-and-publish.v1",
+      commandId: nextId("project-rule-confirm"),
+      idempotencyKey: nextId("project-rule-confirm-key"),
+      payload: { candidateArtifactRef },
+      actorRef: actorId,
+      authorizationContextRef: publicationAuthorization.authorizationContextRef,
+      issuedAt,
+      runId: identity.runRef.reference.entityId,
+    };
+    const execute = () =>
+      fixture!.transactionUnit.execute(outerCommand, async (context) => {
+        const appended = await fixture!.adapter.appendConfirmedProjectRevision(context, {
+          submitCommand,
+          publicationAuthorization,
+          requestAuthorization,
+          decisionAuthorization,
+          workflowRunRef: identity.runRef as WorkflowRunRefV1,
+          validationRef,
+          auditEntryId,
+          outerCommand,
+        });
+        const proof = await fixture!.reviewAudit.readProjectRuleApprovalInTransaction(context, {
+          projectId,
+          revisionRef: appended.revisionRef,
+          reviewDecisionRef: appended.reviewDecisionRef,
+        });
+        expect(proof).toMatchObject({
+          kind: "approved",
+          revisionRef: appended.revisionRef,
+          reviewDecisionRef: appended.reviewDecisionRef,
+        });
+        expect(proof.reviewTaskRef.waitingRunRef).toEqual(identity.runRef);
+        return {
+          resultRef: appended.releaseRef,
+          audit: {
+            auditEntryId,
+            projectId,
+            action: "knowledge.project-rule.confirm-and-publish",
+            targetRef: appended.releaseRef,
+            actorRef: actorId,
+            authorizationContextRef: outerCommand.authorizationContextRef,
+            occurredAt: issuedAt,
+            recordedAt,
+            version: appended.releaseRef.reference,
+            commandId: outerCommand.commandId,
+            idempotencyKey: outerCommand.idempotencyKey,
+            runId: identity.runRef.reference.entityId,
+          },
+          events: appended.events.map((event) => ({
+            ...event,
+            producerCommandId: outerCommand.commandId,
+            idempotencyKey: outerCommand.idempotencyKey,
+            authorizationContextRef: outerCommand.authorizationContextRef,
+            auditTrailRef: {
+              kind: "audit-trail" as const,
+              reference: {
+                entityId: auditEntryId,
+                versionId: appended.releaseRef.reference.versionId,
+              },
+            },
+          })),
+        };
+      });
+    const counts = async () => {
+      const result = await fixture!.postgres.adminPool.query<{
+        definitions: number;
+        revisions: number;
+        tasks: number;
+        decisions: number;
+        links: number;
+        releases: number;
+        receipts: number;
+        audits: number;
+        events: number;
+      }>(
+        `SELECT
+          (SELECT count(*)::int FROM business.knowledge_definitions WHERE project_id = $1) AS definitions,
+          (SELECT count(*)::int FROM business.knowledge_revisions WHERE project_id = $1) AS revisions,
+          (SELECT count(*)::int FROM business.review_tasks WHERE project_id = $1) AS tasks,
+          (SELECT count(*)::int FROM business.review_decisions WHERE project_id = $1) AS decisions,
+          (SELECT count(*)::int FROM business.knowledge_review_links WHERE project_id = $1) AS links,
+          (SELECT count(*)::int FROM business.knowledge_releases WHERE project_id = $1) AS releases,
+          (SELECT count(*)::int FROM business.command_receipts WHERE command_id = $2) AS receipts,
+          (SELECT count(*)::int FROM audit.entries WHERE command_id = $2) AS audits,
+          (SELECT count(*)::int FROM outbox.events WHERE producer_command_id = $2) AS events`,
+        [projectId, outerCommand.commandId],
+      );
+      return result.rows[0]!;
+    };
+    const empty = {
+      definitions: 0,
+      revisions: 0,
+      tasks: 0,
+      decisions: 0,
+      links: 0,
+      releases: 0,
+      receipts: 0,
+      audits: 0,
+      events: 0,
+    };
+    expect(await counts()).toEqual(empty);
+    for (const table of ["business.knowledge_releases", "audit.entries"]) {
+      await fixture!.postgres.adminPool.query(`REVOKE INSERT ON ${table} FROM riskflow_app`);
+      try {
+        await expect(execute()).rejects.toBeDefined();
+      } finally {
+        await fixture!.postgres.adminPool.query(`GRANT INSERT ON ${table} TO riskflow_app`);
+      }
+      expect(await counts()).toEqual(empty);
+    }
+
+    const result = await execute();
+    expect(result.replayed).toBe(false);
+    const committed = await counts();
+    expect(committed).toMatchObject({
+      definitions: 1,
+      revisions: 1,
+      tasks: 1,
+      decisions: 1,
+      links: 1,
+      releases: 1,
+      receipts: 1,
+      audits: 1,
+    });
+    expect(committed.events).toBeGreaterThan(0);
+    const replayed = await execute();
+    expect(replayed).toEqual({ ...result, replayed: true });
+    expect(await counts()).toEqual(committed);
+    const tasks = await fixture!.postgres.adminPool.query<{
+      review_task_ref: { waitingRunRef?: WorkflowRunRefV1 };
+      waiting_run_ref: WorkflowRunRefV1;
+      requested_by: string;
+      status: string;
+    }>(
+      "SELECT review_task_ref, waiting_run_ref, requested_by, status FROM business.review_tasks WHERE project_id = $1",
+      [projectId],
+    );
+    expect(tasks.rows).toHaveLength(1);
+    expect(tasks.rows[0]).toMatchObject({
+      waiting_run_ref: identity.runRef,
+      requested_by: actorId,
+      status: "decided",
+    });
+    expect(tasks.rows[0]!.review_task_ref.waitingRunRef).toEqual(identity.runRef);
+    const decisions = await fixture!.postgres.adminPool.query<{
+      decision: { kind: string; reviewType: string };
+      actor_ref: string;
+    }>("SELECT decision, actor_ref FROM business.review_decisions WHERE project_id = $1", [
+      projectId,
+    ]);
+    expect(decisions.rows).toEqual([
+      {
+        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
+        actor_ref: actorId,
+      },
+    ]);
+    const release = await fixture!.postgres.adminPool.query<{
+      review_task_ref: unknown;
+      review_decision_ref: unknown;
+    }>(
+      "SELECT review_task_ref, review_decision_ref FROM business.knowledge_releases WHERE project_id = $1",
+      [projectId],
+    );
+    expect(release.rows).toHaveLength(1);
+    expect(release.rows[0]!.review_task_ref).toEqual(tasks.rows[0]!.review_task_ref);
+    expect(release.rows[0]!.review_decision_ref).toEqual(
+      (
+        await fixture!.postgres.adminPool.query<{ review_decision_ref: unknown }>(
+          "SELECT review_decision_ref FROM business.review_decisions WHERE project_id = $1",
+          [projectId],
+        )
+      ).rows[0]!.review_decision_ref,
+    );
+    const links = await fixture!.postgres.adminPool.query<{
+      command_id: string;
+      audit_entry_id: string;
+      waiting_run_ref: WorkflowRunRefV1;
+    }>(
+      "SELECT command_id, audit_entry_id, waiting_run_ref FROM business.knowledge_review_links WHERE project_id = $1",
+      [projectId],
+    );
+    expect(links.rows).toEqual([
+      {
+        command_id: outerCommand.commandId,
+        audit_entry_id: auditEntryId,
+        waiting_run_ref: identity.runRef,
+      },
+    ]);
+    const events = await fixture!.postgres.adminPool.query<{ event_json: DomainEventV1 }>(
+      "SELECT event_json FROM outbox.events WHERE producer_command_id = $1",
+      [outerCommand.commandId],
+    );
+    expect(events.rows.length).toBeGreaterThan(0);
+    for (const { event_json: event } of events.rows) {
+      expect(event).toMatchObject({
+        projectId,
+        producerCommandId: outerCommand.commandId,
+        idempotencyKey: outerCommand.idempotencyKey,
+        authorizationContextRef: outerCommand.authorizationContextRef,
+        auditTrailRef: {
+          reference: {
+            entityId: auditEntryId,
+            versionId: (result.resultRef as KnowledgeReleaseRefV1).reference.versionId,
+          },
+        },
+      });
+    }
+  }, 30_000);
 
   it("rejects approval proofs with a wrong project, target, or superseded task", async () => {
     const projectId = "governance-proof-boundaries";

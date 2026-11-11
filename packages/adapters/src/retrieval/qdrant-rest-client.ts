@@ -3,20 +3,31 @@ import {
   RETRIEVAL_BM25_VECTOR_NAME_V1,
   RETRIEVAL_DENSE_VECTOR_NAME_V1,
   RetrievalHybridQueryResultV1Schema,
+  RetrievalHybridQueryResultV2Schema,
   RetrievalPointPayloadV1Schema,
+  RetrievalPointPayloadV2Schema,
   RetrievalProjectionObservationV1Schema,
+  RetrievalProjectionObservationV2Schema,
   retrievalCollectionNameFor,
+  retrievalSharedCollectionNameFor,
   type HybridRetrievalFailureCodeV1,
   type HybridRetrievalPolicyV1,
   type RetrievalGenerationRefV1,
   type RetrievalHybridQueryResultV1,
   type RetrievalHybridQueryV1,
+  type RetrievalHybridQueryV2,
+  type RetrievalHybridQueryResultV2,
   type RetrievalIndexManifestV1,
   type RetrievalMemberManifestEntryV1,
+  type RetrievalIndexManifestV2,
+  type RetrievalMemberManifestEntryV2,
   type RetrievalPointPayloadV1,
+  type RetrievalPointPayloadV2,
   type RetrievalProjectionObservationV1,
-  type RetrievalProjectionPointV1,
   type RetrievalProjectionPortV1,
+  type RetrievalProjectionObservationV2,
+  type RetrievalSharedProjectionPortV2,
+  type SharedRetrievalUpsertInputV2,
 } from "@riskflow/core/retrieval";
 
 /**
@@ -131,6 +142,30 @@ const filterBody = (input: {
   ],
 });
 
+const sharedFilterBody = (
+  input: RetrievalHybridQueryV2["filter"],
+): Readonly<Record<string, unknown>> => ({
+  must: [
+    { key: "schemaVersion", match: { value: "2" } },
+    {
+      key: "generationKey",
+      match: { any: input.generationRefs.map((ref) => ref.reference.versionId) },
+    },
+    { has_id: [...input.visiblePointIds] },
+    {
+      should: [
+        { key: "source.ownerScope.kind", match: { value: "system" } },
+        {
+          must: [
+            { key: "source.ownerScope.kind", match: { value: "project" } },
+            { key: "source.ownerScope.projectId", match: { value: input.projectId } },
+          ],
+        },
+      ],
+    },
+  ],
+});
+
 /** document 与 query 必须使用同一份 BM25 inference 配置，否则双路分值不可比。 */
 const bm25InferenceBody = (
   policy: HybridRetrievalPolicyV1,
@@ -148,20 +183,33 @@ const bm25InferenceBody = (
 });
 
 const payloadFor = (
-  manifest: RetrievalIndexManifestV1,
-  member: RetrievalMemberManifestEntryV1,
-): Readonly<Record<string, unknown>> =>
-  RetrievalPointPayloadV1Schema.parse({
-    schemaVersion: HYBRID_RETRIEVAL_SCHEMA_VERSION_V1,
-    projectId: manifest.projectId,
+  manifest: RetrievalIndexManifestV1 | RetrievalIndexManifestV2,
+  member: RetrievalMemberManifestEntryV1 | RetrievalMemberManifestEntryV2,
+): Readonly<Record<string, unknown>> => {
+  const common = {
     generationRef: manifest.generationRef,
     generationKey: manifest.generationRef.reference.versionId,
+    contentDigest: member.contentDigest,
+    authorizationScopeDigest: member.authorizationScopeDigest,
+  };
+  if (manifest.schemaVersion === "2") {
+    if (!("source" in member)) throw incompatible("member-schema-version");
+    return RetrievalPointPayloadV2Schema.parse({
+      ...common,
+      schemaVersion: "2",
+      source: member.source,
+    });
+  }
+  if (!("sourceKind" in member)) throw incompatible("member-schema-version");
+  return RetrievalPointPayloadV1Schema.parse({
+    ...common,
+    schemaVersion: HYBRID_RETRIEVAL_SCHEMA_VERSION_V1,
+    projectId: manifest.projectId,
     sourceKind: member.sourceKind,
     sourceReleaseRef: member.sourceReleaseRef,
     sourceEntryId: member.sourceEntryId,
-    contentDigest: member.contentDigest,
-    authorizationScopeDigest: member.authorizationScopeDigest,
   });
+};
 
 const routeHitsAt = (
   body: unknown,
@@ -181,7 +229,9 @@ interface WireResponse {
   readonly body: unknown;
 }
 
-export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
+export class QdrantRetrievalProjection
+  implements RetrievalProjectionPortV1, RetrievalSharedProjectionPortV2
+{
   readonly #baseUrl: string;
   readonly #requestTimeoutMs: number;
   readonly #fetch: typeof fetch;
@@ -233,16 +283,11 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
     return { created: true };
   }
 
-  async upsertMembers(input: {
-    readonly collectionName: string;
-    readonly policy: HybridRetrievalPolicyV1;
-    readonly manifest: RetrievalIndexManifestV1;
-    readonly texts: readonly { readonly pointId: string; readonly text: string }[];
-    readonly denseVectors: readonly {
-      readonly pointId: string;
-      readonly vector: readonly number[];
-    }[];
-  }): Promise<void> {
+  upsertMembers(input: Parameters<RetrievalProjectionPortV1["upsertMembers"]>[0]): Promise<void>;
+  upsertMembers(input: SharedRetrievalUpsertInputV2): Promise<void>;
+  async upsertMembers(
+    input: Parameters<RetrievalProjectionPortV1["upsertMembers"]>[0] | SharedRetrievalUpsertInputV2,
+  ): Promise<void> {
     const policy = input.policy;
     if (input.manifest.members.length > policy.memberLimit) {
       throw new QdrantRetrievalProjectionError({
@@ -310,8 +355,23 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
     readonly pageSize: number;
     readonly maxPoints: number;
   }): Promise<RetrievalProjectionObservationV1> {
+    return RetrievalProjectionObservationV1Schema.parse(
+      await this.#inspectGeneration(input, false),
+    );
+  }
+
+  async inspectSharedGeneration(
+    input: Parameters<RetrievalProjectionPortV1["inspectGeneration"]>[0],
+  ): Promise<RetrievalProjectionObservationV2> {
+    return RetrievalProjectionObservationV2Schema.parse(await this.#inspectGeneration(input, true));
+  }
+
+  async #inspectGeneration(
+    input: Parameters<RetrievalProjectionPortV1["inspectGeneration"]>[0],
+    shared: boolean,
+  ) {
     const { version } = await this.serviceVersion();
-    const points: RetrievalProjectionPointV1[] = [];
+    const points: unknown[] = [];
     let complete = true;
     let offset: string | undefined;
     while (true) {
@@ -328,13 +388,26 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
           limit: Math.min(input.pageSize, remaining),
           with_payload: true,
           with_vector: [RETRIEVAL_DENSE_VECTOR_NAME_V1, RETRIEVAL_BM25_VECTOR_NAME_V1],
+          ...(shared
+            ? {
+                filter: {
+                  must: [
+                    { key: "schemaVersion", match: { value: "2" } },
+                    {
+                      key: "generationKey",
+                      match: { value: input.generationRef.reference.versionId },
+                    },
+                  ],
+                },
+              }
+            : {}),
           ...(offset === undefined ? {} : { offset }),
         },
         timeoutMs: this.#requestTimeoutMs,
       });
       const result = resultAt(response.body, "points-scroll");
       for (const raw of arrayAt(result["points"], "points-scroll")) {
-        points.push(this.#projectionPointAt(raw));
+        points.push(this.#projectionPointAt(raw, shared));
       }
       const next = result["next_page_offset"];
       if (next === null || next === undefined) break;
@@ -343,23 +416,30 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
       }
       offset = pointIdAt(next, "points-scroll-offset");
     }
-    return RetrievalProjectionObservationV1Schema.parse({
+    return {
       collectionName: input.collectionName,
       generationRef: input.generationRef,
       serviceVersion: version,
       points,
       complete,
-    });
+    };
   }
 
-  async queryHybrid(input: RetrievalHybridQueryV1): Promise<RetrievalHybridQueryResultV1> {
+  queryHybrid(input: RetrievalHybridQueryV1): Promise<RetrievalHybridQueryResultV1>;
+  queryHybrid(input: RetrievalHybridQueryV2): Promise<RetrievalHybridQueryResultV2>;
+  async queryHybrid(
+    input: RetrievalHybridQueryV1 | RetrievalHybridQueryV2,
+  ): Promise<RetrievalHybridQueryResultV1 | RetrievalHybridQueryResultV2> {
     const policy = input.policy;
     const path = `${collectionPath(input.collectionName)}/points/query`;
-    const filter = filterBody({
-      projectId: input.filter.projectId,
-      generationKey: input.filter.generationRef.reference.versionId,
-      visiblePointIds: input.filter.visiblePointIds,
-    });
+    const shared = "generationRefs" in input;
+    const filter = shared
+      ? sharedFilterBody(input.filter)
+      : filterBody({
+          projectId: input.filter.projectId,
+          generationKey: input.filter.generationRef.reference.versionId,
+          visiblePointIds: input.filter.visiblePointIds,
+        });
     const denseRequest = {
       query: { nearest: [...input.queryDenseVector] },
       using: policy.dense.vectorName,
@@ -408,7 +488,9 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
 
     const fused = queryPointsAt(fusedResponse.body, "fused-points").map((point, index) => {
       const record = recordAt(point, "fused-points");
-      const payload = RetrievalPointPayloadV1Schema.safeParse(record["payload"]);
+      const payload = (
+        shared ? RetrievalPointPayloadV2Schema : RetrievalPointPayloadV1Schema
+      ).safeParse(record["payload"]);
       if (!payload.success) throw invalidResponse("fused-payload");
       return {
         pointId: pointIdAt(record["id"], "fused-points"),
@@ -434,15 +516,47 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
       }
     }
 
-    return RetrievalHybridQueryResultV1Schema.parse({
+    const result = {
       collectionName: input.collectionName,
-      generationRef: input.generationRef,
       serviceVersion: (await this.serviceVersion()).version,
       fused,
       denseRoute,
       bm25Route,
       fusedQueryDurationMs,
+    };
+    return shared
+      ? RetrievalHybridQueryResultV2Schema.parse({
+          ...result,
+          generationRefs: input.generationRefs,
+        })
+      : RetrievalHybridQueryResultV1Schema.parse({ ...result, generationRef: input.generationRef });
+  }
+
+  async deleteSharedGenerationPoints(input: {
+    readonly collectionName: string;
+    readonly generationRef: RetrievalGenerationRefV1;
+    readonly policy: HybridRetrievalPolicyV1;
+  }): Promise<{ readonly deleted: boolean }> {
+    if (input.collectionName !== retrievalSharedCollectionNameFor(input.policy))
+      throw incompatible("shared-collection-profile");
+    const response = await this.#send({
+      method: "POST",
+      path: `${collectionPath(input.collectionName)}/points/delete?wait=true`,
+      body: {
+        filter: {
+          must: [
+            { key: "schemaVersion", match: { value: "2" } },
+            { key: "generationKey", match: { value: input.generationRef.reference.versionId } },
+          ],
+        },
+      },
+      timeoutMs: input.policy.projectionTimeoutMs,
+      acceptStatuses: [404],
     });
+    if (response.status === 404) return { deleted: false };
+    if (resultAt(response.body, "points-delete")["status"] !== "completed")
+      throw invalidResponse("points-delete-status");
+    return { deleted: true };
   }
 
   async deleteGenerationCollection(input: {
@@ -505,16 +619,18 @@ export class QdrantRetrievalProjection implements RetrievalProjectionPortV1 {
     if (sparse["modifier"] !== "idf") throw incompatible("bm25-modifier-mismatch");
   }
 
-  #projectionPointAt(raw: unknown): RetrievalProjectionPointV1 {
+  #projectionPointAt(raw: unknown, shared: boolean) {
     const record = recordAt(raw, "projection-point");
     const vector = optionalRecordAt(record["vector"]);
     const dense = vector?.[RETRIEVAL_DENSE_VECTOR_NAME_V1];
     const denseVector = Array.isArray(dense) ? dense : undefined;
     const sparse = optionalRecordAt(vector?.[RETRIEVAL_BM25_VECTOR_NAME_V1]);
     const payload = record["payload"];
-    let parsedPayload: RetrievalPointPayloadV1 | undefined;
+    let parsedPayload: RetrievalPointPayloadV1 | RetrievalPointPayloadV2 | undefined;
     if (payload !== null && payload !== undefined) {
-      const result = RetrievalPointPayloadV1Schema.safeParse(payload);
+      const result = (
+        shared ? RetrievalPointPayloadV2Schema : RetrievalPointPayloadV1Schema
+      ).safeParse(payload);
       if (!result.success) throw invalidResponse("projection-payload");
       parsedPayload = result.data;
     }

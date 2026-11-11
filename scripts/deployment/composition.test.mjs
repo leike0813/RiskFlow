@@ -1,6 +1,7 @@
 import { TextEncoder } from "node:util";
 
 import { describe, expect, it, vi } from "vitest";
+import { AgentTaskTypeV1Schema } from "../../packages/contracts/dist/ports/index.js";
 
 import {
   createDeploymentAcceptanceRoutesV1,
@@ -393,15 +394,8 @@ describe("生产组合根装配契约", () => {
     const registry = { register: (kind) => registered.push(kind) };
     const composition = new ProductionCompositionRootV1(providers({ agentTaskRegistry: registry }));
     for (const kind of SHARED_AGENT_TASK_KINDS_V1) registry.register(kind);
-    expect(registered).toEqual([
-      "data-cleaning",
-      "knowledge-authoring",
-      "retrieval-review",
-      "response-recommendation",
-      "calibration-suggestion",
-      "assessment-scoring",
-    ]);
-    // 组合根持有注入的同一 registry，五类任务因此共用同一持久任务集合。
+    expect(registered).toEqual(AgentTaskTypeV1Schema.options);
+    // 组合根持有同一 registry，任务种类来自唯一契约。
     expect(composition.providers.agentTaskRegistry).toBe(registry);
   });
 

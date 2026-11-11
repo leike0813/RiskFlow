@@ -20,11 +20,11 @@ import type {
   ModelOutputResult,
   StandardizedRiskRecordEnvelope,
 } from "@riskflow/contracts/records";
-import type { IdentificationInputSnapshotV1 } from "@riskflow/contracts/workflows";
+import type { PersistedIdentificationInputSnapshot } from "@riskflow/contracts/workflows";
 import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { ArtifactRefV1, ArtifactStoreV1 } from "../../artifacts/index.js";
-import type { ModelContextPayloadV1 } from "../context/schema.js";
+import type { PersistedModelContextPayload } from "../context/schema.js";
 import type { TransactionUnitV1 } from "../../persistence/index.js";
 import type { AgentHarnessPolicyV1 } from "../../agent-runtime/schema.js";
 import type {
@@ -66,7 +66,7 @@ export interface IdentificationWorkPlanWorkItemV1 {
 export interface IdentificationWorkPlanExactV1 {
   readonly workPlanRef: IdentificationWorkPlanRefV1;
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
-  readonly inputSnapshot: IdentificationInputSnapshotV1;
+  readonly inputSnapshot: PersistedIdentificationInputSnapshot;
   readonly workItems: readonly IdentificationWorkPlanWorkItemV1[];
   readonly validatedCandidateSetRefs: readonly ValidatedCandidateSetRefV1[];
 }
@@ -105,8 +105,9 @@ export interface ModelContextReaderV1 {
     | {
         readonly kind: "succeeded";
         readonly read: {
-          readonly payload: ModelContextPayloadV1;
+          readonly payload: PersistedModelContextPayload;
           readonly payloadDigest: string;
+          readonly artifactRef?: ArtifactRefV1;
           readonly modelContextArtifactSetRef: {
             readonly kind: "model-context-artifact-set";
             readonly reference: VersionReference;
@@ -327,7 +328,8 @@ export interface RiskCandidateModelRequestV1 {
   readonly invocationId: string;
   readonly requestedAt: string;
   readonly deadlineAt: string;
-  readonly modelContext: ModelContextPayloadV1;
+  readonly modelContext: PersistedModelContextPayload;
+  readonly parentArtifactRefs?: readonly ArtifactRefV1[];
   readonly modelDeploymentRef: VersionReference;
   readonly promptTemplateRef: VersionReference;
   readonly outputSchemaRef: VersionReference;
@@ -399,6 +401,7 @@ export type RiskCandidateModelOutcomeV1 =
     };
 
 export interface RiskCandidateEmbeddingRequestV1 {
+  readonly parentArtifactRefs?: readonly ArtifactRefV1[];
   readonly projectId: string;
   readonly actorId: string;
   readonly invocationId: string;

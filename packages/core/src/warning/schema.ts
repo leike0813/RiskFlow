@@ -6,6 +6,7 @@ import {
   IsoDateTimeSchema,
   VersionReferenceSchema,
   type VersionReference,
+  type PersistedEvidenceReference,
 } from "@riskflow/contracts/common";
 import { RiskAssessmentRecordSchema, WarningRecordSchema } from "@riskflow/contracts/records";
 import {
@@ -421,8 +422,7 @@ export const versionReferenceKey = (ref: VersionReference): string =>
 export const warningTriggerTypeOrder = (triggerType: WarningTriggerType): number =>
   WARNING_TRIGGER_TYPE_VALUES.indexOf(triggerType);
 
-export const evidenceReferenceKey = (evidence: {
-  readonly locator: { readonly sourceSegmentId: string };
-  readonly sourceVersion: VersionReference;
-}): string =>
-  `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}\u0000${evidence.locator.sourceSegmentId}`;
+export const evidenceReferenceKey = (evidence: PersistedEvidenceReference): string =>
+  "kind" in evidence
+    ? JSON.stringify(evidence)
+    : `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}\u0000${evidence.locator.sourceSegmentId}`;

@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   IdentifierSchema,
   IsoDateTimeSchema,
+  OwnerScopeV2Schema,
+  FileEvidenceReferenceV2Schema,
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
@@ -13,6 +15,7 @@ import {
   KnowledgeQueryResultRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   RetrievalEvidenceBaseReleaseRefV1Schema,
+  RetrievalMemberSourceV2Schema,
   type AuthorizationContextRefV1,
   type AuthorizationContextV1,
   type ContentArtifactRefV1,
@@ -539,6 +542,172 @@ export const HybridRetrievalResultPayloadV1Schema = z.strictObject({
   knowledgeQueryResultRef: KnowledgeQueryResultRefV1Schema,
 });
 export type HybridRetrievalResultPayloadV1 = z.infer<typeof HybridRetrievalResultPayloadV1Schema>;
+
+export const RetrievalCorpusSourceV2Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("knowledge"),
+    ownerScope: OwnerScopeV2Schema,
+    evidenceBaseReleaseRef: RetrievalEvidenceBaseReleaseRefV1Schema,
+    memberReleaseRefs: RetrievalMemberReleaseRefsV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("published-material"),
+    ownerScope: z.strictObject({ kind: z.literal("system") }),
+    materialId: IdentifierSchema,
+    publicationRef: KnowledgeReleaseRefV1Schema,
+    originalRef: FileEvidenceReferenceV2Schema.shape.originalRef,
+    parseResultRef: FileEvidenceReferenceV2Schema.shape.parseResultRef,
+  }),
+]);
+export type RetrievalCorpusSourceV2 = z.infer<typeof RetrievalCorpusSourceV2Schema>;
+
+export const RetrievalGenerationIdentityInputsV2Schema = z.strictObject({
+  source: RetrievalCorpusSourceV2Schema,
+  policyRef: VersionReferenceSchema,
+  modelDeploymentRef: VersionReferenceSchema,
+  projectionCompatibilityRef: VersionReferenceSchema,
+});
+export type RetrievalGenerationIdentityInputsV2 = z.infer<
+  typeof RetrievalGenerationIdentityInputsV2Schema
+>;
+
+export {
+  RetrievalMemberSourceV2Schema,
+  type RetrievalMemberSourceV2,
+} from "@riskflow/contracts/ports";
+
+export const RetrievalMemberManifestEntryV2Schema = RetrievalMemberManifestEntryV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+}).extend({ source: RetrievalMemberSourceV2Schema });
+export type RetrievalMemberManifestEntryV2 = z.infer<typeof RetrievalMemberManifestEntryV2Schema>;
+
+export const RetrievalIndexManifestV2Schema = RetrievalIndexManifestV1Schema.omit({
+  projectId: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  source: RetrievalCorpusSourceV2Schema,
+  members: z.array(RetrievalMemberManifestEntryV2Schema).min(1),
+});
+export type RetrievalIndexManifestV2 = z.infer<typeof RetrievalIndexManifestV2Schema>;
+
+export const RetrievalGenerationV2Schema = RetrievalGenerationV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  identity: RetrievalGenerationIdentityInputsV2Schema,
+  sourceEventId: IdentifierSchema,
+  manifestArtifactRef: ContentArtifactRefV1Schema,
+});
+export type RetrievalGenerationV2 = z.infer<typeof RetrievalGenerationV2Schema>;
+export const RetrievalActivationV2Schema = RetrievalActivationV1Schema.omit({
+  projectId: true,
+  evidenceBaseReleaseRef: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  source: RetrievalCorpusSourceV2Schema,
+  profileKey: IdentifierSchema,
+});
+export type RetrievalActivationV2 = z.infer<typeof RetrievalActivationV2Schema>;
+export const PersistedRetrievalActivationSchema = z.discriminatedUnion("schemaVersion", [
+  RetrievalActivationV1Schema,
+  RetrievalActivationV2Schema,
+]);
+export type PersistedRetrievalActivation = z.infer<typeof PersistedRetrievalActivationSchema>;
+export const PersistedRetrievalGenerationSchema = z.discriminatedUnion("schemaVersion", [
+  RetrievalGenerationV1Schema,
+  RetrievalGenerationV2Schema,
+]);
+export type PersistedRetrievalGeneration = z.infer<typeof PersistedRetrievalGenerationSchema>;
+export const PersistedRetrievalIndexManifestSchema = z.discriminatedUnion("schemaVersion", [
+  RetrievalIndexManifestV1Schema,
+  RetrievalIndexManifestV2Schema,
+]);
+export type PersistedRetrievalIndexManifest = z.infer<typeof PersistedRetrievalIndexManifestSchema>;
+
+/** C04保存的服务端冻结成员清单；不携带可替换事实源的正文。 */
+export const RetrievalVisibleMembersV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
+  projectId: IdentifierSchema,
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  members: z.array(
+    z.strictObject({
+      generationRef: RetrievalGenerationRefV1Schema,
+      pointId: IdentifierSchema,
+    }),
+  ),
+});
+export type RetrievalVisibleMembersV2 = z.infer<typeof RetrievalVisibleMembersV2Schema>;
+
+export const HybridRetrievalQueryInputV2Schema = HybridRetrievalQueryInputV1Schema.omit({
+  evidenceBaseReleaseRef: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  visibleMembersRef: ContentArtifactRefV1Schema,
+});
+export type HybridRetrievalQueryInputV2 = z.infer<typeof HybridRetrievalQueryInputV2Schema>;
+
+export const RetrievalPointPayloadV2Schema = RetrievalPointPayloadV1Schema.omit({
+  projectId: true,
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+}).extend({ schemaVersion: z.literal("2"), source: RetrievalMemberSourceV2Schema });
+export type RetrievalPointPayloadV2 = z.infer<typeof RetrievalPointPayloadV2Schema>;
+
+export const RetrievalHybridQueryV2Schema = RetrievalHybridQueryV1Schema.omit({
+  generationRef: true,
+}).extend({
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  filter: RetrievalHybridQueryV1Schema.shape.filter.omit({ generationRef: true }).extend({
+    generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  }),
+});
+export type RetrievalHybridQueryV2 = z.infer<typeof RetrievalHybridQueryV2Schema>;
+export const RetrievalHybridQueryResultV2Schema = RetrievalHybridQueryResultV1Schema.omit({
+  generationRef: true,
+}).extend({
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  fused: z.array(RetrievalFusedHitV1Schema.extend({ payload: RetrievalPointPayloadV2Schema })),
+});
+export type RetrievalHybridQueryResultV2 = z.infer<typeof RetrievalHybridQueryResultV2Schema>;
+export const RetrievalProjectionPointV2Schema = RetrievalProjectionPointV1Schema.extend({
+  payload: RetrievalPointPayloadV2Schema.optional(),
+});
+export type RetrievalProjectionPointV2 = z.infer<typeof RetrievalProjectionPointV2Schema>;
+export const RetrievalProjectionObservationV2Schema = RetrievalProjectionObservationV1Schema.extend(
+  { points: z.array(RetrievalProjectionPointV2Schema) },
+);
+export type RetrievalProjectionObservationV2 = z.infer<
+  typeof RetrievalProjectionObservationV2Schema
+>;
+
+export const HybridRetrievalHitV2Schema = HybridRetrievalHitV1Schema.omit({
+  sourceKind: true,
+  sourceReleaseRef: true,
+  sourceEntryId: true,
+  evidenceSourceVersionRefs: true,
+}).extend({ generationRef: RetrievalGenerationRefV1Schema, source: RetrievalMemberSourceV2Schema });
+export type HybridRetrievalHitV2 = z.infer<typeof HybridRetrievalHitV2Schema>;
+
+export const HybridRetrievalResultPayloadV2Schema = HybridRetrievalResultPayloadV1Schema.omit({
+  evidenceBaseReleaseRef: true,
+  memberReleaseRefs: true,
+  generationRef: true,
+}).extend({
+  schemaVersion: z.literal("2"),
+  generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
+  visibleMembersRef: ContentArtifactRefV1Schema,
+  hits: z.array(HybridRetrievalHitV2Schema),
+});
+export type HybridRetrievalResultPayloadV2 = z.infer<typeof HybridRetrievalResultPayloadV2Schema>;
+export const PersistedHybridRetrievalResultPayloadSchema = z.discriminatedUnion("schemaVersion", [
+  HybridRetrievalResultPayloadV1Schema,
+  HybridRetrievalResultPayloadV2Schema,
+]);
+export type PersistedHybridRetrievalResultPayload = z.infer<
+  typeof PersistedHybridRetrievalResultPayloadSchema
+>;
 
 export const HybridRetrievalResultV1Schema = HybridRetrievalResultPayloadV1Schema.extend({
   resultArtifactRef: ContentArtifactRefV1Schema,

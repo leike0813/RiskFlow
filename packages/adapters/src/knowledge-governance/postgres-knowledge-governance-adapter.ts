@@ -6,7 +6,15 @@ import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
   type LocalIdentityAccessV1,
+  type MaterialAuthorizationPortV1,
 } from "@riskflow/core/access";
+import { MaterialError, type MaterialPublicationGovernancePortV1 } from "@riskflow/core/materials";
+import type { ProjectRulePublicationReaderV1 } from "@riskflow/core/project-rules";
+import type { PostgresReviewAuditAdapter } from "../review-audit/postgres-review-audit-adapter.js";
+import {
+  MaterialPublicationSourceV1Schema,
+  MaterialPackageApprovalV1Schema,
+} from "@riskflow/contracts/materials";
 import {
   AtomicCommandV1Schema,
   sha256CanonicalJson,
@@ -59,6 +67,7 @@ import {
 } from "@riskflow/core/identification-knowledge";
 import {
   ContractReferenceV1Schema,
+  ContentArtifactRefV1Schema,
   KnowledgeDefinitionTypeV1Schema,
   KnowledgeGovernanceCommandV1Schema,
   type ContentArtifactRefV1,
@@ -89,13 +98,20 @@ import {
   IsoDateTimeSchema,
   type VersionReference,
 } from "@riskflow/contracts/common";
-import type { DomainEventV1 } from "@riskflow/contracts/events";
+import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 
 import { makePersistenceError, mapPostgresError } from "../postgres/pool.js";
-import { getPostgresTransaction } from "../postgres/transaction-unit.js";
+import { getPostgresTransaction, SYSTEM_NAMESPACE } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 
 type JsonColumn = ColumnType<JsonValue, JsonValue, JsonValue>;
+type ProjectRulePublicationTransaction = {
+  context: TransactionContextV1;
+  auditEntryId: string;
+  commits: AtomicCommitV1[];
+  command: AtomicCommandV1;
+  approval?: Extract<KnowledgeRevisionApprovalProofV1, { kind: "approved" }>;
+};
 type TimestampColumn = ColumnType<Date, Date | string | undefined, Date | string>;
 
 interface KnowledgeDefinitionRow {
@@ -103,6 +119,8 @@ interface KnowledgeDefinitionRow {
   version_id: string;
   project_id: string;
   definition_type: string;
+  owner_kind?: "system" | "project";
+  subject_key?: string;
   created_by: string;
   authorization_context_ref: JsonColumn;
   command_id: string;
@@ -148,7 +166,7 @@ interface KnowledgeReviewLinkRow {
   review_policy_ref: JsonColumn;
   validation_snapshot_ref: JsonColumn;
   evidence_snapshot_ref: JsonColumn;
-  waiting_run_ref: JsonColumn;
+  waiting_run_ref: JsonColumn | null;
   review_task_ref: JsonColumn | null;
   review_decision_ref: JsonColumn | null;
   state: "waiting" | "linked";
@@ -186,6 +204,7 @@ interface KnowledgeReleaseRow {
   occurred_at: TimestampColumn;
   recorded_at: TimestampColumn;
   persisted_at: TimestampColumn;
+  material_publication_source?: JsonColumn | null;
 }
 
 interface KnowledgeReleaseDecisionRow {
@@ -465,6 +484,8 @@ const definitionFromRow = (row: Selectable<KnowledgeDefinitionRow>) =>
     },
     projectId: row.project_id,
     definitionType: row.definition_type,
+    ...(row.subject_key ? { subjectKey: row.subject_key } : {}),
+    ...(row.owner_kind === "system" ? { ownerScope: { kind: "system" } } : {}),
     createdBy: row.created_by,
     authorizationContextRef: row.authorization_context_ref,
     createdAt: asIso(row.created_at),
@@ -506,7 +527,7 @@ const reviewLinkFromRow = (row: Selectable<KnowledgeReviewLinkRow>) =>
     reviewPolicyRef: row.review_policy_ref,
     validationSnapshotRef: row.validation_snapshot_ref,
     evidenceSnapshotRef: row.evidence_snapshot_ref,
-    waitingRunRef: row.waiting_run_ref,
+    waitingRunRef: row.waiting_run_ref ?? undefined,
     ...(row.review_task_ref === null ? {} : { reviewTaskRef: row.review_task_ref }),
     ...(row.review_decision_ref === null ? {} : { reviewDecisionRef: row.review_decision_ref }),
     state: row.state,
@@ -633,6 +654,15 @@ export interface PostgresKnowledgeGovernanceAdapterOptionsV1 {
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
   readonly reviewAudit: ReviewAuditPortV1;
+  readonly materialReview?: Pick<
+    PostgresReviewAuditAdapter,
+    "confirmMaterialRevisionInTransaction"
+  >;
+  readonly materialAccess?: Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision">;
+  readonly projectRuleReview?: Pick<
+    PostgresReviewAuditAdapter,
+    "confirmProjectRuleRevisionInTransaction" | "readProjectRuleApprovalInTransaction"
+  >;
   readonly now?: () => Date;
   /** Optional C18 content policy; C18 definition types are blocked without it. */
   readonly assessmentConfigurationPolicy?: AssessmentConfigurationGovernancePolicyV1;
@@ -674,10 +704,13 @@ export interface DerivedKnowledgeReleaseInput {
 }
 
 export class PostgresKnowledgeGovernanceAdapter {
+  readonly #materialReview: PostgresKnowledgeGovernanceAdapterOptionsV1["materialReview"];
+  readonly #materialAccess: PostgresKnowledgeGovernanceAdapterOptionsV1["materialAccess"];
   readonly #db: Kysely<KnowledgeGovernanceDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
   readonly #access: LocalIdentityAccessV1;
   readonly #reviewAudit: ReviewAuditPortV1;
+  readonly #projectRuleReview: PostgresKnowledgeGovernanceAdapterOptionsV1["projectRuleReview"];
   readonly #now: () => Date;
   readonly #assessmentConfigurationPolicy: AssessmentConfigurationGovernancePolicyV1 | undefined;
   readonly #identificationKnowledgePolicy: IdentificationKnowledgeGovernancePolicyV1 | undefined;
@@ -690,11 +723,651 @@ export class PostgresKnowledgeGovernanceAdapter {
     this.#transactionUnit = options.transactionUnit;
     this.#access = options.access;
     this.#reviewAudit = options.reviewAudit;
+    this.#materialReview = options.materialReview;
+    this.#materialAccess = options.materialAccess;
+    this.#projectRuleReview = options.projectRuleReview;
     this.#now = options.now ?? (() => new Date());
     this.#assessmentConfigurationPolicy = options.assessmentConfigurationPolicy;
     this.#identificationKnowledgePolicy = options.identificationKnowledgePolicy;
     this.#scoringRulesPolicy = options.scoringRulesPolicy;
     this.#reviewAuthorizationProvider = options.reviewAuthorizationProvider;
+  }
+
+  /** 编制输入只能冻结本定义的精确当前发布，沿用原修订基线检查。 */
+  async readCompilationPublicationBase(input: {
+    projectId: string;
+    requestId: string;
+    definitionType: "project-rule-set" | "structured-scoring-rule";
+    subjectKey: string;
+    releaseRef?: KnowledgeReleaseRefV1;
+    authorization: AuthorizationContextV1;
+    branch: "knowledge-modeling.governance-read" | "knowledge-modeling.submit-revision";
+    context?: TransactionContextV1;
+  }) {
+    try {
+      await this.#verifyAuthorization(
+        input.authorization,
+        input.projectId,
+        input.requestId,
+        input.branch,
+      );
+      const db = input.context ? asKnowledgeTransaction(input.context) : this.#db;
+      if (input.context)
+        await this.#lock(
+          asKnowledgeTransaction(input.context),
+          `${input.projectId}:${input.definitionType}${input.subjectKey ? `:${input.subjectKey}` : ""}`,
+        );
+      const row = await db
+        .selectFrom("business.knowledge_definitions")
+        .selectAll()
+        .where("project_id", "=", input.projectId)
+        .where("definition_type", "=", input.definitionType)
+        .where("subject_key", "=", input.subjectKey)
+        .executeTakeFirst();
+      const definition = row ? definitionFromRow(row) : undefined;
+      const facts = definition
+        ? await this.#releaseFacts(db, input.projectId, definition.definitionRef.reference.entityId)
+        : { releases: [], decisions: [] };
+      const base = input.releaseRef
+        ? await this.#findRelease(db, input.projectId, input.releaseRef)
+        : undefined;
+      const at = this.#now().toISOString();
+      validateRevisionBase({
+        projectId: input.projectId,
+        definitionType: input.definitionType,
+        hasDefinition: definition !== undefined,
+        ...(definition ? { definitionRef: definition.definitionRef } : {}),
+        baseReleaseRef: input.releaseRef,
+        ...(input.releaseRef
+          ? {
+              baseRevisionRef: base?.revisionRef ?? {
+                kind: "knowledge-revision" as const,
+                reference: { entityId: "missing-base-revision", versionId: "1" },
+              },
+            }
+          : {}),
+        baseRelease: base,
+        latestRelease: this.#latestRelease(facts.releases, at),
+      });
+      if (!base) return undefined;
+      const current = this.#currentRelease(facts.releases, facts.decisions, at);
+      const revision = await this.#findRevision(db, input.projectId, base.revisionRef);
+      if (!revision || !current || !versionedReferenceEquals(current.releaseRef, base.releaseRef))
+        throw new KnowledgeLifecycleError({
+          code: "STALE_VERSION",
+          reasonCode: "base-release-not-current",
+          targetRef: asContractReference(base.releaseRef),
+        });
+      return { releaseRef: base.releaseRef, candidateArtifactRef: revision.candidateArtifactRef };
+    } catch (error) {
+      throw await this.#mapError(error, { branch: input.branch, causalRunId: input.requestId });
+    }
+  }
+
+  /** 精确冻结发布不随新版切换；新任务逐定义读取当前有效发布。 */
+  async readProjectRulePublications(
+    input: Parameters<ProjectRulePublicationReaderV1["readProjectRulePublications"]>[0],
+  ): ReturnType<ProjectRulePublicationReaderV1["readProjectRulePublications"]> {
+    IdentifierSchema.parse(input.projectId);
+    if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 128)
+      throw new RangeError("project rule publication page limit");
+    if (input.releaseRef) KnowledgeReleaseRefV1Schema.parse(input.releaseRef);
+    const authorization = await this.#verifyAuthorization(
+      input.authorization,
+      input.projectId,
+      input.requestId,
+      "knowledge-modeling.governance-read",
+    );
+    if (
+      authorization.actorId !== input.authorization.actorId ||
+      authorization.projectId !== input.projectId
+    )
+      throw moduleError({
+        code: "AUTHORIZATION_DENIED",
+        branch: "knowledge-modeling.governance-read",
+        causalRunId: input.requestId,
+      });
+    const at = this.#now().toISOString();
+    const rows = await sql<{
+      definition_id: string;
+      release_id: string;
+      version_id: string;
+      candidate_artifact_ref: unknown;
+    }>`SELECT definition.definition_id, release.release_id, release.version_id,
+          revision.candidate_artifact_ref
+      FROM business.knowledge_definitions definition
+      JOIN business.knowledge_releases release
+        ON release.project_id = definition.project_id
+        AND release.definition_id = definition.definition_id
+        AND release.definition_version_id = definition.version_id
+      JOIN business.knowledge_revisions revision
+        ON revision.project_id = release.project_id
+        AND revision.revision_id = release.revision_id
+        AND revision.version_id = release.revision_version_id
+      WHERE definition.project_id = ${input.projectId}
+        AND definition.definition_type = 'project-rule-set'
+        AND release.effective_from <= ${at}::timestamptz
+        AND NOT EXISTS (
+          SELECT 1 FROM business.knowledge_release_decisions decision
+          WHERE decision.project_id = release.project_id
+            AND decision.release_id = release.release_id
+            AND decision.release_version_id = release.version_id
+            AND decision.occurred_at <= ${at}::timestamptz)
+        ${
+          input.releaseRef
+            ? sql`AND release.release_id = ${input.releaseRef.reference.entityId}
+          AND release.version_id = ${input.releaseRef.reference.versionId}`
+            : sql`AND NOT EXISTS (
+          SELECT 1 FROM business.knowledge_releases newer
+          WHERE newer.project_id = release.project_id
+            AND newer.definition_id = release.definition_id
+            AND newer.effective_from <= ${at}::timestamptz
+            AND newer.effective_from > release.effective_from
+            AND NOT EXISTS (
+              SELECT 1 FROM business.knowledge_release_decisions d
+              WHERE d.project_id = newer.project_id AND d.release_id = newer.release_id
+                AND d.release_version_id = newer.version_id
+                AND d.occurred_at <= ${at}::timestamptz))`
+        }
+        ${input.afterDefinitionId ? sql`AND definition.definition_id > ${input.afterDefinitionId}` : sql``}
+      ORDER BY definition.definition_id, release.release_id
+      LIMIT ${input.limit + 1}`.execute(this.#db);
+    return {
+      items: rows.rows.slice(0, input.limit).map((row) => ({
+        releaseRef: KnowledgeReleaseRefV1Schema.parse({
+          kind: "knowledge-release",
+          reference: { entityId: row.release_id, versionId: row.version_id },
+        }),
+        documentRef: ContentArtifactRefV1Schema.parse(row.candidate_artifact_ref),
+      })),
+      ...(rows.rows.length > input.limit
+        ? { nextCursor: rows.rows[input.limit - 1]!.definition_id }
+        : {}),
+    };
+  }
+
+  /** 工程集中确认复用原提交/发布主体，所有写入留在调用方事务中。 */
+  async appendConfirmedProjectRevision(
+    context: TransactionContextV1,
+    input: {
+      submitCommand: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>;
+      publicationAuthorization: AuthorizationContextV1;
+      requestAuthorization: AuthorizationContextV1;
+      decisionAuthorization: AuthorizationContextV1;
+      workflowRunRef: import("@riskflow/contracts/ports").WorkflowRunRefV1;
+      validationRef: ContentArtifactRefV1;
+      auditEntryId: string;
+      outerCommand: AtomicCommandV1;
+    },
+  ) {
+    const command = input.submitCommand;
+    if (
+      !this.#projectRuleReview ||
+      !["project-rule-set", "structured-scoring-rule"].includes(command.payload.definitionType)
+    )
+      throw new TypeError("PROJECT_RULE_PUBLICATION_UNAVAILABLE");
+    if (
+      command.projectId !== input.outerCommand.projectId ||
+      command.actorId !== input.outerCommand.actorRef ||
+      [
+        command.authorization,
+        input.publicationAuthorization,
+        input.requestAuthorization,
+        input.decisionAuthorization,
+      ].some(
+        (authorization) =>
+          authorization.projectId !== command.projectId ||
+          authorization.actorId !== command.actorId ||
+          authorization.invocation.kind !== "human",
+      )
+    )
+      throw new TypeError("PROJECT_RULE_PUBLICATION_IDENTITY_MISMATCH");
+    const batch: ProjectRulePublicationTransaction = {
+      context,
+      auditEntryId: input.auditEntryId,
+      commits: [],
+      command: input.outerCommand,
+    };
+    const submitted = await this.#submit(command, batch);
+    if (submitted.kind !== "succeeded")
+      throw "error" in submitted ? submitted.error : new TypeError("PROJECT_RULE_SUBMIT_FAILED");
+    if (submitted.result.kind !== "revision")
+      throw new TypeError("PROJECT_RULE_SUBMIT_RESULT_INVALID");
+    const revisionRef = submitted.result.knowledgeRevisionRef;
+    const policy = { entityId: "project-rule-confirmation", versionId: "1" };
+    const confirmed = await this.#projectRuleReview.confirmProjectRuleRevisionInTransaction(
+      context,
+      {
+        projectId: command.projectId,
+        commandId: command.commandId,
+        idempotencyKey: command.idempotencyKey,
+        issuedAt: command.issuedAt,
+        revisionRef,
+        waitingRunRef: input.workflowRunRef,
+        validationSnapshotRef: input.validationRef,
+        evidenceSnapshotRef: command.payload.candidateArtifactRef,
+        reviewPolicyRef: policy,
+        requestAuthorization: input.requestAuthorization,
+        decisionAuthorization: input.decisionAuthorization,
+      },
+    );
+    const recordedAt = nowIso(this.#now);
+    await asKnowledgeTransaction(context)
+      .insertInto("business.knowledge_review_links")
+      .values({
+        review_attempt_id: randomId("project-rule-confirmation"),
+        version_id: "1",
+        project_id: command.projectId,
+        revision_id: revisionRef.reference.entityId,
+        revision_version_id: revisionRef.reference.versionId,
+        revision_ref: jsonbValue(revisionRef),
+        review_policy_entity_id: policy.entityId,
+        review_policy_version_id: policy.versionId,
+        review_policy_ref: jsonbValue(policy),
+        validation_snapshot_ref: jsonbValue(input.validationRef),
+        evidence_snapshot_ref: jsonbValue(command.payload.candidateArtifactRef),
+        waiting_run_ref: jsonbValue(input.workflowRunRef),
+        review_task_ref: jsonbValue(confirmed.reviewTaskRef),
+        review_decision_ref: jsonbValue(confirmed.reviewDecisionRef),
+        state: "linked",
+        requested_by: command.actorId,
+        authorization_context_ref: jsonbValue(command.authorization.authorizationContextRef),
+        command_id: input.outerCommand.commandId,
+        audit_entry_id: input.auditEntryId,
+        requested_at: command.issuedAt,
+        occurred_at: command.issuedAt,
+        recorded_at: recordedAt,
+      })
+      .execute();
+    batch.approval = {
+      kind: "approved",
+      revisionRef,
+      reviewTaskRef: confirmed.reviewTaskRef,
+      reviewDecisionRef: confirmed.reviewDecisionRef,
+      decidedAt: confirmed.decidedAt,
+    };
+    const published = await this.#publish(
+      {
+        ...command,
+        kind: "publish-approved-release",
+        authorization: input.publicationAuthorization,
+        payload: {
+          revisionRef,
+          reviewDecisionRef: confirmed.reviewDecisionRef,
+          effectiveFrom: command.issuedAt,
+        },
+      },
+      batch,
+    );
+    if (published.kind !== "succeeded")
+      throw "error" in published ? published.error : new TypeError("PROJECT_RULE_PUBLISH_FAILED");
+    if (published.result.kind !== "release")
+      throw new TypeError("PROJECT_RULE_PUBLISH_RESULT_INVALID");
+    return {
+      releaseRef: published.result.knowledgeReleaseRef,
+      revisionRef,
+      reviewDecisionRef: confirmed.reviewDecisionRef,
+      events: [...confirmed.events, ...batch.commits.flatMap((commit) => commit.events)],
+    };
+  }
+
+  async appendMaterialPublication(
+    context: TransactionContextV1,
+    input: Parameters<MaterialPublicationGovernancePortV1["appendMaterialPublication"]>[1],
+  ): Promise<AtomicCommitV1> {
+    const { command, audit, access } = input;
+    const source = MaterialPublicationSourceV1Schema.parse(input.source);
+    await this.#verifyMaterialPublicationAccess(access, command, source.materialId);
+    const occurredAt = IsoDateTimeSchema.parse(command.issuedAt);
+    const packageApproval =
+      input.packageApproval === undefined
+        ? undefined
+        : MaterialPackageApprovalV1Schema.parse(input.packageApproval);
+    if (packageApproval !== undefined && packageApproval.registeredBy !== command.actorRef)
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    if (packageApproval === undefined && this.#materialReview === undefined)
+      throw new MaterialError("BUSINESS_BLOCKED");
+    const tx = asKnowledgeTransaction(context);
+    await this.#lock(tx, `${SYSTEM_NAMESPACE}:material-publication:${source.materialId}`);
+    const definitionRow = await tx
+      .selectFrom("business.knowledge_definitions")
+      .selectAll()
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("definition_type", "=", "material-publication")
+      .where("subject_key", "=", source.materialId)
+      .executeTakeFirst();
+    const definitionRef =
+      definitionRow === undefined
+        ? {
+            kind: "knowledge-definition" as const,
+            reference: { entityId: randomId("knowledge-definition"), versionId: "1" },
+          }
+        : definitionFromRow(definitionRow).definitionRef;
+    const facts = await this.#releaseFacts(tx, SYSTEM_NAMESPACE, definitionRef.reference.entityId);
+    const latest = this.#latestRelease(facts.releases, occurredAt);
+    validateRevisionBase({
+      projectId: SYSTEM_NAMESPACE,
+      definitionType: "material-publication",
+      definitionRef,
+      hasDefinition: definitionRow !== undefined,
+      baseReleaseRef: latest?.releaseRef,
+      baseRevisionRef: latest?.revisionRef,
+      baseRelease: latest,
+      latestRelease: latest,
+    });
+    const revisionRef = KnowledgeRevisionRefV1Schema.parse({
+      kind: "knowledge-revision",
+      reference: { entityId: randomId("knowledge-revision"), versionId: "1" },
+    });
+    const revision = KnowledgeRevisionV1Schema.parse({
+      revisionRef,
+      definitionRef,
+      projectId: SYSTEM_NAMESPACE,
+      definitionType: "material-publication",
+      candidateArtifactRef: input.candidateArtifactRef,
+      evidenceReferences: input.evidenceReferences,
+      ...(latest === undefined
+        ? {}
+        : { baseReleaseRef: latest.releaseRef, baseRevisionRef: latest.revisionRef }),
+      artifactIdentityDigest: sha256CanonicalJson(input.candidateArtifactRef),
+      commandId: command.commandId,
+      actorId: command.actorRef,
+      authorizationContextRef: command.authorizationContextRef,
+      occurredAt: command.issuedAt,
+      recordedAt: audit.recordedAt,
+    });
+    if (definitionRow === undefined)
+      await tx
+        .insertInto("business.knowledge_definitions")
+        .values({
+          definition_id: definitionRef.reference.entityId,
+          version_id: definitionRef.reference.versionId,
+          project_id: SYSTEM_NAMESPACE,
+          definition_type: "material-publication",
+          owner_kind: "system",
+          subject_key: source.materialId,
+          created_by: command.actorRef,
+          authorization_context_ref: jsonbValue(command.authorizationContextRef),
+          command_id: command.commandId,
+          audit_entry_id: audit.auditEntryId,
+          created_at: occurredAt,
+          occurred_at: occurredAt,
+          recorded_at: audit.recordedAt,
+        })
+        .execute();
+    await tx
+      .insertInto("business.knowledge_revisions")
+      .values({
+        revision_id: revisionRef.reference.entityId,
+        version_id: revisionRef.reference.versionId,
+        definition_id: definitionRef.reference.entityId,
+        definition_version_id: definitionRef.reference.versionId,
+        project_id: SYSTEM_NAMESPACE,
+        definition_type: "material-publication",
+        candidate_artifact_entity_id: input.candidateArtifactRef.reference.entityId,
+        candidate_artifact_version_id: input.candidateArtifactRef.reference.versionId,
+        candidate_artifact_ref: jsonbValue(input.candidateArtifactRef),
+        evidence_references: jsonbValue(revision.evidenceReferences),
+        base_release_ref: latest === undefined ? null : jsonbValue(latest.releaseRef),
+        base_revision_ref: latest === undefined ? null : jsonbValue(latest.revisionRef),
+        artifact_identity_digest: revision.artifactIdentityDigest,
+        command_id: command.commandId,
+        actor_ref: command.actorRef,
+        authorization_context_ref: jsonbValue(command.authorizationContextRef),
+        audit_entry_id: audit.auditEntryId,
+        occurred_at: occurredAt,
+        recorded_at: audit.recordedAt,
+      })
+      .execute();
+    const policy = { entityId: "material-maintainer-confirmation", versionId: "1" };
+    const proof =
+      packageApproval !== undefined
+        ? undefined
+        : await this.#materialReview!.confirmMaterialRevisionInTransaction(context, {
+            commandId: command.commandId,
+            idempotencyKey: command.idempotencyKey,
+            issuedAt: occurredAt,
+            revisionRef,
+            validationSnapshotRef: input.candidateArtifactRef,
+            evidenceSnapshotRef: input.candidateArtifactRef,
+            reviewPolicyRef: policy,
+            access,
+          });
+    if (proof !== undefined)
+      validateApprovalProof({
+        projectId: SYSTEM_NAMESPACE,
+        revisionRef,
+        reviewDecisionRef: proof.reviewDecisionRef,
+        proof: {
+          kind: "approved",
+          revisionRef,
+          reviewTaskRef: proof.reviewTaskRef,
+          reviewDecisionRef: proof.reviewDecisionRef,
+        },
+      });
+    const releaseRef = KnowledgeReleaseRefV1Schema.parse({
+      kind: "knowledge-release",
+      reference: { entityId: randomId("knowledge-release"), versionId: "1" },
+    });
+    const currentRelease = this.#currentRelease(facts.releases, facts.decisions, occurredAt);
+    validatePublicationTimeline({
+      projectId: SYSTEM_NAMESPACE,
+      definitionType: "material-publication",
+      definitionRef,
+      revisionRef,
+      effectiveFrom: occurredAt,
+      now: occurredAt,
+      existingReleases: facts.releases,
+      currentRelease,
+      expectedBaseReleaseRef: currentRelease?.releaseRef,
+    });
+    if (proof !== undefined)
+      await tx
+        .insertInto("business.knowledge_review_links")
+        .values({
+          review_attempt_id: randomId("material-confirmation"),
+          version_id: "1",
+          project_id: SYSTEM_NAMESPACE,
+          revision_id: revisionRef.reference.entityId,
+          revision_version_id: revisionRef.reference.versionId,
+          revision_ref: jsonbValue(revisionRef),
+          review_policy_entity_id: policy.entityId,
+          review_policy_version_id: policy.versionId,
+          review_policy_ref: jsonbValue(policy),
+          validation_snapshot_ref: jsonbValue(input.candidateArtifactRef),
+          evidence_snapshot_ref: jsonbValue(input.candidateArtifactRef),
+          waiting_run_ref: null,
+          review_task_ref: jsonbValue(proof.reviewTaskRef),
+          review_decision_ref: jsonbValue(proof.reviewDecisionRef),
+          state: "linked",
+          requested_by: command.actorRef,
+          authorization_context_ref: jsonbValue(command.authorizationContextRef),
+          command_id: command.commandId,
+          audit_entry_id: audit.auditEntryId,
+          requested_at: occurredAt,
+          occurred_at: occurredAt,
+          recorded_at: audit.recordedAt,
+        })
+        .execute();
+    await tx
+      .insertInto("business.knowledge_releases")
+      .values({
+        release_id: releaseRef.reference.entityId,
+        version_id: releaseRef.reference.versionId,
+        definition_id: definitionRef.reference.entityId,
+        definition_version_id: definitionRef.reference.versionId,
+        project_id: SYSTEM_NAMESPACE,
+        definition_type: "material-publication",
+        revision_id: revisionRef.reference.entityId,
+        revision_version_id: revisionRef.reference.versionId,
+        revision_ref: jsonbValue(revisionRef),
+        review_task_ref: proof === undefined ? null : jsonbValue(proof.reviewTaskRef),
+        review_decision_ref: proof === undefined ? null : jsonbValue(proof.reviewDecisionRef),
+        publication_origin: packageApproval === undefined ? null : jsonbValue(packageApproval),
+        material_publication_source: jsonbValue(source),
+        derivation_scope_key: null,
+        effective_from: occurredAt,
+        restored_from_release_ref: null,
+        reason_code: null,
+        command_id: command.commandId,
+        actor_ref: command.actorRef,
+        authorization_context_ref: jsonbValue(command.authorizationContextRef),
+        audit_entry_id: audit.auditEntryId,
+        occurred_at: occurredAt,
+        recorded_at: audit.recordedAt,
+      })
+      .execute();
+    const publishedAudit = { ...audit, targetRef: releaseRef, version: releaseRef.reference };
+    return {
+      resultRef: releaseRef,
+      audit: publishedAudit,
+      events: [
+        ...(proof?.events ?? []).map((event) => ({
+          ...event,
+          auditTrailRef: {
+            kind: "audit-trail" as const,
+            reference: { entityId: audit.auditEntryId, versionId: releaseRef.reference.versionId },
+          },
+        })),
+        this.#materialPublicationEvent(command, publishedAudit, source, releaseRef, "published"),
+      ],
+    };
+  }
+
+  async appendMaterialWithdrawal(
+    context: TransactionContextV1,
+    input: Parameters<MaterialPublicationGovernancePortV1["appendMaterialWithdrawal"]>[1],
+  ): Promise<AtomicCommitV1> {
+    const { command, audit, materialId, publicationRef } = input;
+    await this.#verifyMaterialPublicationAccess(input.access, command, materialId);
+    const occurredAt = IsoDateTimeSchema.parse(command.issuedAt);
+    const tx = asKnowledgeTransaction(context);
+    await this.#lock(tx, `${SYSTEM_NAMESPACE}:material-publication:${materialId}`);
+    const row = await tx
+      .selectFrom("business.knowledge_releases")
+      .selectAll()
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("release_id", "=", publicationRef.reference.entityId)
+      .where("version_id", "=", publicationRef.reference.versionId)
+      .executeTakeFirst();
+    const source = MaterialPublicationSourceV1Schema.safeParse(row?.material_publication_source);
+    if (
+      row?.definition_type !== "material-publication" ||
+      !source.success ||
+      source.data.materialId !== materialId
+    )
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    const previous = await tx
+      .selectFrom("business.knowledge_release_decisions")
+      .select("decision_id")
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("release_id", "=", publicationRef.reference.entityId)
+      .where("release_version_id", "=", publicationRef.reference.versionId)
+      .executeTakeFirst();
+    if (previous !== undefined) throw new MaterialError("STALE_VERSION");
+    const decisionRef = {
+      kind: "knowledge-release-decision" as const,
+      reference: { entityId: randomId("knowledge-release-decision"), versionId: "1" },
+    };
+    await tx
+      .insertInto("business.knowledge_release_decisions")
+      .values({
+        decision_id: decisionRef.reference.entityId,
+        version_id: "1",
+        release_id: publicationRef.reference.entityId,
+        release_version_id: publicationRef.reference.versionId,
+        project_id: SYSTEM_NAMESPACE,
+        definition_id: row.definition_id,
+        release_ref: jsonbValue(publicationRef),
+        decision: "deactivated",
+        reason_code: input.reason,
+        command_id: command.commandId,
+        actor_ref: command.actorRef,
+        authorization_context_ref: jsonbValue(command.authorizationContextRef),
+        audit_entry_id: audit.auditEntryId,
+        occurred_at: occurredAt,
+        recorded_at: audit.recordedAt,
+      })
+      .execute();
+    const withdrawnAudit = {
+      ...audit,
+      targetRef: publicationRef,
+      version: publicationRef.reference,
+    };
+    return {
+      resultRef: publicationRef,
+      audit: withdrawnAudit,
+      events: [
+        this.#materialPublicationEvent(
+          command,
+          withdrawnAudit,
+          source.data,
+          publicationRef,
+          "withdrawn",
+        ),
+      ],
+    };
+  }
+
+  async #verifyMaterialPublicationAccess(
+    access: Parameters<
+      MaterialPublicationGovernancePortV1["appendMaterialPublication"]
+    >[1]["access"],
+    command: AtomicCommandV1,
+    materialId: string,
+  ) {
+    if (
+      command.projectId !== SYSTEM_NAMESPACE ||
+      command.issuedAt === undefined ||
+      access.ownerScope.kind !== "system" ||
+      access.capability !== "material-library.maintain" ||
+      !access.materialIds.includes(materialId) ||
+      access.context.actorId !== command.actorRef ||
+      access.context.invocation.kind !== "human" ||
+      !versionedReferenceEquals(
+        access.context.authorizationContextRef,
+        command.authorizationContextRef,
+      ) ||
+      !(await this.#materialAccess?.verifyMaterialAccessDecision(access, command.commandId))
+    )
+      throw new MaterialError("AUTHORIZATION_DENIED");
+  }
+
+  #materialPublicationEvent(
+    command: AtomicCommandV1,
+    audit: AtomicCommitV1["audit"],
+    source: Parameters<
+      MaterialPublicationGovernancePortV1["appendMaterialPublication"]
+    >[1]["source"],
+    publicationRef: KnowledgeReleaseRefV1,
+    status: "published" | "withdrawn",
+  ): DomainEventV1 {
+    return DomainEventV1Schema.parse({
+      schemaVersion: "1",
+      eventId: randomId("event"),
+      eventVersion: 1,
+      eventType: "materials.material-publication-changed.v1",
+      projectId: SYSTEM_NAMESPACE,
+      aggregateRef: publicationRef,
+      occurredAt: command.issuedAt,
+      recordedAt: audit.recordedAt,
+      causationId: command.commandId,
+      correlationId: command.commandId,
+      producerCommandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      authorizationContextRef: command.authorizationContextRef,
+      auditTrailRef: {
+        kind: "audit-trail",
+        reference: { entityId: audit.auditEntryId, versionId: audit.version.versionId },
+      },
+      payload: {
+        ownerScope: { kind: "system" },
+        materialId: source.materialId,
+        originalRef: source.originalRef,
+        publicationRef,
+        status,
+      },
+    });
   }
 
   /** C17/C19 确定性组装的内部事务入口，来源是已批准父发布。 */
@@ -765,6 +1438,7 @@ export class PostgresKnowledgeGovernanceAdapter {
         .selectAll()
         .where("project_id", "=", input.projectId)
         .where("definition_type", "=", input.definitionType)
+        .where("subject_key", "=", "")
         .executeTakeFirst();
       const definitionRef =
         definitionRow === undefined
@@ -955,11 +1629,21 @@ export class PostgresKnowledgeGovernanceAdapter {
       );
       const rows = await this.#db
         .selectFrom("business.knowledge_releases")
-        .selectAll()
-        .where("project_id", "=", valid.projectId)
-        .where("definition_type", "in", requiredTypes)
-        .where("effective_from", "<=", new Date(requiredAt))
-        .where("recorded_at", "<=", new Date(asOfRecordedAt))
+        .innerJoin("business.knowledge_definitions as definition", (join) =>
+          join
+            .onRef("definition.definition_id", "=", "business.knowledge_releases.definition_id")
+            .onRef(
+              "definition.version_id",
+              "=",
+              "business.knowledge_releases.definition_version_id",
+            ),
+        )
+        .selectAll("business.knowledge_releases")
+        .where("business.knowledge_releases.project_id", "=", valid.projectId)
+        .where("business.knowledge_releases.definition_type", "in", requiredTypes)
+        .where("definition.subject_key", "=", "")
+        .where("business.knowledge_releases.effective_from", "<=", new Date(requiredAt))
+        .where("business.knowledge_releases.recorded_at", "<=", new Date(asOfRecordedAt))
         .execute();
       const releaseKeys = rows.map((row) => row.release_id);
       const decisionRows =
@@ -1065,6 +1749,7 @@ export class PostgresKnowledgeGovernanceAdapter {
 
   async #submit(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>,
+    batch?: ProjectRulePublicationTransaction,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
       const verifiedAuthorization = await this.#verifyAuthorization(
@@ -1078,188 +1763,221 @@ export class PostgresKnowledgeGovernanceAdapter {
         command,
         verifiedAuthorization,
       );
-      const receipt = await this.#runTransaction(command, async (tx, atomic, context) => {
-        const identityKey = `${command.projectId}:${command.payload.definitionType}`;
-        const artifactKey = `${command.projectId}:${refKey(command.payload.candidateArtifactRef)}`;
-        for (const key of [identityKey, artifactKey].sort()) {
-          await this.#lock(tx, key);
-        }
-        const definitionRow = await tx
-          .selectFrom("business.knowledge_definitions")
-          .selectAll()
-          .where("project_id", "=", command.projectId)
-          .where("definition_type", "=", command.payload.definitionType)
-          .executeTakeFirst();
-        const definition =
-          definitionRow === undefined ? undefined : definitionFromRow(definitionRow);
-        const facts =
-          definition === undefined
-            ? { releases: [], decisions: [] }
-            : await this.#releaseFacts(
-                tx,
-                command.projectId,
-                definition.definitionRef.reference.entityId,
-              );
-        const baseReleaseRef = command.payload.baseReleaseRef;
-        const baseRelease =
-          baseReleaseRef === undefined
-            ? undefined
-            : await this.#findRelease(tx, command.projectId, baseReleaseRef);
-        const missingBaseRevision = KnowledgeRevisionRefV1Schema.parse({
-          kind: "knowledge-revision",
-          reference: { entityId: "missing-base-revision", versionId: "1" },
-        });
-        validateRevisionBase({
-          projectId: command.projectId,
-          definitionType: command.payload.definitionType,
-          hasDefinition: definition !== undefined,
-          baseReleaseRef,
-          ...(baseReleaseRef === undefined
-            ? {}
-            : { baseRevisionRef: baseRelease?.revisionRef ?? missingBaseRevision }),
-          baseRelease,
-          latestRelease: this.#latestRelease(facts.releases, command.issuedAt),
-        });
-        const existingArtifactRow = await tx
-          .selectFrom("business.knowledge_revisions")
-          .selectAll()
-          .where("project_id", "=", command.projectId)
-          .where(
-            "candidate_artifact_entity_id",
-            "=",
-            command.payload.candidateArtifactRef.reference.entityId,
+      const receipt = await this.#runPublicationTransaction(
+        command,
+        batch,
+        async (tx, atomic, context) => {
+          const subjectKey = command.payload.subjectKey ?? "";
+          if (
+            !["material-publication", "project-rule-set"].includes(
+              command.payload.definitionType,
+            ) &&
+            subjectKey !== ""
           )
-          .where(
-            "candidate_artifact_version_id",
-            "=",
-            command.payload.candidateArtifactRef.reference.versionId,
-          )
-          .executeTakeFirst();
-        if (existingArtifactRow !== undefined) {
-          validateCandidateArtifactIdentity({
-            candidateArtifactRef: command.payload.candidateArtifactRef,
-            existingRevision: revisionFromRow(existingArtifactRow),
+            throw new KnowledgeLifecycleError({
+              code: "BUSINESS_BLOCKED",
+              reasonCode: "unexpected-definition-subject",
+              targetRef: targetForRevision({
+                kind: "knowledge-revision",
+                reference: { entityId: command.commandId, versionId: "1" },
+              }),
+            });
+          if (command.payload.definitionType === "material-publication" && subjectKey === "")
+            throw new KnowledgeLifecycleError({
+              code: "BUSINESS_BLOCKED",
+              reasonCode: "missing-material-subject",
+              targetRef: targetForRevision({
+                kind: "knowledge-revision",
+                reference: { entityId: command.commandId, versionId: "1" },
+              }),
+            });
+          const identityKey = `${command.projectId}:${command.payload.definitionType}${subjectKey === "" ? "" : `:${subjectKey}`}`;
+          const artifactKey = `${command.projectId}:${refKey(command.payload.candidateArtifactRef)}`;
+          for (const key of [identityKey, artifactKey].sort()) {
+            await this.#lock(tx, key);
+          }
+          const definitionRow = await tx
+            .selectFrom("business.knowledge_definitions")
+            .selectAll()
+            .where("project_id", "=", command.projectId)
+            .where("definition_type", "=", command.payload.definitionType)
+            .where("subject_key", "=", subjectKey)
+            .executeTakeFirst();
+          const definition =
+            definitionRow === undefined ? undefined : definitionFromRow(definitionRow);
+          const facts =
+            definition === undefined
+              ? { releases: [], decisions: [] }
+              : await this.#releaseFacts(
+                  tx,
+                  command.projectId,
+                  definition.definitionRef.reference.entityId,
+                );
+          const baseReleaseRef = command.payload.baseReleaseRef;
+          const baseRelease =
+            baseReleaseRef === undefined
+              ? undefined
+              : await this.#findRelease(tx, command.projectId, baseReleaseRef);
+          const missingBaseRevision = KnowledgeRevisionRefV1Schema.parse({
+            kind: "knowledge-revision",
+            reference: { entityId: "missing-base-revision", versionId: "1" },
           });
-        }
+          validateRevisionBase({
+            projectId: command.projectId,
+            definitionType: command.payload.definitionType,
+            hasDefinition: definition !== undefined,
+            ...(definition === undefined ? {} : { definitionRef: definition.definitionRef }),
+            baseReleaseRef,
+            ...(baseReleaseRef === undefined
+              ? {}
+              : { baseRevisionRef: baseRelease?.revisionRef ?? missingBaseRevision }),
+            baseRelease,
+            latestRelease: this.#latestRelease(facts.releases, command.issuedAt),
+          });
+          const existingArtifactRow = await tx
+            .selectFrom("business.knowledge_revisions")
+            .selectAll()
+            .where("project_id", "=", command.projectId)
+            .where(
+              "candidate_artifact_entity_id",
+              "=",
+              command.payload.candidateArtifactRef.reference.entityId,
+            )
+            .where(
+              "candidate_artifact_version_id",
+              "=",
+              command.payload.candidateArtifactRef.reference.versionId,
+            )
+            .executeTakeFirst();
+          if (existingArtifactRow !== undefined) {
+            validateCandidateArtifactIdentity({
+              candidateArtifactRef: command.payload.candidateArtifactRef,
+              existingRevision: revisionFromRow(existingArtifactRow),
+            });
+          }
 
-        const recordedAt = nowIso(this.#now);
-        const auditEntryId = randomId("audit");
-        const definitionRef = definition?.definitionRef ?? {
-          kind: "knowledge-definition" as const,
-          reference: { entityId: randomId("knowledge-definition"), versionId: "1" },
-        };
-        const revisionRef = KnowledgeRevisionRefV1Schema.parse({
-          kind: "knowledge-revision",
-          reference: { entityId: randomId("knowledge-revision"), versionId: "1" },
-        });
-        const revision = {
-          revisionRef,
-          definitionRef,
-          projectId: command.projectId,
-          definitionType: command.payload.definitionType,
-          candidateArtifactRef: command.payload.candidateArtifactRef,
-          evidenceReferences: command.payload.evidenceReferences,
-          ...(baseReleaseRef === undefined ? {} : { baseReleaseRef }),
-          ...(baseRelease === undefined ? {} : { baseRevisionRef: baseRelease.revisionRef }),
-          artifactIdentityDigest: sha256CanonicalJson(command.payload.candidateArtifactRef),
-          commandId: atomic.commandId,
-          actorId: atomic.actorRef,
-          authorizationContextRef: atomic.authorizationContextRef,
-          occurredAt: command.issuedAt,
-          recordedAt,
-          persistedAt: recordedAt,
-        };
-        const parsedRevision = KnowledgeRevisionV1Schema.parse(revision);
-        const audit = auditCommit({
-          command: atomic,
-          targetRef: targetForRevision(revisionRef),
-          action: "knowledge.submit-revision",
-          occurredAt: command.issuedAt,
-          recordedAt,
-          auditEntryId,
-        });
-        if (definition === undefined) {
+          const recordedAt = nowIso(this.#now);
+          const auditEntryId = batch?.auditEntryId ?? randomId("audit");
+          const definitionRef = definition?.definitionRef ?? {
+            kind: "knowledge-definition" as const,
+            reference: { entityId: randomId("knowledge-definition"), versionId: "1" },
+          };
+          const revisionRef = KnowledgeRevisionRefV1Schema.parse({
+            kind: "knowledge-revision",
+            reference: { entityId: randomId("knowledge-revision"), versionId: "1" },
+          });
+          const revision = {
+            revisionRef,
+            definitionRef,
+            projectId: command.projectId,
+            definitionType: command.payload.definitionType,
+            candidateArtifactRef: command.payload.candidateArtifactRef,
+            evidenceReferences: command.payload.evidenceReferences,
+            ...(baseReleaseRef === undefined ? {} : { baseReleaseRef }),
+            ...(baseRelease === undefined ? {} : { baseRevisionRef: baseRelease.revisionRef }),
+            artifactIdentityDigest: sha256CanonicalJson(command.payload.candidateArtifactRef),
+            commandId: atomic.commandId,
+            actorId: atomic.actorRef,
+            authorizationContextRef: atomic.authorizationContextRef,
+            occurredAt: command.issuedAt,
+            recordedAt,
+            persistedAt: recordedAt,
+          };
+          const parsedRevision = KnowledgeRevisionV1Schema.parse(revision);
+          const audit = auditCommit({
+            command: atomic,
+            targetRef: targetForRevision(revisionRef),
+            action: "knowledge.submit-revision",
+            occurredAt: command.issuedAt,
+            recordedAt,
+            auditEntryId,
+          });
+          if (definition === undefined) {
+            await tx
+              .insertInto("business.knowledge_definitions")
+              .values({
+                definition_id: definitionRef.reference.entityId,
+                version_id: definitionRef.reference.versionId,
+                project_id: command.projectId,
+                definition_type: command.payload.definitionType,
+                subject_key: subjectKey,
+                created_by: atomic.actorRef,
+                authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
+                command_id: atomic.commandId,
+                audit_entry_id: audit.auditEntryId,
+                created_at: command.issuedAt,
+                occurred_at: command.issuedAt,
+                recorded_at: recordedAt,
+                persisted_at: recordedAt,
+              })
+              .execute();
+          }
           await tx
-            .insertInto("business.knowledge_definitions")
+            .insertInto("business.knowledge_revisions")
             .values({
-              definition_id: definitionRef.reference.entityId,
-              version_id: definitionRef.reference.versionId,
-              project_id: command.projectId,
-              definition_type: command.payload.definitionType,
-              created_by: atomic.actorRef,
-              authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
-              command_id: atomic.commandId,
+              revision_id: parsedRevision.revisionRef.reference.entityId,
+              version_id: parsedRevision.revisionRef.reference.versionId,
+              definition_id: parsedRevision.definitionRef.reference.entityId,
+              definition_version_id: parsedRevision.definitionRef.reference.versionId,
+              project_id: parsedRevision.projectId,
+              definition_type: parsedRevision.definitionType,
+              candidate_artifact_entity_id: parsedRevision.candidateArtifactRef.reference.entityId,
+              candidate_artifact_version_id:
+                parsedRevision.candidateArtifactRef.reference.versionId,
+              candidate_artifact_ref: jsonbValue(parsedRevision.candidateArtifactRef),
+              evidence_references: jsonbValue(parsedRevision.evidenceReferences),
+              base_release_ref:
+                parsedRevision.baseReleaseRef === undefined
+                  ? null
+                  : jsonbValue(parsedRevision.baseReleaseRef),
+              base_revision_ref:
+                parsedRevision.baseRevisionRef === undefined
+                  ? null
+                  : jsonbValue(parsedRevision.baseRevisionRef),
+              artifact_identity_digest: parsedRevision.artifactIdentityDigest,
+              command_id: parsedRevision.commandId,
+              actor_ref: parsedRevision.actorId,
+              authorization_context_ref: jsonbValue(parsedRevision.authorizationContextRef),
               audit_entry_id: audit.auditEntryId,
-              created_at: command.issuedAt,
-              occurred_at: command.issuedAt,
-              recorded_at: recordedAt,
+              occurred_at: parsedRevision.occurredAt,
+              recorded_at: parsedRevision.recordedAt,
               persisted_at: recordedAt,
             })
             .execute();
-        }
-        await tx
-          .insertInto("business.knowledge_revisions")
-          .values({
-            revision_id: parsedRevision.revisionRef.reference.entityId,
-            version_id: parsedRevision.revisionRef.reference.versionId,
-            definition_id: parsedRevision.definitionRef.reference.entityId,
-            definition_version_id: parsedRevision.definitionRef.reference.versionId,
-            project_id: parsedRevision.projectId,
-            definition_type: parsedRevision.definitionType,
-            candidate_artifact_entity_id: parsedRevision.candidateArtifactRef.reference.entityId,
-            candidate_artifact_version_id: parsedRevision.candidateArtifactRef.reference.versionId,
-            candidate_artifact_ref: jsonbValue(parsedRevision.candidateArtifactRef),
-            evidence_references: jsonbValue(parsedRevision.evidenceReferences),
-            base_release_ref:
-              parsedRevision.baseReleaseRef === undefined
-                ? null
-                : jsonbValue(parsedRevision.baseReleaseRef),
-            base_revision_ref:
-              parsedRevision.baseRevisionRef === undefined
-                ? null
-                : jsonbValue(parsedRevision.baseRevisionRef),
-            artifact_identity_digest: parsedRevision.artifactIdentityDigest,
-            command_id: parsedRevision.commandId,
-            actor_ref: parsedRevision.actorId,
-            authorization_context_ref: jsonbValue(parsedRevision.authorizationContextRef),
-            audit_entry_id: audit.auditEntryId,
-            occurred_at: parsedRevision.occurredAt,
-            recorded_at: parsedRevision.recordedAt,
-            persisted_at: recordedAt,
-          })
-          .execute();
-        if (prepared !== undefined) {
-          await this.#appendAssessmentConfigurationRevision(context, {
-            revision: parsedRevision,
-            prepared,
-            auditEntryId: audit.auditEntryId,
-            persistedAt: recordedAt,
-          });
-        }
-        if (preparedScoring !== undefined) {
-          await this.#appendScoringRuleRevision(context, {
-            revisionRef: parsedRevision.revisionRef,
-            commandId: parsedRevision.commandId,
-            projectId: parsedRevision.projectId,
-            definitionType: parsedRevision.definitionType as ScoringRulesDefinitionTypeV1,
-            candidateArtifactRef: parsedRevision.candidateArtifactRef,
-            prepared: preparedScoring,
-            auditEntryId: audit.auditEntryId,
-            persistedAt: recordedAt,
-          });
-        }
-        return {
-          resultRef: targetForRevision(parsedRevision.revisionRef),
-          audit,
-          events: [],
-        };
-      });
+          if (prepared !== undefined) {
+            await this.#appendAssessmentConfigurationRevision(context, {
+              revision: parsedRevision,
+              prepared,
+              auditEntryId: audit.auditEntryId,
+              persistedAt: recordedAt,
+            });
+          }
+          if (preparedScoring !== undefined) {
+            await this.#appendScoringRuleRevision(context, {
+              revisionRef: parsedRevision.revisionRef,
+              commandId: parsedRevision.commandId,
+              projectId: parsedRevision.projectId,
+              definitionType: parsedRevision.definitionType as ScoringRulesDefinitionTypeV1,
+              candidateArtifactRef: parsedRevision.candidateArtifactRef,
+              prepared: preparedScoring,
+              auditEntryId: audit.auditEntryId,
+              persistedAt: recordedAt,
+            });
+          }
+          return {
+            resultRef: targetForRevision(parsedRevision.revisionRef),
+            audit,
+            events: [],
+          };
+        },
+      );
       const knowledgeRevisionRef = KnowledgeRevisionRefV1Schema.parse(receipt.resultRef);
       return KnowledgeGovernanceResultV1Schema.parse({
         kind: "succeeded",
         result: { kind: "revision", knowledgeRevisionRef },
       });
     } catch (error) {
+      if (batch) throw error;
       return {
         kind: "failed",
         error: await this.#mapError(error, {
@@ -1575,6 +2293,7 @@ export class PostgresKnowledgeGovernanceAdapter {
 
   async #publish(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "publish-approved-release" }>,
+    batch?: ProjectRulePublicationTransaction,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
       const verifiedAuthorization = await this.#verifyAuthorization(
@@ -1593,20 +2312,22 @@ export class PostgresKnowledgeGovernanceAdapter {
           }),
         };
       }
-      const approvalAuthorization = await this.#reviewAuthorization(
-        {
-          task: "verify-knowledge-revision-approval",
-          projectId: command.projectId,
-          actorId: command.actorId,
-          invocationId: `${command.commandId}:approval`,
-          requestedAt: command.issuedAt,
-          branch: "review-audit.verify-knowledge-revision-approval",
-          revisionRef: command.payload.revisionRef,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
-        },
-        "review-audit.read",
-      );
-      if (approvalAuthorization === undefined) {
+      const approvalAuthorization = batch?.approval
+        ? undefined
+        : await this.#reviewAuthorization(
+            {
+              task: "verify-knowledge-revision-approval",
+              projectId: command.projectId,
+              actorId: command.actorId,
+              invocationId: `${command.commandId}:approval`,
+              requestedAt: command.issuedAt,
+              branch: "review-audit.verify-knowledge-revision-approval",
+              revisionRef: command.payload.revisionRef,
+              reviewDecisionRef: command.payload.reviewDecisionRef,
+            },
+            "review-audit.read",
+          );
+      if (approvalAuthorization === undefined && !batch?.approval) {
         return {
           kind: "failed",
           error: moduleError({
@@ -1616,20 +2337,32 @@ export class PostgresKnowledgeGovernanceAdapter {
           }),
         };
       }
-      const proofResult = await this.#reviewAudit.verifyKnowledgeRevisionApproval(
-        KnowledgeRevisionApprovalProofQueryV1Schema.parse({
-          queryId: `${command.commandId}:approval`,
-          projectId: command.projectId,
-          actorId: approvalAuthorization.actorId,
-          requestedAt: command.issuedAt,
-          kind: "verify-knowledge-revision-approval",
-          authorization: approvalAuthorization,
-          payload: {
-            revisionRef: command.payload.revisionRef,
-            reviewDecisionRef: command.payload.reviewDecisionRef,
-          },
-        }),
-      );
+      const proofResult = batch?.approval
+        ? {
+            kind: "succeeded" as const,
+            result: await this.#projectRuleReview!.readProjectRuleApprovalInTransaction(
+              batch.context,
+              {
+                projectId: command.projectId,
+                revisionRef: command.payload.revisionRef,
+                reviewDecisionRef: command.payload.reviewDecisionRef,
+              },
+            ),
+          }
+        : await this.#reviewAudit.verifyKnowledgeRevisionApproval(
+            KnowledgeRevisionApprovalProofQueryV1Schema.parse({
+              queryId: `${command.commandId}:approval`,
+              projectId: command.projectId,
+              actorId: approvalAuthorization!.actorId,
+              requestedAt: command.issuedAt,
+              kind: "verify-knowledge-revision-approval",
+              authorization: approvalAuthorization,
+              payload: {
+                revisionRef: command.payload.revisionRef,
+                reviewDecisionRef: command.payload.reviewDecisionRef,
+              },
+            }),
+          );
       const parsedProofResult = KnowledgeRevisionApprovalProofResultV1Schema.parse(proofResult);
       if (parsedProofResult.kind !== "succeeded") {
         return {
@@ -1658,189 +2391,199 @@ export class PostgresKnowledgeGovernanceAdapter {
         reviewDecisionRef: command.payload.reviewDecisionRef,
         proof: approvedProof,
       });
-      const receipt = await this.#runTransaction(command, async (tx, atomic, context) => {
-        await this.#lock(tx, `${command.projectId}:${refKey(command.payload.revisionRef)}`);
-        const revisionCandidate = await this.#findRevision(
-          tx,
-          command.projectId,
-          command.payload.revisionRef,
-        );
-        if (revisionCandidate === undefined) {
-          throwLifecycle(
-            "ENTITY_NOT_FOUND",
-            "knowledge-revision-not-found",
-            targetForRevision(command.payload.revisionRef),
+      const receipt = await this.#runPublicationTransaction(
+        command,
+        batch,
+        async (tx, atomic, context) => {
+          await this.#lock(tx, `${command.projectId}:${refKey(command.payload.revisionRef)}`);
+          const revisionCandidate = await this.#findRevision(
+            tx,
+            command.projectId,
+            command.payload.revisionRef,
           );
-        }
-        const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
-        await this.#lock(tx, `${command.projectId}:${revision.definitionType}`);
-        validateApprovalProof({
-          projectId: command.projectId,
-          revisionRef: revision.revisionRef,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
-          proof: approvedProof,
-        });
-        const link = await this.#findMatchingReviewLink(
-          tx,
-          command.projectId,
-          revision.revisionRef,
-          approvedProof.reviewTaskRef,
-        );
-        if (link === undefined) {
-          throwLifecycle(
-            "BUSINESS_BLOCKED",
-            "review-link-required",
-            targetForRevision(revision.revisionRef),
+          if (revisionCandidate === undefined) {
+            throwLifecycle(
+              "ENTITY_NOT_FOUND",
+              "knowledge-revision-not-found",
+              targetForRevision(command.payload.revisionRef),
+            );
+          }
+          const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
+          await this.#lock(tx, `${command.projectId}:${revision.definitionType}`);
+          validateApprovalProof({
+            projectId: command.projectId,
+            revisionRef: revision.revisionRef,
+            reviewDecisionRef: command.payload.reviewDecisionRef,
+            proof: approvedProof,
+          });
+          const link = await this.#findMatchingReviewLink(
+            tx,
+            command.projectId,
+            revision.revisionRef,
+            approvedProof.reviewTaskRef,
           );
-        }
-        const requiredLink = link as NonNullable<typeof link>;
-        if (
-          requiredLink.reviewDecisionRef !== undefined &&
-          !versionedReferenceEquals(requiredLink.reviewDecisionRef, approvedProof.reviewDecisionRef)
-        ) {
-          throwLifecycle(
-            "STALE_VERSION",
-            "review-decision-mismatch",
-            targetForRevision(revision.revisionRef),
+          if (link === undefined) {
+            throwLifecycle(
+              "BUSINESS_BLOCKED",
+              "review-link-required",
+              targetForRevision(revision.revisionRef),
+            );
+          }
+          const requiredLink = link as NonNullable<typeof link>;
+          if (
+            requiredLink.reviewDecisionRef !== undefined &&
+            !versionedReferenceEquals(
+              requiredLink.reviewDecisionRef,
+              approvedProof.reviewDecisionRef,
+            )
+          ) {
+            throwLifecycle(
+              "STALE_VERSION",
+              "review-decision-mismatch",
+              targetForRevision(revision.revisionRef),
+            );
+          }
+          const definitionRow = await tx
+            .selectFrom("business.knowledge_definitions")
+            .selectAll()
+            .where("project_id", "=", command.projectId)
+            .where("definition_id", "=", revision.definitionRef.reference.entityId)
+            .where("version_id", "=", revision.definitionRef.reference.versionId)
+            .executeTakeFirst();
+          if (definitionRow === undefined) {
+            throwLifecycle(
+              "ENTITY_NOT_FOUND",
+              "knowledge-definition-not-found",
+              targetForRevision(revision.revisionRef),
+            );
+          }
+          const facts = await this.#releaseFacts(
+            tx,
+            command.projectId,
+            revision.definitionRef.reference.entityId,
           );
-        }
-        const definitionRow = await tx
-          .selectFrom("business.knowledge_definitions")
-          .selectAll()
-          .where("project_id", "=", command.projectId)
-          .where("definition_id", "=", revision.definitionRef.reference.entityId)
-          .where("version_id", "=", revision.definitionRef.reference.versionId)
-          .executeTakeFirst();
-        if (definitionRow === undefined) {
-          throwLifecycle(
-            "ENTITY_NOT_FOUND",
-            "knowledge-definition-not-found",
-            targetForRevision(revision.revisionRef),
+          const currentRelease = this.#currentRelease(
+            facts.releases,
+            facts.decisions,
+            command.issuedAt,
           );
-        }
-        const facts = await this.#releaseFacts(
-          tx,
-          command.projectId,
-          revision.definitionRef.reference.entityId,
-        );
-        const currentRelease = this.#currentRelease(
-          facts.releases,
-          facts.decisions,
-          command.issuedAt,
-        );
-        const latestRelease = this.#latestRelease(facts.releases, command.issuedAt);
-        const baseRelease =
-          revision.baseReleaseRef === undefined
-            ? undefined
-            : await this.#findRelease(tx, command.projectId, revision.baseReleaseRef);
-        if (latestRelease !== undefined || revision.baseReleaseRef !== undefined) {
-          validateRevisionBase({
+          const latestRelease = this.#latestRelease(facts.releases, command.issuedAt);
+          const baseRelease =
+            revision.baseReleaseRef === undefined
+              ? undefined
+              : await this.#findRelease(tx, command.projectId, revision.baseReleaseRef);
+          if (latestRelease !== undefined || revision.baseReleaseRef !== undefined) {
+            validateRevisionBase({
+              projectId: command.projectId,
+              definitionType: revision.definitionType,
+              hasDefinition: true,
+              baseReleaseRef: revision.baseReleaseRef,
+              baseRevisionRef: revision.baseRevisionRef,
+              baseRelease,
+              latestRelease,
+            });
+          }
+          validatePublicationTimeline({
             projectId: command.projectId,
             definitionType: revision.definitionType,
-            hasDefinition: true,
-            baseReleaseRef: revision.baseReleaseRef,
-            baseRevisionRef: revision.baseRevisionRef,
-            baseRelease,
-            latestRelease,
+            revisionRef: revision.revisionRef,
+            definitionRef: revision.definitionRef,
+            effectiveFrom: command.payload.effectiveFrom,
+            now: command.issuedAt,
+            existingReleases: facts.releases,
+            currentRelease,
+            expectedBaseReleaseRef:
+              currentRelease === undefined ? undefined : revision.baseReleaseRef,
           });
-        }
-        validatePublicationTimeline({
-          projectId: command.projectId,
-          definitionType: revision.definitionType,
-          revisionRef: revision.revisionRef,
-          effectiveFrom: command.payload.effectiveFrom,
-          now: command.issuedAt,
-          existingReleases: facts.releases,
-          currentRelease,
-          expectedBaseReleaseRef:
-            currentRelease === undefined ? undefined : revision.baseReleaseRef,
-        });
-        const recordedAt = nowIso(this.#now);
-        const releaseRef = KnowledgeReleaseRefV1Schema.parse({
-          kind: "knowledge-release",
-          reference: { entityId: randomId("knowledge-release"), versionId: "1" },
-        });
-        const audit = auditCommit({
-          command: atomic,
-          targetRef: targetForRelease(releaseRef),
-          action: "knowledge.publish-approved-release",
-          occurredAt: command.issuedAt,
-          recordedAt,
-        });
-        // C19 最终关系/C07 门禁必须在 release INSERT 前观察同一事务状态。
-        const scoringEvents = await this.#appendScoringRuleRelease(context, {
-          command,
-          authorization: verifiedAuthorization,
-          atomic,
-          revision,
-          releaseRef,
-          audit,
-          recordedAt,
-        });
-        await tx
-          .insertInto("business.knowledge_releases")
-          .values({
-            release_id: releaseRef.reference.entityId,
-            version_id: releaseRef.reference.versionId,
-            definition_id: revision.definitionRef.reference.entityId,
-            definition_version_id: revision.definitionRef.reference.versionId,
-            project_id: revision.projectId,
-            definition_type: revision.definitionType,
-            revision_id: revision.revisionRef.reference.entityId,
-            revision_version_id: revision.revisionRef.reference.versionId,
-            revision_ref: jsonbValue(revision.revisionRef),
-            review_task_ref: jsonbValue(approvedProof.reviewTaskRef),
-            review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef),
-            publication_origin: null,
-            derivation_scope_key: null,
-            effective_from: command.payload.effectiveFrom,
-            restored_from_release_ref: null,
-            reason_code: null,
-            command_id: atomic.commandId,
-            actor_ref: atomic.actorRef,
-            authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
-            audit_entry_id: audit.auditEntryId,
-            occurred_at: command.issuedAt,
-            recorded_at: recordedAt,
-            persisted_at: recordedAt,
-          })
-          .execute();
-        if (requiredLink.reviewDecisionRef === undefined) {
+          const recordedAt = nowIso(this.#now);
+          const releaseRef = KnowledgeReleaseRefV1Schema.parse({
+            kind: "knowledge-release",
+            reference: { entityId: randomId("knowledge-release"), versionId: "1" },
+          });
+          const audit = auditCommit({
+            command: atomic,
+            targetRef: targetForRelease(releaseRef),
+            action: "knowledge.publish-approved-release",
+            ...(batch ? { auditEntryId: batch.auditEntryId } : {}),
+            occurredAt: command.issuedAt,
+            recordedAt,
+          });
+          // C19 最终关系/C07 门禁必须在 release INSERT 前观察同一事务状态。
+          const scoringEvents = await this.#appendScoringRuleRelease(context, {
+            command,
+            authorization: verifiedAuthorization,
+            atomic,
+            revision,
+            releaseRef,
+            audit,
+            recordedAt,
+          });
           await tx
-            .updateTable("business.knowledge_review_links")
-            .set({ review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef) })
-            .where("review_attempt_id", "=", requiredLink.reviewAttemptId)
-            .where("project_id", "=", command.projectId)
+            .insertInto("business.knowledge_releases")
+            .values({
+              release_id: releaseRef.reference.entityId,
+              version_id: releaseRef.reference.versionId,
+              definition_id: revision.definitionRef.reference.entityId,
+              definition_version_id: revision.definitionRef.reference.versionId,
+              project_id: revision.projectId,
+              definition_type: revision.definitionType,
+              revision_id: revision.revisionRef.reference.entityId,
+              revision_version_id: revision.revisionRef.reference.versionId,
+              revision_ref: jsonbValue(revision.revisionRef),
+              review_task_ref: jsonbValue(approvedProof.reviewTaskRef),
+              review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef),
+              publication_origin: null,
+              derivation_scope_key: null,
+              effective_from: command.payload.effectiveFrom,
+              restored_from_release_ref: null,
+              reason_code: null,
+              command_id: atomic.commandId,
+              actor_ref: atomic.actorRef,
+              authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
+              audit_entry_id: audit.auditEntryId,
+              occurred_at: command.issuedAt,
+              recorded_at: recordedAt,
+              persisted_at: recordedAt,
+            })
             .execute();
-        }
-        const assessmentEvents = await this.#appendAssessmentConfigurationRelease(context, {
-          command,
-          atomic,
-          revision,
-          releaseRef,
-          audit,
-          recordedAt,
-        });
-        const identificationEvents = await this.#appendIdentificationKnowledgeRelease(context, {
-          command,
-          atomic,
-          revision,
-          releaseRef,
-          audit,
-          recordedAt,
-        });
-        return {
-          resultRef: targetForRelease(releaseRef),
-          audit,
-          events: [...assessmentEvents, ...identificationEvents, ...scoringEvents],
-        };
-      });
+          if (requiredLink.reviewDecisionRef === undefined) {
+            await tx
+              .updateTable("business.knowledge_review_links")
+              .set({ review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef) })
+              .where("review_attempt_id", "=", requiredLink.reviewAttemptId)
+              .where("project_id", "=", command.projectId)
+              .execute();
+          }
+          const assessmentEvents = await this.#appendAssessmentConfigurationRelease(context, {
+            command,
+            atomic,
+            revision,
+            releaseRef,
+            audit,
+            recordedAt,
+          });
+          const identificationEvents = await this.#appendIdentificationKnowledgeRelease(context, {
+            command,
+            atomic,
+            revision,
+            releaseRef,
+            audit,
+            recordedAt,
+          });
+          return {
+            resultRef: targetForRelease(releaseRef),
+            audit,
+            events: [...assessmentEvents, ...identificationEvents, ...scoringEvents],
+          };
+        },
+      );
       const knowledgeReleaseRef = KnowledgeReleaseRefV1Schema.parse(receipt.resultRef);
       return KnowledgeGovernanceResultV1Schema.parse({
         kind: "succeeded",
         result: { kind: "release", knowledgeReleaseRef },
       });
     } catch (error) {
+      if (batch) throw error;
       return {
         kind: "failed",
         error: await this.#mapError(error, {
@@ -2136,6 +2879,7 @@ export class PostgresKnowledgeGovernanceAdapter {
           projectId: command.projectId,
           definitionType: currentHistorical.definitionType,
           revisionRef: revision.revisionRef,
+          definitionRef: revision.definitionRef,
           effectiveFrom: command.issuedAt,
           now: command.issuedAt,
           existingReleases: facts.releases,
@@ -2237,6 +2981,25 @@ export class PostgresKnowledgeGovernanceAdapter {
         }),
       };
     }
+  }
+
+  async #runPublicationTransaction(
+    command: KnowledgeGovernanceCommandV1,
+    batch: ProjectRulePublicationTransaction | undefined,
+    handler: (
+      tx: KnowledgeTransaction,
+      atomic: AtomicCommandV1,
+      context: TransactionContextV1,
+    ) => Promise<AtomicCommitV1>,
+  ): Promise<{ resultRef: ContractReferenceV1 }> {
+    if (!batch) return this.#runTransaction(command, handler);
+    const commit = await handler(
+      asKnowledgeTransaction(batch.context),
+      batch.command,
+      batch.context,
+    );
+    batch.commits.push(commit);
+    return { resultRef: commit.resultRef };
   }
 
   async #runTransaction(

@@ -277,6 +277,49 @@ describe("C25 指标取值、评分与触发总链", () => {
     );
   });
 
+  it.each(["manual", "interface"] as const)(
+    "%s监测证据进入实际值、触发事实和正式评分记录",
+    (kind) => {
+      const base = contextWith();
+      const evidence = {
+        kind,
+        deliveryRef: {
+          kind: "monitoring-delivery" as const,
+          reference: { entityId: "synthetic-observations", versionId: "1" },
+        },
+        recordKey: "reading-1",
+        ...(kind === "interface"
+          ? { sourceRef: { entityId: "synthetic-upstream", versionId: "1" } }
+          : {}),
+      };
+      const context = {
+        ...base,
+        monitoring: base.monitoring.map((input) => ({
+          ...input,
+          snapshot: { ...input.snapshot, evidenceReferences: [evidence] },
+        })),
+      };
+      const result = evaluateWithFixtureAudit(context);
+      const baseline = evaluateWithFixtureAudit(base);
+      expect(result.record.likelihoodScore).toBe(baseline.record.likelihoodScore);
+      expect(result.record.consequenceScore).toBe(baseline.record.consequenceScore);
+      expect(result.record.riskLevel).toBe(baseline.record.riskLevel);
+      expect(
+        result.valueSet.values.some((value) =>
+          value.evidenceReferences.some((ref) => "kind" in ref && ref.kind === kind),
+        ),
+      ).toBe(true);
+      expect(
+        result.decision.triggers.some((trigger) =>
+          trigger.evidenceReferences.some((ref) => "kind" in ref && ref.kind === kind),
+        ),
+      ).toBe(true);
+      expect(RiskAssessmentRecordSchema.parse(result.record).evidenceReferences).toContainEqual(
+        evidence,
+      );
+    },
+  );
+
   it("不满足触发时保留完整评估且触发集合为空", () => {
     const result = evaluateWithFixtureAudit(
       contextWith({
@@ -972,11 +1015,7 @@ describe("C25 Agent 判断评分与确定性终态", () => {
       publicScore: 2.6,
     });
     expect(result.decision.matrix).toMatchObject(
-      mapAssessmentRiskLevel(
-        context,
-        parseCanonicalDecimal("2.6"),
-        parseCanonicalDecimal("3"),
-      ),
+      mapAssessmentRiskLevel(context, parseCanonicalDecimal("2.6"), parseCanonicalDecimal("3")),
     );
 
     const indicator = result.record.indicatorResults.find(
@@ -994,7 +1033,10 @@ describe("C25 Agent 判断评分与确定性终态", () => {
   });
 
   it("缺已接受评分集时整次评估关闭失败，不产生正式记录", () => {
-    expectFailure(() => evaluateWithFixtureAudit(rubricContext()), "risk-assessment-indicator-missing");
+    expectFailure(
+      () => evaluateWithFixtureAudit(rubricContext()),
+      "risk-assessment-indicator-missing",
+    );
   });
 
   it("同一冻结评分重放得到同一 P/C、矩阵与记录引用", () => {

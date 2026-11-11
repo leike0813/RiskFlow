@@ -24,6 +24,7 @@ import {
   type ArtifactAccessRecordV1,
   makeArtifactError,
   manifestSha256,
+  normalizeArtifactAccessSnapshot,
   type ArtifactHashV1,
   type ArtifactContentIdentityV1,
   type ArtifactManifestV1,
@@ -441,6 +442,13 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
             : ("diagnostic-artifact" as const),
         reference: { entityId: value.artifactId, versionId: `sha256:${actualHash}` },
       };
+      const ownMaterialDecision = value.materialAccessDecisions?.find(
+        (decision) =>
+          decision.context.authorizationContextRef.reference.entityId ===
+            value.authorization.authorizationContextRef.reference.entityId &&
+          decision.context.authorizationContextRef.reference.versionId ===
+            value.authorization.authorizationContextRef.reference.versionId,
+      );
       const manifest: ArtifactManifestV1 = ArtifactManifestV1Schema.parse({
         schemaVersion: "1",
         artifactRef,
@@ -448,12 +456,33 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
         content: actualContent,
         mediaType: value.mediaType,
         purposeCode: value.purposeCode,
-        access: {
+        access: normalizeArtifactAccessSnapshot({
           ...prepared.access,
-          spatialScopeRefs: prepared.access.spatialScopeRefs,
-          sourceAccessGrantRefs: prepared.access.sourceAccessGrantRefs,
-          authorizationPolicyRefs: prepared.access.authorizationPolicyRefs,
-        },
+          ...(prepared.access.materialAccessRequirements === undefined
+            ? {}
+            : {
+                materialAccessRequirements: prepared.access.materialAccessRequirements.map(
+                  (requirement) => ({
+                    ...requirement,
+                    artifactRefs: [
+                      ...requirement.artifactRefs,
+                      ...(ownMaterialDecision !== undefined &&
+                      requirement.ownerScope.kind === ownMaterialDecision.ownerScope.kind &&
+                      (requirement.ownerScope.kind !== "project" ||
+                        (ownMaterialDecision.ownerScope.kind === "project" &&
+                          requirement.ownerScope.projectId ===
+                            ownMaterialDecision.ownerScope.projectId)) &&
+                      requirement.materialIds.length === ownMaterialDecision.materialIds.length &&
+                      requirement.materialIds.every((id) =>
+                        ownMaterialDecision.materialIds.includes(id),
+                      )
+                        ? [artifactRef]
+                        : []),
+                    ],
+                  }),
+                ),
+              }),
+        }),
         writePolicyRef: this.#policy.policyRef,
         parentArtifactRefs: value.parentArtifactRefs,
         evidenceReferences: prepared.evidenceReferences,
@@ -559,6 +588,11 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
       evidenceReferences: [],
       additionalSpatialScopeRefs: [],
       additionalSourceAccessGrantRefs: [],
+      ...(request.materialAccessDecisions === undefined
+        ? {}
+        : {
+            materialAccessDecisions: request.materialAccessDecisions,
+          }),
     });
     const result = await this.put(
       command,
@@ -760,6 +794,11 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
         purposeCode: value.purposeCode,
         requiredCapability: value.requiredCapability,
         authorization: value.authorization,
+        ...(value.materialAccessDecisions === undefined
+          ? {}
+          : {
+              materialAccessDecisions: value.materialAccessDecisions,
+            }),
       });
     } catch (error) {
       if (error instanceof ArtifactStoreError && error.code === "ARTIFACT_ACCESS_DENIED") {

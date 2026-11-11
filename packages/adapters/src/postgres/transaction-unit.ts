@@ -15,6 +15,11 @@ import {
 } from "@riskflow/core/persistence";
 import { makePersistenceError, mapPostgresError } from "./pool.js";
 import type { PostgresDatabase } from "./types.js";
+import type { OwnerScopeV2 } from "@riskflow/contracts/common";
+
+export const SYSTEM_NAMESPACE = "riskflow-system";
+export const ownerScopeNamespace = (scope: OwnerScopeV2): string =>
+  scope.kind === "system" ? SYSTEM_NAMESPACE : scope.projectId;
 
 const transactionHandles = new WeakMap<TransactionContextV1, Transaction<PostgresDatabase>>();
 

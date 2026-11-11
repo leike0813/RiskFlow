@@ -12,6 +12,7 @@ import {
   AssessmentGraphStateV1Schema,
   IdentificationGraphStateV1Schema,
   RiskFlowGraphStateV1Schema,
+  ProjectRuleCompilationGraphStateV1Schema,
 } from "@riskflow/contracts/workflows";
 
 import {
@@ -53,6 +54,7 @@ const graphStateSchemas = [
   IdentificationGraphStateV1Schema,
   AssessmentGraphStateV1Schema,
   RiskFlowGraphStateV1Schema,
+  ProjectRuleCompilationGraphStateV1Schema,
 ] as const;
 
 const langGraphProtocolChannels = new Set([

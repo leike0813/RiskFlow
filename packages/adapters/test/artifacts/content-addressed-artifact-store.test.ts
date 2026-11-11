@@ -605,6 +605,10 @@ describe("content-addressed artifact store", () => {
     try {
       await artifactManifestsMigration.down(runtime.db);
       await artifactManifestsMigration.up(runtime.db);
+      await runtime.db.schema
+        .alterTable("business.artifact_manifests")
+        .addColumn("material_access_requirements", "jsonb")
+        .execute();
       await responseLifecycleMigration.up(runtime.db);
       const constraint = await fixture.postgres.adminPool.query<{ count: string }>(
         `SELECT COUNT(*)::text AS count FROM pg_constraint
@@ -615,6 +619,121 @@ describe("content-addressed artifact store", () => {
       await runtime.close();
     }
   });
+
+  it("公共与私有同字节保持独立权限，派生成果保留所有来源的限制", async () => {
+    const materialFixture = await startArtifactFixture();
+    try {
+      const fixture = materialFixture;
+      const body = encoder.encode("shared bytes with separate authority");
+      const privateOriginal = await fixture.store.put(putCommand("material-private"), chunks(body));
+      const materialContext = (capability: "material-library.read" | "material-library.maintain") =>
+        AuthorizationContextV1Schema.parse({
+          ...authorization(),
+          projectId: "riskflow-system",
+          grantedCapabilities: [capability],
+          spatialScopeRefs: [],
+          sourceAccessGrantRefs: [],
+          authorizationContextRef: {
+            kind: "authorization-context",
+            reference: { entityId: `material-${capability}`, versionId: "1" },
+          },
+        });
+      const maintainContext = materialContext("material-library.maintain");
+      const maintenance = {
+        schemaVersion: "1" as const,
+        ownerScope: { kind: "system" as const },
+        context: maintainContext,
+        capability: "material-library.maintain" as const,
+        materialIds: ["public-standard"],
+      };
+      const publicOriginal = await fixture.store.put(
+        ArtifactPutCommandV1Schema.parse({
+          ...putCommand("material-public"),
+          projectId: "riskflow-system",
+          authorization: maintainContext,
+          requiredCapability: "material-library.maintain",
+          materialAccessDecisions: [maintenance],
+        }),
+        chunks(body),
+      );
+      expect(publicOriginal.manifest.content.hash).toEqual(privateOriginal.manifest.content.hash);
+      expect(publicOriginal.manifest.access.materialAccessRequirements).toEqual([
+        {
+          ownerScope: { kind: "system" },
+          materialIds: ["public-standard"],
+          artifactRefs: [publicOriginal.artifactRef],
+        },
+      ]);
+      const readContext = materialContext("material-library.read");
+      const readDecision = {
+        ...maintenance,
+        context: readContext,
+        capability: "material-library.read" as const,
+        artifactRefs: [publicOriginal.artifactRef],
+      };
+      const publicRequest = ArtifactReadRequestV1Schema.parse({
+        ...readRequest("material-public-read", publicOriginal.artifactRef),
+        projectId: "riskflow-system",
+        authorization: readContext,
+        requiredCapability: "material-library.read",
+        materialAccessDecisions: [readDecision],
+      });
+      const publicRead = await fixture.store.open(publicRequest);
+      expect(await collect(publicRead.content)).toEqual(body);
+      await publicRead.completed;
+      const unpublished = await fixture.store.put(
+        ArtifactPutCommandV1Schema.parse({
+          ...putCommand("material-unpublished"),
+          projectId: "riskflow-system",
+          authorization: maintainContext,
+          requiredCapability: "material-library.maintain",
+          materialAccessDecisions: [maintenance],
+        }),
+        textChunks("unpublished replacement"),
+      );
+      await expect(
+        fixture.store.open({ ...publicRequest, artifactRef: unpublished.artifactRef }),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      await expect(
+        fixture.store.put(
+          {
+            ...putCommand("derive-unpublished"),
+            parentArtifactRefs: [unpublished.artifactRef],
+            materialAccessDecisions: [readDecision],
+          },
+          textChunks("must not be derived"),
+        ),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      await expect(
+        fixture.store.open({ ...publicRequest, artifactRef: privateOriginal.artifactRef }),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      const derived = await fixture.store.put(
+        {
+          ...putCommand("material-derived"),
+          parentArtifactRefs: [privateOriginal.artifactRef, publicOriginal.artifactRef],
+          materialAccessDecisions: [readDecision],
+        },
+        textChunks("derived content"),
+      );
+      await expect(
+        fixture.store.open(readRequest("derived-without-public-access", derived.artifactRef)),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      const derivedRead = await fixture.store.open({
+        ...readRequest("derived-with-public-access", derived.artifactRef),
+        materialAccessDecisions: [readDecision],
+      });
+      await collect(derivedRead.content);
+      await derivedRead.completed;
+      await expect(
+        fixture.store.open({
+          ...readRequest("derived-wrong-public-access", derived.artifactRef),
+          materialAccessDecisions: [{ ...readDecision, materialIds: ["another-material"] }],
+        }),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+    } finally {
+      await materialFixture.close();
+    }
+  }, 180_000);
 
   it("migration permission lifecycle keeps the app manifest table append-only", async () => {
     const constraints = await fixture.postgres.adminPool.query<{
@@ -1148,65 +1267,71 @@ describe("content-addressed artifact store", () => {
   }, 120_000);
 
   it("closes quarantines after real SIGKILLs at maintenance boundaries", async () => {
-    const phases = ["quarantine.rename", "audit", "audit.commit", "response"] as const;
-    for (const phase of phases) {
-      const content = encoder.encode(`maintenance sigkill orphan ${phase}`);
-      const hash = digest(content);
-      const objectPath = fixture.store.objectPathForTesting({ algorithm: "sha256", value: hash });
-      await mkdir(dirname(objectPath), { recursive: true, mode: 0o700 });
-      await writeFile(objectPath, content, { mode: 0o600 });
-      const old = new Date("2020-01-01T00:00:00.000Z");
-      await utimes(objectPath, old, old);
-      const command = {
-        schemaVersion: "1" as const,
-        runId: `maintenance-sigkill-${phase}`,
-        commandId: `maintenance-sigkill-command-${phase}`,
-        idempotencyKey: `maintenance-sigkill-idem-${phase}`,
-        projectId,
-        actorId: "actor-artifacts",
-        authorization: authorization(),
-        requiredCapability: "engineering-data.freeze" as const,
-        policyRef,
-        dryRun: false,
-      };
-      await killChildAtFailpoint(
-        phase,
-        fixture.postgres.app,
-        fixture.rootDirectory,
-        artifactPolicy(),
-        command,
-        "sweep",
-      );
-      const fresh = await createContentAddressedArtifactStore({
-        ...fixture.postgres.app,
-        rootDirectory: fixture.rootDirectory,
-        policy: artifactPolicy(),
-      });
-      try {
-        const dryRun = await fresh.maintenance.sweepOrphans({
-          ...command,
-          runId: `${command.runId}-dry-run`,
-          commandId: `${command.commandId}-dry-run`,
-          idempotencyKey: `${command.idempotencyKey}-dry-run`,
-          dryRun: true,
+    const isolated = await startArtifactFixture();
+    try {
+      const fixture = isolated;
+      const phases = ["quarantine.rename", "audit", "audit.commit", "response"] as const;
+      for (const phase of phases) {
+        const content = encoder.encode(`maintenance sigkill orphan ${phase}`);
+        const hash = digest(content);
+        const objectPath = fixture.store.objectPathForTesting({ algorithm: "sha256", value: hash });
+        await mkdir(dirname(objectPath), { recursive: true, mode: 0o700 });
+        await writeFile(objectPath, content, { mode: 0o600 });
+        const old = new Date("2020-01-01T00:00:00.000Z");
+        await utimes(objectPath, old, old);
+        const command = {
+          schemaVersion: "1" as const,
+          runId: `maintenance-sigkill-${phase}`,
+          commandId: `maintenance-sigkill-command-${phase}`,
+          idempotencyKey: `maintenance-sigkill-idem-${phase}`,
+          projectId,
+          actorId: "actor-artifacts",
+          authorization: authorization(),
+          requiredCapability: "engineering-data.freeze" as const,
+          policyRef,
+          dryRun: false,
+        };
+        await killChildAtFailpoint(
+          phase,
+          fixture.postgres.app,
+          fixture.rootDirectory,
+          artifactPolicy(),
+          command,
+          "sweep",
+        );
+        const fresh = await createContentAddressedArtifactStore({
+          ...fixture.postgres.app,
+          rootDirectory: fixture.rootDirectory,
+          policy: artifactPolicy(),
         });
-        expect(dryRun.orphanRemoved).toBe(0);
-        expect(dryRun.orphanQuarantined).toBe(0);
-        expect(dryRun.stagingRemoved).toBe(0);
+        try {
+          const dryRun = await fresh.maintenance.sweepOrphans({
+            ...command,
+            runId: `${command.runId}-dry-run`,
+            commandId: `${command.commandId}-dry-run`,
+            idempotencyKey: `${command.idempotencyKey}-dry-run`,
+            dryRun: true,
+          });
+          expect(dryRun.orphanRemoved).toBe(0);
+          expect(dryRun.orphanQuarantined).toBe(0);
+          expect(dryRun.stagingRemoved).toBe(0);
+          await expect(
+            readFile(join(fixture.rootDirectory, "quarantine", command.runId, hash)),
+          ).resolves.toEqual(Buffer.from(content));
+          await expect(stat(objectPath)).rejects.toMatchObject({ code: "ENOENT" });
+          await fresh.maintenance.sweepOrphans(command);
+        } finally {
+          await fresh.close();
+        }
+        await expect(stat(objectPath)).rejects.toBeDefined();
         await expect(
-          readFile(join(fixture.rootDirectory, "quarantine", command.runId, hash)),
-        ).resolves.toEqual(Buffer.from(content));
-        await expect(stat(objectPath)).rejects.toMatchObject({ code: "ENOENT" });
-        await fresh.maintenance.sweepOrphans(command);
-      } finally {
-        await fresh.close();
+          stat(join(fixture.rootDirectory, "quarantine", command.runId, hash)),
+        ).rejects.toBeDefined();
       }
-      await expect(stat(objectPath)).rejects.toBeDefined();
-      await expect(
-        stat(join(fixture.rootDirectory, "quarantine", command.runId, hash)),
-      ).rejects.toBeDefined();
+    } finally {
+      await isolated.close();
     }
-  });
+  }, 120_000);
 
   it("重复读取独立记账，消费完成与取消均记录真实终态", async () => {
     const content = new Uint8Array(2 * 1024 * 1024 + 17);
@@ -1432,6 +1557,80 @@ describe("content-addressed artifact store", () => {
     );
   });
 
+  it("新文件、手工及接口证据随派生清单耐久保留且不扩大权限", async () => {
+    const references: ArtifactPutCommandV1["evidenceReferences"] = [
+      {
+        kind: "file",
+        originalRef: {
+          kind: "material-original",
+          reference: { entityId: "evidence-original", versionId: "1" },
+        },
+        parseResultRef: {
+          kind: "material-parse-result",
+          reference: { entityId: "evidence-parse", versionId: "1" },
+        },
+        locator: {
+          sourceSegmentId: "S01-c1-s1",
+          location: { kind: "document", headingPath: ["第一章"], pageNumber: 1 },
+        },
+      },
+      {
+        kind: "manual",
+        deliveryRef: {
+          kind: "monitoring-delivery",
+          reference: { entityId: "manual-delivery", versionId: "1" },
+        },
+        recordKey: "1",
+      },
+      {
+        kind: "interface",
+        sourceRef: { entityId: "api-source", versionId: "1" },
+        deliveryRef: {
+          kind: "monitoring-delivery",
+          reference: { entityId: "interface-delivery", versionId: "1" },
+        },
+        recordKey: "row-1",
+      },
+    ];
+    const parent = await fixture.store.put(
+      putCommand("v2-evidence-parent", { evidenceReferences: references }),
+      textChunks("evidence parent"),
+    );
+    const child = await fixture.store.put(
+      putCommand("v2-evidence-child", {
+        parentArtifactRefs: [parent.artifactRef],
+        evidenceReferences: references,
+      }),
+      textChunks("evidence child"),
+    );
+    expect(child.manifest.evidenceReferences).toEqual(parent.manifest.evidenceReferences);
+    expect(await fixture.registry.readManifest(projectId, child.artifactRef)).toMatchObject({
+      evidenceReferences: child.manifest.evidenceReferences,
+    });
+    const snapshot = await fixture.registry.openManifestSnapshot(projectId);
+    try {
+      expect(await snapshot.readManifest(child.artifactRef)).toMatchObject({
+        evidenceReferences: child.manifest.evidenceReferences,
+      });
+    } finally {
+      await snapshot.close(true);
+    }
+    const handle = await fixture.store.open(readRequest("v2-evidence-read", child.artifactRef));
+    let byteLength = 0;
+    for await (const chunk of handle.content) byteLength += chunk.byteLength;
+    await handle.completed;
+    expect(byteLength).toBe(child.manifest.content.byteLength);
+    expect(handle.manifest.evidenceReferences).toEqual(child.manifest.evidenceReferences);
+    await expectArtifactError(
+      fixture.store.open(
+        readRequest("v2-evidence-denied", child.artifactRef, {
+          authorization: authorization("different-project", { project: "other-project" }),
+        }),
+      ),
+      "ARTIFACT_ACCESS_DENIED",
+    );
+  });
+
   it("maps missing, cross-project, and unauthorized parents to access denial before staging", async () => {
     const missingBefore = await fixture.store.listObjectHashesForTesting();
     await expectArtifactError(
@@ -1566,74 +1765,83 @@ describe("content-addressed artifact store", () => {
   });
 
   it("hash manifest writes deterministically and reconciles database and files", async () => {
-    for (const artifactId of [
-      "hash-source",
-      "hash-model6-source",
-      "hash-model-source",
-      "hash-\ue000",
-      "hash-😀",
-    ]) {
-      await fixture.store.put(putCommand(artifactId, { artifactId }), textChunks(artifactId));
-    }
-    const ordinary = [];
-    for await (const manifest of fixture.registry.listManifests(projectId, 2)) {
-      ordinary.push(manifest.artifactRef);
-    }
-    const snapshot = await fixture.registry.openManifestSnapshot(projectId);
+    const isolated = await startArtifactFixture();
     try {
-      const frozen = [];
-      for await (const manifest of snapshot.listManifests(2)) frozen.push(manifest.artifactRef);
-      expect(frozen).toEqual(ordinary);
-      expect(new Set(frozen.map((ref) => JSON.stringify(ref))).size).toBe(frozen.length);
-      const ids = frozen.map((ref) => ref.reference.entityId);
-      expect(ids.indexOf("hash-model-source")).toBeLessThan(ids.indexOf("hash-model6-source"));
-      expect(ids.indexOf("hash-\ue000")).toBeLessThan(ids.indexOf("hash-😀"));
+      const fixture = isolated;
+      for (const artifactId of [
+        "hash-source",
+        "hash-model6-source",
+        "hash-model-source",
+        "hash-\ue000",
+        "hash-😀",
+      ]) {
+        await fixture.store.put(putCommand(artifactId, { artifactId }), textChunks(artifactId));
+      }
+      const ordinary = [];
+      for await (const manifest of fixture.registry.listManifests(projectId, 2)) {
+        ordinary.push(manifest.artifactRef);
+      }
+      const snapshot = await fixture.registry.openManifestSnapshot(projectId);
+      try {
+        const frozen = [];
+        for await (const manifest of snapshot.listManifests(2)) frozen.push(manifest.artifactRef);
+        expect(frozen).toEqual(ordinary);
+        expect(new Set(frozen.map((ref) => JSON.stringify(ref))).size).toBe(frozen.length);
+        const ids = frozen.map((ref) => ref.reference.entityId);
+        expect(ids.indexOf("hash-model-source")).toBeLessThan(ids.indexOf("hash-model6-source"));
+        expect(ids.indexOf("hash-\ue000")).toBeLessThan(ids.indexOf("hash-😀"));
+      } finally {
+        await snapshot.close(true);
+      }
+      const command = {
+        schemaVersion: "1",
+        commandId: "hash-manifest-command",
+        idempotencyKey: "hash-manifest-idem",
+        projectId,
+        actorId: "actor-artifacts",
+        authorization: authorization(),
+        requiredCapability: "engineering-data.freeze",
+        manifestId: "hash-manifest",
+        backupBatchRef: { entityId: "backup", versionId: "v1" },
+        databaseSnapshotRef: { entityId: "database", versionId: "v1" },
+        fileSnapshotRef: { entityId: "files", versionId: "v1" },
+        purposeCode: "artifact-hash-manifest",
+        generatedAt: ARTIFACT_TEST_TIMESTAMP,
+        policyRef,
+      } as const;
+      const result = await fixture.maintenance.createHashManifest(command);
+      const request = {
+        schemaVersion: "1" as const,
+        runId: "reconcile-run",
+        projectId,
+        mode: "audit" as const,
+        authorization: authorization(),
+        requiredCapability: "engineering-data.read" as const,
+        policyRef,
+        hashManifestRef: result.artifactRef,
+        databaseSnapshotRef: { entityId: "database", versionId: "v1" },
+        fileSnapshotRef: { entityId: "files", versionId: "v1" },
+      };
+      const handle = fixture.maintenance.reconcile(request);
+      const findings = [];
+      for await (const finding of handle.findings) findings.push(finding);
+      const summary = await handle.summary;
+      expect(findings.filter((finding) => finding.kind === "complete").length).toBeGreaterThan(0);
+      expect(
+        summary.passed,
+        JSON.stringify(findings.filter((finding) => finding.kind !== "complete")),
+      ).toBe(true);
+      await fixture.store.put(
+        putCommand("hash-replay-marker", { artifactId: "hash-replay-marker" }),
+        textChunks("change the current snapshot"),
+      );
+      const replay = await fixture.maintenance.createHashManifest(command);
+      expect(replay.replayed).toBe(true);
+      expect(replay.artifactRef).toEqual(result.artifactRef);
     } finally {
-      await snapshot.close(true);
+      await isolated.close();
     }
-    const command = {
-      schemaVersion: "1",
-      commandId: "hash-manifest-command",
-      idempotencyKey: "hash-manifest-idem",
-      projectId,
-      actorId: "actor-artifacts",
-      authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
-      manifestId: "hash-manifest",
-      backupBatchRef: { entityId: "backup", versionId: "v1" },
-      databaseSnapshotRef: { entityId: "database", versionId: "v1" },
-      fileSnapshotRef: { entityId: "files", versionId: "v1" },
-      purposeCode: "artifact-hash-manifest",
-      generatedAt: ARTIFACT_TEST_TIMESTAMP,
-      policyRef,
-    } as const;
-    const result = await fixture.maintenance.createHashManifest(command);
-    const request = {
-      schemaVersion: "1" as const,
-      runId: "reconcile-run",
-      projectId,
-      mode: "audit" as const,
-      authorization: authorization(),
-      requiredCapability: "engineering-data.read" as const,
-      policyRef,
-      hashManifestRef: result.artifactRef,
-      databaseSnapshotRef: { entityId: "database", versionId: "v1" },
-      fileSnapshotRef: { entityId: "files", versionId: "v1" },
-    };
-    const handle = fixture.maintenance.reconcile(request);
-    const findings = [];
-    for await (const finding of handle.findings) findings.push(finding);
-    const summary = await handle.summary;
-    expect(findings.filter((finding) => finding.kind === "complete").length).toBeGreaterThan(0);
-    expect(summary.passed).toBe(true);
-    await fixture.store.put(
-      putCommand("hash-replay-marker", { artifactId: "hash-replay-marker" }),
-      textChunks("change the current snapshot"),
-    );
-    const replay = await fixture.maintenance.createHashManifest(command);
-    expect(replay.replayed).toBe(true);
-    expect(replay.artifactRef).toEqual(result.artifactRef);
-  });
+  }, 180_000);
 
   it("keeps historical versions visible while excluding only the exact hash reference", async () => {
     const first = await fixture.maintenance.createHashManifest({

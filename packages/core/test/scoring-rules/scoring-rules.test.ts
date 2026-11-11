@@ -30,9 +30,14 @@ import {
   structuredScoringRuleDocumentDigest,
   validateScoringRuleOperations,
   validateScoringRuleConfigurationPackage,
+  validateProjectCompiledScoringRules,
+  validateProjectScoringCandidates,
+  scoringRuleFailureFrom,
+  scoringRuleRelationCandidate,
   type ApplicableRuleSetDocumentV1,
   type AssessmentBasisReleaseSetMemberV1,
   type ScoringRuleRelationCandidateV1,
+  type StructuredScoringRuleDocumentV1,
 } from "../../src/scoring-rules/index.js";
 import {
   REAL_STANDARD_SEGMENT_ID,
@@ -62,6 +67,415 @@ import {
   GB50911_STANDARD,
   GB50911_STIFF_SOIL_BANDS,
 } from "./standard-fixture.js";
+import {
+  RuleClauseInventoryV1Schema,
+  RuleCompilationManifestV1Schema,
+} from "@riskflow/contracts/project-rules";
+
+describe("工程编制评分的真实条款来源", () => {
+  const ref = (entityId: string) => ({ entityId, versionId: "1" });
+  const artifact = (id: string) => ({ kind: "content-artifact" as const, reference: ref(id) });
+  const source = {
+    kind: "user-supplement" as const,
+    sourceId: "user-rule",
+    proposedBy: "owner",
+    content: "合成补充要求，待甲方复核",
+    confirmed: true,
+    recordedAt: "2030-01-01T00:00:00Z",
+  };
+  const inventory = RuleClauseInventoryV1Schema.parse({
+    schemaVersion: "1",
+    reference: ref("inventory"),
+    projectId: "project",
+    projectRevisionRef: SCORING_RULES_FIXTURE_PROJECT_REVISION,
+    applicabilitySnapshotRef: {
+      kind: "applicability-metadata-snapshot",
+      reference: ref("applicability"),
+    },
+    sources: [source],
+    clauses: [
+      {
+        clauseId: "A",
+        sourceId: source.sourceId,
+        chapter: "A",
+        requirement: source.content,
+        evidence: [],
+        scopeIds: ["A"],
+        mandatory: false,
+        applicability: { status: "applicable" },
+      },
+    ],
+    changes: [],
+  });
+  const manifest = RuleCompilationManifestV1Schema.parse({
+    projectRevisionRef: inventory.projectRevisionRef,
+    applicabilitySnapshotRef: inventory.applicabilitySnapshotRef,
+    sources: inventory.sources,
+    scopes: [
+      {
+        scopeId: "A",
+        processNodeIds: ["process"],
+        spatialScopeRefs: [{ kind: "spatial-scope", reference: ref("scope") }],
+        purposes: ["objective-scoring"],
+      },
+    ],
+    selection: {
+      spatialScopeRefs: [{ kind: "spatial-scope", reference: ref("scope") }],
+      materialRoles: ["project-fact"],
+      selectedMaterialIds: [],
+      catalogRevision: 1,
+    },
+  });
+  const locator = {
+    kind: "project-rule-clause" as const,
+    clauseInventoryRef: inventory.reference,
+    clauseId: "A",
+  };
+  const compilation = {
+    kind: "project-rule-compilation" as const,
+    sessionRef: { kind: "rule-compilation-session" as const, reference: ref("session") },
+    draftRef: { kind: "project-rule-draft" as const, reference: ref("draft") },
+    clauseInventoryRef: inventory.reference,
+    clauseInventoryArtifactRef: artifact("inventory-body"),
+    inputManifestRef: artifact("manifest"),
+    agentTaskRef: {
+      ...scoringRulesFixtureAgentTaskRef,
+      taskType: "project-rule-compilation" as const,
+    },
+    validationArtifactRef: artifact("validation"),
+  };
+  const rule = makeScoringRule({ evidenceLocator: locator });
+  const document = StructuredScoringRuleDocumentV1Schema.parse({
+    schemaVersion: "2",
+    projectRevisionRef: inventory.projectRevisionRef,
+    configurationSetRef: SCORING_RULES_FIXTURE_CONFIGURATION_SET_REF,
+    compatibilityRef: ref("compatibility"),
+    scoringPolicyRef: ref("scoring-policy"),
+    compilation,
+    members: [
+      {
+        rule,
+        binding: {
+          ...compilation,
+          sourceIds: [source.sourceId],
+          sources: [source],
+          evidenceReferences: [locator],
+        },
+      },
+    ],
+  });
+  const baseDocument = makeScoringRuleDocument({
+    members: [
+      {
+        rule: makeScoringRule({ ruleId: "rule-retained-a" }),
+        binding: makeScoringRuleSourceBinding(),
+      },
+      {
+        rule: makeScoringRule({ ruleId: "rule-retained-b" }),
+        binding: makeScoringRuleSourceBinding(),
+      },
+    ],
+  });
+  const candidate = {
+    rule,
+    sourceIds: [source.sourceId],
+    clauseId: "A",
+  };
+  const reasonCodeFor = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return scoringRuleFailureFrom(error)?.reasonCode;
+    }
+    return undefined;
+  };
+  const validateCompiled = (
+    currentDocument: StructuredScoringRuleDocumentV1,
+    baselineDocument: StructuredScoringRuleDocumentV1,
+  ) =>
+    validateProjectCompiledScoringRules({
+      document: currentDocument,
+      inventory,
+      manifest,
+      indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+      baseDocument: baselineDocument,
+    });
+  const compiledWith = (members: StructuredScoringRuleDocumentV1["members"]) =>
+    StructuredScoringRuleDocumentV1Schema.parse({ ...document, members });
+  it("无发布引用即可校验评分候选并返回精确正文", () => {
+    const result = validateProjectScoringCandidates({
+      candidates: [candidate],
+      inventory,
+      manifest,
+      indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+    });
+    expect(result.get(JSON.stringify([rule.ruleId, rule.ruleVersion.versionId]))).toEqual(rule);
+  });
+  it("候选拒绝错条款版本、未确认补充、未知指标与重叠等级", () => {
+    const validate = (overrides: {
+      rule?: typeof rule;
+      inventory?: typeof inventory;
+      manifest?: typeof manifest;
+    }) =>
+      validateProjectScoringCandidates({
+        candidates: [{ ...candidate, rule: overrides.rule ?? rule }],
+        inventory: overrides.inventory ?? inventory,
+        manifest: overrides.manifest ?? manifest,
+        indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+      });
+    const unconfirmed = { ...source, confirmed: false };
+    expect(
+      reasonCodeFor(() =>
+        validate({
+          inventory: { ...inventory, reference: { ...inventory.reference, versionId: "2" } },
+        }),
+      ),
+    ).toBe("scoring-rule-evidence-unverified");
+    expect(
+      reasonCodeFor(() =>
+        validate({
+          inventory: { ...inventory, sources: [unconfirmed] },
+          manifest: { ...manifest, sources: [unconfirmed] },
+        }),
+      ),
+    ).toBe("scoring-rule-source-excluded");
+    expect(
+      reasonCodeFor(() => validate({ rule: { ...rule, indicatorItem: "indicator-unknown" } })),
+    ).toBe("scoring-rule-indicator-unknown");
+    expect(
+      reasonCodeFor(() =>
+        validate({
+          rule: {
+            ...rule,
+            gradeIntervals: [
+              { grade: "grade-low", lowerBound: 0, upperBound: 2.5 },
+              { grade: "grade-high", lowerBound: 2, upperBound: 5 },
+            ],
+          },
+        }),
+      ),
+    ).toBe("scoring-rule-grade-invalid");
+  });
+  it("文本依据不伪造文件定位，评分沿用原求值", () => {
+    expect(() =>
+      validateProjectCompiledScoringRules({
+        document,
+        inventory,
+        manifest,
+        indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+      }),
+    ).not.toThrow();
+    expect(document.members[0]!.binding).not.toHaveProperty("sourceVersionRef");
+    expect(document.members[0]!.rule.evidenceLocator).not.toHaveProperty("sourceSegmentId");
+    expect(evaluateScoringRule(document.members[0]!.rule, 25)).toEqual(
+      evaluateScoringRule(makeScoringRule(), 25),
+    );
+  });
+  it("完整保留基线成员并按本次编制接收同 ID 的新正文", () => {
+    const currentMember = document.members[0]!;
+    const preserved = compiledWith([...document.members, ...baseDocument.members]);
+    expect(() => validateCompiled(preserved, baseDocument)).not.toThrow();
+
+    const replacement = compiledWith([
+      {
+        rule: makeScoringRule({
+          ruleId: "rule-retained-a",
+          indicatorItem: SCORING_RULES_FIXTURE_INDICATOR_IDS[1]!,
+          evidenceLocator: locator,
+        }),
+        binding: currentMember.binding,
+      },
+      baseDocument.members[1]!,
+    ]);
+    expect(() => validateCompiled(replacement, baseDocument)).not.toThrow();
+  });
+  it("保留成员仍须属于本次冻结指标集合", () => {
+    expect(
+      reasonCodeFor(() =>
+        validateProjectCompiledScoringRules({
+          document: compiledWith([...document.members, ...baseDocument.members]),
+          inventory,
+          manifest,
+          indicatorIds: [],
+          baseDocument,
+          baseRules: baseDocument.members.map((member) => member.rule),
+        }),
+      ),
+    ).toBe("scoring-rule-indicator-unknown");
+  });
+  it.each([
+    {
+      name: "缺少基线成员",
+      members: [document.members[0]!, baseDocument.members[0]!],
+      reasonCode: "scoring-rule-content-invalid",
+    },
+    {
+      name: "伪造保留成员的来源",
+      members: [
+        document.members[0]!,
+        {
+          ...baseDocument.members[0]!,
+          binding: {
+            ...baseDocument.members[0]!.binding,
+            cleaningResultArtifactRef: artifact("other-cleaning"),
+          },
+        },
+        baseDocument.members[1]!,
+      ],
+      reasonCode: "scoring-rule-evidence-unverified",
+    },
+    {
+      name: "伪造保留成员的正文",
+      members: [
+        document.members[0]!,
+        {
+          ...baseDocument.members[0]!,
+          rule: {
+            ...baseDocument.members[0]!.rule,
+            applicabilityConditions: makeApplicabilityConditions({
+              engineeringStage: ["other-stage"],
+            }),
+          },
+        },
+        baseDocument.members[1]!,
+      ],
+      reasonCode: "scoring-rule-evidence-unverified",
+    },
+    {
+      name: "漂移本次编制来源",
+      members: [
+        {
+          ...document.members[0]!,
+          binding: {
+            ...document.members[0]!.binding,
+            validationArtifactRef: artifact("other-validation"),
+          },
+        },
+        ...baseDocument.members,
+      ],
+      reasonCode: "scoring-rule-artifact-mismatch",
+    },
+  ])("基线成员仅按完整深等价保留：$name", ({ members, reasonCode }) => {
+    const compiled = compiledWith([...members]);
+    expect(reasonCodeFor(() => validateCompiled(compiled, baseDocument))).toBe(reasonCode);
+  });
+  it("文件依据固定真实原件与解析，重复或错配来源不能替代条款证据", () => {
+    const fileSource = {
+      kind: "project-fact" as const,
+      sourceId: "file-rule",
+      metadataRevision: 1,
+      originalRef: { kind: "material-original" as const, reference: ref("original") },
+      parseResultRef: { kind: "material-parse-result" as const, reference: ref("parse") },
+      evidence: [],
+    };
+    const evidence = {
+      kind: "file" as const,
+      originalRef: fileSource.originalRef,
+      parseResultRef: fileSource.parseResultRef,
+      locator: {
+        sourceSegmentId: "real-segment",
+        location: { kind: "document" as const, headingPath: ["A"] },
+      },
+    };
+    const frozenSource = { ...fileSource, evidence: [evidence] };
+    const frozenInventory = {
+      ...inventory,
+      sources: [frozenSource],
+      clauses: inventory.clauses.map((clause) => ({
+        ...clause,
+        sourceId: frozenSource.sourceId,
+        evidence: [evidence],
+      })),
+    };
+    const frozenManifest = { ...manifest, sources: [frozenSource] };
+    const compiled = StructuredScoringRuleDocumentV1Schema.parse({
+      ...document,
+      members: [
+        {
+          rule,
+          binding: {
+            ...compilation,
+            sourceIds: [frozenSource.sourceId],
+            sources: [frozenSource],
+            evidenceReferences: [locator, evidence],
+          },
+        },
+      ],
+    });
+    const validate = (currentInventory = frozenInventory) =>
+      validateProjectCompiledScoringRules({
+        document: compiled,
+        inventory: currentInventory,
+        manifest: frozenManifest,
+        indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+      });
+    expect(() => validate()).not.toThrow();
+    expect(() =>
+      validate({
+        ...frozenInventory,
+        clauses: frozenInventory.clauses.map((clause) => ({
+          ...clause,
+          evidence: [
+            {
+              ...evidence,
+              parseResultRef: { ...evidence.parseResultRef, reference: ref("other-parse") },
+            },
+          ],
+        })),
+      }),
+    ).toThrow();
+    expect(() =>
+      validate({
+        ...frozenInventory,
+        clauses: [...frozenInventory.clauses, frozenInventory.clauses[0]!],
+      }),
+    ).toThrow();
+  });
+  it("不能提升未确认补充或引用别的条款版本，冲突沿真实来源比较", () => {
+    for (const changed of [
+      {
+        ...document,
+        members: [
+          {
+            ...document.members[0]!,
+            rule: { ...rule, evidenceLocator: { ...locator, clauseId: "missing" } },
+          },
+        ],
+      },
+      {
+        ...document,
+        members: [
+          {
+            ...document.members[0]!,
+            binding: {
+              ...document.members[0]!.binding,
+              sources: [{ ...source, confirmed: false }],
+            },
+          },
+        ],
+      },
+    ])
+      expect(() =>
+        validateProjectCompiledScoringRules({
+          document: changed as typeof document,
+          inventory,
+          manifest,
+          indicatorIds: SCORING_RULES_FIXTURE_INDICATOR_IDS,
+        }),
+      ).toThrow();
+    const other = {
+      ...document.members[0]!,
+      rule: makeScoringRule({ ruleId: "other-rule", evidenceLocator: locator }),
+    };
+    const result = detectRuleRelations({
+      policyRef: ref("conflicts"),
+      candidateContentDigest: "a".repeat(64),
+      candidates: [document.members[0]!, other].map(scoringRuleRelationCandidate),
+    });
+    expect(result.relations.length).toBeGreaterThan(0);
+    expect(result.relations[0]!.evidenceReferences).toContainEqual(locator);
+  });
+});
 
 const baseInput = () => ({
   manifest: makeScoringRulesFixtureManifest(),

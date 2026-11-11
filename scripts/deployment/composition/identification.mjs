@@ -504,10 +504,89 @@ export const createDeploymentIdentificationV1 = (options) => {
     qualityGate,
     queryInputReader: retrievalInput.port,
     authorize: authorizeHybridRetrievalProjection,
+    ...(options.materials && resolveDeploymentPolicies.publicRetrieval
+      ? {
+          shared: {
+            materials: options.materials.retrievalSource,
+            budgetPolicyRef: resolveDeploymentPolicies.publicRetrieval.budgetPolicyRef,
+            authorize: async ({ eventId, publicationRef, authorizationContextRef }) => {
+              const publication =
+                await options.materials.publications.readPublication(publicationRef);
+              if (!publication || publication.status !== "published")
+                throw new TypeError("PUBLICATION_UNAVAILABLE");
+              const original = await access.readMaterialAccessDecision(authorizationContextRef);
+              if (
+                !original ||
+                !original.materialIds.includes(publication.materialId) ||
+                !(await access.verifyMaterialAccessDecision(original, eventId))
+              )
+                throw new TypeError("PUBLICATION_AUTHORIZATION_DENIED");
+              return (
+                await access.authorizeMaterialBusinessAction({
+                  principal: { actorId: original.context.actorId },
+                  ownerScope: { kind: "system" },
+                  capability: "material-library.read",
+                  materialIds: [publication.materialId],
+                  invocationId: eventId,
+                })
+              ).context;
+            },
+            resolveMaterialPolicy: async () => resolveDeploymentPolicies.publicRetrieval.policy,
+          },
+        }
+      : {}),
     budgetPolicyRef: retrievalBudgetPolicyRefs[0],
   });
 
   const context = createIdentificationContextComposition({
+    ...(retrieval.sharedFacts && options.projectRules?.ready
+      ? {
+          shared: {
+            facts: retrieval.sharedFacts,
+            async readRules({ snapshot, nodeId, authorization, requestId }) {
+              const decision = await access.authorizeBusinessAction({
+                actorId: authorization.actorId,
+                projectId: authorization.projectId,
+                capability: "knowledge-modeling.read",
+                branch: "knowledge-modeling.governance-read",
+                invocationId: requestId,
+                requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+                requestedSourceVersionRefs: [],
+              });
+              return options.projectRules.store.readRuntimeRules({
+                projectId: authorization.projectId,
+                requestId,
+                nodeId,
+                snapshot: snapshot.projectRuleSnapshot,
+                authorization: decision.context,
+              });
+            },
+            async checkRules({ snapshot, authorization, requestId }) {
+              const decision = await access.authorizeBusinessAction({
+                actorId: authorization.actorId,
+                projectId: authorization.projectId,
+                capability: "knowledge-modeling.read",
+                branch: "knowledge-modeling.governance-read",
+                invocationId: requestId,
+                requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+                requestedSourceVersionRefs: [],
+              });
+              for (const binding of snapshot.projectRuleSnapshot.bindings) {
+                const result = await options.projectRules.store.checkRuntimeSources({
+                  projectId: authorization.projectId,
+                  requestId: `${requestId}:${binding.scopeId}`,
+                  authorization: decision.context,
+                  releaseRef: binding.releaseRef,
+                  scopeId: binding.scopeId,
+                  phase: "in-flight",
+                });
+                if (!result.ready) return false;
+              }
+              return true;
+            },
+          },
+        }
+      : {}),
     db,
     transactionUnit,
     artifactStore,
@@ -613,6 +692,12 @@ export const createDeploymentIdentificationV1 = (options) => {
     worker: {
       agentTasks: cleaning.agentTaskAdapter,
       handlers: {
+        ...(options.materials && resolveDeploymentPolicies.publicRetrieval
+          ? {
+              "materials.material-index-requested.v1": (event) =>
+                retrieval.projectionHandler.handle(event),
+            }
+          : {}),
         "knowledge.identification-basis-published.v1": (event) =>
           retrieval.projectionHandler.handle(event),
         "review.review-resolved.v1": graph.consumeRecoveryEvent,

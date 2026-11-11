@@ -260,11 +260,8 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         }
       },
       revise: async (request) => {
-        expect(request.payload.kind).toBe("revise-source");
-        return {
-          kind: "source-version",
-          reference: { entityId: "revised-source", versionId: "2" },
-        };
+        if (request.payload.kind !== "revise-source") throw new Error("revision required");
+        return request.payload.sourceVersionRef;
       },
       authorizeWork: async (input) =>
         AuthorizationContextV1Schema.parse({
@@ -1046,6 +1043,62 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
     }).service;
     await service.runOnce();
     expect(analyses).toHaveLength(2);
+  });
+
+  it("binds a completed draft body on formal commit without parsing the draft again", async () => {
+    registerCalls = [];
+    parseCalls = [];
+    const batchId = nextId("reuse-draft-batch");
+    const bodyRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: { entityId: "reuse-draft-body", versionId: "a".repeat(64) },
+    };
+    let draftParses = 0;
+    const formalParses: Parameters<SourceImportServiceOptionsV1["parse"]>[0][] = [];
+    service = makeService({
+      parseDraft: async () => {
+        draftParses++;
+        return bodyRef;
+      },
+      parse: async (input) => {
+        formalParses.push(input);
+      },
+    }).service;
+    await createAndStage(batchId, [{ itemId: "reuse-item", name: "reuse.txt", content: "draft" }]);
+    for (const event of await eventsFor(batchId)) await service.consume(event);
+    expect((await service.runOnce()).succeeded).toBe(1);
+    const draft = await currentBatch(batchId);
+    expect(draft.items[0]?.parsedBodyRef).toEqual(bodyRef);
+    await service.execute(
+      command({
+        kind: "update-items",
+        batchId,
+        expectedRevision: draft.revision,
+        items: [{ itemId: "reuse-item", metadata: metadata("复用草稿") }],
+      }),
+    );
+    const ready = await currentBatch(batchId);
+    const commit = command({
+      kind: "commit-batch",
+      batchId,
+      expectedRevision: ready.revision,
+      itemIds: ["reuse-item"],
+      parse: true,
+    });
+    await service.execute(commit);
+    for (const event of await eventsFor(batchId)) await service.consume(event);
+    expect((await service.runOnce()).succeeded).toBe(1);
+    const registered = await currentBatch(batchId);
+    expect(formalParses).toHaveLength(1);
+    expect(formalParses[0]).toMatchObject({
+      parsedBodyRef: bodyRef,
+      sourceVersionRef: registered.items[0]?.sourceVersionRef,
+    });
+    await service.execute(commit);
+    await service.runOnce();
+    expect(draftParses).toBe(1);
+    expect(registerCalls).toHaveLength(1);
+    expect(formalParses).toHaveLength(1);
   });
 
   it("refuses a formal commit while the draft parse is still running", async () => {

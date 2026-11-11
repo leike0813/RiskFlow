@@ -23,6 +23,7 @@ import {
   ResolveGovernedReleasesResultV1Schema,
   type GovernedReleaseCandidateV1,
   type KnowledgeDefinitionV1,
+  type KnowledgeDefinitionRefV1,
   type KnowledgeReleaseDecisionV1,
   type KnowledgeRelease,
   type KnowledgeRevisionProjectionV1,
@@ -65,9 +66,12 @@ export const versionedReferenceEquals = (
 ): boolean => referenceKey(left) === referenceKey(right);
 
 export const definitionIdentityEquals = (
-  left: Pick<KnowledgeDefinitionV1, "projectId" | "definitionType">,
-  right: Pick<KnowledgeDefinitionV1, "projectId" | "definitionType">,
-): boolean => left.projectId === right.projectId && left.definitionType === right.definitionType;
+  left: Pick<KnowledgeDefinitionV1, "projectId" | "definitionType" | "subjectKey">,
+  right: Pick<KnowledgeDefinitionV1, "projectId" | "definitionType" | "subjectKey">,
+): boolean =>
+  left.projectId === right.projectId &&
+  left.definitionType === right.definitionType &&
+  (left.subjectKey ?? "") === (right.subjectKey ?? "");
 
 const refAsContract = (value: {
   readonly kind: string;
@@ -105,6 +109,7 @@ export const validateRevisionBase = (input: {
   readonly projectId: string;
   readonly definitionType: KnowledgeDefinitionTypeV1;
   readonly hasDefinition: boolean;
+  readonly definitionRef?: KnowledgeDefinitionRefV1;
   readonly baseReleaseRef?: KnowledgeReleaseRefV1 | undefined;
   readonly baseRevisionRef?: KnowledgeRevisionRefV1 | undefined;
   readonly baseRelease?: KnowledgeRelease | undefined;
@@ -140,6 +145,8 @@ export const validateRevisionBase = (input: {
   const requiredBaseRelease = baseRelease as KnowledgeRelease;
   if (
     requiredBaseRelease.projectId !== input.projectId ||
+    (input.definitionRef !== undefined &&
+      !versionedReferenceEquals(input.definitionRef, requiredBaseRelease.definitionRef)) ||
     requiredBaseRelease.definitionType !== input.definitionType ||
     !versionedReferenceEquals(requiredBaseRelease.releaseRef, requiredBaseReleaseRef) ||
     !versionedReferenceEquals(requiredBaseRelease.revisionRef, requiredBaseRevisionRef)
@@ -216,6 +223,7 @@ export const validatePublicationTimeline = (input: {
   readonly projectId: string;
   readonly definitionType: KnowledgeDefinitionTypeV1;
   readonly revisionRef: KnowledgeRevisionRefV1;
+  readonly definitionRef?: KnowledgeDefinitionRefV1;
   readonly effectiveFrom: string;
   readonly now: string;
   readonly existingReleases: readonly KnowledgeRelease[];
@@ -227,7 +235,10 @@ export const validatePublicationTimeline = (input: {
   const now = parseDate(input.now);
   const matching = input.existingReleases.filter(
     (release) =>
-      release.projectId === input.projectId && release.definitionType === input.definitionType,
+      release.projectId === input.projectId &&
+      release.definitionType === input.definitionType &&
+      (input.definitionRef === undefined ||
+        versionedReferenceEquals(input.definitionRef, release.definitionRef)),
   );
   const duplicate = matching.find((release) => parseDate(release.effectiveFrom) === effectiveAt);
   if (duplicate !== undefined) {

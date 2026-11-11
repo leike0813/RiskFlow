@@ -14,6 +14,7 @@ const SOURCE_KIND_LABEL: Record<string, string> = {
   "risk-mechanism": "风险机理库",
   "standard-library": "标准规范库",
   "case-library": "案例库",
+  "material-text": "公共原文",
 };
 
 const textValue = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -159,6 +160,19 @@ export default function RetrievalResultPage() {
                     label: "来源版本",
                     value: `${hit.sourceReleaseRef.reference.entityId}@${hit.sourceReleaseRef.reference.versionId}`,
                   },
+                  ...(hit.source?.kind === "material-text"
+                    ? [
+                        {
+                          label: "原件",
+                          value: `${hit.source.evidence.originalRef.reference.entityId}@${hit.source.evidence.originalRef.reference.versionId}`,
+                        },
+                        {
+                          label: "解析成果",
+                          value: `${hit.source.evidence.parseResultRef.reference.entityId}@${hit.source.evidence.parseResultRef.reference.versionId}`,
+                        },
+                        { label: "资料段", value: hit.source.evidence.locator.sourceSegmentId },
+                      ]
+                    : []),
                 ]),
               ]}
             />

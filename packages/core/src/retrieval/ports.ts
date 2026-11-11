@@ -3,10 +3,13 @@ import type {
   AuthorizationContextV1,
   ContractReferenceV1,
   KnowledgeQueryResultRefV1,
+  KnowledgeReleaseRefV1,
 } from "@riskflow/contracts/ports";
 
 import type { ArtifactRefV1 } from "../artifacts/index.js";
 import type { TransactionContextV1 } from "../persistence/index.js";
+import type { MaterialReadRequestV1 } from "../materials/index.js";
+import type { MaterialAccessDecisionV1 } from "../access/index.js";
 
 import type {
   HybridRetrievalInputRefsV1,
@@ -18,11 +21,22 @@ import type {
   RetrievalGenerationRefV1,
   RetrievalGenerationTransitionV1,
   RetrievalGenerationV1,
+  RetrievalGenerationV2,
+  PersistedRetrievalGeneration,
+  RetrievalIndexManifestV2,
+  RetrievalHybridQueryV2,
+  RetrievalHybridQueryResultV2,
+  RetrievalProjectionObservationV2,
+  RetrievalActivationV2,
+  PersistedRetrievalActivation,
+  RetrievalCorpusSourceV2,
   RetrievalHybridQueryResultV1,
   RetrievalHybridQueryV1,
   RetrievalIndexManifestV1,
   RetrievalProjectionObservationV1,
   Sha256V1,
+  HybridRetrievalQueryInputV2,
+  RetrievalMemberManifestEntryV2,
 } from "./schema.js";
 
 /**
@@ -65,7 +79,7 @@ export interface RetrievalGenerationStoreV1 {
   recordProjectionFailure(input: {
     readonly projectId: string;
     readonly eventId: string;
-    readonly targetRef: RetrievalEvidenceBaseReleaseRefV1;
+    readonly targetRef: RetrievalEvidenceBaseReleaseRefV1 | KnowledgeReleaseRefV1;
     readonly failure: HybridRetrievalFailureV1;
     readonly actorRef: string;
     readonly authorizationContextRef: AuthorizationContextRefV1;
@@ -127,6 +141,54 @@ export interface RetrievalGenerationStoreV1 {
   >;
 }
 
+export type EnsureSharedRetrievalGenerationInputV2 = Omit<
+  Parameters<RetrievalGenerationStoreV1["ensureBuildingGeneration"]>[0],
+  "generation"
+> & {
+  readonly generation: RetrievalGenerationV2;
+};
+export interface RetrievalSharedGenerationStoreV2 {
+  ensureBuildingGeneration(
+    input: EnsureSharedRetrievalGenerationInputV2,
+  ): Promise<
+    Omit<
+      Awaited<ReturnType<RetrievalGenerationStoreV1["ensureBuildingGeneration"]>>,
+      "generation"
+    > & { readonly generation: RetrievalGenerationV2 }
+  >;
+  readExactGeneration(
+    generationRef: RetrievalGenerationRefV1,
+    context?: TransactionContextV1,
+  ): Promise<PersistedRetrievalGeneration | undefined>;
+  readGenerationStatus: RetrievalGenerationStoreV1["readGenerationStatus"];
+  appendTransition: RetrievalGenerationStoreV1["appendTransition"];
+  activateGeneration(
+    input: Omit<Parameters<RetrievalGenerationStoreV1["activateGeneration"]>[0], "activation"> & {
+      readonly activation: RetrievalActivationV2;
+    },
+  ): ReturnType<RetrievalGenerationStoreV1["activateGeneration"]>;
+  readExactActivation(
+    generationRef: RetrievalGenerationRefV1,
+    context?: TransactionContextV1,
+  ): Promise<PersistedRetrievalActivation | undefined>;
+  readCurrentSharedActivation(input: {
+    readonly source: RetrievalCorpusSourceV2;
+    readonly profileKey: string;
+    readonly context?: TransactionContextV1;
+  }): Promise<RetrievalActivationV2 | undefined>;
+  registerQueryResult(
+    input: RegisterSharedRetrievalResultInputV2,
+  ): ReturnType<RetrievalGenerationStoreV1["registerQueryResult"]>;
+  readQueryResult: RetrievalGenerationStoreV1["readQueryResult"];
+}
+
+export type RegisterSharedRetrievalResultInputV2 = Omit<
+  Parameters<RetrievalGenerationStoreV1["registerQueryResult"]>[0],
+  "generationRef"
+> & {
+  readonly generationRefs: readonly RetrievalGenerationRefV1[];
+};
+
 /** Qdrant 检索投影端口；只承载可删除、可重建的检索投影，不承载业务事实。 */
 export interface RetrievalProjectionPortV1 {
   serviceVersion(): Promise<{ readonly version: string }>;
@@ -159,6 +221,58 @@ export interface RetrievalProjectionPortV1 {
   listRetrievalCollections(input: { readonly namePrefix: string }): Promise<readonly string[]>;
 }
 
+export type SharedRetrievalUpsertInputV2 = Omit<
+  Parameters<RetrievalProjectionPortV1["upsertMembers"]>[0],
+  "manifest"
+> & { readonly manifest: RetrievalIndexManifestV2 };
+export interface RetrievalSharedProjectionPortV2 {
+  ensureCollection: RetrievalProjectionPortV1["ensureCollection"];
+  upsertMembers(input: SharedRetrievalUpsertInputV2): Promise<void>;
+  inspectSharedGeneration(
+    input: Parameters<RetrievalProjectionPortV1["inspectGeneration"]>[0],
+  ): Promise<RetrievalProjectionObservationV2>;
+  queryHybrid(input: RetrievalHybridQueryV2): Promise<RetrievalHybridQueryResultV2>;
+  deleteSharedGenerationPoints(input: {
+    readonly collectionName: string;
+    readonly generationRef: RetrievalGenerationRefV1;
+    readonly policy: HybridRetrievalPolicyV1;
+  }): Promise<{ readonly deleted: boolean }>;
+}
+
+export interface PublishedMaterialRetrievalSourceReaderV2 {
+  readExact(input: {
+    readonly publicationRef: import("@riskflow/contracts/ports").KnowledgeReleaseRefV1;
+    readonly principal: MaterialReadRequestV1["principal"];
+    readonly invocationId: string;
+    readonly policy: Pick<HybridRetrievalPolicyV1, "memberLimit" | "memberByteLimit">;
+  }): Promise<{
+    readonly source: Extract<RetrievalCorpusSourceV2, { kind: "published-material" }>;
+    readonly members: readonly {
+      readonly source: import("./schema.js").RetrievalMemberSourceV2;
+      readonly text: string;
+    }[];
+    readonly authorization: AuthorizationContextV1;
+    readonly materialAccessDecisions: readonly MaterialAccessDecisionV1[];
+    readonly parentArtifactRefs: readonly ArtifactRefV1[];
+  }>;
+}
+
+/** 冻结清单由服务端登记；读取器复验完整冻结集合的当前资格，不补入新发布。 */
+export interface SharedRetrievalFactReaderV2 {
+  readFrozenMembers(input: {
+    readonly frozen: HybridRetrievalQueryInputV2;
+    readonly invocationId: string;
+  }): Promise<{
+    readonly manifests: readonly RetrievalIndexManifestV2[];
+    readonly members: readonly (RetrievalMemberManifestEntryV2 & {
+      readonly generationRef: RetrievalGenerationRefV1;
+      readonly text: string;
+    })[];
+    readonly materialAccessDecisions: readonly MaterialAccessDecisionV1[];
+    readonly parentArtifactRefs: readonly ArtifactRefV1[];
+  }>;
+}
+
 /** 冻结查询输入窄读端口：按三个公共引用解析查询文本、策略、发布与当前授权。 */
 export interface HybridRetrievalInputReaderV1 {
   readExact(input: {
@@ -170,7 +284,10 @@ export interface HybridRetrievalInputReaderV1 {
     readonly authorization: AuthorizationContextV1;
     readonly invocationId?: string;
   }): Promise<
-    | { readonly kind: "succeeded"; readonly input: HybridRetrievalQueryInputV1 }
+    | {
+        readonly kind: "succeeded";
+        readonly input: HybridRetrievalQueryInputV1 | HybridRetrievalQueryInputV2;
+      }
     | {
         readonly kind: "failed";
         readonly code: "AUTHORIZATION_DENIED" | "POLICY_NOT_FOUND" | "RETRIEVAL_INPUT_DRIFT";

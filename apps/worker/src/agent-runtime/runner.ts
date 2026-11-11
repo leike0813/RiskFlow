@@ -79,6 +79,7 @@ export interface AgentModelStepContextV1 {
 
 export interface AgentModelStepRequestV1 {
   readonly messages: StructuredCompletionRequestV1["messages"];
+  readonly initialContext?: readonly AgentContextEntry[];
   readonly maxOutputTokens: number;
   readonly outputSchemaRef?: VersionReference;
   readonly outputSchema?: Parameters<ModelGatewayPortV1["completeStructured"]>[1];
@@ -820,7 +821,8 @@ export class AgentRuntimeRunner {
         loopNumber: execution.loopNumber,
         message,
         required,
-        ...(summary === undefined ? {} : { summary: { role, content: JSON.stringify(summary) } }),
+        ...(summary === undefined ? {} : { summary: { role,
+          content: typeof summary === "string" ? summary : JSON.stringify(summary) } }),
       };
       const contentArtifactRef = await this.#persistJson(
         currentTask,
@@ -943,11 +945,7 @@ export class AgentRuntimeRunner {
           }
           if (page.length < 100) break;
         }
-        contextEntries.sort(
-          (a, b) =>
-            Number(b.required && b.loopNumber === 0) - Number(a.required && a.loopNumber === 0) ||
-            a.sequence - b.sequence,
-        );
+        contextEntries.sort((a, b) => a.sequence - b.sequence);
         actionId = actionIdFor(taskRef, sequence);
       }
       let completed = await this.#options.store.findAction(taskRef, actionId);
@@ -1363,8 +1361,26 @@ export class AgentRuntimeRunner {
               if (!contextEntries.some((entry) => entry.loopNumber === 0 && entry.required)) {
                 const priorEntries = contextEntries;
                 contextEntries = [];
-                for (const message of rendered.messages)
+                const appendPriorContext = async () => {
+                  for (const entry of rendered!.initialContext ?? [])
+                    if (entry.message.role !== "system")
+                      await appendMessage(
+                        entry.message.role === "assistant" ? "assistant" : "task-input",
+                        entry.message.content,
+                        entry.message.role,
+                        false,
+                        entry.summary?.content,
+                      );
+                };
+                let priorContextAdded = false;
+                for (const message of rendered.messages) {
+                  if (!priorContextAdded && message.role !== "system") {
+                    await appendPriorContext();
+                    priorContextAdded = true;
+                  }
                   await appendMessage("task-input", message.content, message.role, true);
+                }
+                if (!priorContextAdded) await appendPriorContext();
                 contextEntries.push(...priorEntries);
                 await saveExecution(nextExecution!, pendingEntries);
                 pendingEntries = [];

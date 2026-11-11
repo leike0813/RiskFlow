@@ -1,5 +1,9 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { describe, expect, it } from "vitest";
 
+import { MaterialAccessDecisionV1Schema } from "@riskflow/core/access";
 import { ConversationRequestV1Schema, EmbeddingRequestV1Schema, z } from "@riskflow/core/model";
 import { makeArtifactError } from "@riskflow/core/artifacts";
 
@@ -92,6 +96,74 @@ const gateway = (
     now: () => new Date("2030-01-01T00:00:01.000Z"),
     observe,
   });
+
+const materialDecision = MaterialAccessDecisionV1Schema.parse({
+  schemaVersion: "1",
+  context: {
+    ...testRequestBase.authorization,
+    projectId: "riskflow-system",
+    grantedCapabilities: ["material-library.read"],
+  },
+  ownerScope: { kind: "system" },
+  capability: "material-library.read",
+  materialIds: ["public-standard"],
+});
+
+const materialEmbeddingRequest = () =>
+  EmbeddingRequestV1Schema.parse({
+    ...testRequestBase,
+    invocationId: "material-embedding",
+    idempotencyKey: "material-embedding",
+    projectId: materialDecision.context.projectId,
+    authorization: materialDecision.context,
+    requiredCapability: "material-library.read",
+    materialAccessDecisions: [materialDecision],
+    modelDeploymentRef: ollamaDeployment().deploymentRef,
+    texts: ["公共资料"],
+    maxInputBytes: 1024,
+    maxBatchItems: 1,
+  });
+
+const startOllamaProtocol = async () => {
+  const server = createServer((request, response) => {
+    request.resume();
+    response.setHeader("content-type", "application/json");
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const body =
+      path === "/api/version"
+        ? { version: "0.40.0" }
+        : path === "/api/tags"
+          ? {
+              models: [
+                {
+                  name: "qwen3-embedding:4b",
+                  digest: ollamaDeployment().expectedModelDigest,
+                },
+              ],
+            }
+          : path === "/api/show"
+            ? {
+                model_info: { "qwen3.embedding_length": 2560, "qwen3.context_length": 40960 },
+              }
+            : path === "/api/embed"
+              ? {
+                  model: "qwen3-embedding:4b",
+                  embeddings: [Array.from({ length: 2560 }, () => 0.1)],
+                  prompt_eval_count: 1,
+                }
+              : undefined;
+    if (body === undefined) response.statusCode = 404;
+    response.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+};
 
 describe("network API model gateway", () => {
   it.each([true, false])(
@@ -462,6 +534,69 @@ describe("network API model gateway", () => {
       ).toBe(true);
     },
   );
+
+  it("passes material decisions to raw responses and failure diagnostics", async () => {
+    const protocol = await startOllamaProtocol();
+    try {
+      const store = new ArtifactStoreLatch();
+      const gatewayInstance = createNetworkApiModelGateway({
+        deployments: [{ ...ollamaDeployment(), baseUrl: protocol.baseUrl }],
+        artifactStore: store,
+        now: () => new Date("2030-01-01T00:00:01.000Z"),
+      });
+
+      await gatewayInstance.embed(materialEmbeddingRequest());
+
+      expect(store.commands).toHaveLength(1);
+      expect(store.commands[0]).toMatchObject({
+        purposeCode: "model-raw-response",
+        materialAccessDecisions: [materialDecision],
+      });
+    } finally {
+      await protocol.close();
+    }
+
+    const diagnosticFetcher = new ScriptedFetch();
+    const diagnosticStore = new ArtifactStoreLatch();
+    diagnosticFetcher.enqueueError(new TypeError("connection refused"));
+    await expect(
+      gateway(diagnosticFetcher, [ollamaDeployment()], diagnosticStore).embed(
+        materialEmbeddingRequest(),
+      ),
+    ).rejects.toMatchObject({
+      code: "MODEL_SERVICE_UNAVAILABLE",
+      diagnosticRef: { kind: "diagnostic-artifact" },
+    });
+    expect(diagnosticStore.commands).toHaveLength(1);
+    expect(diagnosticStore.commands[0]).toMatchObject({
+      purposeCode: "model-diagnostic",
+      materialAccessDecisions: [materialDecision],
+    });
+  });
+
+  it("rejects material decisions from another actor or owner before fetch", async () => {
+    const fetcher = new ScriptedFetch();
+    const store = new ArtifactStoreLatch();
+    const gatewayInstance = gateway(fetcher, [ollamaDeployment()], store);
+    const request = materialEmbeddingRequest();
+    const decision = request.materialAccessDecisions![0]!;
+    const wrongActor = {
+      ...decision,
+      context: { ...decision.context, actorId: "another-actor" },
+    };
+    const wrongOwner = {
+      ...decision,
+      context: { ...decision.context, projectId: "another-project" },
+      ownerScope: { kind: "project" as const, projectId: "another-project" },
+    };
+
+    for (const materialAccessDecisions of [[wrongActor], [wrongOwner]])
+      await expect(
+        gatewayInstance.embed({ ...request, materialAccessDecisions }),
+      ).rejects.toMatchObject({ code: "MODEL_INPUT_INVALID" });
+    expect(fetcher.calls).toHaveLength(0);
+    expect(store.commands).toHaveLength(0);
+  });
 
   it.each([
     "file:///tmp/ollama",

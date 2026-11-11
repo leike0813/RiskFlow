@@ -17,6 +17,7 @@ import {
 } from "@riskflow/core/artifacts";
 import {
   bindParsedDocumentBody,
+  bindDocumentParseNamespace,
   convertParsedDocument,
   DraftParsedDocumentBodyV1Schema,
   DocumentConversionValidationError,
@@ -24,6 +25,8 @@ import {
   type DraftParsedDocumentBodyV1,
   type NormalizedDocumentResultV1,
   type ParsedDocumentV1,
+  convertMaterialDocument,
+  STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1,
 } from "@riskflow/core/engineering-data/document-conversion";
 import {
   type EngineeringContextSourceRegistryV1,
@@ -32,6 +35,7 @@ import {
   type SourceSegmentV1,
   type ResolveSourceProcessingInputQueryV1,
   type ResolveSourceVersionForReadQueryV1,
+  type MaterialDocumentConversionInputV1,
   ResolveSourceProcessingInputQueryV1Schema,
   ResolveSourceVersionForReadQueryV1Schema,
 } from "@riskflow/core/engineering-data/context-source";
@@ -68,7 +72,22 @@ import {
   type StructuredDocumentConversionRecordV1,
   type StructuredDocumentConversionResultV1,
 } from "@riskflow/contracts/ports";
-import type { EvidenceReference } from "@riskflow/contracts/common";
+import {
+  IdentifierSchema,
+  FileEvidenceReferenceV2Schema,
+  MaterialOriginalRefV1Schema,
+  VersionReferenceSchema,
+  type MaterialOriginalRefV1,
+  type VersionReference,
+  type EvidenceReference,
+} from "@riskflow/contracts/common";
+import type { MaterialAuthorizationPortV1 } from "@riskflow/core/access";
+import type { ArtifactReferenceGuardV1 } from "@riskflow/core/artifacts";
+import { MaterialArtifactReaderV1 } from "../../materials/material-reader.js";
+import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
+import { MaterialError } from "@riskflow/core/materials";
+import { makePersistenceError, PostgresPersistenceError } from "../../postgres/pool.js";
+import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 import {
@@ -80,8 +99,9 @@ import {
   type DocumentParserContextV1,
   type PersistedDocumentServiceRawResponseV1,
   type PersistDocumentServiceRawResponseV1,
+  type MaterialDocumentServiceParserV1,
 } from "./schema.js";
-import { parseStructuredDocument } from "./parsers.js";
+import { parseStructuredDocument, parseMaterialDocument } from "./parsers.js";
 import { MINERU_ERROR_CODES_V1 } from "./mineru/schema.js";
 
 export type {
@@ -105,6 +125,8 @@ type ConversionRow = {
   command_kind: string;
   source_version_ref: JsonColumn;
   source_artifact_ref: JsonColumn;
+  material_original_ref: JsonColumn | null;
+  material_parse_result_ref: JsonColumn | null;
   input_kind: "text-plain" | "docx" | "text-pdf" | "xlsx" | "csv" | "ocr-layout";
   media_type: string;
   conversion_policy_ref: JsonColumn;
@@ -589,6 +611,64 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
         : failed(moduleError("TERMINAL_FAILURE", command.runId, existing.record.diagnosticRef));
     }
 
+    if (this.#db !== undefined && this.#transactionUnit !== undefined) {
+      try {
+        const atomic = atomicCommand(
+          command,
+          conversionPayload(command),
+          `${command.conversionId}:parse-request`,
+        );
+        await this.#transactionUnit.execute(
+          {
+            ...atomic,
+            commandKind: "materials.request-parse.v1",
+            idempotencyKey: `${command.idempotencyKey}:parse-request`,
+          },
+          async (context) => {
+            const result = await new PostgresMaterialStoreV1(
+              this.#db! as unknown as Kysely<PostgresDatabase>,
+            )
+              .beginParse(context, command)
+              .catch((error: unknown) => {
+                if (error instanceof MaterialError)
+                  throw Object.assign(
+                    makePersistenceError("TRANSACTION_FAILED", "materials.parse-request"),
+                    { materialFailure: error },
+                  );
+                throw error;
+              });
+            return {
+              resultRef: result.parseResultRef,
+              audit: {
+                auditEntryId: `audit-parse-request-${command.conversionId}`,
+                projectId: command.projectId,
+                action: "materials.request-parse",
+                targetRef: result.parseResultRef,
+                actorRef: command.actorId,
+                authorizationContextRef: command.authorization.authorizationContextRef,
+                occurredAt: command.issuedAt,
+                recordedAt: iso(this.#now),
+                version: result.parseResultRef.reference,
+              },
+              events: [],
+            };
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof PostgresPersistenceError &&
+          "materialFailure" in error &&
+          error.materialFailure instanceof MaterialError
+        )
+          return failed(
+            error.materialFailure.code === "AUTHORIZATION_DENIED"
+              ? this.#serviceAuthorizationDenied(command)
+              : moduleError("BUSINESS_BLOCKED", command.runId),
+          );
+        return failed(moduleError("TRANSIENT_FAILURE", command.runId));
+      }
+    }
+
     const startedAt = iso(this.#now);
     let bytes: Uint8Array;
     try {
@@ -759,7 +839,14 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
           .map((reference) => `${reference.entityId}@${reference.versionId}`)
           .join("|"),
       };
-      converted = convertParsedDocument(parsed.parsedDocument, strategy);
+      const document =
+        this.#db === undefined
+          ? parsed.parsedDocument
+          : bindDocumentParseNamespace(parsed.parsedDocument, {
+              kind: "material-parse-result",
+              reference: { entityId: command.conversionId, versionId: "1" },
+            });
+      converted = convertParsedDocument(document, strategy);
       if (converted.document.textBlocks.length > this.#policy.maxOutputBlocks) {
         throw new DocumentParserError(
           "OUTPUT_LIMIT_EXCEEDED",
@@ -847,6 +934,14 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       issuedAt: command.issuedAt,
       authorization: command.authorization,
       sourceVersionRef: source.sourceVersionRef,
+      ...(this.#db === undefined
+        ? {}
+        : {
+            materialParseResultRef: {
+              kind: "material-parse-result" as const,
+              reference: { entityId: command.conversionId, versionId: "1" },
+            },
+          }),
       sourceId: source.sourceId,
       segments: toSourceSegments(converted),
     };
@@ -1423,6 +1518,14 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
           command_kind: COMMAND_KIND,
           source_version_ref: jsonValue(record.sourceVersionRef),
           source_artifact_ref: jsonValue(record.sourceArtifactRef),
+          material_parse_result_ref: jsonValue({
+            kind: "material-parse-result",
+            reference: record.conversionRef.reference,
+          }),
+          material_original_ref: sql`(SELECT jsonb_build_object('kind', 'material-original', 'reference',
+            jsonb_build_object('entityId', original_id, 'versionId', original_version_id))
+            FROM business.material_parse_results WHERE parse_result_id = ${record.conversionRef.reference.entityId}
+              AND version_id = ${record.conversionRef.reference.versionId} AND owner_namespace = ${record.projectId})`,
           input_kind: record.input.kind,
           media_type: record.mediaType,
           conversion_policy_ref: jsonValue(record.conversionPolicyRef),
@@ -1449,7 +1552,45 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
           created_at: sql`clock_timestamp()`,
         } satisfies InsertObject<ConversionDatabase, "business.structured_document_conversions">)
         .execute();
-      return conversionCommit(command, record);
+      const parsed = await new PostgresMaterialStoreV1(
+        db as unknown as Kysely<PostgresDatabase>,
+      ).completeParse(context, record);
+      const committed = conversionCommit(command, record);
+      return {
+        ...committed,
+        events: [
+          ...committed.events,
+          DomainEventV1Schema.parse({
+            schemaVersion: "1",
+            eventId: `material-parse:${command.conversionId}`,
+            eventVersion: 1,
+            eventType: "materials.material-parse-completed.v1",
+            projectId: command.projectId,
+            aggregateRef: parsed.result.parseResultRef,
+            occurredAt: record.completedAt,
+            recordedAt: record.completedAt,
+            causationId: record.commandId,
+            correlationId: record.runId,
+            producerCommandId: atomic.commandId,
+            idempotencyKey: atomic.idempotencyKey,
+            authorizationContextRef: atomic.authorizationContextRef,
+            auditTrailRef: {
+              kind: "audit-trail",
+              reference: {
+                entityId: committed.audit.auditEntryId,
+                versionId: committed.audit.version.versionId,
+              },
+            },
+            payload: {
+              ownerScope: { kind: "project", projectId: record.projectId },
+              materialId: parsed.materialId,
+              originalRef: parsed.result.originalRef,
+              parseResultRef: parsed.result.parseResultRef,
+              status: record.status,
+            },
+          }),
+        ],
+      };
     });
     const persisted = await db
       .selectFrom("business.structured_document_conversions")
@@ -1685,5 +1826,334 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
 export const createStructuredDocumentConversionAdapter = (
   options: StructuredDocumentConversionAdapterOptionsV1,
 ): StructuredDocumentConversionAdapter => new StructuredDocumentConversionAdapter(options);
+
+/** 公共原件复用解析台账；系统命名空间只用于事务和工件记账。 */
+export class MaterialDocumentConversionAdapterV1 {
+  constructor(
+    private readonly options: {
+      materials: PostgresMaterialStoreV1;
+      reader: MaterialArtifactReaderV1;
+      artifacts: Pick<ArtifactStoreV1, "put" | "open">;
+      guard: ArtifactReferenceGuardV1;
+      access: MaterialAuthorizationPortV1;
+      transactions: TransactionUnitV1;
+      documentServiceParser?: MaterialDocumentServiceParserV1;
+      resourcePolicy?: DocumentConversionResourcePolicyV1;
+      now?: () => Date;
+    },
+  ) {}
+
+  async convert(input: {
+    principal: { sessionToken: string } | { actorId: string };
+    requestId: string;
+    originalRef: MaterialOriginalRefV1;
+    parserRef: VersionReference;
+    policyRef: VersionReference;
+    signal?: AbortSignal;
+  }) {
+    IdentifierSchema.parse(input.requestId);
+    MaterialOriginalRefV1Schema.parse(input.originalRef);
+    VersionReferenceSchema.parse(input.parserRef);
+    VersionReferenceSchema.parse(input.policyRef);
+    const original = await this.options.materials.readOriginal(input.originalRef);
+    if (!original || original.ownerScope.kind !== "system")
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    const authorize = (invocationId: string) =>
+      this.options.access.authorizeMaterialBusinessAction({
+        principal: input.principal,
+        ownerScope: original.ownerScope,
+        materialIds: [original.materialId],
+        requestedArtifactRefs: [original.artifactRef],
+        capability: "material-library.maintain",
+        invocationId,
+      });
+    const decision = await authorize(`${input.requestId}:begin`);
+    const now = () => (this.options.now?.() ?? new Date()).toISOString();
+    const requestedAt = now();
+    const payload = {
+      originalRef: original.originalRef,
+      parserRef: input.parserRef,
+      policyRef: input.policyRef,
+    };
+    const commit = (
+      command: AtomicCommandV1,
+      ref: AtomicCommitV1["resultRef"],
+      action: string,
+    ): AtomicCommitV1 => ({
+      resultRef: ref,
+      events: [],
+      audit: {
+        auditEntryId: `audit:${command.commandId!}`,
+        projectId: command.projectId,
+        action,
+        targetRef: ref,
+        actorRef: command.actorRef,
+        authorizationContextRef: command.authorizationContextRef,
+        version:
+          "reference" in ref
+            ? ref.reference
+            : { entityId: ref.eventId, versionId: String(ref.eventVersion) },
+        commandId: command.commandId!,
+        idempotencyKey: command.idempotencyKey,
+        occurredAt: command.issuedAt ?? requestedAt,
+        recordedAt: now(),
+      },
+    });
+    const commandFor = (suffix: string, authorization: AuthorizationContextV1, value: unknown) =>
+      AtomicCommandV1Schema.parse({
+        projectId: authorization.projectId,
+        commandKind: `materials.document-conversion-${suffix}.v1`,
+        commandId: `${input.requestId}:${suffix}`,
+        idempotencyKey: `${input.requestId}:${suffix}`,
+        payload: value,
+        actorRef: authorization.actorId,
+        authorizationContextRef: authorization.authorizationContextRef,
+        issuedAt: requestedAt,
+      });
+    const begin = commandFor("begin", decision.context, payload);
+    await this.options.transactions.execute(begin, async (context) => {
+      const queued = await this.options.materials.beginMaterialParse(context, {
+        ownerScope: original.ownerScope,
+        ...payload,
+        requestId: input.requestId,
+        requestedAt,
+      });
+      return commit(begin, queued.parseResultRef, "materials.document-conversion-requested");
+    });
+    const parseResultRef = {
+      kind: "material-parse-result" as const,
+      reference: { entityId: input.requestId, versionId: "1" },
+    };
+    const queued = await this.options.materials.readParseResult(parseResultRef);
+    if (!queued) throw new MaterialError("BUSINESS_BLOCKED");
+    if (queued.status === "succeeded" || queued.status === "failed") return queued;
+    const binding: MaterialDocumentConversionInputV1 = {
+      ownerScope: original.ownerScope,
+      materialId: original.materialId,
+      originalRef: original.originalRef,
+      parseResultRef,
+      sourceArtifactRef: original.artifactRef,
+      parserRef: queued.parserRef,
+      policyRef: queued.policyRef,
+    };
+    const policy = parseResourcePolicy(this.options.resourcePolicy);
+    const purposeCode = "materials.document-conversion";
+    const write = async (
+      id: string,
+      content: Uint8Array,
+      artifactKind: "content" | "diagnostic",
+      parents: readonly ArtifactRefV1[],
+      evidenceReferences: Parameters<ArtifactStoreV1["put"]>[0]["evidenceReferences"] = [],
+    ) => {
+      const current = await authorize(id);
+      return this.options.artifacts.put(
+        {
+          schemaVersion: "1",
+          commandId: id,
+          idempotencyKey: id,
+          artifactId: id,
+          projectId: current.context.projectId,
+          actorId: current.context.actorId,
+          issuedAt: now(),
+          authorization: current.context,
+          requiredCapability: "material-library.maintain",
+          materialAccessDecisions: [current],
+          artifactKind,
+          purposeCode,
+          mediaType: artifactKind === "content" ? "application/ld+json" : "application/json",
+          parentArtifactRefs: [...parents],
+          evidenceReferences,
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        },
+        one(content),
+      );
+    };
+    let outcome: Parameters<PostgresMaterialStoreV1["completeMaterialParse"]>[1]["outcome"];
+    const diagnosticArtifactRefs: ArtifactRefV1[] = [];
+    try {
+      input.signal?.throwIfAborted();
+      const { artifact } = await this.options.reader.openOriginal({
+        principal: input.principal,
+        invocationId: `${input.requestId}:original`,
+        originalRef: original.originalRef,
+      });
+      const bytes = await this.#read(artifact, policy.maxInputBytes);
+      const parsed = await parseMaterialDocument({
+        binding,
+        bytes,
+        mediaType: original.mediaType,
+        fileName: original.fileName ?? original.materialId,
+        resourcePolicy: policy,
+        ...(this.options.documentServiceParser
+          ? { documentServiceParser: this.options.documentServiceParser }
+          : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+        persistRawResponse: async (response) => {
+          const envelope = new TextEncoder().encode(
+            JSON.stringify({
+              binding,
+              attempt: response.attempt,
+              httpStatus: response.httpStatus,
+              trace: response.trace,
+              body: Buffer.from(response.bytes).toString("base64"),
+            }),
+          );
+          const saved = await write(
+            `${input.requestId}:raw:${response.attempt}`,
+            envelope,
+            "diagnostic",
+            [original.artifactRef],
+          );
+          diagnosticArtifactRefs.push(saved.artifactRef);
+          const current = await authorize(`${input.requestId}:raw-read:${response.attempt}`);
+          const handle = await this.options.artifacts.open({
+            schemaVersion: "1",
+            requestId: `${input.requestId}:raw-read:${response.attempt}`,
+            idempotencyKey: `${input.requestId}:raw-read:${response.attempt}`,
+            artifactRef: saved.artifactRef,
+            projectId: current.context.projectId,
+            actorId: current.context.actorId,
+            requestedAt: now(),
+            authorization: current.context,
+            requiredCapability: "material-library.maintain",
+            materialAccessDecisions: [current],
+            purposeCode,
+          });
+          const stored = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(
+              await this.#read(handle, envelope.byteLength),
+            ),
+          ) as { body: string };
+          const restored = Buffer.from(stored.body, "base64");
+          if (restored.byteLength > response.maxBytes)
+            throw new RangeError("material parser raw response limit");
+          return { artifactRef: saved.artifactRef, bytes: restored };
+        },
+      });
+      const converted = convertMaterialDocument(parsed.parsedBody, binding, {
+        strategyVersion: `${queued.parserRef.entityId}@${queued.parserRef.versionId}`,
+      });
+      const bytesOut = new TextEncoder().encode(JSON.stringify(converted.jsonLd));
+      if (bytesOut.byteLength > STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1)
+        throw new RangeError("material document output limit");
+      const saved = await write(
+        `${input.requestId}:document`,
+        bytesOut,
+        "content",
+        [original.artifactRef],
+        converted.document.sourceSegments.map((segment) =>
+          FileEvidenceReferenceV2Schema.parse({
+            kind: "file",
+            originalRef: original.originalRef,
+            parseResultRef,
+            locator: { sourceSegmentId: segment.sourceSegmentId, location: segment.locator },
+          }),
+        ),
+      );
+      // 内部诊断单独追溯，避免正文继承诊断原文的读取要求。
+      const quality = await write(
+        `${input.requestId}:quality`,
+        new TextEncoder().encode(
+          JSON.stringify({
+            binding,
+            statistics: converted.document.statistics,
+            compliance: converted.compliance,
+            parserDiagnostic: parsed.diagnostic,
+          }),
+        ),
+        "diagnostic",
+        [original.artifactRef, ...parsed.additionalParentArtifactRefs, saved.artifactRef],
+      );
+      diagnosticArtifactRefs.push(...parsed.additionalParentArtifactRefs, quality.artifactRef);
+      outcome = {
+        status: "succeeded",
+        documentArtifactRef: ContentArtifactRefV1Schema.parse(saved.artifactRef),
+        jsonLdArtifactRef: ContentArtifactRefV1Schema.parse(saved.artifactRef),
+        segmentSetRef: converted.document.metadata.segmentSetRef,
+      };
+    } catch (error) {
+      outcome = {
+        status: "failed",
+        errorCode: error instanceof DocumentParserError ? error.code : "DOCUMENT_CONVERSION_FAILED",
+      };
+    }
+    const current = await authorize(`${input.requestId}:complete`);
+    const completedAt = now();
+    const complete = commandFor("complete", current.context, {
+      ...payload,
+      outcome,
+      diagnosticArtifactRefs: normalizeArtifactReferences(diagnosticArtifactRefs),
+    });
+    await this.options.transactions.execute(complete, async (context) => {
+      if (outcome.status === "succeeded")
+        await this.options.guard.assertUsable(context, {
+          schemaVersion: "1",
+          artifactRef: outcome.documentArtifactRef,
+          projectId: current.context.projectId,
+          authorization: current.context,
+          requiredCapability: "material-library.maintain",
+          materialAccessDecisions: [current],
+          purposeCode,
+        });
+      const parsed = await this.options.materials.completeMaterialParse(context, {
+        ownerScope: original.ownerScope,
+        parseResultRef,
+        completedAt,
+        outcome,
+      });
+      const committed = commit(
+        complete,
+        parsed.result.parseResultRef,
+        "materials.document-conversion-completed",
+      );
+      return {
+        ...committed,
+        events: [
+          DomainEventV1Schema.parse({
+            schemaVersion: "1",
+            eventId: `material-parse:${input.requestId}`,
+            eventVersion: 1,
+            eventType: "materials.material-parse-completed.v1",
+            projectId: current.context.projectId,
+            aggregateRef: parsed.result.parseResultRef,
+            occurredAt: completedAt,
+            recordedAt: completedAt,
+            causationId: complete.commandId,
+            correlationId: input.requestId,
+            producerCommandId: complete.commandId,
+            idempotencyKey: complete.idempotencyKey,
+            authorizationContextRef: current.context.authorizationContextRef,
+            auditTrailRef: {
+              kind: "audit-trail",
+              reference: { entityId: committed.audit.auditEntryId, versionId: "1" },
+            },
+            payload: {
+              ownerScope: original.ownerScope,
+              materialId: original.materialId,
+              originalRef: original.originalRef,
+              parseResultRef,
+              status: parsed.result.status,
+            },
+          }),
+        ],
+      };
+    });
+    return this.options.materials.readParseResult(parseResultRef);
+  }
+
+  async #read(handle: ArtifactReadHandleV1, maxBytes: number) {
+    void handle.completed.catch(() => undefined);
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const chunk of handle.content) {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) throw new RangeError("material conversion input limit");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    return Buffer.concat(chunks);
+  }
+}
 
 export type { ConversionDatabase };

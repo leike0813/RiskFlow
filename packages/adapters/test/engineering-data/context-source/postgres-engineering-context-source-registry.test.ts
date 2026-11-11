@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SourceOriginalReaderV1 } from "../../../src/engineering-data/context-source/source-original-reader.js";
+import { SourceDocumentReaderV1 } from "../../../src/engineering-data/context-source/source-document-reader.js";
+import { SourceIngestionServiceV1 } from "../../../src/engineering-data/source-ingestion/service.js";
+import { PostgresMaterialStoreV1 } from "../../../src/materials/postgres-material-store.js";
 import { Kysely, PostgresDialect } from "kysely";
 
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
@@ -45,6 +48,7 @@ import {
   startEngineeringContextSourceFixture,
   type EngineeringContextSourcePostgresFixture,
 } from "./fixture.js";
+import { startMaterialMigrationFixture } from "../../materials/fixture.js";
 
 const projectId = "project-1";
 const scopeRef = {
@@ -318,126 +322,136 @@ describe("C11 PostgreSQL context/source registry", () => {
   };
 
   it("loads migration 000008 and keeps C11 tables inaccessible to worker/checkpointer roles", async () => {
-    const tableResult = await fixture.postgres.adminPool.query<{ table_name: string }>(
-      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'business' AND table_name IN ('engineering_projects', 'source_versions', 'source_segments', 'applicability_metadata_snapshots') ORDER BY table_name`,
-    );
-    expect(tableResult.rows.map((row) => row.table_name)).toEqual([
-      "applicability_metadata_snapshots",
-      "engineering_projects",
-      "source_segments",
-      "source_versions",
-    ]);
-    const privilegeResult = await fixture.postgres.adminPool.query<{
-      app: boolean;
-      worker: boolean;
-      checkpointer: boolean;
-    }>(
-      `SELECT has_table_privilege('riskflow_app', 'business.source_versions', 'SELECT') AS app, has_table_privilege('riskflow_outbox_worker', 'business.source_versions', 'SELECT') AS worker, has_table_privilege('riskflow_checkpointer', 'business.source_versions', 'SELECT') AS checkpointer`,
-    );
-    expect(privilegeResult.rows[0]).toEqual({ app: true, worker: false, checkpointer: false });
-    const migratorRuntime = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
+    const fixture = await startMaterialMigrationFixture(67);
     try {
-      // 先回退资料快照列，再按外键依赖回退工程表。
-      await documentWorkspaceMigration.down(migratorRuntime.db);
-      await assessmentEntryCatalogCursorKeysMigration.down(migratorRuntime.db);
-      await externalRiskEventRegistrationMigration.down(migratorRuntime.db);
-      await contextSourceMigration.down(migratorRuntime.db);
-      const dropped = await fixture.postgres.adminPool.query<{ count: string }>(
-        "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'business' AND table_name = 'engineering_projects'",
+      const tableResult = await fixture.postgres.adminPool.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'business' AND table_name IN ('engineering_projects', 'source_versions', 'source_segments', 'applicability_metadata_snapshots') ORDER BY table_name`,
       );
-      expect(dropped.rows[0]?.count).toBe("0");
-      await contextSourceMigration.up(migratorRuntime.db);
-      await externalRiskEventRegistrationMigration.up(migratorRuntime.db);
-      await assessmentEntryCatalogCursorKeysMigration.up(migratorRuntime.db);
-      await documentWorkspaceMigration.up(migratorRuntime.db);
+      expect(tableResult.rows.map((row) => row.table_name)).toEqual([
+        "applicability_metadata_snapshots",
+        "engineering_projects",
+        "source_segments",
+        "source_versions",
+      ]);
+      const privilegeResult = await fixture.postgres.adminPool.query<{
+        app: boolean;
+        worker: boolean;
+        checkpointer: boolean;
+      }>(
+        `SELECT has_table_privilege('riskflow_app', 'business.source_versions', 'SELECT') AS app, has_table_privilege('riskflow_outbox_worker', 'business.source_versions', 'SELECT') AS worker, has_table_privilege('riskflow_checkpointer', 'business.source_versions', 'SELECT') AS checkpointer`,
+      );
+      expect(privilegeResult.rows[0]).toEqual({ app: true, worker: false, checkpointer: false });
+      const migratorRuntime = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
+      try {
+        // 先回退资料快照列，再按外键依赖回退工程表。
+        await documentWorkspaceMigration.down(migratorRuntime.db);
+        await assessmentEntryCatalogCursorKeysMigration.down(migratorRuntime.db);
+        await externalRiskEventRegistrationMigration.down(migratorRuntime.db);
+        await contextSourceMigration.down(migratorRuntime.db);
+        const dropped = await fixture.postgres.adminPool.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'business' AND table_name = 'engineering_projects'",
+        );
+        expect(dropped.rows[0]?.count).toBe("0");
+        await contextSourceMigration.up(migratorRuntime.db);
+        await externalRiskEventRegistrationMigration.up(migratorRuntime.db);
+        await assessmentEntryCatalogCursorKeysMigration.up(migratorRuntime.db);
+        await documentWorkspaceMigration.up(migratorRuntime.db);
+      } finally {
+        await migratorRuntime.close();
+      }
     } finally {
-      await migratorRuntime.close();
+      await fixture.close();
     }
   });
 
   it("loads migration 000036, restores it through down/up, and keeps it closed to worker/checkpointer/PUBLIC roles", async () => {
-    const expectedColumns = [
-      "actor_id",
-      "audit_entry_id",
-      "authorization_context_ref",
-      "catalog_cursor_key",
-      "event_artifact_ref",
-      "evidence_references",
-      "external_event_key",
-      "external_risk_event_id",
-      "external_risk_event_ref",
-      "external_source_entity_id",
-      "external_source_ref",
-      "external_source_version_id",
-      "occurred_at",
-      "persisted_at",
-      "project_id",
-      "recorded_at",
-      "source_version_refs",
-      "spatial_scope_refs",
-      "version_id",
-    ];
-    const expectedConstraints = [
-      "external_risk_events_audit_fk",
-      "external_risk_events_identity_ck",
-      "external_risk_events_identity_unique",
-      "external_risk_events_json_ck",
-      "external_risk_events_pkey",
-      "external_risk_events_project_fk",
-      "external_risk_events_ref_unique",
-      "external_risk_events_source_key_unique",
-    ];
-    const readSchema = async () => {
-      const columns = await fixture.postgres.adminPool.query<{ column_name: string }>(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'business' AND table_name = 'external_risk_events'",
-      );
-      const constraints = await fixture.postgres.adminPool.query<{ conname: string }>(
-        "SELECT conname FROM pg_constraint WHERE conrelid = 'business.external_risk_events'::regclass AND contype <> 'n'",
-      );
-      const privileges = await fixture.postgres.adminPool.query<{
-        app_select: boolean;
-        app_insert: boolean;
-        app_update: boolean;
-        worker_select: boolean;
-        checkpointer_select: boolean;
-        public_acl: string;
-      }>(
-        `SELECT has_table_privilege('riskflow_app', 'business.external_risk_events', 'SELECT') AS app_select, has_table_privilege('riskflow_app', 'business.external_risk_events', 'INSERT') AS app_insert, has_table_privilege('riskflow_app', 'business.external_risk_events', 'UPDATE') AS app_update, has_table_privilege('riskflow_outbox_worker', 'business.external_risk_events', 'SELECT') AS worker_select, has_table_privilege('riskflow_checkpointer', 'business.external_risk_events', 'SELECT') AS checkpointer_select, (SELECT count(*)::text FROM pg_class c, aclexplode(c.relacl) acl WHERE c.oid = 'business.external_risk_events'::regclass AND acl.grantee = 0) AS public_acl`,
-      );
-      return {
-        columns: columns.rows.map((row) => row.column_name).sort(),
-        constraints: constraints.rows.map((row) => row.conname).sort(),
-        privileges: privileges.rows[0],
-      };
-    };
-    const expectSchema = async () => {
-      const schema = await readSchema();
-      expect(schema.columns).toEqual(expectedColumns);
-      expect(schema.constraints).toEqual(expectedConstraints);
-      expect(schema.privileges).toEqual({
-        app_select: true,
-        app_insert: true,
-        app_update: false,
-        worker_select: false,
-        checkpointer_select: false,
-        public_acl: "0",
-      });
-    };
-    await expectSchema();
-    const migratorRuntime = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
+    const fixture = await startMaterialMigrationFixture(67);
     try {
-      await assessmentEntryCatalogCursorKeysMigration.down(migratorRuntime.db);
-      await externalRiskEventRegistrationMigration.down(migratorRuntime.db);
-      const dropped = await fixture.postgres.adminPool.query<{ count: string }>(
-        "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'business' AND table_name = 'external_risk_events'",
-      );
-      expect(dropped.rows[0]?.count).toBe("0");
-      await externalRiskEventRegistrationMigration.up(migratorRuntime.db);
-      await assessmentEntryCatalogCursorKeysMigration.up(migratorRuntime.db);
+      const expectedColumns = [
+        "actor_id",
+        "audit_entry_id",
+        "authorization_context_ref",
+        "catalog_cursor_key",
+        "event_artifact_ref",
+        "evidence_references",
+        "external_event_key",
+        "external_risk_event_id",
+        "external_risk_event_ref",
+        "external_source_entity_id",
+        "external_source_ref",
+        "external_source_version_id",
+        "occurred_at",
+        "persisted_at",
+        "project_id",
+        "recorded_at",
+        "source_version_refs",
+        "spatial_scope_refs",
+        "version_id",
+      ];
+      const expectedConstraints = [
+        "external_risk_events_audit_fk",
+        "external_risk_events_identity_ck",
+        "external_risk_events_identity_unique",
+        "external_risk_events_json_ck",
+        "external_risk_events_pkey",
+        "external_risk_events_project_fk",
+        "external_risk_events_ref_unique",
+        "external_risk_events_source_key_unique",
+      ];
+      const readSchema = async () => {
+        const columns = await fixture.postgres.adminPool.query<{ column_name: string }>(
+          "SELECT column_name FROM information_schema.columns WHERE table_schema = 'business' AND table_name = 'external_risk_events'",
+        );
+        const constraints = await fixture.postgres.adminPool.query<{ conname: string }>(
+          "SELECT conname FROM pg_constraint WHERE conrelid = 'business.external_risk_events'::regclass AND contype <> 'n'",
+        );
+        const privileges = await fixture.postgres.adminPool.query<{
+          app_select: boolean;
+          app_insert: boolean;
+          app_update: boolean;
+          worker_select: boolean;
+          checkpointer_select: boolean;
+          public_acl: string;
+        }>(
+          `SELECT has_table_privilege('riskflow_app', 'business.external_risk_events', 'SELECT') AS app_select, has_table_privilege('riskflow_app', 'business.external_risk_events', 'INSERT') AS app_insert, has_table_privilege('riskflow_app', 'business.external_risk_events', 'UPDATE') AS app_update, has_table_privilege('riskflow_outbox_worker', 'business.external_risk_events', 'SELECT') AS worker_select, has_table_privilege('riskflow_checkpointer', 'business.external_risk_events', 'SELECT') AS checkpointer_select, (SELECT count(*)::text FROM pg_class c, aclexplode(c.relacl) acl WHERE c.oid = 'business.external_risk_events'::regclass AND acl.grantee = 0) AS public_acl`,
+        );
+        return {
+          columns: columns.rows.map((row) => row.column_name).sort(),
+          constraints: constraints.rows.map((row) => row.conname).sort(),
+          privileges: privileges.rows[0],
+        };
+      };
+      const expectSchema = async () => {
+        const schema = await readSchema();
+        expect(schema.columns).toEqual(expectedColumns);
+        expect(schema.constraints).toEqual(expectedConstraints);
+        expect(schema.privileges).toEqual({
+          app_select: true,
+          app_insert: true,
+          app_update: false,
+          worker_select: false,
+          checkpointer_select: false,
+          public_acl: "0",
+        });
+      };
+      await expectSchema();
+      const migratorRuntime = createPostgresRuntime(fixture.postgres.migrator, "riskflow_migrator");
+      try {
+        await assessmentEntryCatalogCursorKeysMigration.down(migratorRuntime.db);
+        await externalRiskEventRegistrationMigration.down(migratorRuntime.db);
+        const dropped = await fixture.postgres.adminPool.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'business' AND table_name = 'external_risk_events'",
+        );
+        expect(dropped.rows[0]?.count).toBe("0");
+        await externalRiskEventRegistrationMigration.up(migratorRuntime.db);
+        await assessmentEntryCatalogCursorKeysMigration.up(migratorRuntime.db);
+      } finally {
+        await migratorRuntime.close();
+      }
+      await expectSchema();
     } finally {
-      await migratorRuntime.close();
+      await fixture.close();
     }
-    await expectSchema();
   });
 
   it("discovers migration 000024 and keeps read query results read-only for service roles", async () => {
@@ -1747,6 +1761,158 @@ describe("C11 PostgreSQL context/source registry", () => {
       [state.projectId, failedCommand.conversionId],
     );
     expect(failedRows.rows).toEqual([{ status: "failed" }]);
+    const materialStore = new PostgresMaterialStoreV1(fixture.runtime.db);
+    const sourceOriginal = await materialStore.readSourceOriginal(
+      state.projectId,
+      sourceVersionRef,
+    );
+    expect(sourceOriginal).toBeDefined();
+    expect(
+      (await materialStore.readCurrentParse(sourceOriginal!.originalRef))?.parseResultRef.reference,
+    ).toEqual(first.result.conversionRef.reference);
+    const ingestion = new SourceIngestionServiceV1({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      access: fixture.access,
+      source: fixture.registry,
+      converter: adapter,
+      artifactStore: fixture.artifactStore,
+      readManifest: fixture.artifactRegistry.readManifest.bind(fixture.artifactRegistry),
+    });
+    const ingestionSession = {
+      projectId: state.projectId,
+      sessionToken: state.managerSessionToken,
+    };
+    const analyzed = await ingestion.execute({
+      ...ingestionSession,
+      schemaVersion: "1",
+      commandId: "c12-ingestion",
+      idempotencyKey: "c12-ingestion",
+      issuedAt: conversion.issuedAt,
+      payload: {
+        kind: "analyze",
+        workspaceId: "c12-ingestion",
+        sources: [{ kind: "registered-source", sourceVersionRef }],
+        relatedSources: [],
+      },
+    });
+    if (analyzed.result.kind !== "workspace") throw new Error("workspace required");
+    expect(analyzed.result.workspace.sources[0]?.reference).toMatchObject({
+      conversionRef: first.result.conversionRef,
+    });
+    const sliceQuery = {
+      ...ingestionSession,
+      queryId: "c12-ingestion-slice",
+      requestedAt: conversion.issuedAt,
+      payload: { kind: "source-slice" as const, workspaceId: "c12-ingestion", sourceKey: "1" },
+    };
+    const frozenSlice = await ingestion.read(sliceQuery);
+    const reparse = {
+      ...conversion,
+      conversionId: "c12-second-parse",
+      idempotencyKey: "c12-second-parse",
+      authorization: await state.authorize("c12-second-parse", [sourceVersionRef]),
+    };
+    const reparsed = await adapter.convert(reparse);
+    expect(reparsed).toMatchObject({ kind: "succeeded" });
+    if (reparsed.kind !== "succeeded") return;
+    const materials = new PostgresMaterialStoreV1(fixture.runtime.db);
+    const original = await materials.readSourceOriginal(state.projectId, sourceVersionRef);
+    expect(original).toBeDefined();
+    expect(
+      (await materials.readCurrentParse(original!.originalRef))?.parseResultRef.reference.entityId,
+    ).toBe(reparse.conversionId);
+    expect(
+      (await ingestion.read({ ...sliceQuery, queryId: "c12-ingestion-after-reparse" })).result,
+    ).toEqual(frozenSlice.result);
+    const retained = await ingestion.read({
+      ...ingestionSession,
+      queryId: "c12-ingestion-retained",
+      requestedAt: conversion.issuedAt,
+      payload: { kind: "workspace", workspaceId: "c12-ingestion" },
+    });
+    if (retained.result.kind !== "workspace") throw new Error("workspace required");
+    expect(retained.result.workspace.sources[0]?.reference).toMatchObject({
+      conversionRef: first.result.conversionRef,
+    });
+    const firstSegments = await fixture.postgres.adminPool.query<{ source_segment_id: string }>(
+      "SELECT source_segment_id FROM business.source_segments WHERE source_segment_set_id = $1 ORDER BY source_segment_id",
+      [first.result.sourceSegmentSetRef.reference.entityId],
+    );
+    const secondSegments = await fixture.postgres.adminPool.query<{ source_segment_id: string }>(
+      "SELECT source_segment_id FROM business.source_segments WHERE source_segment_set_id = $1 ORDER BY source_segment_id",
+      [reparsed.result.sourceSegmentSetRef.reference.entityId],
+    );
+    expect(firstSegments.rows.length).toBeGreaterThan(0);
+    expect(
+      secondSegments.rows.every(
+        (row) => !firstSegments.rows.some((old) => old.source_segment_id === row.source_segment_id),
+      ),
+    ).toBe(true);
+    const counts = await fixture.postgres.adminPool.query(
+      "SELECT count(*)::int AS count FROM business.material_originals WHERE material_id = $1",
+      [original!.materialId],
+    );
+    expect(counts.rows).toEqual([{ count: 1 }]);
+    const reader = new SourceDocumentReaderV1({
+      db: fixture.runtime.db,
+      access: fixture.access,
+      source: fixture.registry,
+      artifactStore: fixture.artifactStore,
+      readManifest: fixture.artifactRegistry.readManifest.bind(fixture.artifactRegistry),
+      converter: adapter,
+    });
+    const query = {
+      queryId: "read-c12-current",
+      requestedAt: conversion.issuedAt,
+      projectId: state.projectId,
+      sessionToken: state.managerSessionToken,
+      payload: { kind: "content" as const, sourceVersionRef },
+    };
+    const current = await reader.read(query);
+    const historical = await reader.read({
+      ...query,
+      queryId: "read-c12-history",
+      payload: {
+        ...query.payload,
+        parseResultRef: {
+          kind: "material-parse-result",
+          reference: first.result.conversionRef.reference,
+        },
+      },
+    });
+    if (current.result.kind !== "content" || historical.result.kind !== "content")
+      throw new Error("expected document content");
+    expect(
+      current.result.blocks.some(
+        (block) => block.sourceSegmentId === secondSegments.rows[0]!.source_segment_id,
+      ),
+    ).toBe(true);
+    expect(
+      historical.result.blocks.some(
+        (block) => block.sourceSegmentId === firstSegments.rows[0]!.source_segment_id,
+      ),
+    ).toBe(true);
+    const located = await reader.read({
+      ...query,
+      queryId: "read-c12-old-segment",
+      payload: {
+        ...query.payload,
+        sourceSegmentId: firstSegments.rows[0]!.source_segment_id,
+      },
+    });
+    expect(located.result.kind).toBe("content");
+    const library = await reader.read({
+      ...query,
+      queryId: "read-c12-library",
+      payload: { kind: "library" },
+    });
+    if (library.result.kind !== "library") throw new Error("expected document library");
+    expect(
+      library.result.items.find(
+        (item) => item.sourceVersionRef.reference.entityId === sourceVersionRef.reference.entityId,
+      ),
+    ).toMatchObject({ parseStatus: "parsed", sourceSegmentCount: secondSegments.rows.length });
   });
 
   it("rejects same-key source delivery conflicts without creating a second row", async () => {
@@ -1766,6 +1932,42 @@ describe("C11 PostgreSQL context/source registry", () => {
       [state.projectId],
     );
     expect(after.rows[0]?.count).toBe(before.rows[0]?.count);
+  });
+
+  it("工程来源精确映射到同一原件，重投不重复登记资料信息", async () => {
+    const state = requireE2eState();
+    const result = await fixture.registry.apply(state.deliveryCommand);
+    if (result.kind !== "succeeded") throw new Error("expected registered source");
+    const before = await fixture.postgres.adminPool.query(
+      `SELECT i.material_id, i.owner_kind,
+      o.content_sha256, o.artifact_ref, a.source_entity_id, a.source_version_id,
+      (SELECT count(*)::int FROM business.material_metadata_revisions m WHERE m.material_id = i.material_id) AS metadata_count
+      FROM business.material_source_aliases a
+      JOIN business.material_originals o ON o.original_id = a.original_id AND o.version_id = a.original_version_id
+      JOIN business.material_items i ON i.material_id = o.material_id
+      WHERE a.project_id = $1 AND a.source_entity_id = $2 AND a.source_version_id = $3`,
+      [
+        state.projectId,
+        result.result.sourceVersionRef.reference.entityId,
+        result.result.sourceVersionRef.reference.versionId,
+      ],
+    );
+    expect(before.rows).toHaveLength(1);
+    expect(before.rows[0]).toMatchObject({
+      material_id: "c11-source-item",
+      owner_kind: "project",
+      metadata_count: 1,
+      artifact_ref: state.deliveryCommand.payload.sourceArtifactRef,
+    });
+    expect(before.rows[0]?.content_sha256).toMatch(/^[a-f0-9]{64}$/u);
+    expect(await fixture.registry.apply(state.deliveryCommand)).toMatchObject({
+      kind: "succeeded",
+    });
+    const after = await fixture.postgres.adminPool.query(
+      "SELECT count(*)::int AS count FROM business.material_metadata_revisions WHERE material_id = $1",
+      ["c11-source-item"],
+    );
+    expect(after.rows).toEqual([{ count: 1 }]);
   });
 
   it("leaves pending access recoverable when the access closure fails", async () => {
@@ -5550,27 +5752,26 @@ describe("C11 PostgreSQL context/source registry", () => {
           qualityPolicyRef: { entityId: "quality-policy", versionId: "v1" },
           converterDeploymentRef: { entityId: "converter", versionId: "v1" },
         });
-        const conversion = await adapter.convert(
-          StructuredDocumentConversionCommandV1Schema.parse({
-            schemaVersion: "1",
-            conversionId: "ip04-conversion",
-            idempotencyKey: "ip04-conversion",
-            runId: "ip04-run",
-            threadId: "ip04-thread",
-            issuedAt: now,
-            deadlineAt: "2030-01-01T01:00:00.000Z",
-            projectId: project,
-            actorId: state.managerId,
-            authorization: conversionAuthorization,
-            sourceVersionRef: convertedSource,
-            sourceArtifactRef: converted.sourceArtifactRef,
-            mediaType: "text/csv",
-            input: { kind: "csv" },
-            conversionPolicyRef: { entityId: "document-conversion-policy", versionId: "1" },
-            qualityPolicyRef: { entityId: "quality-policy", versionId: "v1" },
-            converterDeploymentRef: { entityId: "converter", versionId: "v1" },
-          }),
-        );
+        const conversionCommand = StructuredDocumentConversionCommandV1Schema.parse({
+          schemaVersion: "1",
+          conversionId: "ip04-conversion",
+          idempotencyKey: "ip04-conversion",
+          runId: "ip04-run",
+          threadId: "ip04-thread",
+          issuedAt: now,
+          deadlineAt: "2030-01-01T01:00:00.000Z",
+          projectId: project,
+          actorId: state.managerId,
+          authorization: conversionAuthorization,
+          sourceVersionRef: convertedSource,
+          sourceArtifactRef: converted.sourceArtifactRef,
+          mediaType: "text/csv",
+          input: { kind: "csv" },
+          conversionPolicyRef: { entityId: "document-conversion-policy", versionId: "1" },
+          qualityPolicyRef: { entityId: "quality-policy", versionId: "v1" },
+          converterDeploymentRef: { entityId: "converter", versionId: "v1" },
+        });
+        const conversion = await adapter.convert(conversionCommand);
         if (conversion.kind !== "succeeded") {
           throw new Error(`IP-04 conversion failed: ${JSON.stringify(conversion)}`);
         }
@@ -5583,6 +5784,17 @@ describe("C11 PostgreSQL context/source registry", () => {
         if (convertedSegmentId === undefined) {
           throw new Error("IP-04 converted source has no segment");
         }
+        const reparsed = await adapter.convert({
+          ...conversionCommand,
+          conversionId: "ip04-reparse",
+          idempotencyKey: "ip04-reparse",
+          authorization: await authorizeBranch(
+            "ip04-reparse",
+            "engineering-data.register-source-delivery",
+            [convertedSource],
+          ),
+        });
+        expect(reparsed).toMatchObject({ kind: "succeeded" });
 
         // 第二个来源只有登记段、没有登记转换：正文缺失必须是业务阻断而不是伪造正文。
         const plainSource = (await createSource("plain", "盾构掘进记录", "text/plain"))

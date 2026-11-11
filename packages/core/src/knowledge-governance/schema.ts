@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MaterialPackageApprovalV1Schema } from "@riskflow/contracts/materials";
 
 import {
   AuthorizationContextRefV1Schema,
@@ -16,10 +17,11 @@ import {
   type KnowledgeDefinitionTypeV1,
 } from "@riskflow/contracts/ports";
 import {
-  EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  OwnerScopeV2Schema,
 } from "@riskflow/contracts/common";
 
 const versionedRef = <const T extends string>(kind: T) =>
@@ -49,6 +51,8 @@ export const KnowledgeDefinitionV1Schema = z.strictObject({
   definitionRef: KnowledgeDefinitionRefV1Schema,
   projectId: IdentifierSchema,
   definitionType: KnowledgeDefinitionTypeV1Schema,
+  ownerScope: OwnerScopeV2Schema.optional(),
+  subjectKey: IdentifierSchema.optional(),
   createdBy: IdentifierSchema,
   authorizationContextRef: AuthorizationContextRefV1Schema,
   createdAt: IsoDateTimeSchema,
@@ -63,7 +67,7 @@ export const KnowledgeRevisionV1Schema = z
     projectId: IdentifierSchema,
     definitionType: KnowledgeDefinitionTypeV1Schema,
     candidateArtifactRef: ContentArtifactRefV1Schema,
-    evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+    evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
     baseReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
     baseRevisionRef: KnowledgeRevisionRefV1Schema.optional(),
     artifactIdentityDigest: z.string().regex(/^[0-9a-f]{64}$/u),
@@ -96,7 +100,7 @@ export const KnowledgeReviewLinkV1Schema = z
     reviewPolicyRef: VersionReferenceSchema,
     validationSnapshotRef: ContractReferenceV1Schema,
     evidenceSnapshotRef: ContractReferenceV1Schema,
-    waitingRunRef: WorkflowRunRefV1Schema,
+    waitingRunRef: WorkflowRunRefV1Schema.optional(),
     reviewTaskRef: ReviewTaskRefV1Schema.optional(),
     reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
     state: KnowledgeReviewLinkStateV1Schema,
@@ -119,10 +123,10 @@ export const KnowledgeReviewLinkV1Schema = z
         });
       }
       if (
-        link.reviewTaskRef.waitingRunRef.reference.entityId !==
-          link.waitingRunRef.reference.entityId ||
-        link.reviewTaskRef.waitingRunRef.reference.versionId !==
-          link.waitingRunRef.reference.versionId
+        link.reviewTaskRef.waitingRunRef?.reference.entityId !==
+          link.waitingRunRef?.reference.entityId ||
+        link.reviewTaskRef.waitingRunRef?.reference.versionId !==
+          link.waitingRunRef?.reference.versionId
       ) {
         context.addIssue({
           code: "custom",
@@ -197,6 +201,7 @@ export const KnowledgeReleaseV1Schema = z
 export type KnowledgeReleaseV1 = z.infer<typeof KnowledgeReleaseV1Schema>;
 
 export const KnowledgePublicationOriginSchema = z.discriminatedUnion("kind", [
+  MaterialPackageApprovalV1Schema,
   z.strictObject({
     kind: z.literal("human-reviewed"),
     reviewTaskRef: ReviewTaskRefV1Schema,
@@ -229,7 +234,7 @@ export const KnowledgeReleaseV2Schema = z
         reviewDecisionRef: origin.reviewDecisionRef,
       });
       if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ ...issue });
-    } else {
+    } else if (origin.kind === "derived-approved") {
       if (!["retrieval-evidence-base", "applicable-rule-set"].includes(release.definitionType))
         context.addIssue({
           code: "custom",
@@ -246,6 +251,22 @@ export const KnowledgeReleaseV2Schema = z
           code: "custom",
           path: ["publicationOrigin", "contextRef"],
           message: "derived preparation type mismatch",
+        });
+      if (release.restoredFromReleaseRef !== undefined && release.reasonCode === undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["reasonCode"],
+          message: "rollback requires a reason",
+        });
+    } else {
+      if (
+        release.definitionType !== "material-publication" ||
+        origin.registeredBy !== release.actorId
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["publicationOrigin"],
+          message: "preapproved package ownership mismatch",
         });
       if (release.restoredFromReleaseRef !== undefined && release.reasonCode === undefined)
         context.addIssue({

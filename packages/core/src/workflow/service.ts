@@ -418,6 +418,9 @@ export const nextRunVersionId = (input: {
 }): string => sha256CanonicalJson(input);
 
 const stageOrderV1: Readonly<Record<string, number>> = {
+  prepare: 0,
+  authoring: 1,
+  finalize: 2,
   preparing: 0,
   identification: 1,
   assessment: 2,
@@ -580,6 +583,20 @@ const assessmentContextKey = (context: WorkflowAssessmentContextV1): string =>
  */
 export const evaluateWorkflowEntryGate = (payload: WorkflowStartPayloadV1): WorkflowEntryGateV1 => {
   switch (payload.entryMode) {
+    case "project-rule-compilation":
+      return {
+        kind: "ready",
+        frozenRefs: [
+          payload.compilationSessionRef,
+          payload.projectRevisionRef,
+          payload.inputManifestRef,
+          ...payload.feedbackRefs,
+          ...(payload.baseDraftRef ? [payload.baseDraftRef] : []),
+          ...(payload.previousTaskRef ? [payload.previousTaskRef] : []),
+        ],
+        monitoringSnapshotRefs: [],
+        assessmentContexts: [],
+      };
     case "identify-and-assess": {
       const contexts = payload.assessmentContexts;
       if (contexts === undefined || contexts.length === 0) {

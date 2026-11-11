@@ -2,6 +2,8 @@ import { Buffer } from "node:buffer";
 
 import { z, type ZodType } from "zod";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
+import { MaterialError } from "@riskflow/core/materials";
+import { PersistenceErrorV1Schema } from "@riskflow/core/persistence";
 import {
   SourceFileUploadRequestV1Schema,
   SourceFileUploadResultV1Schema,
@@ -1696,6 +1698,25 @@ export const mapHttpError = (input: {
   readonly now: Date;
 }): HttpFailureV1 => {
   if (input.error instanceof HttpTransportError) return input.error.failure;
+  if (input.error instanceof MaterialError) {
+    if (input.error.code === "AUTHORIZATION_DENIED") return notFound(input.requestId, input.now);
+    return failure({
+      status: input.error.code === "STALE_VERSION" ? 409 : 422,
+      requestId: input.requestId,
+      code: input.error.code,
+      retryable: false,
+      occurredAt: asIso(input.now),
+    });
+  }
+  const persistence = PersistenceErrorV1Schema.strip().safeParse(input.error);
+  if (persistence.success && persistence.data.code === "IDEMPOTENCY_CONFLICT")
+    return failure({
+      status: 409,
+      requestId: input.requestId,
+      code: "IDEMPOTENCY_CONFLICT",
+      retryable: false,
+      occurredAt: persistence.data.occurredAt,
+    });
   if (input.error instanceof ArtifactStoreError) {
     if (
       [

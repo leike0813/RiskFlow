@@ -11,6 +11,7 @@ import {
 } from "@riskflow/core/access";
 import {
   ArtifactReadRequestV1Schema,
+  ArtifactPutCommandV1Schema,
   ArtifactReferenceCheckRequestV1Schema,
   artifactDiagnosticRef,
   ArtifactStoreError,
@@ -30,11 +31,20 @@ import {
 import {
   computeMonitoringFeatures,
   normalizeMonitoringMeasurement,
+  selectMonitoringObservations,
   type MonitoringFeatureSampleV1,
 } from "@riskflow/core/engineering-data/monitoring";
 import {
   MonitoringAvailabilityPolicyV1Schema,
-  MonitoringBatchV1Schema,
+  MonitoringBatchV4Schema,
+  MonitoringBatchReadSchema,
+  MonitoringSampleArtifactEnvelopeV4Schema,
+  MonitoringSampleInputV4Schema,
+  MonitoringSampleVersionV4Schema,
+  type MonitoringBatchRead,
+  type MonitoringSampleArtifactEnvelopeV4,
+  type MonitoringSampleInputV4,
+  type MonitoringSampleVersionV4,
   MonitoringSampleArtifactEnvelopeV1Schema,
   MonitoringSampleArtifactEnvelopeV2Schema,
   MonitoringSampleArtifactEnvelopeV3Schema,
@@ -72,7 +82,13 @@ import {
   type ResolveMonitoringSnapshotQueryV1,
   type ReviseMonitoringSeriesCommandV1,
 } from "@riskflow/core/engineering-data/monitoring";
-import type { EngineeringWorkspaceReadPositionV1 } from "@riskflow/contracts/engineering-workspace";
+import {
+  NormalizedMonitoringDeliveryV1Schema,
+  MonitoringDeliveryReceiptV1Schema,
+  type NormalizedMonitoringDeliveryV1,
+  type MonitoringDeliveryReceiptV1,
+  type EngineeringWorkspaceReadPositionV1,
+} from "@riskflow/contracts/engineering-workspace";
 import type { WorkspaceVisibilityV1 } from "../../auth/postgres-local-identity-access.js";
 import {
   EngineeringDataCommandV1Schema,
@@ -102,14 +118,17 @@ import {
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 import {
-  EvidenceReferenceSchema,
+  FileEvidenceReferenceV2Schema,
+  PersistedEvidenceReferenceSchema,
   type EvidenceReference,
+  type PersistedEvidenceReference,
   type VersionReference,
 } from "@riskflow/contracts/common";
 
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
+import { MaterialParseResultV1Schema } from "@riskflow/contracts/materials";
 
 type JsonColumn = JsonValue;
 type TimestampColumn = Date | string;
@@ -156,8 +175,9 @@ interface MonitoringBatchRow {
   delivery_key: string;
   delivery_fingerprint: string;
   sample_artifact_ref: JsonColumn;
-  source_version_ref: JsonColumn;
-  source_segment_set_ref: JsonColumn;
+  source_version_ref: JsonColumn | null;
+  source_segment_set_ref: JsonColumn | null;
+  delivery_source: JsonColumn | null;
   project_revision_ref: JsonColumn;
   spatial_scope_ref: JsonColumn;
   window_from: TimestampColumn;
@@ -192,8 +212,9 @@ interface MonitoringSampleVersionRow {
   previous_sample_version_id: string | null;
   relation_kind: MonitoringSampleVersionV1["relationKind"];
   evidence_references: JsonColumn;
-  source_version_ref: JsonColumn;
-  source_segment_set_ref: JsonColumn;
+  source_version_ref: JsonColumn | null;
+  source_segment_set_ref: JsonColumn | null;
+  delivery_source: JsonColumn | null;
   recorded_at: TimestampColumn;
   source_metadata: JsonColumn | null;
   persisted_at: TimestampColumn;
@@ -233,6 +254,7 @@ interface MonitoringSnapshotRow {
   coverage_ratio: number;
   availability_reasons: JsonColumn;
   evidence_references: JsonColumn;
+  source_version_refs: JsonColumn;
   authorization_snapshot: JsonColumn;
   actor_id: string;
   authorization_context_ref: JsonColumn;
@@ -450,8 +472,10 @@ const ref = <T extends ContractReferenceV1["kind"]>(kind: T, entityId: string, v
 const refKey = (value: { reference: { entityId: string; versionId: string } }): string =>
   `${value.reference.entityId}/${value.reference.versionId}`;
 
-const evidenceKey = (value: EvidenceReference): string =>
-  `${value.sourceVersion.entityId}/${value.sourceVersion.versionId}/${value.locator.sourceSegmentId}`;
+const evidenceKey = (value: PersistedEvidenceReference): string =>
+  "kind" in value
+    ? sha256CanonicalJson(value)
+    : `${value.sourceVersion.entityId}/${value.sourceVersion.versionId}/${value.locator.sourceSegmentId}`;
 
 const auditEntryIdFor = (commandId: string): string => `audit:${commandId}`;
 
@@ -622,23 +646,44 @@ const latestSample = (
     return row.sample_version_id > latest.sample_version_id ? row : latest;
   }, undefined);
 
+const selectSamples = (
+  rows: readonly MonitoringSampleVersionRow[],
+): readonly MonitoringSampleVersionRow[] => {
+  const selected = selectMonitoringObservations(
+    rows.map((row) => ({
+      row,
+      sampleVersionRef: sampleRefFor(row.sample_version_id, row.version_id),
+      ...(row.previous_sample_version_id === null
+        ? {}
+        : { previousSampleVersionRef: sampleRefFor(row.previous_sample_version_id, "1") }),
+      relationKind: row.relation_kind,
+      canonicalValue: row.canonical_value,
+    })),
+  );
+  return [...selected]
+    .sort((a, b) => a.row.sample_version_id.localeCompare(b.row.sample_version_id))
+    .map((value) => value.row);
+};
+
 type NormalizedMonitoringSampleV1 =
   | (MonitoringSampleInputV1 & { readonly canonicalValue: number })
   | (MonitoringSampleInputV2 & { readonly canonicalValue: number })
-  | (MonitoringSampleInputV3 & { readonly canonicalValue: number });
+  | (MonitoringSampleInputV3 & { readonly canonicalValue: number })
+  | (MonitoringSampleInputV4 & { readonly canonicalValue: number });
 
 const sampleSourceMetadata = (sample: NormalizedMonitoringSampleV1) =>
   "sourceMetadata" in sample ? sample.sourceMetadata : undefined;
 
-type MonitoringSampleArtifactEnvelopeV1OrV2OrV3 =
+type MonitoringSampleArtifactEnvelope =
   | MonitoringSampleArtifactEnvelopeV1
   | (Omit<MonitoringSampleArtifactEnvelopeV1, "schemaVersion"> & {
       readonly schemaVersion: "2";
     })
-  | MonitoringSampleArtifactEnvelopeV3;
+  | MonitoringSampleArtifactEnvelopeV3
+  | MonitoringSampleArtifactEnvelopeV4;
 
 interface SampleArtifactReadV1 {
-  readonly envelope: MonitoringSampleArtifactEnvelopeV1OrV2OrV3;
+  readonly envelope: MonitoringSampleArtifactEnvelope;
   readonly samples: readonly NormalizedMonitoringSampleV1[];
   readonly fingerprint: string;
 }
@@ -663,30 +708,6 @@ export interface PostgresMonitoringStoreOptions {
   readonly artifactReferenceGuard: ArtifactReferenceGuardV1;
   readonly now?: () => Date;
 }
-
-/**
- * 从快照证据引用提取去重后的来源版本引用（供客户端声明授权来源）。
- * 目录与工程工作区共用同一口径，不在此处另造第二份。
- */
-export const monitoringEvidenceSourceVersionRefs = (value: unknown): SourceVersionRefV1[] => {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const refs: SourceVersionRefV1[] = [];
-  for (const item of value) {
-    const parsed = EvidenceReferenceSchema.safeParse(item);
-    if (!parsed.success) continue;
-    const ref: SourceVersionRefV1 = {
-      kind: "source-version",
-      reference: parsed.data.sourceVersion,
-    };
-    const key = `${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    refs.push(ref);
-    if (refs.length >= 64) break;
-  }
-  return refs;
-};
 
 export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
   readonly #db: Kysely<MonitoringDatabase>;
@@ -812,6 +833,8 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
       const verified = { ...valid, actorId: decision.context.actorId };
       const artifact = await this.#readSampleArtifact(verified, revision);
+      if (artifact.envelope.schemaVersion === "4")
+        throw domainFailure(moduleError("UNSUPPORTED_CONTRACT", valid.commandId));
       await this.#verify(
         verified,
         "engineering-data.write",
@@ -847,6 +870,571 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         error: this.#mapError(error, valid.commandId, "monitoring.batch", "engineering-data.write"),
       };
     }
+  }
+
+  /** 供已完成来源判权的服务端工作区，把登记段批量绑定到真实原件和解析。 */
+  async resolveFileEvidence(projectId: string, references: readonly EvidenceReference[]) {
+    if (references.length === 0) return [];
+    const ids = [...new Set(references.map((e) => e.locator.sourceSegmentId))];
+    const byId = await this.#fileEvidenceBindings(this.#db, projectId, ids);
+    return references.map((evidence) => {
+      const binding = byId.get(evidence.locator.sourceSegmentId);
+      if (!binding || !sameVersion(binding.sourceVersionRef.reference, evidence.sourceVersion))
+        throw domainFailure(moduleError("BUSINESS_BLOCKED", "monitoring.evidence"));
+      return binding.evidence;
+    });
+  }
+
+  async #fileEvidenceBindings(
+    db: Kysely<MonitoringDatabase>,
+    projectId: string,
+    ids: readonly string[],
+  ) {
+    if (ids.length === 0)
+      return new Map<
+        string,
+        {
+          evidence: ReturnType<typeof FileEvidenceReferenceV2Schema.parse>;
+          sourceVersionRef: SourceVersionRefV1;
+          segmentSetRef: VersionReference;
+        }
+      >();
+    const result = await sql<{
+      segment_id: string;
+      locator: unknown;
+      source_id: string;
+      source_version: string;
+      result: unknown;
+    }>`
+      SELECT s.source_segment_id AS segment_id, s.locator, v.source_version_id AS source_id,
+        v.version_id AS source_version, p.result
+      FROM business.source_segments s
+      JOIN business.source_segment_sets ss ON ss.project_id = s.project_id AND ss.source_segment_set_id = s.source_segment_set_id
+      JOIN business.source_versions v ON v.project_id = ss.project_id AND v.source_version_id = ss.source_version_id
+      JOIN business.material_parse_aliases a ON a.project_id = ss.project_id AND a.segment_set_id = ss.source_segment_set_id AND a.mapping_status = 'resolved'
+      JOIN business.material_parse_results p ON p.owner_namespace = a.project_id AND p.parse_result_id = a.parse_result_id AND p.version_id = a.parse_result_version_id
+      WHERE s.project_id = ${projectId} AND s.source_segment_id = ANY(${ids}::text[])
+    `.execute(db);
+    return new Map(
+      result.rows.map((row) => {
+        const parsed = MaterialParseResultV1Schema.parse(row.result);
+        if (parsed.status !== "succeeded")
+          throw domainFailure(moduleError("BUSINESS_BLOCKED", "monitoring.evidence"));
+        return [
+          row.segment_id,
+          {
+            sourceVersionRef: {
+              kind: "source-version" as const,
+              reference: { entityId: row.source_id, versionId: row.source_version },
+            },
+            segmentSetRef: parsed.segmentSetRef,
+            evidence: FileEvidenceReferenceV2Schema.parse({
+              kind: "file",
+              originalRef: parsed.originalRef,
+              parseResultRef: parsed.parseResultRef,
+              locator: { sourceSegmentId: row.segment_id, location: row.locator },
+            }),
+          },
+        ];
+      }),
+    );
+  }
+
+  async #evidenceSourceRefs(projectId: string, values: readonly PersistedEvidenceReference[]) {
+    const sources = new Map<string, SourceVersionRefV1>();
+    const files = values.filter((evidence) => "kind" in evidence && evidence.kind === "file");
+    const bindings = await this.#fileEvidenceBindings(this.#db, projectId, [
+      ...new Set(files.map((evidence) => evidence.locator.sourceSegmentId)),
+    ]);
+    for (const evidence of values) {
+      if (!("kind" in evidence)) {
+        const source = { kind: "source-version" as const, reference: evidence.sourceVersion };
+        sources.set(refKey(source), source);
+      } else if (evidence.kind === "file") {
+        const binding = bindings.get(evidence.locator.sourceSegmentId);
+        if (!binding || evidenceKey(binding.evidence) !== evidenceKey(evidence))
+          throw domainFailure(moduleError("BUSINESS_BLOCKED", "monitoring.evidence"));
+        const reference = binding.sourceVersionRef;
+        sources.set(refKey(reference), reference);
+      }
+    }
+    return [...sources.values()];
+  }
+
+  async registerDelivery(command: {
+    commandId: string;
+    idempotencyKey: string;
+    projectId: string;
+    actorId: string;
+    issuedAt: string;
+    authorization: AuthorizationContextV1;
+    delivery: NormalizedMonitoringDeliveryV1;
+    fileSources?: MonitoringSampleArtifactEnvelopeV4["sources"];
+    parentArtifactRefs?: readonly import("@riskflow/contracts/ports").ContentArtifactRefV1[];
+  }): Promise<MonitoringDeliveryReceiptV1> {
+    let supplied = NormalizedMonitoringDeliveryV1Schema.parse(command.delivery);
+    const decision = await this.#verify(command, "engineering-data.write", [], []);
+    if (supplied.sourceRef.kind === "interface") {
+      const source = supplied.sourceRef;
+      const upstream = await this.#db
+        .selectFrom("business.monitoring_deliveries")
+        .selectAll()
+        .where("project_id", "=", command.projectId)
+        .where("source_kind", "=", "interface")
+        .where(
+          sql<boolean>`source_ref->'sourceRef' = ${JSON.stringify(source.sourceRef)}::jsonb AND source_ref->>'originalDeliveryKey' = ${source.originalDeliveryKey}`,
+        )
+        .executeTakeFirst();
+      if (upstream) supplied = { ...supplied, deliveryId: upstream.delivery_id };
+    }
+    const deliveryRef = {
+      kind: "monitoring-delivery" as const,
+      reference: { entityId: supplied.deliveryId, versionId: "1" },
+    };
+    const existing = await this.#db
+      .selectFrom("business.monitoring_deliveries")
+      .selectAll()
+      .where("project_id", "=", command.projectId)
+      .where("delivery_id", "=", supplied.deliveryId)
+      .executeTakeFirst();
+    const recordedAt = existing === undefined ? nowIso(this.#now) : asIso(existing.recorded_at);
+    const recordedBy = existing?.recorded_by ?? decision.context.actorId;
+    const sourceRef =
+      supplied.sourceRef.kind === "manual"
+        ? { kind: "manual" as const, recordedBy, recordedAt }
+        : supplied.sourceRef;
+    const delivery = NormalizedMonitoringDeliveryV1Schema.parse({
+      ...supplied,
+      sourceRef,
+      observations: supplied.observations.map((observation) => ({
+        ...observation,
+        evidenceReferences:
+          sourceRef.kind === "file"
+            ? observation.evidenceReferences
+            : [
+                {
+                  kind: sourceRef.kind,
+                  deliveryRef,
+                  recordKey: observation.recordKey,
+                  ...(sourceRef.kind === "interface" ? { sourceRef: sourceRef.sourceRef } : {}),
+                },
+              ],
+      })),
+    });
+    const bySeries = new Map<string, NormalizedMonitoringDeliveryV1["observations"]>();
+    for (const observation of delivery.observations) {
+      const key = refKey(observation.monitoringSeriesRef);
+      const group = bySeries.get(key) ?? [];
+      group.push(observation);
+      bySeries.set(key, group);
+    }
+    if (bySeries.size > 50)
+      throw domainFailure(moduleError("UNSUPPORTED_CONTRACT", command.commandId));
+    const sources = command.fileSources ?? [];
+    if ((sourceRef.kind === "file") !== sources.length > 0)
+      throw domainFailure(moduleError("UNSUPPORTED_CONTRACT", command.commandId));
+    const digest = sha256CanonicalJson({ delivery, sources });
+    if (existing && existing.payload_sha256 !== digest)
+      throw makePersistenceError("IDEMPOTENCY_CONFLICT", "monitoring.delivery");
+    const base = {
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      projectId: command.projectId,
+      actorId: decision.context.actorId,
+      issuedAt: command.issuedAt,
+      authorization: command.authorization,
+    };
+    if (!existing) {
+      const input = await this.#putDeliveryArtifact(
+        base,
+        `monitoring-delivery-input:${delivery.deliveryId}`,
+        delivery,
+        command.parentArtifactRefs ?? [],
+      );
+      await this.#transactionUnit.execute(
+        atomicCommand(base, "monitoring.delivery.accept", { delivery, sources }),
+        async (context) => {
+          const db = transaction(context);
+          await db
+            .insertInto("business.monitoring_deliveries")
+            .values({
+              project_id: command.projectId,
+              delivery_id: delivery.deliveryId,
+              version_id: "1",
+              source_kind: sourceRef.kind,
+              source_ref: jsonValue(sourceRef),
+              payload_sha256: digest,
+              input_artifact_ref: jsonValue(input),
+              receipt_artifact_ref: null,
+              recorded_by: recordedBy,
+              recorded_at: recordedAt,
+            })
+            .execute();
+          return commit(
+            base,
+            "engineering-data.monitoring-delivery",
+            deliveryRef,
+            deliveryRef.reference,
+            recordedAt,
+          );
+        },
+      );
+    }
+    for (const observations of bySeries.values()) {
+      const seriesRef = observations[0]!.monitoringSeriesRef;
+      const id = `monitoring-delivery-sequence:${sha256CanonicalJson({ projectId: command.projectId, deliveryRef, seriesRef }).slice(0, 40)}`;
+      const sequenceCommand = { ...base, commandId: id, idempotencyKey: id, issuedAt: recordedAt };
+      try {
+        const revision = await this.#readSeriesRevision(command.projectId, seriesRef);
+        if (!revision) throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
+        await this.#verify(
+          base,
+          "engineering-data.write",
+          [revision.spatialScopeRef],
+          [
+            ...sources.map((s) => s.sourceVersionRef),
+            ...measurementTransformSourceVersionRefs(revision.measurementTransform),
+          ],
+        );
+        const priorReceipt = await this.#db
+          .selectFrom("business.monitoring_delivery_sequences")
+          .selectAll()
+          .where("project_id", "=", command.projectId)
+          .where("delivery_id", "=", delivery.deliveryId)
+          .where("series_id", "=", refKey(seriesRef))
+          .executeTakeFirst();
+        if (priorReceipt?.status === "succeeded") continue;
+        const groups = new Map<
+          string,
+          { prior?: MonitoringBatchRefV1; observations: typeof observations }
+        >();
+        for (const observation of observations) {
+          let prior: MonitoringBatchRefV1 | undefined;
+          if (observation.correctionOf) {
+            const row = await this.#db
+              .selectFrom("business.monitoring_sample_versions")
+              .selectAll()
+              .where("project_id", "=", command.projectId)
+              .where(
+                "series_revision_id",
+                "=",
+                `${seriesRef.reference.entityId}:${seriesRef.reference.versionId}`,
+              )
+              .where("source_sample_key", "=", observation.correctionOf.recordKey)
+              .where("sampled_at", "=", observation.observedAt)
+              .where(
+                sql<boolean>`delivery_source->'deliveryRef' = ${JSON.stringify(observation.correctionOf.deliveryRef)}::jsonb`,
+              )
+              .executeTakeFirst();
+            if (!row)
+              throw domainFailure(
+                moduleError(
+                  "BUSINESS_BLOCKED",
+                  command.commandId,
+                  observation.correctionOf.deliveryRef,
+                ),
+              );
+            prior = row.monitoring_batch_ref as MonitoringBatchRefV1;
+          }
+          const groupKey = prior === undefined ? "original" : refKey(prior);
+          const group: { prior?: MonitoringBatchRefV1; observations: typeof observations } =
+            groups.get(groupKey) ?? { ...(prior === undefined ? {} : { prior }), observations: [] };
+          group.observations.push(observation);
+          groups.set(groupKey, group);
+        }
+        const prepared: {
+          command: Extract<EngineeringDataCommandV1, { kind: "register-monitoring-batch" }>;
+          artifact: SampleArtifactReadV1;
+        }[] = [];
+        for (const [groupKey, group] of groups) {
+          const sorted = [...group.observations].sort(
+            (a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt),
+          );
+          const envelope = MonitoringSampleArtifactEnvelopeV4Schema.parse({
+            schemaVersion: "4",
+            mediaType: "application/x-ndjson",
+            monitoringSeriesRef: seriesRef,
+            projectRevisionRef: revision.projectRevisionRef,
+            spatialScopeRef: revision.spatialScopeRef,
+            productionStrategyRef: { entityId: "normalized-monitoring-delivery", versionId: "1" },
+            sampleCount: sorted.length,
+            deliveryRef,
+            sourceRef,
+            sources,
+          });
+          const samples = sorted.map((o) =>
+            MonitoringSampleInputV4Schema.parse({
+              sourceSampleKey: o.recordKey,
+              sampledAt: o.observedAt,
+              value: o.value,
+              unit: o.unit,
+              sourceMetadata: o.quality,
+              evidenceReferences: o.evidenceReferences,
+              ...(o.correctionOf ? { correctionOf: o.correctionOf } : {}),
+              ...(o.sourceProvenance ? { sourceProvenance: o.sourceProvenance } : {}),
+            }),
+          );
+          const artifactId = `${id}:${sha256CanonicalJson(groupKey).slice(0, 16)}`;
+          const artifactRef = await this.#putDeliveryArtifact(
+            sequenceCommand,
+            artifactId,
+            [envelope, ...samples],
+            command.parentArtifactRefs ?? [],
+            revision.spatialScopeRef,
+          );
+          const batchCommand = EngineeringDataCommandV1Schema.parse({
+            ...sequenceCommand,
+            commandId: artifactId,
+            idempotencyKey: artifactId,
+            kind: "register-monitoring-batch",
+            payload: {
+              monitoringSeriesRef: seriesRef,
+              deliveryKey: artifactId,
+              sampleArtifactRef: artifactRef,
+              window: {
+                from: sorted[0]!.observedAt,
+                to: new Date(Date.parse(sorted.at(-1)!.observedAt) + 1).toISOString(),
+              },
+              relation: group.prior
+                ? { kind: "correction", priorBatchRef: group.prior }
+                : { kind: "original" },
+            },
+          });
+          if (batchCommand.kind !== "register-monitoring-batch")
+            throw new Error("invalid batch command");
+          prepared.push({
+            command: batchCommand,
+            artifact: await this.#readSampleArtifact(batchCommand, revision),
+          });
+        }
+        await this.#transactionUnit.execute(
+          atomicCommand(sequenceCommand, "monitoring.delivery.sequence", {
+            deliveryRef,
+            seriesRef,
+          }),
+          async (context) => {
+            const db = transaction(context);
+            const batchRefs: MonitoringBatchRefV1[] = [];
+            for (const item of prepared) {
+              const batch = await this.#registerBatchInTransaction(
+                context,
+                {
+                  ...item.command,
+                  commandId: sequenceCommand.commandId,
+                  idempotencyKey: sequenceCommand.idempotencyKey,
+                },
+                revision,
+                item.artifact,
+              );
+              batchRefs.push(batch.resultRef as MonitoringBatchRefV1);
+            }
+            await db
+              .insertInto("business.monitoring_delivery_sequences")
+              .values({
+                project_id: command.projectId,
+                delivery_id: delivery.deliveryId,
+                series_id: refKey(seriesRef),
+                status: "succeeded",
+                batch_id: batchRefs[0]!.reference.entityId,
+                batch_refs: jsonValue(batchRefs),
+                error_code: null,
+              })
+              .onConflict((c) =>
+                c.columns(["project_id", "delivery_id", "series_id"]).doUpdateSet({
+                  status: "succeeded",
+                  batch_id: batchRefs[0]!.reference.entityId,
+                  batch_refs: jsonValue(batchRefs),
+                  error_code: null,
+                }),
+              )
+              .execute();
+            return commit(
+              sequenceCommand,
+              "engineering-data.monitoring-delivery-sequence",
+              deliveryRef,
+              deliveryRef.reference,
+              recordedAt,
+            );
+          },
+        );
+      } catch (error) {
+        const mapped = this.#mapError(
+          error,
+          command.commandId,
+          "monitoring.delivery",
+          "engineering-data.write",
+        );
+        const failureCommand = {
+          ...sequenceCommand,
+          commandId: `${id}:failed:${mapped.code}`,
+          idempotencyKey: `${id}:failed:${mapped.code}`,
+        };
+        await this.#transactionUnit.execute(
+          atomicCommand(failureCommand, "monitoring.delivery.sequence-failed", {
+            deliveryRef,
+            seriesRef,
+            errorCode: mapped.code,
+          }),
+          async (context) => {
+            await transaction(context)
+              .insertInto("business.monitoring_delivery_sequences")
+              .values({
+                project_id: command.projectId,
+                delivery_id: delivery.deliveryId,
+                series_id: refKey(seriesRef),
+                status: "failed",
+                batch_id: null,
+                batch_refs: jsonValue([]),
+                error_code: mapped.code,
+              })
+              .onConflict((c) =>
+                c
+                  .columns(["project_id", "delivery_id", "series_id"])
+                  .doUpdateSet({ error_code: mapped.code })
+                  .where("business.monitoring_delivery_sequences.status", "=", "failed"),
+              )
+              .execute();
+            return commit(
+              failureCommand,
+              "engineering-data.monitoring-delivery-sequence-failed",
+              deliveryRef,
+              deliveryRef.reference,
+              nowIso(this.#now),
+            );
+          },
+        );
+      }
+    }
+    return this.#deliveryReceipt(
+      { ...base, deliveryId: delivery.deliveryId },
+      "engineering-data.write",
+    );
+  }
+
+  async #putDeliveryArtifact(
+    command: {
+      commandId: string;
+      idempotencyKey: string;
+      projectId: string;
+      actorId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    artifactId: string,
+    value: unknown,
+    parents: readonly import("@riskflow/contracts/ports").ContentArtifactRefV1[],
+    scope?: SpatialScopeRefV1,
+  ) {
+    const bytes = Buffer.from(
+      Array.isArray(value)
+        ? value.map((v) => JSON.stringify(v)).join("\n") + "\n"
+        : JSON.stringify(value),
+    );
+    const result = await this.#artifactStore.put(
+      ArtifactPutCommandV1Schema.parse({
+        schemaVersion: "1",
+        projectId: command.projectId,
+        actorId: command.actorId,
+        issuedAt: command.issuedAt,
+        authorization: command.authorization,
+        commandId: artifactId + ":artifact",
+        idempotencyKey: artifactId + ":artifact",
+        artifactId,
+        artifactKind: "content",
+        requiredCapability: "engineering-data.write",
+        purposeCode: "engineering-data.register-monitoring-batch",
+        mediaType: Array.isArray(value) ? "application/x-ndjson" : "application/json",
+        parentArtifactRefs: parents,
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: scope ? [scope] : command.authorization.spatialScopeRefs,
+        additionalSourceAccessGrantRefs: command.authorization.sourceAccessGrantRefs,
+      }),
+      (async function* () {
+        yield bytes;
+      })(),
+    );
+    return result.artifactRef;
+  }
+
+  async readDelivery(input: {
+    commandId: string;
+    projectId: string;
+    actorId: string;
+    issuedAt: string;
+    authorization: AuthorizationContextV1;
+    deliveryId: string;
+  }): Promise<MonitoringDeliveryReceiptV1> {
+    return this.#deliveryReceipt(input, "engineering-data.read");
+  }
+
+  async #deliveryReceipt(
+    input: {
+      commandId: string;
+      projectId: string;
+      actorId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+      deliveryId: string;
+    },
+    capability: "engineering-data.read" | "engineering-data.write",
+  ): Promise<MonitoringDeliveryReceiptV1> {
+    await this.#verify(input, capability, [], []);
+    const delivery = await this.#db
+      .selectFrom("business.monitoring_deliveries")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("delivery_id", "=", input.deliveryId)
+      .executeTakeFirst();
+    if (!delivery) throw domainFailure(moduleError("ENTITY_NOT_FOUND", input.commandId));
+    const rows = await this.#db
+      .selectFrom("business.monitoring_delivery_sequences")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("delivery_id", "=", input.deliveryId)
+      .orderBy("series_id", "asc")
+      .execute();
+    const sequences = [];
+    for (const row of rows) {
+      const split = row.series_id.lastIndexOf("/");
+      const monitoringSeriesRef = {
+        kind: "monitoring-series" as const,
+        reference: {
+          entityId: row.series_id.slice(0, split),
+          versionId: row.series_id.slice(split + 1),
+        },
+      };
+      const revision = await this.#readSeriesRevision(input.projectId, monitoringSeriesRef);
+      if (revision || row.status !== "failed" || delivery.recorded_by !== input.actorId) {
+        if (!revision) throw domainFailure(moduleError("AUTHORIZATION_DENIED", input.commandId));
+        const sources = [];
+        for (const batchRef of row.batch_refs as unknown as MonitoringBatchRefV1[]) {
+          const batch = await this.#readBatch(input.projectId, batchRef);
+          if (batch)
+            sources.push(
+              ...("sourceVersionRef" in batch
+                ? [batch.sourceVersionRef]
+                : batch.deliverySource.sources.map((source) => source.sourceVersionRef)),
+            );
+        }
+        await this.#verify(input, capability, [revision.spatialScopeRef], sources);
+      }
+      sequences.push({
+        monitoringSeriesRef,
+        status: row.status,
+        monitoringBatchRefs: row.batch_refs,
+        ...(row.error_code ? { errorCode: row.error_code } : {}),
+      });
+    }
+    return MonitoringDeliveryReceiptV1Schema.parse({
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: input.deliveryId, versionId: delivery.version_id },
+      },
+      sourceRef: delivery.source_ref,
+      recordedBy: delivery.recorded_by,
+      recordedAt: asIso(delivery.recorded_at),
+      sequences,
+    });
   }
 
   async freezeSnapshot(
@@ -896,23 +1484,20 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
             verified.payload.cutoff,
             freezeRecordedAt,
           );
-          const sourceRowsByTime = new Map<number, MonitoringSampleVersionRow[]>();
-          for (const row of sourceRows.samples) {
-            const time = new Date(row.sampled_at as Date | string).getTime();
-            const rows = sourceRowsByTime.get(time) ?? [];
-            rows.push(row);
-            sourceRowsByTime.set(time, rows);
-          }
           try {
             await this.#verify(
               verified,
               "engineering-data.freeze",
               [revision.spatialScopeRef],
               sourceVersionRefsFromJson([
-                ...[...sourceRowsByTime.values()]
-                  .map((rows) => latestSample(rows))
-                  .filter((row): row is MonitoringSampleVersionRow => row !== undefined)
-                  .map((row) => row.source_version_ref),
+                ...(await this.#evidenceSourceRefs(
+                  verified.projectId,
+                  sourceRows.samples.flatMap((row) =>
+                    (jsonData(row.evidence_references) as unknown[]).map((evidence) =>
+                      PersistedEvidenceReferenceSchema.parse(evidence),
+                    ),
+                  ),
+                )),
                 ...measurementTransformSourceVersionRefs(revision.measurementTransform),
               ]),
             );
@@ -978,7 +1563,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
       if (snapshot === undefined)
         return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", valid.queryId) };
-      const sourceVersionRefs = evidenceSourceVersionRefs(snapshot.evidenceReferences);
+      const sourceVersionRefs = await this.#evidenceSourceRefs(
+        valid.projectId,
+        snapshot.evidenceReferences,
+      );
       const decision = await this.#verify(
         { ...valid, commandId: valid.queryId },
         "engineering-data.read",
@@ -1058,7 +1646,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         { ...parsed.data, commandId: parsed.data.invocationId },
         "engineering-data.read",
         snapshot.authorizationSnapshot.spatialScopeRefs,
-        evidenceSourceVersionRefs(snapshot.evidenceReferences),
+        await this.#evidenceSourceRefs(parsed.data.projectId, snapshot.evidenceReferences),
         // C32：目录只读面的调用方持有 `engineering-data.read-result` 精确上下文，复验必须使用
         // 调用方真实 branch（C06 上下文按 branch+invocation 绑定）；默认保持既有语义。
         options?.verifyBranch,
@@ -1208,7 +1796,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
   async readBatchDefinition(
     projectId: string,
     monitoringBatchRef: MonitoringBatchRefV1,
-  ): Promise<MonitoringBatchV1 | undefined> {
+  ): Promise<MonitoringBatchRead | undefined> {
     return this.#readBatch(projectId, monitoringBatchRef);
   }
 
@@ -1221,7 +1809,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       readonly sampleVersionId: string;
     };
     readonly limit: number;
-  }): Promise<readonly (MonitoringSampleVersionV1 | MonitoringSampleVersionV3)[]> {
+  }): Promise<
+    readonly (MonitoringSampleVersionV1 | MonitoringSampleVersionV3 | MonitoringSampleVersionV4)[]
+  > {
     if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 51) {
       throw new RangeError("monitoring sample page size must be between 1 and 51");
     }
@@ -1257,10 +1847,30 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           : { previousSampleVersionRef: sampleRefFor(row.previous_sample_version_id, "1") }),
         relationKind: row.relation_kind,
         evidenceReferences: row.evidence_references,
-        sourceVersionRef: row.source_version_ref,
-        sourceSegmentSetRef: row.source_segment_set_ref,
+        ...(row.delivery_source === null
+          ? {
+              sourceVersionRef: row.source_version_ref,
+              sourceSegmentSetRef: row.source_segment_set_ref,
+            }
+          : { deliverySource: jsonData(row.delivery_source) }),
         recordedAt: asIso(row.recorded_at),
       };
+      if (row.delivery_source !== null) {
+        const stored = row.source_metadata === null ? undefined : jsonData(row.source_metadata);
+        const parsed = MonitoringStoredSourceMetadataV3Schema.safeParse(stored);
+        if (parsed.success) {
+          const { sourceProvenance, ...sourceMetadata } = parsed.data;
+          return MonitoringSampleVersionV4Schema.parse({
+            ...common,
+            sourceMetadata,
+            sourceProvenance,
+          });
+        }
+        return MonitoringSampleVersionV4Schema.parse({
+          ...common,
+          ...(stored === undefined ? {} : { sourceMetadata: stored }),
+        });
+      }
       if (row.source_metadata !== null) {
         const stored = MonitoringStoredSourceMetadataV3Schema.safeParse(
           jsonData(row.source_metadata),
@@ -1304,7 +1914,8 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       )
       .where(
         input.visibility(
-          sql`jsonb_build_array(source_version_ref)`,
+          sql`CASE WHEN delivery_source IS NULL THEN jsonb_build_array(source_version_ref)
+            ELSE COALESCE((SELECT jsonb_agg(source->'sourceVersionRef') FROM jsonb_array_elements(delivery_source->'sources') source), '[]'::jsonb) END`,
           sql`jsonb_build_array(spatial_scope_ref)`,
         ),
       );
@@ -1351,11 +1962,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       .where("project_id", "=", input.projectId)
       .where("monitoring_series_ref", "=", jsonValue(input.monitoringSeriesRef))
       .where(
-        input.visibility(
-          sql`COALESCE((SELECT jsonb_agg(jsonb_build_object('kind', 'source-version', 'reference', evidence->'sourceVersion'))
-        FROM jsonb_array_elements(evidence_references) AS evidence), '[]'::jsonb)`,
-          sql`authorization_snapshot->'spatialScopeRefs'`,
-        ),
+        input.visibility(sql`source_version_refs`, sql`authorization_snapshot->'spatialScopeRefs'`),
       );
     if (input.after !== undefined) {
       const after = input.after;
@@ -1377,7 +1984,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         cutoff: asIso(row.cutoff),
         availability: row.availability,
         coverageRatio: row.coverage_ratio,
-        evidenceSourceVersionRefs: monitoringEvidenceSourceVersionRefs(row.evidence_references),
+        evidenceSourceVersionRefs: sourceVersionRefsFromJson(
+          jsonData(row.source_version_refs) as unknown[],
+        ),
       }),
     );
   }
@@ -1683,7 +2292,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       }),
     );
     const sources =
-      artifact.envelope.schemaVersion === "3"
+      artifact.envelope.schemaVersion === "3" || artifact.envelope.schemaVersion === "4"
         ? artifact.envelope.sources
         : [
             {
@@ -1696,80 +2305,93 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       string,
       { sourceVersionRef: SourceVersionRefV1; segmentId: string }
     >();
-    const primarySource = JSON.stringify(artifact.envelope.sourceVersionRef.reference);
-    if (
-      !sources.some((source) => JSON.stringify(source.sourceVersionRef.reference) === primarySource)
-    )
-      throw domainFailure(
-        moduleError("BUSINESS_BLOCKED", command.commandId, artifact.envelope.sourceSegmentSetRef),
-      );
-    for (const source of sources) {
-      const sourceVersion = await db
-        .selectFrom("business.source_versions")
-        .select([
-          "source_version_id",
-          "version_id",
-          "project_id",
-          "project_revision_ref",
-          "spatial_scope_refs",
-          "access_status",
-          "source_access_grant_ref",
-        ])
-        .where("project_id", "=", command.projectId)
-        .where("source_version_id", "=", source.sourceVersionRef.reference.entityId)
-        .where("version_id", "=", source.sourceVersionRef.reference.versionId)
-        .executeTakeFirst();
-      const segmentSet = await db
-        .selectFrom("business.source_segment_sets")
-        .selectAll()
-        .where("project_id", "=", command.projectId)
-        .where("source_segment_set_id", "=", source.sourceSegmentSetRef.reference.entityId)
-        .where("version_id", "=", source.sourceSegmentSetRef.reference.versionId)
-        .executeTakeFirst();
+    if (artifact.envelope.schemaVersion === "4") {
+      await this.#assertV4Evidence(db, command, artifact);
+    } else {
+      const primarySource = JSON.stringify(artifact.envelope.sourceVersionRef.reference);
       if (
-        sourceVersion === undefined ||
-        segmentSet === undefined ||
-        sourceVersion.access_status !== "ready" ||
-        !hasVersionRef(sourceVersion.project_revision_ref, artifact.envelope.projectRevisionRef) ||
-        (JSON.stringify(source.sourceVersionRef.reference) === primarySource &&
-          !hasVersionRefInArray(
-            sourceVersion.spatial_scope_refs,
-            artifact.envelope.spatialScopeRef,
-          ))
-      ) {
-        throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
-      }
-      if (segmentSet.source_version_id !== sourceVersion.source_version_id) {
-        throw domainFailure(
-          moduleError("BUSINESS_BLOCKED", command.commandId, source.sourceSegmentSetRef),
-        );
-      }
-      const evidenceSegments = await db
-        .selectFrom("business.source_segments")
-        .select(["source_segment_id"])
-        .where("project_id", "=", command.projectId)
-        .where("source_segment_set_id", "=", segmentSet.source_segment_set_id)
-        .execute();
-      for (const evidence of evidenceSegments) {
-        allowedEvidence.set(
-          evidenceKey({
-            sourceVersion: source.sourceVersionRef.reference,
-            locator: { sourceSegmentId: evidence.source_segment_id },
-          }),
-          {
-            sourceVersionRef: source.sourceVersionRef,
-            segmentId: evidence.source_segment_id,
-          },
-        );
-      }
-    }
-    for (const sample of artifact.samples) {
-      if (
-        sample.evidenceReferences.some((evidence) => !allowedEvidence.has(evidenceKey(evidence)))
-      ) {
+        !sources.some(
+          (source) => JSON.stringify(source.sourceVersionRef.reference) === primarySource,
+        )
+      )
         throw domainFailure(
           moduleError("BUSINESS_BLOCKED", command.commandId, artifact.envelope.sourceSegmentSetRef),
         );
+      for (const source of sources) {
+        const sourceVersion = await db
+          .selectFrom("business.source_versions")
+          .select([
+            "source_version_id",
+            "version_id",
+            "project_id",
+            "project_revision_ref",
+            "spatial_scope_refs",
+            "access_status",
+            "source_access_grant_ref",
+          ])
+          .where("project_id", "=", command.projectId)
+          .where("source_version_id", "=", source.sourceVersionRef.reference.entityId)
+          .where("version_id", "=", source.sourceVersionRef.reference.versionId)
+          .executeTakeFirst();
+        const segmentSet = await db
+          .selectFrom("business.source_segment_sets")
+          .selectAll()
+          .where("project_id", "=", command.projectId)
+          .where("source_segment_set_id", "=", source.sourceSegmentSetRef.reference.entityId)
+          .where("version_id", "=", source.sourceSegmentSetRef.reference.versionId)
+          .executeTakeFirst();
+        if (
+          sourceVersion === undefined ||
+          segmentSet === undefined ||
+          sourceVersion.access_status !== "ready" ||
+          !hasVersionRef(
+            sourceVersion.project_revision_ref,
+            artifact.envelope.projectRevisionRef,
+          ) ||
+          (JSON.stringify(source.sourceVersionRef.reference) === primarySource &&
+            !hasVersionRefInArray(
+              sourceVersion.spatial_scope_refs,
+              artifact.envelope.spatialScopeRef,
+            ))
+        ) {
+          throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
+        }
+        if (segmentSet.source_version_id !== sourceVersion.source_version_id) {
+          throw domainFailure(
+            moduleError("BUSINESS_BLOCKED", command.commandId, source.sourceSegmentSetRef),
+          );
+        }
+        const evidenceSegments = await db
+          .selectFrom("business.source_segments")
+          .select(["source_segment_id"])
+          .where("project_id", "=", command.projectId)
+          .where("source_segment_set_id", "=", segmentSet.source_segment_set_id)
+          .execute();
+        for (const evidence of evidenceSegments) {
+          allowedEvidence.set(
+            evidenceKey({
+              sourceVersion: source.sourceVersionRef.reference,
+              locator: { sourceSegmentId: evidence.source_segment_id },
+            }),
+            {
+              sourceVersionRef: source.sourceVersionRef,
+              segmentId: evidence.source_segment_id,
+            },
+          );
+        }
+      }
+      for (const sample of artifact.samples) {
+        if (
+          sample.evidenceReferences.some((evidence) => !allowedEvidence.has(evidenceKey(evidence)))
+        ) {
+          throw domainFailure(
+            moduleError(
+              "BUSINESS_BLOCKED",
+              command.commandId,
+              artifact.envelope.sourceSegmentSetRef,
+            ),
+          );
+        }
       }
     }
     const existingFingerprint = await db
@@ -1886,11 +2508,32 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     }
     for (const sample of artifact.samples) {
       const old = existingByTime.get(Date.parse(sample.sampledAt)) ?? [];
-      const current = latestSample(old);
+      const correction = "correctionOf" in sample ? sample.correctionOf : undefined;
+      const target =
+        correction === undefined
+          ? undefined
+          : old.find((row) => {
+              if (row.delivery_source === null) return false;
+              const source = MonitoringBatchV4Schema.shape.deliverySource.parse(
+                jsonData(row.delivery_source),
+              );
+              return (
+                sameVersion(source.deliveryRef.reference, correction.deliveryRef.reference) &&
+                row.source_sample_key === correction.recordKey
+              );
+            });
+      if (
+        artifact.envelope.schemaVersion === "4" &&
+        command.payload.relation.kind === "correction" &&
+        (target === undefined || target.batch_id !== prior?.batch_id)
+      )
+        throw domainFailure(moduleError("BUSINESS_BLOCKED", command.commandId, priorRef));
+      const current = artifact.envelope.schemaVersion === "4" ? target : latestSample(old);
       if (
         command.payload.relation.kind === "correction" &&
         (current === undefined ||
-          current.canonical_value === sample.canonicalValue ||
+          (artifact.envelope.schemaVersion !== "4" &&
+            current.canonical_value === sample.canonicalValue) ||
           !priorSampleTimes.has(Date.parse(sample.sampledAt)))
       ) {
         throw domainFailure(
@@ -1925,6 +2568,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         );
       }
       if (
+        artifact.envelope.schemaVersion !== "4" &&
         command.payload.relation.kind === "original" &&
         old.some((item) => item.canonical_value !== sample.canonicalValue)
       ) {
@@ -1936,7 +2580,15 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     const batchId = `monitoring-batch:${revision.monitoringSeriesRef.reference.entityId}:${artifact.fingerprint.slice(0, 32)}`;
     const batchRef = ref("monitoring-batch", batchId, "1") as MonitoringBatchRefV1;
     const recordedAt = await databaseClock(db);
-    const batch = MonitoringBatchV1Schema.parse({
+    const deliverySource =
+      artifact.envelope.schemaVersion === "4"
+        ? {
+            deliveryRef: artifact.envelope.deliveryRef,
+            sourceRef: artifact.envelope.sourceRef,
+            sources: artifact.envelope.sources,
+          }
+        : undefined;
+    const batch = MonitoringBatchReadSchema.parse({
       monitoringBatchRef: batchRef,
       projectId: command.projectId,
       monitoringSeriesRef: revision.monitoringSeriesRef,
@@ -1945,14 +2597,25 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       deliveryKey: command.payload.deliveryKey,
       deliveryFingerprint: artifact.fingerprint,
       sampleArtifactRef: command.payload.sampleArtifactRef,
-      sourceVersionRef: artifact.envelope.sourceVersionRef,
-      sourceSegmentSetRef: artifact.envelope.sourceSegmentSetRef,
+      ...(artifact.envelope.schemaVersion !== "4"
+        ? {
+            sourceVersionRef: artifact.envelope.sourceVersionRef,
+            sourceSegmentSetRef: artifact.envelope.sourceSegmentSetRef,
+          }
+        : { deliverySource }),
       window: command.payload.window,
       relation: command.payload.relation,
       sampleCount: artifact.samples.length,
       occurredAt: command.issuedAt,
       recordedAt,
-      audit: { actorId: command.actorId, action: "engineering-data.monitoring-batch", recordedAt },
+      audit: {
+        actorId: command.actorId,
+        action:
+          deliverySource === undefined
+            ? "engineering-data.monitoring-batch"
+            : "engineering-data.monitoring-delivery-sequence",
+        recordedAt,
+      },
     });
     await db
       .insertInto("business.monitoring_batches")
@@ -1966,8 +2629,19 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         delivery_key: batch.deliveryKey,
         delivery_fingerprint: batch.deliveryFingerprint,
         sample_artifact_ref: jsonValue(batch.sampleArtifactRef),
-        source_version_ref: jsonValue(batch.sourceVersionRef),
-        source_segment_set_ref: jsonValue(batch.sourceSegmentSetRef),
+        source_version_ref:
+          "sourceVersionRef" in batch
+            ? jsonValue(batch.sourceVersionRef)
+            : batch.deliverySource.sourceRef.kind === "file"
+              ? jsonValue(batch.deliverySource.sources[0]!.sourceVersionRef)
+              : null,
+        source_segment_set_ref:
+          "sourceSegmentSetRef" in batch
+            ? jsonValue(batch.sourceSegmentSetRef)
+            : batch.deliverySource.sourceRef.kind === "file"
+              ? jsonValue(batch.deliverySource.sources[0]!.sourceSegmentSetRef)
+              : null,
+        delivery_source: deliverySource === undefined ? null : jsonValue(deliverySource),
         project_revision_ref: jsonValue(batch.projectRevisionRef),
         spatial_scope_ref: jsonValue(batch.spatialScopeRef),
         window_from: batch.window.from,
@@ -1984,7 +2658,18 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       } satisfies InsertObject<MonitoringDatabase, "business.monitoring_batches">)
       .execute();
     for (const sample of artifact.samples) {
-      const old = latestSample(existingByTime.get(Date.parse(sample.sampledAt)) ?? []);
+      const candidates = existingByTime.get(Date.parse(sample.sampledAt)) ?? [];
+      const old =
+        artifact.envelope.schemaVersion === "4"
+          ? command.payload.relation.kind !== "correction"
+            ? undefined
+            : candidates.find(
+                (row) =>
+                  row.batch_id === prior?.batch_id &&
+                  "correctionOf" in sample &&
+                  row.source_sample_key === sample.correctionOf?.recordKey,
+              )
+          : latestSample(candidates);
       const sampleId = `${batchId}:${sample.sourceSampleKey}`;
       const sampleRef = sampleRefFor(sampleId, "1");
       const common = {
@@ -2000,22 +2685,34 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         ...(old === undefined ? {} : { previousSampleVersionRef: old.sample_version_ref }),
         relationKind: batch.relation.kind,
         evidenceReferences: sample.evidenceReferences,
-        sourceVersionRef: batch.sourceVersionRef,
-        sourceSegmentSetRef: batch.sourceSegmentSetRef,
+        ...("sourceVersionRef" in batch
+          ? {
+              sourceVersionRef: batch.sourceVersionRef,
+              sourceSegmentSetRef: batch.sourceSegmentSetRef,
+            }
+          : { deliverySource: batch.deliverySource }),
         recordedAt,
       };
       const sourceMetadata = sampleSourceMetadata(sample);
       const sampleVersion =
-        "sourceProvenance" in sample
-          ? MonitoringSampleVersionV3Schema.parse({
+        artifact.envelope.schemaVersion === "4"
+          ? MonitoringSampleVersionV4Schema.parse({
               ...common,
               sourceMetadata,
-              sourceProvenance: sample.sourceProvenance,
+              ...("sourceProvenance" in sample && sample.sourceProvenance
+                ? { sourceProvenance: sample.sourceProvenance }
+                : {}),
             })
-          : MonitoringSampleVersionV1Schema.parse({
-              ...common,
-              ...(sourceMetadata === undefined ? {} : { sourceMetadata }),
-            });
+          : "sourceProvenance" in sample
+            ? MonitoringSampleVersionV3Schema.parse({
+                ...common,
+                sourceMetadata,
+                sourceProvenance: sample.sourceProvenance,
+              })
+            : MonitoringSampleVersionV1Schema.parse({
+                ...common,
+                ...(sourceMetadata === undefined ? {} : { sourceMetadata }),
+              });
       const storedSourceMetadata =
         "sourceProvenance" in sampleVersion && sampleVersion.sourceMetadata !== undefined
           ? { ...sampleVersion.sourceMetadata, sourceProvenance: sampleVersion.sourceProvenance }
@@ -2041,8 +2738,19 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           previous_sample_version_id: old?.sample_version_id ?? null,
           relation_kind: sampleVersion.relationKind,
           evidence_references: jsonValue(sampleVersion.evidenceReferences),
-          source_version_ref: jsonValue(sampleVersion.sourceVersionRef),
-          source_segment_set_ref: jsonValue(sampleVersion.sourceSegmentSetRef),
+          source_version_ref:
+            "sourceVersionRef" in sampleVersion
+              ? jsonValue(sampleVersion.sourceVersionRef)
+              : sampleVersion.deliverySource.sourceRef.kind === "file"
+                ? jsonValue(sampleVersion.deliverySource.sources[0]!.sourceVersionRef)
+                : null,
+          source_segment_set_ref:
+            "sourceSegmentSetRef" in sampleVersion
+              ? jsonValue(sampleVersion.sourceSegmentSetRef)
+              : sampleVersion.deliverySource.sourceRef.kind === "file"
+                ? jsonValue(sampleVersion.deliverySource.sources[0]!.sourceSegmentSetRef)
+                : null,
+          delivery_source: deliverySource === undefined ? null : jsonValue(deliverySource),
           recorded_at: sampleVersion.recordedAt,
           source_metadata:
             storedSourceMetadata === undefined ? null : jsonValue(storedSourceMetadata),
@@ -2057,6 +2765,78 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       batch.monitoringBatchRef.reference,
       recordedAt,
     );
+  }
+
+  async #assertV4Evidence(
+    db: MonitoringTransaction,
+    command: Extract<EngineeringDataCommandV1, { kind: "register-monitoring-batch" }>,
+    artifact: SampleArtifactReadV1,
+  ) {
+    const envelope = artifact.envelope;
+    if (envelope.schemaVersion !== "4") return;
+    if (envelope.sourceRef.kind === "manual" && envelope.sourceRef.recordedBy !== command.actorId)
+      throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
+    const files = artifact.samples
+      .flatMap<PersistedEvidenceReference>((sample) => sample.evidenceReferences)
+      .filter((e) => "kind" in e && e.kind === "file");
+    const bindings = await this.#fileEvidenceBindings(db, command.projectId, [
+      ...new Set(files.map((e) => e.locator.sourceSegmentId)),
+    ]);
+    for (const sample of artifact.samples) {
+      for (const evidence of sample.evidenceReferences) {
+        if (!("kind" in evidence))
+          throw domainFailure(moduleError("UNSUPPORTED_CONTRACT", command.commandId));
+        if (evidence.kind === "file") {
+          const binding = bindings.get(evidence.locator.sourceSegmentId);
+          if (
+            !binding ||
+            evidenceKey(binding.evidence) !== evidenceKey(evidence) ||
+            !envelope.sources.some(
+              (source) =>
+                sameVersion(source.sourceSegmentSetRef.reference, binding.segmentSetRef) &&
+                sameVersion(source.sourceVersionRef.reference, binding.sourceVersionRef.reference),
+            )
+          )
+            throw domainFailure(moduleError("BUSINESS_BLOCKED", command.commandId));
+        } else if (
+          !sameVersion(evidence.deliveryRef.reference, envelope.deliveryRef.reference) ||
+          evidence.recordKey !== sample.sourceSampleKey ||
+          evidence.kind !== envelope.sourceRef.kind ||
+          (evidence.kind === "interface" &&
+            (envelope.sourceRef.kind !== "interface" ||
+              !sameVersion(evidence.sourceRef, envelope.sourceRef.sourceRef)))
+        ) {
+          throw domainFailure(moduleError("BUSINESS_BLOCKED", command.commandId));
+        }
+      }
+      if (
+        envelope.sourceRef.kind !== "file" &&
+        !sample.evidenceReferences.some((e) => "kind" in e && e.kind === envelope.sourceRef.kind)
+      )
+        throw domainFailure(moduleError("BUSINESS_BLOCKED", command.commandId));
+    }
+    for (const source of envelope.sources) {
+      const segment = await db
+        .selectFrom("business.source_segment_sets")
+        .selectAll()
+        .where("project_id", "=", command.projectId)
+        .where("source_segment_set_id", "=", source.sourceSegmentSetRef.reference.entityId)
+        .where("version_id", "=", source.sourceSegmentSetRef.reference.versionId)
+        .executeTakeFirst();
+      const registered = await db
+        .selectFrom("business.source_versions")
+        .select(["access_status"])
+        .where("project_id", "=", command.projectId)
+        .where("source_version_id", "=", source.sourceVersionRef.reference.entityId)
+        .where("version_id", "=", source.sourceVersionRef.reference.versionId)
+        .executeTakeFirst();
+      if (
+        !segment ||
+        segment.source_version_id !== source.sourceVersionRef.reference.entityId ||
+        registered?.access_status !== "ready"
+      )
+        throw domainFailure(moduleError("BUSINESS_BLOCKED", command.commandId));
+    }
   }
 
   async #freezeInTransaction(
@@ -2082,14 +2862,30 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       byTime.set(time, rows);
     }
     const selected = [...byTime.values()]
-      .map((rows) => latestSample(rows))
+      .flatMap((rows) => {
+        try {
+          return selectSamples(rows);
+        } catch {
+          const error = moduleError(
+            "BUSINESS_BLOCKED",
+            command.commandId,
+            revision.monitoringSeriesRef,
+          );
+          if (error.code === "BUSINESS_BLOCKED")
+            error.blockerKind = "monitoring-observation-conflict";
+          throw domainFailure(error);
+        }
+      })
       .filter((sample): sample is MonitoringSampleVersionRow => sample !== undefined)
       .sort(
         (left, right) =>
           new Date(left.sampled_at as Date | string).getTime() -
           new Date(right.sampled_at as Date | string).getTime(),
       );
-    const featureSamples: MonitoringFeatureSampleV1[] = selected.map((sample) => ({
+    const featureInputs = [
+      ...new Map(selected.map((sample) => [asIso(sample.sampled_at), sample])).values(),
+    ];
+    const featureSamples: MonitoringFeatureSampleV1[] = featureInputs.map((sample) => ({
       sampledAt: asIso(sample.sampled_at),
       value: sample.value,
       canonicalValue: sample.canonical_value,
@@ -2121,13 +2917,13 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         sample.sample_version_ref as unknown as MonitoringSampleVersionV1["sampleVersionRef"],
     );
     const evidenceReferences = selected.flatMap(
-      (sample) => sample.evidence_references as unknown as EvidenceReference[],
+      (sample) => sample.evidence_references as unknown as PersistedEvidenceReference[],
     );
     const baselineEvidence = revision.measurementTransform?.evidenceReferences ?? [];
     const uniqueEvidence = [
       ...new Map(
         [...evidenceReferences, ...baselineEvidence].map((evidence) => [
-          `${evidence.sourceVersion.entityId}/${evidence.sourceVersion.versionId}/${evidence.locator.sourceSegmentId}`,
+          evidenceKey(evidence),
           evidence,
         ]),
       ).values(),
@@ -2194,6 +2990,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         coverage_ratio: snapshot.coverageRatio,
         availability_reasons: jsonValue(snapshot.availabilityReasons),
         evidence_references: jsonValue(snapshot.evidenceReferences),
+        source_version_refs: jsonValue(
+          await this.#evidenceSourceRefs(command.projectId, snapshot.evidenceReferences),
+        ),
         authorization_snapshot: jsonValue(snapshot.authorizationSnapshot),
         actor_id: command.actorId,
         authorization_context_ref: jsonValue(command.authorization.authorizationContextRef),
@@ -2404,8 +3203,8 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     let buffer = "";
     let totalBytes = 0;
     let previousTimestamp: number | undefined;
-    let envelope: MonitoringSampleArtifactEnvelopeV1OrV2OrV3 | undefined;
-    let sampleSchemaVersion: "1" | "2" | "3" = "1";
+    let envelope: MonitoringSampleArtifactEnvelope | undefined;
+    let sampleSchemaVersion: "1" | "2" | "3" | "4" = "1";
     const parseLine = (line: string, lineBytes: number): void => {
       const normalizedLine = line.endsWith("\r") ? line.slice(0, -1) : line;
       if (normalizedLine.length === 0) throw new RangeError("empty monitoring artifact line");
@@ -2420,11 +3219,13 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
             ? value.schemaVersion
             : undefined;
         const parsedEnvelope =
-          schemaVersion === "3"
-            ? MonitoringSampleArtifactEnvelopeV3Schema.parse(value)
-            : schemaVersion === "2"
-              ? MonitoringSampleArtifactEnvelopeV2Schema.parse(value)
-              : MonitoringSampleArtifactEnvelopeV1Schema.parse(value);
+          schemaVersion === "4"
+            ? MonitoringSampleArtifactEnvelopeV4Schema.parse(value)
+            : schemaVersion === "3"
+              ? MonitoringSampleArtifactEnvelopeV3Schema.parse(value)
+              : schemaVersion === "2"
+                ? MonitoringSampleArtifactEnvelopeV2Schema.parse(value)
+                : MonitoringSampleArtifactEnvelopeV1Schema.parse(value);
         envelope = parsedEnvelope;
         sampleSchemaVersion = parsedEnvelope.schemaVersion;
         if (
@@ -2447,17 +3248,23 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       if (lineBytes > 16 * 1024) throw new RangeError("monitoring sample exceeds 16 KiB");
       if (samples.length >= 100_000) throw new RangeError("monitoring sample count exceeds limit");
       const sample =
-        sampleSchemaVersion === "3"
-          ? MonitoringSampleInputV3Schema.parse(value)
-          : sampleSchemaVersion === "2"
-            ? MonitoringSampleInputV2Schema.parse(value)
-            : MonitoringSampleInputV1Schema.parse(value);
+        sampleSchemaVersion === "4"
+          ? MonitoringSampleInputV4Schema.parse(value)
+          : sampleSchemaVersion === "3"
+            ? MonitoringSampleInputV3Schema.parse(value)
+            : sampleSchemaVersion === "2"
+              ? MonitoringSampleInputV2Schema.parse(value)
+              : MonitoringSampleInputV1Schema.parse(value);
       if (sourceSampleKeys.has(sample.sourceSampleKey)) {
         throw new RangeError("monitoring sample source key is duplicated");
       }
       sourceSampleKeys.add(sample.sourceSampleKey);
       const sampledAt = Date.parse(sample.sampledAt);
-      if (previousTimestamp !== undefined && sampledAt <= previousTimestamp)
+      if (
+        previousTimestamp !== undefined &&
+        (sampledAt < previousTimestamp ||
+          (sampledAt === previousTimestamp && sampleSchemaVersion !== "4"))
+      )
         throw new RangeError("monitoring samples are not strictly ordered");
       previousTimestamp = sampledAt;
       const from = Date.parse(command.payload.window.from);
@@ -2496,8 +3303,16 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       throw new RangeError("monitoring sample count mismatch");
     const fingerprint = sha256CanonicalJson({
       monitoringSeriesRef: validEnvelope.monitoringSeriesRef,
-      sourceVersionRef: validEnvelope.sourceVersionRef,
-      sourceSegmentSetRef: validEnvelope.sourceSegmentSetRef,
+      ...(validEnvelope.schemaVersion === "4"
+        ? {
+            deliveryRef: validEnvelope.deliveryRef,
+            sourceRef: validEnvelope.sourceRef,
+            sources: validEnvelope.sources,
+          }
+        : {
+            sourceVersionRef: validEnvelope.sourceVersionRef,
+            sourceSegmentSetRef: validEnvelope.sourceSegmentSetRef,
+          }),
       ...(validEnvelope.schemaVersion === "3"
         ? {
             preparedWorkspaceRef: validEnvelope.preparedWorkspaceRef,
@@ -2510,7 +3325,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       samples: samples.map((sample) => ({
         sourceSampleKey: sample.sourceSampleKey,
         sampledAt: sample.sampledAt,
-        ...(validEnvelope.schemaVersion === "2" || validEnvelope.schemaVersion === "3"
+        ...(validEnvelope.schemaVersion !== "1"
           ? {
               schemaVersion: validEnvelope.schemaVersion,
               value: sample.value,
@@ -2518,8 +3333,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
               sourceMetadata: sampleSourceMetadata(sample),
             }
           : {}),
-        ...(validEnvelope.schemaVersion === "3" && "sourceProvenance" in sample
+        ...((validEnvelope.schemaVersion === "3" || validEnvelope.schemaVersion === "4") &&
+        "sourceProvenance" in sample
           ? { sourceProvenance: sample.sourceProvenance }
+          : {}),
+        ...(validEnvelope.schemaVersion === "4" && "correctionOf" in sample && sample.correctionOf
+          ? { correctionOf: sample.correctionOf }
           : {}),
         canonicalValue: sample.canonicalValue,
         evidenceReferences: [...sample.evidenceReferences].sort((left, right) =>
@@ -2624,7 +3443,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
   async #readBatch(
     projectId: string,
     batchRef: ContractReferenceV1,
-  ): Promise<MonitoringBatchV1 | undefined> {
+  ): Promise<MonitoringBatchRead | undefined> {
     if (batchRef.kind !== "monitoring-batch") return undefined;
     const row = await this.#db
       .selectFrom("business.monitoring_batches")
@@ -2635,7 +3454,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       .executeTakeFirst();
     return row === undefined
       ? undefined
-      : MonitoringBatchV1Schema.parse({
+      : MonitoringBatchReadSchema.parse({
           monitoringBatchRef: row.monitoring_batch_ref,
           projectId: row.project_id,
           monitoringSeriesRef: ref(
@@ -2648,8 +3467,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           deliveryKey: row.delivery_key,
           deliveryFingerprint: row.delivery_fingerprint,
           sampleArtifactRef: row.sample_artifact_ref,
-          sourceVersionRef: row.source_version_ref,
-          sourceSegmentSetRef: row.source_segment_set_ref,
+          ...(row.delivery_source === null
+            ? {
+                sourceVersionRef: row.source_version_ref,
+                sourceSegmentSetRef: row.source_segment_set_ref,
+              }
+            : { deliverySource: jsonData(row.delivery_source) }),
           window: { from: asIso(row.window_from), to: asIso(row.window_to) },
           relation:
             row.relation_kind === "original"
@@ -2663,7 +3486,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           recordedAt: asIso(row.recorded_at),
           audit: {
             actorId: row.actor_id,
-            action: "engineering-data.monitoring-batch",
+            action:
+              row.delivery_source === null
+                ? "engineering-data.monitoring-batch"
+                : "engineering-data.monitoring-delivery-sequence",
             recordedAt: asIso(row.recorded_at),
           },
         });

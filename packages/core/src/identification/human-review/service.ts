@@ -231,6 +231,8 @@ export class IdentificationHumanReviewService {
     command: IdentificationHumanReviewCommandV1,
   ): Promise<IdentificationHumanReviewResultV1> {
     const occurredAt = this.#now().toISOString();
+    if (command.reviewTaskRef.reviewType !== "identification-group")
+      throw new TypeError("identification review requires an identification task");
     const causalRunId = command.reviewTaskRef.waitingRunRef.reference.entityId;
     const read = await this.#options.pendingReviewReader.readPendingIdentificationReview({
       projectId: command.projectId,

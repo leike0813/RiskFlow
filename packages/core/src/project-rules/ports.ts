@@ -4,6 +4,8 @@ import type {
   KnowledgeReleaseRefV1,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
+import type { MaterialParseResultRefV1 } from "@riskflow/contracts/common";
+import type { SourceDocumentResultV1 } from "@riskflow/contracts/engineering-workspace";
 import type { StructuredScoringRule } from "@riskflow/contracts/records";
 import type { StructuredScoringRuleDocumentV1 } from "../scoring-rules/schema.js";
 import type { DomainEventV1 } from "@riskflow/contracts/events";
@@ -12,8 +14,27 @@ import type {
   RuleCompilationCandidateV1,
   RuleCompilationReadActionV1,
   ProjectRuleSetDocumentV1,
+  RuleCompilationCommandV1,
+  RuleCompilationCommandResultV1,
+  RuleCompilationQueryV1,
+  RuleCompilationResultV1,
 } from "@riskflow/contracts/project-rules";
 import type { AgentTaskResultRefV1 } from "@riskflow/contracts/ports";
+
+export interface RuleCompilationHttpPortV1 {
+  execute(input: {
+    projectId: string;
+    sessionToken: string;
+    command: RuleCompilationCommandV1;
+  }): Promise<RuleCompilationCommandResultV1>;
+  read(input: {
+    projectId: string;
+    sessionToken: string;
+    invocationId: string;
+    requestedAt: string;
+    query: RuleCompilationQueryV1;
+  }): Promise<RuleCompilationResultV1>;
+}
 import type {
   AgentDomainToolExecutionContextV1,
   AgentDomainToolResultV1,
@@ -41,6 +62,21 @@ export interface ProjectRuleSourceImpactPortV1 {
     context: TransactionContextV1,
     event: DomainEventV1,
   ): Promise<{ resultRef: DomainEventV1["aggregateRef"] }>;
+}
+
+export interface ProjectRuleSourceUsageReaderV1 {
+  readRuleUsage(input: {
+    readonly projectId: string;
+    readonly materialId: string;
+    readonly parseResultRef: MaterialParseResultRefV1;
+    readonly requestId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly after?: readonly [string, string, string];
+    readonly limit: number;
+  }): Promise<{
+    readonly items: Extract<SourceDocumentResultV1["result"], { kind: "rule-usage" }>["items"];
+    readonly nextCursor?: readonly [string, string, string];
+  }>;
 }
 
 /** 读取器负责当前权限及精确发布资格，目录层只消费指定成员正文。 */

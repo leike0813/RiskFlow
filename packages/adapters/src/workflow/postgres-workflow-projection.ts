@@ -32,6 +32,7 @@ import type {
 } from "@riskflow/contracts/ports";
 import {
   ContractReferenceV1Schema,
+  ModuleErrorV1Schema,
   ProjectionQueryV1Schema,
   ProjectionResultReadRequestV1Schema,
 } from "@riskflow/contracts/ports";
@@ -199,6 +200,7 @@ export interface PostgresWorkflowProjectionOptionsV1 {
   readonly authorizeResource: RegisteredResourceAuthorizerV1;
   /** C22 公开批读：旧 trace-chain 可省略；C31 风险记录图/报告缺失时显式失败。 */
   readonly riskRecordTrace?: RiskRecordTraceReadPortV1;
+  readonly projectRuleBases?: import("@riskflow/core/workflow").ReportProjectRuleBasisReaderV1;
   /**
    * C35 报告导出服务（design D-09）：`projection.export` 只实现报告用途，由组合根显式注入
    * 同一所属 projection 的报告服务；未注入即该分支不存在，按既有稳定「不支持」语义失败。
@@ -225,6 +227,7 @@ class WorkflowGraphProjection {
   readonly #authorization: Pick<LocalIdentityAccessV1, "verify">;
   readonly #authorizeResource: RegisteredResourceAuthorizerV1;
   readonly #trace: RiskRecordTraceReadPortV1 | undefined;
+  readonly #projectRuleBases: PostgresWorkflowProjectionOptionsV1["projectRuleBases"];
   readonly #reportExport:
     | {
         readonly exportReport: (
@@ -241,6 +244,7 @@ class WorkflowGraphProjection {
     this.#authorization = options.authorization;
     this.#authorizeResource = options.authorizeResource;
     this.#trace = options.riskRecordTrace;
+    this.#projectRuleBases = options.projectRuleBases;
     this.#reportExport = options.reportExport;
     this.#now = options.now ?? (() => new Date());
   }
@@ -1261,15 +1265,41 @@ class WorkflowGraphProjection {
     if (evidence === "unprovable") {
       return { kind: "failed", error: this.#blocked("read-page", "risk-overview-incomplete") };
     }
-    const items: ProjectionResultItemV1[] = page.map((entry) => {
-      if (entry.item.kind !== "report-fact") return entry.item;
-      const factRef = entry.item.factRef;
-      if (factRef.kind !== "standardized-risk-record") return entry.item;
-      const segment = evidence.get(`${factRef.reference.entityId}/${factRef.reference.versionId}`);
-      return segment === undefined
-        ? entry.item
-        : { ...entry.item, evidenceLocator: { sourceSegmentId: segment } };
-    });
+    const items: ProjectionResultItemV1[] = [];
+    for (const entry of page) {
+      let item = entry.item;
+      if (item.kind === "report-fact" && this.#projectRuleBases) {
+        let projectRuleBases;
+        try {
+          projectRuleBases = await this.#projectRuleBases.read({
+            projectId: input.registration.projectId,
+            actorId: input.authorization.actorId,
+            requestedAt: this.#now().toISOString(),
+            requestId: `${input.invocationId}:basis:${item.factRef.kind}:${item.factRef.reference.entityId}:${item.factRef.reference.versionId}`,
+            authorization: input.authorization,
+            factRef: item.factRef,
+          });
+        } catch (error) {
+          const typed = ModuleErrorV1Schema.safeParse(error);
+          return {
+            kind: "failed",
+            error: typed.success
+              ? typed.data
+              : this.#blocked("read-page", "risk-overview-incomplete"),
+          };
+        }
+        if (projectRuleBases.length > 256)
+          return { kind: "failed", error: this.#blocked("read-page", "risk-overview-overflow") };
+        item = { ...item, projectRuleBases };
+      }
+      if (item.kind === "report-fact" && item.factRef.kind === "standardized-risk-record") {
+        const segment = evidence.get(
+          `${item.factRef.reference.entityId}/${item.factRef.reference.versionId}`,
+        );
+        if (segment) item = { ...item, evidenceLocator: { sourceSegmentId: segment } };
+      }
+      items.push(item);
+    }
     const cursorSortKey =
       remaining.length > page.length
         ? encodeReportSortKey({ runId, itemKey: last.key })

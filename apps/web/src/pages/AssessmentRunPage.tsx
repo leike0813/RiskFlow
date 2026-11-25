@@ -6,6 +6,7 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { RUN_STATUS_LABEL } from "./identificationShared";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
@@ -351,6 +352,17 @@ export default function AssessmentRunPage() {
                 </div>
 
                 <Card title="运行控制" style={{ marginTop: 16 }}>
+                  {value.status === "waiting" &&
+                  value.waitingRef?.kind === "agent-task" &&
+                  value.waitingRef.agentTaskType === "rule-fact-extraction" &&
+                  value.waitingRef.ref ? (
+                    <RuleFactRunContinuation
+                      key={`${value.stateVersion.versionId}:${value.waitingRef.ref.reference.entityId}`}
+                      taskReference={value.waitingRef.ref}
+                      workflowRunRef={value.runRef}
+                      onContinued={() => setTick((current) => current + 1)}
+                    />
+                  ) : null}
                   {value.waitingRef?.kind === "business-preparation" ? (
                     <ConfirmButton
                       label="准备完成，继续"

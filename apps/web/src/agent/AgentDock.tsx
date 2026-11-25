@@ -191,14 +191,17 @@ export function AgentDockContent({
 
 /** 把共享任务事实接进内容槽；切工程与注销由 Provider 负责清空。 */
 export function AgentDock(): ReactNode {
-  const { list, taskRef, detail, loading, error, openTask } = useAgentTask();
+  const { list, taskRef, detail, loading, error, openTask, compilationPanel } = useAgentTask();
   const projectPath = useProjectPath();
   return (
-    <AgentDockContent
-      view={{ list, taskRef, detail, loading, error }}
-      projectPath={projectPath}
-      onSelectTask={openTask}
-    />
+    <>
+      {compilationPanel?.content}
+      <AgentDockContent
+        view={{ list, taskRef, detail, loading, error }}
+        projectPath={projectPath}
+        onSelectTask={openTask}
+      />
+    </>
   );
 }
 
@@ -207,9 +210,17 @@ export function AgentDock(): ReactNode {
  * 脱离 Provider 的宿主保持「不可用」，不伪造一份任务事实。
  */
 export const useAgentDockContribution = (): AgentContributionV1 => {
-  const available = useAgentTaskOptional() !== null;
+  const tasks = useAgentTaskOptional();
+  const available = tasks !== null;
   return useMemo(
-    () => (available ? { kind: "ready", slot: () => <AgentDock /> } : { kind: "unavailable" }),
-    [available],
+    () =>
+      available
+        ? {
+            kind: "ready",
+            slot: () => <AgentDock />,
+            ...(tasks?.compilationPanel ? { focusKey: tasks.compilationPanel.key } : {}),
+          }
+        : { kind: "unavailable" },
+    [available, tasks?.compilationPanel?.key],
   );
 };

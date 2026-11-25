@@ -23,6 +23,11 @@ import {
   type SpatialScopeRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
+import {
+  RuleRuntimeConstraintResultV1Schema,
+  type ProjectRuleRuntimeSnapshotV2,
+  type RuleRuntimeConstraintResultV1,
+} from "@riskflow/contracts/project-rules";
 import { RiskAssessmentRecordSchema } from "@riskflow/contracts/records";
 
 import {
@@ -46,6 +51,11 @@ import {
   buildCompletedAgentTaskResult,
   type AgentTaskSnapshotV1,
 } from "@riskflow/core/agent-runtime";
+import {
+  WorkflowGraphRunStateV1Schema,
+  type WorkflowGraphLinkV1,
+  type WorkflowGraphRunStateV1,
+} from "@riskflow/core/workflow";
 
 import { startRiskAssessmentEngineFixture, type RiskAssessmentEngineFixtureV1 } from "./fixture.js";
 import {
@@ -93,8 +103,455 @@ const countEvents = async (
   return Number(result.rows[0]?.count ?? "0");
 };
 
+type GovernedPrepareInput = Parameters<
+  NonNullable<PostgresRiskAssessmentEngineOptionsV1["governedInput"]>["prepare"]
+>[0];
+
+const syntheticProjectRuleSnapshot = (
+  input: GovernedPrepareInput,
+): ProjectRuleRuntimeSnapshotV2 => ({
+  schemaVersion: "2",
+  projectId: input.projectId,
+  projectRevisionRef: input.preparation.projectRevisionRef,
+  observedAt: input.businessAt,
+  bindings: [
+    {
+      scopeId: "synthetic-assessment-scope",
+      releaseRef: {
+        kind: "knowledge-release",
+        reference: { entityId: "synthetic-rule-release", versionId: "1" },
+      },
+      documentRef: {
+        kind: "content-artifact",
+        reference: { entityId: "synthetic-rule-document", versionId: "1" },
+      },
+      contexts: [
+        {
+          subject: { kind: "risk-event", riskInput: input.preparation.riskInput },
+          spatialScopeRef: input.preparation.spatialScopeRef,
+          applicabilitySnapshotRef: input.preparation.applicabilityMetadataSnapshotRef,
+          requiredManifestRef: {
+            kind: "content-artifact",
+            reference: { entityId: "synthetic-required-manifest", versionId: "1" },
+          },
+          manualChecks: [],
+        },
+      ],
+    },
+  ],
+});
+
 describe("C25 PostgreSQL risk assessment engine", () => {
   let fixture: RiskAssessmentEngineFixtureV1;
+
+  it("V3 在原准备阶段冻结规则；重投保留原依据且未就绪零登记", async () => {
+    let ready = true;
+    const prepareRules = vi.fn<
+      NonNullable<PostgresRiskAssessmentEngineOptionsV1["governedInput"]>["prepare"]
+    >(async (input) =>
+      ready
+        ? {
+            kind: "prepared",
+            snapshot: syntheticProjectRuleSnapshot(input),
+          }
+        : { kind: "blocked", reasonCode: "project-rules-not-ready" },
+    );
+    // 规则生产者为合成窄端口；准备、授权、C03与输入表使用真实实现。
+    const governed = await startRiskAssessmentEngineFixture({
+      governedInput: { prepare: prepareRules },
+    });
+    try {
+      const command = await governed.prepareCommand({ commandId: "c25-governed-input" });
+      const first = await governed.engine.prepare(command as never);
+      expect(first.kind).toBe("succeeded");
+      if (first.kind !== "succeeded") return;
+      const read = await governed.postgres.postgres.adminPool.query<{
+        snapshot_payload: Record<string, unknown>;
+      }>(
+        "SELECT snapshot_payload FROM business.assessment_input_snapshots WHERE input_snapshot_id = $1",
+        [first.result.assessmentInputSnapshotRef.reference.entityId],
+      );
+      expect(read.rows[0]?.snapshot_payload).toMatchObject({
+        schemaVersion: "3",
+        projectRuleSnapshot: { schemaVersion: "2", projectId: governed.projectId },
+      });
+      ready = false;
+      expect(await governed.engine.prepare(command as never)).toEqual(first);
+      expect(prepareRules).toHaveBeenCalledTimes(1);
+      const conflicting = await governed.prepareCommand({
+        commandId: "c25-governed-input",
+        preparation: governed.preparationRef("b"),
+      });
+      expect(await governed.engine.prepare(conflicting as never)).toMatchObject({
+        kind: "failed",
+        error: { code: "IDEMPOTENCY_CONFLICT" },
+      });
+      const count = await countRows(
+        governed,
+        "business.assessment_input_snapshots",
+        governed.projectId,
+      );
+      const blocked = await governed.prepareCommand({ commandId: "c25-governed-not-ready" });
+      expect(await governed.engine.prepare(blocked as never)).toMatchObject({
+        kind: "failed",
+        error: { code: "BUSINESS_BLOCKED" },
+      });
+      expect(
+        await countRows(governed, "business.assessment_input_snapshots", governed.projectId),
+      ).toBe(count);
+      expect(await countReceipts(governed, blocked.commandId)).toBe(0);
+    } finally {
+      await governed.postgres.close();
+    }
+  }, 180_000);
+
+  it("V3 沿已提交父游标精确选择当前输入子运行，约束与旧输入按真实依据闭合", async () => {
+    // 夹具准备快照的 causalRunRef 固定为 c25-engine-run；父游标必须与它同一身份。
+    const parentRun = {
+      kind: "workflow-run" as const,
+      reference: { entityId: "c25-engine-run", versionId: "1" },
+    };
+    const children = (["matched", "other"] as const).map((suffix) => ({
+      kind: "workflow-run" as const,
+      reference: { entityId: `c25-rule-basis-child-${suffix}`, versionId: "1" },
+    }));
+    const supplementRef = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "c25-rule-supplement-committed", versionId: "1" },
+    };
+    const factSetRef = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "c25-rule-fact-set-committed", versionId: "1" },
+    };
+    const wrongRecord = {
+      kind: "risk-assessment-record" as const,
+      reference: { entityId: "c25-rule-basis-other-record", versionId: "1" },
+    };
+    let inputSnapshotRef: AssessmentInputSnapshotRefV1 | undefined;
+    let parentState: WorkflowGraphRunStateV1 | undefined;
+    let childStates = new Map<string, WorkflowGraphRunStateV1>();
+    let links: readonly WorkflowGraphLinkV1[] = [];
+    const preparedInputs: GovernedPrepareInput[] = [];
+    const inspected: Parameters<
+      NonNullable<PostgresRiskAssessmentEngineOptionsV1["governedInput"]>["inspect"]
+    >[0][] = [];
+    let constraints: readonly RuleRuntimeConstraintResultV1[] = [];
+    let inspectReady = true;
+    const link = (toRef: WorkflowGraphLinkV1["toRef"], index: number): WorkflowGraphLinkV1 => ({
+      schemaVersion: "1",
+      projectId: "project-c25-engine",
+      linkId: `c25-rule-basis-link-${index}`,
+      runId: parentRun.reference.entityId,
+      fromRef: parentRun,
+      toRef,
+      relation: "parent-child",
+      sourceStage: "A5",
+      authorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: "c25-rule-basis-link-authorization", versionId: "1" },
+      },
+      authorizationScopeDigest: "a".repeat(64),
+      actorRef: "c25-rule-basis-actor",
+      recordedAt: "2030-01-01T00:00:00.000Z",
+      auditEntryId: `c25-rule-basis-link-${index}:audit`,
+    });
+    const governed = await startRiskAssessmentEngineFixture({
+      governedInput: {
+        prepare: async (input) => {
+          preparedInputs.push(input);
+          return { kind: "prepared", snapshot: syntheticProjectRuleSnapshot(input) };
+        },
+        inspect: async (input) => {
+          inspected.push(input);
+          return { ready: inspectReady, constraints };
+        },
+      },
+      ruleBasisRuns: {
+        readLatestRunState: async ({ runId }) => {
+          if (runId === parentRun.reference.entityId) {
+            return parentState === undefined ? undefined : { row: {} as never, state: parentState };
+          }
+          const state = childStates.get(runId);
+          return state === undefined ? undefined : { row: {} as never, state };
+        },
+        listRunLinks: async ({ runId }) => (runId === parentRun.reference.entityId ? links : []),
+      },
+    });
+    try {
+      const preparation = await governed.freezePreparation({
+        suffix: "rule-basis-parent",
+        entryMode: "assess",
+        triggerReasonCode: "manual-assessment",
+        monitoringSnapshotRefs: governed.monitoringSnapshotRefs,
+      });
+      const prepared = await governed.engine.prepare(
+        (await governed.prepareCommand({
+          commandId: "c25-rule-basis-parent",
+          preparation,
+        })) as never,
+      );
+      if (prepared.kind !== "succeeded") throw new Error("expected prepared input");
+      inputSnapshotRef = prepared.result.assessmentInputSnapshotRef;
+      const input = preparedInputs[0]!;
+      const recordRef = {
+        kind: "risk-assessment-record" as const,
+        reference: { entityId: "c25-rule-basis-record", versionId: "1" },
+      };
+      const childState = (runId: string, snapshotRef: AssessmentInputSnapshotRefV1) =>
+        WorkflowGraphRunStateV1Schema.parse({
+          schemaVersion: "1",
+          projectId: governed.projectId,
+          runId,
+          runVersionId: "1",
+          entryMode: "assess",
+          entryIdentity: { entityId: `c25-rule-basis-entry-${runId}`, versionId: "1" },
+          stage: "A5",
+          status: "completed",
+          assessmentRunRefs: [],
+          acceptedRiskRecordRefs: [],
+          assessmentRecordRefs: [recordRef],
+          warningRecordRefs: [],
+          responseRecommendationRefs: [],
+          deviationRecordRefs: [],
+          calibrationSuggestionRefs: [],
+          assessmentInputSnapshotRef: snapshotRef,
+          recordedAt: "2030-01-01T00:00:00.000Z",
+        });
+      parentState = WorkflowGraphRunStateV1Schema.parse({
+        schemaVersion: "1",
+        projectId: governed.projectId,
+        runId: parentRun.reference.entityId,
+        runVersionId: parentRun.reference.versionId,
+        entryMode: "assess",
+        entryIdentity: { entityId: "c25-rule-basis-entry", versionId: "1" },
+        stage: "A5",
+        status: "completed",
+        assessmentRunRefs: children,
+        acceptedRiskRecordRefs: [],
+        assessmentRecordRefs: [],
+        warningRecordRefs: [],
+        responseRecommendationRefs: [],
+        deviationRecordRefs: [],
+        calibrationSuggestionRefs: [],
+        // 父游标上的预写补充/事实不属于任何精确子结果，读取不得消费。
+        projectRuleSupplementRef: supplementRef,
+        ruleFactSetRef: factSetRef,
+        recordedAt: "2030-01-01T00:00:00.000Z",
+      });
+      const wrongInput = {
+        kind: "assessment-input-snapshot" as const,
+        reference: { entityId: "c25-rule-basis-other-input", versionId: "1" },
+      };
+      childStates = new Map([
+        [
+          children[0]!.reference.entityId,
+          childState(children[0]!.reference.entityId, inputSnapshotRef),
+        ],
+        [children[1]!.reference.entityId, childState(children[1]!.reference.entityId, wrongInput)],
+      ]);
+      links = children.map((child, index) => link(child, index));
+      constraints = [
+        RuleRuntimeConstraintResultV1Schema.parse({
+          scopeId: "synthetic-assessment-scope",
+          releaseRef: {
+            kind: "knowledge-release",
+            reference: { entityId: "synthetic-rule-release", versionId: "1" },
+          },
+          context: {
+            subject: { kind: "risk-event", riskInput: input.preparation.riskInput },
+            spatialScopeRef: input.preparation.spatialScopeRef,
+            applicabilitySnapshotRef: input.preparation.applicabilityMetadataSnapshotRef,
+          },
+          ruleRef: { entityId: "synthetic-rule", versionId: "1" },
+          requirementIds: [],
+          status: "satisfied",
+          reasonCodes: [],
+          blocksCandidate: false,
+        }),
+      ];
+      const query = {
+        requestId: "c25-rule-basis-read",
+        requestedAt: "2030-01-01T00:00:00.000Z",
+        projectId: governed.projectId,
+        actorId: governed.managerId,
+        authorization: await governed.entryReadAuthorization("c25-rule-basis-read"),
+        inputSnapshotRef,
+      };
+      const basis = await governed.engine.readProjectRuleBasis(query);
+      expect(basis).toEqual({
+        kind: "governed",
+        runRef: children[0],
+        inputSnapshotRef,
+        bindings: [
+          {
+            scopeId: "synthetic-assessment-scope",
+            releaseRef: {
+              kind: "knowledge-release",
+              reference: { entityId: "synthetic-rule-release", versionId: "1" },
+            },
+            documentRef: {
+              kind: "content-artifact",
+              reference: { entityId: "synthetic-rule-document", versionId: "1" },
+            },
+          },
+        ],
+      });
+      expect(basis).not.toHaveProperty("projectRuleSupplementRef");
+      expect(basis).not.toHaveProperty("ruleFactSetRef");
+
+      await expect(
+        governed.engine.readProjectRuleConstraints({ ...query, basis: basis! }),
+      ).resolves.toEqual(constraints);
+      expect(inspected).toHaveLength(1);
+      expect(inspected[0]).toMatchObject({
+        inputSnapshotRef,
+        execution: { runRef: children[0] },
+      });
+      constraints = [
+        RuleRuntimeConstraintResultV1Schema.parse({
+          ...constraints[0]!,
+          status: "pending",
+          reasonCodes: ["missing-input"],
+        }),
+      ];
+      await expect(
+        governed.engine.readProjectRuleConstraints({ ...query, basis: basis! }),
+      ).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-input-required",
+      });
+      constraints = constraints.map((constraint) =>
+        RuleRuntimeConstraintResultV1Schema.parse({
+          ...constraint,
+          status: "satisfied",
+          reasonCodes: [],
+        }),
+      );
+      inspectReady = false;
+      await expect(
+        governed.engine.readProjectRuleConstraints({ ...query, basis: basis! }),
+      ).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-input-required",
+      });
+      inspectReady = true;
+      await expect(
+        governed.engine.readProjectRuleConstraints({
+          ...query,
+          basis: { ...basis!, runRef: parentRun },
+        }),
+      ).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-mismatch",
+      });
+
+      childStates.set(
+        children[0]!.reference.entityId,
+        WorkflowGraphRunStateV1Schema.parse({
+          ...childStates.get(children[0]!.reference.entityId),
+          projectRuleSupplementRef: supplementRef,
+          ruleFactSetRef: factSetRef,
+        }),
+      );
+      await expect(governed.engine.readProjectRuleBasis(query)).resolves.toMatchObject({
+        kind: "governed",
+        runRef: children[0],
+        projectRuleSupplementRef: supplementRef,
+        ruleFactSetRef: factSetRef,
+      });
+
+      childStates.set(
+        children[0]!.reference.entityId,
+        WorkflowGraphRunStateV1Schema.parse({
+          ...childStates.get(children[0]!.reference.entityId),
+          status: "running",
+        }),
+      );
+      await expect(governed.engine.readProjectRuleBasis(query)).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+      childStates.set(
+        children[0]!.reference.entityId,
+        childState(children[0]!.reference.entityId, wrongInput),
+      );
+      await expect(governed.engine.readProjectRuleBasis(query)).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+      childStates.set(
+        children[0]!.reference.entityId,
+        childState(children[0]!.reference.entityId, inputSnapshotRef),
+      );
+      await expect(
+        governed.engine.readProjectRuleBasis({ ...query, assessmentRecordRef: wrongRecord }),
+      ).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+
+      links = [];
+      await expect(governed.engine.readProjectRuleBasis(query)).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+      childStates.set(
+        children[1]!.reference.entityId,
+        childState(children[1]!.reference.entityId, inputSnapshotRef),
+      );
+      links = children.map((child, index) => link(child, index));
+      await expect(governed.engine.readProjectRuleBasis(query)).rejects.toMatchObject({
+        code: "BUSINESS_BLOCKED",
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+    } finally {
+      await governed.postgres.close();
+    }
+  }, 240_000);
+
+  it("旧 V2 输入只返回 legacy-unrecorded 或缺失，不读取受控游标", async () => {
+    let reads = 0;
+    const legacy = await startRiskAssessmentEngineFixture({
+      ruleBasisRuns: {
+        readLatestRunState: async () => {
+          reads += 1;
+          return undefined;
+        },
+      },
+    });
+    try {
+      const prepared = await legacy.engine.prepare(
+        (await legacy.prepareCommand({ commandId: "c25-rule-basis-legacy" })) as never,
+      );
+      if (prepared.kind !== "succeeded") throw new Error("expected frozen legacy input");
+      const query = {
+        requestId: "c25-rule-basis-legacy-read",
+        requestedAt: "2030-01-01T00:00:00.000Z",
+        projectId: legacy.projectId,
+        actorId: legacy.managerId,
+        authorization: await legacy.entryReadAuthorization("c25-rule-basis-legacy-read"),
+        inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
+      };
+      const row = await legacy.postgres.postgres.adminPool.query<{
+        schema_version: string;
+      }>(
+        "SELECT schema_version FROM business.assessment_input_snapshots WHERE input_snapshot_id = $1",
+        [query.inputSnapshotRef.reference.entityId],
+      );
+      expect(row.rows[0]?.schema_version).toBe("2");
+      expect(await legacy.engine.readProjectRuleBasis(query)).toEqual({
+        kind: "legacy-unrecorded",
+        runRef: {
+          kind: "workflow-run",
+          reference: { entityId: "c25-engine-run", versionId: "1" },
+        },
+        inputSnapshotRef: query.inputSnapshotRef,
+      });
+      expect(reads).toBe(0);
+    } finally {
+      await legacy.postgres.close();
+    }
+  }, 240_000);
 
   beforeAll(async () => {
     const documents = c25ConfigurationDocuments();
@@ -423,7 +880,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       targetReleaseRef: c25ReleaseRef("weight-set"),
     };
     const result = await fixture.engine.readInputSnapshot(query);
-    expect(result).toMatchObject({
+    expect(result, JSON.stringify(result)).toMatchObject({
       kind: "succeeded",
       projectId: fixture.projectId,
       basisReleaseSetRef: fixture.basisRef,

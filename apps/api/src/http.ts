@@ -2,10 +2,41 @@ import { Buffer } from "node:buffer";
 
 import { z, type ZodType } from "zod";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
-import { MaterialError } from "@riskflow/core/materials";
-import { PersistenceErrorV1Schema } from "@riskflow/core/persistence";
+import {
+  MaterialError,
+  type MaterialCatalogReaderV1,
+  type ProjectMaterialAdoptionServiceV1,
+  type MaterialLibraryCommandServiceV1,
+  type MaterialDocumentReadPortV1,
+} from "@riskflow/core/materials";
+import {
+  MaterialCatalogQueryV1Schema,
+  MaterialCatalogPageV1Schema,
+  MaterialCommandV1Schema,
+  ProjectMaterialAdoptionCommandV1Schema,
+  ProjectMaterialAdoptionQueryV1Schema,
+  ProjectMaterialAdoptionResultV1Schema,
+} from "@riskflow/contracts/materials";
+import {
+  RuleFactReviewError,
+  type RuleFactReviewPortV1,
+  type RuleCompilationHttpPortV1,
+} from "@riskflow/core/project-rules";
+import {
+  RuleFactReviewQueryV1Schema,
+  RuleFactReviewResultV1Schema,
+  RuleFactRevisionCommandV1Schema,
+  RuleFactRevisionResultV1Schema,
+  RuleCompilationCommandV1Schema,
+  RuleCompilationCommandResultV1Schema,
+  RuleCompilationQueryV1Schema,
+  RuleCompilationResultV1Schema,
+} from "@riskflow/contracts/project-rules";
+import { AtomicCommitReceiptV1Schema, PersistenceErrorV1Schema } from "@riskflow/core/persistence";
 import {
   SourceFileUploadRequestV1Schema,
+  MonitoringDeliveryCommandV1Schema,
+  MonitoringDeliveryReceiptV1Schema,
   SourceFileUploadResultV1Schema,
   SourceProcessingQueryV1Schema,
   SourceProcessingReadResultV1Schema,
@@ -20,6 +51,7 @@ import {
   type SourceIngestionPortV1,
   type MonitoringWorkspacePortV1,
 } from "@riskflow/contracts/engineering-workspace";
+import type { MonitoringDeliveryPortV1 } from "@riskflow/core/engineering-data/monitoring";
 import type {
   SourceFileUploadPortV1,
   SourceImportsPortV1,
@@ -27,10 +59,16 @@ import type {
 } from "@riskflow/core/engineering-data/context-source";
 import {
   SourceImportCommandV1Schema,
+  MaterialImportCommandV1Schema,
+  MaterialImportQueryV1Schema,
+  MaterialImportResultV1Schema,
+  type MaterialImportsPortV1,
   SourceImportQueryV1Schema,
   SourceImportResultV1Schema,
   SourceDocumentQueryV1Schema,
   SourceDocumentResultV1Schema,
+  MaterialDocumentQueryV1Schema,
+  MaterialDocumentResultV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import type { SourceProcessingPortV1 } from "@riskflow/core/engineering-data/context-source";
 
@@ -530,6 +568,15 @@ export type QualityProjectionCandidateSelectionV1 =
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
 export interface ApiPortsV1 {
+  readonly materialCatalog?: Pick<MaterialCatalogReaderV1, "read">;
+  readonly materialCommands?: Pick<MaterialLibraryCommandServiceV1, "execute">;
+  readonly materialAdoptions?: Pick<ProjectMaterialAdoptionServiceV1, "execute">;
+  readonly materialAdoptionRead?: Pick<ProjectMaterialAdoptionServiceV1, "read">;
+  readonly materialDocuments?: MaterialDocumentReadPortV1;
+  readonly materialImports?: MaterialImportsPortV1;
+  readonly monitoringDeliveries?: MonitoringDeliveryPortV1;
+  readonly ruleFactReview?: RuleFactReviewPortV1;
+  readonly ruleCompilation?: RuleCompilationHttpPortV1;
   readonly monitoringWorkspace?: MonitoringWorkspacePortV1;
   readonly sourceImports?: SourceImportsPortV1;
   readonly sourceIngestion?: SourceIngestionPortV1;
@@ -1698,7 +1745,7 @@ export const mapHttpError = (input: {
   readonly now: Date;
 }): HttpFailureV1 => {
   if (input.error instanceof HttpTransportError) return input.error.failure;
-  if (input.error instanceof MaterialError) {
+  if (input.error instanceof MaterialError || input.error instanceof RuleFactReviewError) {
     if (input.error.code === "AUTHORIZATION_DENIED") return notFound(input.requestId, input.now);
     return failure({
       status: input.error.code === "STALE_VERSION" ? 409 : 422,
@@ -1932,6 +1979,19 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "rule-compilation-command"
+  | "rule-compilation-query"
+  | "material-import-command"
+  | "material-import-query"
+  | "material-catalog-query"
+  | "material-library-command"
+  | "material-adoption-command"
+  | "material-adoption-query"
+  | "material-document-query"
+  | "monitoring-delivery-command"
+  | "monitoring-delivery-query"
+  | "rule-fact-query"
+  | "rule-fact-revision"
   | "source-ingestion-command"
   | "source-ingestion-query"
   | "monitoring-workspace-query"
@@ -1968,6 +2028,154 @@ export type HttpSystemRouteEntryV1 = Readonly<{
 }>;
 
 export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = Object.freeze([
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/rule-compilation",
+    kind: "rule-compilation-command" as const,
+    operationId: "rule-compilation.execute",
+    requestSchema: RuleCompilationCommandV1Schema,
+    resultSchema: RuleCompilationCommandResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["ruleCompilation"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/projects/:projectId/rule-compilation",
+    kind: "rule-compilation-query" as const,
+    operationId: "rule-compilation.read",
+    requestSchema: RuleCompilationQueryV1Schema,
+    resultSchema: RuleCompilationResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["ruleCompilation"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/material-library/source-imports",
+    kind: "material-import-command" as const,
+    operationId: "material-imports.execute",
+    requestSchema: MaterialImportCommandV1Schema,
+    resultSchema: MaterialImportResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialImports"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/material-library/source-imports",
+    kind: "material-import-query" as const,
+    operationId: "material-imports.read",
+    requestSchema: MaterialImportQueryV1Schema,
+    resultSchema: MaterialImportResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialImports"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/projects/:projectId/material-adoptions",
+    kind: "material-adoption-query" as const,
+    operationId: "material-adoptions.read",
+    requestSchema: ProjectMaterialAdoptionQueryV1Schema,
+    resultSchema: ProjectMaterialAdoptionResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialAdoptionRead"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/material-library/materials/:id/originals/:versionId",
+    kind: "material-document-query" as const,
+    operationId: "material-library.document",
+    requestSchema: MaterialDocumentQueryV1Schema,
+    resultSchema: MaterialDocumentResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialDocuments"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/material-library/commands",
+    kind: "material-library-command" as const,
+    operationId: "material-library.execute",
+    requestSchema: MaterialCommandV1Schema,
+    resultSchema: AtomicCommitReceiptV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialCommands"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/monitoring-deliveries",
+    kind: "monitoring-delivery-command" as const,
+    operationId: "monitoring-deliveries.submit",
+    requestSchema: MonitoringDeliveryCommandV1Schema,
+    resultSchema: MonitoringDeliveryReceiptV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["monitoringDeliveries"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/projects/:projectId/monitoring-deliveries/:deliveryId",
+    kind: "monitoring-delivery-query" as const,
+    operationId: "monitoring-deliveries.read",
+    resultSchema: MonitoringDeliveryReceiptV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["monitoringDeliveries"] as const,
+  }),
+  Object.freeze({
+    method: "GET" as const,
+    path: "/api/v1/material-library/materials",
+    kind: "material-catalog-query" as const,
+    operationId: "material-library.read",
+    requestSchema: MaterialCatalogQueryV1Schema,
+    resultSchema: MaterialCatalogPageV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialCatalog"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/material-adoptions",
+    kind: "material-adoption-command" as const,
+    operationId: "material-adoptions.execute",
+    requestSchema: ProjectMaterialAdoptionCommandV1Schema,
+    resultSchema: AtomicCommitReceiptV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["materialAdoptions"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/rule-facts/queries",
+    kind: "rule-fact-query" as const,
+    operationId: "rule-facts.read",
+    requestSchema: RuleFactReviewQueryV1Schema,
+    resultSchema: z.strictObject({
+      kind: z.literal("succeeded"),
+      result: RuleFactReviewResultV1Schema,
+    }),
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["ruleFactReview"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/rule-facts/revisions",
+    kind: "rule-fact-revision" as const,
+    operationId: "rule-facts.revise",
+    requestSchema: RuleFactRevisionCommandV1Schema,
+    resultSchema: z.strictObject({
+      kind: z.literal("succeeded"),
+      result: RuleFactRevisionResultV1Schema,
+    }),
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["ruleFactReview"] as const,
+  }),
   Object.freeze({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/monitoring-workspace/queries",
@@ -2306,6 +2514,45 @@ const operationFor = (entry: HttpRouteEntryV1 | HttpSystemRouteEntryV1): OpenApi
   const systemKind = "kind" in entry ? entry.kind : undefined;
   const isSse = systemKind === "sse";
   const parameters = pathParameters(entry.path);
+  if (systemKind === "rule-compilation-query")
+    parameters.push({
+      name: "query",
+      in: "query",
+      required: true,
+      content: {
+        [HTTP_JSON_MEDIA_TYPE_V1]: { schema: asJsonSchema(RuleCompilationQueryV1Schema) },
+      },
+    });
+  if (
+    systemKind === "material-adoption-query" ||
+    systemKind === "material-document-query" ||
+    systemKind === "material-import-query"
+  ) {
+    const query = asJsonSchema(entry.requestSchema!) as {
+      oneOf?: Array<{ properties: Record<string, unknown>; required?: string[] }>;
+      anyOf?: Array<{ properties: Record<string, unknown>; required?: string[] }>;
+    };
+    const branches = query.oneOf ?? query.anyOf ?? [];
+    const names = new Set(branches.flatMap((branch) => Object.keys(branch.properties)));
+    for (const name of names)
+      parameters.push({
+        name,
+        in: "query",
+        required: branches.every((branch) => branch.required?.includes(name)),
+        schema: {
+          anyOf: branches.flatMap((branch) =>
+            branch.properties[name] ? [branch.properties[name]] : [],
+          ),
+        },
+      });
+  }
+  if (systemKind === "material-catalog-query") {
+    const querySchema = asJsonSchema(MaterialCatalogQueryV1Schema) as {
+      properties: Record<string, unknown>;
+    };
+    for (const [name, schema] of Object.entries(querySchema.properties))
+      parameters.push({ name, in: "query", required: false, schema });
+  }
   if (systemKind === "member-projects")
     parameters.push({
       name: "cursor",
@@ -2370,6 +2617,13 @@ const operationFor = (entry: HttpRouteEntryV1 | HttpSystemRouteEntryV1): OpenApi
                     : {
                         content: {
                           [HTTP_JSON_MEDIA_TYPE_V1]: { schema: asJsonSchema(entry.resultSchema) },
+                          ...(systemKind === "material-document-query"
+                            ? {
+                                "application/octet-stream": {
+                                  schema: { type: "string", format: "binary" },
+                                },
+                              }
+                            : {}),
                         },
                       }),
               },

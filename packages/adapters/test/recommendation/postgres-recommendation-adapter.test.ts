@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
 import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
 import type { RecommendationTodoCandidatesInputV1 } from "../../src/recommendation/index.js";
+import { MeasureCandidateSetV1Schema, failRecommendation } from "@riskflow/core/recommendation";
 import * as recommendationMigration from "../../src/postgres/migrations/warning-response/deliver-response-recommendation/000045_response_recommendation.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import {
@@ -72,6 +73,170 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     });
     return { opened, queryResultRef, agent };
   };
+
+  pgIt("多预警各自固定原评估规则依据，冲突和撤权不形成正式建议", async () => {
+    let mode: "satisfied" | "conflict" | "denied" = "satisfied";
+    const reads: { input: unknown; record: unknown }[] = [];
+    const constraints: { input: unknown; record: unknown; basis: unknown }[] = [];
+    // 只合成工程规则窄读；预警、候选、三项校验、C04/C07/C03和正式建议仍走真实实现。
+    const ruleBasis: NonNullable<Parameters<typeof startRecommendationFixture>[1]> = {
+      readProjectRuleBasis: async (input) => {
+        reads.push({ input: input.inputSnapshotRef, record: input.assessmentRecordRef });
+        return {
+          kind: "governed",
+          runRef: {
+            kind: "workflow-run",
+            reference: {
+              entityId: `synthetic-run:${input.assessmentRecordRef!.reference.entityId}`,
+              versionId: "7",
+            },
+          },
+          inputSnapshotRef: input.inputSnapshotRef,
+          bindings: [
+            {
+              scopeId: "scope",
+              releaseRef: {
+                kind: "knowledge-release",
+                reference: {
+                  entityId: `synthetic-rule:${input.assessmentRecordRef!.reference.entityId}`,
+                  versionId: "1",
+                },
+              },
+              documentRef: {
+                kind: "content-artifact",
+                reference: { entityId: "synthetic-rule-document", versionId: "1" },
+              },
+            },
+          ],
+        };
+      },
+      readProjectRuleConstraints: async (input) => {
+        constraints.push({
+          input: input.inputSnapshotRef,
+          record: input.assessmentRecordRef,
+          basis: input.basis,
+        });
+        if (mode === "denied")
+          failRecommendation(
+            "recommendation-authorization-required",
+            input.assessmentRecordRef!,
+            "AUTHORIZATION_DENIED",
+          );
+        return mode === "satisfied"
+          ? []
+          : [
+              {
+                scopeId: "scope",
+                releaseRef:
+                  input.basis.kind === "governed"
+                    ? input.basis.bindings[0]!.releaseRef
+                    : {
+                        kind: "knowledge-release",
+                        reference: { entityId: "unreachable", versionId: "1" },
+                      },
+                ruleRef: { entityId: "synthetic-candidate-rule", versionId: "2" },
+                context: {
+                  subject: {
+                    kind: "risk-event",
+                    riskInput: {
+                      kind: "external-risk-event",
+                      reference: { entityId: "synthetic-subject", versionId: "1" },
+                    },
+                  },
+                  spatialScopeRef: {
+                    kind: "spatial-scope",
+                    reference: { entityId: "scope", versionId: "1" },
+                  },
+                  applicabilitySnapshotRef: {
+                    kind: "applicability-metadata-snapshot",
+                    reference: { entityId: "synthetic-applicability", versionId: "1" },
+                  },
+                },
+                requirementIds: [],
+                status: "violated",
+                reasonCodes: [],
+                blocksCandidate: true,
+              },
+            ];
+      },
+    };
+    const state = await startRecommendationFixture("covered", ruleBasis);
+    try {
+      for (const scenario of ["satisfied", "conflict", "denied"] as const) {
+        mode = scenario;
+        const { queryResultRef, agent } = await freezeAndBind({
+          prefix: `c27-rule-${scenario}`,
+          assessments: 2,
+          state,
+        });
+        const row = await state.db
+          .selectFrom("business.measure_candidate_queries")
+          .select("candidate_set_payload")
+          .where("query_result_id", "=", queryResultRef.reference.entityId)
+          .executeTakeFirstOrThrow();
+        const frozen = MeasureCandidateSetV1Schema.parse(row.candidate_set_payload);
+        expect(
+          new Set(frozen.warnings.map((warning) => warning.assessmentRecordRef.reference.entityId))
+            .size,
+        ).toBe(2);
+        for (const warning of frozen.warnings) {
+          expect(warning.projectRuleBasis).toMatchObject({
+            inputSnapshotRef: warning.assessmentInputSnapshotRef,
+            runRef: {
+              reference: {
+                entityId: `synthetic-run:${warning.assessmentRecordRef.reference.entityId}`,
+              },
+            },
+          });
+          expect(reads).toContainEqual({
+            input: warning.assessmentInputSnapshotRef,
+            record: warning.assessmentRecordRef,
+          });
+        }
+        const before = await state.countRows("response_recommendations");
+        const checksBefore = constraints.length;
+        const result = await state.validateAndRecord({
+          commandId: `c27-rule-${scenario}:record`,
+          recommendationCandidateRef: agent.candidateRef!,
+          siteContextRef: state.siteContextRef,
+        });
+        if (scenario === "satisfied") {
+          expect(result).toMatchObject({ kind: "succeeded", result: { kind: "recorded" } });
+          if (result.kind === "succeeded" && result.result.kind === "recorded") {
+            const invocationId = "c27-rule-report-origins";
+            const authorization = await state.c26.readAuthorization(invocationId);
+            expect(
+              await state.adapter.readRuleAssessmentRefs({
+                projectId: state.projectId,
+                actorId: state.managerId,
+                requestedAt: authorization.decidedAt,
+                invocationId,
+                authorization,
+                responseRecommendationRef: result.result.responseRecommendationRef,
+              }),
+            ).toEqual(frozen.warnings.map((warning) => warning.assessmentRecordRef));
+          }
+        } else {
+          expect(result).toMatchObject(
+            scenario === "conflict"
+              ? { kind: "succeeded", result: { kind: "waiting-review" } }
+              : { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } },
+          );
+          expect(await state.countRows("response_recommendations")).toBe(before);
+        }
+        if (scenario !== "denied")
+          for (const warning of frozen.warnings)
+            expect(constraints).toContainEqual({
+              input: warning.assessmentInputSnapshotRef,
+              record: warning.assessmentRecordRef,
+              basis: warning.projectRuleBasis,
+            });
+        else expect(constraints.slice(checksBefore)).toHaveLength(1);
+      }
+    } finally {
+      await state.close();
+    }
+  });
 
   pgIt("多预警冻结同一任务的候选，后续预警归集不改写旧候选集", async () => {
     const state = fixture!;

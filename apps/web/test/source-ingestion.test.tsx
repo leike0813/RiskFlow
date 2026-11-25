@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import type {
+  MonitoringDeliveryReceiptV1,
   SourceIngestionPlanV1,
   SourceIngestionWorkspaceV1,
 } from "@riskflow/contracts/engineering-workspace";
@@ -12,12 +14,22 @@ import {
   sourceColumnViews,
 } from "../src/pages/SourceIngestionReview";
 import {
+  buildMonitoringDeliveryInput,
+  buildMonitoringDeliveryPlan,
   buildMonitoringPreparedImportRequest,
   localDateTimeToIso,
+  MonitoringDeliveryReceiptView,
   monitoringGroupFromPreviewPoint,
   monitoringPointIdsFromPreview,
+  type MonitoringDeliveryDraftV1,
 } from "../src/pages/MonitoringImport";
-import { prepareCommitPreparedMonitoringImportCommand } from "../src/api/monitoringWorkspace";
+import {
+  prepareCommitPreparedMonitoringImportCommand,
+  prepareMonitoringDeliveryCommand,
+  readMonitoringDelivery,
+  sendMonitoringDelivery,
+} from "../src/api/monitoringWorkspace";
+import type { MonitoringSeriesItemView } from "../src/api/operations";
 
 const table = {
   sourceKey: "reading",
@@ -257,5 +269,241 @@ describe("监测导入的整理结果接入", () => {
     if (command.command.payload.kind !== "commit-prepared-import") return;
     expect(command.command.payload.jobId).toBe("11111111-1111-4111-8111-111111111111");
     expect(command.command.payload.input.workspaceRef.reference.versionId).toBe("4");
+  });
+});
+
+const deliverySeries: MonitoringSeriesItemView = {
+  monitoringSeriesRef: {
+    kind: "monitoring-series",
+    reference: { entityId: "series-1", versionId: "3" },
+  },
+  monitoringIndicator: "地表沉降",
+  monitoringObject: "地表沉降",
+  canonicalUnit: "mm",
+  spatialScopeRef: {
+    kind: "spatial-scope",
+    reference: { entityId: "scope-1", versionId: "2" },
+  },
+  batchCount: 1,
+};
+
+const deliveryDraft = (
+  overrides: Partial<MonitoringDeliveryDraftV1> = {},
+): MonitoringDeliveryDraftV1 => ({
+  mode: "manual",
+  series: deliverySeries,
+  recordKey: "row-1",
+  observedAt: "2026-11-13T09:00",
+  value: "12.5",
+  unit: "mm",
+  availableAt: "2026-11-13T09:05",
+  reportedQuality: "人工复核",
+  sourceEntityId: "",
+  sourceVersionId: "",
+  originalDeliveryKey: "",
+  ...overrides,
+});
+
+describe("监测标准交付入口", () => {
+  it("手工来源只提交真实观测，不带记录人、登记时间或文件证据", () => {
+    const built = buildMonitoringDeliveryInput(deliveryDraft());
+    expect(built.kind).toBe("valid");
+    if (built.kind !== "valid") return;
+    expect(built.sourceRef).toEqual({ kind: "manual" });
+    expect(built.observations[0]).toMatchObject({
+      recordKey: "row-1",
+      monitoringSeriesRef: {
+        kind: "monitoring-series",
+        reference: { entityId: "series-1", versionId: "3" },
+      },
+      value: 12.5,
+      unit: "mm",
+      quality: { availableAt: "2026-11-13T01:05:00.000Z" },
+    });
+
+    const prepared = prepareMonitoringDeliveryCommand("project-1", {
+      sourceRef: built.sourceRef,
+      observations: built.observations,
+    });
+    expect(prepared.command.delivery.sourceRef).toEqual({ kind: "manual" });
+    expect(prepared.command.delivery.observations[0]?.evidenceReferences).toEqual([
+      {
+        kind: "manual",
+        deliveryRef: {
+          kind: "monitoring-delivery",
+          reference: {
+            entityId: prepared.command.delivery.deliveryId,
+            versionId: "1",
+          },
+        },
+        recordKey: "row-1",
+      },
+    ]);
+    expect(JSON.stringify(prepared.command)).not.toContain("sourceVersionRef");
+    expect(JSON.stringify(prepared.command)).not.toContain("recordedBy");
+  });
+
+  it("接口来源保留真实上游引用与原始交付键", () => {
+    const built = buildMonitoringDeliveryInput(
+      deliveryDraft({
+        mode: "interface",
+        sourceEntityId: "upstream-source",
+        sourceVersionId: "7",
+        originalDeliveryKey: "upstream-key-1",
+      }),
+    );
+    expect(built.kind).toBe("valid");
+    if (built.kind !== "valid") return;
+    expect(built.sourceRef).toEqual({
+      kind: "interface",
+      sourceRef: { entityId: "upstream-source", versionId: "7" },
+      originalDeliveryKey: "upstream-key-1",
+    });
+
+    const prepared = prepareMonitoringDeliveryCommand("project-1", {
+      sourceRef: built.sourceRef,
+      observations: built.observations,
+    });
+    expect(prepared.command.delivery.observations[0]?.evidenceReferences[0]).toMatchObject({
+      kind: "interface",
+      sourceRef: { entityId: "upstream-source", versionId: "7" },
+      recordKey: "row-1",
+    });
+  });
+
+  it("缺序列、非有限值或缺上游键时不产出可提交命令", () => {
+    const missingSeries = buildMonitoringDeliveryInput(deliveryDraft({ series: undefined }));
+    expect(missingSeries.kind).toBe("invalid");
+    const infiniteValue = buildMonitoringDeliveryInput(deliveryDraft({ value: "Infinity" }));
+    expect(infiniteValue.kind).toBe("invalid");
+    const missingUpstream = buildMonitoringDeliveryInput(deliveryDraft({ mode: "interface" }));
+    expect(missingUpstream.kind).toBe("invalid");
+  });
+
+  it("确认计划冻结已预览的身份与输入，构造计划不产生写入", () => {
+    const built = buildMonitoringDeliveryInput(deliveryDraft());
+    if (built.kind !== "valid") throw new Error("交付输入无效");
+    const prepared = prepareMonitoringDeliveryCommand("project-1", {
+      sourceRef: built.sourceRef,
+      observations: built.observations,
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const plan = buildMonitoringDeliveryPlan({
+      scope: {
+        kind: "project",
+        projectId: "project-1",
+        contextRevision: 3,
+        sessionRef: { entityId: "session-1", versionId: "1" },
+      },
+      series: deliverySeries,
+      prepared,
+      mode: "manual",
+      recordKey: "row-1",
+      value: "12.5",
+      unit: "mm",
+    });
+    expect(plan.commandId).toBe(prepared.command.commandId);
+    expect(plan.idempotencyKey).toBe(prepared.command.idempotencyKey);
+    expect(plan.request.command.delivery.observations[0]?.recordKey).toBe("row-1");
+    expect(plan.targets[0]).toEqual({
+      kind: "monitoring-series",
+      reference: { entityId: "series-1", versionId: "3" },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("提交后按逐序列回执呈现，部分失败不显示成整批成功", async () => {
+    const receipt: MonitoringDeliveryReceiptV1 = {
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: "delivery-1", versionId: "1" },
+      },
+      sourceRef: { kind: "manual", recordedBy: "actor-1", recordedAt: "2026-11-13T01:10:00.000Z" },
+      recordedBy: "actor-1",
+      recordedAt: "2026-11-13T01:10:00.000Z",
+      sequences: [
+        {
+          monitoringSeriesRef: {
+            kind: "monitoring-series",
+            reference: { entityId: "series-1", versionId: "3" },
+          },
+          status: "succeeded",
+          monitoringBatchRefs: [
+            { kind: "monitoring-batch", reference: { entityId: "batch-1", versionId: "1" } },
+          ],
+        },
+        {
+          monitoringSeriesRef: {
+            kind: "monitoring-series",
+            reference: { entityId: "series-2", versionId: "1" },
+          },
+          status: "failed",
+          monitoringBatchRefs: [],
+          errorCode: "BUSINESS_BLOCKED",
+        },
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(receipt), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const built = buildMonitoringDeliveryInput(deliveryDraft());
+    if (built.kind !== "valid") throw new Error("交付输入无效");
+    const prepared = prepareMonitoringDeliveryCommand("project-1", {
+      sourceRef: built.sourceRef,
+      observations: built.observations,
+    });
+    const received = await sendMonitoringDelivery(prepared);
+    expect(received.sequences.map((item) => item.status)).toEqual(["succeeded", "failed"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe("/api/v1/projects/project-1/monitoring-deliveries");
+    expect(init?.method).toBe("POST");
+
+    const markup = renderToStaticMarkup(<MonitoringDeliveryReceiptView receipt={receipt} />);
+    expect(markup).toContain("部分序列失败");
+    expect(markup).toContain("BUSINESS_BLOCKED");
+    expect(markup).toContain("batch-1@1");
+    expect(markup).toContain("来源：手工录入");
+    expect(markup).not.toContain("交付已登记</span>");
+    fetchMock.mockRestore();
+  });
+
+  it("按精确交付标识读取原回执，不重新提交", async () => {
+    const receipt: MonitoringDeliveryReceiptV1 = {
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: "delivery-1", versionId: "1" },
+      },
+      sourceRef: { kind: "manual", recordedBy: "actor-1", recordedAt: "2026-11-13T01:10:00.000Z" },
+      recordedBy: "actor-1",
+      recordedAt: "2026-11-13T01:10:00.000Z",
+      sequences: [
+        {
+          monitoringSeriesRef: {
+            kind: "monitoring-series",
+            reference: { entityId: "series-1", versionId: "3" },
+          },
+          status: "failed",
+          monitoringBatchRefs: [],
+          errorCode: "BUSINESS_BLOCKED",
+        },
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(receipt), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const loaded = await readMonitoringDelivery("project-1", "delivery-1");
+    expect(loaded).toEqual(receipt);
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe("/api/v1/projects/project-1/monitoring-deliveries/delivery-1");
+    expect(init?.method ?? "GET").toBe("GET");
+    fetchMock.mockRestore();
   });
 });

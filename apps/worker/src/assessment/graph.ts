@@ -40,6 +40,7 @@ import {
   AssessmentBasisReleaseSetRefV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
+  ResumeCauseV1Schema,
   ContentArtifactRefV1Schema,
   EffectForecastRefV1Schema,
   ExecutionRecordRefV1Schema,
@@ -70,7 +71,6 @@ import {
   type ModuleBranchV1,
   type MonitoringSnapshotRefV1,
   type ProjectRevisionRefV1,
-  type RiskAssessmentPortV1,
   type RiskInputVersionRefV1,
   type SpatialScopeRefV1,
   type StageResultRefV1,
@@ -94,6 +94,8 @@ import type {
   AssessmentPreparationContextReaderV1,
   AssessmentRuntimePolicySetProviderV1,
   AssessmentRuntimePolicySetV1,
+  AssessmentRuleAwarePortV1,
+  AssessmentRuleExecutionV1,
 } from "@riskflow/core/risk-assessment/engine";
 import type {
   CalibrationInputSnapshotRefV1,
@@ -349,7 +351,7 @@ export interface AssessmentGraphPortsV1 {
   /** C25 运行策略提供者：只按冻结准备与依据引用解析十项运行策略。 */
   readonly runtimePolicies: AssessmentRuntimePolicySetProviderV1;
   /** C25 确定性评估：指标取值、决策工件与评估记录由其唯一事实源提交。 */
-  readonly riskAssessment: RiskAssessmentPortV1;
+  readonly riskAssessment: AssessmentRuleAwarePortV1;
   /** C26 预警：空触发集合直接收口，不建预警、任务或建议。 */
   readonly warning: Pick<WarningLifecycleServiceV1, "open">;
   /** C27 处置建议：候选、三项校验与正式建议由 C27 唯一决定。 */
@@ -394,7 +396,7 @@ export interface AssessmentGraphRunnerV1 {
   retry(state: AssessmentGraphStateV1, config: LangGraphRunnableConfig): Promise<unknown>;
   recover(
     state: AssessmentGraphStateV1,
-    completedNode: AssessmentStageV1,
+    completedNode: AssessmentStageV1 | "wait",
     config: LangGraphRunnableConfig,
   ): Promise<unknown>;
   getState(config: LangGraphRunnableConfig): Promise<unknown>;
@@ -436,6 +438,9 @@ const channelsAnnotation = Annotation.Root({
   status: Annotation<AssessmentGraphStateV1["status"]>(),
   stage: Annotation<AssessmentGraphStateV1["stage"]>(),
   assessmentInputSnapshotRef: Annotation<AssessmentGraphStateV1["assessmentInputSnapshotRef"]>(),
+  projectRuleSupplementRef: Annotation<AssessmentGraphStateV1["projectRuleSupplementRef"]>(),
+  ruleFactSetRef: Annotation<AssessmentGraphStateV1["ruleFactSetRef"]>(),
+  ruleFactTaskRef: Annotation<AssessmentGraphStateV1["ruleFactTaskRef"]>(),
   acceptedScoringRef: Annotation<AssessmentGraphStateV1["acceptedScoringRef"]>(),
   scoringContextRef: Annotation<AssessmentGraphStateV1["scoringContextRef"]>(),
   waitingRef: Annotation<AssessmentGraphStateV1["waitingRef"]>(),
@@ -493,6 +498,9 @@ const stateAsUpdate = (state: AssessmentGraphStateV1): GraphChannelsV1 => ({
   status: state.status,
   stage: state.stage,
   assessmentInputSnapshotRef: state.assessmentInputSnapshotRef,
+  projectRuleSupplementRef: state.projectRuleSupplementRef,
+  ruleFactSetRef: state.ruleFactSetRef,
+  ruleFactTaskRef: state.ruleFactTaskRef,
   acceptedScoringRef: state.acceptedScoringRef,
   scoringContextRef: state.scoringContextRef,
   waitingRef: state.waitingRef,
@@ -1027,6 +1035,7 @@ interface StageCommitV1 {
   ) => readonly WorkflowGraphLinkV1[];
   readonly runVersionId: string;
   readonly expectedRunVersionId: string | undefined;
+  readonly beforeRegister?: (context: TransactionContextV1) => Promise<void>;
   readonly occurredAt: string;
 }
 
@@ -1215,6 +1224,7 @@ const commitStage = async (
         },
         context,
       );
+      await commit.beforeRegister?.(context);
       for (const row of rows) {
         const outcome = await ports.registrationStore.registerRow(
           { row, occurredAt: commit.occurredAt },
@@ -1274,6 +1284,10 @@ export const readAssessmentCursor = async (input: {
 };
 
 interface CursorPatchV1 {
+  readonly assessmentInputSnapshotRef?: WorkflowGraphRunStateV1["assessmentInputSnapshotRef"];
+  readonly projectRuleSupplementRef?: WorkflowGraphRunStateV1["projectRuleSupplementRef"];
+  readonly ruleFactSetRef?: WorkflowGraphRunStateV1["ruleFactSetRef"];
+  readonly ruleFactTaskRef?: WorkflowGraphRunStateV1["ruleFactTaskRef"];
   readonly scoringContextRef?: WorkflowGraphRunStateV1["scoringContextRef"];
   readonly acceptedScoringRef?: WorkflowGraphRunStateV1["acceptedScoringRef"];
   readonly acceptedRiskRecordRefs?: WorkflowGraphRunStateV1["acceptedRiskRecordRefs"];
@@ -1325,6 +1339,28 @@ const cursorBody = (input: {
     );
   }
   const withoutVersion: Omit<WorkflowGraphRunStateV1, "runVersionId"> = {
+    ...((patch.assessmentInputSnapshotRef ?? previous?.assessmentInputSnapshotRef) === undefined
+      ? {}
+      : {
+          assessmentInputSnapshotRef:
+            patch.assessmentInputSnapshotRef ?? previous?.assessmentInputSnapshotRef,
+        }),
+    ...((patch.projectRuleSupplementRef ?? previous?.projectRuleSupplementRef) === undefined
+      ? {}
+      : {
+          projectRuleSupplementRef:
+            patch.projectRuleSupplementRef ?? previous?.projectRuleSupplementRef,
+        }),
+    ...((patch.ruleFactSetRef ?? previous?.ruleFactSetRef) === undefined
+      ? {}
+      : {
+          ruleFactSetRef: patch.ruleFactSetRef ?? previous?.ruleFactSetRef,
+        }),
+    ...((patch.ruleFactTaskRef ?? previous?.ruleFactTaskRef) === undefined
+      ? {}
+      : {
+          ruleFactTaskRef: patch.ruleFactTaskRef ?? previous?.ruleFactTaskRef,
+        }),
     ...((patch.scoringContextRef ?? previous?.scoringContextRef) === undefined
       ? {}
       : { scoringContextRef: patch.scoringContextRef ?? previous?.scoringContextRef }),
@@ -1421,6 +1457,9 @@ const stageResultRefFor = (input: {
 });
 
 interface StatePatchV1 {
+  readonly projectRuleSupplementRef?: AssessmentGraphStateV1["projectRuleSupplementRef"];
+  readonly ruleFactSetRef?: AssessmentGraphStateV1["ruleFactSetRef"];
+  readonly ruleFactTaskRef?: AssessmentGraphStateV1["ruleFactTaskRef"];
   /** A0 冻结出的真实入口快照：起始种子只在推进到 A1 之前有效。 */
   readonly entrySnapshotRef?: AssessmentGraphStateV1["entrySnapshotRef"];
   readonly assessmentInputSnapshotRef?: AssessmentGraphStateV1["assessmentInputSnapshotRef"];
@@ -1440,6 +1479,7 @@ interface StatePatchV1 {
 }
 
 interface AdvanceInputV1 {
+  readonly beforeRegister?: (context: TransactionContextV1) => Promise<void>;
   readonly ports: AssessmentGraphPortsV1;
   readonly run: AssessmentGraphRunContextV1;
   readonly state: AssessmentGraphStateV1;
@@ -1516,6 +1556,7 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
     bodies,
     runVersionId: cursor.state.runVersionId,
     expectedRunVersionId: input.cursor?.runVersionId,
+    ...(input.beforeRegister ? { beforeRegister: input.beforeRegister } : {}),
     occurredAt,
     rows: (refs, runVersionId) => {
       const runStateRef = artifactRefFrom(refs, runStateArtifactId);
@@ -1575,6 +1616,22 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
   const patch = input.statePatch ?? {};
   const resultRef = patch.resultRef ?? state.resultRef;
   const nextState: AssessmentGraphStateV1 = {
+    ...((patch.projectRuleSupplementRef ?? state.projectRuleSupplementRef) === undefined
+      ? {}
+      : {
+          projectRuleSupplementRef:
+            patch.projectRuleSupplementRef ?? state.projectRuleSupplementRef,
+        }),
+    ...((patch.ruleFactSetRef ?? state.ruleFactSetRef) === undefined
+      ? {}
+      : {
+          ruleFactSetRef: patch.ruleFactSetRef ?? state.ruleFactSetRef,
+        }),
+    ...((patch.ruleFactTaskRef ?? state.ruleFactTaskRef) === undefined
+      ? {}
+      : {
+          ruleFactTaskRef: patch.ruleFactTaskRef ?? state.ruleFactTaskRef,
+        }),
     ...(state.scoringContextRef === undefined
       ? {}
       : { scoringContextRef: state.scoringContextRef }),
@@ -2792,6 +2849,7 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
     stageResult,
     commandKind: "assessment-graph.a2",
     statePatch: { assessmentInputSnapshotRef },
+    cursorPatch: { assessmentInputSnapshotRef },
     links: (stageResultRef) => runStageLink({ run, stage: "A2", occurredAt, stageResultRef }),
   });
 };
@@ -2880,6 +2938,105 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
       links: () => [],
     });
   }
+  if (ports.riskAssessment.inspectRules && state.assessmentInputSnapshotRef) {
+    const requestId = actionIdFor(run, "A3:rule-readiness");
+    const command: Parameters<AssessmentRuleAwarePortV1["evaluate"]>[0] = {
+      kind: "evaluate",
+      commandId: requestId,
+      idempotencyKey: requestId,
+      projectId: run.projectId,
+      actorId: run.actorId,
+      issuedAt: run.issuedAt,
+      authorization: await downstreamAuthorizationFor({
+        ports,
+        run,
+        branch: "risk-assessment.evaluate",
+        invocationId: requestId,
+      }),
+      payload: { assessmentInputSnapshotRef: state.assessmentInputSnapshotRef },
+    };
+    const execution = ruleExecutionFor(run, cursor);
+    const facts = await ports.riskAssessment.prepareRuleFacts?.(command, execution);
+    if (facts?.kind === "task") {
+      if (facts.status === "failed")
+        fail(contractInvalid({ stage: "A3", detailCode: "rule-fact-task-failed", occurredAt }));
+      if (
+        cursor?.ruleFactTaskRef &&
+        sha256CanonicalJson(cursor.ruleFactTaskRef) !== sha256CanonicalJson(facts.agentTaskRef)
+      )
+        fail(
+          contractInvalid({
+            stage: "A3",
+            detailCode: "rule-fact-task-binding-mismatch",
+            occurredAt,
+          }),
+        );
+      if (!cursor?.ruleFactTaskRef)
+        return advance({
+          ports,
+          run,
+          state,
+          stage: "A3",
+          nextStage: "A3",
+          cursor,
+          commandKind: "assessment-graph.rule-fact-task",
+          actionSuffix: "A3:rule-fact-task",
+          cursorPatch: { ruleFactTaskRef: facts.agentTaskRef },
+          statePatch: {
+            ruleFactTaskRef: facts.agentTaskRef,
+            agentTaskRefs: appendRef(state.agentTaskRefs, facts.agentTaskRef),
+          },
+        });
+      if (facts.factSetRef && !cursor.ruleFactSetRef) {
+        if (!ports.riskAssessment.acceptRuleFacts)
+          fail(
+            contractInvalid({
+              stage: "A3",
+              detailCode: "rule-fact-runtime-unavailable",
+              occurredAt,
+            }),
+          );
+        const factSetRef = facts.factSetRef;
+        return advance({
+          ports,
+          run,
+          state,
+          stage: "A3",
+          nextStage: "A3",
+          cursor,
+          commandKind: "assessment-graph.rule-facts",
+          actionSuffix: `A3:rule-facts:${sha256CanonicalJson(factSetRef)}`,
+          cursorPatch: { ruleFactSetRef: factSetRef },
+          statePatch: { ruleFactSetRef: factSetRef },
+          beforeRegister: (transaction) =>
+            ports.riskAssessment.acceptRuleFacts!(
+              command,
+              execution,
+              facts.agentTaskRef,
+              factSetRef,
+              transaction,
+            ),
+        });
+      }
+    }
+    const readiness = await ports.riskAssessment.inspectRules(command, execution);
+    if (!readiness.ready)
+      return waitFor({
+        ports,
+        run,
+        state,
+        stage: "A3",
+        cursor,
+        suffix: `A3:rules:${sha256CanonicalJson(ruleExecutionFor(run, cursor))}`,
+        waitingRef:
+          readiness.waitingForFacts && facts?.kind === "task"
+            ? { kind: "agent-task", agentTaskRef: facts.agentTaskRef }
+            : {
+                kind: "project-rule-check",
+                inputSnapshotRef: state.assessmentInputSnapshotRef,
+              },
+      });
+  }
   if (ports.riskAssessment.scoring !== undefined) {
     const scoringAction = actionIdFor(run, "A3:scoring");
     const authorization = await downstreamAuthorizationFor({
@@ -2892,16 +3049,19 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
       fail(contractInvalid({ stage: "A3", detailCode: "assessment-input-missing", occurredAt }));
     const prepared =
       state.scoringContextRef === undefined
-        ? await ports.riskAssessment.scoring({
-            kind: "prepare-scoring",
-            commandId: scoringAction,
-            idempotencyKey: scoringAction,
-            projectId: run.projectId,
-            actorId: run.actorId,
-            issuedAt: run.issuedAt,
-            authorization,
-            payload: { assessmentInputSnapshotRef: state.assessmentInputSnapshotRef },
-          })
+        ? await ports.riskAssessment.scoring(
+            {
+              kind: "prepare-scoring",
+              commandId: scoringAction,
+              idempotencyKey: scoringAction,
+              projectId: run.projectId,
+              actorId: run.actorId,
+              issuedAt: run.issuedAt,
+              authorization,
+              payload: { assessmentInputSnapshotRef: state.assessmentInputSnapshotRef },
+            },
+            ruleExecutionFor(run, cursor),
+          )
         : {
             kind: "succeeded" as const,
             result: { kind: "prepared" as const, contextRef: state.scoringContextRef },
@@ -3841,6 +4001,18 @@ const headToSummary = async (input: {
   });
 
 /** A3/A4/A5 共用 C25 `evaluate`：同一动作身份重放，返回同一已提交结果。 */
+const ruleExecutionFor = (
+  run: AssessmentGraphRunContextV1,
+  cursor: WorkflowGraphRunStateV1 | undefined,
+): AssessmentRuleExecutionV1 => ({
+  runRef: run.runRef,
+  ...(cursor?.projectRuleSupplementRef
+    ? { projectRuleSupplementRef: cursor.projectRuleSupplementRef }
+    : {}),
+  ...(cursor?.ruleFactSetRef ? { ruleFactSetRef: cursor.ruleFactSetRef } : {}),
+  ...(cursor?.ruleFactTaskRef ? { ruleFactTaskRef: cursor.ruleFactTaskRef } : {}),
+});
+
 const evaluateForRun = async (input: {
   readonly ports: AssessmentGraphPortsV1;
   readonly run: AssessmentGraphRunContextV1;
@@ -3859,28 +4031,31 @@ const evaluateForRun = async (input: {
     );
   }
   const evaluateActionId = actionIdFor(input.run, "evaluate");
-  const evaluated = await input.ports.riskAssessment.evaluate({
-    kind: "evaluate",
-    // 评估身份按运行固定：A3 与 A4 共用它重放同一次确定性评估，重复调用应命中同一回执
-    // 而不是另起一次评估。命令身份与 A3 阶段提交分列，避免撞 `command_receipts` 唯一约束。
-    commandId: evaluateActionId,
-    idempotencyKey: evaluateActionId,
-    projectId: input.run.projectId,
-    actorId: input.run.actorId,
-    issuedAt: input.run.issuedAt,
-    authorization: await downstreamAuthorizationFor({
-      ports: input.ports,
-      run: input.run,
-      branch: "risk-assessment.evaluate",
-      invocationId: evaluateActionId,
-    }),
-    payload: {
-      assessmentInputSnapshotRef,
-      ...(input.state.acceptedScoringRef === undefined
-        ? {}
-        : { acceptedScoringRef: input.state.acceptedScoringRef }),
+  const evaluated = await input.ports.riskAssessment.evaluate(
+    {
+      kind: "evaluate",
+      // 评估身份按运行固定：A3 与 A4 共用它重放同一次确定性评估，重复调用应命中同一回执
+      // 而不是另起一次评估。命令身份与 A3 阶段提交分列，避免撞 `command_receipts` 唯一约束。
+      commandId: evaluateActionId,
+      idempotencyKey: evaluateActionId,
+      projectId: input.run.projectId,
+      actorId: input.run.actorId,
+      issuedAt: input.run.issuedAt,
+      authorization: await downstreamAuthorizationFor({
+        ports: input.ports,
+        run: input.run,
+        branch: "risk-assessment.evaluate",
+        invocationId: evaluateActionId,
+      }),
+      payload: {
+        assessmentInputSnapshotRef,
+        ...(input.state.acceptedScoringRef === undefined
+          ? {}
+          : { acceptedScoringRef: input.state.acceptedScoringRef }),
+      },
     },
-  });
+    ruleExecutionFor(input.run, await readAssessmentCursor(input)),
+  );
   if (evaluated.kind === "waiting") {
     // C25 确定性评估不在本阶段产生等待：等待结果按上游等待收口，不静默重试（design D-03/D-08）。
     fail(
@@ -4247,6 +4422,189 @@ export const createAssessmentGraph = (options: {
           stage: state.stage,
           detailCode: "waiting-reference-missing",
           occurredAt: now,
+        }),
+      );
+    }
+    if (
+      waitingRef.kind === "agent-task" &&
+      waitingRef.agentTaskRef.taskType === "rule-fact-extraction"
+    ) {
+      const parsed = ResumeCauseV1Schema.safeParse(readProperty(resumeValue, "resumeCause"));
+      const ports = options.ports;
+      const causeTask = parsed.success
+        ? parsed.data.kind === "agent-task-completed"
+          ? parsed.data.agentTaskResultRef.agentTaskRef
+          : "agentTaskRef" in parsed.data
+            ? parsed.data.agentTaskRef
+            : undefined
+        : undefined;
+      if (
+        !parsed.success ||
+        !["rule-facts-available", "agent-task-completed", "agent-task-failed"].includes(
+          parsed.data.kind,
+        ) ||
+        !causeTask ||
+        sha256CanonicalJson(causeTask) !== sha256CanonicalJson(waitingRef.agentTaskRef) ||
+        !cursor ||
+        cursor.status !== "waiting" ||
+        state.stage !== "A3" ||
+        !state.assessmentInputSnapshotRef ||
+        sha256CanonicalJson(cursor.ruleFactTaskRef ?? null) !==
+          sha256CanonicalJson(waitingRef.agentTaskRef) ||
+        !ports.riskAssessment.prepareRuleFacts ||
+        !ports.riskAssessment.acceptRuleFacts
+      )
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-fact-resume-binding-mismatch",
+            occurredAt: now,
+          }),
+        );
+      const requestId = actionIdFor(run, "A3:rule-fact-resume");
+      const command: Parameters<AssessmentRuleAwarePortV1["evaluate"]>[0] = {
+        kind: "evaluate",
+        commandId: requestId,
+        idempotencyKey: requestId,
+        projectId: run.projectId,
+        actorId: run.actorId,
+        issuedAt: run.issuedAt,
+        authorization: await downstreamAuthorizationFor({
+          ports,
+          run,
+          branch: "risk-assessment.evaluate",
+          invocationId: requestId,
+        }),
+        payload: { assessmentInputSnapshotRef: state.assessmentInputSnapshotRef },
+      };
+      const execution = ruleExecutionFor(run, cursor);
+      const outcome = await ports.riskAssessment.prepareRuleFacts(command, execution);
+      if (
+        outcome.kind !== "task" ||
+        sha256CanonicalJson(outcome.agentTaskRef) !== sha256CanonicalJson(waitingRef.agentTaskRef)
+      )
+        fail(
+          contractInvalid({
+            stage: "A3",
+            detailCode: "rule-fact-task-binding-mismatch",
+            occurredAt: now,
+          }),
+        );
+      const cause = parsed.data;
+      if (cause.kind === "agent-task-failed") {
+        if (outcome.status !== "failed")
+          fail(
+            contractInvalid({
+              stage: "A3",
+              detailCode: "rule-fact-task-not-failed",
+              occurredAt: now,
+            }),
+          );
+      } else {
+        const factSetRef = outcome.factSetRef;
+        if (
+          !factSetRef ||
+          (cause.kind === "agent-task-completed" &&
+            (outcome.status !== "completed" ||
+              sha256CanonicalJson(outcome.resultRef ?? null) !==
+                sha256CanonicalJson(cause.agentTaskResultRef))) ||
+          (cause.kind === "rule-facts-available" &&
+            sha256CanonicalJson(factSetRef) !== sha256CanonicalJson(cause.factSetRef))
+        )
+          fail(
+            contractInvalid({
+              stage: "A3",
+              detailCode: "rule-fact-result-unavailable",
+              occurredAt: now,
+            }),
+          );
+        return stateAsUpdate(
+          await advance({
+            ports,
+            run,
+            state,
+            stage: "A3",
+            nextStage: "A3",
+            cursor,
+            commandKind: "assessment-graph.rule-facts",
+            actionSuffix: `A3:rule-facts:${sha256CanonicalJson(factSetRef)}`,
+            cursorPatch: { ruleFactSetRef: factSetRef },
+            statePatch: { ruleFactSetRef: factSetRef },
+            beforeRegister: (transaction) =>
+              ports.riskAssessment.acceptRuleFacts!(
+                command,
+                execution,
+                outcome.agentTaskRef,
+                factSetRef,
+                transaction,
+              ),
+          }),
+        );
+      }
+    }
+    if (waitingRef.kind === "project-rule-check") {
+      const parsed = ResumeCauseV1Schema.safeParse(readProperty(resumeValue, "resumeCause"));
+      const ports = options.ports;
+      const snapshotRef = state.assessmentInputSnapshotRef;
+      if (
+        !parsed.success ||
+        parsed.data.kind !== "project-rule-checks-ready" ||
+        !ports.riskAssessment.prepareRuleSupplement ||
+        !ports.riskAssessment.acceptRuleSupplement ||
+        !snapshotRef ||
+        !sameVersionReference(waitingRef.inputSnapshotRef.reference, snapshotRef.reference) ||
+        state.stage !== "A3" ||
+        cursor?.status !== "waiting" ||
+        cursor.lastWaitingRef?.kind !== "project-rule-check"
+      )
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-check-resume-binding-mismatch",
+            occurredAt: now,
+          }),
+        );
+      const requestId = actionIdFor(run, "A3:rule-supplement");
+      const command = {
+        kind: "evaluate" as const,
+        commandId: requestId,
+        idempotencyKey: requestId,
+        projectId: run.projectId,
+        actorId: run.actorId,
+        issuedAt: run.issuedAt,
+        authorization: await downstreamAuthorizationFor({
+          ports,
+          run,
+          branch: "risk-assessment.evaluate",
+          invocationId: requestId,
+        }),
+        payload: { assessmentInputSnapshotRef: snapshotRef },
+      };
+      const execution = ruleExecutionFor(run, cursor);
+      const supplementRef = await ports.riskAssessment.prepareRuleSupplement(
+        command,
+        execution,
+        parsed.data.selections,
+      );
+      return stateAsUpdate(
+        await advance({
+          ports,
+          run,
+          state,
+          stage: "A3",
+          nextStage: "A3",
+          cursor,
+          commandKind: "assessment-graph.rule-supplement",
+          actionSuffix: `A3:rule-supplement:${sha256CanonicalJson(supplementRef)}`,
+          cursorPatch: { projectRuleSupplementRef: supplementRef },
+          statePatch: { projectRuleSupplementRef: supplementRef },
+          beforeRegister: (transaction) =>
+            ports.riskAssessment.acceptRuleSupplement!(
+              command,
+              execution,
+              supplementRef,
+              transaction,
+            ),
         }),
       );
     }

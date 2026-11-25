@@ -224,6 +224,8 @@ export interface RiskFlowGraphRunContextV1 {
         | "business-preparation-ready"
         | "agent-task-completed"
         | "agent-task-failed"
+        | "rule-facts-available"
+        | "project-rule-checks-ready"
         | "review-resolved";
     }
   >;
@@ -239,6 +241,10 @@ export interface RiskFlowGraphRunContextV1 {
 
 /** 恢复值：只携带稳定引用与原因，不携带自由正文（`wait` 节点消费）。 */
 export type RiskFlowResumeValueV1 =
+  | Extract<
+      import("@riskflow/contracts/ports").ResumeCauseV1,
+      { kind: "project-rule-checks-ready" | "rule-facts-available" }
+    >
   | { readonly kind: "agent-task-completed"; readonly agentTaskResultRef: AgentTaskResultRefV1 }
   | { readonly kind: "agent-task-failed"; readonly agentTaskRef: AgentTaskRefV1 }
   | { readonly kind: "review-resolved"; readonly reviewDecisionRef: ReviewDecisionRefV1 }
@@ -1620,6 +1626,10 @@ const aggregateAssessmentSubRuns = async (input: {
   readonly childRunRefs: readonly WorkflowRunRefV1[];
 }): Promise<SubRunAggregateV1> => {
   const { ports, run } = input;
+  const parentWaiting =
+    run.assessmentResumeCause?.kind === "project-rule-checks-ready"
+      ? (await readRiskFlowCursor({ ports, run }))?.lastWaitingRef
+      : undefined;
   const completedRunRefs: WorkflowRunRefV1[] = [];
   const waitings: WaitingRefV1[] = [];
   const evidence: [string, string, string][] = [];
@@ -1652,6 +1662,13 @@ const aggregateAssessmentSubRuns = async (input: {
     const cause = run.assessmentResumeCause;
     const waiting = state.lastWaitingRef;
     const matches =
+      (waiting?.kind === "agent-task" &&
+        cause?.kind === "rule-facts-available" &&
+        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskRef)) ||
+      (waiting?.kind === "project-rule-check" &&
+        cause?.kind === "project-rule-checks-ready" &&
+        parentWaiting?.kind === "project-rule-check" &&
+        refKeyOf(waiting.inputSnapshotRef) === refKeyOf(parentWaiting.inputSnapshotRef)) ||
       (waiting?.kind === "business-preparation" &&
         cause?.kind === "business-preparation-ready" &&
         refKeyOf(waiting.preparationRef) === refKeyOf(cause.preparationRef)) ||

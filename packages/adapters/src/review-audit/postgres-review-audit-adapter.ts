@@ -26,6 +26,8 @@ import {
   validateReviewDecision,
   ReviewRejectionAuditV1Schema,
   ReviewTaskStateV1Schema,
+  ReviewDecisionStateV1Schema,
+  type ReviewDecisionStateV1,
   reviewTaskIdentityKey,
   type ReviewTaskStateV1,
 } from "@riskflow/core/review-audit";
@@ -1580,7 +1582,49 @@ export class PostgresReviewAuditAdapter
     readonly authorization: AuthorizationContextV1;
     readonly reviewTaskRef: ReviewTaskRefV1;
     readonly candidateRef: ContentArtifactRefV1;
-  }): Promise<
+  }) {
+    return this.#readContentCandidateDecision(input, "assessment-scoring");
+  }
+
+  async assertPendingRuleFactRevision(
+    context: TransactionContextV1,
+    input: {
+      projectId: string;
+      reviewTaskRef: ReviewTaskRefV1;
+      candidateRef: ContentArtifactRefV1;
+    },
+  ): Promise<boolean> {
+    const row = await asReviewTransaction(context)
+      .selectFrom("business.review_tasks")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("review_task_id", "=", input.reviewTaskRef.reference.entityId)
+      .where("version_id", "=", input.reviewTaskRef.reference.versionId)
+      .forUpdate()
+      .executeTakeFirst();
+    return (
+      row !== undefined &&
+      row.review_type === "rule-facts" &&
+      row.status === "pending" &&
+      reviewTaskRefEquals(taskFromRow(row).reviewTaskRef, input.reviewTaskRef) &&
+      reviewTargetEquals(taskFromRow(row).reviewTaskRef.targetRef, input.candidateRef)
+    );
+  }
+
+  async readRuleFactDecision(
+    input: Parameters<PostgresReviewAuditAdapter["readAssessmentScoringDecision"]>[0],
+  ) {
+    const result = await this.#readContentCandidateDecision(input, "rule-facts");
+    if (result.status !== "decided") return result;
+    return result.reviewState === undefined
+      ? { status: "unavailable" as const }
+      : { status: "decided" as const, review: result.reviewState };
+  }
+
+  async #readContentCandidateDecision(
+    input: Parameters<PostgresReviewAuditAdapter["readAssessmentScoringDecision"]>[0],
+    reviewType: "assessment-scoring" | "rule-facts",
+  ): Promise<
     | { readonly status: "pending" }
     | {
         readonly status: "decided";
@@ -1589,6 +1633,8 @@ export class PostgresReviewAuditAdapter
         readonly actorId: string;
         readonly requestedBy: string;
         readonly requestedAuthorizationContextRef: AuthorizationContextRefV1;
+        readonly reasonCode: string;
+        readonly reviewState?: ReviewDecisionStateV1;
       }
     | { readonly status: "unavailable" }
   > {
@@ -1660,8 +1706,8 @@ export class PostgresReviewAuditAdapter
       const waitingRunRef = storedWaitingRunRef.data;
       if (
         task.project_id !== input.projectId ||
-        task.review_type !== "assessment-scoring" ||
-        taskRef.reviewType !== "assessment-scoring" ||
+        task.review_type !== reviewType ||
+        taskRef.reviewType !== reviewType ||
         task.target_kind !== "content-artifact" ||
         task.review_task_id !== taskRef.reference.entityId ||
         task.version_id !== taskRef.reference.versionId ||
@@ -1669,7 +1715,7 @@ export class PostgresReviewAuditAdapter
         task.target_version_id !== candidateRef.reference.versionId ||
         task.waiting_run_entity_id !== waitingRunRef.reference.entityId ||
         task.waiting_run_version_id !== waitingRunRef.reference.versionId ||
-        inputTaskRef.data.reviewType !== "assessment-scoring" ||
+        inputTaskRef.data.reviewType !== reviewType ||
         !reviewTaskRefEquals(taskRef, inputTaskRef.data) ||
         !reviewTargetEquals(taskRef.targetRef, candidateRef) ||
         !reviewTargetEquals(taskRef.targetRef, inputCandidateRef.data) ||
@@ -1700,6 +1746,13 @@ export class PostgresReviewAuditAdapter
           "review_decision_ref",
           "waiting_run_ref",
           "actor_ref",
+          "reason_code",
+          "validation_snapshot_ref",
+          "evidence_snapshot_ref",
+          "review_policy_ref",
+          "authorization_context_ref",
+          "recorded_at",
+          "persisted_at",
           "decided_at",
         ])
         .where("project_id", "=", input.projectId)
@@ -1737,10 +1790,10 @@ export class PostgresReviewAuditAdapter
       }
       if (
         decisionRow.project_id !== input.projectId ||
-        decisionRow.review_type !== "assessment-scoring" ||
+        decisionRow.review_type !== reviewType ||
         decisionRow.review_decision_id !== storedDecisionRef.data.reference.entityId ||
         decisionRow.version_id !== storedDecisionRef.data.reference.versionId ||
-        decision.data.reviewType !== "assessment-scoring" ||
+        decision.data.reviewType !== reviewType ||
         !versionedRefEquals(storedDecisionRef.data, taskDecisionRef.data) ||
         !reviewTaskRefEquals(decisionTaskRef.data, taskRef) ||
         !versionedRefEquals(decisionTargetRef.data, candidateRef) ||
@@ -1756,6 +1809,28 @@ export class PostgresReviewAuditAdapter
         actorId: actorId.data,
         requestedBy: requestedBy.data,
         requestedAuthorizationContextRef: requestedAuthorizationContextRef.data,
+        reasonCode: decisionRow.reason_code,
+        ...(reviewType === "rule-facts"
+          ? {
+              reviewState: ReviewDecisionStateV1Schema.parse({
+                reviewDecisionRef: storedDecisionRef.data,
+                reviewTaskRef: decisionTaskRef.data,
+                projectId: input.projectId,
+                targetRef: decisionTargetRef.data,
+                decision: decision.data,
+                reasonCode: decisionRow.reason_code,
+                validationSnapshotRef: decisionRow.validation_snapshot_ref,
+                evidenceSnapshotRef: decisionRow.evidence_snapshot_ref,
+                waitingRunRef: decisionWaitingRunRef.data,
+                reviewPolicyRef: decisionRow.review_policy_ref,
+                actorRef: actorId.data,
+                authorizationContextRef: decisionRow.authorization_context_ref,
+                decidedAt: asIso(decisionRow.decided_at),
+                recordedAt: asIso(decisionRow.recorded_at),
+                persistedAt: asIso(decisionRow.persisted_at),
+              }),
+            }
+          : {}),
       };
     } catch {
       return { status: "unavailable" };

@@ -1,4 +1,6 @@
 import type { ContentArtifactRefV1 } from "@riskflow/contracts/ports";
+import type { SourceSegmentLocatorV1 } from "@riskflow/core/engineering-data/context-source";
+import type { MaterialParseResultRefV1, OwnerScopeV2 } from "@riskflow/contracts/common";
 import type {
   ArtifactManifestReaderV1,
   ArtifactReadHandleV1,
@@ -10,6 +12,8 @@ import {
   type MaterialReadRequestV1,
   type MaterialReadResultV1,
   type MaterialPublicationLookupV1,
+  type MaterialDocumentReadPortV1,
+  type MaterialReadStoreV1,
 } from "@riskflow/core/materials";
 import {
   PersistedStructuredDocumentJsonLdSchema,
@@ -18,17 +22,74 @@ import {
   type TableFieldV1,
 } from "@riskflow/core/engineering-data/document-conversion";
 import { isDeepStrictEqual } from "node:util";
-import { FileEvidenceReferenceV2Schema } from "@riskflow/contracts/common";
+import {
+  FileEvidenceReferenceV2Schema,
+  MaterialParseResultRefV1Schema,
+} from "@riskflow/contracts/common";
+import {
+  MaterialDocumentQueryV1Schema,
+  MaterialDocumentResultV1Schema,
+} from "@riskflow/contracts/engineering-workspace";
+import {
+  mapStructuredDocumentContentBlocks,
+  pageDocumentBlocks,
+} from "../engineering-data/context-source/source-document-reader.js";
 import type {
   PublishedMaterialRetrievalSourceReaderV2,
   RetrievalMemberSourceV2,
 } from "@riskflow/core/retrieval";
+
+const blockFileEvidence = (
+  block: MaterialTextBlockV2,
+  originalRef: MaterialReadRequestV1["originalRef"],
+  parseResultRef: NonNullable<MaterialReadRequestV1["parseResultRef"]>,
+  field?: TableFieldV1,
+) => {
+  const coordinate = block.coordinate;
+  if (coordinate?.kind === "cell" && !field) throw new TypeError("MATERIAL_TABLE_SOURCE_MISSING");
+  return FileEvidenceReferenceV2Schema.parse({
+    kind: "file",
+    originalRef,
+    parseResultRef,
+    locator: {
+      sourceSegmentId: block.sourceSegmentId,
+      location:
+        coordinate?.kind === "cell"
+          ? {
+              kind: "table",
+              sheet: coordinate.sheet,
+              table: field!.tableId,
+              rowRange: { start: coordinate.row, end: coordinate.row + coordinate.rowSpan - 1 },
+              columnRange: {
+                start: coordinate.column,
+                end: coordinate.column + coordinate.columnSpan - 1,
+              },
+            }
+          : coordinate?.kind === "record"
+            ? {
+                kind: "record",
+                dataset: coordinate.dataset,
+                stableRecordKey: String(coordinate.row),
+              }
+            : {
+                kind: "document",
+                headingPath: block.headingPath,
+                ...(coordinate?.kind === "page" ? { pageNumber: coordinate.pageNumber } : {}),
+              },
+    },
+  });
+};
 
 export class MaterialArtifactReaderV1 {
   constructor(
     private readonly materials: MaterialReaderV1,
     private readonly artifacts: ArtifactStoreV1,
     private readonly readManifest: ArtifactManifestReaderV1,
+    private readonly readLegacySegmentLocator: (
+      ownerScope: OwnerScopeV2,
+      parseResultRef: MaterialParseResultRefV1,
+      sourceSegmentId: string,
+    ) => Promise<SourceSegmentLocatorV1 | undefined>,
   ) {}
 
   async #open(
@@ -121,9 +182,181 @@ export class MaterialArtifactReaderV1 {
       throw new TypeError("MATERIAL_PARSED_DOCUMENT_BINDING_MISMATCH");
     return { material, document };
   }
+
+  async readCompilationSource(request: MaterialReadRequestV1) {
+    const { material, document } = await this.readParsedDocument(request);
+    const block = document.textBlocks.find((item) => item.text.trim() && item.sourceSegmentId);
+    const parse = material.parseResult;
+    if (!block || parse?.status !== "succeeded") throw new MaterialError("BUSINESS_BLOCKED");
+    const locator =
+      document.schemaVersion === "2"
+        ? document.sourceSegments.find(
+            (segment) => segment.sourceSegmentId === block.sourceSegmentId,
+          )?.locator
+        : await this.readLegacySegmentLocator(
+            material.original.ownerScope,
+            parse.parseResultRef,
+            block.sourceSegmentId,
+          );
+    if (!locator) throw new MaterialError("BUSINESS_BLOCKED");
+    return {
+      material,
+      evidence: FileEvidenceReferenceV2Schema.parse({
+        kind: "file",
+        originalRef: material.original.originalRef,
+        parseResultRef: parse.parseResultRef,
+        locator: { sourceSegmentId: block.sourceSegmentId, location: locator },
+      }),
+    };
+  }
+
+  async readFileEvidence(input: {
+    principal: MaterialReadRequestV1["principal"];
+    invocationId: string;
+    evidence: ReturnType<typeof FileEvidenceReferenceV2Schema.parse>;
+  }) {
+    const evidence = FileEvidenceReferenceV2Schema.parse(input.evidence);
+    const { material, document } = await this.readParsedDocument({
+      principal: input.principal,
+      invocationId: input.invocationId,
+      originalRef: evidence.originalRef,
+      parseResultRef: evidence.parseResultRef,
+    });
+    const blocks = document.textBlocks.filter(
+      (block) => block.sourceSegmentId === evidence.locator.sourceSegmentId,
+    );
+    const locator =
+      document.schemaVersion === "2"
+        ? document.sourceSegments.find(
+            (segment) => segment.sourceSegmentId === evidence.locator.sourceSegmentId,
+          )?.locator
+        : await this.readLegacySegmentLocator(
+            material.original.ownerScope,
+            evidence.parseResultRef,
+            evidence.locator.sourceSegmentId,
+          );
+    if (!locator || !isDeepStrictEqual(locator, evidence.locator.location) || !blocks.length)
+      throw new MaterialError("BUSINESS_BLOCKED");
+    return { material, evidence, blocks };
+  }
 }
 
 /** 公共正文从C16精确发布和C04成果读取，不借工程来源身份或当前解析替换。 */
+export class MaterialDocumentReaderV1 implements MaterialDocumentReadPortV1 {
+  constructor(
+    private readonly store: MaterialReadStoreV1,
+    private readonly reader: MaterialReaderV1,
+    private readonly artifacts: MaterialArtifactReaderV1,
+    private readonly publications: MaterialPublicationLookupV1,
+  ) {}
+
+  async #systemOriginal(originalRef: MaterialReadRequestV1["originalRef"]) {
+    const original = await this.store.readOriginal(originalRef);
+    if (original?.ownerScope.kind !== "system") throw new MaterialError("AUTHORIZATION_DENIED");
+    return original;
+  }
+  async openOriginal(input: Parameters<MaterialDocumentReadPortV1["openOriginal"]>[0]) {
+    await this.#systemOriginal(input.originalRef);
+    const read = await this.artifacts.openOriginal({
+      ...input,
+      principal: { sessionToken: input.sessionToken },
+    });
+    return { original: read.material.original, artifact: read.artifact };
+  }
+  async read(input: Parameters<MaterialDocumentReadPortV1["read"]>[0]) {
+    await this.#systemOriginal(input.originalRef);
+    const query = MaterialDocumentQueryV1Schema.parse(input.query);
+    const request = {
+      originalRef: input.originalRef,
+      invocationId: input.invocationId,
+      principal: { sessionToken: input.sessionToken },
+    };
+    if (query.kind === "original") throw new MaterialError("BUSINESS_BLOCKED");
+    if (query.kind === "metadata") {
+      const material = await this.reader.read(request);
+      const [item, metadata, publication] = await Promise.all([
+        this.store.readItem(material.original.materialId),
+        this.store.readMetadata(material.original.materialId),
+        this.publications.readPublicationForOriginal(
+          material.original.materialId,
+          material.original.originalRef,
+        ),
+      ]);
+      return MaterialDocumentResultV1Schema.parse({
+        kind: "metadata",
+        original: material.original,
+        item,
+        metadata,
+        ...(material.parseResult ? { currentParse: material.parseResult } : {}),
+        ...(publication ? { publication } : {}),
+      });
+    }
+    const { cursor, ...selection } = query;
+    const binding = { originalRef: input.originalRef, query: selection };
+    let position: unknown;
+    if (cursor) {
+      try {
+        const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+        if (!isDeepStrictEqual(value.binding, binding)) throw new Error("cursor binding");
+        position = value.position;
+      } catch {
+        throw new MaterialError("BUSINESS_BLOCKED");
+      }
+    }
+    const encode = (position: MaterialParseResultRefV1 | number) =>
+      Buffer.from(JSON.stringify({ binding, position })).toString("base64url");
+    if (query.kind === "parses") {
+      await this.reader.read(request);
+      const after =
+        position === undefined ? undefined : MaterialParseResultRefV1Schema.safeParse(position);
+      if (!this.store.readParseHistory || (after !== undefined && !after.success))
+        throw new MaterialError("BUSINESS_BLOCKED");
+      const items = await this.store.readParseHistory(
+        input.originalRef,
+        after?.success ? after.data : undefined,
+        query.limit + 1,
+      );
+      return MaterialDocumentResultV1Schema.parse({
+        kind: "parses",
+        items: items.slice(0, query.limit),
+        ...(items.length > query.limit
+          ? { nextCursor: encode(items[query.limit - 1]!.parseResultRef) }
+          : {}),
+      });
+    }
+    if (
+      position !== undefined &&
+      (typeof position !== "number" || !Number.isSafeInteger(position) || position < 0)
+    )
+      throw new MaterialError("BUSINESS_BLOCKED");
+    const parseResultRef = {
+      kind: "material-parse-result" as const,
+      reference: { entityId: query.parseResultId, versionId: query.parseResultVersionId },
+    };
+    const { document } = await this.artifacts.readParsedDocument({ ...request, parseResultRef });
+    let blocks = mapStructuredDocumentContentBlocks(document, {
+      ...(query.tableId === undefined ? {} : { tableId: query.tableId }),
+      ...(query.rowOffset === undefined ? {} : { rowOffset: query.rowOffset }),
+    });
+    if (query.tableId && !blocks.length) throw new MaterialError("BUSINESS_BLOCKED");
+    if (query.sourceSegmentId) {
+      const index = blocks.findIndex((block) => block.sourceSegmentId === query.sourceSegmentId);
+      if (index < 0) throw new MaterialError("BUSINESS_BLOCKED");
+      blocks = blocks.slice(index);
+    }
+    const offset = (position as number | undefined) ?? 0;
+    const page = pageDocumentBlocks(blocks, offset, query.limit);
+    return MaterialDocumentResultV1Schema.parse({
+      kind: "content",
+      originalRef: input.originalRef,
+      parseResultRef,
+      blocks: page,
+      totalBlocks: blocks.length,
+      ...(offset + page.length < blocks.length ? { nextCursor: encode(offset + page.length) } : {}),
+    });
+  }
+}
+
 export class MaterialRetrievalSourceReaderV2 implements PublishedMaterialRetrievalSourceReaderV2 {
   constructor(
     private readonly publications: MaterialPublicationLookupV1,
@@ -176,48 +409,14 @@ export class MaterialRetrievalSourceReaderV2 implements PublishedMaterialRetriev
       }
     const evidenceFor = (block: MaterialTextBlockV2) => {
       const coordinate = block.coordinate;
-      if (coordinate?.kind === "cell") {
-        const field = fields.get(gridKey(coordinate.sheet, coordinate.row, coordinate.column));
-        if (!field) throw new TypeError("MATERIAL_TABLE_SOURCE_MISSING");
-        return FileEvidenceReferenceV2Schema.parse({
-          kind: "file",
-          originalRef: source.originalRef,
-          parseResultRef: source.parseResultRef,
-          locator: {
-            sourceSegmentId: block.sourceSegmentId,
-            location: {
-              kind: "table",
-              sheet: coordinate.sheet,
-              table: field.tableId,
-              rowRange: { start: coordinate.row, end: coordinate.row + coordinate.rowSpan - 1 },
-              columnRange: {
-                start: coordinate.column,
-                end: coordinate.column + coordinate.columnSpan - 1,
-              },
-            },
-          },
-        });
-      }
-      return FileEvidenceReferenceV2Schema.parse({
-        kind: "file",
-        originalRef: source.originalRef,
-        parseResultRef: source.parseResultRef,
-        locator: {
-          sourceSegmentId: block.sourceSegmentId,
-          location:
-            coordinate?.kind === "record"
-              ? {
-                  kind: "record",
-                  dataset: coordinate.dataset,
-                  stableRecordKey: String(coordinate.row),
-                }
-              : {
-                  kind: "document",
-                  headingPath: block.headingPath,
-                  ...(coordinate?.kind === "page" ? { pageNumber: coordinate.pageNumber } : {}),
-                },
-        },
-      });
+      return blockFileEvidence(
+        block,
+        source.originalRef,
+        source.parseResultRef,
+        coordinate?.kind === "cell"
+          ? fields.get(gridKey(coordinate.sheet, coordinate.row, coordinate.column))
+          : undefined,
+      );
     };
     const members: { source: RetrievalMemberSourceV2; text: string }[] = [];
     for (const block of document.textBlocks) {

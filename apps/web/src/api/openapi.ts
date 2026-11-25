@@ -109,7 +109,7 @@ export const openApiRouteKey = (route: OpenApiRouteKeyV1): string =>
 
 const pathMatchesTemplate = (template: string, path: string): boolean => {
   const templateParts = template.split("/");
-  const pathParts = path.split("/");
+  const pathParts = path.split(/[?#]/u, 1)[0]!.split("/");
   return (
     templateParts.length === pathParts.length &&
     templateParts.every((part, index) =>

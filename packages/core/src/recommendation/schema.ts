@@ -15,6 +15,7 @@ import {
   KnowledgeQueryResultRefV1Schema,
   MeasureLibraryReleaseRefV1Schema,
   ModuleErrorV1Schema,
+  ProjectRuleExecutionBasisV1Schema,
   RecommendationCandidateRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
   RiskInputVersionRefV1Schema,
@@ -120,6 +121,7 @@ export const RecommendationFrozenWarningV1Schema = z.strictObject({
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
   preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
+  projectRuleBasis: ProjectRuleExecutionBasisV1Schema.optional(),
   riskAcceptanceBasis: RecommendationRiskAcceptanceBasisV1Schema.optional(),
 });
 export type RecommendationFrozenWarningV1 = z.infer<typeof RecommendationFrozenWarningV1Schema>;

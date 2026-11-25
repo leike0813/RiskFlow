@@ -561,6 +561,12 @@ export class PostgresRecommendationContextReader implements RecommendationContex
   readonly #db: Kysely<RecommendationDatabase>;
   readonly #artifactStore: ArtifactStoreV1;
   readonly #basis: AssessmentBasisReleaseSetReaderV1;
+  readonly #ruleBasis:
+    | (import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1 &
+        Partial<
+          import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleConstraintReaderV1
+        >)
+    | undefined;
   readonly #authorizeDownstream: AssessmentDownstreamAuthorizerV1 | undefined;
   readonly #configuration:
     Pick<AssessmentConfigurationGovernancePolicyV1, "resolveConfigurationSet"> | undefined;
@@ -597,6 +603,10 @@ export class PostgresRecommendationContextReader implements RecommendationContex
      * 读出来的依据集合恒为 unavailable。签不出时回落到调用方上下文由 C06 裁决。
      */
     readonly authorizeDownstream?: AssessmentDownstreamAuthorizerV1;
+    readonly ruleBasis?: import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1 &
+      Partial<
+        import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleConstraintReaderV1
+      >;
   }) {
     this.#db = options.db as unknown as Kysely<RecommendationDatabase>;
     this.#artifactStore = options.artifactStore;
@@ -604,6 +614,32 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     this.#configuration = options.configuration;
     this.#runtimePolicies = options.runtimePolicies;
     this.#authorizeDownstream = options.authorizeDownstream;
+    this.#ruleBasis = options.ruleBasis;
+  }
+
+  async readProjectRuleChecks(
+    input: Parameters<NonNullable<RecommendationContextReaderV1["readProjectRuleChecks"]>>[0],
+  ) {
+    const checks = [];
+    for (const warning of input.warnings) {
+      if (warning.projectRuleBasis?.kind !== "governed") continue;
+      if (!this.#ruleBasis?.readProjectRuleConstraints)
+        failRecommendation("measure-candidates-unavailable", warning.warningRecordRef);
+      checks.push({
+        warningRecordRef: warning.warningRecordRef,
+        constraints: await this.#ruleBasis.readProjectRuleConstraints({
+          requestId: `${input.requestId}:${warning.warningRecordRef.reference.entityId}:${warning.warningRecordRef.reference.versionId}`,
+          requestedAt: input.requestedAt,
+          projectId: input.authorization.projectId,
+          actorId: input.authorization.actorId,
+          authorization: input.authorization,
+          inputSnapshotRef: warning.assessmentInputSnapshotRef,
+          assessmentRecordRef: warning.assessmentRecordRef,
+          basis: warning.projectRuleBasis,
+        }),
+      });
+    }
+    return checks;
   }
 
   async readFrozenContext(input: {
@@ -1112,8 +1148,32 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     ) {
       failRecommendation("recommendation-contract-drift", taskTarget);
     }
+    if (inputSnapshot.data.schemaVersion === "3" && !this.#ruleBasis)
+      failRecommendation("measure-candidates-unavailable", taskTarget);
+    const projectRuleBasis = await this.#ruleBasis?.readProjectRuleBasis({
+      requestId: `recommendation-rule-basis:${row.warning_record_id}:${row.warning_version_id}`,
+      requestedAt: authorization.decidedAt,
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      authorization,
+      inputSnapshotRef: {
+        kind: "assessment-input-snapshot",
+        reference: {
+          entityId: row.assessment_input_snapshot_id,
+          versionId: row.assessment_input_snapshot_version_id,
+        },
+      },
+      assessmentRecordRef: {
+        kind: "risk-assessment-record",
+        reference: {
+          entityId: row.assessment_record_id,
+          versionId: row.assessment_record_version_id,
+        },
+      },
+    });
     return {
       warningRef: {
+        ...(projectRuleBasis ? { projectRuleBasis } : {}),
         warningRecordRef: {
           kind: "warning-record",
           reference: { entityId: row.warning_record_id, versionId: row.warning_version_id },
@@ -1907,6 +1967,16 @@ export class PostgresRecommendationAdapter
         selections: candidate.selections,
         validationPolicy,
         siteContext,
+        ...(this.#reader.readProjectRuleChecks
+          ? {
+              projectRuleChecks: await this.#reader.readProjectRuleChecks({
+                requestId: `${valid.commandId}:project-rules`,
+                requestedAt: valid.issuedAt,
+                authorization: verified,
+                warnings: candidateSet.warnings,
+              }),
+            }
+          : {}),
       });
       const validatedAt = this.#nowIso();
       const bindingDigest = sha256CanonicalJson({
@@ -2032,6 +2102,26 @@ export class PostgresRecommendationAdapter
   ): Promise<AtomicCommitV1> {
     const { valid, verified, candidateRef, candidateRow, candidate, candidateSet, outcome } = input;
     const transaction = asTransaction(transactionContext);
+    if (
+      input.recordTarget.kind === "response-recommendation" &&
+      candidateSet.warnings.some((warning) => warning.projectRuleBasis?.kind === "governed")
+    ) {
+      await this.#verify(valid, "warning-response.validate-and-record");
+      if (!this.#reader.readProjectRuleChecks)
+        failRecommendation("measure-candidates-unavailable", candidateRef);
+      const checks = await this.#reader.readProjectRuleChecks({
+        requestId: `${valid.commandId}:commit-rules`,
+        requestedAt: valid.issuedAt,
+        authorization: verified,
+        warnings: candidateSet.warnings,
+      });
+      if (
+        checks.some((check) =>
+          check.constraints.some((result) => result.status === "pending" || result.blocksCandidate),
+        )
+      )
+        failRecommendation("recommendation-validation-rejected", candidateRef);
+    }
     const recordedAt = this.#nowIso();
     const auditEntryId = `audit-${valid.commandId}:recommendation-validation`;
     const reviewTaskRef =
@@ -3311,6 +3401,47 @@ export class PostgresRecommendationAdapter
         reference: { entityId: input.entityId, versionId: row.version_id },
       })),
     };
+  }
+
+  async readRuleAssessmentRefs(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly responseRecommendationRef: import("@riskflow/contracts/ports").ResponseRecommendationRefV1;
+  }) {
+    const verified = await this.#verifyRead(input, "warning-response.read");
+    if (!verified) return undefined;
+    const row = await this.#db
+      .selectFrom("business.response_recommendations as record")
+      .innerJoin("business.recommendation_candidates as candidate", (join) =>
+        join
+          .onRef("candidate.project_id", "=", "record.project_id")
+          .onRef("candidate.candidate_id", "=", "record.candidate_id")
+          .onRef("candidate.version_id", "=", "record.candidate_version_id"),
+      )
+      .innerJoin("business.measure_candidate_queries as query", (join) =>
+        join
+          .onRef("query.project_id", "=", "candidate.project_id")
+          .onRef("query.query_result_id", "=", "candidate.query_result_id")
+          .onRef("query.version_id", "=", "candidate.query_result_version_id"),
+      )
+      .select("query.candidate_set_payload")
+      .where("record.project_id", "=", input.projectId)
+      .where("record.recommendation_id", "=", input.responseRecommendationRef.reference.entityId)
+      .where("record.version_id", "=", input.responseRecommendationRef.reference.versionId)
+      .where(
+        "record.spatial_scope_entity_id",
+        "in",
+        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      )
+      .executeTakeFirst();
+    return row
+      ? MeasureCandidateSetV1Schema.parse(row.candidate_set_payload).warnings.map(
+          (warning) => warning.assessmentRecordRef,
+        )
+      : undefined;
   }
 
   async #verifyRead(

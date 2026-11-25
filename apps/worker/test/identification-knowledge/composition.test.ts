@@ -269,6 +269,7 @@ const startHarness = (behavior: {
   const db = {
     selectFrom(table: string) {
       const query = {
+        innerJoin: () => query,
         selectAll: () => query,
         where: () => query,
         async execute() {
@@ -598,7 +599,10 @@ describe("C17 worker identification knowledge composition root", () => {
       authorization,
     });
     // 空数据库没有已发布配置，结果按领域规则失败；授权通过后确实进入 C16 精确版本读取。
-    expect(result).toMatchObject({ kind: "failed" });
+    expect(result).toMatchObject({
+      kind: "failed",
+      error: { code: "BUSINESS_BLOCKED", blockerKind: "required-release-unavailable" },
+    });
     expect(assessmentPolicyRead).toBe(1);
     expect(scoringPolicyRead).toBe(1);
     expect(harness.verifyRequests).toHaveLength(1);
@@ -606,7 +610,6 @@ describe("C17 worker identification knowledge composition root", () => {
       projectId: PROJECT_ID,
       branch: "knowledge-modeling.assessment-basis",
     });
-    expect(harness.governedReleaseReads).toEqual(["business.knowledge_releases"]);
   });
 
   it("denies governed-release reads before database access when current authorization is too broad", async () => {

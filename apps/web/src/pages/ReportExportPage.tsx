@@ -104,6 +104,7 @@ function ReportExportContent() {
     | {
         readonly kind: "ready";
         readonly itemCount: number;
+        readonly ruleFacts?: ReportPreviewView["ruleFacts"];
         readonly queryType: string;
         readonly source: KindRef;
         readonly scope: ReportPreviewView["scope"];
@@ -202,6 +203,7 @@ function ReportExportContent() {
       setPreviewState({
         kind: "ready",
         itemCount: result.itemCount,
+        ruleFacts: result.ruleFacts,
         queryType: result.queryType,
         source: result.sourceRef,
         scope: result.scope,
@@ -619,6 +621,65 @@ function ReportExportContent() {
                           })),
                         ]}
                       />
+                    )}
+                    {previewState.kind === "ready" && (previewState.ruleFacts?.length ?? 0) > 0 && (
+                      <details>
+                        <summary>工程规则依据</summary>
+                        {previewState.ruleFacts?.map((fact) => (
+                          <div key={JSON.stringify(fact.factRef)}>
+                            <p>{refValue(fact.factRef)}</p>
+                            {fact.projectRuleBases?.map(({ basis, status }) => (
+                              <div key={JSON.stringify(basis)}>
+                                <p>
+                                  {
+                                    {
+                                      current: "当前依据",
+                                      superseded: "已有新版，保留原依据",
+                                      invalidated: "原依据已失效",
+                                      unrecorded: "历史未登记工程规则",
+                                    }[status]
+                                  }
+                                </p>
+                                <Link
+                                  to={projectPath(
+                                    `/${basis.inputSnapshotRef.kind === "identification-input-snapshot" ? "identification" : "assessment"}/runs/${encodeURIComponent(basis.runRef.reference.entityId)}`,
+                                  )}
+                                >
+                                  查看依据运行
+                                </Link>
+                                <TechnicalDetails
+                                  items={[
+                                    { label: "运行", value: refValue(basis.runRef) },
+                                    { label: "输入", value: refValue(basis.inputSnapshotRef) },
+                                    ...(basis.kind === "governed"
+                                      ? basis.bindings.map((binding) => ({
+                                          label: binding.scopeId,
+                                          value: refValue(binding.releaseRef),
+                                        }))
+                                      : []),
+                                    ...(basis.kind === "governed" && basis.projectRuleSupplementRef
+                                      ? [
+                                          {
+                                            label: "核查补充",
+                                            value: refValue(basis.projectRuleSupplementRef),
+                                          },
+                                        ]
+                                      : []),
+                                    ...(basis.kind === "governed" && basis.ruleFactSetRef
+                                      ? [
+                                          {
+                                            label: "运行事实",
+                                            value: refValue(basis.ruleFactSetRef),
+                                          },
+                                        ]
+                                      : []),
+                                  ]}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </details>
                     )}
                     {previewState.kind === "error" && (
                       <p className="rv-fail">

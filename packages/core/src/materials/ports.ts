@@ -75,6 +75,11 @@ export interface MaterialPublicationGovernancePortV1 {
 }
 
 export interface MaterialReadStoreV1 {
+  readParseHistory?(
+    reference: MaterialOriginalRefV1,
+    after: MaterialParseResultRefV1 | undefined,
+    limit: number,
+  ): Promise<readonly MaterialParseResultV1[]>;
   readItem(materialId: string): Promise<MaterialItemV1 | undefined>;
   readOriginal(reference: MaterialOriginalRefV1): Promise<MaterialOriginalV1 | undefined>;
   readMetadata(
@@ -83,6 +88,26 @@ export interface MaterialReadStoreV1 {
   ): Promise<MaterialMetadataRevisionV1 | undefined>;
   readParseResult(reference: MaterialParseResultRefV1): Promise<MaterialParseResultV1 | undefined>;
   readCurrentParse(reference: MaterialOriginalRefV1): Promise<MaterialParseResultV1 | undefined>;
+}
+
+export interface MaterialDocumentReadPortV1 {
+  read(input: {
+    readonly sessionToken: string;
+    readonly invocationId: string;
+    readonly originalRef: MaterialOriginalRefV1;
+    readonly query: Exclude<
+      import("@riskflow/contracts/engineering-workspace").MaterialDocumentQueryV1,
+      { kind: "original" }
+    >;
+  }): Promise<import("@riskflow/contracts/engineering-workspace").MaterialDocumentResultV1>;
+  openOriginal(input: {
+    readonly sessionToken: string;
+    readonly invocationId: string;
+    readonly originalRef: MaterialOriginalRefV1;
+  }): Promise<{
+    readonly original: MaterialOriginalV1;
+    readonly artifact: import("../artifacts/index.js").ArtifactReadHandleV1;
+  }>;
 }
 
 /** 当前发布读取由 C16 提供，解析成果读取不借此替换历史版本。 */
@@ -102,6 +127,12 @@ export interface MaterialPublicationLookupV1 extends MaterialPublicationReaderV1
 }
 
 export interface ProjectMaterialAdoptionStoreV1 {
+  readAdoptions?(input: {
+    readonly projectId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly after?: string;
+    readonly limit: number;
+  }): Promise<readonly ProjectMaterialAdoptionV1[]>;
   readAdoption(
     projectId: string,
     adoptionId: string,
@@ -127,4 +158,36 @@ export interface MaterialCatalogReadStoreV1 {
     ownerScope: OwnerScopeV2,
     query: MaterialCatalogQueryV1,
   ): Promise<MaterialCatalogPageV1>;
+}
+
+export type MaterialDerivedSharingCommandV1 = Omit<MaterialCommandV1, "action"> & {
+  readonly action: Extract<MaterialCommandV1["action"], { kind: "share-derived" }>;
+};
+
+export interface MaterialDerivedSharingPortV1 {
+  execute(input: {
+    readonly sessionToken: string;
+    readonly command: MaterialDerivedSharingCommandV1;
+  }): Promise<AtomicCommitReceiptV1>;
+}
+
+export interface MaterialDerivedSharingStoreV1 {
+  executeSharing(input: {
+    readonly command: MaterialDerivedSharingCommandV1;
+    readonly sourceAuthorization: AuthorizationContextV1;
+    readonly publicAccess: MaterialAccessDecisionV1;
+  }): Promise<AtomicCommitReceiptV1>;
+}
+
+export interface MaterialDerivedSourcePublicationPortV1 {
+  readPublishedArtifactReleases(input: {
+    readonly projectId: string;
+    readonly artifactRef: ContentArtifactRefV1;
+    readonly transaction?: TransactionContextV1;
+  }): Promise<readonly KnowledgeReleaseRefV1[]>;
+  areReleasesActive(input: {
+    readonly projectId: string;
+    readonly releaseRefs: readonly KnowledgeReleaseRefV1[];
+    readonly transaction?: TransactionContextV1;
+  }): Promise<boolean>;
 }

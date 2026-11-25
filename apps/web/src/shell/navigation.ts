@@ -13,7 +13,7 @@ export type WebNavigationItemV1 = Readonly<{
 }>;
 
 /**
- * 六项一级业务导航（design D-10）。
+ * 业务导航与可独立进入的公共资料中心。
  *
  * 复核与审计不再是独立一级入口：精确复核固定归入总览的待办来源区，
  * 旧 `/review-audit` 与 `/review` 根永久解析到 `/overview?tab=todo`。
@@ -61,6 +61,13 @@ export const WEB_NAVIGATION_V1: readonly WebNavigationItemV1[] = Object.freeze([
     routeId: "knowledge.root" as const,
     path: "/knowledge",
     requiredCapability: "knowledge-modeling.read" as const,
+  }),
+  Object.freeze({
+    id: "materials" as const,
+    label: "公共资料",
+    routeId: "materials.root" as const,
+    path: "/materials",
+    requiredCapability: "material-library.read" as const,
   }),
 ]);
 

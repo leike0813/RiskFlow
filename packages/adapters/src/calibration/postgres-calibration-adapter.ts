@@ -486,6 +486,9 @@ export class PostgresCalibrationAdapter
         basisReleaseSetRef: command.basisReleaseSetRef,
         targetDefinitionType: target.definitionType,
         targetReleaseRef: command.targetReleaseRef,
+        ...(frozen.projectRuleBasis === undefined
+          ? {}
+          : { projectRuleBasis: frozen.projectRuleBasis }),
         baseArtifactRef: target.artifactRef,
         baseContentDigest: target.contentDigest,
         calibrationValidationPolicyRef: command.calibrationValidationPolicyRef,
@@ -2655,6 +2658,64 @@ export class PostgresCalibrationAdapter
    * 读分支复验：授权主体、工程与单能力必须与签发一致，失败只回落为未授权，
    * 不把 C06 的原始错误抛给只读组合方。
    */
+  async readProjectRuleBasis(
+    input: Pick<
+      CalibrationReadViewInputV1,
+      "projectId" | "actorId" | "requestedAt" | "invocationId" | "authorization"
+    > & {
+      readonly factRef:
+        | import("@riskflow/contracts/ports").DeviationRecordRefV1
+        | import("@riskflow/contracts/ports").CalibrationSuggestionRefV1;
+    },
+  ) {
+    const verified = await this.#verifyRead(input);
+    if (!verified) return undefined;
+    let suggestionRef = input.factRef.reference;
+    if (input.factRef.kind === "deviation-record") {
+      const record = await this.#db
+        .selectFrom("business.calibration_deviation_records")
+        .select(["suggestion_id", "suggestion_version_id"])
+        .where("project_id", "=", input.projectId)
+        .where("deviation_record_id", "=", input.factRef.reference.entityId)
+        .where("version_id", "=", input.factRef.reference.versionId)
+        .executeTakeFirst();
+      if (!record) return undefined;
+      suggestionRef = { entityId: record.suggestion_id, versionId: record.suggestion_version_id };
+    }
+    const suggestion = await this.#db
+      .selectFrom("business.calibration_suggestions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("suggestion_id", "=", suggestionRef.entityId)
+      .where("version_id", "=", suggestionRef.versionId)
+      .where(
+        "spatial_scope_entity_id",
+        "in",
+        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      )
+      .executeTakeFirst();
+    if (!suggestion) return undefined;
+    const snapshot = CalibrationInputSnapshotV1Schema.parse(
+      await this.#readArtifact(
+        input.invocationId,
+        verified,
+        {
+          kind: "content-artifact",
+          reference: {
+            entityId: suggestion.frozen_input_artifact_id,
+            versionId: suggestion.frozen_input_artifact_version_id,
+          },
+        },
+        CALIBRATION_INPUT_PURPOSE_CODE_V1,
+        MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1],
+      ),
+    );
+    return {
+      inputSnapshotRef: snapshot.frozenAssessmentBasisRef,
+      ...(snapshot.projectRuleBasis ? { basis: snapshot.projectRuleBasis } : {}),
+    };
+  }
+
   async #verifyRead(
     input: Pick<
       CalibrationReadViewInputV1,

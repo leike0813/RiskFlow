@@ -22,6 +22,8 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
+  AgentTaskRefV1Schema,
+  AssessmentInputSnapshotRefV1Schema,
   AuditTrailRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
   AuthorizationContextRefV1Schema,
@@ -265,6 +267,10 @@ export const WorkflowGraphRunStateV1Schema = z.strictObject({
     })
     .optional(),
   assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema.optional(),
+  projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+  assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema.optional(),
+  ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
+  ruleFactTaskRef: AgentTaskRefV1Schema.optional(),
   recordedAt: IsoDateTimeSchema,
 });
 export type WorkflowGraphRunStateV1 = z.infer<typeof WorkflowGraphRunStateV1Schema>;

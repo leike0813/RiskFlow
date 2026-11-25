@@ -4,6 +4,7 @@ import {
   MaterialCatalogReaderV1,
   MaterialError,
   MaterialPublicationServiceV1,
+  MaterialDerivedSharingServiceV1,
   ProjectMaterialAdoptionServiceV1,
   type MaterialReadStoreV1,
   type MaterialPublicationCommandV1,
@@ -28,6 +29,127 @@ import type {
   ProjectMaterialAdoptionV1,
 } from "@riskflow/contracts/materials";
 import type { KnowledgeReleaseRefV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import { MaterialCommandV1Schema } from "@riskflow/contracts/materials";
+
+describe("工程派生摘要共享入口", () => {
+  const command = () =>
+    MaterialCommandV1Schema.parse({
+      schemaVersion: "1",
+      commandId: "shared-summary",
+      idempotencyKey: "shared-summary",
+      issuedAt: "2030-01-01T00:00:00Z",
+      action: {
+        kind: "share-derived",
+        sourceProjectId: "source-project",
+        sharedText: "明确公开的脱敏摘要",
+        artifactRef: {
+          kind: "content-artifact",
+          reference: { entityId: "published-source", versionId: "1" },
+        },
+        evidence: [
+          {
+            kind: "manual",
+            deliveryRef: {
+              kind: "monitoring-delivery",
+              reference: { entityId: "observation", versionId: "1" },
+            },
+            recordKey: "row",
+          },
+        ],
+        name: "公开案例摘要",
+        visibility: { kind: "library-shared" },
+      },
+    });
+  it.each(["allowed", "public-denied", "source-denied", "actor-mismatch"] as const)(
+    "两类当前资格：%s",
+    async (mode) => {
+      const received: unknown[] = [];
+      const service = new MaterialDerivedSharingServiceV1(
+        {
+          async executeSharing(input) {
+            received.push(input);
+            return {
+              resultRef: original.originalRef,
+              auditEntryId: "shared-audit",
+              eventRefs: [],
+              replayed: false,
+            };
+          },
+        },
+        {
+          async authorizeMaterialBusinessAction(input) {
+            expect(input.principal).toEqual({ sessionToken: "current-session" });
+            expect(input.ownerScope).toEqual({ kind: "system" });
+            if (mode === "public-denied") throw new MaterialError("AUTHORIZATION_DENIED");
+            return {
+              ...decision,
+              capability: "material-library.maintain",
+              context: {
+                ...decision.context,
+                grantedCapabilities: ["material-library.maintain"],
+              },
+            };
+          },
+          async authorize(input) {
+            expect(input.projectId).toBe("source-project");
+            expect(input.branch).toBe("knowledge-modeling.submit-revision");
+            if (mode === "source-denied") throw new MaterialError("AUTHORIZATION_DENIED");
+            const context = {
+              ...decision.context,
+              projectId: input.projectId,
+              actorId: mode === "actor-mismatch" ? "another-actor" : decision.context.actorId,
+              grantedCapabilities: ["knowledge-modeling.govern" as const],
+            };
+            return { context, contextRef: context.authorizationContextRef, redacted: false };
+          },
+        },
+      );
+      const parsed = command();
+      if (parsed.action.kind !== "share-derived") throw new Error("invalid fixture");
+      const result = service.execute({
+        sessionToken: "current-session",
+        command: { ...parsed, action: parsed.action },
+      });
+      if (mode === "allowed") {
+        await expect(result).resolves.toMatchObject({ resultRef: original.originalRef });
+        expect(received).toMatchObject([
+          { command: parsed, sourceAuthorization: { projectId: "source-project" } },
+        ]);
+      } else {
+        await expect(result).rejects.toMatchObject({ code: "AUTHORIZATION_DENIED" });
+        expect(received).toHaveLength(0);
+      }
+    },
+  );
+  it("共享正文按UTF-8字节限制，缺来源工程或超限不进入共享", () => {
+    const parsed = command();
+    const sharedText = "  人工确认的正文\n";
+    expect(
+      MaterialCommandV1Schema.parse({
+        ...parsed,
+        action: { ...parsed.action, sharedText },
+      }).action,
+    ).toMatchObject({ sharedText });
+    expect(
+      MaterialCommandV1Schema.safeParse({
+        ...parsed,
+        action: { ...parsed.action, sharedText: " \n\t" },
+      }).success,
+    ).toBe(false);
+    expect(
+      MaterialCommandV1Schema.safeParse({
+        ...parsed,
+        action: { ...parsed.action, sourceProjectId: "" },
+      }).success,
+    ).toBe(false);
+    expect(
+      MaterialCommandV1Schema.safeParse({
+        ...parsed,
+        action: { ...parsed.action, sharedText: "汉".repeat(90_000) },
+      }).success,
+    ).toBe(false);
+  });
+});
 
 const original: MaterialOriginalV1 = {
   originalRef: { kind: "material-original", reference: { entityId: "material", versionId: "1" } },
@@ -241,6 +363,7 @@ const adoptionHarness = (options: AdoptionHarnessOptions = {}) => {
   const materialDecisionValue = options.materialDecision ?? materialDecision;
 
   const adoptionStore: ProjectMaterialAdoptionStoreV1 = {
+    readAdoptions: async () => [activeAdoption, { ...activeAdoption, adoptionId: "adoption-next" }],
     readAdoption: async (requestedProjectId, adoptionId) => {
       adoptionReads.push({ projectId: requestedProjectId, adoptionId });
       return options.adoption;
@@ -305,6 +428,33 @@ const adoptionHarness = (options: AdoptionHarnessOptions = {}) => {
 };
 
 describe("资料精确读取", () => {
+  it("采用列表与精确历史读取不借用公共正文权限，游标不能跨工程", async () => {
+    const harness = adoptionHarness({ adoption: activeAdoption, denyMaterialAccess: true });
+    const request = {
+      projectId,
+      sessionToken: "current",
+      invocationId: "adoption-read",
+      requestedAt: original.recordedAt,
+      query: { kind: "list" as const, limit: 1 },
+    };
+    const page = await harness.service.read(request);
+    expect(page).toMatchObject({ kind: "adoptions", items: [activeAdoption] });
+    if (page.kind !== "adoptions" || !page.nextCursor) throw new Error("missing cursor");
+    await expect(
+      harness.service.read({
+        ...request,
+        projectId: "another-project",
+        query: { ...request.query, cursor: page.nextCursor },
+      }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    expect(
+      await harness.service.read({
+        ...request,
+        query: { kind: "adoption", adoptionId: activeAdoption.adoptionId, revision: 1 },
+      }),
+    ).toMatchObject({ kind: "adoption", adoption: activeAdoption });
+    expect(harness.materialAuthorizations).toHaveLength(0);
+  });
   it("目录逐项隐藏无权资料并保留后续游标，技术故障不冒充空目录", async () => {
     const item = (materialId: string) => ({
       item: {

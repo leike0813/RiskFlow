@@ -9,6 +9,7 @@ import { StageBar, type StageItem } from "../components/StageBar";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
+import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readIdentificationRun, type IdentificationRunDetailView } from "../api/operations";
 import {
@@ -198,6 +199,16 @@ export default function IdentificationRunPage() {
                     )}
                   </Card>
                 )}
+                {detail.status === "waiting" &&
+                detail.waitingRef?.kind === "agent-task" &&
+                detail.waitingRef.agentTaskType === "rule-fact-extraction" &&
+                detail.waitingRef.ref ? (
+                  <RuleFactRunContinuation
+                    key={`${detail.runRef.reference.versionId}:${detail.waitingRef.ref.reference.entityId}`}
+                    taskReference={detail.waitingRef.ref}
+                    onContinued={retry}
+                  />
+                ) : null}
 
                 <Card title="阶段推进">
                   <div className="idrun-stage">

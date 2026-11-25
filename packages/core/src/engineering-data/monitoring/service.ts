@@ -21,6 +21,33 @@ import {
 } from "./schema.js";
 
 import { ModuleErrorV1Schema, type ModuleErrorV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type {
+  NormalizedMonitoringDeliveryV1,
+  MonitoringDeliveryReceiptV1,
+} from "@riskflow/contracts/engineering-workspace";
+
+type MonitoringDeliveryContextV1 = {
+  readonly commandId: string;
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly issuedAt: string;
+  readonly authorization: AuthorizationContextV1;
+};
+
+export interface MonitoringDeliveryPortV1 {
+  registerDelivery(
+    command: MonitoringDeliveryContextV1 & {
+      readonly idempotencyKey: string;
+      readonly delivery: NormalizedMonitoringDeliveryV1;
+    },
+  ): Promise<MonitoringDeliveryReceiptV1>;
+  readDelivery(
+    query: MonitoringDeliveryContextV1 & {
+      readonly deliveryId: string;
+    },
+  ): Promise<MonitoringDeliveryReceiptV1>;
+}
 
 export interface MonitoringRegistryV1 {
   reviseSeries(command: ReviseMonitoringSeriesCommandV1): Promise<MonitoringResultV1>;

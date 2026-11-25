@@ -100,6 +100,7 @@ describe("Outbox 事件闭合清单", () => {
       "engineering.source-import-processing-requested.v1",
       "identification.risk-record-accepted.v1",
       "knowledge.identification-basis-published.v1",
+      "knowledge.structured-scoring-rule-published.v1",
       "materials.material-adoption-changed.v1",
       "materials.material-catalog-changed.v1",
       "materials.material-index-requested.v1",
@@ -144,6 +145,7 @@ describe("Outbox 事件闭合清单", () => {
     "materials.material-adoption-changed.v1",
     "materials.material-publication-changed.v1",
     "materials.material-parse-corrected.v1",
+    "knowledge.structured-scoring-rule-published.v1",
   ])("资料影响事件 %s 等待真实消费者回执", async (eventType) => {
     const registry = new OutboxDispatchRegistryV1();
     expect(deliveryPlanV1(eventType)).toMatchObject({

@@ -1355,6 +1355,113 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     ).toBe(1);
   }, 300_000);
 
+  it("评分发布与回滚在原事务登记精确发布事件，审计与Outbox故障均回滚", async () => {
+    const project = await startProjectWorld("c19-publication-event");
+    const handoff = await startRuleAuthoring({
+      project,
+      requestId: "c19-publication-event-authoring",
+    });
+    const revisionRef = await finalizeRuleCandidate({
+      handoff,
+      operations: [
+        conflictingRule(handoff, {
+          ruleId: "event-rule",
+          indicatorItem: project.indicatorIds[0]!,
+          score: 1,
+        }),
+      ],
+    });
+    const reviewDecisionRef = await approveRuleRevision({
+      projectId: project.projectId,
+      revisionRef,
+    });
+    const eventRows = async () =>
+      (
+        await adminPool().query<{ payload: Record<string, unknown> }>(
+          "SELECT event_json->'payload' AS payload FROM outbox.events WHERE project_id = $1 AND event_type = 'knowledge.structured-scoring-rule-published.v1' ORDER BY event_id",
+          [project.projectId],
+        )
+      ).rows;
+    const releaseCount = () =>
+      countRows(
+        "SELECT count(*)::text AS count FROM business.knowledge_releases WHERE project_id = $1 AND definition_type = 'structured-scoring-rule'",
+        [project.projectId],
+      );
+    const publish = () =>
+      publishRuleRevision({ projectId: project.projectId, revisionRef, reviewDecisionRef });
+    const failedWithoutWrites = async (
+      operation: () => ReturnType<typeof publish>,
+      expectedReleases: number,
+    ) => {
+      const beforeEvents = await eventRows();
+      for (const table of ["audit.entries", "outbox.events"]) {
+        await adminPool().query(`REVOKE INSERT ON ${table} FROM riskflow_app`);
+        try {
+          expect(await operation()).toMatchObject({ kind: "failed" });
+          expect(await releaseCount()).toBe(expectedReleases);
+          expect(await eventRows()).toEqual(beforeEvents);
+        } finally {
+          await adminPool().query(`GRANT INSERT ON ${table} TO riskflow_app`);
+        }
+      }
+    };
+    await failedWithoutWrites(publish, 0);
+    const published = await publish();
+    expect(published.kind).toBe("succeeded");
+    if (published.kind !== "succeeded" || published.result.kind !== "release") return;
+    const firstRelease = published.result.knowledgeReleaseRef;
+    const firstEvents = await eventRows();
+    expect(firstEvents).toHaveLength(1);
+    expect(firstEvents[0]!.payload).toMatchObject({
+      releaseRef: firstRelease,
+      definitionRef: expect.objectContaining({
+        entityId: expect.any(String),
+        versionId: expect.any(String),
+      }),
+    });
+    expect(firstEvents[0]!.payload).not.toHaveProperty("previousReleaseRef");
+    expect(await publish()).toEqual(published);
+    const commandId = "c19-publication-event-rollback";
+    const rollback = () =>
+      requireFixture().governance.govern(
+        KnowledgeGovernanceCommandV1Schema.parse({
+          kind: "rollback-by-new-release",
+          commandId,
+          idempotencyKey: commandId,
+          projectId: project.projectId,
+          actorId: authoringActor,
+          issuedAt: new Date(Date.parse(RULE_PUBLISH_AT) + 1000).toISOString(),
+          authorization: requireFixture().authorize({
+            projectId: project.projectId,
+            actorId: authoringActor,
+            branch: "knowledge-modeling.rollback-by-new-release",
+            entityId: commandId,
+          }),
+          payload: {
+            historicalReleaseRef: firstRelease,
+            reviewDecisionRef,
+            reasonCode: "synthetic-restore",
+          },
+        }),
+      );
+    await failedWithoutWrites(rollback, 1);
+    const restored = await rollback();
+    expect(restored.kind, JSON.stringify(restored)).toBe("succeeded");
+    if (restored.kind !== "succeeded" || restored.result.kind !== "release") return;
+    expect(await releaseCount()).toBe(2);
+    const events = await eventRows();
+    expect(events).toHaveLength(2);
+    expect(events).toContainEqual({
+      payload: expect.objectContaining({
+        releaseRef: restored.result.knowledgeReleaseRef,
+        previousReleaseRef: firstRelease,
+        definitionRef: firstEvents[0]!.payload.definitionRef,
+      }),
+    });
+    expect(await rollback()).toEqual(restored);
+    expect(await eventRows()).toEqual(events);
+  }, 300_000);
+
   it("发布最终门禁：关系摘要被改写时发布回滚且不留 release/audit/回执/outbox", async () => {
     const project = await startProjectWorld("c19-conflict-gate");
     const { world } = project;

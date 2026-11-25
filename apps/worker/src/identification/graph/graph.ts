@@ -85,12 +85,14 @@ import {
   resolveIdentificationInputSnapshot,
   summarizeIdentificationRun,
   toWaitingRef,
+  processNodeFactsOf,
   type IdentificationGraphErrorV1,
   type IdentificationGraphAuthorizeDownstreamV1,
   type IdentificationGovernedInputProviderV2,
+  type IdentificationGovernedRuleRuntimeV2,
+  type IdentificationRuleFactRuntimeV1,
   type IdentificationGraphPolicySetV1,
   type IdentificationGraphResumeCauseV1,
-  type IdentificationGraphProcessNodeFactV1,
   type IdentificationGraphResultRowV1,
   type IdentificationGraphRunStateV1,
   type IdentificationGraphWaitingV1,
@@ -151,9 +153,20 @@ type NodeNameV1 =
 /** 恢复值：只携带稳定引用，不携带自由正文（`wait` 节点消费）。 */
 export interface IdentificationGraphResumeValueV1 {
   readonly kind:
-    "agent-task-completed" | "agent-task-failed" | "review-resolved" | "transient-recovered";
+    | "agent-task-completed"
+    | "agent-task-failed"
+    | "review-resolved"
+    | "transient-recovered"
+    | "rule-facts-available"
+    | "project-rule-checks-ready";
   readonly agentTaskRef?: AgentTaskRefV1;
   readonly reviewDecisionRef?: { readonly reference: VersionReference };
+  readonly supplementRef?: ContentArtifactRefV1;
+  readonly factSetRef?: ContentArtifactRefV1;
+  readonly selections?: Extract<
+    IdentificationGraphResumeCauseV1,
+    { readonly selections: unknown }
+  >["selections"];
 }
 
 /** 一次 `start`/`resume` 的完整调用身份：冻结值全部来自命令或已登记事实。 */
@@ -298,6 +311,8 @@ export interface IdentificationGraphRegistrationStorePortV1 {
 /** 图节点可用的全部注入端口；任一必需项缺失即拒绝构造（design D-03/D-04）。 */
 export interface IdentificationGraphPortsV1 {
   readonly governedInput?: IdentificationGovernedInputProviderV2;
+  readonly governedRules?: IdentificationGovernedRuleRuntimeV2;
+  readonly ruleFacts?: IdentificationRuleFactRuntimeV1;
   readonly authorizeDownstream: IdentificationGraphAuthorizeDownstreamV1;
   readonly transactionUnit: TransactionUnitV1;
   readonly registrationStore: IdentificationGraphRegistrationStorePortV1;
@@ -382,7 +397,7 @@ export interface IdentificationGraphRunnerV1 {
   retry(state: IdentificationGraphStateV1, config: LangGraphRunnableConfig): Promise<unknown>;
   recover(
     state: IdentificationGraphStateV1,
-    completedNode: IdentificationStageV1,
+    completedNode: IdentificationStageV1 | "wait",
     config: LangGraphRunnableConfig,
   ): Promise<unknown>;
   getState(config: LangGraphRunnableConfig): Promise<unknown>;
@@ -426,6 +441,9 @@ const channelsAnnotation = Annotation.Root({
   authorizationContextRef: Annotation<IdentificationGraphStateV1["authorizationContextRef"]>(),
   preparationSnapshotRef: Annotation<IdentificationGraphStateV1["preparationSnapshotRef"]>(),
   inputSnapshotRef: Annotation<IdentificationGraphStateV1["inputSnapshotRef"]>(),
+  projectRuleSupplementRef: Annotation<IdentificationGraphStateV1["projectRuleSupplementRef"]>(),
+  ruleFactSetRef: Annotation<IdentificationGraphStateV1["ruleFactSetRef"]>(),
+  ruleFactTaskRef: Annotation<IdentificationGraphStateV1["ruleFactTaskRef"]>(),
   status: Annotation<IdentificationGraphStateV1["status"]>(),
   stage: Annotation<IdentificationGraphStateV1["stage"]>(),
   workPlanRef: Annotation<IdentificationGraphStateV1["workPlanRef"]>(),
@@ -467,6 +485,9 @@ const stateAsUpdate = (state: IdentificationGraphStateV1): GraphChannelsV1 => ({
   authorizationContextRef: state.authorizationContextRef,
   preparationSnapshotRef: state.preparationSnapshotRef,
   inputSnapshotRef: state.inputSnapshotRef,
+  projectRuleSupplementRef: state.projectRuleSupplementRef,
+  ruleFactSetRef: state.ruleFactSetRef,
+  ruleFactTaskRef: state.ruleFactTaskRef,
   status: state.status,
   stage: state.stage,
   workPlanRef: state.workPlanRef,
@@ -659,6 +680,7 @@ const contractInvalid = (input: {
 
 /** 一次业务动作的提交材料：正文只入 C04，登记行与审计同属一个 C03 事务（D-07 第 1 步）。 */
 interface StageCommitV1 {
+  readonly beforeRegister?: (context: TransactionContextV1) => Promise<void>;
   readonly stage: IdentificationStageV1;
   readonly actionSuffix: string;
   readonly commandKind: string;
@@ -772,6 +794,7 @@ const commitStage = async (
         },
         context,
       );
+      await commit.beforeRegister?.(context);
       for (const row of rows) {
         const outcome = await ports.registrationStore.registerRow(
           { row, occurredAt: commit.occurredAt },
@@ -892,6 +915,9 @@ const cursorBody = (input: {
     readonly rejectedGroupRefs?: IdentificationGraphRunStateV1["rejectedGroupRefs"];
     readonly pendingGroupRefs?: IdentificationGraphRunStateV1["pendingGroupRefs"];
     readonly acceptedRouteSetRef?: IdentificationGraphRunStateV1["acceptedRouteSetRef"];
+    readonly projectRuleSupplementRef?: IdentificationGraphRunStateV1["projectRuleSupplementRef"];
+    readonly ruleFactSetRef?: IdentificationGraphRunStateV1["ruleFactSetRef"];
+    readonly ruleFactTaskRef?: IdentificationGraphRunStateV1["ruleFactTaskRef"];
     readonly lastStageResultRef?: IdentificationGraphRunStateV1["lastStageResultRef"];
     readonly lastWaitingRef?: IdentificationGraphRunStateV1["lastWaitingRef"];
     readonly lastErrorRef?: IdentificationGraphRunStateV1["lastErrorRef"];
@@ -901,6 +927,10 @@ const cursorBody = (input: {
   const patch = input.patch ?? {};
   const previous = input.previous;
   const acceptedRouteSetRef = patch.acceptedRouteSetRef ?? previous?.acceptedRouteSetRef;
+  const projectRuleSupplementRef =
+    patch.projectRuleSupplementRef ?? previous?.projectRuleSupplementRef;
+  const ruleFactSetRef = patch.ruleFactSetRef ?? previous?.ruleFactSetRef;
+  const ruleFactTaskRef = patch.ruleFactTaskRef ?? previous?.ruleFactTaskRef;
   const lastStageResultRef = patch.lastStageResultRef ?? previous?.lastStageResultRef;
   const lastWaitingRef = patch.lastWaitingRef ?? previous?.lastWaitingRef;
   const lastErrorRef = patch.lastErrorRef ?? previous?.lastErrorRef;
@@ -920,6 +950,9 @@ const cursorBody = (input: {
     rejectedGroupRefs: patch.rejectedGroupRefs ?? previous?.rejectedGroupRefs ?? [],
     pendingGroupRefs: patch.pendingGroupRefs ?? previous?.pendingGroupRefs ?? [],
     ...(acceptedRouteSetRef === undefined ? {} : { acceptedRouteSetRef }),
+    ...(projectRuleSupplementRef === undefined ? {} : { projectRuleSupplementRef }),
+    ...(ruleFactSetRef === undefined ? {} : { ruleFactSetRef }),
+    ...(ruleFactTaskRef === undefined ? {} : { ruleFactTaskRef }),
     ...(lastStageResultRef === undefined ? {} : { lastStageResultRef }),
     ...(lastWaitingRef === undefined ? {} : { lastWaitingRef }),
     ...(lastErrorRef === undefined ? {} : { lastErrorRef }),
@@ -933,6 +966,7 @@ const cursorBody = (input: {
 };
 
 interface AdvanceInputV1 {
+  readonly beforeRegister?: (context: TransactionContextV1) => Promise<void>;
   readonly ports: IdentificationGraphPortsV1;
   readonly run: IdentificationGraphRunContextV1;
   readonly state: IdentificationGraphStateV1;
@@ -960,6 +994,9 @@ interface AdvanceInputV1 {
   /** 状态补丁：只允许公开状态 schema 允许的字段，未提供时保留原值。 */
   readonly statePatch?: {
     readonly inputSnapshotRef?: IdentificationGraphStateV1["inputSnapshotRef"];
+    readonly projectRuleSupplementRef?: IdentificationGraphStateV1["projectRuleSupplementRef"];
+    readonly ruleFactSetRef?: IdentificationGraphStateV1["ruleFactSetRef"];
+    readonly ruleFactTaskRef?: IdentificationGraphStateV1["ruleFactTaskRef"];
     readonly workPlanRef?: IdentificationGraphStateV1["workPlanRef"];
     readonly candidateSetRef?: IdentificationGraphStateV1["candidateSetRef"];
     /** D-05：零结果工作项不留上一项的候选引用，显式清除而不改公开图字段。 */
@@ -1015,6 +1052,7 @@ const advance = async (input: AdvanceInputV1): Promise<IdentificationGraphStateV
     stage: input.stage,
     actionSuffix: suffix,
     commandKind: input.commandKind,
+    ...(input.beforeRegister ? { beforeRegister: input.beforeRegister } : {}),
     bodies,
     runVersionId: cursor.state.runVersionId,
     expectedRunVersionId: input.cursor?.runVersionId,
@@ -1109,9 +1147,21 @@ const advance = async (input: AdvanceInputV1): Promise<IdentificationGraphStateV
     ...((patch.inputSnapshotRef ?? state.inputSnapshotRef) === undefined
       ? {}
       : { inputSnapshotRef: patch.inputSnapshotRef ?? state.inputSnapshotRef }),
+    ...((patch.projectRuleSupplementRef ?? state.projectRuleSupplementRef) === undefined
+      ? {}
+      : {
+          projectRuleSupplementRef:
+            patch.projectRuleSupplementRef ?? state.projectRuleSupplementRef,
+        }),
     ...((patch.workPlanRef ?? state.workPlanRef) === undefined
       ? {}
       : { workPlanRef: patch.workPlanRef ?? state.workPlanRef }),
+    ...((patch.ruleFactSetRef ?? state.ruleFactSetRef) === undefined
+      ? {}
+      : { ruleFactSetRef: patch.ruleFactSetRef ?? state.ruleFactSetRef }),
+    ...((patch.ruleFactTaskRef ?? state.ruleFactTaskRef) === undefined
+      ? {}
+      : { ruleFactTaskRef: patch.ruleFactTaskRef ?? state.ruleFactTaskRef }),
     ...(patch.clearCandidateSetRef === true
       ? {}
       : (patch.candidateSetRef ?? state.candidateSetRef) === undefined
@@ -1228,7 +1278,7 @@ const waitFor = async (input: {
     },
   });
   const agentTaskRefs =
-    waiting.kind === "retrieval-review-agent"
+    waiting.kind === "retrieval-review-agent" || waiting.kind === "rule-fact-extraction-agent"
       ? state.agentTaskRefs.some((ref) =>
           sameVersionReference(ref.reference, waiting.agentTaskRef.reference),
         )
@@ -1358,17 +1408,6 @@ export const retrievalReviewTaskRefFor = (input: {
       validationPolicyRef: input.refs.validationPolicyRef,
     },
   });
-
-/** 工序事实：适用性由冻结工序模型的节点与冻结机理发布共同判定，查询依据确定性派生。 */
-export const processNodeFactsOf = (input: {
-  readonly nodeIds: readonly string[];
-  readonly mechanismNodeIds: ReadonlySet<string>;
-}): readonly IdentificationGraphProcessNodeFactV1[] =>
-  input.nodeIds.map((nodeId) => ({
-    nodeId,
-    applicable: input.mechanismNodeIds.has(nodeId),
-    frozenQueryText: `identification-process-node-query:${nodeId}`,
-  }));
 
 const auditTrailRefFor = (run: IdentificationGraphRunContextV1) => ({
   kind: "audit-trail" as const,
@@ -1576,6 +1615,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
       requestId: actionIdFor(run, "I1:governed-input"),
       requestedAt: run.validAt,
       preparationSnapshotRef: run.preparationSnapshotRef,
+      processModelReleaseRef: resolved.processModelReleaseRef,
       policySet: policySet2,
       retrievalEvidenceBaseReleaseRef: resolved.retrievalEvidenceBaseReleaseRef,
       authorization: run.authorization,
@@ -1801,6 +1841,18 @@ const stageI2: StageHandlerV1 = async ({ ports, run, state }) => {
     excludedWorkItemCount: plan.body.excludedWorkItems.length,
   });
   const workPlanArtifactId = artifactIdFor("work-plan", run.runRef.reference.entityId, "I2");
+  const ruleFactTaskRef =
+    inputSnapshot.schemaVersion === "2" && ports.ruleFacts
+      ? await ports.ruleFacts.prepare({
+          projectId: run.projectId,
+          actorId: run.actorId,
+          requestId: actionIdFor(run, "I2:facts"),
+          requestedAt: run.issuedAt,
+          authorization: run.authorization,
+          inputSnapshotRef,
+          inputSnapshot,
+        })
+      : undefined;
   return await advance({
     ports,
     run,
@@ -1812,9 +1864,18 @@ const stageI2: StageHandlerV1 = async ({ ports, run, state }) => {
     stageResult,
     stageResultRow: true,
     commandKind: "identification-graph.i2",
-    statePatch: { workPlanRef },
+    statePatch: {
+      workPlanRef,
+      ...(ruleFactTaskRef
+        ? {
+            ruleFactTaskRef,
+            agentTaskRefs: [...state.agentTaskRefs, ruleFactTaskRef],
+          }
+        : {}),
+    },
     cursorPatch: {
       pendingWorkItemRefs: plan.body.workItems.map((item) => item.workItemRef),
+      ...(ruleFactTaskRef ? { ruleFactTaskRef } : {}),
     },
     extraBodies: [
       {
@@ -1871,6 +1932,17 @@ const retrievalArtifactSetOfTask = async (input: {
   return { status, retrievalArtifactSetRef: { kind: "retrieval-artifact-set", reference } };
 };
 
+export const factSetOfTask = (task: AgentTaskSnapshotV1): ContentArtifactRefV1 | undefined => {
+  const result = task.state.resultRef;
+  if (task.state.status === "cancelled" || task.state.status === "terminal-failure")
+    return undefined;
+  return result?.status === "completed" &&
+    "incrementRef" in result &&
+    result.incrementRef?.kind === "content-artifact"
+    ? result.incrementRef
+    : task.execution?.partialResultRef;
+};
+
 /** I3：逐工作项完成必经检索审阅与五项上下文；任务未终结时登记等待并暂停。 */
 const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
   const occurredAt = ports.now().toISOString();
@@ -1886,13 +1958,191 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
   if (inputSnapshotRef === undefined) {
     fail(contractInvalid({ stage: "I3", detailCode: "input-snapshot-missing", occurredAt }));
   }
+  const inputSnapshot = await ports.bodies.readInputSnapshotBody({
+    projectId: run.projectId,
+    inputSnapshotRef,
+    actorId: run.actorId,
+    requestedAt: run.issuedAt,
+    authorization: run.authorization,
+  });
+  const factsInput =
+    inputSnapshot?.schemaVersion === "2"
+      ? {
+          projectId: run.projectId,
+          actorId: run.actorId,
+          requestId: actionIdFor(run, "I3:facts"),
+          requestedAt: run.issuedAt,
+          authorization: run.authorization,
+          inputSnapshotRef,
+          inputSnapshot,
+          ...(state.projectRuleSupplementRef
+            ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+            : {}),
+        }
+      : undefined;
+  let factTask: AgentTaskSnapshotV1 | undefined;
+  if (state.ruleFactTaskRef) {
+    factTask = await ports.agentTaskReader.getTask(state.ruleFactTaskRef);
+    if (
+      !factsInput ||
+      !ports.ruleFacts ||
+      !factTask ||
+      factTask.envelope.taskType !== "rule-fact-extraction" ||
+      !isDeepStrictEqual(factTask.envelope.agentTaskRef, state.ruleFactTaskRef) ||
+      !isDeepStrictEqual(factTask.envelope.parentRunRef, run.runRef) ||
+      factTask.envelope.projectId !== run.projectId ||
+      factTask.envelope.actorId !== run.actorId
+    )
+      fail(
+        contractInvalid({ stage: "I3", detailCode: "rule-fact-task-binding-mismatch", occurredAt }),
+      );
+    const available = factSetOfTask(factTask);
+    if (
+      available &&
+      (!state.ruleFactSetRef ||
+        (cursor.status === "waiting" &&
+          cursor.lastWaitingRef?.kind === "rule-fact-extraction-agent" &&
+          !isDeepStrictEqual(state.ruleFactSetRef, available)))
+    ) {
+      const acceptance = {
+        ...factsInput,
+        agentTaskRef: state.ruleFactTaskRef,
+        factSetRef: available,
+      };
+      return advance({
+        ports,
+        run,
+        state,
+        cursor,
+        stage: "I3",
+        nextStage: "I3",
+        stageResultRow: false,
+        commandKind: "identification-graph.rule-facts",
+        actionSuffix: `I3:rule-facts:${sha256CanonicalJson(available)}`,
+        cursorPatch: { ruleFactSetRef: available },
+        statePatch: { ruleFactSetRef: available },
+        beforeRegister: (transaction) => ports.ruleFacts!.accept(acceptance, transaction),
+      });
+    }
+  }
+  if (
+    inputSnapshot?.schemaVersion === "2" &&
+    !(cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent")
+  ) {
+    if (!ports.governedRules || !state.workPlanRef)
+      fail(
+        graphError({
+          code: "POLICY_NOT_READY",
+          stage: "I3",
+          detailCode: "governed-rule-runtime-unavailable",
+          occurredAt,
+        }),
+      );
+    const plan = await ports.bodies.readWorkPlanBody({
+      projectId: run.projectId,
+      workPlanRef: state.workPlanRef,
+      actorId: run.actorId,
+      requestedAt: run.issuedAt,
+      authorization: run.authorization,
+    });
+    if (!plan) fail(contractInvalid({ stage: "I3", detailCode: "work-plan-missing", occurredAt }));
+    let selected = -1;
+    for (const [index, reference] of cursor.pendingWorkItemRefs.entries()) {
+      const workItem = plan.workItems.find((item) =>
+        isDeepStrictEqual(item.workItemRef, reference),
+      );
+      if (!workItem)
+        fail(contractInvalid({ stage: "I3", detailCode: "work-item-not-in-plan", occurredAt }));
+      const readiness = await ports.governedRules.inspect({
+        projectId: run.projectId,
+        actorId: run.actorId,
+        requestedAt: run.issuedAt,
+        requestId: actionIdFor(run, `I3:rules:${reference.reference.entityId}`),
+        authorization: run.authorization,
+        inputSnapshotRef,
+        inputSnapshot,
+        workItem,
+        ...(state.projectRuleSupplementRef
+          ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+          : {}),
+      });
+      const factsReady =
+        !ports.ruleFacts || !factsInput
+          ? true
+          : (
+              await ports.ruleFacts.inspect({
+                ...factsInput,
+                workItem,
+                ...(state.ruleFactSetRef ? { ruleFactSetRef: state.ruleFactSetRef } : {}),
+              })
+            ).ready;
+      if (readiness.ready && factsReady) {
+        selected = index;
+        break;
+      }
+    }
+    const ruleStateKey = sha256CanonicalJson({
+      pending: cursor.pendingWorkItemRefs,
+      supplement: state.projectRuleSupplementRef ?? null,
+      facts: state.ruleFactSetRef ?? null,
+    });
+    if (selected === -1) {
+      if (factTask?.state.status === "terminal-failure" || factTask?.state.status === "cancelled")
+        fail(
+          graphError({
+            stage: "I3",
+            code: "INPUT_NOT_READY",
+            detailCode: "rule-fact-task-failed",
+            occurredAt,
+          }),
+        );
+      return waitFor({
+        ports,
+        run,
+        state,
+        stage: "I3",
+        cursor,
+        suffix: `I3:rules:${ruleStateKey}`,
+        waiting:
+          state.ruleFactTaskRef && factTask?.state.status !== "completed"
+            ? {
+                kind: "rule-fact-extraction-agent",
+                inputSnapshotRef,
+                agentTaskRef: state.ruleFactTaskRef,
+              }
+            : {
+                kind: "project-rule-check",
+                inputSnapshotRef,
+                workItemRefs: cursor.pendingWorkItemRefs,
+              },
+      });
+    }
+    if (selected > 0)
+      return advance({
+        ports,
+        run,
+        state,
+        stage: "I3",
+        cursor,
+        actionSuffix: `I3:rule-order:${ruleStateKey}`,
+        nextStage: "I3",
+        commandKind: "identification-graph.rule-ready-order",
+        stageResultRow: false,
+        cursorPatch: {
+          pendingWorkItemRefs: [
+            ...cursor.pendingWorkItemRefs.slice(selected),
+            ...cursor.pendingWorkItemRefs.slice(0, selected),
+          ],
+        },
+      });
+  }
   const refs = await resolveReviewAgentRefs({ ports });
   const taskRef = retrievalReviewTaskRefFor({
     projectId: run.projectId,
     idempotencyKey: actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`),
     refs,
   });
-  if (cursor.status === "waiting") {
+  if (cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent") {
     const waiting = cursor.lastWaitingRef;
     const task = await ports.agentTaskReader.getTask(taskRef);
     if (
@@ -3137,7 +3387,7 @@ export const createIdentificationGraph = (options: {
       stateOfChannels(channels),
       options.ports.now().toISOString(),
     );
-    readRunContext({ config, occurredAt: options.ports.now().toISOString() });
+    const run = readRunContext({ config, occurredAt: options.ports.now().toISOString() });
     const resumeValue: unknown = interrupt(state.waitingRef);
     if (!isResumeValue(resumeValue)) {
       fail(
@@ -3157,6 +3407,187 @@ export const createIdentificationGraph = (options: {
           stage: state.stage,
           detailCode: "waiting-reference-missing",
           occurredAt: options.ports.now().toISOString(),
+        }),
+      );
+    }
+    if (resumeValue.kind === "rule-facts-available") {
+      const ports = options.ports;
+      const occurredAt = ports.now().toISOString();
+      const cursor = await readStageCursor({ ports, run });
+      const taskRef = state.ruleFactTaskRef;
+      const factSetRef = resumeValue.factSetRef;
+      if (
+        !ports.ruleFacts ||
+        !state.inputSnapshotRef ||
+        !taskRef ||
+        !factSetRef ||
+        cursor?.lastWaitingRef?.kind !== "rule-fact-extraction-agent" ||
+        state.stage !== "I3" ||
+        !isDeepStrictEqual(resumeValue.agentTaskRef, taskRef) ||
+        !isDeepStrictEqual(cursor.lastWaitingRef.agentTaskRef, taskRef) ||
+        isDeepStrictEqual(state.ruleFactSetRef, factSetRef)
+      )
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-fact-resume-binding-mismatch",
+            occurredAt,
+          }),
+        );
+      const task = await ports.agentTaskReader.getTask(taskRef);
+      if (!task || !isDeepStrictEqual(factSetOfTask(task), factSetRef))
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-fact-result-unavailable",
+            occurredAt,
+          }),
+        );
+      const inputSnapshot = await ports.bodies.readInputSnapshotBody({
+        projectId: run.projectId,
+        actorId: run.actorId,
+        inputSnapshotRef: state.inputSnapshotRef,
+        requestedAt: run.issuedAt,
+        authorization: run.authorization,
+      });
+      if (inputSnapshot?.schemaVersion !== "2")
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-fact-input-missing",
+            occurredAt,
+          }),
+        );
+      return stateAsUpdate(
+        await advance({
+          ports,
+          run,
+          state,
+          cursor,
+          stage: "I3",
+          nextStage: "I3",
+          stageResultRow: false,
+          commandKind: "identification-graph.rule-facts",
+          actionSuffix: `I3:rule-facts:${sha256CanonicalJson(factSetRef)}`,
+          statePatch: { ruleFactSetRef: factSetRef },
+          cursorPatch: { ruleFactSetRef: factSetRef },
+          beforeRegister: (transaction) =>
+            ports.ruleFacts!.accept(
+              {
+                projectId: run.projectId,
+                actorId: run.actorId,
+                requestId: run.commandId,
+                requestedAt: run.issuedAt,
+                authorization: run.authorization,
+                inputSnapshotRef: state.inputSnapshotRef!,
+                inputSnapshot,
+                agentTaskRef: taskRef,
+                factSetRef,
+                ...(state.projectRuleSupplementRef
+                  ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+                  : {}),
+              },
+              transaction,
+            ),
+        }),
+      );
+    }
+    if (resumeValue.kind === "project-rule-checks-ready") {
+      const ports = options.ports;
+      const occurredAt = ports.now().toISOString();
+      const cursor = await readStageCursor({ ports, run });
+      if (
+        !ports.governedRules ||
+        (!resumeValue.supplementRef && !resumeValue.selections) ||
+        !state.inputSnapshotRef ||
+        !state.workPlanRef ||
+        cursor?.lastWaitingRef?.kind !== "project-rule-check" ||
+        state.stage !== "I3" ||
+        !isDeepStrictEqual(cursor.lastWaitingRef.inputSnapshotRef, state.inputSnapshotRef)
+      )
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-check-resume-binding-mismatch",
+            occurredAt,
+          }),
+        );
+      const inputSnapshot = await ports.bodies.readInputSnapshotBody({
+        projectId: run.projectId,
+        inputSnapshotRef: state.inputSnapshotRef,
+        actorId: run.actorId,
+        requestedAt: run.issuedAt,
+        authorization: run.authorization,
+      });
+      const plan = await ports.bodies.readWorkPlanBody({
+        projectId: run.projectId,
+        workPlanRef: state.workPlanRef,
+        actorId: run.actorId,
+        requestedAt: run.issuedAt,
+        authorization: run.authorization,
+      });
+      if (inputSnapshot?.schemaVersion !== "2" || !plan)
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-check-resume-input-missing",
+            occurredAt,
+          }),
+        );
+      const pending = cursor.lastWaitingRef.workItemRefs;
+      const workItems = plan.workItems.filter((item) =>
+        pending.some((ref) => isDeepStrictEqual(ref, item.workItemRef)),
+      );
+      if (workItems.length !== pending.length)
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-check-resume-work-plan-mismatch",
+            occurredAt,
+          }),
+        );
+      const supplementInput = {
+        projectId: run.projectId,
+        actorId: run.actorId,
+        requestId: run.commandId,
+        requestedAt: run.issuedAt,
+        authorization: run.authorization,
+        inputSnapshotRef: state.inputSnapshotRef,
+        inputSnapshot,
+        workItems,
+        ...(state.projectRuleSupplementRef
+          ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+          : {}),
+      };
+      const supplementRef = resumeValue.selections
+        ? await ports.governedRules.prepareSupplement?.({
+            ...supplementInput,
+            selections: resumeValue.selections,
+          })
+        : resumeValue.supplementRef;
+      if (!supplementRef)
+        fail(
+          contractInvalid({
+            stage: state.stage,
+            detailCode: "rule-check-supplement-preparation-unavailable",
+            occurredAt,
+          }),
+        );
+      return stateAsUpdate(
+        await advance({
+          ports,
+          run,
+          state,
+          cursor,
+          stage: "I3",
+          nextStage: "I3",
+          actionSuffix: `I3:rule-supplement:${sha256CanonicalJson(supplementRef)}`,
+          commandKind: "identification-graph.rule-supplement",
+          beforeRegister: () =>
+            ports.governedRules!.acceptSupplement({ ...supplementInput, supplementRef }),
+          stageResultRow: false,
+          cursorPatch: { projectRuleSupplementRef: supplementRef },
+          statePatch: { projectRuleSupplementRef: supplementRef },
         }),
       );
     }
@@ -3210,7 +3641,11 @@ export const createIdentificationGraph = (options: {
         configFor(config),
       ),
     recover: async (state, completedNode, config) => {
-      await compiled.updateState(configFor(config), stateAsUpdate(state), completedNode);
+      await compiled.updateState(
+        configFor(config),
+        stateAsUpdate(state),
+        completedNode === "wait" ? WAIT_NODE_V1 : completedNode,
+      );
       if (
         state.status === "completed" ||
         state.status === "cancelled" ||

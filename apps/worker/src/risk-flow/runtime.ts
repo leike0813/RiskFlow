@@ -457,6 +457,32 @@ const assertResumeReferences = (input: {
     blocked("human-decision-pending");
   }
   switch (input.cause.kind) {
+    case "rule-facts-available":
+      if (
+        !(
+          (input.cursor.stage === "identification" && input.cursor.identificationRunRef) ||
+          (input.cursor.stage === "assessment" && input.cursor.assessmentRunRefs.length > 0)
+        ) ||
+        (input.cursor.status !== "waiting" && input.cursor.status !== "retryable-failure") ||
+        input.cause.agentTaskRef.taskType !== "rule-fact-extraction" ||
+        (input.cursor.status === "waiting" &&
+          (input.cursor.lastWaitingRef?.kind !== "agent-task" ||
+            !sameReference(input.cursor.lastWaitingRef.agentTaskRef, input.cause.agentTaskRef)))
+      )
+        blocked("rule-fact-waiting-reference-mismatch");
+      return;
+    case "project-rule-checks-ready":
+      if (
+        !(
+          (input.cursor.stage === "identification" && input.cursor.identificationRunRef) ||
+          (input.cursor.stage === "assessment" && input.cursor.assessmentRunRefs.length > 0)
+        ) ||
+        (input.cursor.status !== "waiting" && input.cursor.status !== "retryable-failure") ||
+        (input.cursor.status === "waiting" &&
+          input.cursor.lastWaitingRef?.kind !== "project-rule-check")
+      )
+        blocked("project-rule-waiting-reference-mismatch");
+      return;
     case "agent-task-completed": {
       const waiting = input.cursor.lastWaitingRef;
       if (
@@ -713,6 +739,9 @@ const primaryRiskRefOfPayload = (
 /** 公共恢复原因 → 父图恢复值：只映射稳定引用，未知原因按“条件变化后重判”收口（design D-08）。 */
 const resumeValueOfCause = (cause: ResumeCauseV1): RiskFlowResumeValueV1 => {
   switch (cause.kind) {
+    case "rule-facts-available":
+    case "project-rule-checks-ready":
+      return cause;
     case "business-preparation-ready":
       return { kind: cause.kind, preparationRef: cause.preparationRef };
     case "agent-task-completed":
@@ -1094,7 +1123,9 @@ export const createRiskFlowGraphRuntime = (
         ? { assessmentResumeCause: command.resumeCause }
         : cursorBefore.stage === "assessment" &&
             (command.resumeCause.kind === "agent-task-failed" ||
-              command.resumeCause.kind === "review-resolved")
+              command.resumeCause.kind === "review-resolved" ||
+              command.resumeCause.kind === "rule-facts-available" ||
+              command.resumeCause.kind === "project-rule-checks-ready")
           ? { assessmentResumeCause: command.resumeCause }
           : {}),
       ...(primaryRiskRef === undefined ? {} : { primaryRiskRef }),
@@ -1103,26 +1134,29 @@ export const createRiskFlowGraphRuntime = (
           ? {}
           : { identificationPreparationSnapshotRef: preparation }
         : { identificationPreparationSnapshotRef: resumePreparation }),
-      ...(command.resumeCause.kind === "agent-task-completed"
-        ? {
-            identificationResumeCause: {
-              kind: "agent-task-completed" as const,
-              agentTaskRef: command.resumeCause.agentTaskResultRef.agentTaskRef,
-              agentTaskResultRef: command.resumeCause.agentTaskResultRef,
-            },
-          }
-        : command.resumeCause.kind === "agent-task-failed"
-          ? { identificationResumeCause: command.resumeCause }
-          : command.resumeCause.kind === "review-resolved"
-            ? {
-                identificationResumeCause: {
-                  kind: "review-resolved" as const,
-                  reviewDecisionRef: command.resumeCause.reviewDecisionRef,
-                },
-              }
-            : command.resumeCause.kind === "transient-recovered"
-              ? { identificationResumeCause: { kind: "transient-recovered" as const } }
-              : {}),
+      ...(command.resumeCause.kind === "project-rule-checks-ready" ||
+      command.resumeCause.kind === "rule-facts-available"
+        ? { identificationResumeCause: command.resumeCause }
+        : command.resumeCause.kind === "agent-task-completed"
+          ? {
+              identificationResumeCause: {
+                kind: "agent-task-completed" as const,
+                agentTaskRef: command.resumeCause.agentTaskResultRef.agentTaskRef,
+                agentTaskResultRef: command.resumeCause.agentTaskResultRef,
+              },
+            }
+          : command.resumeCause.kind === "agent-task-failed"
+            ? { identificationResumeCause: command.resumeCause }
+            : command.resumeCause.kind === "review-resolved"
+              ? {
+                  identificationResumeCause: {
+                    kind: "review-resolved" as const,
+                    reviewDecisionRef: command.resumeCause.reviewDecisionRef,
+                  },
+                }
+              : command.resumeCause.kind === "transient-recovered"
+                ? { identificationResumeCause: { kind: "transient-recovered" as const } }
+                : {}),
     };
     if (command.bindIdentificationPreparation && cursorBefore.status === "cancelled") {
       throw runFailure({
@@ -1430,10 +1464,21 @@ export const createRiskFlowGraphRuntime = (
         command.resumeCause.kind === "transient-recovered" ||
         (cursorBefore.status === "retryable-failure" &&
           (command.resumeCause.kind === "agent-task-completed" ||
-            command.resumeCause.kind === "agent-task-failed"))
+            command.resumeCause.kind === "agent-task-failed" ||
+            command.resumeCause.kind === "rule-facts-available" ||
+            command.resumeCause.kind === "project-rule-checks-ready"))
           ? { kind: "retry", state: checkpointState }
           : provable
-            ? { kind: "recover", state: checkpointState, completedNode: checkpointState.stage }
+            ? {
+                kind: "recover",
+                state: {
+                  ...checkpointState,
+                  stage: resumeStage,
+                  status: cursorBefore.status,
+                  lastStageResultRef: cursorBefore.lastStageResultRef,
+                },
+                completedNode: checkpointState.stage,
+              }
             : { kind: "resume", resumeValue: command.resumeCause },
       stage: cursorBefore.status === "waiting" ? resumeStage : checkpointState.stage,
     });

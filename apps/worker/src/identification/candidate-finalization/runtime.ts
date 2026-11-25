@@ -47,7 +47,7 @@ const textEncoder = new TextEncoder();
 const byteLengthOf = (value: unknown): number =>
   textEncoder.encode(JSON.stringify(value)).byteLength;
 
-/** 五项依据保持原投影，V2附带正式规则及其精确运行快照。 */
+/** 五项依据保持原投影，V2附带正式规则、运行事实与确定性约束结果。 */
 const projectModelContext = (
   context: RiskCandidateModelRequestV1["modelContext"],
 ): Record<string, unknown> => ({
@@ -57,7 +57,11 @@ const projectModelContext = (
   mechanisms: context.mechanisms,
   retrievalEvidence: context.retrievalEvidence,
   ...(context.schemaVersion === "2"
-    ? { projectRuleSnapshot: context.projectRuleSnapshot, requiredRules: context.requiredRules }
+    ? {
+        projectRuleSnapshot: context.projectRuleSnapshot,
+        requiredRules: context.requiredRules,
+        ...(context.ruleRuntime === undefined ? {} : { ruleRuntime: context.ruleRuntime }),
+      }
     : {}),
 });
 

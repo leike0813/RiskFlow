@@ -276,6 +276,53 @@ const withRelativeDataRoot = (): unknown => ({
 });
 
 describe("部署 strict Schema", () => {
+  it("治理准备绑定不要求完整发布引用，且拒绝重复、重叠或缺策略", () => {
+    const config = baseConfig();
+    const original = config.projectBindings[0]!;
+    const binding = {
+      projectId: original.projectId,
+      policyCatalogRef: original.policyCatalogRef,
+      policyRefs: {
+        cleaning: { entityId: "cleaning", versionId: "1" },
+        "knowledge-validation": { entityId: "knowledge", versionId: "1" },
+        "scoring-rules": { entityId: "scoring", versionId: "1" },
+      },
+    };
+    const preparation = {
+      ...config,
+      models: [],
+      projectBindings: [],
+      retrievalQuality: { ...config.retrievalQuality, datasets: [] },
+      governancePreparationBindings: [binding],
+    };
+    expect(DeploymentConfigV1Schema.safeParse(preparation).success).toBe(true);
+    expect(
+      DeploymentConfigV1Schema.parse(preparation).governancePreparationBindings[0]
+        ?.enableSourcePreparation,
+    ).toBe(false);
+    expect(
+      DeploymentConfigV1Schema.safeParse({
+        ...preparation,
+        governancePreparationBindings: [{ ...binding, enableSourcePreparation: true }],
+      }).success,
+    ).toBe(true);
+    expect(
+      DeploymentConfigV1Schema.safeParse({
+        ...preparation,
+        governancePreparationBindings: [binding, binding],
+      }).success,
+    ).toBe(false);
+    expect(
+      DeploymentConfigV1Schema.safeParse({ ...preparation, projectBindings: [original] }).success,
+    ).toBe(false);
+    expect(
+      DeploymentConfigV1Schema.safeParse({
+        ...preparation,
+        governancePreparationBindings: [{ ...binding, policyRefs: {} }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("allows versioned model deployments to share one declared model credential", () => {
     const config = baseConfig();
     const model = config.models[0]!;
@@ -1086,7 +1133,7 @@ describe("显式初始化", () => {
       password: "DeploymentAdminPassword-2026!",
     };
     const adminRuntime = createPostgresRuntime(postgres.admin);
-    const finalMigrationVersion = "000073";
+    const finalMigrationVersion = "000074";
     try {
       await expect(
         initializeDeploymentV1({

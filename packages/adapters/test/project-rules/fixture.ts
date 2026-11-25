@@ -89,7 +89,9 @@ export const startProjectRuleFixture = async () => {
     keyVersion: "project-rule-material-fixture",
     now,
     materialAccessTargetReader: (ids, refs) =>
-      materialStore.readAccessTargets(ids, refs, materialPublications),
+      materialStore.readAccessTargets(ids, refs, materialPublications, (projectId, ref) =>
+        fixture.artifactRegistry.readManifest(projectId, ref),
+      ),
   });
   const administrator = await fixture.access.login({
     kind: "login",
@@ -901,6 +903,8 @@ export const startProjectRuleFixture = async () => {
     readStandardPublication: () => materialPublications.readPublication(standardPublicationRef),
     put,
     scoring,
+    scoringConfiguration: scoringFixture.configuration,
+    scoringPolicy: scoringFixture.policy,
     setCurrentTime: (at: string) => {
       currentTime = at;
     },

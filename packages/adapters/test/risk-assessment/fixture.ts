@@ -322,6 +322,9 @@ const precondition = (causalRunId: string): ModuleErrorV1 =>
 
 export const startRiskAssessmentEngineFixture = async (
   options: {
+    readonly governedInput?: PostgresRiskAssessmentEngineOptionsV1["governedInput"];
+    /** C30 已提交游标窄读；测试可注入合成端口，准备、授权与 PG 仍走真实实现。 */
+    readonly ruleBasisRuns?: PostgresRiskAssessmentEngineOptionsV1["ruleBasisRuns"];
     /** 覆盖 11 类配置正文；缺省保持既有合成内容，既有调用方行为不变。 */
     readonly configurationDocuments?: AssessmentConfigurationDocumentsV1;
     /** 覆盖评分规则正文（含判断准则）；缺省保持既有合成规则。 */
@@ -1239,6 +1242,8 @@ export const startRiskAssessmentEngineFixture = async (
       ((input) => registry.readAssessmentEvidenceSlice(input)),
   };
   const engine = createPostgresRiskAssessmentEngine({
+    ...(options.governedInput ? { governedInput: options.governedInput } : {}),
+    ...(options.ruleBasisRuns ? { ruleBasisRuns: options.ruleBasisRuns } : {}),
     db: postgres.runtime.db,
     transactionUnit: postgres.transactionUnit,
     access,

@@ -111,6 +111,24 @@ export const ReportArtifactBodyV1Schema = z.strictObject({
 });
 export type ReportArtifactBodyV1 = z.infer<typeof ReportArtifactBodyV1Schema>;
 
+export interface ReportProjectRuleBasisReaderV1 {
+  read(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly authorization: import("@riskflow/contracts/ports").AuthorizationContextV1;
+    readonly factRef: import("@riskflow/contracts/ports").ProjectionReportFactRefV1;
+  }): Promise<
+    NonNullable<
+      Extract<
+        import("@riskflow/contracts/ports").ProjectionResultItemV1,
+        { kind: "report-fact" }
+      >["projectRuleBases"]
+    >
+  >;
+}
+
 /**
  * 工件读取结果：只返回服务端校验过的安全 JSON 正文与固定 ASCII 文件名。
  * 不接受任意路径或外链，也不提供通用工件下载。

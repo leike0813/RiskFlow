@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import type { SourceImportItemV1 } from "@riskflow/contracts/engineering-workspace";
 
@@ -15,6 +16,16 @@ import {
   withDocumentFileName,
 } from "../src/pages/DocumentWorkspace";
 import { documentTypeOptions } from "../src/pages/SourceIngestionReview";
+import { DocumentLibraryPane } from "../src/pages/documents/DocumentLibraryPane";
+import { DocumentReaderPane } from "../src/pages/documents/DocumentReaderPane";
+import {
+  MaterialAdoptionListPane,
+  MaterialAdoptionSummary,
+  materialAdoptionRevision,
+  materialSelectionAfterPage,
+  prepareMaterialAdoptionWithdrawal,
+} from "../src/pages/MaterialLibraryPage";
+import type { ProjectMaterialAdoptionV1 } from "@riskflow/contracts/materials";
 
 const item = (
   itemId: string,
@@ -249,5 +260,200 @@ describe("工程资料工作区局部交互", () => {
       readSourceIngestionOriginal("project-1", "workspace-1", "source-1"),
     ).rejects.toBeInstanceOf(C09HttpError);
     expect(stalled).toHaveBeenCalledTimes(40);
+  });
+});
+
+describe("资料列表与阅读器接缝", () => {
+  it("列表只呈现传入项与分页选择状态", () => {
+    const markup = renderToStaticMarkup(
+      <DocumentLibraryPane
+        items={[
+          {
+            key: "doc@2",
+            name: "监测记录",
+            fileName: "monitor.xlsx",
+            detail: "monitor.xlsx · 版本 2",
+            status: <span>已解析</span>,
+          },
+          {
+            key: "doc@3",
+            name: "施工日志",
+            detail: "日志 · 版本 3",
+            status: <span>未解析</span>,
+          },
+        ]}
+        currentKey="doc@2"
+        selectedKeys={["doc@2"]}
+        selectedCount={1}
+        onOpen={() => undefined}
+        onToggle={() => undefined}
+        onTogglePage={() => undefined}
+        onShowSelection={() => undefined}
+        emptyDescription="暂无资料"
+        canFirst
+        canNext={false}
+        onFirst={() => undefined}
+        onNext={() => undefined}
+      />,
+    );
+    expect(markup).toContain("XLSX");
+    expect(markup).toContain("monitor.xlsx · 版本 2");
+    expect(markup).toContain("1 项已选");
+    expect(markup).toContain("dw-current");
+    expect(markup).toContain("已解析");
+    expect(markup).toContain("未解析");
+  });
+
+  it("无选择时呈现欢迎语，选择后按视图组合原件与解析区", () => {
+    const welcome = renderToStaticMarkup(
+      <DocumentReaderPane
+        selected={false}
+        title="标题"
+        view="original"
+        onViewChange={() => undefined}
+        original={null}
+        parsed={null}
+      />,
+    );
+    expect(welcome).toContain("选择资料开始阅读");
+
+    const compare = renderToStaticMarkup(
+      <DocumentReaderPane
+        selected
+        title="监测记录"
+        metadata={<span>版本 2</span>}
+        actions={<button type="button">返回目录</button>}
+        view="compare"
+        onViewChange={() => undefined}
+        original={<p>原件正文</p>}
+        parsed={<p>解析正文</p>}
+      />,
+    );
+    expect(compare).toContain("监测记录");
+    expect(compare).toContain("版本 2");
+    expect(compare).toContain("dw-compare");
+    expect(compare).toContain("原件正文");
+    expect(compare).toContain("解析正文");
+
+    const parsedOnly = renderToStaticMarkup(
+      <DocumentReaderPane
+        selected
+        title="监测记录"
+        view="parsed"
+        onViewChange={() => undefined}
+        original={<p>原件正文</p>}
+        parsed={<p>解析正文</p>}
+      />,
+    );
+    expect(parsedOnly).not.toContain("原件正文");
+    expect(parsedOnly).toContain("解析正文");
+  });
+});
+
+describe("工程采用读取、历史与撤回", () => {
+  const adoption = (revision: number, status: "active" | "withdrawn" = "active") =>
+    ({
+      adoptionId: "adoption-1",
+      revision,
+      projectId: "project-1",
+      spatialScopeRefs: [
+        { kind: "spatial-scope", reference: { entityId: "scope-1", versionId: "v1" } },
+      ],
+      originalRef: {
+        kind: "material-original",
+        reference: { entityId: "material-1", versionId: "v1" },
+      },
+      publicationRef: {
+        kind: "knowledge-release",
+        reference: { entityId: "release-1", versionId: "v2" },
+      },
+      status,
+      validFrom: "2026-01-01T00:00:00.000Z",
+      audit: {
+        actorId: "account-1",
+        action: status === "active" ? "materials.adopt-standard" : "materials.withdraw-standard",
+        recordedAt: "2026-01-01T00:00:00.000Z",
+        ...(status === "withdrawn" ? { reason: "规范换版" } : {}),
+      },
+    }) satisfies ProjectMaterialAdoptionV1;
+
+  it("撤回固定当前采用的标识、实际修订与理由", () => {
+    const command = prepareMaterialAdoptionWithdrawal("project-1", adoption(3), "停止采用");
+    expect(command.action).toEqual({
+      kind: "withdraw",
+      adoptionId: "adoption-1",
+      expectedRevision: 3,
+      reason: "停止采用",
+    });
+    expect(command).not.toHaveProperty("projectId");
+  });
+
+  it("修订号只接受正整数，不用非法值回落当前修订", () => {
+    expect(materialAdoptionRevision("2")).toBe(2);
+    expect(materialAdoptionRevision(" 12 ")).toBe(12);
+    for (const value of [undefined, null, "", "0", "-1", "1.5", "abc"])
+      expect(materialAdoptionRevision(value)).toBeUndefined();
+  });
+
+  it("跨页选择只增删本页资料，其他页引用保持", () => {
+    expect(materialSelectionAfterPage(["page-a", "page-b"], ["page-b", "page-c"], true)).toEqual([
+      "page-a",
+      "page-b",
+      "page-c",
+    ]);
+    expect(materialSelectionAfterPage(["page-a", "page-b"], ["page-b"], false)).toEqual(["page-a"]);
+    expect(materialSelectionAfterPage(["foreign"], ["page-b"], false)).toEqual(["foreign"]);
+    expect(materialSelectionAfterPage(["page-a", "page-a"], ["page-a"], true)).toEqual(["page-a"]);
+  });
+
+  it("采用列表呈现实际范围、状态与精确发布版及其分页", () => {
+    const markup = renderToStaticMarkup(
+      <MaterialAdoptionListPane
+        items={[adoption(2), adoption(1, "withdrawn")]}
+        currentId="adoption-1"
+        onOpen={() => undefined}
+        canFirst
+        canNext
+        names={{ "material-1": "合成施工规范" }}
+        scopes={{ "scope-1": "盾构区段 · 东工点 · 0–100 米" }}
+        onFirst={() => undefined}
+        onNext={() => undefined}
+      />,
+    );
+    expect(markup).toContain("合成施工规范");
+    expect(markup).toContain("盾构区段");
+    expect(markup).not.toContain("release-1");
+    expect(markup).not.toContain("scope-1@v1");
+    expect(markup).toContain("生效");
+    expect(markup).toContain("已撤回");
+    expect(markup).toContain("下一批");
+
+    const empty = renderToStaticMarkup(
+      <MaterialAdoptionListPane
+        items={[]}
+        onOpen={() => undefined}
+        canFirst={false}
+        canNext={false}
+        onFirst={() => undefined}
+        onNext={() => undefined}
+      />,
+    );
+    expect(empty).toContain("当前工程尚未采用公共资料");
+  });
+
+  it("采用详情区分当前标签与历史缺项，精确引用仍在追溯详情", () => {
+    const markup = renderToStaticMarkup(
+      <MaterialAdoptionSummary
+        adoption={adoption(2)}
+        name="现行施工规范"
+        scopes={{ "scope-1": "东区段" }}
+        detail
+      />,
+    );
+    expect(markup).toContain("现行施工规范");
+    expect(markup).toContain("东区段");
+    expect(markup).toContain("<details");
+    expect(markup).toContain("release-1@v2");
+    expect(markup).toContain("历史名称未记录");
   });
 });

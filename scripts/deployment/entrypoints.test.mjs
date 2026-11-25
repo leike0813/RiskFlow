@@ -1072,6 +1072,57 @@ describe("本地工件的当前权限复验", () => {
       { sourceVersion: ref("source-original"), locator: { sourceSegmentId: "segment-1" } },
     ],
   };
+  it.each([
+    ["open", "material-library.read", "engineering-data.read", true],
+    ["open", "material-library.read", "engineering-data.read", false],
+    ["put", "material-library.maintain", "engineering-data.write", true],
+    ["put", "material-library.maintain", "engineering-data.write", false],
+  ])(
+    "工程资料 %s 沿同一当前资料资格使用派生能力（授权=%s/%s/%s）",
+    async (method, materialCapability, capability, allowed) => {
+      let calls = 0;
+      const context = { ...authorization, grantedCapabilities: [materialCapability, capability] };
+      const material = {
+        schemaVersion: "1",
+        ownerScope: { kind: "project", projectId: authorization.projectId },
+        capability: materialCapability,
+        materialIds: ["project-material"],
+        artifactRefs: [open.artifactRef],
+        context,
+      };
+      const store = createDeploymentAuthorizedArtifactStoreV1({
+        access: {
+          verifyMaterialAccessDecision: async () => allowed,
+          verifyDeploymentContext: async () => {
+            throw { details: { code: "AUTHORIZATION_DENIED" } };
+          },
+        },
+        store: {
+          readManifest: async () => manifest,
+          open: async () => {
+            calls++;
+            return { content: [], completed: Promise.resolve({}) };
+          },
+          put: async () => {
+            calls++;
+            return { stored: true };
+          },
+        },
+      });
+      const result = store[method](
+        {
+          ...(method === "put" ? put : open),
+          authorization: context,
+          requiredCapability: capability,
+          materialAccessDecisions: [material],
+        },
+        [],
+      );
+      if (allowed) await expect(result).resolves.toBeDefined();
+      else await expect(result).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      expect(calls).toBe(allowed ? 1 : 0);
+    },
+  );
   it.each(["put", "open"])("%s 复验失败时不产生工件副作用", async (method) => {
     let called = false;
     const store = createDeploymentAuthorizedArtifactStoreV1({
@@ -3147,6 +3198,101 @@ describe("部署基础输入装配", () => {
             payload,
           },
         });
+      const libraryGrant = await command("grant-first-library-maintainer", {
+        kind: "revise-material-library-grant",
+        expectedVersion: "none",
+        accountId: identity.json().result.accountRef.entityId,
+        canMaintain: true,
+      });
+      expect(libraryGrant.statusCode, libraryGrant.body).toBe(200);
+      const publicCatalog = await host.app.inject({
+        method: "GET",
+        url: "/api/v1/material-library/materials?limit=25",
+        headers,
+      });
+      expect(publicCatalog.statusCode, publicCatalog.body).toBe(200);
+      expect(publicCatalog.json().items).toEqual([]);
+      const publicImportUrl = "/api/v1/material-library/source-imports";
+      const publicIssuedAt = new Date().toISOString();
+      const publicImport = async (id, payload) => {
+        const response = await host.app.inject({
+          method: "POST",
+          url: publicImportUrl,
+          headers,
+          payload: {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            issuedAt: publicIssuedAt,
+            payload,
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json();
+      };
+      const publicText = "clause,requirement\nA,空工程公共规范合成样例\n";
+      await publicImport("empty-public-create", {
+        kind: "create-batch",
+        batchId: "empty-public-batch",
+        files: [
+          {
+            itemId: "standard",
+            fileName: "公共规范.csv",
+            mediaType: "text/csv",
+            byteLength: Buffer.byteLength(publicText),
+            category: "standard",
+          },
+        ],
+      });
+      const publicStage = {
+        kind: "stage-file",
+        batchId: "empty-public-batch",
+        itemId: "standard",
+        contentBase64: Buffer.from(publicText).toString("base64"),
+      };
+      const queuedPublic = await publicImport("empty-public-stage", publicStage);
+      expect(queuedPublic.batch.items[0]).toMatchObject({ status: "queued", uploaded: true });
+      expect(
+        (await publicImport("empty-public-stage", publicStage)).batch.items[0].originalRef,
+      ).toEqual(queuedPublic.batch.items[0].originalRef);
+      const publicWorker = await createDeploymentWorkerV1({
+        config,
+        secrets: {
+          ...secrets,
+          [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+        },
+        finalMigrationVersion,
+      });
+      try {
+        await publicWorker.runOnce();
+        await publicWorker.runOnce();
+      } finally {
+        await publicWorker.close();
+      }
+      const publicBatch = await host.app.inject({
+        method: "GET",
+        url: `${publicImportUrl}?kind=batch&batchId=empty-public-batch`,
+        headers,
+      });
+      expect(publicBatch.statusCode, publicBatch.body).toBe(200);
+      expect(publicBatch.json().batch.items[0]).toMatchObject({
+        status: "succeeded",
+        originalRef: queuedPublic.batch.items[0].originalRef,
+      });
+      expect(
+        (
+          await postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.engineering_projects",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      expect(
+        (
+          await postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.access_projects",
+          )
+        ).rows[0].count,
+      ).toBe(0);
       const created = await command("create-first-manager", {
         kind: "create-account",
         expectedVersion: "none",
@@ -3566,7 +3712,10 @@ describe("部署基础输入装配", () => {
         error: { code: "IDEMPOTENCY_CONFLICT" },
       });
       const processingAfter = await processingRead();
-      expect(processingAfter.json().result.parse.reason).toBe("already-parsed");
+      expect(processingAfter.json().result.parse).toMatchObject({
+        available: true,
+        reason: "already-parsed",
+      });
       expect(processingAfter.json().result.cleaning).toMatchObject({
         available: false,
         reason: "cleaning-not-configured",
@@ -4024,6 +4173,125 @@ describe("部署基础输入装配", () => {
           )
         ).rows[0].count,
       ).toBe(1);
+      const deliveriesUrl = "/api/v1/projects/first-project/monitoring-deliveries";
+      const manualDelivery = {
+        schemaVersion: "1",
+        commandId: "http-manual-delivery",
+        idempotencyKey: "http-manual-delivery",
+        issuedAt: now,
+        delivery: {
+          contractVersion: "1",
+          deliveryId: "http-manual-delivery",
+          sourceRef: { kind: "manual" },
+          observations: [
+            {
+              recordKey: "manual-row",
+              monitoringSeriesRef: monitorSeries,
+              observedAt: "2026-01-01T00:01:00.000Z",
+              value: 6199.2,
+              unit: "mm",
+              quality: { availableAt: now },
+              evidenceReferences: [
+                {
+                  kind: "manual",
+                  deliveryRef: {
+                    kind: "monitoring-delivery",
+                    reference: { entityId: "http-manual-delivery", versionId: "1" },
+                  },
+                  recordKey: "manual-row",
+                },
+              ],
+            },
+          ],
+        },
+      };
+      const submitDelivery = (payload, cookie = headers.cookie) =>
+        host.app.inject({
+          method: "POST",
+          url: deliveriesUrl,
+          headers: { ...headers, cookie },
+          payload,
+        });
+      const manualReceipt = await submitDelivery(manualDelivery);
+      expect(manualReceipt.statusCode, manualReceipt.body).toBe(200);
+      expect(manualReceipt.json(), manualReceipt.body).toMatchObject({
+        sourceRef: { kind: "manual", recordedBy: accounts.rows[0].account_id },
+        sequences: [{ status: "succeeded" }],
+      });
+      expect((await submitDelivery(manualDelivery)).json()).toEqual(manualReceipt.json());
+      const conflict = await submitDelivery({
+        ...manualDelivery,
+        delivery: {
+          ...manualDelivery.delivery,
+          observations: [{ ...manualDelivery.delivery.observations[0], value: 6200 }],
+        },
+      });
+      expect(conflict.statusCode, conflict.body).toBe(409);
+      const deliveryRead = await host.app.inject({
+        method: "GET",
+        url: `${deliveriesUrl}/${manualDelivery.delivery.deliveryId}`,
+        headers,
+      });
+      expect(deliveryRead.statusCode, deliveryRead.body).toBe(200);
+      expect(deliveryRead.json()).toEqual(manualReceipt.json());
+      const manualSamples = await monitorRequest(
+        "http-manual-samples",
+        {
+          kind: "samples",
+          monitoringBatchRef: manualReceipt.json().sequences[0].monitoringBatchRefs[0],
+        },
+        "queries",
+      );
+      expect(manualSamples.statusCode, manualSamples.body).toBe(200);
+      expect(manualSamples.json().result.items[0]).toMatchObject({
+        evidenceReferences: [
+          {
+            kind: "manual",
+            deliveryRef: manualReceipt.json().deliveryRef,
+            recordKey: "manual-row",
+          },
+        ],
+      });
+      expect(manualSamples.json().result.items[0].canonicalValue).toBeCloseTo(0.8);
+      const interfaceSource = {
+        kind: "interface",
+        sourceRef: { entityId: "declared-synthetic-interface", versionId: "1" },
+        originalDeliveryKey: "upstream-http-key",
+      };
+      const interfaceDelivery = {
+        ...manualDelivery,
+        commandId: "http-interface-delivery",
+        idempotencyKey: "http-interface-delivery",
+        delivery: {
+          ...manualDelivery.delivery,
+          deliveryId: "http-interface-delivery",
+          sourceRef: interfaceSource,
+        },
+      };
+      const interfaceReceipt = await submitDelivery(interfaceDelivery);
+      expect(interfaceReceipt.statusCode, interfaceReceipt.body).toBe(200);
+      expect(interfaceReceipt.json()).toMatchObject({
+        sourceRef: interfaceSource,
+        sequences: [{ status: "succeeded" }],
+      });
+      const upstreamRetry = await submitDelivery({
+        ...interfaceDelivery,
+        commandId: "http-interface-retry",
+        idempotencyKey: "http-interface-retry",
+        delivery: { ...interfaceDelivery.delivery, deliveryId: "http-interface-new-local-id" },
+      });
+      expect(upstreamRetry.statusCode, upstreamRetry.body).toBe(200);
+      expect(upstreamRetry.json()).toEqual(interfaceReceipt.json());
+      expect((await submitDelivery(manualDelivery, adminCookie)).statusCode).toBe(404);
+      expect(
+        (
+          await host.app.inject({
+            method: "GET",
+            url: `${deliveriesUrl}/${manualDelivery.delivery.deliveryId}`,
+            headers: { ...headers, cookie: adminCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
       const batchRef = jobStates.rows.find((row) => row.payload.fileName.endsWith(".md")).payload
         .sourceVersionRef;
       const bodyResult = await documentQuery("batch-body", {
@@ -4131,6 +4399,111 @@ describe("部署基础输入装配", () => {
         headers,
       });
       expect(revisedOriginal.body).toBe(batchFiles[0].content);
+      const batchMaterial = await host.materials.store.readSourceOriginal(
+        "first-project",
+        batchRef,
+      );
+      const firstParse = await host.materials.store.readCurrentParse(batchMaterial.originalRef);
+      const reparse = await process({
+        ...parseCommand,
+        commandId: "http-corrected-parse",
+        idempotencyKey: "http-corrected-parse",
+        payload: { ...parseCommand.payload, sourceVersionRef: batchRef },
+      });
+      expect(reparse.statusCode, reparse.body).toBe(200);
+      expect(reparse.json().kind).toBe("succeeded");
+      const secondParse = await host.materials.store.readCurrentParse(batchMaterial.originalRef);
+      expect(secondParse.status).toBe("succeeded");
+      const materialDetail = await documentQuery("http-maintenance-detail", {
+        kind: "metadata",
+        sourceVersionRef: batchRef,
+      });
+      expect(materialDetail.statusCode, materialDetail.body).toBe(200);
+      expect(materialDetail.json().result.material).toMatchObject({
+        item: { materialId: batchMaterial.materialId, revision: priorItem.revision + 1 },
+        original: { originalRef: batchMaterial.originalRef },
+        placement: { status: "active" },
+      });
+      const parseHistory = await documentQuery("http-maintenance-parses", {
+        kind: "parses",
+        sourceVersionRef: batchRef,
+        limit: 1,
+      });
+      expect(parseHistory.statusCode, parseHistory.body).toBe(200);
+      expect(parseHistory.json().result).toMatchObject({
+        kind: "parses",
+        originalRef: batchMaterial.originalRef,
+        items: [expect.any(Object)],
+        nextCursor: expect.any(String),
+      });
+      const usages = await documentQuery("http-maintenance-usage", {
+        kind: "rule-usage",
+        sourceVersionRef: batchRef,
+        parseResultRef: firstParse.parseResultRef,
+        limit: 1,
+      });
+      expect(usages.statusCode, usages.body).toBe(200);
+      expect(usages.json().result).toMatchObject({
+        kind: "rule-usage",
+        originalRef: batchMaterial.originalRef,
+        parseResultRef: firstParse.parseResultRef,
+        items: [],
+      });
+      const oldBody = await documentQuery("http-maintenance-old-content", {
+        kind: "content",
+        sourceVersionRef: batchRef,
+        parseResultRef: firstParse.parseResultRef,
+      });
+      expect(oldBody.statusCode, oldBody.body).toBe(200);
+      expect(oldBody.json().result.parseResultRef).toEqual(firstParse.parseResultRef);
+      const placementCommand = {
+        kind: "revise-placement",
+        materialId: batchMaterial.materialId,
+        expectedRevision: priorItem.revision + 1,
+        spatialScopeRefs: [uploadRequest.payload.spatialScopeRef],
+        status: "removed",
+        reason: "合成HTTP范围修订",
+      };
+      const moved = await importCommand("http-placement-remove", placementCommand);
+      expect(moved).toMatchObject({
+        kind: "material-revision",
+        resultRef: { kind: "material-placement" },
+      });
+      expect((await importCommand("http-placement-remove", placementCommand)).resultRef).toEqual(
+        moved.resultRef,
+      );
+      const placementDenied = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/source-imports/commands",
+        headers: { ...headers, cookie: adminCookie },
+        payload: {
+          schemaVersion: "1",
+          commandId: "http-placement-denied",
+          idempotencyKey: "http-placement-denied",
+          issuedAt: now,
+          payload: placementCommand,
+        },
+      });
+      expect(placementDenied.statusCode).toBe(404);
+      const correctionCommand = {
+        kind: "record-parse-correction",
+        materialId: batchMaterial.materialId,
+        expectedRevision: priorItem.revision + 2,
+        previousParseResultRef: firstParse.parseResultRef,
+        correctedParseResultRef: secondParse.parseResultRef,
+        reason: "合成HTTP解析纠错",
+      };
+      const corrected = await importCommand("http-parse-correction", correctionCommand);
+      expect(corrected).toMatchObject({
+        kind: "material-revision",
+        resultRef: {
+          kind: "material-parse-correction",
+          reference: { entityId: "http-parse-correction", versionId: "1" },
+        },
+      });
+      expect((await importCommand("http-parse-correction", correctionCommand)).resultRef).toEqual(
+        corrected.resultRef,
+      );
       const { down: revertPlainText } =
         await import("../../packages/adapters/src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts");
       const { createPostgresRuntime } =
@@ -4216,13 +4589,282 @@ describe("部署基础输入装配", () => {
       expect(mineruFetch).toHaveBeenCalledOnce();
       expect(new globalThis.URL(mineruFetch.mock.calls[0][0]).origin).toBe(endpoint);
       expect(pdfParsed.json()).toMatchObject({ kind: "failed" });
+      mineruFetch.mockRestore();
+      mineruFetch = undefined;
+
+      // 同一空库工程先完成正式治理；此阶段没有模型或检索数据集。
+      const { catalog: preparationCatalog } = deploymentPolicies(["first-project"]);
+      preparationCatalog.downstreamAuthorization.bindings.push(
+        {
+          rootBranch: "knowledge-modeling.submit-revision",
+          downstreamBranches: ["engineering-data.evidence-access"],
+        },
+        {
+          rootBranch: "knowledge-modeling.request-review",
+          downstreamBranches: ["review-audit.request-review"],
+        },
+        {
+          rootBranch: "knowledge-modeling.publish-approved-release",
+          downstreamBranches: ["review-audit.trace"],
+        },
+      );
+      config.governancePreparationBindings = [
+        {
+          projectId: "first-project",
+          policyCatalogRef: config.policyCatalog.catalogRef,
+          policyRefs: Object.fromEntries(
+            ["cleaning", "knowledge-validation", "scoring-rules"].map((type) => [
+              type,
+              policyRefs[type],
+            ]),
+          ),
+        },
+      ];
+      const preparationPolicies = resolveDeploymentPoliciesV1({
+        config,
+        catalog: preparationCatalog,
+      });
+      await host.close();
+      host = await createDeploymentApiV1({
+        config,
+        policies: preparationPolicies,
+        secrets,
+        finalMigrationVersion,
+      });
+      expect(host.ports.ruleCompilation).toBeUndefined();
+      expect(host.ports.riskIdentification).toBeUndefined();
+      const { makeAssessmentConfigurationFixtureSet } =
+        await import("../../packages/core/test/assessment-config/fixture.ts");
+      const document = makeAssessmentConfigurationFixtureSet({
+        projectId: "first-project",
+        projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+      }).documents["indicator-system"];
+      const session = await host.foundation.access.login({
+        kind: "login",
+        loginAttemptId: "preparation-artifact-login",
+        loginName: "first-manager",
+        password: "synthetic-manager-password-changed",
+      });
+      const authorization = (
+        await host.foundation.access.authorize({
+          invocationId: "preparation-artifact",
+          projectId: "first-project",
+          branch: "knowledge-modeling.submit-revision",
+          requestedAt: new Date().toISOString(),
+          invocation: { kind: "human-session", sessionToken: session.sessionToken },
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+        })
+      ).context;
+      const {
+        ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+        ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1,
+      } = await import("../../packages/core/dist/assessment-config/index.js");
+      const artifact = await host.foundation.artifactStore.put(
+        {
+          schemaVersion: "1",
+          commandId: "preparation-artifact",
+          idempotencyKey: "preparation-artifact",
+          projectId: "first-project",
+          actorId: authorization.actorId,
+          authorization,
+          issuedAt: new Date().toISOString(),
+          requiredCapability: "knowledge-modeling.govern",
+          artifactId: "preparation-indicators",
+          artifactKind: "content",
+          purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+          mediaType: ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1,
+          parentArtifactRefs: [],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        },
+        (async function* () {
+          yield Buffer.from(JSON.stringify(document));
+        })(),
+      );
+      const govern = (id, branch, payload, cookie = headers.cookie) =>
+        host.app.inject({
+          method: "POST",
+          url: `/api/v1/projects/first-project/commands/${branch}`,
+          headers: { ...headers, cookie },
+          payload: {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            issuedAt: new Date().toISOString(),
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload,
+          },
+        });
+      const submission = {
+        definitionType: "indicator-system",
+        candidateArtifactRef: artifact.artifactRef,
+        evidenceReferences: [
+          {
+            sourceVersion: sourceRef.reference,
+            locator: { sourceSegmentId: "synthetic-governance-preparation" },
+          },
+        ],
+      };
+      const forbidden = await govern(
+        "preparation-denied",
+        "knowledge-modeling.submit-revision",
+        submission,
+        adminCookie,
+      );
+      expect(forbidden.statusCode, forbidden.body).toBe(404);
+      const submitted = await govern(
+        "preparation-submit",
+        "knowledge-modeling.submit-revision",
+        submission,
+      );
+      expect(submitted.statusCode, submitted.body).toBe(200);
+      expect(submitted.json(), submitted.body).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "revision" },
+      });
+      const revisionRef = submitted.json().result.knowledgeRevisionRef;
+      const blockedPreparation = await host.ports.knowledgeModeling.govern({
+        kind: "deactivate-release", projectId: "first-project", commandId: "preparation-disabled-operation", issuedAt: new Date().toISOString(),
+      });
+      expect(blockedPreparation).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      const wrongProjectPreparation = await host.ports.knowledgeModeling.govern({
+        kind: "submit-revision", projectId: "another-project", commandId: "preparation-wrong-project", issuedAt: new Date().toISOString(),
+      });
+      expect(wrongProjectPreparation).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      const requested = await govern("preparation-review", "knowledge-modeling.request-review", {
+        revisionRef,
+        reviewPolicyRef: ref("preparation-review-policy"),
+      });
+      expect(requested.statusCode, requested.body).toBe(200);
+      expect(requested.json(), requested.body).toMatchObject({ kind: "succeeded" });
+      const reviewTaskRef = requested.json().result.reviewTaskRef;
+      const decided = await govern("preparation-decide", "review-audit.decide-review", {
+        reviewTaskRef,
+        targetRef: reviewTaskRef.targetRef,
+        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
+        reasonCode: "synthetic-reviewed",
+      });
+      expect(decided.statusCode, decided.body).toBe(200);
+      expect(decided.json(), decided.body).toMatchObject({ kind: "succeeded" });
+      const published = await govern(
+        "preparation-publish",
+        "knowledge-modeling.publish-approved-release",
+        {
+          revisionRef,
+          reviewDecisionRef: decided.json().result.reviewDecisionRef,
+          effectiveFrom: new Date().toISOString(),
+        },
+      );
+      expect(published.statusCode, published.body).toBe(200);
+      expect(published.json(), published.body).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "release" },
+      });
+      expect(
+        (await postgres.adminPool.query("SELECT count(*)::int AS count FROM business.agent_tasks"))
+          .rows[0].count,
+      ).toBe(0);
+      config.governancePreparationBindings[0].enableSourcePreparation = true;
+      expect(() => resolveDeploymentPoliciesV1({ config, catalog: preparationCatalog })).toThrow(
+        "DEPLOYMENT_POLICY_MODEL_MISMATCH",
+      );
+      config.models = [structuredClone(deploymentConfig.models[0])];
+      Object.assign(
+        preparationCatalog.entries.find((entry) => entry.policyType === "cleaning").body.agent
+          .budgetPolicy,
+        {
+          maxContextTokens: 65536,
+          maxInputBytes: 262144,
+        },
+      );
+      const cleaningPolicies = resolveDeploymentPoliciesV1({ config, catalog: preparationCatalog });
+      await host.close();
+      host = await createDeploymentApiV1({
+        config,
+        policies: cleaningPolicies,
+        secrets,
+        finalMigrationVersion,
+      });
+      expect(host.preparation.cleaningEnabled).toBe(true);
+      expect(host.ports.agentTask).toBeUndefined();
+      const cleaningFreeze = vi.spyOn(
+        host.preparation.compositions.cleaning.store,
+        "freezeIdentificationPreparation",
+      );
+      const preparationBody = {
+        projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+        spatialScopeRefs: [uploadRequest.payload.spatialScopeRef],
+        sourceVersionRefs: [monitorSource],
+        dataProcessingPolicyRef: policyRefs.cleaning,
+      };
+      const frozenPreparation = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/commands/engineering-data.identification-preparation",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          commandId: "preparation-cleaning-freeze",
+          idempotencyKey: "preparation-cleaning-freeze",
+          issuedAt: new Date().toISOString(),
+          requestedSpatialScopeRefs: preparationBody.spatialScopeRefs,
+          requestedSourceVersionRefs: [monitorSource],
+          payload: preparationBody,
+        },
+      });
+      expect(frozenPreparation.json(), frozenPreparation.body).toMatchObject({
+        code: "BUSINESS_BLOCKED",
+      });
+      const preparationTasks = await postgres.adminPool.query(
+        "SELECT task_type, project_id, status FROM business.agent_tasks",
+      );
+      expect(
+        preparationTasks.rows,
+        JSON.stringify(cleaningFreeze.mock.settledResults.at(-1)?.value),
+      ).toEqual([{ task_type: "data-cleaning", project_id: "first-project", status: "pending" }]);
+      const modelUnavailable = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () => new globalThis.Response(null, { status: 503 }));
+      let sourcePreparationWorker;
+      try {
+        sourcePreparationWorker = await createDeploymentWorkerV1({
+          config,
+          policies: cleaningPolicies,
+          finalMigrationVersion,
+          secrets: {
+            ...secrets,
+            [config.models[0].config.credentialRef]: "synthetic-cleaning-model-key",
+            [config.database.rolePasswordSecretIds.workerRoleName]: postgres.worker.password,
+          },
+        });
+        expect(sourcePreparationWorker.preparation.cleaningEnabled).toBe(true);
+        expect(sourcePreparationWorker.agents).toBeDefined();
+        await sourcePreparationWorker.agents.runOnce();
+        const failedCleaning = await postgres.adminPool.query(
+          "SELECT task_type,status,error FROM business.agent_tasks",
+        );
+        expect(failedCleaning.rows[0].status).toMatch(/failure/);
+        expect(modelUnavailable, JSON.stringify(failedCleaning.rows)).toHaveBeenCalled();
+        expect(
+          (
+            await postgres.adminPool.query(
+              "SELECT count(*)::int AS count FROM business.identification_preparation_snapshots",
+            )
+          ).rows[0].count,
+        ).toBe(0);
+      } finally {
+        await sourcePreparationWorker?.close();
+        modelUnavailable.mockRestore();
+      }
     } finally {
       await host?.close();
       mineruFetch?.mockRestore();
       await postgres.close();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 
   it("真实初始化库装配完整 API、三图、五类任务和所属检查点证明后可关闭", async () => {
     const { startPostgresFixture } =
@@ -4805,7 +5447,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000065");
+    expect(input.finalMigrationVersion).toBe("000074");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

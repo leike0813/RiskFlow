@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+export const MonitoringFeatureTypeV1Schema = z.enum([
+  "short-term-slope",
+  "acceleration",
+  "dominant-frequency",
+  "anomaly-score",
+]);
+export type MonitoringFeatureTypeV1 = z.infer<typeof MonitoringFeatureTypeV1Schema>;
+
 export const PROCESS_NODE_VALUES = [
   "扩径准备",
   "变径空间扩挖",

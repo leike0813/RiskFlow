@@ -19,6 +19,7 @@ import {
   KnowledgeReleaseRefV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
   ModuleErrorV1Schema,
+  ProjectRuleExecutionBasisV1Schema,
   type CalibrationReviewOutcomeCommandV1 as ContractsCalibrationReviewOutcomeCommandV1,
   type ContractReferenceV1,
   type ModuleCapabilityV1,
@@ -85,6 +86,8 @@ export const CalibrationInputSnapshotV1Schema = z.strictObject({
   basisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
   targetDefinitionType: CalibrationTargetDefinitionTypeV1Schema,
   targetReleaseRef: KnowledgeReleaseRefV1Schema,
+  /** C25 成功读取时登记的精确工程规则依据；旧快照保持缺席。 */
+  projectRuleBasis: ProjectRuleExecutionBasisV1Schema.optional(),
   baseArtifactRef: ContentArtifactRefV1Schema,
   baseContentDigest: digestSchema,
   calibrationValidationPolicyRef: VersionReferenceSchema,

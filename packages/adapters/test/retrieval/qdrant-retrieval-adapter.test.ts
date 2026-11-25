@@ -6,6 +6,8 @@ import {
   RETRIEVAL_SOURCE_KINDS_V1,
   normalizeRetrievalMembers,
   normalizeRetrievalMembersV2,
+  reconcileRrfResult,
+  rrfContribution,
   retrievalSharedCollectionNameFor,
   type RetrievalCorpusSourceV2,
   type RetrievalMemberSourceV2,
@@ -632,50 +634,97 @@ describe("QdrantRetrievalProjection", () => {
     expect(capped.complete).toBe(false);
   });
 
-  it("fuses dense and BM25 prefetch with per-route ranks", async () => {
-    const generationRef = generationFor("event-query");
-    const members = buildMemberFixture(generationRef);
-    const collectionName = retrievalCollectionNameFor(generationRef);
-    await adapter.ensureCollection({ collectionName, policy });
-    await adapter.upsertMembers({
-      collectionName,
-      policy,
-      manifest: members.manifest,
-      texts: members.texts,
-      denseVectors: members.denseVectors,
-    });
+  it.each(["cosine", "dot", "euclid"] as const)(
+    "fuses actual %s and BM25 ranks deterministically with the configured weights",
+    async (distance) => {
+      const distancePolicy = { ...policy, dense: { ...policy.dense, distance } };
+      const generationRef = generationFor(`event-query-${distance}`);
+      const members = buildMemberFixture(generationRef);
+      const collectionName = retrievalCollectionNameFor(generationRef);
+      await adapter.ensureCollection({ collectionName, policy: distancePolicy });
+      await adapter.upsertMembers({
+        collectionName,
+        policy: distancePolicy,
+        manifest: members.manifest,
+        texts: members.texts,
+        denseVectors: members.denseVectors,
+      });
 
-    const result = await adapter.queryHybrid(buildQuery(generationRef));
-    expect(result.collectionName).toBe(collectionName);
-    expect(result.generationRef.reference.versionId).toBe(generationRef.reference.versionId);
-    expect(result.serviceVersion).toBe(QDRANT_TEST_SERVICE_VERSION);
-    expect(result.fusedQueryDurationMs).toBeGreaterThanOrEqual(0);
+      const result = await adapter.queryHybrid({
+        ...buildQuery(generationRef),
+        policy: distancePolicy,
+      });
+      expect(result.collectionName).toBe(collectionName);
+      expect(result.generationRef.reference.versionId).toBe(generationRef.reference.versionId);
+      expect(result.serviceVersion).toBe(QDRANT_TEST_SERVICE_VERSION);
+      expect(result.fusedQueryDurationMs).toBeGreaterThanOrEqual(0);
 
-    expect(result.denseRoute.map((hit) => hit.rank)).toEqual(
-      result.denseRoute.map((_hit, index) => index + 1),
-    );
-    expect(result.bm25Route.map((hit) => hit.rank)).toEqual(
-      result.bm25Route.map((_hit, index) => index + 1),
-    );
-    expect(result.fused.map((hit) => hit.rank)).toEqual(
-      result.fused.map((_hit, index) => index + 1),
-    );
+      expect(result.denseRoute.map((hit) => hit.rank)).toEqual(
+        result.denseRoute.map((_hit, index) => index + 1),
+      );
+      expect(result.bm25Route.map((hit) => hit.rank)).toEqual(
+        result.bm25Route.map((_hit, index) => index + 1),
+      );
+      expect(result.fused.map((hit) => hit.rank)).toEqual(
+        result.fused.map((_hit, index) => index + 1),
+      );
 
-    // 稠密路按余弦相似度命中查询向量对齐的成员；BM25 路按服务端 inference 命中唯一词法成员。
-    expect(result.denseRoute[0]?.pointId).toBe(members.pointIdByEntryId["rm-seepage-piping"]);
-    expect(result.bm25Route[0]?.pointId).toBe(members.pointIdByEntryId["std-slope-001"]);
-    expect(result.fused.length).toBeGreaterThan(0);
+      // 稠密路按余弦相似度命中查询向量对齐的成员；BM25 路按服务端 inference 命中唯一词法成员。
+      expect(result.denseRoute[0]?.pointId).toBe(members.pointIdByEntryId["rm-seepage-piping"]);
+      expect(result.bm25Route[0]?.pointId).toBe(members.pointIdByEntryId["std-slope-001"]);
+      expect(result.fused.length).toBeGreaterThan(0);
 
-    const densePointIds = new Set(result.denseRoute.map((hit) => hit.pointId));
-    const bm25PointIds = new Set(result.bm25Route.map((hit) => hit.pointId));
-    for (const hit of result.fused) {
-      expect(hit.payload).toEqual(members.payloadByPointId[hit.pointId]);
-      expect(densePointIds.has(hit.pointId) || bm25PointIds.has(hit.pointId)).toBe(true);
-    }
-    const fusedPointIds = new Set(result.fused.map((hit) => hit.pointId));
-    expect(fusedPointIds.has(members.pointIdByEntryId["std-slope-001"])).toBe(true);
-    expect(fusedPointIds.has(members.pointIdByEntryId["rm-seepage-piping"])).toBe(true);
-  });
+      const densePointIds = new Set(result.denseRoute.map((hit) => hit.pointId));
+      const bm25PointIds = new Set(result.bm25Route.map((hit) => hit.pointId));
+      for (const hit of result.fused) {
+        expect(hit.payload).toEqual(members.payloadByPointId[hit.pointId]);
+        expect(densePointIds.has(hit.pointId) || bm25PointIds.has(hit.pointId)).toBe(true);
+      }
+      const fusedPointIds = new Set(result.fused.map((hit) => hit.pointId));
+      expect(fusedPointIds.has(members.pointIdByEntryId["std-slope-001"])).toBe(true);
+      expect(fusedPointIds.has(members.pointIdByEntryId["rm-seepage-piping"])).toBe(true);
+
+      for (const [denseWeight, bm25Weight] of [
+        [0.999, 0.001],
+        [0.001, 0.999],
+      ] as const) {
+        const weightedPolicy = {
+          ...distancePolicy,
+          rrf: { ...policy.rrf, denseWeight, bm25Weight },
+        };
+        const query = { ...buildQuery(generationRef), policy: weightedPolicy };
+        const weighted = await adapter.queryHybrid(query);
+        expect(weighted.fused[0]?.pointId).toBe(
+          members.pointIdByEntryId[
+            denseWeight > bm25Weight ? "rm-seepage-piping" : "std-slope-001"
+          ],
+        );
+        expect(reconcileRrfResult({ policy: weightedPolicy, result: weighted }).consistent).toBe(
+          true,
+        );
+        for (const hit of weighted.fused) {
+          const denseRank = weighted.denseRoute.find(
+            (entry) => entry.pointId === hit.pointId,
+          )?.rank;
+          const bm25Rank = weighted.bm25Route.find((entry) => entry.pointId === hit.pointId)?.rank;
+          expect(hit.score).toBeCloseTo(
+            (denseRank === undefined ? 0 : rrfContribution(denseWeight, policy.rrf.k, denseRank)) +
+              (bm25Rank === undefined ? 0 : rrfContribution(bm25Weight, policy.rrf.k, bm25Rank)),
+            12,
+          );
+        }
+        const repeated = await adapter.queryHybrid(query);
+        expect(repeated.fused).toEqual(weighted.fused);
+        for (const route of [weighted.denseRoute, weighted.bm25Route]) {
+          for (let i = 1; i < route.length; i++) {
+            if (route[i - 1]!.score === route[i]!.score) {
+              expect(route[i - 1]!.pointId.localeCompare(route[i]!.pointId, "en")).toBeLessThan(0);
+            }
+          }
+        }
+      }
+    },
+  );
 
   it("keeps other generations and projects out of query results", async () => {
     const generationRef = generationFor("event-isolation");
@@ -873,8 +922,7 @@ describe("QdrantRetrievalProjection", () => {
     const generationRef = generationFor("event-stub");
     const members = buildMemberFixture(generationRef);
     const payload = members.payloadByPointId[members.pointIdByEntryId["rm-seepage-piping"]];
-    const unknownPointId = "bbbbbbbb-cccc-5ddd-8eee-ffffffffffff";
-    const fusedWithoutRoute = new QdrantRetrievalProjection({
+    const conflictingRoutes = new QdrantRetrievalProjection({
       baseUrl: "http://qdrant.invalid",
       fetchImpl: stubFetch((url, init) => {
         if (url.endsWith("/") && (init?.method ?? "GET") === "GET") {
@@ -883,29 +931,27 @@ describe("QdrantRetrievalProjection", () => {
         const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Readonly<
           Record<string, unknown>
         >;
-        const query = body["query"] as Readonly<Record<string, unknown>>;
-        // 融合响应多出一个两路都不存在的 point：不得返回部分结果。
-        if ("rrf" in query) {
-          return jsonResponse({
-            result: {
-              points: [
-                { id: unknownPointId, score: 0.5, payload },
-                { id: members.pointIdByEntryId["rm-seepage-piping"], score: 0.4, payload },
-              ],
-            },
-            status: "ok",
-          });
-        }
         return jsonResponse({
-          result: { points: [{ id: members.pointIdByEntryId["rm-seepage-piping"], score: 0.9 }] },
+          result: {
+            points: [
+              {
+                id: members.pointIdByEntryId["rm-seepage-piping"],
+                score: 0.9,
+                payload:
+                  body["using"] === policy.dense.vectorName
+                    ? payload
+                    : { ...payload, contentDigest: "ab".repeat(32) },
+              },
+            ],
+          },
           status: "ok",
         });
       }),
     });
     await expectProjectionError(
-      fusedWithoutRoute.queryHybrid(buildQuery(generationRef)),
+      conflictingRoutes.queryHybrid(buildQuery(generationRef)),
       "FUSION_RECONCILIATION_FAILED",
-      "fused-hit-missing-from-routes",
+      "route-payload-mismatch",
     );
   });
 

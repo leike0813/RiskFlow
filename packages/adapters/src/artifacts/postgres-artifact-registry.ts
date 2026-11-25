@@ -749,7 +749,12 @@ export class PostgresArtifactRegistry {
     projectId: string,
     artifactRef: ArtifactRefV1,
   ): Promise<ArtifactManifestV1 | undefined> {
-    return (await this.#readManifestRecord(projectId, artifactRef))?.manifest;
+    const record =
+      (await this.#readManifestRecord(projectId, artifactRef)) ??
+      (projectId === SYSTEM_NAMESPACE
+        ? undefined
+        : await this.#readManifestRecord(SYSTEM_NAMESPACE, artifactRef));
+    return record?.manifest;
   }
 
   async readCompletedPutResult(

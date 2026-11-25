@@ -1,5 +1,7 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import {
   MaterialOriginalRefV1Schema,
   MaterialParseResultRefV1Schema,
@@ -28,8 +30,12 @@ import {
   type MaterialCatalogMutationCommandV1,
   type MaterialPackageApprovalV1,
 } from "@riskflow/contracts/materials";
+import { MATERIAL_CATEGORY_VALUES_V1 } from "@riskflow/contracts/vocabulary";
 import {
   MaterialError,
+  MaterialCatalogServiceV1,
+  type MaterialDerivedSharingStoreV1,
+  type MaterialDerivedSourcePublicationPortV1,
   readMaterialPublicationSource,
   type MaterialReadStoreV1,
   type MaterialCatalogWriteStoreV1,
@@ -52,21 +58,31 @@ import {
 } from "@riskflow/core/access";
 import {
   ArtifactStoreError,
+  ArtifactPutCommandV1Schema,
+  ArtifactReadRequestV1Schema,
+  type ArtifactManifestReaderV1,
+  type ArtifactManifestV1,
   type ArtifactReferenceGuardV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
 import type { ArtifactReferenceCheckResultV1 } from "@riskflow/core/artifacts";
-import type { SourceDeliveryMetadataEnvelopeV1 } from "@riskflow/core/engineering-data/context-source";
+import {
+  SourceSegmentLocatorV1Schema,
+  type SourceDeliveryMetadataEnvelopeV1,
+} from "@riskflow/core/engineering-data/context-source";
 import type {
   AtomicCommitV1,
   TransactionUnitV1,
   TransactionContextV1,
   JsonValue,
 } from "@riskflow/core/persistence";
+import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import {
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   ContentArtifactRefV1Schema,
+  KnowledgeReleaseRefV1Schema,
+  type AuthorizationContextV1,
   type ContractReferenceV1,
   type SourceVersionRefV1,
   type StructuredDocumentConversionCommandV1,
@@ -81,11 +97,103 @@ import {
 import { makePersistenceError, PostgresPersistenceError } from "../postgres/pool.js";
 import { KnowledgeLifecycleError } from "@riskflow/core/knowledge-governance";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
 
 export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
   constructor(private readonly db: Kysely<PostgresDatabase>) {}
+
+  async readProjectCompilationMaterialIds(input: {
+    projectId: string;
+    spatialScopeRefs: readonly import("@riskflow/contracts/ports").SpatialScopeRefV1[];
+    after?: string;
+    limit: number;
+  }) {
+    const scopeIds = input.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const limit = Math.min(50, input.limit);
+    const candidates = (["engineering", "monitoring"] as const).map((category) =>
+      this.db
+        .selectFrom("business.material_items as item")
+        .select("item.material_id")
+        .where("item.owner_namespace", "=", input.projectId)
+        .where("item.category", "=", category)
+        .$if(input.after !== undefined, (query) =>
+          query.where("item.material_id", ">", input.after!),
+        )
+        .orderBy("item.material_id")
+        .limit(limit + 1),
+    );
+    const { rows } = await sql<{ material_id: string; matches: boolean }>`
+      WITH candidate_window AS MATERIALIZED (
+        SELECT candidate.material_id
+        FROM (${sql.join(
+          candidates.map((candidate) => sql`(${candidate})`),
+          sql` UNION ALL `,
+        )}) AS candidate
+        ORDER BY candidate.material_id LIMIT ${limit + 1}
+      )
+      SELECT candidate_window.material_id, EXISTS (
+        SELECT 1 FROM (
+          SELECT status, spatial_scope_refs FROM business.material_placements
+          WHERE material_id = candidate_window.material_id AND project_id = ${input.projectId}
+          ORDER BY revision DESC LIMIT 1
+        ) AS placement
+        WHERE placement.status = 'active' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(placement.spatial_scope_refs) s
+          WHERE s->'reference'->>'entityId' IN (${scopeIds.length ? sql.join(scopeIds) : sql`NULL`})
+        )
+      ) AS matches
+      FROM candidate_window ORDER BY candidate_window.material_id
+    `.execute(this.db);
+    return {
+      items: rows
+        .slice(0, limit)
+        .filter((row) => row.matches)
+        .map((row) => row.material_id),
+      ...(rows.length > limit ? { nextCursor: rows[limit - 1]!.material_id } : {}),
+    };
+  }
+
+  async readLatestOriginal(materialId: string) {
+    const row = await this.db
+      .selectFrom("business.material_originals")
+      .select(["original_id", "version_id"])
+      .where("material_id", "=", materialId)
+      .orderBy("recorded_at", "desc")
+      .orderBy("original_id", "desc")
+      .orderBy("version_id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return row
+      ? this.readOriginal({
+          kind: "material-original",
+          reference: { entityId: row.original_id, versionId: row.version_id },
+        })
+      : undefined;
+  }
+
+  async readParseHistory(
+    reference: MaterialOriginalRefV1,
+    after: MaterialParseResultRefV1 | undefined,
+    limit: number,
+  ) {
+    const rows = await this.db
+      .selectFrom("business.material_parse_results")
+      .select("result")
+      .where("original_id", "=", reference.reference.entityId)
+      .where("original_version_id", "=", reference.reference.versionId)
+      .$if(after !== undefined, (q) =>
+        q.where(
+          sql<boolean>`(parse_result_id, version_id) > (${after!.reference.entityId}, ${after!.reference.versionId})`,
+        ),
+      )
+      .orderBy("parse_result_id")
+      .orderBy("version_id")
+      .limit(limit)
+      .execute();
+    return rows.map((row) => MaterialParseResultV1Schema.parse(row.result));
+  }
 
   async readPlacement(materialId: string) {
     const row = await this.db
@@ -655,6 +763,27 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
       : MaterialParseResultV1Schema.parse(rows.rows[0].result);
   }
 
+  async readLegacySegmentLocator(
+    ownerScope: OwnerScopeV2,
+    parseResultRef: MaterialParseResultRefV1,
+    sourceSegmentId: string,
+  ) {
+    const rows = await sql<{ locator: JsonValue }>`SELECT segment.locator
+      FROM business.material_parse_aliases alias
+      JOIN business.source_segments segment ON segment.project_id = alias.project_id
+        AND segment.source_segment_set_id = alias.segment_set_id
+      WHERE alias.project_id = ${ownerScopeNamespace(ownerScope)}
+        AND alias.parse_result_id = ${parseResultRef.reference.entityId}
+        AND alias.parse_result_version_id = ${parseResultRef.reference.versionId}
+        AND alias.mapping_status = 'resolved'
+        AND segment.source_segment_id = ${sourceSegmentId}
+      LIMIT 2`.execute(this.db);
+    if (rows.rows.length > 1) throw new MaterialError("BUSINESS_BLOCKED");
+    return rows.rows[0] === undefined
+      ? undefined
+      : SourceSegmentLocatorV1Schema.parse(rows.rows[0].locator);
+  }
+
   async readCurrentSourceParse(projectId: string, sourceVersionRef: SourceVersionRefV1) {
     const rows = await sql<{
       result: JsonValue;
@@ -710,17 +839,54 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
     materialIds: readonly string[],
     requestedArtifactRefs: readonly MaterialArtifactRefV1[],
     publications: MaterialPublicationReaderV1,
+    readManifest?: (
+      projectId: string,
+      ref: MaterialArtifactRefV1,
+    ) => Promise<ArtifactManifestV1 | undefined>,
   ): Promise<readonly MaterialAccessTargetV1[]> {
     if (materialIds.length > 256 || requestedArtifactRefs.length > 512)
       throw new MaterialError("BUSINESS_BLOCKED");
     const targets: MaterialAccessTargetV1[] = [];
+    const manifests = new Map<string, Promise<ArtifactManifestV1 | undefined>>();
     for (const materialId of materialIds) {
       const item = await this.readItem(materialId);
       if (item === undefined) continue;
+      const derived = [];
+      if (readManifest)
+        for (const ref of requestedArtifactRefs) {
+          const key = JSON.stringify([ownerScopeNamespace(item.ownerScope), ref]);
+          if (!manifests.has(key))
+            manifests.set(key, readManifest(ownerScopeNamespace(item.ownerScope), ref));
+          const manifest = await manifests.get(key);
+          if (!manifest) continue;
+          for (const requirement of manifest.access.materialAccessRequirements ?? []) {
+            if (
+              ownerScopeNamespace(requirement.ownerScope) ===
+                ownerScopeNamespace(item.ownerScope) &&
+              requirement.materialIds.includes(materialId) &&
+              requirement.artifactRefs.some(
+                (actual) =>
+                  actual.kind === ref.kind &&
+                  actual.reference.entityId === ref.reference.entityId &&
+                  actual.reference.versionId === ref.reference.versionId,
+              )
+            )
+              derived.push({ ref, requirement, manifest });
+          }
+        }
+      const originalCandidates = [
+        ...new Map(
+          [
+            ...requestedArtifactRefs,
+            ...derived.flatMap((entry) => entry.requirement.artifactRefs),
+          ].map((ref) => [`${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`, ref]),
+        ).values(),
+      ];
+      if (originalCandidates.length > 512) throw new MaterialError("BUSINESS_BLOCKED");
       const requested =
-        requestedArtifactRefs.length === 0
+        originalCandidates.length === 0
           ? sql`NULL::jsonb`
-          : sql.join(requestedArtifactRefs.map((ref) => sql`${JSON.stringify(ref)}::jsonb`));
+          : sql.join(originalCandidates.map((ref) => sql`${JSON.stringify(ref)}::jsonb`));
       const originals = await this.db
         .selectFrom("business.material_originals as original")
         .selectAll()
@@ -750,6 +916,7 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
       const artifactRefs: MaterialArtifactRefV1[] = originals.map((row) =>
         ContentArtifactRefV1Schema.parse(row.artifact_ref),
       );
+      const parsedArtifactRefs: MaterialArtifactRefV1[] = [];
       if (requestedArtifactRefs.length > 0 && originals.length > 0) {
         const parsed = await this.db
           .selectFrom("business.material_parse_results")
@@ -774,8 +941,10 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
         if (parsed.length > 512) throw new MaterialError("BUSINESS_BLOCKED");
         for (const row of parsed) {
           const result = MaterialParseResultV1Schema.parse(row.result);
-          if (result.status === "succeeded")
+          if (result.status === "succeeded") {
             artifactRefs.push(result.documentArtifactRef, result.jsonLdArtifactRef);
+            parsedArtifactRefs.push(result.documentArtifactRef, result.jsonLdArtifactRef);
+          }
         }
         if (item.ownerScope.kind === "system") {
           const headers = await sql<{ artifact_ref: JsonValue }>`
@@ -834,8 +1003,33 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
       targets.push({
         item,
         ...(publication === undefined ? {} : { publication }),
-        artifactRefs,
-        publishedArtifactRefs: publication?.status === "published" ? artifactRefs : [],
+        // 已登记派生物可供维护流程回读；公开读取仍限于正式原件、解析及发布正文。
+        artifactRefs: [
+          ...artifactRefs,
+          ...(originals.length > 0 ? derived.map((entry) => entry.ref) : []),
+        ],
+        publishedArtifactRefs:
+          publication?.status === "published"
+            ? [
+                ...artifactRefs,
+                ...derived
+                  .filter(({ ref, requirement, manifest }) => {
+                    const dependencies = requirement.artifactRefs.filter(
+                      (actual) => !isDeepStrictEqual(actual, ref),
+                    );
+                    return (
+                      manifest.artifactKind === "content" &&
+                      dependencies.every((dependency) =>
+                        artifactRefs.some((actual) => isDeepStrictEqual(actual, dependency)),
+                      ) &&
+                      dependencies.some((dependency) =>
+                        parsedArtifactRefs.some((actual) => isDeepStrictEqual(actual, dependency)),
+                      )
+                    );
+                  })
+                  .map((entry) => entry.ref),
+              ]
+            : [],
         sourceVersionRefs:
           sourceRows?.rows.map((row) => SourceVersionRefV1Schema.parse(row.source_version_ref)) ??
           [],
@@ -886,23 +1080,44 @@ export class PostgresMaterialCatalogReaderV1 implements MaterialCatalogReadStore
         throw new MaterialError("BUSINESS_BLOCKED");
       }
     }
-    const rows = await this.db
-      .selectFrom("business.material_items as item")
-      .select("item.material_id")
-      .where("item.owner_namespace", "=", namespace)
-      .$if(query.category !== undefined, (q) => q.where("item.category", "=", query.category!))
-      .$if(after !== undefined, (q) => q.where("item.material_id", ">", after!))
-      .$if(query.search !== undefined && query.search.length > 0, (q) =>
-        q.where(sql<boolean>`
-        strpos(lower((SELECT metadata->>'name' FROM business.material_metadata_revisions m
-          WHERE m.material_id = item.material_id ORDER BY revision DESC LIMIT 1)), lower(${query.search})) > 0`),
-      )
-      .orderBy("item.material_id")
-      .limit(query.limit + 1)
-      .execute();
+    const categories =
+      query.category === undefined ? MATERIAL_CATEGORY_VALUES_V1 : [query.category];
+    const candidates = categories.map((category) =>
+      this.db
+        .selectFrom("business.material_items as item")
+        .select("item.material_id")
+        .where("item.owner_namespace", "=", namespace)
+        .where("item.category", "=", category)
+        .$if(after !== undefined, (q) => q.where("item.material_id", ">", after!))
+        .orderBy("item.material_id")
+        .limit(query.limit + 1),
+    );
+    const rows = (
+      await sql<{ material_id: string; matches: boolean }>`
+        WITH candidate_window AS MATERIALIZED (
+          SELECT candidate.material_id
+          FROM (${sql.join(
+            candidates.map((candidate) => sql`(${candidate})`),
+            sql` UNION ALL `,
+          )}) AS candidate
+          ORDER BY candidate.material_id LIMIT ${query.limit + 1}
+        )
+        SELECT candidate_window.material_id,
+          ${
+            query.search
+              ? sql`COALESCE(strpos(lower((SELECT metadata->>'name'
+                FROM business.material_metadata_revisions m
+                WHERE m.material_id = candidate_window.material_id
+                ORDER BY revision DESC LIMIT 1)), lower(${query.search})) > 0, false)`
+              : sql`TRUE`
+          } AS matches
+        FROM candidate_window ORDER BY candidate_window.material_id
+      `.execute(this.db)
+    ).rows;
     const store = new PostgresMaterialStoreV1(this.db);
     const items = [];
     for (const row of rows.slice(0, query.limit)) {
+      if (!row.matches) continue;
       const item = await store.readItem(row.material_id);
       const metadata = await store.readMetadata(row.material_id);
       if (item === undefined || metadata === undefined) throw new MaterialError("BUSINESS_BLOCKED");
@@ -963,6 +1178,482 @@ export class PostgresMaterialCatalogReaderV1 implements MaterialCatalogReadStore
               }),
             ).toString("base64url"),
           }),
+    });
+  }
+}
+
+const sharingSourceLinkSchema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  materialId: z.string().min(1),
+  originalRef: MaterialOriginalRefV1Schema,
+  sourceProjectId: z.string().min(1),
+  sourceReleaseRefs: z.array(KnowledgeReleaseRefV1Schema).min(1).max(50),
+  sourceProofRef: ContentArtifactRefV1Schema,
+});
+const sharingSourceProofSchema = z.strictObject({
+  command: MaterialCommandV1Schema,
+  materialId: z.string().min(1),
+  sourceReleaseRefs: z.array(KnowledgeReleaseRefV1Schema).min(1).max(50),
+});
+
+/** 明确公开的摘要与受限来源分开耐久；原件发布继续归原 C07/C16。 */
+export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSharingStoreV1 {
+  constructor(
+    private readonly options: {
+      readonly db: Kysely<PostgresDatabase>;
+      readonly transactions: TransactionUnitV1;
+      readonly access: PostgresLocalIdentityAccess;
+      readonly artifacts: ArtifactStoreV1;
+      readonly readManifest: ArtifactManifestReaderV1;
+      readonly catalog: MaterialCatalogServiceV1;
+      readonly materials: MaterialReadStoreV1;
+      readonly sources: MaterialDerivedSourcePublicationPortV1;
+      readonly validateEvidence: (input: {
+        readonly projectId: string;
+        readonly actorId: string;
+        readonly requestId: string;
+        readonly evidence: import("@riskflow/contracts/common").EvidenceReferenceV2;
+      }) => Promise<void>;
+      readonly convert: (input: {
+        readonly principal: { readonly actorId: string };
+        readonly requestId: string;
+        readonly originalRef: MaterialOriginalRefV1;
+      }) => Promise<import("@riskflow/contracts/materials").MaterialParseResultV1>;
+      readonly now?: () => Date;
+    },
+  ) {}
+
+  async executeSharing(input: Parameters<MaterialDerivedSharingStoreV1["executeSharing"]>[0]) {
+    const parsed = MaterialCommandV1Schema.parse(input.command);
+    if (parsed.action.kind !== "share-derived") throw new MaterialError("BUSINESS_BLOCKED");
+    const command = { ...parsed, action: parsed.action };
+    const { action } = command;
+    const actorId = input.publicAccess.context.actorId;
+    if (
+      input.sourceAuthorization.projectId !== action.sourceProjectId ||
+      input.sourceAuthorization.actorId !== actorId ||
+      input.publicAccess.ownerScope.kind !== "system" ||
+      input.publicAccess.capability !== "material-library.maintain" ||
+      !(await this.options.access.verifyMaterialAccessDecision(
+        input.publicAccess,
+        command.commandId,
+      ))
+    )
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    await this.options.access.verify({
+      authorizationContextRef: input.sourceAuthorization.authorizationContextRef,
+      invocationId: command.commandId,
+      projectId: action.sourceProjectId,
+      branch: "knowledge-modeling.submit-revision",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    let sourceReleaseRefs = await this.options.sources.readPublishedArtifactReleases({
+      projectId: action.sourceProjectId,
+      artifactRef: action.artifactRef,
+    });
+    if (sourceReleaseRefs.length === 0) throw new MaterialError("AUTHORIZATION_DENIED");
+    const manifest = await this.options.readManifest(action.sourceProjectId, action.artifactRef);
+    if (!manifest || manifest.access.projectId !== action.sourceProjectId)
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    const sourceRead = await this.options.access.authorizeBusinessAction({
+      actorId,
+      projectId: action.sourceProjectId,
+      invocationId: `${command.commandId}:read-source`,
+      branch: "knowledge-modeling.governance-read",
+      capability: "knowledge-modeling.read",
+      requestedSpatialScopeRefs: manifest.access.spatialScopeRefs,
+      requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,
+      requestedSourceVersionRefs: [],
+    });
+    if (sourceRead.redacted) throw new MaterialError("AUTHORIZATION_DENIED");
+    const opened = await this.options.artifacts.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: `${command.commandId}:read-source`,
+        idempotencyKey: `${command.idempotencyKey}:read-source`,
+        projectId: action.sourceProjectId,
+        actorId,
+        authorization: sourceRead.context,
+        requestedAt: this.#now(),
+        artifactRef: action.artifactRef,
+        purposeCode: manifest.purposeCode,
+        requiredCapability: "knowledge-modeling.read",
+      }),
+    );
+    void opened.completed.catch(() => undefined);
+    let sourceBytes = 0;
+    for await (const chunk of opened.content) {
+      sourceBytes += chunk.byteLength;
+      if (sourceBytes > 16 * 1024 * 1024) throw new MaterialError("BUSINESS_BLOCKED");
+    }
+    await opened.completed;
+    for (const [index, evidence] of action.evidence.entries())
+      await this.options.validateEvidence({
+        projectId: action.sourceProjectId,
+        actorId,
+        requestId: `${command.commandId}:evidence:${index}`,
+        evidence,
+      });
+
+    const materialId = `shared-material:${sha256CanonicalJson({ commandId: command.commandId }).slice(0, 40)}`;
+    const pending = await this.options.db
+      .selectFrom("audit.entries")
+      .select("reason_ref")
+      .where("audit_entry_id", "=", `derived-sharing:${materialId}:pending`)
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("action", "=", "materials.share-derived.prepare")
+      .executeTakeFirst();
+    if (pending) {
+      const handle = await this.options.artifacts.open(
+        ArtifactReadRequestV1Schema.parse({
+          schemaVersion: "1",
+          requestId: `${command.commandId}:frozen-source`,
+          idempotencyKey: `${command.idempotencyKey}:frozen-source`,
+          projectId: action.sourceProjectId,
+          actorId,
+          authorization: sourceRead.context,
+          requestedAt: this.#now(),
+          artifactRef: ContentArtifactRefV1Schema.parse(pending.reason_ref),
+          purposeCode: "materials.derived-sharing-source",
+          requiredCapability: "knowledge-modeling.read",
+        }),
+      );
+      void handle.completed.catch(() => undefined);
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      for await (const chunk of handle.content) {
+        bytes += chunk.byteLength;
+        if (bytes > 2 * 1024 * 1024) throw new MaterialError("BUSINESS_BLOCKED");
+        chunks.push(chunk);
+      }
+      await handle.completed;
+      const frozen = sharingSourceProofSchema.parse(
+        JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      );
+      if (frozen.materialId !== materialId || !isDeepStrictEqual(frozen.command, command))
+        throw makePersistenceError("IDEMPOTENCY_CONFLICT", "materials.share-derived");
+      sourceReleaseRefs = frozen.sourceReleaseRefs;
+      if (
+        !(await this.options.sources.areReleasesActive({
+          projectId: action.sourceProjectId,
+          releaseRefs: sourceReleaseRefs,
+        }))
+      )
+        throw new MaterialError("BUSINESS_BLOCKED");
+    }
+    const sourceProof = await this.options.artifacts.put(
+      ArtifactPutCommandV1Schema.parse({
+        schemaVersion: "1",
+        commandId: `${command.commandId}:source-proof`,
+        idempotencyKey: `${command.idempotencyKey}:source-proof`,
+        projectId: action.sourceProjectId,
+        actorId,
+        issuedAt: command.issuedAt,
+        authorization: sourceRead.context,
+        requiredCapability: "knowledge-modeling.read",
+        artifactId: `shared-source:${materialId}`,
+        artifactKind: "content",
+        purposeCode: "materials.derived-sharing-source",
+        mediaType: "application/json",
+        parentArtifactRefs: [action.artifactRef],
+        evidenceReferences: action.evidence,
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+      }),
+      (async function* () {
+        yield Buffer.from(JSON.stringify({ command, materialId, sourceReleaseRefs }));
+      })(),
+    );
+    const principal = { actorId };
+    const subcommand = (suffix: string) => ({
+      schemaVersion: "1" as const,
+      commandId: `${command.commandId}:${suffix}`,
+      idempotencyKey: `${command.idempotencyKey}:${suffix}`,
+      issuedAt: command.issuedAt,
+    });
+    await this.options.catalog.execute({
+      principal,
+      ownerScope: { kind: "system" },
+      command: {
+        ...subcommand("item"),
+        action: {
+          kind: "create-material",
+          materialId,
+          category: "reference",
+          fileName: "shared-summary.txt",
+        },
+      },
+    });
+    await this.options.transactions.execute(
+      {
+        projectId: SYSTEM_NAMESPACE,
+        commandKind: "materials.share-derived.prepare",
+        commandId: `${command.commandId}:prepare`,
+        idempotencyKey: `${command.idempotencyKey}:prepare`,
+        actorRef: actorId,
+        authorizationContextRef: input.publicAccess.context.authorizationContextRef,
+        issuedAt: command.issuedAt,
+        payload: {
+          command: json(command),
+          materialId,
+          sourceProofRef: json(sourceProof.artifactRef),
+        },
+      },
+      async () => ({
+        resultRef: { kind: "material-item", reference: { entityId: materialId, versionId: "1" } },
+        audit: {
+          auditEntryId: `derived-sharing:${materialId}:pending`,
+          projectId: SYSTEM_NAMESPACE,
+          action: "materials.share-derived.prepare",
+          targetRef: { kind: "material-item", reference: { entityId: materialId, versionId: "1" } },
+          actorRef: actorId,
+          authorizationContextRef: input.publicAccess.context.authorizationContextRef,
+          occurredAt: command.issuedAt,
+          recordedAt: this.#now(),
+          version: { entityId: materialId, versionId: "1" },
+          reasonRef: sourceProof.artifactRef,
+        },
+        events: [],
+      }),
+    );
+    const publicAccess = await this.#publicAccess(actorId, materialId, `${command.commandId}:text`);
+    const text = await this.options.artifacts.put(
+      ArtifactPutCommandV1Schema.parse({
+        ...subcommand("text"),
+        projectId: SYSTEM_NAMESPACE,
+        actorId,
+        authorization: publicAccess.context,
+        requiredCapability: "material-library.maintain",
+        materialAccessDecisions: [publicAccess],
+        artifactId: `shared-text:${materialId}`,
+        artifactKind: "content",
+        purposeCode: "engineering-data.register-source-delivery",
+        mediaType: "text/plain",
+        parentArtifactRefs: [],
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+      }),
+      (async function* () {
+        yield Buffer.from(action.sharedText, "utf8");
+      })(),
+    );
+    const registered = await this.options.catalog.execute({
+      principal,
+      ownerScope: { kind: "system" },
+      command: {
+        ...subcommand("original"),
+        action: {
+          kind: "register-original",
+          materialId,
+          expectedRevision: 1,
+          artifactRef: ContentArtifactRefV1Schema.parse(text.artifactRef),
+          fileName: "shared-summary.txt",
+        },
+      },
+    });
+    const originalRef = MaterialOriginalRefV1Schema.parse(registered.resultRef);
+    await this.options.catalog.execute({
+      principal,
+      ownerScope: { kind: "system" },
+      command: {
+        ...subcommand("metadata"),
+        action: {
+          kind: "revise-metadata",
+          materialId,
+          expectedRevision: 2,
+          metadata: { name: action.name, documentType: "other" },
+        },
+      },
+    });
+    const converted = await this.options.convert({
+      principal,
+      requestId: `${command.commandId}:parse`,
+      originalRef,
+    });
+    if (converted.status !== "succeeded") throw new MaterialError("BUSINESS_BLOCKED");
+    const original = await this.options.materials.readOriginal(originalRef);
+    if (!original) throw new MaterialError("BUSINESS_BLOCKED");
+    const link = sharingSourceLinkSchema.parse({
+      schemaVersion: "1",
+      materialId,
+      originalRef,
+      sourceProjectId: action.sourceProjectId,
+      sourceReleaseRefs,
+      sourceProofRef: sourceProof.artifactRef,
+    });
+    const linkAccess = await this.#publicAccess(actorId, materialId, `${command.commandId}:link`, [
+      original.artifactRef,
+    ]);
+    const storedLink = await this.options.artifacts.put(
+      ArtifactPutCommandV1Schema.parse({
+        ...subcommand("link"),
+        projectId: SYSTEM_NAMESPACE,
+        actorId,
+        authorization: linkAccess.context,
+        requiredCapability: "material-library.maintain",
+        materialAccessDecisions: [linkAccess],
+        artifactId: `shared-source-link:${materialId}`,
+        artifactKind: "content",
+        purposeCode: "materials.derived-sharing-link",
+        mediaType: "application/json",
+        parentArtifactRefs: [original.artifactRef],
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+      }),
+      (async function* () {
+        yield Buffer.from(JSON.stringify(link));
+      })(),
+    );
+    return this.options.transactions
+      .execute(
+        {
+          projectId: SYSTEM_NAMESPACE,
+          commandKind: "materials.share-derived",
+          commandId: command.commandId,
+          idempotencyKey: command.idempotencyKey,
+          actorRef: actorId,
+          authorizationContextRef: publicAccess.context.authorizationContextRef,
+          issuedAt: command.issuedAt,
+          payload: {
+            command: json(command),
+            sourceProofRef: json(sourceProof.artifactRef),
+            originalRef: json(originalRef),
+          },
+        },
+        async (transaction) => {
+          if (
+            !(await this.options.access.verifyMaterialAccessDecision(
+              publicAccess,
+              command.commandId,
+            ))
+          )
+            throw materialTransactionError(new MaterialError("AUTHORIZATION_DENIED"));
+          await this.options.access
+            .verify({
+              authorizationContextRef: input.sourceAuthorization.authorizationContextRef,
+              invocationId: command.commandId,
+              projectId: action.sourceProjectId,
+              branch: "knowledge-modeling.submit-revision",
+              requestedSpatialScopeRefs: [],
+              requestedSourceVersionRefs: [],
+            })
+            .catch((error: unknown) => {
+              throw materialTransactionError(error);
+            });
+          if (
+            !(await this.options.sources.areReleasesActive({
+              projectId: action.sourceProjectId,
+              releaseRefs: sourceReleaseRefs,
+              transaction,
+            }))
+          )
+            throw materialTransactionError(new MaterialError("BUSINESS_BLOCKED"));
+          return {
+            resultRef: originalRef,
+            audit: {
+              auditEntryId: `derived-sharing:${materialId}:ready`,
+              projectId: SYSTEM_NAMESPACE,
+              action: "materials.share-derived",
+              targetRef: originalRef,
+              actorRef: actorId,
+              authorizationContextRef: publicAccess.context.authorizationContextRef,
+              occurredAt: command.issuedAt,
+              recordedAt: this.#now(),
+              version: originalRef.reference,
+              reasonRef: storedLink.artifactRef,
+            },
+            events: [],
+          };
+        },
+      )
+      .catch(rethrowMaterialError);
+  }
+
+  async assertPublishableSource(input: {
+    readonly materialId: string;
+    readonly originalRef: MaterialOriginalRefV1;
+    readonly actorId: string;
+    readonly requestId: string;
+    readonly transaction?: TransactionContextV1;
+  }) {
+    const db = input.transaction ? getPostgresTransaction(input.transaction) : this.options.db;
+    const pending = await db
+      .selectFrom("audit.entries")
+      .select("reason_ref")
+      .where("audit_entry_id", "=", `derived-sharing:${input.materialId}:pending`)
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("action", "=", "materials.share-derived.prepare")
+      .executeTakeFirst();
+    if (!pending) return;
+    const ready = await db
+      .selectFrom("audit.entries")
+      .select(["reason_ref", "target_ref"])
+      .where("audit_entry_id", "=", `derived-sharing:${input.materialId}:ready`)
+      .where("project_id", "=", SYSTEM_NAMESPACE)
+      .where("action", "=", "materials.share-derived")
+      .executeTakeFirst();
+    if (!ready || !isDeepStrictEqual(ready.target_ref, input.originalRef))
+      throw new MaterialError("BUSINESS_BLOCKED");
+    const reference = ContentArtifactRefV1Schema.parse(ready.reason_ref);
+    const access = await this.#publicAccess(input.actorId, input.materialId, input.requestId, [
+      reference,
+    ]);
+    const handle = await this.options.artifacts.open(
+      ArtifactReadRequestV1Schema.parse({
+        schemaVersion: "1",
+        requestId: input.requestId,
+        idempotencyKey: input.requestId,
+        projectId: SYSTEM_NAMESPACE,
+        actorId: input.actorId,
+        authorization: access.context,
+        materialAccessDecisions: [access],
+        artifactRef: reference,
+        requestedAt: this.#now(),
+        requiredCapability: "material-library.maintain",
+        purposeCode: "materials.derived-sharing-link",
+      }),
+    );
+    void handle.completed.catch(() => undefined);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of handle.content) {
+      size += chunk.byteLength;
+      if (size > 64 * 1024) throw new MaterialError("BUSINESS_BLOCKED");
+      chunks.push(chunk);
+    }
+    await handle.completed;
+    const link = sharingSourceLinkSchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    if (
+      link.materialId !== input.materialId ||
+      !isDeepStrictEqual(link.originalRef, input.originalRef) ||
+      !(await this.options.sources.areReleasesActive({
+        projectId: link.sourceProjectId,
+        releaseRefs: link.sourceReleaseRefs,
+        ...(input.transaction ? { transaction: input.transaction } : {}),
+      }))
+    )
+      throw new MaterialError("BUSINESS_BLOCKED");
+  }
+
+  #now() {
+    return (this.options.now?.() ?? new Date()).toISOString();
+  }
+  #publicAccess(
+    actorId: string,
+    materialId: string,
+    invocationId: string,
+    requestedArtifactRefs: readonly import("@riskflow/contracts/ports").ContentArtifactRefV1[] = [],
+  ) {
+    return this.options.access.authorizeMaterialBusinessAction({
+      principal: { actorId },
+      ownerScope: { kind: "system" },
+      capability: "material-library.maintain",
+      materialIds: [materialId],
+      invocationId,
+      requestedArtifactRefs,
     });
   }
 }
@@ -1454,7 +2145,16 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
       readonly artifacts: ArtifactStoreV1;
       readonly guard: ArtifactReferenceGuardV1;
       readonly governance: MaterialPublicationGovernancePortV1;
-      readonly access: Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision">;
+      readonly access: Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision"> &
+        Partial<Pick<MaterialAuthorizationPortV1, "authorizeMaterialBusinessAction">>;
+      readonly readManifest?: ArtifactManifestReaderV1;
+      readonly assertSharedSource?: (input: {
+        readonly materialId: string;
+        readonly originalRef: MaterialOriginalRefV1;
+        readonly actorId: string;
+        readonly requestId: string;
+        readonly transaction?: TransactionContextV1;
+      }) => Promise<void>;
       readonly now?: () => Date;
     },
   ) {}
@@ -1482,7 +2182,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
   ) {
     const command = MaterialCommandV1Schema.parse(input);
     const action = command.action;
-    const access = MaterialAccessDecisionV1Schema.parse(suppliedAccess);
+    let access = MaterialAccessDecisionV1Schema.parse(suppliedAccess);
     if (
       (action.kind !== "publish" && action.kind !== "withdraw") ||
       access.ownerScope.kind !== "system" ||
@@ -1494,11 +2194,44 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
     const actorId = access.context.actorId;
     if (packageApproval !== undefined && packageApproval.registeredBy !== actorId)
       throw new MaterialError("AUTHORIZATION_DENIED");
+    if (packageApproval !== undefined && this.options.readManifest) {
+      const manifest = await this.options.readManifest(
+        SYSTEM_NAMESPACE,
+        packageApproval.packageRef,
+      );
+      if (!manifest) throw new MaterialError("AUTHORIZATION_DENIED");
+      const requirements = manifest.access.materialAccessRequirements ?? [];
+      if (requirements.some((requirement) => requirement.ownerScope.kind !== "system"))
+        throw new MaterialError("AUTHORIZATION_DENIED");
+      const materialIds = [
+        ...new Set([
+          action.materialId,
+          ...requirements.flatMap((requirement) => requirement.materialIds),
+        ]),
+      ];
+      if (materialIds.some((id) => !access.materialIds.includes(id))) {
+        if (!this.options.access.authorizeMaterialBusinessAction)
+          throw new MaterialError("AUTHORIZATION_DENIED");
+        access = await this.options.access.authorizeMaterialBusinessAction({
+          principal: { actorId },
+          ownerScope: { kind: "system" },
+          capability: "material-library.maintain",
+          materialIds,
+          invocationId: `${command.commandId}:package-source`,
+        });
+      }
+    }
     const store = new PostgresMaterialStoreV1(this.options.db);
     const item = await store.readItem(action.materialId);
     if (item?.ownerScope.kind !== "system") throw new MaterialError("AUTHORIZATION_DENIED");
     let candidate: import("@riskflow/contracts/ports").ContentArtifactRefV1 | undefined;
     if (action.kind === "publish") {
+      await this.options.assertSharedSource?.({
+        materialId: action.materialId,
+        originalRef: action.originalRef,
+        actorId,
+        requestId: `${command.commandId}:sharing-source`,
+      });
       const { original, parse } = await readMaterialPublicationSource(store, action);
       const stored = await this.options.artifacts.put(
         {
@@ -1556,6 +2289,14 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
         try {
           if (!(await this.options.access.verifyMaterialAccessDecision(access, command.commandId)))
             throw new MaterialError("AUTHORIZATION_DENIED");
+          if (action.kind === "publish")
+            await this.options.assertSharedSource?.({
+              materialId: action.materialId,
+              originalRef: action.originalRef,
+              actorId,
+              requestId: `${command.commandId}:sharing-source-commit`,
+              transaction: context,
+            });
           const tx = getPostgresTransaction(context);
           const current = await tx
             .selectFrom("business.material_items")
@@ -1689,11 +2430,72 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
       readonly db: Kysely<PostgresDatabase>;
       readonly transactions: TransactionUnitV1;
       readonly access: Pick<LocalIdentityAccessV1, "verify"> &
-        Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision">;
+        Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision"> &
+        Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility">>;
       readonly publications: MaterialPublicationLookupV1;
       readonly now?: () => Date;
     },
   ) {}
+
+  async readCompilationAdoptions(input: {
+    projectId: string;
+    spatialScopeRefs: readonly import("@riskflow/contracts/ports").SpatialScopeRefV1[];
+    after?: string;
+    limit: number;
+  }) {
+    const scopeIds = input.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const latest = this.options.db
+      .selectFrom("business.material_adoptions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .distinctOn("adoption_id")
+      .orderBy("adoption_id")
+      .orderBy("revision", "desc")
+      .as("latest");
+    const rows = await this.options.db
+      .selectFrom(latest)
+      .selectAll()
+      .where("status", "=", "active")
+      .where("valid_from", "<=", this.options.now?.() ?? new Date())
+      .where(
+        sql<boolean>`EXISTS (SELECT 1 FROM jsonb_array_elements(latest.spatial_scope_refs) s WHERE s->'reference'->>'entityId' IN (${sql.join(scopeIds)}))`,
+      )
+      .$if(input.after !== undefined, (query) => query.where("adoption_id", ">", input.after!))
+      .orderBy("adoption_id")
+      .limit(Math.min(50, input.limit))
+      .execute();
+    return rows.map(adoptionFromRow);
+  }
+
+  async readAdoptions(input: {
+    projectId: string;
+    authorization: AuthorizationContextV1;
+    after?: string;
+    limit: number;
+  }) {
+    if (!this.options.access.workspaceVisibility) throw new MaterialError("BUSINESS_BLOCKED");
+    const visible = await this.options.access.workspaceVisibility(
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const latest = this.options.db
+      .selectFrom("business.material_adoptions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .distinctOn("adoption_id")
+      .orderBy("adoption_id")
+      .orderBy("revision", "desc")
+      .as("latest");
+    const rows = await this.options.db
+      .selectFrom(latest)
+      .selectAll()
+      .where(visible(sql`'[]'::jsonb`, sql`latest.spatial_scope_refs`))
+      .$if(input.after !== undefined, (q) => q.where("adoption_id", ">", input.after!))
+      .orderBy("adoption_id")
+      .limit(input.limit)
+      .execute();
+    return rows.map(adoptionFromRow);
+  }
 
   async readAdoption(projectId: string, adoptionId: string, revision?: number) {
     if (revision !== undefined) ProjectMaterialAdoptionV1Schema.shape.revision.parse(revision);

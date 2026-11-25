@@ -4,6 +4,10 @@ import {
   MaterialParseResultV1Schema,
 } from "@riskflow/contracts/materials";
 import { seedLegacyMaterialSnapshot, startMaterialMigrationFixture } from "./fixture.js";
+import {
+  readMaterialMigrationReportV1,
+  runMaterialDomainMigrationV1,
+} from "../../../../scripts/deployment/migrate-material-domain.mjs";
 
 describe("资料领域增量升级", () => {
   let fixture: Awaited<ReturnType<typeof startMaterialMigrationFixture>>;
@@ -22,6 +26,11 @@ describe("资料领域增量升级", () => {
         "SELECT release_id, version_id, revision_ref, review_task_ref, review_decision_ref, actor_ref, audit_entry_id FROM business.knowledge_releases ORDER BY release_id",
       )
     ).rows;
+    const report = await readMaterialMigrationReportV1(fixture.runtime.db);
+    expect(report.migrationVersion).toBe("000067");
+    expect(
+      report.findings.every((finding: { state: string }) => finding.state === "migration-required"),
+    ).toBe(true);
     await fixture.migrateTo(71);
   }, 120000);
   afterAll(async () => {
@@ -149,5 +158,113 @@ describe("资料领域增量升级", () => {
       "SELECT result FROM business.material_parse_results WHERE parse_result_id = 'conversion-2-1'",
     );
     expect(MaterialParseResultV1Schema.parse(row.rows[0]!.result).status).toBe("succeeded");
+  });
+
+  it("升级工具默认只报告，拒绝缺备份或错目标，保留歧义后可幂等升级", async () => {
+    const target = {
+      instanceId: "synthetic-material-upgrade",
+      database: fixture.postgres.migrator.database!,
+      releaseId: "synthetic-material-release",
+    };
+    const input = {
+      db: fixture.runtime.db,
+      connection: fixture.postgres.migrator,
+      migrationRoot: fixture.postgres.productionMigrationRoot,
+      target,
+      finalMigrationVersion: "000074",
+    };
+    const report = await runMaterialDomainMigrationV1(input);
+    expect(report.before.migrationVersion).toBe("000072");
+    expect(report.applied).toEqual([]);
+    expect(report.pending).toHaveLength(2);
+    expect(report.before.findings).toContainEqual(
+      expect.objectContaining({
+        kind: "material_parse_aliases",
+        state: "needs-source-review",
+        items: expect.arrayContaining([
+          expect.objectContaining({ segment_set_id: "legacy-set-1" }),
+        ]),
+      }),
+    );
+    await expect(runMaterialDomainMigrationV1({ ...input, apply: true })).rejects.toThrow(
+      "MATERIAL_UPGRADE_EXPLICIT_TARGET_REQUIRED",
+    );
+    const explicit = {
+      ...input,
+      apply: true,
+      expectedInstanceId: target.instanceId,
+      expectedDatabase: target.database,
+    };
+    await expect(runMaterialDomainMigrationV1(explicit)).rejects.toThrow();
+    const backup = {
+      backupId: "synthetic-backup",
+      operationId: "synthetic-backup-operation",
+      sourceInstanceId: target.instanceId,
+      releaseId: "synthetic-previous-release",
+      configRef: "synthetic-config",
+      modelGatewayRef: "synthetic-model",
+      ocrRef: "synthetic-parser",
+      policyCatalogRef: "synthetic-policies",
+      projectIds: ["legacy-project"],
+      projectAuthorizations: [
+        {
+          projectId: "legacy-project",
+          authorizationRefs: ["synthetic-auth"],
+          hashManifestRef: "synthetic-hashes",
+        },
+      ],
+      dbSnapshotRef: "synthetic-db-copy",
+      fileSnapshotRef: "synthetic-file-copy",
+      dumpManifestRef: "synthetic-dump",
+      fileManifestRef: "synthetic-files",
+      finalMigrationVersion: "000072",
+      quiesceEvidenceRef: "synthetic-quiesce",
+      createdStage: "verified",
+      operationAuditRefs: ["synthetic-backup-audit"],
+    };
+    await expect(
+      runMaterialDomainMigrationV1({
+        ...explicit,
+        backup: { ...backup, sourceInstanceId: "other-instance" },
+      }),
+    ).rejects.toThrow("MATERIAL_UPGRADE_BACKUP_MISMATCH");
+    await expect(
+      runMaterialDomainMigrationV1({
+        ...explicit,
+        backup: {
+          ...backup,
+          projectIds: ["other-project"],
+          projectAuthorizations: [
+            {
+              projectId: "other-project",
+              authorizationRefs: ["synthetic-auth"],
+              hashManifestRef: "synthetic-hashes",
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow("MATERIAL_UPGRADE_BACKUP_INCOMPLETE");
+    expect((await runMaterialDomainMigrationV1(input)).before.migrationVersion).toBe("000072");
+    const result = await runMaterialDomainMigrationV1({ ...explicit, backup });
+    expect(result.applied).toHaveLength(2);
+    expect(result.after.migrationVersion).toBe("000074");
+    expect(
+      result.after.findings.find(
+        (finding: { kind: string }) => finding.kind === "material_parse_aliases",
+      ),
+    ).toEqual(
+      report.before.findings.find(
+        (finding: { kind: string }) => finding.kind === "material_parse_aliases",
+      ),
+    );
+    const replay = await runMaterialDomainMigrationV1({
+      ...explicit,
+      backup: { ...backup, finalMigrationVersion: "000074" },
+    });
+    expect(replay.applied).toEqual([]);
+    const after = await fixture.postgres.adminPool.query(
+      "SELECT release_id, version_id, revision_ref, review_task_ref, review_decision_ref, actor_ref, audit_entry_id FROM business.knowledge_releases ORDER BY release_id",
+    );
+    expect(after.rows).toEqual(approvedBefore);
   });
 });

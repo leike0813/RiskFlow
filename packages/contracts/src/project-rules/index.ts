@@ -2,6 +2,9 @@ import { z } from "zod";
 import {
   AuditInfoSchema,
   EvidenceReferenceV2Schema,
+  FileEvidenceReferenceV2Schema,
+  ManualEvidenceReferenceV2Schema,
+  InterfaceEvidenceReferenceV2Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   MaterialOriginalRefV1Schema,
@@ -14,9 +17,19 @@ import {
   ContentArtifactRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   ProjectRevisionRefV1Schema,
+  ProcessModelReleaseRefV1Schema,
+  MonitoringSeriesRefV1Schema,
+  MonitoringSnapshotRefV1Schema,
+  ReviewTaskRefV1Schema,
+  ReviewDecisionRefV1Schema,
+  RiskInputVersionRefV1Schema,
   RuleCompilationSessionRefV1Schema,
   SpatialScopeRefV1Schema,
   WorkflowRunRefV1Schema,
+  IdentificationInputSnapshotRefV1Schema,
+  AssessmentInputSnapshotRefV1Schema,
+  AtomicCommitReceiptV1Schema,
+  StartWorkflowRunResultV1Schema,
 } from "../ports/index.js";
 import {
   ApplicabilityConditionsSchema,
@@ -24,6 +37,14 @@ import {
   StructuredScoringRuleSchema,
 } from "../records/index.js";
 import { ProjectRulePurposeV1Schema } from "../vocabulary/index.js";
+import {
+  EquipmentComponentSchema,
+  StructuralComponentSchema,
+  MonitoringFeatureTypeV1Schema,
+} from "../vocabulary/index.js";
+import { MonitoringSampleVersionRefV1Schema } from "../engineering-workspace/index.js";
+import { SourceDocumentBlockV1Schema } from "../engineering-workspace/document-workspace.js";
+import { MaterialOriginalV1Schema } from "../materials/index.js";
 
 export {
   RuleCompilationSessionRefV1Schema,
@@ -136,6 +157,96 @@ export const ProjectRuleScopeV1Schema = z.strictObject({
 });
 export type ProjectRuleScopeV1 = z.infer<typeof ProjectRuleScopeV1Schema>;
 
+export const RuleRuntimeSubjectV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("process-node"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+  }),
+  z.strictObject({ kind: z.literal("risk-event"), riskInput: RiskInputVersionRefV1Schema }),
+]);
+export type RuleRuntimeSubjectV1 = z.infer<typeof RuleRuntimeSubjectV1Schema>;
+
+export const RuleRuntimeTargetV1Schema = z.union([
+  RuleRuntimeSubjectV1Schema,
+  z.strictObject({
+    kind: z.literal("equipment"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+    equipment: EquipmentComponentSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("structural-component"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+    component: StructuralComponentSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("monitoring-point"),
+    monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  }),
+]);
+export type RuleRuntimeTargetV1 = z.infer<typeof RuleRuntimeTargetV1Schema>;
+
+export const ProjectRuleRuntimeContextIdentityV1Schema = z.strictObject({
+  subject: RuleRuntimeSubjectV1Schema,
+  spatialScopeRef: SpatialScopeRefV1Schema,
+  applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+});
+export type ProjectRuleRuntimeContextIdentityV1 = z.infer<
+  typeof ProjectRuleRuntimeContextIdentityV1Schema
+>;
+
+export const RuleRuntimeFactTimeScopeV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("instant"), at: IsoDateTimeSchema }),
+  z
+    .strictObject({ kind: z.literal("window"), from: IsoDateTimeSchema, to: IsoDateTimeSchema })
+    .refine((value) => Date.parse(value.to) > Date.parse(value.from), { path: ["to"] }),
+]);
+export type RuleRuntimeFactTimeScopeV1 = z.infer<typeof RuleRuntimeFactTimeScopeV1Schema>;
+
+export const RuleRuntimeValueSourceV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("evidence") }),
+  z.strictObject({ kind: z.literal("monitoring-sample") }),
+  z.strictObject({
+    kind: z.literal("monitoring-feature"),
+    featureType: MonitoringFeatureTypeV1Schema,
+  }),
+]);
+export type RuleRuntimeValueSourceV1 = z.infer<typeof RuleRuntimeValueSourceV1Schema>;
+export const ProjectRuleInputBindingV1Schema = z
+  .strictObject({
+    target: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("context-subject") }),
+      z.strictObject({ kind: z.literal("exact"), targetRef: RuleRuntimeTargetV1Schema }),
+    ]),
+    time: z.union([
+      z.strictObject({ kind: z.literal("observed-at") }),
+      RuleRuntimeFactTimeScopeV1Schema,
+    ]),
+    valueSource: RuleRuntimeValueSourceV1Schema,
+  })
+  .superRefine((binding, context) => {
+    if (
+      binding.valueSource.kind !== "evidence" &&
+      (binding.target.kind !== "exact" || binding.target.targetRef.kind !== "monitoring-point")
+    )
+      context.addIssue({ code: "custom", path: ["target"], message: "monitoring target required" });
+    if (binding.valueSource.kind === "monitoring-sample" && binding.time.kind === "window")
+      context.addIssue({
+        code: "custom",
+        path: ["time"],
+        message: "single observation requires an instant",
+      });
+    if (binding.valueSource.kind === "monitoring-feature" && binding.time.kind !== "window")
+      context.addIssue({
+        code: "custom",
+        path: ["time"],
+        message: "monitoring feature requires a window",
+      });
+  });
+export type ProjectRuleInputBindingV1 = z.infer<typeof ProjectRuleInputBindingV1Schema>;
+
 export const ProjectRuleInputV1Schema = z.strictObject({
   inputId: IdentifierSchema,
   meaning: z.string().trim().min(1).max(4000),
@@ -156,6 +267,8 @@ export const ProjectRuleInputV1Schema = z.strictObject({
     .array(z.enum(["file", "manual", "interface"]))
     .min(1)
     .max(3),
+  allowModelEstimate: z.boolean().optional(),
+  runtimeBinding: ProjectRuleInputBindingV1Schema.optional(),
 });
 export type ProjectRuleInputV1 = z.infer<typeof ProjectRuleInputV1Schema>;
 
@@ -257,6 +370,7 @@ export const ProjectRuleMemberV1Schema = z.discriminatedUnion("purpose", [
     requirement: z.string().trim().min(1).max(8000),
     requiredEvidence: z.array(IdentifierSchema).max(128),
     assertion: RuleExpressionV1Schema.optional(),
+    assertionSemantics: z.enum(["engineering-condition", "candidate-validity"]).optional(),
   }),
   z.strictObject({ ...memberBase, purpose: z.literal("objective-scoring"), ...scoringMember }),
   z.strictObject({ ...memberBase, purpose: z.literal("judgment-scoring"), ...scoringMember }),
@@ -276,6 +390,17 @@ export const ProjectRuleRuntimeMemberV1Schema = z.strictObject({
   rule: ProjectRuleMemberV1Schema,
 });
 export type ProjectRuleRuntimeMemberV1 = z.infer<typeof ProjectRuleRuntimeMemberV1Schema>;
+export const ProjectRuleRuntimeMemberV2Schema = ProjectRuleRuntimeMemberV1Schema.extend({
+  context: ProjectRuleRuntimeContextIdentityV1Schema,
+});
+export type ProjectRuleRuntimeMemberV2 = z.infer<typeof ProjectRuleRuntimeMemberV2Schema>;
+export const PersistedProjectRuleRuntimeMemberSchema = z.union([
+  ProjectRuleRuntimeMemberV1Schema,
+  ProjectRuleRuntimeMemberV2Schema,
+]);
+export type PersistedProjectRuleRuntimeMember = z.infer<
+  typeof PersistedProjectRuleRuntimeMemberSchema
+>;
 
 const draftScoringMember = z.strictObject({
   ...memberBase,
@@ -390,6 +515,15 @@ export const ProjectRuleRequiredManifestV1Schema = z.strictObject({
   requiredMemberRefs: z.array(VersionReferenceSchema).max(10000),
 });
 export type ProjectRuleRequiredManifestV1 = z.infer<typeof ProjectRuleRequiredManifestV1Schema>;
+export const ProjectRuleRequiredManifestV2Schema = ProjectRuleRequiredManifestV1Schema.extend({
+  schemaVersion: z.literal("2"),
+  context: ProjectRuleRuntimeContextIdentityV1Schema,
+});
+export type ProjectRuleRequiredManifestV2 = z.infer<typeof ProjectRuleRequiredManifestV2Schema>;
+export const PersistedProjectRuleRequiredManifestSchema = z.discriminatedUnion("schemaVersion", [
+  ProjectRuleRequiredManifestV1Schema,
+  ProjectRuleRequiredManifestV2Schema,
+]);
 
 export const ProjectRuleRuntimeSnapshotV1Schema = z
   .strictObject({
@@ -425,6 +559,86 @@ export const ProjectRuleRuntimeSnapshotV1Schema = z
     }
   });
 export type ProjectRuleRuntimeSnapshotV1 = z.infer<typeof ProjectRuleRuntimeSnapshotV1Schema>;
+
+export const ProjectRuleRuntimeContextV2Schema = ProjectRuleRuntimeContextIdentityV1Schema.extend({
+  requiredManifestRef: ContentArtifactRefV1Schema,
+  manualChecks: z
+    .array(
+      z.strictObject({
+        ruleRef: VersionReferenceSchema,
+        targetRef: RuleRuntimeTargetV1Schema,
+        checkRefs: z.array(VersionReferenceSchema).max(10000),
+      }),
+    )
+    .max(10000),
+}).superRefine((value, context) => {
+  const seen = new Set<string>();
+  for (const [index, check] of value.manualChecks.entries()) {
+    const key = JSON.stringify(check.ruleRef);
+    if (seen.has(key))
+      context.addIssue({
+        code: "custom",
+        path: ["manualChecks", index],
+        message: "duplicate rule target binding",
+      });
+    seen.add(key);
+  }
+});
+export type ProjectRuleRuntimeContextV2 = z.infer<typeof ProjectRuleRuntimeContextV2Schema>;
+
+export const ProjectRuleRuntimeSnapshotV2Schema = z
+  .strictObject({
+    schemaVersion: z.literal("2"),
+    projectId: IdentifierSchema,
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    observedAt: IsoDateTimeSchema,
+    bindings: z
+      .array(
+        z.strictObject({
+          scopeId: IdentifierSchema,
+          releaseRef: KnowledgeReleaseRefV1Schema,
+          documentRef: ContentArtifactRefV1Schema,
+          contexts: z.array(ProjectRuleRuntimeContextV2Schema).min(1).max(10000),
+        }),
+      )
+      .min(1)
+      .max(512),
+  })
+  .superRefine((snapshot, context) => {
+    const scopes = new Set<string>();
+    let count = 0;
+    for (const [index, binding] of snapshot.bindings.entries()) {
+      if (scopes.has(binding.scopeId))
+        context.addIssue({
+          code: "custom",
+          path: ["bindings", index, "scopeId"],
+          message: "duplicate scope binding",
+        });
+      scopes.add(binding.scopeId);
+      const subjects = new Set<string>();
+      for (const [position, item] of binding.contexts.entries()) {
+        const key = JSON.stringify([item.subject, item.spatialScopeRef]);
+        if (subjects.has(key))
+          context.addIssue({
+            code: "custom",
+            path: ["bindings", index, "contexts", position],
+            message: "duplicate subject and space",
+          });
+        subjects.add(key);
+        count++;
+      }
+    }
+    if (count > 10000)
+      context.addIssue({ code: "custom", path: ["bindings"], message: "runtime context limit" });
+  });
+export type ProjectRuleRuntimeSnapshotV2 = z.infer<typeof ProjectRuleRuntimeSnapshotV2Schema>;
+export const PersistedProjectRuleRuntimeSnapshotSchema = z.discriminatedUnion("schemaVersion", [
+  ProjectRuleRuntimeSnapshotV1Schema,
+  ProjectRuleRuntimeSnapshotV2Schema,
+]);
+export type PersistedProjectRuleRuntimeSnapshot = z.infer<
+  typeof PersistedProjectRuleRuntimeSnapshotSchema
+>;
 
 export const ProjectRuleDraftDocumentV1Schema = ProjectRuleSetDocumentV1Schema.extend({
   members: z.array(ProjectRuleDraftMemberV1Schema).max(10000),
@@ -557,6 +771,74 @@ export const ManualRuleCheckV1Schema = z.strictObject({
   audit: AuditInfoSchema,
 });
 export type ManualRuleCheckV1 = z.infer<typeof ManualRuleCheckV1Schema>;
+const manualRuleCheckV2 = ManualRuleCheckV1Schema.omit({ target: true }).extend({
+  schemaVersion: z.literal("2"),
+  targetRef: RuleRuntimeTargetV1Schema,
+  spatialScopeRef: SpatialScopeRefV1Schema,
+  supersedesCheckRefs: z.array(VersionReferenceSchema).min(1).max(128).optional(),
+  correctionReason: z.string().trim().min(1).max(4000).optional(),
+});
+const checkCorrection = (
+  value: {
+    reference?: z.infer<typeof VersionReferenceSchema> | undefined;
+    supersedesCheckRefs?: z.infer<typeof VersionReferenceSchema>[] | undefined;
+    correctionReason?: string | undefined;
+  },
+  context: z.RefinementCtx,
+) => {
+  if ((value.supersedesCheckRefs !== undefined) !== (value.correctionReason !== undefined))
+    context.addIssue({
+      code: "custom",
+      path: ["supersedesCheckRefs"],
+      message: "correction requires exact prior checks and a reason",
+    });
+  const refs = new Set<string>();
+  for (const [index, ref] of (value.supersedesCheckRefs ?? []).entries()) {
+    const key = JSON.stringify([ref.entityId, ref.versionId]);
+    if (
+      refs.has(key) ||
+      (ref.entityId === value.reference?.entityId && ref.versionId === value.reference?.versionId)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["supersedesCheckRefs", index],
+        message: "correction references must be unique and cannot reference self",
+      });
+    refs.add(key);
+  }
+};
+export const ManualRuleCheckV2Schema = manualRuleCheckV2.superRefine(checkCorrection);
+export type ManualRuleCheckV2 = z.infer<typeof ManualRuleCheckV2Schema>;
+export const PersistedManualRuleCheckSchema = z.union([
+  ManualRuleCheckV1Schema,
+  ManualRuleCheckV2Schema,
+]);
+export type PersistedManualRuleCheck = z.infer<typeof PersistedManualRuleCheckSchema>;
+
+export const ProjectRuleRuntimeSupplementMemberV1Schema = z.strictObject({
+  scopeId: IdentifierSchema,
+  releaseRef: KnowledgeReleaseRefV1Schema,
+  ruleRef: VersionReferenceSchema,
+  context: ProjectRuleRuntimeContextIdentityV1Schema,
+  targetRef: RuleRuntimeTargetV1Schema,
+  checkRefs: z.array(VersionReferenceSchema).min(1).max(10000),
+});
+export type ProjectRuleRuntimeSupplementMemberV1 = z.infer<
+  typeof ProjectRuleRuntimeSupplementMemberV1Schema
+>;
+export const ProjectRuleRuntimeSupplementV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  inputSnapshotRef: z.union([
+    IdentificationInputSnapshotRefV1Schema,
+    AssessmentInputSnapshotRefV1Schema,
+  ]),
+  previousSupplementRef: ContentArtifactRefV1Schema.optional(),
+  members: z.array(ProjectRuleRuntimeSupplementMemberV1Schema).min(1).max(10000),
+  createdBy: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type ProjectRuleRuntimeSupplementV1 = z.infer<typeof ProjectRuleRuntimeSupplementV1Schema>;
 
 export const RuleCompilationIncrementV1Schema = z.discriminatedUnion("operation", [
   z.strictObject({
@@ -615,12 +897,35 @@ export const RuleCompilationActionV1Schema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+export const RuleCompilationSelectionV1Schema = z.strictObject({
+  scopes: z.array(ProjectRuleScopeV1Schema).min(1).max(512),
+  selectedReferenceMaterialIds: z.array(IdentifierSchema).max(10000),
+  userSupplements: z
+    .array(
+      z.strictObject({ sourceId: IdentifierSchema, content: z.string().trim().min(1).max(16000) }),
+    )
+    .max(10000)
+    .optional(),
+});
+export type RuleCompilationSelectionV1 = z.infer<typeof RuleCompilationSelectionV1Schema>;
+
 export const RuleCompilationCommandV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
   commandId: IdentifierSchema,
   idempotencyKey: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
   action: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("prepare-session"),
+      selection: RuleCompilationSelectionV1Schema,
+    }),
+    z.strictObject({
+      kind: z.literal("prepare-source-revision"),
+      sessionId: IdentifierSchema,
+      expectedRevision: z.number().int().positive(),
+      reason: z.string().trim().min(1).max(4000),
+      selection: RuleCompilationSelectionV1Schema,
+    }),
     z.strictObject({
       kind: z.literal("create-session"),
       manifest: RuleCompilationManifestV1Schema,
@@ -649,7 +954,12 @@ export const RuleCompilationCommandV1Schema = z.strictObject({
     }),
     z.strictObject({
       kind: z.literal("record-manual-check"),
-      check: ManualRuleCheckV1Schema.omit({ reference: true, projectId: true, audit: true }),
+      check: z.union([
+        ManualRuleCheckV1Schema.omit({ reference: true, projectId: true, audit: true }),
+        manualRuleCheckV2
+          .omit({ reference: true, projectId: true, audit: true })
+          .superRefine(checkCorrection),
+      ]),
     }),
     z.strictObject({
       kind: z.literal("request-source-revision"),
@@ -661,3 +971,475 @@ export const RuleCompilationCommandV1Schema = z.strictObject({
   ]),
 });
 export type RuleCompilationCommandV1 = z.infer<typeof RuleCompilationCommandV1Schema>;
+
+export const RuleCompilationCommandResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("commit"), receipt: AtomicCommitReceiptV1Schema }),
+  z.strictObject({ kind: z.literal("workflow"), result: StartWorkflowRunResultV1Schema }),
+]);
+export type RuleCompilationCommandResultV1 = z.infer<typeof RuleCompilationCommandResultV1Schema>;
+const compilationPage = {
+  cursor: z.string().min(1).optional(),
+  limit: z.number().int().min(1).max(50).default(50),
+};
+const compilationDraft = { sessionId: IdentifierSchema, draftRef: VersionReferenceSchema };
+export const RuleCompilationQueryV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("list"), ...compilationPage }),
+  z.strictObject({ kind: z.literal("read-session"), sessionId: IdentifierSchema }),
+  z.strictObject({
+    kind: z.literal("read-draft"),
+    ...compilationDraft,
+    section: z.enum([
+      "header",
+      "members",
+      "clauses",
+      "sources",
+      "issues",
+      "scopes",
+      "configuration",
+      "findings",
+      "changes",
+    ]),
+    ...compilationPage,
+  }),
+  z.strictObject({
+    kind: z.literal("read-source"),
+    ...compilationDraft,
+    sourceId: IdentifierSchema,
+    tableId: IdentifierSchema.optional(),
+    rowOffset: z.number().int().nonnegative().optional(),
+    ...compilationPage,
+  }),
+  z.strictObject({ kind: z.literal("read-diff"), ...compilationDraft, ...compilationPage }),
+  z.strictObject({
+    kind: z.literal("read-coverage"),
+    ...compilationDraft,
+    sourceId: IdentifierSchema.optional(),
+    scopeId: IdentifierSchema.optional(),
+    ...compilationPage,
+  }),
+  z.strictObject({
+    kind: z.literal("read-impact"),
+    releaseRef: KnowledgeReleaseRefV1Schema.optional(),
+    scopeId: IdentifierSchema.optional(),
+    pendingOnly: z.boolean().default(true),
+    ...compilationPage,
+  }),
+]);
+export type RuleCompilationQueryV1 = z.infer<typeof RuleCompilationQueryV1Schema>;
+const diffEntry = <K extends string, S extends z.ZodType>(kind: K, schema: S) =>
+  z.strictObject({
+    kind: z.literal(kind),
+    key: IdentifierSchema,
+    change: z.enum(["added", "removed", "changed"]),
+    before: schema.optional(),
+    after: schema.optional(),
+    reason: z.string().min(1).optional(),
+  });
+export const RuleCompilationDiffV1Schema = z.discriminatedUnion("kind", [
+  diffEntry("member", ProjectRuleDraftMemberV1Schema),
+  diffEntry("clause", RuleClauseV1Schema),
+  diffEntry("source", ProjectRuleSourceV1Schema),
+  diffEntry("coverage", RuleCoverageV1Schema),
+  diffEntry("scope", ProjectRuleScopeV1Schema),
+]);
+export type RuleCompilationDiffV1 = z.infer<typeof RuleCompilationDiffV1Schema>;
+const draftSection = <T extends string, S extends z.ZodType>(section: T, schema: S) =>
+  z.strictObject({
+    section: z.literal(section),
+    items: z.array(schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  });
+const draftSections = [
+  z.strictObject({
+    section: z.literal("header"),
+    reference: VersionReferenceSchema,
+    projectId: IdentifierSchema,
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+    clauseInventoryRef: VersionReferenceSchema,
+    counts: z.strictObject({
+      members: z.number().int().nonnegative(),
+      clauses: z.number().int().nonnegative(),
+      sources: z.number().int().nonnegative(),
+      issues: z.number().int().nonnegative(),
+      scopes: z.number().int().nonnegative(),
+      configuration: z.number().int().nonnegative(),
+      findings: z.number().int().nonnegative(),
+      changes: z.number().int().nonnegative(),
+    }),
+  }),
+  draftSection("members", ProjectRuleDraftMemberV1Schema),
+  draftSection("clauses", RuleClauseV1Schema),
+  draftSection("sources", ProjectRuleSourceV1Schema)
+    .extend({
+      sourceLabels: z
+        .array(
+          z.strictObject({
+            sourceId: IdentifierSchema,
+            fileName: MaterialOriginalV1Schema.shape.fileName,
+          }),
+        )
+        .max(50),
+    })
+    .refine(
+      (page) => {
+        const files = page.items.filter((source) => source.kind !== "user-supplement");
+        return (
+          files.length === page.sourceLabels.length &&
+          new Set(page.sourceLabels.map((label) => label.sourceId)).size === files.length &&
+          page.sourceLabels.every((label) =>
+            files.some((source) => source.sourceId === label.sourceId),
+          )
+        );
+      },
+      { path: ["sourceLabels"] },
+    ),
+  draftSection("issues", ProjectRuleIssueV1Schema),
+  draftSection("scopes", ProjectRuleScopeV1Schema),
+  draftSection("configuration", KnowledgeReleaseRefV1Schema),
+  draftSection("findings", ProjectRuleValidationFindingV1Schema),
+  draftSection("changes", RuleClauseInventoryV1Schema.shape.changes.element),
+] as const;
+export const RuleCompilationResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("sessions"),
+    items: z.array(RuleCompilationSessionV1Schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("session"),
+    session: RuleCompilationSessionV1Schema,
+    latestRevision: RuleCompilationRevisionV1Schema.optional(),
+    workflowRunRef: WorkflowRunRefV1Schema.optional(),
+    agentTaskRef: AgentTaskRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("draft"),
+    draftRef: VersionReferenceSchema,
+    data: z.discriminatedUnion("section", draftSections),
+  }),
+  z.strictObject({
+    kind: z.literal("source"),
+    sourceId: IdentifierSchema,
+    blocks: z.array(SourceDocumentBlockV1Schema).max(50),
+    content: z.string().max(16000).optional(),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("diff"),
+    items: z.array(RuleCompilationDiffV1Schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("coverage"),
+    items: z.array(RuleCoverageV1Schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("impacts"),
+    items: ProjectRuleSourceImpactPageV1Schema.shape.items,
+    nextCursor: z.string().min(1).optional(),
+  }),
+]);
+export type RuleCompilationResultV1 = z.infer<typeof RuleCompilationResultV1Schema>;
+
+export const RuleRuntimeInputRequirementV1Schema = z.strictObject({
+  requirementId: IdentifierSchema,
+  requiredManifestRef: ContentArtifactRefV1Schema,
+  ruleSetReleaseRef: KnowledgeReleaseRefV1Schema,
+  ruleRef: VersionReferenceSchema,
+  inputId: IdentifierSchema,
+  context: ProjectRuleRuntimeContextIdentityV1Schema,
+  targetRef: RuleRuntimeTargetV1Schema,
+  timeScope: RuleRuntimeFactTimeScopeV1Schema,
+  valueSource: RuleRuntimeValueSourceV1Schema.optional(),
+});
+export type RuleRuntimeInputRequirementV1 = z.infer<typeof RuleRuntimeInputRequirementV1Schema>;
+
+export const RuleRuntimeFactSourceV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("monitoring-sample"),
+    monitoringSnapshotRef: MonitoringSnapshotRefV1Schema,
+    monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+    sampleVersionRef: MonitoringSampleVersionRefV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("monitoring-feature"),
+    monitoringSnapshotRef: MonitoringSnapshotRefV1Schema,
+    monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+    featureType: MonitoringFeatureTypeV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("registered-observation"),
+    evidence: z.union([ManualEvidenceReferenceV2Schema, InterfaceEvidenceReferenceV2Schema]),
+  }),
+  z.strictObject({
+    kind: z.literal("document-statement"),
+    evidence: FileEvidenceReferenceV2Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("model-estimate"),
+    evidence: z.array(EvidenceReferenceV2Schema).min(1).max(128),
+    explanation: z.string().trim().min(1).max(8000),
+  }),
+]);
+export type RuleRuntimeFactSourceV1 = z.infer<typeof RuleRuntimeFactSourceV1Schema>;
+
+export const RuleRuntimeFactManifestV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  inputSnapshotRef: z.union([
+    IdentificationInputSnapshotRefV1Schema,
+    AssessmentInputSnapshotRefV1Schema,
+  ]),
+  projectRuleSnapshot: PersistedProjectRuleRuntimeSnapshotSchema,
+  requirements: z.array(RuleRuntimeInputRequirementV1Schema).max(10000),
+  createdBy: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type RuleRuntimeFactManifestV1 = z.infer<typeof RuleRuntimeFactManifestV1Schema>;
+
+export const RuleRuntimeFactIssueV1Schema = z.strictObject({
+  requirementId: IdentifierSchema,
+  code: z.enum(["missing", "ambiguous", "conflict", "unsupported"]),
+  evidence: z.array(EvidenceReferenceV2Schema).max(128),
+  explanation: z.string().trim().min(1).max(4000),
+});
+export type RuleRuntimeFactIssueV1 = z.infer<typeof RuleRuntimeFactIssueV1Schema>;
+
+export const RuleRuntimeFactOperationV1Schema = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("propose-fact"),
+    requirementId: IdentifierSchema,
+    source: RuleRuntimeFactSourceV1Schema,
+    value: ScalarValueSchema,
+    unit: IdentifierSchema.optional(),
+    rationale: z.string().trim().min(1).max(4000),
+  }),
+  RuleRuntimeFactIssueV1Schema.extend({ operation: z.literal("report-input-issue") }),
+]);
+export type RuleRuntimeFactOperationV1 = z.infer<typeof RuleRuntimeFactOperationV1Schema>;
+export const RuleRuntimeFactCandidateV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  manifestRef: ContentArtifactRefV1Schema,
+  candidateVersion: z.number().int().positive(),
+  operations: z.array(RuleRuntimeFactOperationV1Schema).min(1).max(10000),
+});
+export type RuleRuntimeFactCandidateV1 = z.infer<typeof RuleRuntimeFactCandidateV1Schema>;
+
+export const RuleRuntimeFactEntryV1Schema = z.strictObject({
+  requirementId: IdentifierSchema,
+  source: z.union([
+    RuleRuntimeFactSourceV1Schema,
+    z.strictObject({
+      kind: z.literal("human-statement"),
+      statement: z.string().trim().min(1).max(8000),
+      evidence: z.array(EvidenceReferenceV2Schema).max(128),
+    }),
+  ]),
+  value: ScalarValueSchema,
+  unit: IdentifierSchema.optional(),
+  acceptance: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("deterministic"), validationRef: ContentArtifactRefV1Schema }),
+    z.strictObject({
+      kind: z.literal("human"),
+      reviewTaskRef: ReviewTaskRefV1Schema,
+      reviewDecisionRef: ReviewDecisionRefV1Schema,
+    }),
+  ]),
+});
+export type RuleRuntimeFactEntryV1 = z.infer<typeof RuleRuntimeFactEntryV1Schema>;
+
+export const RuleRuntimeFactSetV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  manifestRef: ContentArtifactRefV1Schema,
+  agentTaskRef: AgentTaskRefV1Schema,
+  candidateRef: ContentArtifactRefV1Schema,
+  previousFactSetRef: ContentArtifactRefV1Schema.optional(),
+  facts: z.array(RuleRuntimeFactEntryV1Schema).max(10000),
+  issues: z.array(RuleRuntimeFactIssueV1Schema).max(10000),
+});
+export type RuleRuntimeFactSetV1 = z.infer<typeof RuleRuntimeFactSetV1Schema>;
+
+export const RuleRuntimeFactProposalOutcomeV1Schema = z.union([
+  z.strictObject({
+    requirementId: IdentifierSchema,
+    status: z.enum(["ready", "needs-review"]),
+    proposal: RuleRuntimeFactOperationV1Schema.options[0],
+  }),
+  z.strictObject({
+    requirementId: IdentifierSchema,
+    status: z.literal("missing"),
+    code: IdentifierSchema,
+  }),
+  z.strictObject({
+    requirementId: IdentifierSchema,
+    status: z.literal("rejected"),
+    code: IdentifierSchema,
+  }),
+]);
+export type RuleRuntimeFactProposalOutcomeV1 = z.infer<
+  typeof RuleRuntimeFactProposalOutcomeV1Schema
+>;
+export const RuleRuntimeFactValidationV1Schema = z.strictObject({
+  outcomes: z.array(RuleRuntimeFactProposalOutcomeV1Schema).max(20000),
+  complete: z.boolean(),
+  valid: z.boolean(),
+  ready: z.boolean(),
+});
+export type RuleRuntimeFactValidationV1 = z.infer<typeof RuleRuntimeFactValidationV1Schema>;
+export const RuleRuntimeFactValidationArtifactV1Schema = z.strictObject({
+  manifestRef: ContentArtifactRefV1Schema,
+  candidate: RuleRuntimeFactCandidateV1Schema,
+  result: RuleRuntimeFactValidationV1Schema,
+});
+
+export const RuleRuntimeFactSourceReadV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("unavailable"), code: IdentifierSchema }),
+  z.strictObject({
+    kind: z.literal("semantic"),
+    source: RuleRuntimeFactSourceV1Schema,
+    evidence: z.array(EvidenceReferenceV2Schema).max(128),
+    text: z.string().max(16 * 1024 * 1024),
+  }),
+  z.strictObject({
+    kind: z.literal("registered"),
+    source: RuleRuntimeFactSourceV1Schema,
+    targetRef: RuleRuntimeTargetV1Schema,
+    timeScope: RuleRuntimeFactTimeScopeV1Schema,
+    evidence: z.array(EvidenceReferenceV2Schema).max(128),
+    value: z.strictObject({ value: ScalarValueSchema, unit: IdentifierSchema.optional() }),
+  }),
+]);
+export type RuleRuntimeFactSourceReadV1 = z.infer<typeof RuleRuntimeFactSourceReadV1Schema>;
+
+export const RuleRuntimeFactRevisionV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  reviewTaskRef: ReviewTaskRefV1Schema,
+  originalCandidateRef: ContentArtifactRefV1Schema,
+  revisedCandidateRef: ContentArtifactRefV1Schema,
+  validationRef: ContentArtifactRefV1Schema,
+  manifestRef: ContentArtifactRefV1Schema,
+  reason: z.string().trim().min(1).max(4000),
+  createdBy: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type RuleRuntimeFactRevisionV1 = z.infer<typeof RuleRuntimeFactRevisionV1Schema>;
+export const RuleFactReviewTargetV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("review"), reviewTaskRef: ReviewTaskRefV1Schema }),
+  z.strictObject({ kind: z.literal("task"), agentTaskRef: AgentTaskRefV1Schema }),
+]);
+export type RuleFactReviewTargetV1 = z.infer<typeof RuleFactReviewTargetV1Schema>;
+const ruleFactPage = {
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(50).default(25),
+};
+export const RuleFactReviewQueryV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("facts"),
+    target: RuleFactReviewTargetV1Schema,
+    ...ruleFactPage,
+    revisionRef: ContentArtifactRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("sources"),
+    target: RuleFactReviewTargetV1Schema,
+    ...ruleFactPage,
+    requirementId: IdentifierSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("source"),
+    target: RuleFactReviewTargetV1Schema,
+    requirementId: IdentifierSchema,
+    source: RuleRuntimeFactSourceV1Schema,
+  }),
+]);
+export type RuleFactReviewQueryV1 = z.infer<typeof RuleFactReviewQueryV1Schema>;
+export const RuleFactRevisionCommandV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  commandId: IdentifierSchema,
+  idempotencyKey: IdentifierSchema,
+  issuedAt: IsoDateTimeSchema,
+  reviewTaskRef: ReviewTaskRefV1Schema,
+  candidateRef: ContentArtifactRefV1Schema,
+  replacements: z.array(RuleRuntimeFactOperationV1Schema).min(1).max(50),
+  reason: z.string().trim().min(1).max(4000),
+});
+export type RuleFactRevisionCommandV1 = z.infer<typeof RuleFactRevisionCommandV1Schema>;
+export const RuleFactRevisionResultV1Schema = z.strictObject({
+  revisionRef: ContentArtifactRefV1Schema,
+  revisedCandidateRef: ContentArtifactRefV1Schema,
+  validationRef: ContentArtifactRefV1Schema,
+});
+export type RuleFactRevisionResultV1 = z.infer<typeof RuleFactRevisionResultV1Schema>;
+export const RuleFactReviewResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("facts"),
+    target: RuleFactReviewTargetV1Schema,
+    manifestRef: ContentArtifactRefV1Schema,
+    candidateRef: ContentArtifactRefV1Schema.optional(),
+    validationRef: ContentArtifactRefV1Schema.optional(),
+    partialResultRef: ContentArtifactRefV1Schema.optional(),
+    resultRef: ContentArtifactRefV1Schema.optional(),
+    reviewTaskRef: ReviewTaskRefV1Schema.optional(),
+    revisionRef: ContentArtifactRefV1Schema.optional(),
+    totalCount: z.number().int().nonnegative(),
+    nextOffset: z.number().int().nonnegative().optional(),
+    rows: z
+      .array(
+        z.strictObject({
+          requirement: RuleRuntimeInputRequirementV1Schema,
+          operation: RuleRuntimeFactOperationV1Schema.optional(),
+          fact: RuleRuntimeFactEntryV1Schema.optional(),
+          issue: RuleRuntimeFactIssueV1Schema.optional(),
+          validation: z.strictObject({
+            status: z.enum(["ready", "needs-review", "missing", "rejected"]),
+            code: IdentifierSchema.optional(),
+          }),
+        }),
+      )
+      .max(50),
+  }),
+  z.strictObject({
+    kind: z.literal("sources"),
+    sources: z.array(RuleRuntimeFactSourceV1Schema).max(50),
+    nextOffset: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({ kind: z.literal("source"), source: RuleRuntimeFactSourceReadV1Schema }),
+]);
+export type RuleFactReviewResultV1 = z.infer<typeof RuleFactReviewResultV1Schema>;
+
+export const RuleRuntimeConstraintResultV1Schema = z.strictObject({
+  scopeId: IdentifierSchema,
+  releaseRef: KnowledgeReleaseRefV1Schema,
+  context: ProjectRuleRuntimeContextIdentityV1Schema,
+  ruleRef: VersionReferenceSchema,
+  requirementIds: z.array(IdentifierSchema).max(1024),
+  status: z.enum(["pending", "not-applicable", "satisfied", "violated"]),
+  reasonCodes: z.array(IdentifierSchema).max(1024),
+  blocksCandidate: z.boolean(),
+});
+export type RuleRuntimeConstraintResultV1 = z.infer<typeof RuleRuntimeConstraintResultV1Schema>;
+
+export const RuleRuntimeExecutionV1Schema = z
+  .strictObject({
+    manifestRef: ContentArtifactRefV1Schema.optional(),
+    factSetRef: ContentArtifactRefV1Schema.optional(),
+    requirements: z.array(RuleRuntimeInputRequirementV1Schema).max(10000),
+    facts: z.array(RuleRuntimeFactEntryV1Schema).max(10000),
+    constraints: z.array(RuleRuntimeConstraintResultV1Schema).max(10000),
+  })
+  .superRefine((value, context) => {
+    if (
+      Boolean(value.manifestRef) !== Boolean(value.factSetRef) ||
+      ((value.requirements.length > 0 || value.facts.length > 0) && !value.factSetRef)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["factSetRef"],
+        message: "fact references required together",
+      });
+  });
+export type RuleRuntimeExecutionV1 = z.infer<typeof RuleRuntimeExecutionV1Schema>;

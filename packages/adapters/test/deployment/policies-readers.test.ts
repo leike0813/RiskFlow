@@ -841,6 +841,62 @@ const projectRuleCompilationEntry = (overrides: Record<string, unknown> = {}) =>
   });
 
 describe("统一 harness 策略与 V2 任务预算", () => {
+  it("事实提取策略只引用独立的已批准V2预算，拒绝缺失、错版本和内嵌预算", () => {
+    const body = {
+      schemaVersion: "1" as const,
+      policyRef: { entityId: "rule-fact-policy", versionId: "1" },
+      definitionRef: { entityId: "rule-fact-definition", versionId: "1" },
+      incrementSchemaRef: { entityId: "rule-fact-increment", versionId: "1" },
+      validationPolicyRef: { entityId: "rule-fact-validation", versionId: "1" },
+      catalogToolRef: { entityId: "rule-fact-catalog", versionId: "1" },
+      sourceToolRef: { entityId: "rule-fact-source", versionId: "1" },
+      budgetPolicyRef: taskBudgetV2.policyRef,
+    };
+    const entry = catalogEntry({
+      policyType: "rule-fact-extraction",
+      policyRef: body.policyRef,
+      body,
+    });
+    const reader = createDeploymentPolicyCatalogReaderV1(
+      buildCatalog([entry, harnessEntry()], [budgetEntryV2()]),
+    );
+    const result = reader.resolve({
+      projectId,
+      policyType: "rule-fact-extraction",
+      policyRef: body.policyRef,
+    });
+    expect(result.budgetPolicy).toEqual(taskBudgetV2);
+    expect(Object.isFrozen(result.budgetPolicy)).toBe(true);
+    for (const budgetPolicyRef of [
+      retrievalReviewBudget.policyRef,
+      { ...taskBudgetV2.policyRef, versionId: "missing" },
+    ]) {
+      expect(() =>
+        createDeploymentPolicyCatalogReaderV1(
+          buildCatalog(
+            [
+              catalogEntry({
+                policyType: "rule-fact-extraction",
+                policyRef: body.policyRef,
+                body: { ...body, budgetPolicyRef },
+              }),
+              harnessEntry(),
+            ],
+            [budgetEntry(), budgetEntryV2()],
+          ),
+        ),
+      ).toThrow();
+    }
+    expect(() =>
+      buildCatalog([
+        catalogEntry({
+          policyType: "rule-fact-extraction",
+          policyRef: body.policyRef,
+          body: { ...body, budgetPolicy: taskBudgetV2 },
+        }),
+      ]),
+    ).toThrow();
+  });
   const codeOf = (run: () => unknown): string | undefined => {
     try {
       run();

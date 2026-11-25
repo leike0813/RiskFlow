@@ -179,6 +179,29 @@ export const ProjectMaterialAdoptionV1Schema = z.strictObject({
 });
 export type ProjectMaterialAdoptionV1 = z.infer<typeof ProjectMaterialAdoptionV1Schema>;
 
+export const ProjectMaterialAdoptionQueryV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("list"),
+    cursor: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(50),
+  }),
+  z.strictObject({
+    kind: z.literal("adoption"),
+    adoptionId: IdentifierSchema,
+    revision: z.number().int().positive().optional(),
+  }),
+]);
+export type ProjectMaterialAdoptionQueryV1 = z.infer<typeof ProjectMaterialAdoptionQueryV1Schema>;
+export const ProjectMaterialAdoptionResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("adoptions"),
+    items: z.array(ProjectMaterialAdoptionV1Schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({ kind: z.literal("adoption"), adoption: ProjectMaterialAdoptionV1Schema }),
+]);
+export type ProjectMaterialAdoptionResultV1 = z.infer<typeof ProjectMaterialAdoptionResultV1Schema>;
+
 export const MaterialPackageApprovalV1Schema = z.strictObject({
   kind: z.literal("preapproved-package"),
   packageRef: ContentArtifactRefV1Schema,
@@ -333,6 +356,14 @@ export const MaterialCommandV1Schema = z.strictObject({
     }),
     z.strictObject({
       kind: z.literal("share-derived"),
+      sourceProjectId: IdentifierSchema,
+      sharedText: z
+        .string()
+        .min(1)
+        .refine(
+          (value) =>
+            value.trim().length > 0 && new TextEncoder().encode(value).byteLength <= 256 * 1024,
+        ),
       artifactRef: ContentArtifactRefV1Schema,
       evidence: z.array(EvidenceReferenceV2Schema).min(1).max(128),
       name: z.string().trim().min(1).max(200),

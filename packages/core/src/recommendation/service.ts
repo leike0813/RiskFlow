@@ -336,6 +336,10 @@ export interface ValidateRecommendationCandidateInputV1 {
   readonly selections: readonly { readonly measureId: string; readonly order: number }[];
   readonly validationPolicy: ResponseValidationPolicyV1;
   readonly siteContext: RecommendationSiteContextV1;
+  readonly projectRuleChecks?: readonly {
+    readonly warningRecordRef: WarningRecordRefV1;
+    readonly constraints: readonly import("@riskflow/contracts/project-rules").RuleRuntimeConstraintResultV1[];
+  }[];
 }
 
 const issue = (reasonCode: string, detail: string): string => `${reasonCode}: ${detail}`;
@@ -533,6 +537,48 @@ export const validateRecommendationCandidate = (
 
   /* 2) 规范合规性：规范证据必须被已审核许可覆盖，且已触发禁忌不得命中。 */
   const standardIssues: string[] = [];
+  for (const warning of candidateSet.warnings) {
+    if (warning.projectRuleBasis?.kind !== "governed") continue;
+    const matching = selections.filter((selection) =>
+      selection.measure.warningRecordRefs.some((ref) => sameWarning(ref, warning.warningRecordRef)),
+    );
+    if (!matching.length) continue;
+    const checks = input.projectRuleChecks?.filter((check) =>
+      sameWarning(check.warningRecordRef, warning.warningRecordRef),
+    );
+    if (checks?.length !== 1) {
+      standardIssues.push(
+        issue("project-rule-input-required", warning.warningRecordRef.reference.entityId),
+      );
+      diagnostics.push({
+        checkId: "standards-compliance",
+        reasonCode: "project-rule-input-required",
+        passed: false,
+        references: [warning.warningRecordRef, warning.projectRuleBasis.runRef],
+      });
+      continue;
+    }
+    for (const result of checks[0]!.constraints) {
+      if (result.status !== "pending" && !result.blocksCandidate) continue;
+      const reasonCode =
+        result.status === "pending"
+          ? "project-rule-input-required"
+          : "project-rule-candidate-conflict";
+      for (const selection of matching)
+        standardIssues.push(
+          issue(
+            reasonCode,
+            `${selection.measureId}/${result.ruleRef.entityId}/${result.ruleRef.versionId}`,
+          ),
+        );
+      diagnostics.push({
+        checkId: "standards-compliance",
+        reasonCode,
+        passed: false,
+        references: [warning.warningRecordRef, result.releaseRef, warning.projectRuleBasis.runRef],
+      });
+    }
+  }
   for (const selection of selections) {
     const reviewed = reviewedEvidenceFor(policy, selection.measureId);
     for (const evidenceItem of selection.measure.measure.evidenceRequirements) {
@@ -706,6 +752,12 @@ export interface RecommendationFrozenContextV1 {
 }
 
 export interface RecommendationContextReaderV1 {
+  readProjectRuleChecks?(input: {
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly warnings: readonly RecommendationFrozenWarningV1[];
+  }): Promise<NonNullable<ValidateRecommendationCandidateInputV1["projectRuleChecks"]>>;
   readFrozenContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;

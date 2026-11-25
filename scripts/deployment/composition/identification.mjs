@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
+import { ModuleErrorV1Schema } from "../../../packages/contracts/dist/ports/index.js";
+import { ProjectRuleRuntimeSupplementV1Schema } from "../../../packages/contracts/dist/project-rules/index.js";
 
 import {
   createHybridRetrievalProjectionComposition,
   createIdentificationContextComposition,
   createIdentificationGraphComposition,
   createIdentificationHumanReviewComposition,
-  createPostgresDataCleaningComposition,
-  createPostgresIdentificationKnowledgeComposition,
   createRiskCandidateFinalizationComposition,
 } from "../../../apps/worker/dist/index.js";
 import { PostgresRetrievalAdapter } from "../../../packages/adapters/dist/retrieval/index.js";
@@ -15,12 +15,26 @@ import { DeploymentAuthorizationError } from "../../../packages/adapters/dist/au
 import { createDeploymentAcceptanceRouteReaderV1 } from "../../../packages/adapters/dist/deployment/index.js";
 import { createPostgresRiskIdentificationReadAdapter } from "../../../packages/adapters/dist/identification/read/index.js";
 import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
-import { ArtifactStoreError } from "../../../packages/core/dist/artifacts/index.js";
+import {
+  ArtifactStoreError,
+  ArtifactPutCommandV1Schema,
+} from "../../../packages/core/dist/artifacts/index.js";
+import {
+  canonicalJson,
+  sha256CanonicalJson,
+} from "../../../packages/core/dist/persistence/index.js";
 import {
   acceptanceRouteSetRefFor,
   AcceptanceRouteSetV1Schema,
 } from "../../../packages/core/dist/identification/candidate-finalization/index.js";
 import { SingleBindingV1 } from "../runtime.mjs";
+import { createDeploymentGovernanceCompositionV1 } from "./governance-preparation.mjs";
+import { processNodeFactsOf } from "../../../packages/core/dist/identification/graph/index.js";
+import {
+  selectProjectRuleRuntimeContexts,
+  applyProjectRuleRuntimeSupplementV1,
+  PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
+} from "../../../packages/core/dist/project-rules/index.js";
 
 const required = (value, name) => {
   if (value === undefined || value === null) {
@@ -43,6 +57,707 @@ const sameRef = (left, right) => {
   const b = versionOf(right);
   return a?.entityId === b?.entityId && a?.versionId === b?.versionId;
 };
+
+const processRuleTargets = (rule, subject, node) => {
+  if (!node || subject.kind !== "process-node" || subject.nodeId !== node.nodeId) return [];
+  const base = { processModelReleaseRef: subject.processModelReleaseRef, nodeId: node.nodeId };
+  return [
+    ...(rule.target === node.nodeId ? [subject] : []),
+    ...node.equipmentRefs
+      .filter((id) => id === rule.target)
+      .map((equipment) => ({ kind: "equipment", ...base, equipment })),
+    ...node.structuralComponentRefs
+      .filter((id) => id === rule.target)
+      .map((component) => ({ kind: "structural-component", ...base, component })),
+  ];
+};
+
+export const createDeploymentRuleTargetReaderV2 =
+  ({ knowledgeReader, authorize, monitoringStore, riskInputFacts, contextSource }) =>
+  async (input) => {
+    const { member, rule } = input;
+    const target = member.targetRef;
+    const spatialScopeRef = member.context.spatialScopeRef;
+    const engineeringAuthorization = () =>
+      authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: input.requestId,
+        branch: "engineering-data.evidence-access",
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [spatialScopeRef],
+        requestedSourceVersionRefs: [],
+      });
+    if (target.kind === "monitoring-point") {
+      if (rule.target !== target.monitoringSeriesRef.reference.entityId) return false;
+      const read = await monitoringStore.readSeriesRevision({
+        queryId: input.requestId,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        authorization: await engineeringAuthorization(),
+        monitoringSeriesRef: target.monitoringSeriesRef,
+      });
+      if (read.kind !== "succeeded") throw read.error;
+      return isDeepStrictEqual(read.result.spatialScopeRef, spatialScopeRef);
+    }
+    if (target.kind === "risk-event") {
+      if (rule.target !== target.riskInput.reference.entityId) return false;
+      const request = {
+        requestId: input.requestId,
+        idempotencyKey: input.requestId,
+        requestedAt: input.requestedAt,
+        authorization: await engineeringAuthorization(),
+        riskInput: target.riskInput,
+      };
+      const read = await riskInputFacts.readRiskInputFacts(request);
+      if (read.kind !== "succeeded") throw read.error;
+      const scopes =
+        target.riskInput.kind === "external-risk-event"
+          ? await contextSource.readExternalRiskEventScopes(request)
+          : await riskInputFacts.readDeploymentRiskScopes(request);
+      return (
+        read.facts.projectId === input.projectId &&
+        isDeepStrictEqual(read.facts.riskInput, target.riskInput) &&
+        scopes?.spatialScopeRefs.some((scope) => isDeepStrictEqual(scope, spatialScopeRef)) === true
+      );
+    }
+    const subject = member.context.subject;
+    if (
+      subject?.kind !== "process-node" ||
+      (input.inputSnapshot &&
+        !isDeepStrictEqual(
+          subject.processModelReleaseRef,
+          input.inputSnapshot.processModelReleaseRef,
+        ))
+    )
+      return false;
+    const read = await knowledgeReader.readExact({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      invocationId: input.requestId,
+      releaseRef: {
+        kind: "knowledge-release",
+        reference: subject.processModelReleaseRef.reference,
+      },
+      authorization: await authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: input.requestId,
+        branch: "knowledge-modeling.identification-basis",
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [member.context.spatialScopeRef],
+      }),
+    });
+    if (read.kind !== "succeeded") throw read.error;
+    const model = read.read.package;
+    if (model.definitionType !== "process-model") return false;
+    return processRuleTargets(
+      rule,
+      subject,
+      model.nodes.find((node) => node.nodeId === subject.nodeId),
+    ).some((target) => isDeepStrictEqual(target, member.targetRef));
+  };
+
+/** C24/C21共用同一精确补充读取；所有正文与核查来自已登记领域事实。 */
+export const createDeploymentGovernedRuleRuntimeV2 = ({
+  ruleStore,
+  authorize,
+  validateTarget,
+  artifactStore,
+}) => {
+  const readAuthorization = (input) =>
+    authorize({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      invocationId: input.requestId,
+      requestedAt: input.requestedAt,
+      branch: "knowledge-modeling.governance-read",
+      requestedSpatialScopeRefs: input.authorization.spatialScopeRefs,
+      requestedSourceVersionRefs: [],
+    });
+  const ownsContext = (input, context) =>
+    context.subject.kind === "risk-event"
+      ? input.inputSnapshot.schemaVersion === "3" &&
+        isDeepStrictEqual(context.subject.riskInput, input.riskInput) &&
+        input.spatialScopeRefs?.some((ref) => isDeepStrictEqual(ref, context.spatialScopeRef)) ===
+          true
+      : input.workItems.some(
+          (item) =>
+            item.nodeId === context.subject.nodeId &&
+            item.spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, context.spatialScopeRef)),
+        );
+  const readMembers = async (input, snapshot, authorization) => {
+    const subjects = new Map();
+    for (const binding of snapshot.bindings)
+      for (const context of binding.contexts) {
+        if (
+          context.subject.kind === "process-node"
+            ? !isDeepStrictEqual(
+                context.subject.processModelReleaseRef,
+                input.inputSnapshot.processModelReleaseRef,
+              )
+            : input.inputSnapshot.schemaVersion !== "3" ||
+              !isDeepStrictEqual(context.subject.riskInput, input.riskInput)
+        )
+          throw new TypeError("PROJECT_RULE_RUNTIME_SUBJECT_MISMATCH");
+        const key = canonicalJson(context.subject);
+        const group = subjects.get(key) ?? { subject: context.subject, scopes: new Map() };
+        group.scopes.set(canonicalJson(context.spatialScopeRef), context.spatialScopeRef);
+        subjects.set(key, group);
+      }
+    const members = [];
+    for (const { subject, scopes } of subjects.values()) {
+      members.push(
+        ...(await ruleStore.readRuntimeRules({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          authorization,
+          snapshot,
+          ...(subject.kind === "process-node" ? { nodeId: subject.nodeId } : {}),
+          subject,
+          spatialScopeRefs: [...scopes.values()],
+        })),
+      );
+      if (members.length > 10000) throw new RangeError("project rule runtime member limit");
+    }
+    return members;
+  };
+  const resolve = async (input, preparedSupplement) => {
+    const original = input.inputSnapshot.projectRuleSnapshot;
+    if (!input.projectRuleSupplementRef && !preparedSupplement) return original;
+    if (original.schemaVersion !== "2") throw new TypeError("PROJECT_RULE_SUPPLEMENT_REQUIRES_V2");
+    const authorization = await readAuthorization(input);
+    const chain = preparedSupplement ? [preparedSupplement] : [];
+    const seen = new Set();
+    let count = preparedSupplement?.members.length ?? 0;
+    let reference = input.projectRuleSupplementRef;
+    while (reference) {
+      const key = canonicalJson(reference);
+      if (seen.has(key)) throw new TypeError("PROJECT_RULE_SUPPLEMENT_CYCLE");
+      seen.add(key);
+      const supplement = await ruleStore.readRuntimeSupplement({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        supplementRef: reference,
+      });
+      if (!isDeepStrictEqual(supplement.inputSnapshotRef, input.inputSnapshotRef))
+        throw new TypeError("PROJECT_RULE_SUPPLEMENT_INPUT_MISMATCH");
+      count += supplement.members.length;
+      if (count > 10000) throw new RangeError("project rule runtime supplement member limit");
+      chain.push(supplement);
+      reference = supplement.previousSupplementRef;
+    }
+    const members = await readMembers(input, original, authorization);
+    let snapshot = original;
+    for (const supplement of chain.reverse()) {
+      const checks = await ruleStore.readManualChecks({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        checkRefs: supplement.members.flatMap((member) => member.checkRefs),
+      });
+      snapshot = await applyProjectRuleRuntimeSupplementV1({
+        snapshot,
+        members,
+        inputSnapshotRef: input.inputSnapshotRef,
+        supplement,
+        validateTarget: async (member) => {
+          const selected = checks.filter((check) =>
+            member.checkRefs.some((ref) => isDeepStrictEqual(check.reference, ref)),
+          );
+          if (
+            new Set(member.checkRefs.map(canonicalJson)).size !== member.checkRefs.length ||
+            selected.length !== member.checkRefs.length ||
+            selected.some(
+              (check) =>
+                check.projectId !== input.projectId ||
+                !isDeepStrictEqual(check.ruleSetReleaseRef, member.releaseRef) ||
+                !isDeepStrictEqual(check.ruleRef, member.ruleRef) ||
+                !isDeepStrictEqual(check.targetRef, member.targetRef) ||
+                !isDeepStrictEqual(check.spatialScopeRef, member.context.spatialScopeRef) ||
+                Date.parse(check.observedAt) !== Date.parse(original.observedAt),
+            )
+          )
+            return false;
+          const required = members.find(
+            (entry) =>
+              entry.scopeId === member.scopeId &&
+              isDeepStrictEqual(entry.releaseRef, member.releaseRef) &&
+              isDeepStrictEqual(entry.context, member.context) &&
+              entry.rule.ruleId === member.ruleRef.entityId &&
+              entry.rule.versionId === member.ruleRef.versionId,
+          );
+          return (
+            required?.rule.purpose === "manual-check" &&
+            validateTarget({ ...input, member, rule: required.rule, authorization })
+          );
+        },
+      });
+    }
+    return snapshot;
+  };
+  return {
+    async prepareSupplement(input) {
+      const authorization = await readAuthorization(input);
+      const snapshot = input.inputSnapshot.projectRuleSnapshot;
+      if (snapshot.schemaVersion !== "2")
+        throw new TypeError("PROJECT_RULE_SUPPLEMENT_REQUIRES_V2");
+      const selected = new Set();
+      const members = [];
+      const parents = new Map();
+      const contextsByManifest = new Map();
+      for (const binding of snapshot.bindings)
+        for (const context of binding.contexts) {
+          const key = canonicalJson(context.requiredManifestRef);
+          const matches = contextsByManifest.get(key) ?? [];
+          matches.push({ binding, context });
+          contextsByManifest.set(key, matches);
+        }
+      let checkCount = 0;
+      for (const selection of input.selections) {
+        const key = canonicalJson([selection.requiredManifestRef, selection.ruleRef]);
+        if (selected.has(key)) throw new TypeError("PROJECT_RULE_SUPPLEMENT_SELECTION_DUPLICATE");
+        selected.add(key);
+        checkCount += selection.checkRefs.length;
+        if (checkCount > 10000 || selected.size > 10000)
+          throw new RangeError("project rule runtime supplement member limit");
+        const matches = contextsByManifest.get(canonicalJson(selection.requiredManifestRef)) ?? [];
+        if (matches.length !== 1) throw new TypeError("PROJECT_RULE_SUPPLEMENT_MANIFEST_MISMATCH");
+        const { binding, context } = matches[0];
+        if (!ownsContext(input, context))
+          throw new TypeError("PROJECT_RULE_SUPPLEMENT_WORK_ITEM_MISMATCH");
+        const checks = await ruleStore.readManualChecks({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          authorization,
+          checkRefs: selection.checkRefs,
+        });
+        const targetRef = checks[0]?.targetRef;
+        if (!targetRef || checks.some((check) => !isDeepStrictEqual(check.targetRef, targetRef)))
+          throw new TypeError("PROJECT_RULE_SUPPLEMENT_TARGET_MISMATCH");
+        members.push({
+          scopeId: binding.scopeId,
+          releaseRef: binding.releaseRef,
+          ruleRef: selection.ruleRef,
+          context: {
+            subject: context.subject,
+            spatialScopeRef: context.spatialScopeRef,
+            applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+          },
+          targetRef,
+          checkRefs: selection.checkRefs,
+        });
+        parents.set(canonicalJson(selection.requiredManifestRef), selection.requiredManifestRef);
+      }
+      const supplement = ProjectRuleRuntimeSupplementV1Schema.parse({
+        schemaVersion: "1",
+        projectId: input.projectId,
+        inputSnapshotRef: input.inputSnapshotRef,
+        ...(input.projectRuleSupplementRef
+          ? { previousSupplementRef: input.projectRuleSupplementRef }
+          : {}),
+        members,
+        createdBy: input.actorId,
+        createdAt: input.requestedAt,
+      });
+      await resolve(input, supplement);
+      if (input.projectRuleSupplementRef)
+        parents.set(canonicalJson(input.projectRuleSupplementRef), input.projectRuleSupplementRef);
+      const commandId = `rule-supplement:${sha256CanonicalJson([input.requestId, supplement])}`;
+      const result = await artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId,
+          idempotencyKey: commandId,
+          artifactId: commandId,
+          projectId: input.projectId,
+          actorId: input.actorId,
+          issuedAt: input.requestedAt,
+          authorization,
+          requiredCapability: "knowledge-modeling.read",
+          artifactKind: "content",
+          purposeCode: PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
+          mediaType: "application/json",
+          parentArtifactRefs: [...parents.values()],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [
+            ...new Map(
+              members.map((member) => [
+                canonicalJson(member.context.spatialScopeRef),
+                member.context.spatialScopeRef,
+              ]),
+            ).values(),
+          ],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield Buffer.from(JSON.stringify(supplement));
+        })(),
+      );
+      return result.artifactRef;
+    },
+    resolveRuleSnapshot: async ({ snapshot, ...input }) =>
+      resolve({
+        ...input,
+        inputSnapshot: snapshot,
+        projectId: input.authorization.projectId,
+        actorId: input.authorization.actorId,
+        requestedAt: input.authorization.decidedAt,
+      }),
+    async inspect(input) {
+      const snapshot = await resolve(input);
+      if (snapshot.schemaVersion !== "2") throw new TypeError("PROJECT_RULE_RUNTIME_REQUIRES_V2");
+      const authorization = await readAuthorization(input);
+      const subject = {
+        kind: "process-node",
+        processModelReleaseRef: input.inputSnapshot.processModelReleaseRef,
+        nodeId: input.workItem.nodeId,
+      };
+      const bindings = selectProjectRuleRuntimeContexts(
+        snapshot,
+        subject,
+        input.workItem.spatialScopeRefs,
+      );
+      const contexts = bindings.flatMap((binding) => binding.contexts);
+      if (
+        input.workItem.spatialScopeRefs.some(
+          (scope) => !contexts.some((context) => isDeepStrictEqual(context.spatialScopeRef, scope)),
+        )
+      )
+        throw ModuleErrorV1Schema.parse({
+          code: "BUSINESS_BLOCKED",
+          category: "business-blocked",
+          retryable: false,
+          stageCode: "risk-identification.plan",
+          occurredAt: input.requestedAt,
+          causalRunId: input.requestId,
+          blockerKind: "project-rule-context-missing",
+          blockerRef: input.inputSnapshotRef,
+        });
+      for (const binding of bindings) {
+        const sources = await ruleStore.checkRuntimeSources({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          authorization,
+          releaseRef: binding.releaseRef,
+          scopeId: binding.scopeId,
+          phase: "in-flight",
+        });
+        if (!sources.ready)
+          throw new TypeError(`PROJECT_RULE_SOURCE_INVALIDATED:${sources.reasonCode}`);
+      }
+      const readiness = await ruleStore.readRuntimeReadiness({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        snapshot,
+        nodeId: input.workItem.nodeId,
+        subject,
+        spatialScopeRefs: input.workItem.spatialScopeRefs,
+      });
+      return { ready: readiness.contexts.every((context) => context.ready) };
+    },
+    async acceptSupplement(input) {
+      const authorization = await readAuthorization(input);
+      const supplement = await ruleStore.readRuntimeSupplement({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        supplementRef: input.supplementRef,
+      });
+      if (
+        !isDeepStrictEqual(input.supplementRef, input.projectRuleSupplementRef) &&
+        !isDeepStrictEqual(supplement.previousSupplementRef, input.projectRuleSupplementRef)
+      )
+        throw new TypeError("PROJECT_RULE_SUPPLEMENT_BASE_MISMATCH");
+      if (supplement.members.some((member) => !ownsContext(input, member.context)))
+        throw new TypeError("PROJECT_RULE_SUPPLEMENT_WORK_ITEM_MISMATCH");
+      await resolve({ ...input, projectRuleSupplementRef: input.supplementRef });
+    },
+  };
+};
+
+/** I1 只组合领域窄读与 C04，不从组合根读取业务私表。 */
+export const createDeploymentGovernedIdentificationInputV2 = ({
+  preparationReader,
+  knowledgeReader,
+  contextSource,
+  ruleStore,
+  materials,
+  frozenFacts,
+  artifactStore,
+  authorize,
+  readRetrievalPolicy,
+}) => ({
+  async prepare(input) {
+    const waiting = (reasonCode) => ({ kind: "waiting", reasonCode });
+    if (!ruleStore) return waiting("project-rules-not-ready");
+    const preparation = await preparationReader.readExactPreparation({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      preparationSnapshotRef: input.preparationSnapshotRef,
+      requestId: `${input.requestId}:preparation`,
+    });
+    if (preparation.kind !== "ok") throw preparation.error;
+    const snapshot = preparation.snapshot;
+    const authorizeRead = (branch, invocationId) =>
+      authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId,
+        branch,
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: snapshot.spatialScopeRefs,
+        requestedSourceVersionRefs: snapshot.sourceVersionRefs,
+      });
+    const readKnowledge = async (releaseRef, suffix) => {
+      const invocationId = `${input.requestId}:${suffix}`;
+      const read = await knowledgeReader.readExact({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        invocationId,
+        releaseRef: { kind: "knowledge-release", reference: releaseRef.reference },
+        authorization: await authorizeRead("knowledge-modeling.identification-basis", invocationId),
+      });
+      if (read.kind !== "succeeded") throw read.error;
+      return read.read.package;
+    };
+    const model = await readKnowledge(input.processModelReleaseRef, "process-model");
+    const evidenceBase = await readKnowledge(
+      input.retrievalEvidenceBaseReleaseRef,
+      "evidence-base",
+    );
+    if (
+      model.definitionType !== "process-model" ||
+      evidenceBase.definitionType !== "retrieval-evidence-base"
+    )
+      throw new TypeError("IDENTIFICATION_GOVERNED_BASIS_KIND_MISMATCH");
+    const mechanism = await readKnowledge(evidenceBase.riskMechanismReleaseRef, "mechanism");
+    if (mechanism.definitionType !== "risk-mechanism")
+      throw new TypeError("IDENTIFICATION_GOVERNED_BASIS_KIND_MISMATCH");
+    const applicableNodes = new Set(
+      processNodeFactsOf({
+        nodeIds: model.nodes.map((node) => node.nodeId),
+        mechanismNodeIds: new Set(mechanism.mechanisms.flatMap((entry) => entry.nodeIds)),
+      })
+        .filter((fact) => fact.applicable)
+        .map((fact) => fact.nodeId),
+    );
+    const ruleAuthorization = await authorizeRead(
+      "knowledge-modeling.governance-read",
+      input.requestId,
+    );
+    const scopes = new Map();
+    let afterDefinitionId;
+    let definitionCount = 0;
+    let contextCount = 0;
+    do {
+      const page = await ruleStore.readPublishedDocuments({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization: ruleAuthorization,
+        limit: 128,
+        ...(afterDefinitionId ? { afterDefinitionId } : {}),
+      });
+      definitionCount += 128;
+      if (definitionCount > 10000) throw new RangeError("project rule definition limit");
+      for (const publication of page.items) {
+        for (const scope of publication.document.availableScopes) {
+          const contexts = scopes.get(scope.scopeId) ?? new Map();
+          for (const spatialScopeRef of snapshot.spatialScopeRefs) {
+            if (!scope.spatialScopeRefs.some((ref) => sameRef(ref, spatialScopeRef))) continue;
+            for (const node of model.nodes) {
+              if (!applicableNodes.has(node.nodeId)) continue;
+              if (!scope.processNodeIds.includes(node.nodeId)) continue;
+              const key = sha256CanonicalJson([node.nodeId, spatialScopeRef]);
+              if (!contexts.has(key) && ++contextCount > 10000)
+                throw new RangeError("project rule runtime context limit");
+              contexts.set(key, { node, spatialScopeRef });
+            }
+          }
+          if (contexts.size) scopes.set(scope.scopeId, contexts);
+          if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
+        }
+      }
+      if (page.nextCursor && page.nextCursor === afterDefinitionId)
+        throw new TypeError("PROJECT_RULE_CATALOG_CURSOR_STALLED");
+      afterDefinitionId = page.nextCursor;
+    } while (afterDefinitionId);
+    if (!scopes.size) return waiting("project-rules-not-ready");
+    const covered = new Set([...scopes.values()].flatMap((entries) => [...entries.keys()]));
+    if (
+      [...applicableNodes].some((nodeId) =>
+        snapshot.spatialScopeRefs.some(
+          (scope) => !covered.has(sha256CanonicalJson([nodeId, scope])),
+        ),
+      )
+    )
+      return waiting("project-rules-not-ready");
+    const applicability = new Map();
+    const runtimeScopes = [];
+    for (const [scopeId, entries] of scopes) {
+      const contexts = [];
+      for (const { node, spatialScopeRef } of entries.values()) {
+        const key = sha256CanonicalJson(spatialScopeRef);
+        if (!applicability.has(key)) {
+          const commandId = `rule-applicability:${sha256CanonicalJson([input.requestId, spatialScopeRef])}`;
+          const result = await contextSource.freezeApplicabilitySnapshot({
+            commandId,
+            idempotencyKey: commandId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            issuedAt: input.requestedAt,
+            authorization: await authorizeRead("engineering-data.context-read", commandId),
+            projectRevisionRef: snapshot.projectRevisionRef,
+            spatialScopeRef,
+            formedAt: input.requestedAt,
+          });
+          if (result.kind === "failed") throw result.error;
+          if (result.result.kind !== "applicability-snapshot")
+            throw new TypeError("IDENTIFICATION_APPLICABILITY_KIND_MISMATCH");
+          applicability.set(key, result.result.snapshot);
+        }
+        const frozen = applicability.get(key);
+        contexts.push({
+          subject: {
+            kind: "process-node",
+            processModelReleaseRef: input.processModelReleaseRef,
+            nodeId: node.nodeId,
+          },
+          spatialScopeRef,
+          applicabilitySnapshotRef: frozen.snapshotRef,
+          applicability: frozen.applicabilityMetadata,
+        });
+      }
+      runtimeScopes.push({ scopeId, contexts });
+    }
+    const runtime = await ruleStore.prepareRuntimeSnapshot({
+      projectId: input.projectId,
+      requestId: input.requestId,
+      projectRevisionRef: snapshot.projectRevisionRef,
+      observedAt: input.requestedAt,
+      scopes: runtimeScopes,
+      authorization: ruleAuthorization,
+      resolveTargets: async ({ rule, context }) => {
+        const node = model.nodes.find((entry) => entry.nodeId === context.subject.nodeId);
+        return processRuleTargets(rule, context.subject, node);
+      },
+      persistRequiredManifest: async (manifest) => {
+        const commandId = `rule-required:${sha256CanonicalJson([input.requestId, manifest])}`;
+        const result = await artifactStore.put(
+          ArtifactPutCommandV1Schema.parse({
+            schemaVersion: "1",
+            commandId,
+            idempotencyKey: commandId,
+            artifactId: commandId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            issuedAt: input.requestedAt,
+            authorization: ruleAuthorization,
+            requiredCapability: "knowledge-modeling.read",
+            artifactKind: "content",
+            purposeCode: "knowledge-modeling.project-rule-required-manifest",
+            mediaType: "application/json",
+            parentArtifactRefs: [manifest.documentRef],
+            evidenceReferences: [],
+            additionalSpatialScopeRefs: [manifest.context.spatialScopeRef],
+            additionalSourceAccessGrantRefs: [],
+          }),
+          (async function* () {
+            yield Buffer.from(JSON.stringify(manifest));
+          })(),
+        );
+        return result.artifactRef;
+      },
+    });
+    if (runtime.kind !== "prepared") return waiting(runtime.reasonCode);
+    if (!materials || !frozenFacts) return waiting("retrieval-index-not-ready");
+    const policy = await readRetrievalPolicy({
+      ...input,
+      policyRef: input.policySet.retrievalPolicyRef,
+    });
+    if (!policy) return waiting("retrieval-policy-not-ready");
+    const sources = [
+      {
+        kind: "knowledge",
+        ownerScope: { kind: "project", projectId: input.projectId },
+        evidenceBaseReleaseRef: input.retrievalEvidenceBaseReleaseRef,
+        memberReleaseRefs: {
+          riskMechanismRef: {
+            kind: "knowledge-release",
+            reference: evidenceBase.riskMechanismReleaseRef.reference,
+          },
+          standardLibraryRef: evidenceBase.standardLibraryReleaseRef,
+          caseLibraryRef: evidenceBase.caseLibraryReleaseRef,
+        },
+      },
+    ];
+    let cursor;
+    let scanned = 0;
+    do {
+      const page = await materials.catalogReader.read({
+        principal: { actorId: input.actorId },
+        ownerScope: { kind: "system" },
+        invocationId: `${input.requestId}:public-catalog`,
+        query: { limit: 50, ...(cursor ? { cursor } : {}) },
+      });
+      scanned += 50;
+      if (scanned > 10000) throw new RangeError("public material catalog limit");
+      for (const entry of page.items) {
+        const publication = entry.publication;
+        if (publication?.status !== "published") continue;
+        sources.push({
+          kind: "published-material",
+          ownerScope: { kind: "system" },
+          materialId: publication.materialId,
+          publicationRef: publication.publicationRef,
+          originalRef: publication.originalRef,
+          parseResultRef: publication.parseResultRef,
+        });
+        if (sources.length > policy.memberLimit) throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
+      }
+      if (page.nextCursor && page.nextCursor === cursor)
+        throw new TypeError("MATERIAL_CATALOG_CURSOR_STALLED");
+      cursor = page.nextCursor;
+    } while (cursor);
+    try {
+      const frozen = await frozenFacts.freezeVisibleMembers({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: `${input.requestId}:visible-members`,
+        requestedAt: input.requestedAt,
+        authorization: await authorizeRead(
+          "knowledge-modeling.hybrid-evidence",
+          `${input.requestId}:visible-members`,
+        ),
+        policy,
+        sources,
+      });
+      return {
+        kind: "prepared",
+        context: {
+          retrievalVisibleMembersRef: frozen.visibleMembersRef,
+          projectRuleSnapshot: runtime.snapshot,
+        },
+        readiness: runtime.readiness,
+      };
+    } catch (error) {
+      if (
+        error instanceof TypeError &&
+        ["RETRIEVAL_GENERATION_NOT_READY", "RETRIEVAL_VISIBLE_MEMBERS_EMPTY"].includes(
+          error.message,
+        )
+      )
+        return waiting("retrieval-index-not-ready");
+      throw error;
+    }
+  },
+});
 
 const policyResolverFor = (projects, policyType) => ({
   resolveExact: async (input) => {
@@ -302,8 +1017,8 @@ export const createDeploymentIdentificationV1 = (options) => {
   requiredMethod(foundation.access, "foundation.access", "verify");
   const artifactStore = requiredMethod(foundation.artifactStore, "foundation.artifactStore", "put");
   requiredMethod(foundation.artifactStore, "foundation.artifactStore", "open");
-  const referenceGuard = required(foundation.referenceGuard, "foundation.referenceGuard");
-  const monitoringStore = required(foundation.monitoringStore, "foundation.monitoringStore");
+  required(foundation.referenceGuard, "foundation.referenceGuard");
+  required(foundation.monitoringStore, "foundation.monitoringStore");
   const contextSource = required(foundation.contextSource, "foundation.contextSource");
   const registry = requiredMethod(options.registry, "registry", "register");
   const modelGateway = required(options.modelGateway, "modelGateway");
@@ -443,30 +1158,15 @@ export const createDeploymentIdentificationV1 = (options) => {
     authorizeKnowledgeRead: graphAuthorization.authorizeDownstream,
   });
 
-  const cleaning = createPostgresDataCleaningComposition({
-    store: {
-      db,
-      transactionUnit,
-      access,
-      artifactStore,
-      artifactReferenceGuard: referenceGuard,
-      monitoringStore,
-      policy: commonPolicies.cleaning,
-    },
-    resolveStartAuthorizationInvocation: resolveCleaningStartAuthorizationInvocation,
+  const { cleaning, knowledge } = createDeploymentGovernanceCompositionV1({
+    foundation,
     registry,
-  });
-
-  const knowledge = createPostgresIdentificationKnowledgeComposition({
-    db,
-    transactionUnit,
-    access,
-    artifactStore,
-    artifactReferenceGuard: referenceGuard,
-    preparationRead: cleaning.store,
-    engineeringData: contextSource,
-    reviewAudit: review.port,
-    validationPolicy: commonPolicies["knowledge-validation"],
+    review: review.port,
+    policies: commonPolicies,
+    authorization: {
+      resolveCleaningStartAuthorizationInvocation,
+      resolveKnowledgeAuthorizationSource,
+    },
     assessmentConfigurationPolicy: required(
       options.assessmentConfigurationPolicy,
       "assessmentConfigurationPolicy",
@@ -476,8 +1176,6 @@ export const createDeploymentIdentificationV1 = (options) => {
     retrievalDelegate: cleaningRetrieval.port,
     policySetProvider: identificationPolicySetProvider(projects),
     agentTaskFailureEvidenceReader,
-    resolveAuthorizationSource: resolveKnowledgeAuthorizationSource,
-    registry,
   });
 
   const retrievalStoreOptions = { db, transactionUnit };
@@ -538,12 +1236,56 @@ export const createDeploymentIdentificationV1 = (options) => {
     budgetPolicyRef: retrievalBudgetPolicyRefs[0],
   });
 
+  const preparationReader = new PostgresIdentificationPreparationKnowledgeReader({
+    narrowRead: { preparationRead: cleaning.store, engineeringData: contextSource },
+    authorize: graphAuthorization.authorizeDownstream,
+    artifactStore,
+  });
+  const governedRules = options.projectRules?.store
+    ? createDeploymentGovernedRuleRuntimeV2({
+        ruleStore: options.projectRules.store,
+        artifactStore,
+        authorize: graphAuthorization.authorizeDownstream,
+        validateTarget: createDeploymentRuleTargetReaderV2({
+          knowledgeReader: knowledge.adapter,
+          authorize: graphAuthorization.authorizeDownstream,
+          monitoringStore: foundation.monitoringStore,
+          riskInputFacts: foundation.riskInputFacts,
+          contextSource,
+        }),
+      })
+    : undefined;
+
   const context = createIdentificationContextComposition({
-    ...(retrieval.sharedFacts && options.projectRules?.ready
+    ...(retrieval.sharedFacts && governedRules
       ? {
           shared: {
             facts: retrieval.sharedFacts,
-            async readRules({ snapshot, nodeId, authorization, requestId }) {
+            resolveRuleSnapshot: governedRules.resolveRuleSnapshot,
+            async readRuleExecution({
+              snapshot,
+              inputSnapshotRef,
+              ruleFactSetRef,
+              nodeId,
+              spatialScopeRefs,
+              authorization,
+              requestId,
+            }) {
+              if (!options.ruleFacts?.readExecution)
+                throw new TypeError("RULE_FACT_RUNTIME_UNAVAILABLE");
+              return options.ruleFacts.readExecution({
+                projectId: authorization.projectId,
+                actorId: authorization.actorId,
+                inputSnapshot: snapshot,
+                inputSnapshotRef,
+                ...(ruleFactSetRef ? { ruleFactSetRef } : {}),
+                workItem: { nodeId, spatialScopeRefs },
+                authorization,
+                requestId,
+                requestedAt: authorization.decidedAt,
+              });
+            },
+            async readRules({ snapshot, nodeId, spatialScopeRefs, authorization, requestId }) {
               const decision = await access.authorizeBusinessAction({
                 actorId: authorization.actorId,
                 projectId: authorization.projectId,
@@ -558,10 +1300,16 @@ export const createDeploymentIdentificationV1 = (options) => {
                 requestId,
                 nodeId,
                 snapshot: snapshot.projectRuleSnapshot,
+                subject: {
+                  kind: "process-node",
+                  processModelReleaseRef: snapshot.processModelReleaseRef,
+                  nodeId,
+                },
+                spatialScopeRefs,
                 authorization: decision.context,
               });
             },
-            async checkRules({ snapshot, authorization, requestId }) {
+            async checkRules({ snapshot, nodeId, spatialScopeRefs, authorization, requestId }) {
               const decision = await access.authorizeBusinessAction({
                 actorId: authorization.actorId,
                 projectId: authorization.projectId,
@@ -571,7 +1319,19 @@ export const createDeploymentIdentificationV1 = (options) => {
                 requestedSpatialScopeRefs: authorization.spatialScopeRefs,
                 requestedSourceVersionRefs: [],
               });
-              for (const binding of snapshot.projectRuleSnapshot.bindings) {
+              const bindings =
+                snapshot.projectRuleSnapshot.schemaVersion === "2"
+                  ? selectProjectRuleRuntimeContexts(
+                      snapshot.projectRuleSnapshot,
+                      {
+                        kind: "process-node",
+                        processModelReleaseRef: snapshot.processModelReleaseRef,
+                        nodeId,
+                      },
+                      spatialScopeRefs,
+                    )
+                  : snapshot.projectRuleSnapshot.bindings;
+              for (const binding of bindings) {
                 const result = await options.projectRules.store.checkRuntimeSources({
                   projectId: authorization.projectId,
                   requestId: `${requestId}:${binding.scopeId}`,
@@ -581,6 +1341,22 @@ export const createDeploymentIdentificationV1 = (options) => {
                   phase: "in-flight",
                 });
                 if (!result.ready) return false;
+              }
+              if (snapshot.projectRuleSnapshot.schemaVersion === "2") {
+                const readiness = await options.projectRules.store.readRuntimeReadiness({
+                  projectId: authorization.projectId,
+                  requestId,
+                  nodeId,
+                  snapshot: snapshot.projectRuleSnapshot,
+                  subject: {
+                    kind: "process-node",
+                    processModelReleaseRef: snapshot.processModelReleaseRef,
+                    nodeId,
+                  },
+                  spatialScopeRefs,
+                  authorization: decision.context,
+                });
+                return readiness.contexts.every((context) => context.ready);
               }
               return true;
             },
@@ -631,6 +1407,19 @@ export const createDeploymentIdentificationV1 = (options) => {
   });
 
   const graph = createIdentificationGraphComposition({
+    ...(options.ruleFacts ? { ruleFacts: options.ruleFacts } : {}),
+    ...(governedRules ? { governedRules } : {}),
+    governedInput: createDeploymentGovernedIdentificationInputV2({
+      preparationReader,
+      knowledgeReader: knowledge.adapter,
+      contextSource,
+      ruleStore: options.projectRules?.store,
+      materials: options.materials,
+      frozenFacts: retrieval.sharedFacts,
+      artifactStore,
+      authorize: graphAuthorization.authorizeDownstream,
+      readRetrievalPolicy: policyReaderFor(projects, "hybrid-retrieval").resolveExact,
+    }),
     db,
     transactionUnit,
     artifactStore,
@@ -642,11 +1431,7 @@ export const createDeploymentIdentificationV1 = (options) => {
     policyProvider: graphPolicyProvider(projects),
     reviewPolicy: async () => commonPolicies["retrieval-review"],
     basisResolver: knowledge.adapter,
-    preparationReader: new PostgresIdentificationPreparationKnowledgeReader({
-      narrowRead: { preparationRead: cleaning.store, engineeringData: contextSource },
-      authorize: graphAuthorization.authorizeDownstream,
-      artifactStore,
-    }),
+    preparationReader,
     knowledgeReleaseReader: knowledge.adapter,
     contextService: context.service,
     agentTasks: cleaning.agentTaskAdapter,
@@ -705,6 +1490,7 @@ export const createDeploymentIdentificationV1 = (options) => {
     },
     readers: {
       preparation: cleaning.store,
+      preparationKnowledge: preparationReader,
       knowledgeRelease: knowledge.adapter,
       identificationContext: context.adapter,
       identificationContextService: context.service,

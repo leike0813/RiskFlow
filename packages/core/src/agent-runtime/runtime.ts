@@ -64,12 +64,7 @@ import {
   type AgentRejectionClassV1,
   type AgentCommandProposalV1,
 } from "./schema.js";
-import {
-  AgentStateTransitionError,
-  canResumeAgentTask,
-  createAgentTaskState,
-  type AgentTaskStateV1,
-} from "./state.js";
+import { AgentStateTransitionError, createAgentTaskState, type AgentTaskStateV1 } from "./state.js";
 
 const nowIso = (): string => new Date().toISOString();
 const sameRef = (
@@ -698,9 +693,17 @@ export interface AgentTaskStoreV1 {
     readonly budgetLedger: AgentBudgetLedger;
   }): Promise<AgentTaskSnapshotV1>;
   getTask(taskRef: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined>;
+  prepareRuleFactInput?(
+    command: ResumeAgentTaskCommandV1,
+  ): Promise<import("@riskflow/contracts/ports").DiagnosticArtifactRefV1>;
+  prepareRuleFactReview?(
+    command: ResumeAgentTaskCommandV1,
+  ): Promise<import("@riskflow/contracts/ports").DiagnosticArtifactRefV1>;
   resumeTask(input: {
     readonly taskRef: AgentTaskRefV1;
     readonly expectedTaskVersion?: number;
+    readonly expectedPartialResultRef?: import("@riskflow/contracts/ports").ContentArtifactRefV1;
+    readonly expectedReviewTaskRef?: import("@riskflow/contracts/ports").ReviewTaskRefV1;
     readonly evidenceRef: ContractReferenceV1;
     readonly now?: string;
   }): Promise<AgentTaskSnapshotV1>;
@@ -780,7 +783,22 @@ export interface AgentTaskDefinitionV1<TAction = unknown, TCandidate = unknown> 
   readonly finalizeCandidate: (
     candidate: TCandidate,
     context: AgentTaskSnapshotV1,
+    recordedCandidate?: import("./schema.js").AgentCandidateVersionV1,
   ) => Promise<AgentTaskResultRefV1> | AgentTaskResultRefV1;
+  readonly requestDomainReview?: (
+    candidate: TCandidate,
+    context: AgentTaskSnapshotV1,
+    recordedCandidate: import("./schema.js").AgentCandidateVersionV1,
+  ) => Promise<import("./schema.js").AgentDomainReviewV1 | undefined>;
+  readonly resolveDomainReview?: (
+    review: import("./schema.js").AgentDomainReviewV1,
+    context: AgentTaskSnapshotV1,
+  ) => Promise<
+    | { readonly kind: "waiting" }
+    | { readonly kind: "approved"; readonly resultRef: AgentTaskResultRefV1 }
+    | { readonly kind: "input-required"; readonly wait: import("./schema.js").AgentDomainReviewV1 }
+    | { readonly kind: "revision"; readonly feedback: unknown }
+  >;
 }
 
 export const AGENT_TASK_TYPE_VALUES = AgentTaskTypeV1Schema.options as readonly AgentTaskTypeV1[];
@@ -1088,6 +1106,18 @@ export const mapAgentErrorToModuleError = (
         reference: { entityId: "unknown", versionId: "1" },
       },
     });
+  if (value.code === "AGENT_CONFIRMATION_REQUIRED")
+    return ModuleErrorV1Schema.parse({
+      ...common,
+      code: "BUSINESS_BLOCKED",
+      category: "business-blocked",
+      retryable: false,
+      blockerKind: "agent-confirmation-required",
+      blockerRef: value.taskRef ?? {
+        kind: "agent-task",
+        reference: { entityId: "unknown", versionId: "1" },
+      },
+    });
   if (
     value.code === "AGENT_IDEMPOTENCY_CONFLICT" &&
     value.idempotencyKey !== undefined &&
@@ -1208,15 +1238,43 @@ export class AgentTaskRuntime implements AgentTaskPortV1 {
   async resumeTask(command: ResumeAgentTaskCommandV1) {
     try {
       const valid = ResumeAgentTaskCommandV1Schema.parse(command);
+      const supplement = "ruleFactInput" in valid.payload ? valid.payload.ruleFactInput : undefined;
+      const review = "ruleFactReview" in valid.payload ? valid.payload.ruleFactReview : undefined;
+      const evidenceRef =
+        "resumeEvidenceRef" in valid.payload
+          ? valid.payload.resumeEvidenceRef
+          : review
+            ? await this.#store.prepareRuleFactReview?.(valid)
+            : await this.#store.prepareRuleFactInput?.(valid);
+      if (!evidenceRef)
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_INPUT_INVALID",
+            category: "input",
+            stage: "resume.rule-facts",
+          }),
+        );
       const snapshot = await this.#store.resumeTask({
         taskRef: valid.payload.agentTaskRef,
-        evidenceRef: valid.payload.resumeEvidenceRef,
+        evidenceRef,
+        ...(supplement
+          ? {
+              expectedTaskVersion: supplement.expectedTaskVersion,
+              expectedPartialResultRef: supplement.partialResultRef,
+            }
+          : {}),
+        ...(review
+          ? {
+              expectedTaskVersion: review.expectedTaskVersion,
+              expectedReviewTaskRef: review.reviewTaskRef,
+            }
+          : {}),
         now: this.#now(),
       });
       const result = publicResultFromSnapshot(snapshot);
       if (result !== undefined)
         return { kind: "succeeded" as const, result: { agentTaskResultRef: result } };
-      if (!canResumeAgentTask(snapshot.state.status))
+      if (snapshot.state.status !== "pending")
         throwAgentError({
           code: "AGENT_CONFIRMATION_REQUIRED",
           category: "confirmation",
@@ -1224,17 +1282,8 @@ export class AgentTaskRuntime implements AgentTaskPortV1 {
           taskRef: valid.payload.agentTaskRef,
         });
       return {
-        kind: "failed" as const,
-        error: mapAgentErrorToModuleError(
-          makeAgentError({
-            code: "AGENT_MODEL_FAILURE",
-            category: "model",
-            retryable: true,
-            stage: "resume.pending",
-            taskRef: valid.payload.agentTaskRef,
-          }),
-          { causalRunId: valid.payload.agentTaskRef.reference.entityId },
-        ),
+        kind: "succeeded" as const,
+        result: { agentTaskRef: snapshot.envelope.agentTaskRef },
       };
     } catch (error) {
       return {

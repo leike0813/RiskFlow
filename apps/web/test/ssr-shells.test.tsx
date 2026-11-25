@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { App } from "../src/app/App.js";
+import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes";
 import { makeSafeHttpError } from "../src/api/http.js";
 import { CommandConfirmationDialog } from "../src/shared/CommandConfirmationDialog.js";
 import { PageFrame } from "../src/shared/page-shells/PageFrame.js";
@@ -102,6 +103,20 @@ const action = (label: string, availability: WebActionV1["availability"]): WebAc
 });
 
 describe("C10 Web shell SSR 结构", () => {
+  it("无工程用户可进入公共资料中心", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/materials"]}>
+        <App
+          registry={BUSINESS_ROUTE_REGISTRY_V1}
+          session={{ kind: "authenticated", metadata }}
+          context={{ ...context, projectId: null }}
+          routeContent={() => <div data-public-material-page="true" />}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-public-material-page="true"');
+    expect(html).not.toContain('aria-label="开始使用"');
+  });
   it("renders seven navigation entries and semantic landmarks only for authenticated users", () => {
     const authenticated = renderToStaticMarkup(
       <App
@@ -818,6 +833,56 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     expect(dock).not.toContain("chain-of-thought");
   });
 
+  it("事实任务按真实领域等待区分复核导航与输入补充，沿共享正文呈现", () => {
+    const factTask = { ...agentDetail.summary.agentTaskRef, taskType: "rule-fact-extraction" };
+    const artifact = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "fact-candidate", versionId: "v1" },
+    };
+    const candidate = {
+      candidateArtifactRef: artifact,
+      candidateVersion: 1,
+      validationArtifactRef: artifact,
+      frozenInputRef: artifact,
+    };
+    const factDetail: AgentTaskDetailView = {
+      ...agentDetail,
+      summary: { ...agentDetail.summary, agentTaskRef: factTask },
+      domainReview: { ...candidate, kind: "input-required", partialResultRef: artifact },
+      actions: [{ branch: "agent-task.resume-task", availability: "allowed" }],
+    };
+    const partial = withProviders(
+      <AgentDockContent
+        view={{ ...dockView, detail: factDetail }}
+        projectPath={(path) => path}
+        onSelectTask={() => undefined}
+      />,
+    );
+    expect(partial.match(/<textarea/g)).toHaveLength(1);
+    const reviewTask = {
+      kind: "review-task" as const,
+      reference: { entityId: "fact-review", versionId: "v2" },
+      reviewType: "rule-facts" as const,
+      targetRef: artifact,
+      waitingRunRef: {
+        kind: "workflow-run" as const,
+        reference: { entityId: "fact-parent", versionId: "v1" },
+      },
+    };
+    const review = withProviders(
+      <AgentDockContent
+        view={{
+          ...dockView,
+          detail: { ...factDetail, domainReview: { ...candidate, reviewTaskRef: reviewTask } },
+        }}
+        projectPath={(path) => path}
+        onSelectTask={() => undefined}
+      />,
+    );
+    expect(review).toContain("/review/fact-review?version=v2");
+    expect(review).not.toContain("<textarea");
+  });
+
   const reviewTargetRef = {
     kind: "identification-candidate-set",
     reference: { entityId: "candidate-set-1", versionId: "v1" },
@@ -975,29 +1040,32 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     expect(panelOnly).not.toContain("<input");
   });
 
-  it("评分复核提供三种决定，修订候选使用内容工件引用", () => {
-    const options = reviewDecisionOptions("assessment-scoring");
-    expect(options.map((option) => option.kind)).toEqual([
-      "approve-candidate",
-      "approve-revised-candidate",
-      "return-for-revision",
-    ]);
-    const revised = options.find((option) => option.kind === "approve-revised-candidate");
-    expect(revised).toBeDefined();
-    expect(
-      buildReviewDecision("assessment-scoring", revised!, {
-        entityId: "revised-scoring-1",
-        versionId: "v2",
-      }),
-    ).toEqual({
-      reviewType: "assessment-scoring",
-      kind: "approve-revised-candidate",
-      revisedCandidateRef: {
-        kind: "content-artifact",
-        reference: { entityId: "revised-scoring-1", versionId: "v2" },
-      },
-    });
-  });
+  it.each(["assessment-scoring", "rule-facts"])(
+    "%s复核提供三种决定，修订候选使用内容工件引用",
+    (reviewType) => {
+      const options = reviewDecisionOptions(reviewType);
+      expect(options.map((option) => option.kind)).toEqual([
+        "approve-candidate",
+        "approve-revised-candidate",
+        "return-for-revision",
+      ]);
+      const revised = options.find((option) => option.kind === "approve-revised-candidate");
+      expect(revised).toBeDefined();
+      expect(
+        buildReviewDecision(reviewType, revised!, {
+          entityId: "revised-scoring-1",
+          versionId: "v2",
+        }),
+      ).toEqual({
+        reviewType,
+        kind: "approve-revised-candidate",
+        revisedCandidateRef: {
+          kind: "content-artifact",
+          reference: { entityId: "revised-scoring-1", versionId: "v2" },
+        },
+      });
+    },
+  );
 
   it("评分复核正文承载评分候选编辑器，决定仍只有评分自身三种分支", () => {
     const scoringTarget = {

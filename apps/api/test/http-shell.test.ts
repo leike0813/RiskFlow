@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { makeArtifactError } from "@riskflow/core/artifacts";
 import { MaterialError } from "@riskflow/core/materials";
+import { PersistenceErrorV1Schema } from "@riskflow/core/persistence";
 
 import { describe, expect, it } from "vitest";
 
@@ -36,6 +37,765 @@ import {
 } from "../src/operations.js";
 
 const NOW = "2026-01-01T00:00:00.000Z";
+
+describe("正式资料与监测交付HTTP", () => {
+  const headers = { origin: "https://ui.example", cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` };
+  const identity = {
+    schemaVersion: "1" as const,
+    commandId: "material-command",
+    idempotencyKey: "material-key",
+    issuedAt: NOW,
+  };
+
+  it("公共上传和编制端点以Cookie/路径固定身份并严格解码查询", async () => {
+    const received: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialImports: {
+          async execute(input) {
+            received.push(input);
+            return { kind: "batches" as const, items: [] };
+          },
+          async read(input) {
+            received.push(input);
+            return { kind: "batches" as const, items: [] };
+          },
+        },
+        ruleCompilation: {
+          async execute(input) {
+            received.push(input);
+            return {
+              kind: "commit" as const,
+              receipt: {
+                resultRef: {
+                  kind: "rule-compilation-session" as const,
+                  reference: { entityId: "s", versionId: "1" },
+                },
+                auditEntryId: "a",
+                eventRefs: [],
+                replayed: false,
+              },
+            };
+          },
+          async read(input) {
+            received.push(input);
+            return { kind: "sessions" as const, items: [] };
+          },
+        },
+      },
+    });
+    try {
+      const url = "/api/v1/material-library/source-imports";
+      const payload = {
+        ...identity,
+        payload: {
+          kind: "create-batch",
+          batchId: "b",
+          files: [{ itemId: "f", fileName: "f.csv", mediaType: "text/csv", byteLength: 3 }],
+        },
+      };
+      expect((await app.inject({ method: "POST", url, headers, payload })).statusCode).toBe(200);
+      expect(received[0]).toMatchObject({
+        sessionToken: "opaque-token",
+        command: { payload: { files: [{ category: "reference" }] } },
+      });
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: { ...payload, projectId: "forged" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const rules = "/api/v1/projects/project-A/rule-compilation";
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `${rules}?query=${encodeURIComponent(JSON.stringify({ kind: "list", limit: 2 }))}`,
+            headers,
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(received.at(-1)).toMatchObject({
+        projectId: "project-A",
+        sessionToken: "opaque-token",
+        query: { kind: "list", limit: 2 },
+      });
+      for (const query of [
+        "not-json",
+        JSON.stringify({ kind: "list", limit: 51 }),
+        JSON.stringify({ kind: "read-draft", sessionId: "s" }),
+      ])
+        expect(
+          (
+            await app.inject({
+              method: "GET",
+              url: `${rules}?query=${encodeURIComponent(query)}`,
+              headers,
+            })
+          ).statusCode,
+        ).toBe(400);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?kind=list&limit=1`, headers })).statusCode,
+      ).toBe(200);
+      expect((await app.inject({ method: "GET", url: `${url}?kind=list` })).statusCode).toBe(401);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      expect(paths["/api/v1/material-library/source-imports"].post.requestBody).toBeDefined();
+      expect(
+        paths["/api/v1/projects/{projectId}/rule-compilation"].get.parameters.find(
+          (p: { name: string }) => p.name === "query",
+        ).content["application/json"].schema,
+      ).toBeDefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("采用GET按当前会话与路径读取，分页和历史载荷严格解码", async () => {
+    const received: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialAdoptionRead: {
+          async read(input) {
+            received.push(input);
+            return { kind: "adoptions" as const, items: [] };
+          },
+        },
+      },
+    });
+    try {
+      const url = "/api/v1/projects/project-A/material-adoptions";
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?kind=list&limit=2`, headers })).statusCode,
+      ).toBe(200);
+      expect(received).toMatchObject([
+        { projectId: "project-A", sessionToken: "opaque-token", query: { kind: "list", limit: 2 } },
+      ]);
+      for (const query of [
+        "kind=list&limit=51",
+        "kind=adoption&adoptionId=a&revision=0",
+        "kind=list&actorId=forged",
+      ])
+        expect(
+          (await app.inject({ method: "GET", url: `${url}?${query}`, headers })).statusCode,
+        ).toBe(400);
+      expect((await app.inject({ method: "GET", url: `${url}?kind=list` })).statusCode).toBe(401);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      expect(
+        paths["/api/v1/projects/{projectId}/material-adoptions"].get.parameters.some(
+          (p: { name: string }) => p.name === "kind",
+        ),
+      ).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("公共精确解析GET保留原件/解析身份并拒绝扩张参数", async () => {
+    const received: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialDocuments: {
+          async read(input) {
+            received.push(input);
+            return { kind: "parses" as const, items: [] };
+          },
+          async openOriginal() {
+            throw new MaterialError("AUTHORIZATION_DENIED");
+          },
+        },
+      },
+    });
+    try {
+      const url = "/api/v1/material-library/materials/public-item/originals/v1";
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?kind=parses&limit=1`, headers }))
+          .statusCode,
+      ).toBe(200);
+      expect(received).toMatchObject([
+        {
+          originalRef: {
+            kind: "material-original",
+            reference: { entityId: "public-item", versionId: "v1" },
+          },
+          sessionToken: "opaque-token",
+          query: { kind: "parses", limit: 1 },
+        },
+      ]);
+      for (const query of [
+        "kind=content",
+        "kind=parses&limit=51",
+        "kind=metadata&projectId=foreign",
+        "kind=original&path=/etc/passwd",
+      ])
+        expect(
+          (await app.inject({ method: "GET", url: `${url}?${query}`, headers })).statusCode,
+        ).toBe(400);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?kind=original`, headers })).statusCode,
+      ).toBe(404);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      const route = paths["/api/v1/material-library/materials/{id}/originals/{versionId}"].get;
+      expect(route.responses[200].content["application/octet-stream"]).toBeDefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("公共资料命令使用当前会话，公开共享载荷保留精确来源与正文", async () => {
+    const received: unknown[] = [];
+    const receipt = {
+      resultRef: {
+        kind: "material-item" as const,
+        reference: { entityId: "summary", versionId: "1" },
+      },
+      auditEntryId: "audit",
+      eventRefs: [],
+      replayed: false,
+    };
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialCommands: {
+          async execute(input) {
+            received.push(input);
+            return receipt;
+          },
+        },
+      },
+    });
+    const command = {
+      ...identity,
+      action: {
+        kind: "share-derived",
+        sourceProjectId: "origin-project",
+        sharedText: "已脱敏的案例摘要",
+        artifactRef: {
+          kind: "content-artifact",
+          reference: { entityId: "source", versionId: "1" },
+        },
+        evidence: [
+          {
+            kind: "manual",
+            deliveryRef: {
+              kind: "monitoring-delivery",
+              reference: { entityId: "delivery", versionId: "1" },
+            },
+            recordKey: "row",
+          },
+        ],
+        name: "案例摘要",
+        visibility: { kind: "library-shared" },
+      },
+    };
+    const url = "/api/v1/material-library/commands";
+    try {
+      const response = await app.inject({ method: "POST", url, headers, payload: command });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(receipt);
+      expect(received).toEqual([{ sessionToken: "opaque-token", command }]);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: { ...command, actorId: "forged" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      expect(paths[url].post.operationId).toBe("material-library.execute");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("公共目录不需要工程，由路由固定系统归属并保留有界查询和技术失败", async () => {
+    const received: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialCatalog: {
+          async read(request) {
+            received.push(request);
+            if (request.query.search === "denied") throw new MaterialError("AUTHORIZATION_DENIED");
+            if (request.query.search === "broken") throw new Error("storage offline");
+            return { items: [], nextCursor: "next-page" };
+          },
+        },
+      },
+    });
+    const url = "/api/v1/material-library/materials";
+    try {
+      expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
+      const page = await app.inject({
+        method: "GET",
+        url: `${url}?category=standard&limit=25&cursor=current`,
+        headers,
+      });
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toEqual({ items: [], nextCursor: "next-page" });
+      expect(received).toMatchObject([
+        {
+          principal: { sessionToken: "opaque-token" },
+          ownerScope: { kind: "system" },
+          query: { category: "standard", limit: 25, cursor: "current" },
+        },
+      ]);
+      for (const query of [
+        "limit=51",
+        "limit=1.5",
+        "projectId=client-project",
+        "actorId=client-actor",
+      ])
+        expect(
+          (await app.inject({ method: "GET", url: `${url}?${query}`, headers })).statusCode,
+        ).toBe(400);
+      expect(received).toHaveLength(1);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?search=denied`, headers })).statusCode,
+      ).toBe(404);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}?search=broken`, headers })).statusCode,
+      ).toBe(500);
+      const schema = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json();
+      expect(schema.paths[url].get.parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "limit",
+            in: "query",
+            schema: expect.objectContaining({ maximum: 50 }),
+          }),
+        ]),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("采用命令使用当前会话及路由工程，保留精确回执与陈旧冲突", async () => {
+    const received: unknown[] = [];
+    const receipt = {
+      resultRef: { kind: "material-adoption", reference: { entityId: "adoption", versionId: "2" } },
+      auditEntryId: "audit",
+      eventRefs: [],
+      replayed: false,
+    };
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        materialAdoptions: {
+          async execute(request) {
+            received.push(request);
+            if (request.command.action.expectedRevision === 9)
+              throw new MaterialError("STALE_VERSION");
+            return receipt;
+          },
+        },
+      },
+    });
+    const url = "/api/v1/projects/project/material-adoptions";
+    const payload = {
+      ...identity,
+      action: {
+        kind: "adopt",
+        adoptionId: "adoption",
+        expectedRevision: 1,
+        publicationRef: {
+          kind: "knowledge-release",
+          reference: { entityId: "publication", versionId: "1" },
+        },
+        spatialScopeRefs: [scope],
+        validFrom: NOW,
+      },
+    };
+    try {
+      expect((await app.inject({ method: "POST", url, headers, payload })).json()).toEqual(receipt);
+      expect(received).toMatchObject([
+        { projectId: "project", sessionToken: "opaque-token", command: payload },
+      ]);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: { ...payload, actorId: "forged" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(received).toHaveLength(1);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: { ...payload, action: { ...payload.action, expectedRevision: 9 } },
+          })
+        ).statusCode,
+      ).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("手工和接口交付由当前主体受理，精确读取并保留逐序列结果", async () => {
+    const branches: string[] = [];
+    const received: unknown[] = [];
+    const series = {
+      kind: "monitoring-series" as const,
+      reference: { entityId: "series", versionId: "1" },
+    };
+    const receipt = {
+      deliveryRef: {
+        kind: "monitoring-delivery" as const,
+        reference: { entityId: "delivery", versionId: "1" },
+      },
+      sourceRef: { kind: "manual" as const, recordedBy: "actor", recordedAt: NOW },
+      recordedBy: "actor",
+      recordedAt: NOW,
+      sequences: [
+        {
+          monitoringSeriesRef: series,
+          status: "failed" as const,
+          monitoringBatchRefs: [],
+          errorCode: "BUSINESS_BLOCKED",
+        },
+      ],
+    };
+    const payload = {
+      ...identity,
+      delivery: {
+        contractVersion: "1",
+        deliveryId: "delivery",
+        sourceRef: { kind: "manual" },
+        observations: [
+          {
+            recordKey: "row",
+            monitoringSeriesRef: series,
+            observedAt: NOW,
+            value: 2,
+            unit: "mm",
+            quality: { availableAt: NOW },
+            evidenceReferences: [
+              { kind: "manual", deliveryRef: receipt.deliveryRef, recordKey: "row" },
+            ],
+          },
+        ],
+      },
+    };
+    const app = buildApi({
+      access: accessStub((branch) => branches.push(branch)),
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      ports: {
+        monitoringDeliveries: {
+          async registerDelivery(request) {
+            received.push(request);
+            if (request.delivery.observations[0]!.value === 3)
+              throw PersistenceErrorV1Schema.parse({
+                code: "IDEMPOTENCY_CONFLICT",
+                retryable: false,
+                stage: request.commandId,
+                occurredAt: NOW,
+                contextRefs: [],
+                diagnosticRef: {
+                  kind: "diagnostic-artifact",
+                  reference: { entityId: "conflict", versionId: "1" },
+                },
+              });
+            return { ...receipt, sourceRef: request.delivery.sourceRef };
+          },
+          async readDelivery(request) {
+            received.push(request);
+            return receipt;
+          },
+        },
+      },
+    });
+    const url = "/api/v1/projects/project/monitoring-deliveries";
+    try {
+      const manual = await app.inject({ method: "POST", url, headers, payload });
+      expect(manual.statusCode).toBe(200);
+      expect(manual.json()).toEqual(receipt);
+      expect(received[0]).toMatchObject({
+        projectId: "project",
+        actorId: "actor",
+        authorization: { grantedCapabilities: ["engineering-data.write"] },
+        delivery: { sourceRef: receipt.sourceRef },
+      });
+      const sourceRef = {
+        kind: "interface",
+        sourceRef: { entityId: "source", versionId: "2" },
+        originalDeliveryKey: "upstream-key",
+      };
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: { ...payload, delivery: { ...payload.delivery, sourceRef } },
+          })
+        ).json().sourceRef,
+      ).toEqual(sourceRef);
+      for (const delivery of [
+        {
+          ...payload.delivery,
+          sourceRef: { ...payload.delivery.sourceRef, recordedBy: "forged", recordedAt: NOW },
+        },
+        {
+          ...payload.delivery,
+          observations: [payload.delivery.observations[0], payload.delivery.observations[0]],
+        },
+        {
+          ...payload.delivery,
+          sourceRef: {
+            kind: "file",
+            preparedWorkspaceRef: {
+              kind: "source-ingestion-workspace",
+              reference: { entityId: "workspace", versionId: "1" },
+            },
+            reviewRef: { entityId: "review", versionId: "1" },
+          },
+        },
+      ])
+        expect(
+          (await app.inject({ method: "POST", url, headers, payload: { ...payload, delivery } }))
+            .statusCode,
+        ).toBe(400);
+      expect(received).toHaveLength(2);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: {
+              ...payload,
+              delivery: {
+                ...payload.delivery,
+                observations: [{ ...payload.delivery.observations[0], value: 3 }],
+              },
+            },
+          })
+        ).statusCode,
+      ).toBe(409);
+      expect((await app.inject({ method: "GET", url: `${url}/delivery`, headers })).json()).toEqual(
+        receipt,
+      );
+      expect(received.at(-1)).toMatchObject({
+        deliveryId: "delivery",
+        projectId: "project",
+        actorId: "actor",
+        authorization: { grantedCapabilities: ["engineering-data.read"] },
+      });
+      expect(branches).toContain("engineering-data.monitoring-snapshot-query");
+      expect(
+        (await app.inject({ method: "GET", url: `${url}/delivery?actorId=forged`, headers }))
+          .statusCode,
+      ).toBe(400);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      expect(paths["/api/v1/projects/{projectId}/monitoring-deliveries"].post.operationId).toBe(
+        "monitoring-deliveries.submit",
+      );
+      expect(
+        paths["/api/v1/projects/{projectId}/monitoring-deliveries/{deliveryId}"].get,
+      ).toBeDefined();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("运行事实HTTP接线", () => {
+  it("复核续办沿原命令只传精确引用和任务版本，主体来自会话", async () => {
+    const { taskFixture } =
+      await import("../../../packages/core/test/project-rules-runtime-facts.fixture.js");
+    const task = taskFixture("http-review-resume");
+    const reviewTaskRef = {
+      kind: "review-task",
+      reference: { entityId: "fact-review", versionId: "1" },
+      reviewType: "rule-facts",
+      targetRef: task.envelope.frozenInputRef,
+      waitingRunRef: task.envelope.parentRunRef,
+    };
+    const payload = {
+      agentTaskRef: task.envelope.agentTaskRef,
+      resumeReason: "user-confirmed",
+      ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+    };
+    const branches: string[] = [];
+    let writes = 0;
+    const unused = async (): Promise<never> => {
+      throw new Error("unused test port");
+    };
+    const app = buildApi({
+      access: accessStub((branch) => branches.push(branch)),
+      publicOrigin: ORIGIN,
+      ports: {
+        agentTask: {
+          startTask: unused,
+          cancelTask: unused,
+          confirmCommand: unused,
+          resumeTask: async (command) => {
+            writes++;
+            expect(command.actorId).toBe("actor");
+            expect(command.projectId).toBe("project");
+            expect(command.payload).toEqual(payload);
+            return { kind: "succeeded", result: { agentTaskRef: task.envelope.agentTaskRef } };
+          },
+        },
+      },
+    });
+    try {
+      const request = {
+        schemaVersion: "1",
+        commandId: "resume-review",
+        idempotencyKey: "resume-review",
+        issuedAt: NOW,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        payload,
+      };
+      const input = {
+        method: "POST" as const,
+        url: "/api/v1/projects/project/commands/agent-task.resume-task",
+        headers: { origin: ORIGIN, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+      };
+      expect((await app.inject({ ...input, payload: request })).statusCode).toBe(200);
+      expect(branches).toEqual(["agent-task.resume-task"]);
+      expect(writes).toBe(1);
+      expect(
+        (await app.inject({ ...input, payload: { ...request, actorId: "other" } })).statusCode,
+      ).toBe(400);
+      expect(
+        (
+          await app.inject({
+            ...input,
+            payload: {
+              ...request,
+              payload: {
+                ...payload,
+                ruleFactReview: {
+                  ...payload.ruleFactReview,
+                  decision: { kind: "approve-candidate" },
+                },
+              },
+            },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(writes).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+  it("按目标签发读权、修订另签决定能力，严格拒绝客户端主体", async () => {
+    const branches: string[] = [];
+    const { taskFixture, fixture } =
+      await import("../../../packages/core/test/project-rules-runtime-facts.fixture.js");
+    const task = taskFixture("http-task");
+    const data = fixture();
+    const target = { kind: "task" as const, agentTaskRef: task.envelope.agentTaskRef };
+    const reviewTaskRef = {
+      kind: "review-task" as const,
+      reference: { entityId: "review", versionId: "1" },
+      reviewType: "rule-facts" as const,
+      targetRef: data.candidate.manifestRef,
+      waitingRunRef: task.envelope.parentRunRef,
+    };
+    const app = buildApi({
+      access: accessStub((branch) => branches.push(branch)),
+      publicOrigin: ORIGIN,
+      ports: {
+        ruleFactReview: {
+          async query(context, query) {
+            expect(context.actorId).toBe("actor");
+            expect(context.projectId).toBe("project");
+            return {
+              kind: "facts",
+              target: query.target,
+              manifestRef: data.candidate.manifestRef,
+              totalCount: 0,
+              rows: [],
+            };
+          },
+          async revise(context, command) {
+            expect(context.authorization.grantedCapabilities).toContain("review-audit.decide");
+            expect(command.replacements).toHaveLength(1);
+            return {
+              revisionRef: data.candidate.manifestRef,
+              revisedCandidateRef: data.candidate.manifestRef,
+              validationRef: data.candidate.manifestRef,
+            };
+          },
+        },
+      },
+    });
+    try {
+      const headers = { origin: ORIGIN, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` };
+      for (const queryTarget of [target, { kind: "review" as const, reviewTaskRef }]) {
+        const result = await app.inject({
+          method: "POST",
+          url: "/api/v1/projects/project/rule-facts/queries",
+          headers,
+          payload: { kind: "facts", target: queryTarget },
+        });
+        expect(result.statusCode).toBe(200);
+        expect(result.json()).toMatchObject({ kind: "succeeded", result: { kind: "facts" } });
+      }
+      const saved = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/rule-facts/revisions",
+        headers,
+        payload: {
+          schemaVersion: "1",
+          commandId: "revise",
+          idempotencyKey: "revise",
+          issuedAt: NOW,
+          reviewTaskRef,
+          candidateRef: reviewTaskRef.targetRef,
+          replacements: data.candidate.operations,
+          reason: "原文核对",
+        },
+      });
+      expect(saved.statusCode).toBe(200);
+      expect(branches).toEqual([
+        "agent-task.read",
+        "review-audit.read",
+        "review-audit.decide-review",
+      ]);
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/rule-facts/queries",
+        headers,
+        payload: { kind: "facts", target, actorId: "other" },
+      });
+      expect(rejected.statusCode).toBe(400);
+      const openapi = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json();
+      expect(
+        openapi.paths["/api/v1/projects/{projectId}/rule-facts/queries"].post.operationId,
+      ).toBe("rule-facts.read");
+    } finally {
+      await app.close();
+    }
+  });
+});
 
 describe("登记资料原件HTTP", () => {
   it("transmits the exact authorized version and closes the handle, with a matching OpenAPI route", async () => {

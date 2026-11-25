@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import exceljs from "exceljs";
-import { MaterialOriginalRefV1Schema } from "@riskflow/contracts/common";
+import {
+  FileEvidenceReferenceV2Schema,
+  MaterialOriginalRefV1Schema,
+} from "@riskflow/contracts/common";
 import { MaterialParseResultV1Schema } from "@riskflow/contracts/materials";
 import {
   PostgresMaterialStoreV1,
@@ -32,6 +35,9 @@ import { startProjectRuleFixture } from "../project-rules/fixture.js";
 import { MaterialArtifactReaderV1 } from "../../src/materials/material-reader.js";
 import { MaterialDocumentConversionAdapterV1 } from "../../src/engineering-data/document-conversion/structured-document-converter.js";
 import { DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1 } from "../../src/engineering-data/document-conversion/schema.js";
+import { SourceImportServiceV1 } from "../../src/engineering-data/context-source/source-import-service.js";
+import { MaterialImportCommandV1Schema } from "@riskflow/contracts/engineering-workspace";
+import { DomainEventV1Schema } from "@riskflow/contracts/events";
 
 describe("规范化资料精确读取", () => {
   let fixture: Awaited<ReturnType<typeof startMaterialMigrationFixture>>;
@@ -117,6 +123,37 @@ describe("规范化资料精确读取", () => {
     expect(await store.readCurrentParse(originalRef)).toEqual(current);
     expect(await store.readParseResult(first.parseResultRef)).toEqual(first);
     expect(await store.readParseResult(failure.parseResultRef)).toEqual(failure);
+    const nextVersion = MaterialParseResultV1Schema.parse({
+      ...failure,
+      parseResultRef: {
+        ...failure.parseResultRef,
+        reference: { entityId: "failed-request", versionId: "2" },
+      },
+      requestId: "failed-request-v2",
+      requestSequence: 7,
+    });
+    await fixture.postgres.adminPool.query(
+      `INSERT INTO business.material_parse_results(parse_result_id,version_id,original_id,original_version_id,owner_namespace,request_id,request_sequence,status,result,requested_at,completed_at)
+       VALUES ('failed-request','2',$1,$2,'legacy-project','failed-request-v2',7,'failed',$3,$4,'2030-01-01T00:10:00Z')`,
+      [
+        originalRef.reference.entityId,
+        originalRef.reference.versionId,
+        JSON.stringify(nextVersion),
+        requestedAt,
+      ],
+    );
+    const page = await store.readParseHistory(
+      originalRef,
+      {
+        ...failure.parseResultRef,
+        reference: { entityId: "failed-request", versionId: "0" },
+      },
+      1,
+    );
+    expect(page[0]).toEqual(failure);
+    expect(await store.readParseHistory(originalRef, page[0]!.parseResultRef, 1)).toEqual([
+      nextVersion,
+    ]);
   });
 
   it("较早请求晚完成时不挤掉较新成功成果", async () => {
@@ -422,6 +459,7 @@ describe.sequential("公共资料登记与事务", () => {
           ids,
           refs,
           new PostgresMaterialPublicationReaderV1(fixture.runtime.db, () => new Date(time)),
+          (projectId, ref) => fixture.registry.readManifest(projectId, ref),
         ),
     });
     const initial = await access.login({
@@ -569,6 +607,7 @@ describe.sequential("公共资料登记与事务", () => {
       new MaterialReaderV1(reader, access),
       fixture.store,
       (projectId, ref) => fixture.registry.readManifest(projectId, ref),
+      reader.readLegacySegmentLocator.bind(reader),
     );
     const converter = new MaterialDocumentConversionAdapterV1({
       materials: reader,
@@ -1308,6 +1347,7 @@ describe.sequential("公共资料登记与事务", () => {
         new MaterialReaderV1(reader, access),
         fixture.store,
         (projectId, ref) => fixture.registry.readManifest(projectId, ref),
+        reader.readLegacySegmentLocator.bind(reader),
       );
       const converter = new MaterialDocumentConversionAdapterV1({
         materials: reader,
@@ -1333,6 +1373,45 @@ describe.sequential("公共资料登记与事务", () => {
         originalRef,
         parseResultRef: result.parseResultRef,
       });
+      if (document.schemaVersion !== "2") throw new Error("material document v2 expected");
+      const segment = document.sourceSegments[0]!;
+      const evidence = FileEvidenceReferenceV2Schema.parse({
+        kind: "file" as const,
+        originalRef,
+        parseResultRef: result.parseResultRef,
+        locator: { sourceSegmentId: segment.sourceSegmentId, location: segment.locator },
+      });
+      const evidenceRead = {
+        principal: { sessionToken },
+        invocationId: `${id}:evidence`,
+        evidence,
+      };
+      expect((await artifacts.readFileEvidence(evidenceRead)).blocks.length).toBeGreaterThan(0);
+      for (const locator of [
+        { ...evidence.locator, sourceSegmentId: "missing-segment" },
+        {
+          ...evidence.locator,
+          location: { kind: "text" as const, offsetRange: { start: 999999, end: 999999 } },
+        },
+      ])
+        await expect(
+          artifacts.readFileEvidence({
+            ...evidenceRead,
+            evidence: { ...evidence, locator },
+          }),
+        ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+      await expect(
+        artifacts.readFileEvidence({
+          ...evidenceRead,
+          evidence: {
+            ...evidence,
+            parseResultRef: {
+              ...evidence.parseResultRef,
+              reference: { ...evidence.parseResultRef.reference, versionId: "missing" },
+            },
+          },
+        }),
+      ).rejects.toHaveProperty("code");
       expect(document.tableFields).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ row: 1, column: 2, value: "位移(mm)" }),
@@ -1362,6 +1441,491 @@ describe.sequential("公共资料登记与事务", () => {
     },
     30_000,
   );
+  it("公共批次沿原作业链自动解析，重投不复制原件且解析审计失败可恢复", async () => {
+    const materialReader = new MaterialReaderV1(reader, access);
+    const artifacts = new MaterialArtifactReaderV1(
+      materialReader,
+      fixture.store,
+      fixture.registry.readManifest.bind(fixture.registry),
+      reader.readLegacySegmentLocator.bind(reader),
+    );
+    const converter = new MaterialDocumentConversionAdapterV1({
+      materials: reader,
+      reader: artifacts,
+      artifacts: fixture.store,
+      guard: fixture.registry,
+      access,
+      transactions: fixture.transactionUnit,
+      resourcePolicy: DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+      now: () => new Date(time),
+    });
+    const unavailable = async (): Promise<never> => {
+      throw new Error("engineering branch unused");
+    };
+    const imports = new SourceImportServiceV1({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      access,
+      artifactStore: fixture.store,
+      materials: { store: reader, catalog: service, convert: (input) => converter.convert(input) },
+      conversionRefs: {
+        conversionPolicyRef: DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1.policyRef,
+        qualityPolicyRef: { entityId: "test-quality", versionId: "1" },
+        converterDeploymentRef: { entityId: "native-parser", versionId: "1" },
+      },
+      register: unavailable,
+      parse: unavailable,
+      revise: unavailable,
+      authorizeWork: unavailable,
+    });
+    const execute = (id: string, payload: unknown) =>
+      imports.materialImports.execute({
+        sessionToken,
+        command: MaterialImportCommandV1Schema.parse({ ...envelope(id), payload }),
+      });
+    const text = "clause,requirement\nA,合成公共上传规范\n";
+    const created = await execute("public-batch-create", {
+      kind: "create-batch",
+      batchId: "public-batch",
+      files: [
+        {
+          itemId: "csv",
+          fileName: "规范.csv",
+          mediaType: "text/csv",
+          byteLength: Buffer.byteLength(text),
+          category: "standard",
+        },
+      ],
+    });
+    expect(created).toMatchObject({ kind: "batch", batch: { items: [{ uploaded: false }] } });
+    const payload = {
+      kind: "stage-file",
+      batchId: "public-batch",
+      itemId: "csv",
+      contentBase64: Buffer.from(text).toString("base64"),
+    };
+    const staged = await execute("public-batch-stage", payload);
+    expect(await execute("public-batch-stage", payload)).toEqual(staged);
+    if (staged.kind !== "batch") throw new Error("batch required");
+    const item = staged.batch.items[0]!;
+    expect(item).toMatchObject({
+      status: "queued",
+      uploaded: true,
+      originalRef: { kind: "material-original" },
+      parseResultRef: { kind: "material-parse-result" },
+    });
+    const events = await fixture.postgres.adminPool.query(
+      "SELECT event_json FROM outbox.events WHERE event_type = 'engineering.source-import-processing-requested.v1' AND project_id='riskflow-system'",
+    );
+    for (const row of events.rows) await imports.consume(DomainEventV1Schema.parse(row.event_json));
+    expect(await imports.runOnce()).toEqual({ processed: 1, succeeded: 1, failed: 0 });
+    const completed = await imports.materialImports.read({
+      sessionToken,
+      invocationId: "public-batch-read",
+      query: { kind: "batch", batchId: "public-batch" },
+    });
+    expect(completed).toMatchObject({ kind: "batch", batch: { items: [{ status: "succeeded" }] } });
+    const parsed = await artifacts.readParsedDocument({
+      principal: { sessionToken },
+      invocationId: "public-batch-content",
+      originalRef: item.originalRef!,
+      parseResultRef: item.parseResultRef!,
+    });
+    expect(parsed.document.schemaVersion).toBe("2");
+    expect(
+      parsed.document.textBlocks.some((block) => block.text.includes("合成公共上传规范")),
+    ).toBe(true);
+    const compilation = await artifacts.readCompilationSource({
+      principal: { sessionToken },
+      invocationId: "public-batch-compilation-source",
+      originalRef: item.originalRef!,
+      parseResultRef: item.parseResultRef!,
+    });
+    const compilationBlock = parsed.document.textBlocks.find(
+      (block) => block.text.trim() && block.sourceSegmentId,
+    )!;
+    const compilationSegment = parsed.document.sourceSegments.find(
+      (segment) => segment.sourceSegmentId === compilationBlock.sourceSegmentId,
+    )!;
+    expect(compilation.evidence).toEqual({
+      kind: "file",
+      originalRef: item.originalRef,
+      parseResultRef: item.parseResultRef,
+      locator: {
+        sourceSegmentId: compilationBlock.sourceSegmentId,
+        location: compilationSegment.locator,
+      },
+    });
+    const compilationEvidence = await artifacts.readFileEvidence({
+      principal: { sessionToken },
+      invocationId: "public-batch-compilation-evidence",
+      evidence: compilation.evidence,
+    });
+    expect(compilationEvidence.blocks.length).toBeGreaterThan(0);
+    expect(
+      compilationEvidence.blocks.every(
+        (block) =>
+          block.sourceSegmentId === compilationBlock.sourceSegmentId &&
+          block.text.trim().length > 0,
+      ),
+    ).toBe(true);
+    const reparse = await execute("public-reparse", {
+      kind: "parse-original",
+      originalRef: item.originalRef,
+    });
+    expect(reparse).toMatchObject({ kind: "parse", parseResult: { status: "queued" } });
+    const queued = await fixture.postgres.adminPool.query(
+      "SELECT event_json FROM outbox.events WHERE event_type = 'engineering.source-import-processing-requested.v1' AND project_id='riskflow-system'",
+    );
+    for (const row of queued.rows) await imports.consume(DomainEventV1Schema.parse(row.event_json));
+    await fixture.postgres.adminPool.query(
+      "CREATE FUNCTION audit.reject_material_import_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action = 'materials.import.parse-completed' THEN RAISE EXCEPTION 'synthetic completion audit failure'; END IF; RETURN NEW; END $$",
+    );
+    await fixture.postgres.adminPool.query(
+      "CREATE TRIGGER reject_material_import_finish BEFORE INSERT ON audit.entries FOR EACH ROW EXECUTE FUNCTION audit.reject_material_import_finish()",
+    );
+    try {
+      await expect(imports.runOnce()).rejects.toMatchObject({ code: "TRANSACTION_FAILED" });
+      expect(
+        (
+          await fixture.postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.command_receipts WHERE command_kind='materials.import.parse-finished.v1' AND completed_at IS NOT NULL",
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      const page = await imports.materialImports.read({
+        sessionToken,
+        invocationId: "failed-completion-read",
+        query: { kind: "list", limit: 50 },
+      });
+      if (page.kind !== "batches") throw new Error("batches required");
+      expect(
+        page.items
+          .flatMap((batch) => batch.items)
+          .find(
+            (value) =>
+              value.parseResultRef?.reference.entityId ===
+              (reparse.kind === "parse"
+                ? reparse.parseResult.parseResultRef.reference.entityId
+                : ""),
+          )?.status,
+      ).toBe("queued");
+    } finally {
+      await fixture.postgres.adminPool.query(
+        "DROP TRIGGER reject_material_import_finish ON audit.entries",
+      );
+      await fixture.postgres.adminPool.query("DROP FUNCTION audit.reject_material_import_finish()");
+    }
+    await fixture.postgres.adminPool.query(
+      "UPDATE business.source_import_jobs SET lease_until=clock_timestamp()-interval '1 minute' WHERE status='running' AND project_id='riskflow-system'",
+    );
+    expect(await imports.runOnce()).toEqual({ processed: 1, succeeded: 1, failed: 0 });
+    expect(
+      (
+        await fixture.postgres.adminPool.query(
+          "SELECT count(*)::int AS count FROM business.material_originals WHERE material_id=$1",
+          [item.materialId],
+        )
+      ).rows,
+    ).toEqual([{ count: 1 }]);
+    expect(
+      (
+        await fixture.postgres.adminPool.query(
+          "SELECT project_id FROM business.engineering_projects",
+        )
+      ).rows,
+    ).toEqual([]);
+  });
+  it("公共批次转换失败可真实重试，撤权后旧命令、旧批次与在途解析均不成功", async () => {
+    const created = await access.systemAdministration.execute({
+      schemaVersion: "1",
+      commandId: "material-maintainer-create",
+      idempotencyKey: "material-maintainer-create",
+      issuedAt: time,
+      sessionToken,
+      payload: {
+        kind: "create-account",
+        expectedVersion: "none",
+        loginName: "publicmaintainer",
+        displayName: "合成公共维护者",
+        password: "public-maintainer-initial-password",
+      },
+    });
+    if (created.kind !== "succeeded") throw new Error("maintainer account required");
+    const accountId = created.result.resultRef.entityId;
+    const initial = await access.login({
+      kind: "login",
+      loginAttemptId: "public-maintainer-login",
+      loginName: "publicmaintainer",
+      password: "public-maintainer-initial-password",
+    });
+    const maintainer = await access.changePassword({
+      kind: "change-password",
+      sessionToken: initial.sessionToken,
+      newPassword: "public-maintainer-confirmed-password",
+    });
+    const maintainerToken = maintainer.sessionToken;
+    expect(
+      await access.systemAdministration.execute({
+        schemaVersion: "1",
+        commandId: "material-maintainer-grant",
+        idempotencyKey: "material-maintainer-grant",
+        issuedAt: time,
+        sessionToken,
+        payload: {
+          kind: "revise-material-library-grant",
+          expectedVersion: "none",
+          accountId,
+          canMaintain: true,
+        },
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+
+    const materialReader = new MaterialReaderV1(reader, access);
+    const artifacts = new MaterialArtifactReaderV1(
+      materialReader,
+      fixture.store,
+      fixture.registry.readManifest.bind(fixture.registry),
+      reader.readLegacySegmentLocator.bind(reader),
+    );
+    const converter = new MaterialDocumentConversionAdapterV1({
+      materials: reader,
+      reader: artifacts,
+      artifacts: fixture.store,
+      guard: fixture.registry,
+      access,
+      transactions: fixture.transactionUnit,
+      resourcePolicy: DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+      now: () => new Date(time),
+    });
+    // 资源策略只把首次转换压成真实失败；重试仍走同一真实转换器与处理链。
+    const failingConverter = new MaterialDocumentConversionAdapterV1({
+      materials: reader,
+      reader: artifacts,
+      artifacts: fixture.store,
+      guard: fixture.registry,
+      access,
+      transactions: fixture.transactionUnit,
+      resourcePolicy: { ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1, maxInputBytes: 1 },
+      now: () => new Date(time),
+    });
+    let attempts = 0;
+    const unavailable = async (): Promise<never> => {
+      throw new Error("engineering branch unused");
+    };
+    const imports = new SourceImportServiceV1({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      access,
+      artifactStore: fixture.store,
+      materials: {
+        store: reader,
+        catalog: service,
+        convert: async (input) => {
+          attempts += 1;
+          return attempts === 1
+            ? await failingConverter.convert(input)
+            : await converter.convert(input);
+        },
+      },
+      conversionRefs: {
+        conversionPolicyRef: DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1.policyRef,
+        qualityPolicyRef: { entityId: "test-quality", versionId: "1" },
+        converterDeploymentRef: { entityId: "native-parser", versionId: "1" },
+      },
+      register: unavailable,
+      parse: unavailable,
+      revise: unavailable,
+      authorizeWork: unavailable,
+    });
+    const execute = (id: string, payload: unknown, token = maintainerToken) =>
+      imports.materialImports.execute({
+        sessionToken: token,
+        command: MaterialImportCommandV1Schema.parse({ ...envelope(id), payload }),
+      });
+    const read = async (id: string, batchId: string, token = maintainerToken) => {
+      const result = await imports.materialImports.read({
+        sessionToken: token,
+        invocationId: id,
+        query: { kind: "batch", batchId },
+      });
+      if (result.kind !== "batch") throw new Error("batch required");
+      return result.batch;
+    };
+    const eventsFor = async (batchId: string) =>
+      (
+        await fixture.postgres.adminPool.query(
+          "SELECT event_json FROM outbox.events WHERE event_type = 'engineering.source-import-processing-requested.v1' AND correlation_id = $1 ORDER BY persisted_at, event_id",
+          [batchId],
+        )
+      ).rows.map((row: { event_json: unknown }) => DomainEventV1Schema.parse(row.event_json));
+    const deliver = async (batchId: string) => {
+      for (const event of await eventsFor(batchId)) await imports.consume(event);
+    };
+    const text = "clause,requirement\nB,合成公共重试规范\n";
+    const stage = {
+      kind: "stage-file",
+      batchId: "retry-batch",
+      itemId: "retry-csv",
+      contentBase64: Buffer.from(text).toString("base64"),
+    };
+    await execute("retry-batch-create", {
+      kind: "create-batch",
+      batchId: "retry-batch",
+      files: [
+        {
+          itemId: "retry-csv",
+          fileName: "重试规范.csv",
+          mediaType: "text/csv",
+          byteLength: Buffer.byteLength(text),
+          category: "standard",
+        },
+      ],
+    });
+    const staged = await execute("retry-batch-stage", stage);
+    if (staged.kind !== "batch") throw new Error("batch required");
+    const item = staged.batch.items[0]!;
+    await deliver("retry-batch");
+    expect(await imports.runOnce()).toEqual({ processed: 1, succeeded: 0, failed: 1 });
+    expect(attempts).toBe(1);
+    const failed = await read("retry-batch-read-failed", "retry-batch");
+    expect(failed.items[0]).toMatchObject({
+      status: "failed",
+      uploaded: true,
+      originalRef: item.originalRef,
+      parseResultRef: item.parseResultRef,
+      error: { code: "DOCUMENT_CONVERSION_FAILED" },
+    });
+    expect(await reader.readParseResult(item.parseResultRef!)).toMatchObject({
+      status: "failed",
+    });
+
+    const retried = await execute("retry-batch-retry", {
+      kind: "retry-items",
+      batchId: "retry-batch",
+      expectedRevision: failed.revision,
+      itemIds: ["retry-csv"],
+    });
+    if (retried.kind !== "batch") throw new Error("batch required");
+    expect(retried.batch.items[0]).toMatchObject({
+      status: "queued",
+      originalRef: item.originalRef,
+    });
+    const retryJob = await fixture.runtime.db
+      .selectFrom("business.source_import_jobs")
+      .selectAll()
+      .where("batch_id", "=", "retry-batch")
+      .where("attempt", "=", 2)
+      .executeTakeFirstOrThrow();
+    const retryEvent = (await eventsFor("retry-batch")).find(
+      (event) => event.payload.jobId === retryJob.job_id,
+    );
+    expect(retryEvent).toBeDefined();
+    await imports.consume(retryEvent!);
+    expect(await imports.runOnce()).toEqual({ processed: 1, succeeded: 1, failed: 0 });
+    expect(attempts).toBe(2);
+    const succeeded = await read("retry-batch-read-succeeded", "retry-batch");
+    expect(succeeded.items[0]).toMatchObject({
+      status: "succeeded",
+      originalRef: item.originalRef,
+    });
+    expect(await reader.readParseResult(item.parseResultRef!)).toMatchObject({ status: "failed" });
+    expect(succeeded.items[0]!.parseResultRef).not.toEqual(item.parseResultRef);
+    expect(await reader.readCurrentParse(item.originalRef!)).toMatchObject({ status: "succeeded" });
+    expect(
+      (
+        await fixture.postgres.adminPool.query(
+          "SELECT (SELECT count(*)::int FROM business.material_originals WHERE material_id=$1) AS originals, (SELECT count(*)::int FROM business.material_items WHERE material_id=$1) AS items",
+          [item.materialId],
+        )
+      ).rows,
+    ).toEqual([{ originals: 1, items: 1 }]);
+
+    const revokedText = "clause,requirement\nC,合成撤权规范\n";
+    await execute("revoked-batch-create", {
+      kind: "create-batch",
+      batchId: "revoked-batch",
+      files: [
+        {
+          itemId: "revoked-csv",
+          fileName: "撤权规范.csv",
+          mediaType: "text/csv",
+          byteLength: Buffer.byteLength(revokedText),
+          category: "reference",
+        },
+      ],
+    });
+    const revokedStage = await execute("revoked-batch-stage", {
+      kind: "stage-file",
+      batchId: "revoked-batch",
+      itemId: "revoked-csv",
+      contentBase64: Buffer.from(revokedText).toString("base64"),
+    });
+    if (revokedStage.kind !== "batch") throw new Error("batch required");
+    const revokedItem = revokedStage.batch.items[0]!;
+    await deliver("revoked-batch");
+    const directory = await access.systemAdministration.read({
+      kind: "accounts",
+      schemaVersion: "1",
+      queryId: "material-maintainer-read",
+      requestedAt: time,
+      sessionToken,
+      pageSize: 50,
+    });
+    if (directory.kind !== "succeeded" || directory.result.kind !== "accounts")
+      throw new Error("account directory required");
+    const subject = directory.result.items.find((value) => value.accountRef.entityId === accountId);
+    expect(
+      await access.systemAdministration.execute({
+        schemaVersion: "1",
+        commandId: "material-maintainer-revoke",
+        idempotencyKey: "material-maintainer-revoke",
+        issuedAt: time,
+        sessionToken,
+        payload: {
+          kind: "revise-material-library-grant",
+          expectedVersion: subject!.materialLibraryAccess.revisionRef!,
+          accountId,
+          canMaintain: false,
+        },
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+
+    expect(await imports.runOnce()).toEqual({ processed: 1, succeeded: 0, failed: 1 });
+    const revokedState = (
+      await fixture.postgres.adminPool.query<{
+        state: { batch: { revision: number; items: Array<{ status: string }> } };
+      }>("SELECT state FROM business.source_import_batches WHERE batch_id='revoked-batch'")
+    ).rows[0]!.state;
+    expect(revokedState.batch.items[0]).toMatchObject({ status: "failed" });
+    expect(await reader.readCurrentParse(revokedItem.originalRef!)).toBeUndefined();
+    const denied = { details: { code: "AUTHORIZATION_DENIED" } };
+    await expect(execute("retry-batch-stage", stage)).rejects.toMatchObject(denied);
+    await expect(
+      execute("revoked-batch-create", {
+        kind: "create-batch",
+        batchId: "revoked-batch",
+        files: [
+          {
+            itemId: "revoked-csv",
+            fileName: "撤权规范.csv",
+            mediaType: "text/csv",
+            byteLength: Buffer.byteLength(revokedText),
+            category: "reference",
+          },
+        ],
+      }),
+    ).rejects.toMatchObject(denied);
+    await expect(
+      execute("revoked-batch-retry", {
+        kind: "retry-items",
+        batchId: "revoked-batch",
+        expectedRevision: revokedState.batch.revision,
+        itemIds: ["revoked-csv"],
+      }),
+    ).rejects.toMatchObject(denied);
+    await expect(read("retry-batch-read-denied", "retry-batch")).rejects.toMatchObject(denied);
+  }, 60_000);
 });
 
 describe.sequential("工程资料 placement 与解析纠错", () => {
@@ -1408,6 +1972,7 @@ describe.sequential("工程资料 placement 与解析纠错", () => {
       new MaterialReaderV1(reader, f.materialAccess),
       f.fixture.artifactStore,
       (projectId, ref) => f.fixture.artifactRegistry.readManifest(projectId, ref),
+      reader.readLegacySegmentLocator.bind(reader),
     );
     const fact = f.materialSources.projectFact;
     const parsed = await artifacts.readParsedDocument({
@@ -1420,6 +1985,33 @@ describe.sequential("工程资料 placement 与解析纠错", () => {
     expect(parsed.document.textBlocks.some((block) => block.text.includes("synthetic-fact"))).toBe(
       true,
     );
+    const block = parsed.document.textBlocks[0]!;
+    if (!("sourceVersionRef" in block)) throw new Error("legacy project document expected");
+    const [evidence] = await f.fixture.monitoringStore.resolveFileEvidence(f.world.projectId, [
+      {
+        sourceVersion: block.sourceVersionRef.reference,
+        locator: { sourceSegmentId: block.sourceSegmentId },
+      },
+    ]);
+    if (!evidence) throw new Error("registered file segment expected");
+    const evidenceRead = {
+      principal: { actorId: f.world.uploaderId },
+      invocationId: "material-legacy-evidence",
+      evidence,
+    };
+    expect((await artifacts.readFileEvidence(evidenceRead)).blocks.length).toBeGreaterThan(0);
+    await expect(
+      artifacts.readFileEvidence({
+        ...evidenceRead,
+        evidence: {
+          ...evidence,
+          locator: {
+            ...evidence.locator,
+            location: { kind: "document", pageNumber: 999, headingPath: ["forged"] },
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
     await expect(
       artifacts.readParsedDocument({
         principal: { actorId: f.world.uploaderId },

@@ -5,9 +5,26 @@ import { AgentTaskTypeV1Schema } from "../../packages/contracts/dist/ports/index
 
 import {
   createDeploymentAcceptanceRoutesV1,
+  createDeploymentGovernedIdentificationInputV2,
+  createDeploymentRuleTargetReaderV2,
+  createDeploymentGovernedRuleRuntimeV2,
   createRiskCandidatePolicyProviderV1,
 } from "./composition/identification.mjs";
+import { prepareProjectRuleRuntimeSnapshotV2 } from "../../packages/core/dist/project-rules/index.js";
+import { RetrievalCorpusSourceV2Schema } from "../../packages/core/dist/retrieval/index.js";
 import { DeploymentAuthorizationError } from "../../packages/adapters/dist/auth/index.js";
+import {
+  createDeploymentManualRuleCheckValidatorV2,
+  createDeploymentRuleFactSourceReaderV1,
+  createDeploymentIdentificationRuleFactSourcesV1,
+  createDeploymentRuleFactExtractionV1,
+  createDeploymentIdentificationRuleFactsV1,
+} from "./composition/project-rules.mjs";
+import {
+  fixture as runtimeFactFixture,
+  taskFixture as runtimeFactTaskFixture,
+} from "../../packages/core/test/project-rules-runtime-facts.fixture.ts";
+import { AgentTaskDefinitionRegistry } from "../../packages/core/dist/agent-runtime/index.js";
 import {
   CompositionResourcesV1,
   DeploymentCompositionIncompleteError,
@@ -20,6 +37,1091 @@ import {
 } from "./runtime.mjs";
 
 const reference = (entityId, versionId) => ({ entityId, versionId });
+describe("冻结运行事实来源（合成领域读取）", () => {
+  it("C24宿主按原输入准备一个任务，部分事实仅放行依赖已满足的工作项", async () => {
+    const data = runtimeFactFixture();
+    const task = runtimeFactTaskFixture("identification-facts-host");
+    const requirement = data.manifest.requirements[0];
+    const content = (id) => ({
+      kind: "content-artifact",
+      reference: reference(id, `sha256:${"a".repeat(64)}`),
+    });
+    const factSetRef = content("partial-facts");
+    const manifestRef = content("fact-manifest");
+    const member = {
+      scopeId: "scope-a",
+      releaseRef: requirement.ruleSetReleaseRef,
+      context: requirement.context,
+      rule: {
+        ruleId: requirement.ruleRef.entityId,
+        versionId: requirement.ruleRef.versionId,
+        name: "合成安全条件",
+        scopeIds: ["scope-a"],
+        applicability: {
+          constructionMethod: ["shield"],
+          stratumCondition: ["soil"],
+          engineeringStage: ["construction"],
+        },
+        sourceIds: ["report"],
+        exceptionRuleRefs: [],
+        purpose: "identification-constraint",
+        requirement: "核对冻结值",
+        requiredEvidence: [],
+        assertion: { kind: "literal", value: true },
+        assertionSemantics: "engineering-condition",
+        inputs: [
+          {
+            ...data.declaration,
+            runtimeBinding: {
+              target: { kind: "exact", targetRef: data.targetRef },
+              time: { kind: "observed-at" },
+              valueSource: { kind: "monitoring-sample" },
+            },
+          },
+        ],
+      },
+    };
+    let manifest;
+    const facts = () => ({
+      manifest,
+      manifestRef,
+      factSet: {
+        projectId: data.manifest.projectId,
+        manifestRef,
+        agentTaskRef: task.envelope.agentTaskRef,
+        facts: [
+          {
+            requirementId: manifest.requirements[0].requirementId,
+            value: 12,
+            unit: "mm",
+            source: data.source,
+            acceptance: { kind: "deterministic", validationRef: content("validation") },
+          },
+        ],
+        issues: [],
+      },
+    });
+    const extraction = {
+      ready: true,
+      sources: async () => ({ readSource: async () => ({ kind: "registered" }) }),
+      facts: {
+        loadFactSet: vi.fn(async () => facts()),
+        readAcceptedFactSet: vi.fn(async () => facts()),
+      },
+    };
+    const put = vi.fn(async (_command, stream) => {
+      const bytes = [];
+      for await (const chunk of stream) bytes.push(chunk);
+      manifest = JSON.parse(Buffer.concat(bytes).toString("utf8"));
+      return { artifactRef: manifestRef };
+    });
+    const startTask = vi.fn(async () => ({
+      kind: "succeeded",
+      result: { agentTaskRef: task.envelope.agentTaskRef },
+    }));
+    const options = {
+      foundation: {
+        artifactStore: {
+          put,
+          open: async () => ({
+            completed: Promise.resolve(),
+            content: (async function* () {
+              yield Buffer.from(JSON.stringify({ agentTaskRef: task.envelope.agentTaskRef }));
+            })(),
+          }),
+        },
+      },
+      policies: {
+        resolveProject: () => ({
+          policies: {
+            "rule-fact-extraction": {
+              incrementSchemaRef: task.envelope.incrementSchemaRef,
+              validationPolicyRef: task.envelope.validationPolicyRef,
+              budgetPolicy: task.budgetPolicy,
+            },
+          },
+        }),
+      },
+      ruleStore: { readRuntimeRules: vi.fn(async () => [member]) },
+      tasks: { startTask, getTask: async () => task },
+      extraction: () => extraction,
+      graphAdapter: () => ({
+        registrationStore: {
+          readRow: async () => ({
+            resultKind: "input-snapshot",
+            runId: task.envelope.parentRunRef.reference.entityId,
+            artifactRef: content("registered-input"),
+          }),
+        },
+      }),
+      authorize: async (request) => ({
+        ...task.envelope.authorization,
+        grantedCapabilities: [
+          request.branch === "agent-task.start-task"
+            ? "agent-task.start"
+            : "knowledge-modeling.read",
+        ],
+      }),
+    };
+    const runtime = createDeploymentIdentificationRuleFactsV1(options);
+    const input = {
+      projectId: data.manifest.projectId,
+      actorId: task.envelope.actorId,
+      requestId: "synthetic-I2-facts",
+      requestedAt: data.manifest.createdAt,
+      authorization: task.envelope.authorization,
+      inputSnapshotRef: data.manifest.inputSnapshotRef,
+      inputSnapshot: {
+        schemaVersion: "2",
+        identificationRunRef: task.envelope.parentRunRef,
+        processModelReleaseRef: requirement.context.subject.processModelReleaseRef,
+        projectRuleSnapshot: data.manifest.projectRuleSnapshot,
+        createdBy: task.envelope.actorId,
+        createdAt: data.manifest.createdAt,
+        sourceVersionRefs: [],
+      },
+    };
+    expect(await runtime.prepare(input)).toEqual(task.envelope.agentTaskRef);
+    expect(startTask).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0][0].parentArtifactRefs).toEqual([content("registered-input")]);
+    const scoped = {
+      ...input,
+      workItem: {
+        nodeId: requirement.context.subject.nodeId,
+        spatialScopeRefs: [requirement.context.spatialScopeRef],
+      },
+    };
+    expect(await runtime.inspect(scoped)).toEqual({ ready: false });
+    expect(
+      await runtime.inspect({
+        ...scoped,
+        workItem: { ...scoped.workItem, nodeId: "unrelated-node" },
+      }),
+    ).toEqual({ ready: true });
+    task.state.status = "waiting-user-confirmation";
+    task.execution = { partialResultRef: factSetRef };
+    const acceptance = { ...input, agentTaskRef: task.envelope.agentTaskRef, factSetRef };
+    await expect(
+      runtime.accept({ ...acceptance, factSetRef: content("unselected") }),
+    ).rejects.toThrow("RULE_FACT_RESULT_UNAVAILABLE");
+    await runtime.accept(acceptance);
+    expect(extraction.facts.readAcceptedFactSet).toHaveBeenCalledTimes(1);
+    expect(await runtime.inspect({ ...scoped, ruleFactSetRef: factSetRef })).toEqual({
+      ready: true,
+    });
+    const execution = await runtime.readExecution({ ...scoped, ruleFactSetRef: factSetRef });
+    expect(execution).toMatchObject({
+      factSetRef,
+      manifestRef,
+      requirements: [{ context: requirement.context }],
+      facts: [{ value: 12, source: data.source }],
+      constraints: [{ status: "satisfied", blocksCandidate: false }],
+    });
+    expect(
+      await runtime.readExecution({
+        ...scoped,
+        ruleFactSetRef: factSetRef,
+        workItem: { ...scoped.workItem, nodeId: "unrelated-node" },
+      }),
+    ).toMatchObject({ requirements: [], facts: [], constraints: [] });
+    extraction.sources = async () => ({
+      readSource: async () => ({ kind: "unavailable", code: "withdrawn" }),
+    });
+    await expect(runtime.readExecution({ ...scoped, ruleFactSetRef: factSetRef })).rejects.toThrow(
+      "RULE_FACT_SOURCE_UNAVAILABLE",
+    );
+    extraction.ready = false;
+    await expect(runtime.prepare(input)).rejects.toMatchObject({
+      code: "BUSINESS_BLOCKED",
+      blockerKind: "rule-fact-extraction-not-ready",
+    });
+    member.rule.inputs = [];
+    expect(await runtime.prepare(input)).toBeUndefined();
+    expect(startTask).toHaveBeenCalledTimes(1);
+  });
+  it("从原输入与清洗保留集合生产来源；错父运行或错解析不回退当前成果", async () => {
+    const data = runtimeFactFixture();
+    const task = runtimeFactTaskFixture("fact-source-producer");
+    const requirement = data.manifest.requirements[0];
+    const sourceVersionRef = { kind: "source-version", reference: reference("old-document", "1") };
+    const segmentSetRef = { kind: "source-segment-set", reference: reference("frozen-set", "1") };
+    const snapshot = {
+      schemaVersion: "2",
+      identificationRunRef: task.envelope.parentRunRef,
+      projectRuleSnapshot: data.manifest.projectRuleSnapshot,
+      preparationSnapshotRef: {
+        kind: "identification-preparation-snapshot",
+        reference: reference("preparation", "1"),
+      },
+    };
+    const parse = {
+      status: "succeeded",
+      originalRef: data.evidence.originalRef,
+      parseResultRef: data.evidence.parseResultRef,
+      segmentSetRef: segmentSetRef.reference,
+    };
+    const readRuntimeRules = vi.fn(async () => [
+      {
+        releaseRef: requirement.ruleSetReleaseRef,
+        context: requirement.context,
+        rule: {
+          ruleId: requirement.ruleRef.entityId,
+          versionId: requirement.ruleRef.versionId,
+          inputs: [data.declaration],
+        },
+      },
+    ]);
+    const readFileEvidence = vi.fn(async () => ({ blocks: [{ text: "保留的真实来源正文" }] }));
+    const sources = createDeploymentIdentificationRuleFactSourcesV1({
+      inputSnapshots: { readInputSnapshotBody: async () => snapshot },
+      preparationReader: {
+        readExactPreparation: async () => ({
+          kind: "ok",
+          snapshot: {
+            sourceVersionRefs: [sourceVersionRef],
+            includedSourceSegmentSetRefs: [segmentSetRef],
+            spatialScopeRefs: [requirement.context.spatialScopeRef],
+          },
+          result: {
+            inputs: [
+              {
+                sourceVersionRef,
+                retainedSegmentIds: [data.evidence.locator.sourceSegmentId],
+                excludedSegmentIds: ["excluded-segment"],
+              },
+            ],
+          },
+        }),
+      },
+      ruleStore: { readRuntimeRules },
+      materials: {
+        store: {
+          readSourceOriginal: async () => ({ originalRef: data.evidence.originalRef }),
+          readSegmentParse: async () => parse,
+        },
+        artifacts: {
+          readParsedDocument: async () => ({
+            document: {
+              schemaVersion: "2",
+              sourceSegments: [
+                {
+                  sourceSegmentId: data.evidence.locator.sourceSegmentId,
+                  locator: data.evidence.locator.location,
+                },
+                { sourceSegmentId: "excluded-segment", locator: data.evidence.locator.location },
+              ],
+            },
+          }),
+          readFileEvidence,
+        },
+      },
+      authorize: async () => task.envelope.authorization,
+    });
+    const ports = await sources(task, data.manifest);
+    expect(
+      await Promise.all(Array.from({ length: 50 }, () => ports.readInput(requirement))),
+    ).toEqual(Array.from({ length: 50 }, () => data.declaration));
+    expect(readRuntimeRules).toHaveBeenCalledTimes(1);
+    const page = await ports.listSources({
+      manifest: data.manifest,
+      requirement,
+      offset: 0,
+      limit: 50,
+    });
+    expect(page.sources).toEqual([{ kind: "document-statement", evidence: data.evidence }]);
+    expect(
+      await ports.readSource({ manifest: data.manifest, requirement, source: page.sources[0] }),
+    ).toMatchObject({ kind: "semantic", text: "保留的真实来源正文" });
+    expect(
+      await ports.readSource({
+        manifest: data.manifest,
+        requirement,
+        source: {
+          kind: "document-statement",
+          evidence: {
+            ...data.evidence,
+            locator: { ...data.evidence.locator, sourceSegmentId: "excluded-segment" },
+          },
+        },
+      }),
+    ).toMatchObject({ kind: "unavailable", code: "source-outside-frozen-input" });
+    const reader = await sources(
+      {
+        projectId: task.envelope.projectId,
+        actorId: "current-reviewer",
+        commandId: "review-source-read",
+        frozenAuthorization: task.envelope.frozenAuthorization,
+      },
+      data.manifest,
+    );
+    expect(
+      await reader.readSource({ manifest: data.manifest, requirement, source: page.sources[0] }),
+    ).toMatchObject({ kind: "semantic", text: "保留的真实来源正文" });
+    expect(readFileEvidence.mock.calls.at(-1)?.[0].principal.actorId).toBe("current-reviewer");
+    snapshot.identificationRunRef = {
+      kind: "workflow-run",
+      reference: reference("another-parent", "1"),
+    };
+    await expect(sources(task, data.manifest)).rejects.toThrow("RULE_FACT_PARENT_INPUT_MISMATCH");
+    snapshot.identificationRunRef = task.envelope.parentRunRef;
+    parse.segmentSetRef = reference("new-set", "1");
+    await expect(sources(task, data.manifest)).rejects.toThrow(
+      "RULE_FACT_PREPARATION_PARSE_MISMATCH",
+    );
+  });
+
+  it("独立策略缺失不注册事实任务；配置齐备才使用原C08注册", () => {
+    const task = runtimeFactTaskFixture("fact-registration");
+    const registry = new AgentTaskDefinitionRegistry();
+    const policy = {
+      schemaVersion: "1",
+      policyRef: reference("facts", "1"),
+      definitionRef: reference("facts-definition", "1"),
+      incrementSchemaRef: task.envelope.incrementSchemaRef,
+      validationPolicyRef: task.envelope.validationPolicyRef,
+      catalogToolRef: reference("catalog", "1"),
+      sourceToolRef: reference("source", "1"),
+      budgetPolicyRef: task.budgetPolicy.policyRef,
+      budgetPolicy: task.budgetPolicy,
+    };
+    let selected;
+    const options = {
+      foundation: { config: { projectBindings: [{ projectId: task.envelope.projectId }] } },
+      policies: { resolveProject: () => ({ policies: { "rule-fact-extraction": selected } }) },
+      registry,
+    };
+    expect(createDeploymentRuleFactExtractionV1(options)).toEqual({ ready: false });
+    selected = policy;
+    expect(() => createDeploymentRuleFactExtractionV1(options)).toThrow(
+      "DEPLOYMENT_FACT_EXTRACTION_SOURCES_MISSING",
+    );
+    const composition = createDeploymentRuleFactExtractionV1({
+      ...options,
+      sources: async () => {
+        throw new Error("registration does not read business data");
+      },
+    });
+    expect(composition.ready).toBe(true);
+    expect(registry.get("rule-fact-extraction").budgetPolicy).toEqual(task.budgetPolicy);
+  });
+
+  it("读取正文、登记观测与精确快照值；不把插值或异时点读数当作实测", async () => {
+    const data = runtimeFactFixture();
+    const task = runtimeFactTaskFixture("deployment-fact-source");
+    const requirement = data.manifest.requirements[0];
+    const manual = {
+      kind: "manual",
+      deliveryRef: { kind: "monitoring-delivery", reference: reference("manual-delivery", "1") },
+      recordKey: "row-a",
+    };
+    const snapshot = {
+      projectId: data.manifest.projectId,
+      monitoringSnapshotRef: data.source.monitoringSnapshotRef,
+      monitoringSeriesRef: data.source.monitoringSeriesRef,
+      authorizationSnapshot: { spatialScopeRefs: [requirement.context.spatialScopeRef] },
+      window: { from: "2029-12-31T23:00:00Z", to: "2030-01-01T00:00:00Z" },
+      evidenceReferences: [data.evidence],
+      sampleVersionRefs: [data.source.sampleVersionRef],
+      alignedPoints: [
+        {
+          sampledAt: requirement.timeScope.at,
+          status: "available",
+          value: 12,
+          unit: "mm",
+          sourceSampleRefs: [data.source.sampleVersionRef],
+        },
+      ],
+      features: {
+        slope: { featureType: "short-term-slope", status: "available", value: 3, unit: "mm/h" },
+      },
+    };
+    const materialArtifacts = {
+      readFileEvidence: vi.fn(async () => ({ blocks: [{ text: "原文累计沉降12mm" }] })),
+    };
+    const record = {
+      monitoringBatchRef: { kind: "monitoring-batch", reference: reference("batch", "1") },
+      monitoringSeriesRef: data.source.monitoringSeriesRef,
+      evidenceReferences: [manual],
+      sampledAt: requirement.timeScope.at,
+      canonicalValue: 11,
+      canonicalUnit: "mm",
+    };
+    const monitoringStore = {
+      readSnapshot: vi.fn(async () => ({
+        kind: "succeeded",
+        result: { queryResultRef: { kind: "query-result", reference: reference("query", "1") } },
+      })),
+      resolveSnapshotQuery: vi.fn(async () => ({
+        kind: "succeeded",
+        result: { kind: "snapshot-query", query: { snapshot } },
+      })),
+      readDeliveryRecordEvidence: async () => [record],
+      readBatchDefinition: async () => ({ spatialScopeRef: requirement.context.spatialScopeRef }),
+    };
+    const frozen = {
+      projectId: data.manifest.projectId,
+      inputSnapshotRef: data.manifest.inputSnapshotRef,
+      evidenceReferences: [data.evidence, manual],
+      monitoringSnapshotRefs: [snapshot.monitoringSnapshotRef],
+    };
+    const reader = createDeploymentRuleFactSourceReaderV1({
+      task,
+      frozen,
+      readInput: async () => ({ ...data.declaration, allowedSourceKinds: ["file", "manual"] }),
+      materialArtifacts,
+      monitoringStore,
+      authorize: async () => task.envelope.authorization,
+    });
+    const read = (source, selected = requirement) =>
+      reader.readSource({ manifest: data.manifest, requirement: selected, source });
+    expect(await read({ kind: "document-statement", evidence: data.evidence })).toMatchObject({
+      kind: "semantic",
+      text: "原文累计沉降12mm",
+    });
+    expect(await read({ kind: "registered-observation", evidence: manual })).toMatchObject({
+      kind: "registered",
+      value: { value: 11, unit: "mm" },
+      timeScope: requirement.timeScope,
+    });
+    expect(await read(data.source)).toMatchObject({
+      kind: "registered",
+      value: { value: 12, unit: "mm" },
+      timeScope: requirement.timeScope,
+    });
+    expect(
+      (await reader.listSources({ manifest: data.manifest, requirement, offset: 0, limit: 2 }))
+        .nextOffset,
+    ).toBe(2);
+    const windowRequirement = { ...requirement, timeScope: { kind: "window", ...snapshot.window } };
+    const feature = {
+      kind: "monitoring-feature",
+      monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
+      monitoringSeriesRef: snapshot.monitoringSeriesRef,
+      featureType: "short-term-slope",
+    };
+    for (const [selected, expected] of [
+      [{ ...requirement, valueSource: { kind: "monitoring-sample" } }, [data.source]],
+      [
+        { ...requirement, valueSource: { kind: "evidence" } },
+        [
+          { kind: "document-statement", evidence: data.evidence },
+          { kind: "registered-observation", evidence: manual },
+        ],
+      ],
+      [
+        {
+          ...windowRequirement,
+          valueSource: { kind: "monitoring-feature", featureType: "short-term-slope" },
+        },
+        [feature],
+      ],
+    ]) {
+      expect(
+        (
+          await reader.listSources({
+            manifest: data.manifest,
+            requirement: selected,
+            offset: 0,
+            limit: 50,
+          })
+        ).sources,
+      ).toEqual(expected);
+    }
+    expect(await read(feature, windowRequirement)).toMatchObject({
+      kind: "registered",
+      value: { value: 3, unit: "mm/h" },
+      timeScope: windowRequirement.timeScope,
+    });
+    expect(
+      (
+        await reader.listSources({
+          manifest: data.manifest,
+          requirement: windowRequirement,
+          offset: 0,
+          limit: 50,
+        })
+      ).sources,
+    ).toContainEqual(feature);
+    expect(
+      await read({
+        kind: "model-estimate",
+        evidence: [data.evidence, manual],
+        explanation: "合成估计依据",
+      }),
+    ).toMatchObject({ kind: "semantic", text: expect.stringContaining("原文累计沉降12mm") });
+    frozen.monitoringSelections = [
+      { monitoringSnapshotRef: snapshot.monitoringSnapshotRef, sampleVersionRefs: [] },
+    ];
+    expect(await read(data.source)).toMatchObject({
+      kind: "unavailable",
+      code: "source-excluded-by-cleaning",
+    });
+    expect(await read(feature, windowRequirement)).toMatchObject({
+      kind: "unavailable",
+      code: "source-excluded-by-cleaning",
+    });
+    expect(
+      (
+        await reader.listSources({
+          manifest: data.manifest,
+          requirement: windowRequirement,
+          offset: 0,
+          limit: 50,
+        })
+      ).sources,
+    ).not.toContainEqual(feature);
+    delete frozen.monitoringSelections;
+    snapshot.alignedPoints[0].status = "interpolated";
+    expect(await read(data.source)).toMatchObject({ kind: "unavailable" });
+    expect(
+      (
+        await reader.listSources({ manifest: data.manifest, requirement, offset: 0, limit: 50 })
+      ).sources.some((source) => source.kind === "monitoring-sample"),
+    ).toBe(false);
+    const reads = monitoringStore.readSnapshot.mock.calls.length;
+    expect(
+      await read({
+        ...data.source,
+        monitoringSnapshotRef: {
+          kind: "monitoring-snapshot",
+          reference: reference("not-frozen", "1"),
+        },
+      }),
+    ).toMatchObject({ kind: "unavailable", code: "source-outside-frozen-input" });
+    expect(monitoringStore.readSnapshot.mock.calls.length).toBe(reads);
+    await expect(
+      reader.listSources({
+        manifest: {
+          ...data.manifest,
+          inputSnapshotRef: {
+            ...data.manifest.inputSnapshotRef,
+            reference: reference("other-input", "1"),
+          },
+        },
+        requirement,
+        offset: 0,
+        limit: 50,
+      }),
+    ).rejects.toThrow("RULE_FACT_FROZEN_INPUT_MISMATCH");
+  });
+});
+const governedInputFixture = () => {
+  const ref = (kind, id) => ({
+    kind,
+    reference: reference(id, kind === "content-artifact" ? `sha256:${"a".repeat(64)}` : "1"),
+  });
+  const projectId = "synthetic-governed-project";
+  const scopes = [ref("spatial-scope", "space-A"), ref("spatial-scope", "space-B")];
+  const projectRevisionRef = ref("project-revision", projectId);
+  const applicability = {
+    constructionMethod: "盾构",
+    stratumCondition: "soil-A",
+    engineeringStage: "施工",
+  };
+  const input = {
+    projectId,
+    actorId: "synthetic-reader",
+    requestId: "synthetic-governed-input",
+    requestedAt: "2030-01-01T00:00:00.000Z",
+    preparationSnapshotRef: ref("identification-preparation-snapshot", "preparation"),
+    processModelReleaseRef: ref("process-model-release", "model"),
+    retrievalEvidenceBaseReleaseRef: ref("retrieval-evidence-base-release", "evidence-base"),
+    policySet: { retrievalPolicyRef: reference("retrieval-policy", "1") },
+  };
+  const source = {
+    kind: "user-supplement",
+    sourceId: "source",
+    proposedBy: input.actorId,
+    content: "合成规则，待甲方复核",
+    confirmed: true,
+    recordedAt: input.requestedAt,
+  };
+  const manual = (ruleId, target, stratumCondition) => ({
+    ruleId,
+    versionId: "1",
+    name: ruleId,
+    scopeIds: ["construction"],
+    applicability: {
+      constructionMethod: ["盾构"],
+      stratumCondition: [stratumCondition],
+      engineeringStage: ["施工"],
+    },
+    inputs: [],
+    sourceIds: [source.sourceId],
+    exceptionRuleRefs: [],
+    purpose: "manual-check",
+    target,
+    requirement: "现场核查",
+    requiredEvidence: ["现场记录"],
+  });
+  const document = {
+    schemaVersion: "1",
+    reference: reference("rules", "1"),
+    projectId,
+    projectRevisionRef,
+    applicabilitySnapshotRef: ref("applicability-metadata-snapshot", "original-applicability"),
+    sources: [source],
+    clauseInventoryRef: reference("clauses", "1"),
+    members: [manual("workface", "node", "soil-A"), manual("support", "锚杆", "soil-B")],
+    coverage: [],
+    issues: [],
+    configurationRefs: [],
+    availableScopes: [
+      {
+        scopeId: "construction",
+        processNodeIds: ["node"],
+        spatialScopeRefs: scopes,
+        purposes: ["manual-check"],
+      },
+    ],
+  };
+  const publications = [
+    {
+      releaseRef: ref("knowledge-release", "rule-release"),
+      documentRef: ref("content-artifact", "rules"),
+      document,
+    },
+  ];
+  const manifests = [];
+  const options = {
+    preparationReader: {
+      readExactPreparation: async () => ({
+        kind: "ok",
+        snapshot: { projectRevisionRef, spatialScopeRefs: scopes, sourceVersionRefs: [] },
+      }),
+    },
+    knowledgeReader: {
+      readExact: async ({ releaseRef }) => ({
+        kind: "succeeded",
+        read: {
+          package:
+            releaseRef.reference.entityId === "model"
+              ? {
+                  definitionType: "process-model",
+                  nodes: [
+                    { nodeId: "node", equipmentRefs: ["刀盘"], structuralComponentRefs: ["锚杆"] },
+                  ],
+                }
+              : releaseRef.reference.entityId === "mechanisms"
+                ? { definitionType: "risk-mechanism", mechanisms: [{ nodeIds: ["node"] }] }
+                : {
+                    definitionType: "retrieval-evidence-base",
+                    riskMechanismReleaseRef: ref("risk-mechanism-release", "mechanisms"),
+                    standardLibraryReleaseRef: ref("knowledge-release", "standards"),
+                    caseLibraryReleaseRef: ref("knowledge-release", "cases"),
+                  },
+        },
+      }),
+    },
+    contextSource: {
+      freezeApplicabilitySnapshot: vi.fn(async ({ spatialScopeRef }) => ({
+        kind: "succeeded",
+        result: {
+          kind: "applicability-snapshot",
+          snapshot: {
+            snapshotRef: ref("applicability-metadata-snapshot", spatialScopeRef.reference.entityId),
+            applicabilityMetadata: {
+              ...applicability,
+              stratumCondition:
+                spatialScopeRef.reference.entityId === "space-A" ? "soil-A" : "soil-B",
+            },
+          },
+        },
+      })),
+    },
+    ruleStore: {
+      readPublishedDocuments: async () => ({ items: publications }),
+      prepareRuntimeSnapshot: (request) =>
+        prepareProjectRuleRuntimeSnapshotV2({
+          ...request,
+          readPublications: async () => publications,
+          readManualChecks: async () => [],
+          checkSources: async () => ({ ready: true }),
+        }),
+    },
+    materials: { catalogReader: { read: vi.fn(async () => ({ items: [] })) } },
+    frozenFacts: {
+      freezeVisibleMembers: vi.fn(async ({ sources }) => {
+        sources.forEach((source) => RetrievalCorpusSourceV2Schema.parse(source));
+        return { visibleMembersRef: ref("content-artifact", "visible-members") };
+      }),
+    },
+    artifactStore: {
+      put: async (command, content) => {
+        const chunks = [];
+        for await (const chunk of content) chunks.push(chunk);
+        manifests.push({ command, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+        return { artifactRef: ref("content-artifact", command.artifactId) };
+      },
+    },
+    authorize: async ({ branch, invocationId }) => ({
+      schemaVersion: "1",
+      authorizationContextRef: ref("authorization-context", invocationId),
+      actorId: input.actorId,
+      projectId,
+      grantedCapabilities: [
+        branch === "knowledge-modeling.hybrid-evidence"
+          ? "knowledge-modeling.retrieve"
+          : branch === "engineering-data.context-read"
+            ? "engineering-data.read"
+            : "knowledge-modeling.read",
+      ],
+      spatialScopeRefs: scopes,
+      sourceAccessGrantRefs: [],
+      authorizationPolicyRef: reference("policy", "1"),
+      decidedAt: input.requestedAt,
+      invocation: { kind: "human" },
+    }),
+    readRetrievalPolicy: async () => ({
+      policyRef: input.policySet.retrievalPolicyRef,
+      memberLimit: 256,
+    }),
+  };
+  return { input, options, manifests, publications, scopes, ref };
+};
+
+describe("I1 领域组合（合成端口与真实规则核心）", () => {
+  it.each([
+    ["ruleStore", "project-rules-not-ready"],
+    ["materials", "retrieval-index-not-ready"],
+    ["frozenFacts", "retrieval-index-not-ready"],
+  ])("缺少%s时新业务明确等待", async (dependency, reasonCode) => {
+    const f = governedInputFixture();
+    const provider = createDeploymentGovernedIdentificationInputV2({
+      ...f.options,
+      [dependency]: undefined,
+    });
+    expect(await provider.prepare(f.input)).toEqual({ kind: "waiting", reasonCode });
+  });
+
+  it("I1与I2共用适用工序；缺实际空间规则时等待，非适用节点不额外阻断", async () => {
+    const f = governedInputFixture();
+    f.publications[0].document.availableScopes[0].spatialScopeRefs = [f.scopes[0]];
+    expect(await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input)).toEqual(
+      { kind: "waiting", reasonCode: "project-rules-not-ready" },
+    );
+    expect(f.options.contextSource.freezeApplicabilitySnapshot).not.toHaveBeenCalled();
+    f.publications[0].document.availableScopes[0].spatialScopeRefs = f.scopes;
+    const originalRead = f.options.knowledgeReader.readExact;
+    f.options.knowledgeReader.readExact = async (input) => {
+      const read = await originalRead(input);
+      if (read.read.package.definitionType === "process-model")
+        read.read.package.nodes.push({
+          nodeId: "not-applicable",
+          equipmentRefs: [],
+          structuralComponentRefs: [],
+        });
+      return read;
+    };
+    expect(
+      await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input),
+    ).toMatchObject({ kind: "prepared" });
+  });
+
+  it("缺少实际工作项的规则context属于范围缺失，不能以空核查集合放行", async () => {
+    const f = governedInputFixture();
+    const prepared = await createDeploymentGovernedIdentificationInputV2(f.options).prepare(
+      f.input,
+    );
+    const projectRuleSnapshot = {
+      ...prepared.context.projectRuleSnapshot,
+      bindings: prepared.context.projectRuleSnapshot.bindings.map((binding) => ({
+        ...binding,
+        contexts: binding.contexts.filter(
+          (context) =>
+            context.spatialScopeRef.reference.entityId === f.scopes[0].reference.entityId,
+        ),
+      })),
+    };
+    const readiness = vi.fn(async () => ({ contexts: [] }));
+    const runtime = createDeploymentGovernedRuleRuntimeV2({
+      ruleStore: { readRuntimeReadiness: readiness },
+      authorize: async () => ({}),
+    });
+    await expect(
+      runtime.inspect({
+        ...f.input,
+        authorization: { spatialScopeRefs: f.scopes },
+        inputSnapshotRef: f.ref("identification-input-snapshot", "input"),
+        inputSnapshot: {
+          projectRuleSnapshot,
+          processModelReleaseRef: f.input.processModelReleaseRef,
+        },
+        workItem: { nodeId: "node", spatialScopeRefs: [f.scopes[1]] },
+      }),
+    ).rejects.toMatchObject({
+      code: "BUSINESS_BLOCKED",
+      blockerKind: "project-rule-context-missing",
+    });
+    expect(readiness).not.toHaveBeenCalled();
+  });
+
+  it("人工核查组合逐项核对三类证据的真实来源和空间，错误引用不放行", async () => {
+    const f = governedInputFixture();
+    const series = f.ref("monitoring-series", "point");
+    const batchRef = f.ref("monitoring-batch", "batch");
+    const deliveryRef = f.ref("monitoring-delivery", "delivery");
+    const interfaceRef = reference("interface", "1");
+    const authorization = {
+      projectId: f.input.projectId,
+      actorId: f.input.actorId,
+      decidedAt: f.input.requestedAt,
+    };
+    let records = [];
+    let batchScope = f.scopes[0];
+    let fileProject = f.input.projectId;
+    let fileScope = f.scopes[0];
+    const validate = createDeploymentManualRuleCheckValidatorV2({
+      authorize: async () => authorization,
+      monitoringStore: {
+        readSeriesRevision: async () => ({
+          kind: "succeeded",
+          result: { spatialScopeRef: f.scopes[0] },
+        }),
+        readDeliveryRecordEvidence: async () => records,
+        readBatchDefinition: async () => ({ spatialScopeRef: batchScope }),
+      },
+      materialArtifacts: {
+        readFileEvidence: async () => ({
+          material: {
+            original: {
+              ownerScope: { kind: "project", projectId: fileProject },
+              materialId: "file",
+            },
+          },
+        }),
+      },
+      materialStore: { readPlacement: async () => ({ spatialScopeRefs: [fileScope] }) },
+    });
+    const input = {
+      authorization,
+      requestId: f.input.requestId,
+      scope: { processNodeIds: ["node"] },
+      rule: { target: "point" },
+      check: {
+        targetRef: { kind: "monitoring-point", monitoringSeriesRef: series },
+        spatialScopeRef: f.scopes[0],
+        evidence: [],
+      },
+    };
+    for (const kind of ["manual", "interface"]) {
+      const evidence = {
+        kind,
+        deliveryRef,
+        recordKey: "row",
+        ...(kind === "interface" ? { sourceRef: interfaceRef } : {}),
+      };
+      const record = {
+        monitoringBatchRef: batchRef,
+        monitoringSeriesRef: series,
+        deliverySource: {
+          deliveryRef,
+          sourceRef: { kind, ...(kind === "interface" ? { sourceRef: interfaceRef } : {}) },
+        },
+      };
+      const request = { ...input, check: { ...input.check, evidence: [evidence] } };
+      records = [record];
+      expect(await validate(request)).toBe(true);
+      records = [];
+      expect(await validate(request)).toBe(false);
+      records = [record];
+      batchScope = f.scopes[1];
+      expect(await validate(request)).toBe(false);
+      batchScope = f.scopes[0];
+      records = [{ ...record, monitoringSeriesRef: f.ref("monitoring-series", "other") }];
+      expect(await validate(request)).toBe(false);
+      records = [{ ...record, deliverySource: { deliveryRef, sourceRef: { kind: "file" } } }];
+      expect(await validate(request)).toBe(false);
+      if (kind === "interface") {
+        records = [
+          {
+            ...record,
+            deliverySource: {
+              deliveryRef,
+              sourceRef: { kind, sourceRef: reference("other", "1") },
+            },
+          },
+        ];
+        expect(await validate(request)).toBe(false);
+      }
+    }
+    const fileRequest = { ...input, check: { ...input.check, evidence: [{ kind: "file" }] } };
+    expect(await validate(fileRequest)).toBe(true);
+    fileProject = "other-project";
+    expect(await validate(fileRequest)).toBe(false);
+    fileProject = f.input.projectId;
+    fileScope = f.scopes[1];
+    expect(await validate(fileRequest)).toBe(false);
+  });
+
+  it("核查目标须匹配精确模型、测点或事件及登记空间", async () => {
+    const f = governedInputFixture();
+    const model = await f.options.knowledgeReader.readExact({
+      releaseRef: f.input.processModelReleaseRef,
+    });
+    const subject = {
+      kind: "process-node",
+      processModelReleaseRef: f.input.processModelReleaseRef,
+      nodeId: "node",
+    };
+    const series = f.ref("monitoring-series", "series");
+    const riskInput = f.ref("external-risk-event", "event");
+    const reader = createDeploymentRuleTargetReaderV2({
+      knowledgeReader: { readExact: async () => model },
+      authorize: async () => ({}),
+      monitoringStore: {
+        readSeriesRevision: async () => ({
+          kind: "succeeded",
+          result: { spatialScopeRef: f.scopes[0] },
+        }),
+      },
+      riskInputFacts: {
+        readRiskInputFacts: async () => ({
+          kind: "succeeded",
+          facts: { projectId: f.input.projectId, riskInput },
+        }),
+      },
+      contextSource: {
+        readExternalRiskEventScopes: async () => ({ spatialScopeRefs: [f.scopes[0]] }),
+      },
+    });
+    for (const [targetRef, target] of [
+      [subject, "node"],
+      [
+        {
+          kind: "equipment",
+          processModelReleaseRef: subject.processModelReleaseRef,
+          nodeId: "node",
+          equipment: "刀盘",
+        },
+        "刀盘",
+      ],
+      [
+        {
+          kind: "structural-component",
+          processModelReleaseRef: subject.processModelReleaseRef,
+          nodeId: "node",
+          component: "锚杆",
+        },
+        "锚杆",
+      ],
+      [{ kind: "monitoring-point", monitoringSeriesRef: series }, "series"],
+      [{ kind: "risk-event", riskInput }, "event"],
+    ]) {
+      const input = {
+        ...f.input,
+        inputSnapshot: { processModelReleaseRef: subject.processModelReleaseRef },
+        rule: { target },
+        member: { targetRef, context: { subject, spatialScopeRef: f.scopes[0] } },
+      };
+      expect(await reader(input)).toBe(true);
+      expect(await reader({ ...input, rule: { target: "unregistered-target" } })).toBe(false);
+      if (targetRef.kind === "monitoring-point" || targetRef.kind === "risk-event")
+        expect(
+          await reader({
+            ...input,
+            member: { ...input.member, context: { subject, spatialScopeRef: f.scopes[1] } },
+          }),
+        ).toBe(false);
+    }
+  });
+
+  it("按精确空间冻结适用性和不同目标，核查缺项保持逐context状态", async () => {
+    const f = governedInputFixture();
+    const result = await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input);
+    expect(result.kind).toBe("prepared");
+    expect(result.context.projectRuleSnapshot).toMatchObject({
+      schemaVersion: "2",
+      projectId: f.input.projectId,
+      bindings: [
+        {
+          contexts: [
+            {
+              spatialScopeRef: f.scopes[0],
+              manualChecks: [
+                {
+                  ruleRef: reference("workface", "1"),
+                  targetRef: { kind: "process-node", nodeId: "node" },
+                  checkRefs: [],
+                },
+              ],
+            },
+            {
+              spatialScopeRef: f.scopes[1],
+              manualChecks: [
+                {
+                  ruleRef: reference("support", "1"),
+                  targetRef: { kind: "structural-component", component: "锚杆" },
+                  checkRefs: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(result.readiness.contexts.map((entry) => entry.ready)).toEqual([false, false]);
+    expect(f.manifests.map(({ body }) => body.requiredMemberRefs)).toEqual([
+      [reference("workface", "1")],
+      [reference("support", "1")],
+    ]);
+    expect(
+      f.manifests.every(
+        ({ command }) => command.parentArtifactRefs[0].reference.entityId === "rules",
+      ),
+    ).toBe(true);
+    const before = f.manifests.map(({ command }) => command.artifactId);
+    await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input);
+    expect(f.manifests.slice(2).map(({ command }) => command.artifactId)).toEqual(before);
+  });
+
+  it("多个定义覆盖同范围时等待选择，不用首个或latest替代", async () => {
+    const f = governedInputFixture();
+    f.publications.push({
+      ...f.publications[0],
+      releaseRef: f.ref("knowledge-release", "other-rule-release"),
+    });
+    expect(
+      await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input),
+    ).toMatchObject({ kind: "waiting", reasonCode: "project-rule-selection-required" });
+    expect(f.manifests).toHaveLength(0);
+    expect(f.options.frozenFacts.freezeVisibleMembers).not.toHaveBeenCalled();
+  });
+
+  it("公共资料跨页参与冻结；索引未就绪等待，权限失败不能冒充未就绪", async () => {
+    const f = governedInputFixture();
+    const publication = {
+      status: "published",
+      materialId: "public",
+      publicationRef: f.ref("knowledge-release", "public-release"),
+      originalRef: f.ref("material-original", "public-original"),
+      parseResultRef: f.ref("material-parse-result", "public-parse"),
+    };
+    f.options.materials.catalogReader.read = vi.fn(async ({ query }) =>
+      query.cursor ? { items: [{ publication }] } : { items: [], nextCursor: "second-page" },
+    );
+    const seen = [];
+    f.options.frozenFacts.freezeVisibleMembers = async ({ sources }) => {
+      seen.push(...sources);
+      throw new TypeError("RETRIEVAL_GENERATION_NOT_READY");
+    };
+    expect(
+      await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input),
+    ).toMatchObject({ kind: "waiting", reasonCode: "retrieval-index-not-ready" });
+    expect(seen).toContainEqual({
+      kind: "published-material",
+      ownerScope: { kind: "system" },
+      ...Object.fromEntries(Object.entries(publication).filter(([key]) => key !== "status")),
+    });
+    const denied = new TypeError("RETRIEVAL_AUTHORIZATION_DENIED");
+    f.options.frozenFacts.freezeVisibleMembers = async () => {
+      throw denied;
+    };
+    await expect(
+      createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input),
+    ).rejects.toBe(denied);
+  });
+});
 const policySetRef = (projectId) => ({
   kind: "identification-policy-set",
   reference: reference(`policy-set:${projectId}`, "v1"),

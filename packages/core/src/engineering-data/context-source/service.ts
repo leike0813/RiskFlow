@@ -486,6 +486,13 @@ export interface EngineeringContextSourceRegistryV1 {
   ): Promise<ContextSourceResultV1>;
 }
 
+/** 业务运行只持当前工程读取资格时，按精确修订冻结适用性依据。 */
+export interface ApplicabilitySnapshotFreezePortV1 {
+  freezeApplicabilitySnapshot(
+    command: CreateApplicabilitySnapshotCommandV1,
+  ): Promise<ContextSourceResultV1>;
+}
+
 export interface EngineeringContextSourceSeedV1 {
   readonly projects?: readonly ProjectBusinessRevisionV1[];
   readonly spatialScopes?: readonly SpatialBusinessRevisionV1[];

@@ -55,7 +55,11 @@ import type {
   WorkflowErrorRefV1,
   WaitingRefV1,
 } from "@riskflow/contracts/ports";
-import { IdentificationPlanCommandV1Schema, WaitingRefV1Schema } from "@riskflow/contracts/ports";
+import {
+  IdentificationPlanCommandV1Schema,
+  WaitingRefV1Schema,
+  ProjectRuleExecutionBasisV1Schema,
+} from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
   IdentificationStageResultV1,
@@ -93,6 +97,7 @@ export type IdentificationGraphBodyKindV1 = keyof typeof IDENTIFICATION_GRAPH_BO
  * 复验分支由授权实际持有的 capability 唯一决定；未列出的 capability 一律拒绝。
  */
 const BRANCH_BY_CAPABILITY_V1: Partial<Record<ModuleCapabilityV1, ModuleBranchV1>> = {
+  "risk-identification.read": "risk-identification.run-read",
   "knowledge-modeling.retrieve": "knowledge-modeling.relationship-context",
   "risk-identification.run": "risk-identification.plan",
   "risk-identification.finalize": "risk-identification.merge-run-candidates",
@@ -398,6 +403,13 @@ export interface PostgresIdentificationGraphRegistrationEntryV1 {
  * 拒绝收口（fail closed，不泄露对象是否存在）。
  */
 export interface PostgresIdentificationGraphAdapterV1 {
+  readProjectRuleBasis(
+    input: PostgresIdentificationGraphInputSnapshotBodyReadV1 & {
+      readonly identificationRunRef: WorkflowRunRefV1;
+      readonly riskRecordRef: import("@riskflow/contracts/ports").StandardizedRiskRecordRefV1;
+      readonly runAuthorization: AuthorizationContextV1;
+    },
+  ): Promise<import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined>;
   verifyCheckpointWaitingReference(input: {
     readonly projectId: string;
     readonly actorId: string;
@@ -788,7 +800,15 @@ class IdentificationGraphPersistence {
         artifactKind: "content",
         purposeCode: IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1[body.bodyKind],
         mediaType: "application/json",
-        parentArtifactRefs: [],
+        parentArtifactRefs:
+          body.bodyKind === "run-state"
+            ? [
+                ...(body.runState.projectRuleSupplementRef
+                  ? [body.runState.projectRuleSupplementRef]
+                  : []),
+                ...(body.runState.ruleFactSetRef ? [body.runState.ruleFactSetRef] : []),
+              ]
+            : [],
         evidenceReferences: [],
         additionalSpatialScopeRefs: [],
         additionalSourceAccessGrantRefs: [],
@@ -1304,10 +1324,32 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
       }
       const workItem = plan.workItems.find((item) => sameJson(item.workItemRef, input.workItemRef));
       if (workItem === undefined) return drift("work-item-not-in-work-plan");
+      const currentRow = await this.#persistence.readLatestRunStateRow({
+        projectId: input.projectId,
+        runId: snapshotRow.runId,
+      });
+      const currentBody = currentRow
+        ? await this.#persistence.readBody({
+            row: currentRow,
+            bodyKind: "run-state",
+            projectId: input.projectId,
+            actorId: input.actorId,
+            requestedAt,
+            authorization: verified,
+          })
+        : undefined;
+      const projectRuleSupplementRef =
+        currentBody?.bodyKind === "run-state"
+          ? currentBody.runState.projectRuleSupplementRef
+          : undefined;
       return {
         kind: "succeeded",
         read: {
           inputSnapshot: snapshotBody.inputSnapshot,
+          ...(projectRuleSupplementRef ? { projectRuleSupplementRef } : {}),
+          ...(currentBody?.bodyKind === "run-state" && currentBody.runState.ruleFactSetRef
+            ? { ruleFactSetRef: currentBody.runState.ruleFactSetRef }
+            : {}),
           workItem: {
             workItemRef: workItem.workItemRef,
             nodeId: workItem.nodeId,
@@ -1738,6 +1780,60 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
     }
   }
 
+  async readProjectRuleBasis(
+    input: PostgresIdentificationGraphInputSnapshotBodyReadV1 & {
+      readonly identificationRunRef: WorkflowRunRefV1;
+      readonly riskRecordRef: import("@riskflow/contracts/ports").StandardizedRiskRecordRefV1;
+      readonly runAuthorization: AuthorizationContextV1;
+    },
+  ) {
+    const snapshot = await this.readInputSnapshotBody(input);
+    if (!snapshot) return undefined;
+    const inputRow = await this.#persistence.readRow({
+      projectId: input.projectId,
+      resultKind: "input-snapshot",
+      resultId: input.inputSnapshotRef.reference.entityId,
+      resultVersionId: input.inputSnapshotRef.reference.versionId,
+    });
+    const committed = await this.registrationStore.readLatestRunState({
+      ...input,
+      runId: input.identificationRunRef.reference.entityId,
+      authorization: input.runAuthorization,
+    });
+    if (
+      !inputRow ||
+      inputRow.runId !== input.identificationRunRef.reference.entityId ||
+      !committed ||
+      committed.state.status !== "completed" ||
+      !committed.state.acceptedRiskRecordRefs.some((ref) => sameJson(ref, input.riskRecordRef))
+    )
+      return undefined;
+    const origin = {
+      runRef: {
+        kind: "workflow-run",
+        reference: { entityId: committed.state.runId, versionId: committed.state.runVersionId },
+      },
+      inputSnapshotRef: input.inputSnapshotRef,
+    };
+    return ProjectRuleExecutionBasisV1Schema.parse(
+      snapshot.schemaVersion === "2"
+        ? {
+            kind: "governed",
+            ...origin,
+            bindings: snapshot.projectRuleSnapshot.bindings.map(
+              ({ scopeId, releaseRef, documentRef }) => ({ scopeId, releaseRef, documentRef }),
+            ),
+            ...(committed.state.projectRuleSupplementRef
+              ? { projectRuleSupplementRef: committed.state.projectRuleSupplementRef }
+              : {}),
+            ...(committed.state.ruleFactSetRef
+              ? { ruleFactSetRef: committed.state.ruleFactSetRef }
+              : {}),
+          }
+        : { kind: "legacy-unrecorded", ...origin },
+    );
+  }
+
   async readInputSnapshotBody(
     input: PostgresIdentificationGraphInputSnapshotBodyReadV1,
   ): Promise<PersistedIdentificationInputSnapshot | undefined> {
@@ -1861,6 +1957,43 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
       projectId: input.projectId,
       runId: input.runId,
     });
+
+    // 业务最多领先同步检查点一次提交；整组引用必须来自同一已提交游标。
+    const cursorRows = rows
+      .filter((row) => row.resultKind === "run-state")
+      .sort(
+        (left, right) =>
+          right.persistedAt.localeCompare(left.persistedAt) ||
+          right.runVersionId.localeCompare(left.runVersionId),
+      )
+      .slice(0, 2);
+    const referenceFields = [
+      "projectRuleSupplementRef",
+      "ruleFactSetRef",
+      "ruleFactTaskRef",
+    ] as const;
+    let referencesProven =
+      cursorRows.length === 0 && referenceFields.every((field) => state[field] === undefined);
+    for (const row of cursorRows) {
+      const body = await this.#persistence.readBody({
+        row,
+        bodyKind: "run-state",
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        authorization: verified,
+      });
+      if (
+        body.bodyKind === "run-state" &&
+        referenceFields.every((field) =>
+          sameJson(state[field] ?? null, body.runState[field] ?? null),
+        )
+      ) {
+        referencesProven = true;
+        break;
+      }
+    }
+    if (!referencesProven) return inconsistent("run-state-reference-mismatch");
 
     const readRegisteredRow = async (
       resultKind: IdentificationGraphResultKindV1,

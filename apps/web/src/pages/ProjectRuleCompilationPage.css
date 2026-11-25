@@ -1,0 +1,78 @@
+.rule-compilation {
+  container-type: inline-size;
+}
+.rule-compilation-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+  gap: var(--space-5);
+}
+.rule-compilation-layout > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-compilation-layout aside ul {
+  padding: 0;
+  list-style: none;
+}
+.rule-compilation-layout aside .ant-btn,
+.rule-compilation-layout main section .ant-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.rule-compilation-chat {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-compilation-layout main section {
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.rule-compilation-chat {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.rule-compilation-chat h3,
+.rule-compilation-chat p {
+  margin: 0;
+}
+.rule-compilation .ant-select {
+  width: 100%;
+}
+.rule-compilation-form .ant-modal-body {
+  display: grid;
+  gap: var(--space-4);
+}
+.rule-compilation-form label {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.rule-compilation-form .ant-select {
+  width: 100%;
+  min-width: 0;
+}
+.rule-compilation-form .ant-select-selection-item {
+  max-width: 100%;
+}
+@media (max-width: 800px) {
+  .rule-compilation-layout {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width: 50rem) {
+  .rule-compilation-layout {
+    grid-template-columns: 1fr;
+  }
+  .rule-compilation > .page-header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .rule-compilation > .page-header h1 {
+    flex-basis: 100%;
+  }
+}

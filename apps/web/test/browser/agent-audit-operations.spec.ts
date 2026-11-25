@@ -4,6 +4,7 @@
  * 覆盖 design §6 的 Web Scenario：
  *   - 三条业务窄读（Agent 任务、复核与审计、报告导出）对有权主体成立、对纯系统管理员同形失败；
  *   - 六项系统管理动作逐项在浏览器里真实执行并回到目录核对；
+ *   - 公共资料维护资格经管理 UI 授予、撤销，管理员继承资格不提供直接撤销；
  *   - 确认对话框的键盘焦点与零写副作用；
  *   - 授权撤销在同一个账号上关闭已成立的读取；
  *   - Agent 任务读的有界单在途刷新与工程切换后的代次守卫；
@@ -1188,6 +1189,133 @@ test("六项系统管理动作在系统管理员会话里逐项真实执行并�
   const replay = await administrationCommand(page, `${stamp}-suspend`, suspendPayload);
   expect(replay.status).toBe(200);
   expect(replay.body.result.resultRef).toEqual(suspended.body.result.resultRef);
+});
+
+test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真实修订回执与管理员继承不可撤销", async ({
+  page,
+}) => {
+  await loginAdministrator(page, "/ops/access");
+
+  const materialGrantCommands = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !request.url().endsWith("/api/v1/administration/commands"))
+      return;
+    const body = request.postDataJSON();
+    if (body?.payload?.kind === "revise-material-library-grant") materialGrantCommands.push(body);
+  });
+
+  let accounts = await administrationQuery(page, { kind: "accounts", pageSize: 25 });
+  const viewer = accounts.body.result.items.find((item) => item.loginName === server.viewerLogin);
+  expect(viewer, "普通验收账号必须出现在系统目录里").toBeDefined();
+  expect(viewer.materialLibraryAccess).toEqual({ canMaintain: false, inherited: false });
+  const administrator = accounts.body.result.items.find(
+    (item) => item.loginName === server.administratorLogin,
+  );
+  expect(administrator.materialLibraryAccess).toEqual({ canMaintain: true, inherited: true });
+
+  const accountCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "账号", exact: true }) });
+  const viewerRow = accountCard.locator("tbody tr").filter({ hasText: server.viewerLogin });
+  await expect(viewerRow).toHaveCount(1);
+  await expect(viewerRow).toContainText("未授予");
+  const administratorRow = accountCard
+    .locator("tbody tr")
+    .filter({ hasText: server.administratorLogin });
+  await expect(administratorRow).toHaveCount(1);
+  await expect(administratorRow).toContainText("管理员默认");
+  await expect(administratorRow.getByRole("button", { name: /授予维护|撤销授予/ })).toHaveCount(0);
+
+  const dialog = page.getByRole("dialog");
+  await viewerRow.getByRole("button", { name: "授予维护", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(server.viewerLogin);
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(materialGrantCommands).toHaveLength(0);
+
+  const grantResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/api/v1/administration/commands") &&
+      response.request().postDataJSON()?.payload?.kind === "revise-material-library-grant",
+  );
+  await viewerRow.getByRole("button", { name: "授予维护", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
+  const grantResponse = await grantResponsePromise;
+  expect(grantResponse.status()).toBe(200);
+  const grantReceipt = await grantResponse.json();
+  expect(grantReceipt.kind).toBe("succeeded");
+  expect(grantReceipt.result.resultRef).toEqual({
+    entityId: `material-library-grant:${viewer.accountRef.entityId}`,
+    versionId: "1",
+  });
+  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  expect(materialGrantCommands).toHaveLength(1);
+  expect(materialGrantCommands[0].payload).toEqual({
+    kind: "revise-material-library-grant",
+    expectedVersion: "none",
+    accountId: viewer.accountRef.entityId,
+    canMaintain: true,
+  });
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const grantRevision = grantReceipt.result.resultRef;
+  accounts = await administrationQuery(page, { kind: "accounts", pageSize: 25 });
+  expect(
+    accounts.body.result.items.find((item) => item.loginName === server.viewerLogin)
+      .materialLibraryAccess,
+  ).toEqual({ canMaintain: true, inherited: false, revisionRef: grantRevision });
+  await expect(viewerRow.getByRole("button", { name: "撤销授予", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(viewerRow).toContainText("已授予");
+
+  const revokeResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/api/v1/administration/commands") &&
+      response.request().postDataJSON()?.payload?.kind === "revise-material-library-grant",
+  );
+  await viewerRow.getByRole("button", { name: "撤销授予", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(server.viewerLogin);
+  await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
+  const revokeResponse = await revokeResponsePromise;
+  expect(revokeResponse.status()).toBe(200);
+  const revokeReceipt = await revokeResponse.json();
+  expect(revokeReceipt.kind).toBe("succeeded");
+  expect(revokeReceipt.result.resultRef).toEqual({
+    entityId: grantRevision.entityId,
+    versionId: "2",
+  });
+  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  expect(materialGrantCommands).toHaveLength(2);
+  expect(materialGrantCommands[1].payload).toEqual({
+    kind: "revise-material-library-grant",
+    expectedVersion: grantRevision,
+    accountId: viewer.accountRef.entityId,
+    canMaintain: false,
+  });
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  accounts = await administrationQuery(page, { kind: "accounts", pageSize: 25 });
+  expect(
+    accounts.body.result.items.find((item) => item.loginName === server.viewerLogin)
+      .materialLibraryAccess,
+  ).toEqual({
+    canMaintain: false,
+    inherited: false,
+    revisionRef: { entityId: grantRevision.entityId, versionId: "2" },
+  });
+  await expect(viewerRow.getByRole("button", { name: "授予维护", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(viewerRow).toContainText("未授予");
+  await expect(administratorRow.getByRole("button", { name: /授予维护|撤销授予/ })).toHaveCount(0);
 });
 
 test("非系统管理员在系统管理面按无权与不存在同形收口", async ({ page }) => {

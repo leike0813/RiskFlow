@@ -2,12 +2,14 @@ import { z } from "zod";
 
 import {
   AgentTaskRefV1Schema,
+  AgentDomainReviewReferenceV1Schema,
   AgentTaskResultRefV1Schema,
   AgentTaskTypeV1Schema,
   AgentTriggerModeV1Schema,
   AuthorizationContextV1Schema,
   ContractReferenceV1Schema,
   DiagnosticArtifactRefV1Schema,
+  ContentArtifactRefV1Schema,
   ModuleCapabilityV1Schema,
   SourceAccessGrantRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -333,13 +335,30 @@ export const AgentToolLoopGuardStateV1Schema = z.strictObject({
 });
 export type AgentToolLoopGuardStateV1 = z.infer<typeof AgentToolLoopGuardStateV1Schema>;
 
+export const AgentDomainReviewV1Schema = AgentDomainReviewReferenceV1Schema.superRefine(
+  (value, context) => {
+    for (const key of ["candidateArtifactRef", "validationArtifactRef"] as const)
+      if (!ArtifactRefV1Schema.safeParse(value[key]).success)
+        context.addIssue({ code: "custom", path: [key], message: "invalid artifact reference" });
+    if (!ContractReferenceV1Schema.safeParse(value.frozenInputRef).success)
+      context.addIssue({
+        code: "custom",
+        path: ["frozenInputRef"],
+        message: "invalid frozen input reference",
+      });
+  },
+);
+export type AgentDomainReviewV1 = z.infer<typeof AgentDomainReviewV1Schema>;
+
 export const AgentExecutionStateV1Schema = z.strictObject({
   turnNumber: positiveInteger,
   loopNumber: nonNegativeInteger,
   phase: z.enum(["awaiting-model", "awaiting-tool", "awaiting-validation", "turn-finished"]),
   lastTranscriptSequence: nonNegativeInteger,
   currentProjectionRef: ArtifactRefV1Schema.optional(),
+  partialResultRef: ContentArtifactRefV1Schema.optional(),
   guardState: AgentToolLoopGuardStateV1Schema,
+  domainReview: AgentDomainReviewV1Schema.optional(),
 });
 export type AgentExecutionStateV1 = z.infer<typeof AgentExecutionStateV1Schema>;
 
@@ -647,7 +666,10 @@ export const primaryResultFamilyForTask = (
 ): AgentResultFamilyV1 | undefined => {
   if (taskType === "project-rule-compilation" && primaryRef.kind === "project-rule-draft")
     return "project-rule-draft";
-  if (taskType === "source-ingestion" && primaryRef.kind === "content-artifact")
+  if (
+    (taskType === "source-ingestion" || taskType === "rule-fact-extraction") &&
+    primaryRef.kind === "content-artifact"
+  )
     return "content-artifact";
   if (taskType === "assessment-scoring" && primaryRef.kind === "content-artifact")
     return "content-artifact";

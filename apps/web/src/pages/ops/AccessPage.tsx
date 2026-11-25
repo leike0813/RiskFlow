@@ -22,6 +22,7 @@ import {
   prepareDisableSystemAccount,
   prepareOpenSystemProject,
   prepareResetSystemAccountPassword,
+  prepareReviseMaterialLibraryGrant,
   prepareReviseSystemMembership,
   prepareSuspendSystemProject,
   readSystemIdentity,
@@ -122,6 +123,14 @@ type Intent = (
       readonly status: string;
       readonly expectedFacts: readonly string[];
     }
+  | {
+      readonly action: "revise-material-library-grant";
+      readonly commandId: string;
+      readonly target: string;
+      readonly canMaintain: boolean;
+      readonly expectedVersion: VersionRef | "none";
+      readonly expectedFacts: readonly string[];
+    }
 ) & { readonly summary: IntentSummary };
 
 const scopeKey = (ref: KindRef): string =>
@@ -136,6 +145,30 @@ const accountLabel = (displayName: string, loginName: string): string => {
       ? display
       : `${display}（${login}）`;
 };
+
+/**
+ * 公共资料维护资格三态：管理员默认、普通账号显式授予、未授予。
+ *
+ * 默认资格来自系统管理员身份，服务端把默认与显式授予合成同一布尔值；
+ * 页面据 `inherited` 区分二者，不对默认资格提供撤销。
+ */
+const materialAccessLabel = (account: SystemAccountView): string => {
+  const access = account.materialLibraryAccess;
+  if (access === undefined) return "未登记";
+  if (access.inherited) return "管理员默认";
+  return access.canMaintain ? "已授予" : "未授予";
+};
+
+/** 只有显式授予才可撤销；默认资格不在此撤销。 */
+const materialAccessRevocable = (account: SystemAccountView): boolean =>
+  account.materialLibraryAccess !== undefined &&
+  account.materialLibraryAccess.canMaintain &&
+  !account.materialLibraryAccess.inherited;
+
+const materialAccessGrantable = (account: SystemAccountView): boolean =>
+  account.materialLibraryAccess !== undefined &&
+  !account.materialLibraryAccess.canMaintain &&
+  !account.materialLibraryAccess.inherited;
 
 export default function AccessPage() {
   const identity = useSystemRead((signal) => readSystemIdentity(signal), []);
@@ -264,16 +297,23 @@ export default function AccessPage() {
                     expectedVersion: current.expectedVersion,
                     commandId: current.commandId,
                   })
-                : prepareReviseSystemMembership({
-                    projectId: current.projectId,
-                    membershipId: current.membershipId,
-                    expectedVersion: current.expectedVersion,
-                    accountId: current.target,
-                    roles: current.roles,
-                    spatialScopeRefs: current.scopeRefs,
-                    status: current.status,
-                    commandId: current.commandId,
-                  });
+                : current.action === "revise-material-library-grant"
+                  ? prepareReviseMaterialLibraryGrant({
+                      accountId: current.target,
+                      canMaintain: current.canMaintain,
+                      expectedVersion: current.expectedVersion,
+                      commandId: current.commandId,
+                    })
+                  : prepareReviseSystemMembership({
+                      projectId: current.projectId,
+                      membershipId: current.membershipId,
+                      expectedVersion: current.expectedVersion,
+                      accountId: current.target,
+                      roles: current.roles,
+                      spatialScopeRefs: current.scopeRefs,
+                      status: current.status,
+                      commandId: current.commandId,
+                    });
     return {
       confirmationId: `confirm-${request.commandId}`,
       operationId: "system-administration.execute",
@@ -451,6 +491,7 @@ export default function AccessPage() {
                                       <th scope="col">账号</th>
                                       <th scope="col">状态</th>
                                       <th scope="col">首次改密</th>
+                                      <th scope="col">公共资料维护</th>
                                       <th scope="col">重置口令</th>
                                       <th scope="col">操作</th>
                                     </tr>
@@ -471,6 +512,53 @@ export default function AccessPage() {
                                         </td>
                                         <td>
                                           {account.passwordChangeRequired ? "需改密" : "无需改密"}
+                                        </td>
+                                        <td>
+                                          <div>{materialAccessLabel(account)}</div>
+                                          {materialAccessGrantable(account) ||
+                                          materialAccessRevocable(account) ? (
+                                            <button
+                                              type="button"
+                                              className="op-btn"
+                                              disabled={!can("revise-material-library-grant")}
+                                              title={actionHint("revise-material-library-grant")}
+                                              onClick={() => {
+                                                const access = account.materialLibraryAccess;
+                                                if (access === undefined) return;
+                                                const revoke = access.canMaintain;
+                                                ask({
+                                                  action: "revise-material-library-grant",
+                                                  commandId: newCommandId(
+                                                    "revise-material-library-grant",
+                                                  ),
+                                                  target: account.accountRef.entityId,
+                                                  canMaintain: !revoke,
+                                                  expectedVersion: access.revisionRef ?? "none",
+                                                  summary: {
+                                                    action: revoke
+                                                      ? "撤销公共资料维护资格"
+                                                      : "授予公共资料维护资格",
+                                                    target: `账号 ${accountLabel(account.displayName, account.loginName)}`,
+                                                    impact: revoke
+                                                      ? "撤销后该账号不再具备系统范围公共资料的维护资格；已发布资料与工程采用关系不受影响。"
+                                                      : "授予后该账号可维护系统范围公共资料；公共资料仍按资料项自身的可见范围判定。",
+                                                  },
+                                                  expectedFacts: [
+                                                    `对象：账号 ${account.loginName}`,
+                                                    `精确标识：${account.accountRef.entityId}`,
+                                                    `当前资格：${materialAccessLabel(account)}`,
+                                                    `当前授予修订：${access.revisionRef === undefined ? "无（首次授予）" : `${access.revisionRef.entityId} · ${access.revisionRef.versionId}`}`,
+                                                    `预计结果：${revoke ? "该账号不再具有公共资料维护资格" : "该账号获得公共资料维护资格"}`,
+                                                    "副作用：重复提交同一命令标识不重复生效；陈旧修订由服务端判定拒绝",
+                                                  ],
+                                                });
+                                              }}
+                                            >
+                                              {materialAccessRevocable(account)
+                                                ? "撤销授予"
+                                                : "授予维护"}
+                                            </button>
+                                          ) : null}
                                         </td>
                                         <td>
                                           {resetAccountId === account.accountRef.entityId ? (
@@ -589,6 +677,14 @@ export default function AccessPage() {
                                     label: `账号 ${index + 1}`,
                                     value: `${account.accountRef.entityId} · ${account.accountRef.versionId}`,
                                   },
+                                  ...(account.materialLibraryAccess?.revisionRef === undefined
+                                    ? []
+                                    : [
+                                        {
+                                          label: `账号 ${index + 1} 公共资料维护授予`,
+                                          value: `${account.materialLibraryAccess.revisionRef.entityId} · ${account.materialLibraryAccess.revisionRef.versionId}`,
+                                        },
+                                      ]),
                                 ])}
                               />
                             </>

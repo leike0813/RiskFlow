@@ -4,7 +4,6 @@ import {
   AuthorizationContextRefV1Schema,
   ContractReferenceV1Schema,
   DiagnosticArtifactRefV1Schema,
-  DomainEventRefV1Schema,
 } from "@riskflow/contracts/ports";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
@@ -59,13 +58,7 @@ export const AtomicCommitV1Schema = z.strictObject({
 });
 export type AtomicCommitV1 = z.infer<typeof AtomicCommitV1Schema>;
 
-export const AtomicCommitReceiptV1Schema = z.strictObject({
-  resultRef: ContractReferenceV1Schema,
-  auditEntryId: IdentifierSchema,
-  eventRefs: z.array(DomainEventRefV1Schema),
-  replayed: z.boolean(),
-});
-export type AtomicCommitReceiptV1 = z.infer<typeof AtomicCommitReceiptV1Schema>;
+export { AtomicCommitReceiptV1Schema, type AtomicCommitReceiptV1 } from "@riskflow/contracts/ports";
 
 export const OutboxDeliveryPolicyV1Schema = z
   .strictObject({

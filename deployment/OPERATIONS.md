@@ -212,4 +212,8 @@ node scripts/deployment/reproject-retrieval.mjs --job /受限目录/reprojection
 
 # 本机 MinerU 固定服务
 
+首次基础配置发布可按[部署说明](../docs/operations/deployment.md)登记治理准备绑定；需要首个工序模型的真实资料依据时显式开启 `enableSourcePreparation`，先完成原C15清洗，再沿C07/C16发布。默认纯治理不创建清洗任务，准备成功不能替代完整绑定就绪。切换前保存具体候选及恢复命令，保留原数据库、账号、资料、任务和审核历史。
+
+历史服务记录不替代当前健康与协议取证。新实例必须显式配置 `documentConversion.mineru` 才能解析 PDF/图片/DOCX；原件网页预览独立于该服务。静态 Web 服务须正确提供构建中的 JavaScript worker、`pdfjs/` 字体、CMap 和 wasm 资源，不得将模块 worker 以通用二进制类型提供，或把资源请求回落为 SPA HTML。配置后通过原处理入口重试同一原件，保留既有失败和成功解析历史。
+
 本机可复用服务已部署，见 [MinerU 服务操作说明](mineru/README.md)。独立Docker镜像和持久化目录保留模型及结果，GPU实例健康运行于回环18000，CPU对照实例18001已停止；小模型固定ONNX/CPU，专用VLM显式使用Vulkan或CPU。五格式与五页扫描件的CPU/P4 Vulkan质量和性能实测、重启及重启后转换已通过，证据见[本机报告](../references/acceptance/mineru-v2/local-benchmark-report.md)。启停通过Compose，镜像/模型准备与真实smoke分开执行；停止或重建服务不删除模型和历史结果。

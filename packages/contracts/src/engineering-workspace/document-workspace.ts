@@ -3,14 +3,27 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   MaterialParseResultRefV1Schema,
+  MaterialOriginalRefV1Schema,
+  VersionReferenceSchema,
 } from "../common/index.js";
 import {
   SourceVersionRefV1Schema,
   ContentArtifactRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
+  KnowledgeReleaseRefV1Schema,
 } from "../ports/index.js";
 import { SourceWorkspaceMetadataV1Schema } from "./source-metadata.js";
-import { MaterialMetadataInputV1Schema } from "../materials/index.js";
+import {
+  MaterialMetadataInputV1Schema,
+  MaterialPlacementActionV1Schema,
+  MaterialParseCorrectionActionV1Schema,
+  MaterialItemV1Schema,
+  MaterialOriginalV1Schema,
+  MaterialMetadataRevisionV1Schema,
+  MaterialParseResultV1Schema,
+  MaterialPlacementV1Schema,
+  MaterialPublicationV1Schema,
+} from "../materials/index.js";
 export {
   SourceWorkspaceMetadataV1Schema,
   type SourceWorkspaceMetadataV1,
@@ -78,21 +91,24 @@ const importFile = SourceImportItemV1Schema.pick({
     )
       context.addIssue({ code: "custom", path: ["mediaType"], message: "unsupported file type" });
   });
+const stageImportFile = z.strictObject({
+  kind: z.literal("stage-file"),
+  batchId: IdentifierSchema,
+  itemId: IdentifierSchema,
+  contentBase64: z
+    .string()
+    .min(4)
+    .max(4 * Math.ceil(SOURCE_FILE_MAX_BYTES_V1 / 3)),
+});
 export const SourceImportCommandPayloadV1Schema = z.discriminatedUnion("kind", [
+  MaterialPlacementActionV1Schema,
+  MaterialParseCorrectionActionV1Schema,
   z.strictObject({
     kind: z.literal("create-batch"),
     batchId: IdentifierSchema,
     files: z.array(importFile).min(1).max(50),
   }),
-  z.strictObject({
-    kind: z.literal("stage-file"),
-    batchId: IdentifierSchema,
-    itemId: IdentifierSchema,
-    contentBase64: z
-      .string()
-      .min(4)
-      .max(4 * Math.ceil(SOURCE_FILE_MAX_BYTES_V1 / 3)),
-  }),
+  stageImportFile,
   z.strictObject({
     kind: z.literal("update-items"),
     ...batchTarget,
@@ -143,11 +159,91 @@ export const SourceImportResultV1Schema = z.strictObject({
       nextCursor: text.optional(),
     }),
     z.strictObject({ kind: z.literal("revision"), sourceVersionRef: SourceVersionRefV1Schema }),
+    z.strictObject({
+      kind: z.literal("material-revision"),
+      resultRef: z.strictObject({
+        kind: z.enum(["material-placement", "material-parse-correction"]),
+        reference: VersionReferenceSchema,
+      }),
+    }),
   ]),
 });
 export type SourceImportResultV1 = z.infer<typeof SourceImportResultV1Schema>;
 
+const materialImportFile = importFile.safeExtend({
+  category: z.enum(["standard", "reference"]).default("reference"),
+  metadata: MaterialMetadataInputV1Schema.optional(),
+});
+export const MaterialImportCommandV1Schema = z.strictObject({
+  ...commandEnvelope,
+  payload: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("create-batch"),
+      batchId: IdentifierSchema,
+      files: z.array(materialImportFile).min(1).max(SOURCE_IMPORT_LIMITS_V1.maxFiles),
+    }),
+    stageImportFile,
+    z.strictObject({ kind: z.literal("retry-items"), ...batchTarget, itemIds }),
+    z.strictObject({ kind: z.literal("parse-original"), originalRef: MaterialOriginalRefV1Schema }),
+  ]),
+});
+export type MaterialImportCommandV1 = z.infer<typeof MaterialImportCommandV1Schema>;
+export const MaterialImportQueryV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("list"),
+    cursor: text.optional(),
+    limit: z.number().int().min(1).max(50).default(50),
+  }),
+  z.strictObject({ kind: z.literal("batch"), batchId: IdentifierSchema }),
+]);
+export type MaterialImportQueryV1 = z.infer<typeof MaterialImportQueryV1Schema>;
+export const MaterialImportItemV1Schema = SourceImportItemV1Schema.pick({
+  itemId: true,
+  fileName: true,
+  mediaType: true,
+  byteLength: true,
+  status: true,
+  uploaded: true,
+  error: true,
+}).extend({
+  category: z.enum(["standard", "reference"]),
+  metadata: MaterialMetadataInputV1Schema,
+  materialId: IdentifierSchema.optional(),
+  originalRef: MaterialOriginalRefV1Schema.optional(),
+  parseResultRef: MaterialParseResultRefV1Schema.optional(),
+});
+export const MaterialImportBatchV1Schema = SourceImportBatchV1Schema.omit({ items: true }).extend({
+  items: z.array(MaterialImportItemV1Schema).max(SOURCE_IMPORT_LIMITS_V1.maxFiles),
+});
+export type MaterialImportBatchV1 = z.infer<typeof MaterialImportBatchV1Schema>;
+export const MaterialImportResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("batch"), batch: MaterialImportBatchV1Schema }),
+  z.strictObject({
+    kind: z.literal("batches"),
+    items: z.array(MaterialImportBatchV1Schema).max(50),
+    nextCursor: text.optional(),
+  }),
+  z.strictObject({ kind: z.literal("parse"), parseResult: MaterialParseResultV1Schema }),
+]);
+export type MaterialImportResultV1 = z.infer<typeof MaterialImportResultV1Schema>;
+export interface MaterialImportsPortV1 {
+  execute(input: {
+    sessionToken: string;
+    command: MaterialImportCommandV1;
+  }): Promise<MaterialImportResultV1>;
+  read(input: {
+    sessionToken: string;
+    invocationId: string;
+    query: MaterialImportQueryV1;
+  }): Promise<MaterialImportResultV1>;
+}
+
 const sourceTarget = { sourceVersionRef: SourceVersionRefV1Schema };
+const pagedSourceTarget = {
+  ...sourceTarget,
+  cursor: z.string().min(1).optional(),
+  limit: z.number().int().min(1).max(50).default(50),
+};
 export const SourceDocumentQueryV1Schema = z.strictObject({
   queryId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
@@ -167,6 +263,12 @@ export const SourceDocumentQueryV1Schema = z.strictObject({
       kind: z.literal("metadata"),
       ...sourceTarget,
       metadataRevision: z.number().int().positive().optional(),
+    }),
+    z.strictObject({ kind: z.literal("parses"), ...pagedSourceTarget }),
+    z.strictObject({
+      kind: z.literal("rule-usage"),
+      ...pagedSourceTarget,
+      parseResultRef: MaterialParseResultRefV1Schema,
     }),
     z.strictObject({
       kind: z.literal("content"),
@@ -219,6 +321,51 @@ export const SourceDocumentBlockV1Schema = z.strictObject({
     .optional(),
 });
 export type SourceDocumentBlockV1 = z.infer<typeof SourceDocumentBlockV1Schema>;
+
+export const MaterialDocumentQueryV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("metadata") }),
+  z.strictObject({ kind: z.literal("original") }),
+  z.strictObject({
+    kind: z.literal("parses"),
+    cursor: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(50),
+  }),
+  z.strictObject({
+    kind: z.literal("content"),
+    parseResultId: IdentifierSchema,
+    parseResultVersionId: IdentifierSchema,
+    cursor: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(50),
+    sourceSegmentId: IdentifierSchema.optional(),
+    tableId: IdentifierSchema.optional(),
+    rowOffset: z.number().int().nonnegative().optional(),
+  }),
+]);
+export type MaterialDocumentQueryV1 = z.infer<typeof MaterialDocumentQueryV1Schema>;
+export const MaterialDocumentResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("metadata"),
+    original: MaterialOriginalV1Schema,
+    item: MaterialItemV1Schema,
+    metadata: MaterialMetadataRevisionV1Schema,
+    currentParse: MaterialParseResultV1Schema.optional(),
+    publication: MaterialPublicationV1Schema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("parses"),
+    items: z.array(MaterialParseResultV1Schema).max(50),
+    nextCursor: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("content"),
+    originalRef: MaterialOriginalV1Schema.shape.originalRef,
+    parseResultRef: MaterialParseResultRefV1Schema,
+    blocks: z.array(SourceDocumentBlockV1Schema).max(50),
+    totalBlocks: z.number().int().nonnegative(),
+    nextCursor: z.string().min(1).optional(),
+  }),
+]);
+export type MaterialDocumentResultV1 = z.infer<typeof MaterialDocumentResultV1Schema>;
 export const SourceDocumentLibraryItemV1Schema = z.strictObject({
   sourceItemId: IdentifierSchema,
   revision: z.number().int().positive(),
@@ -249,7 +396,38 @@ export const SourceDocumentResultV1Schema = z.strictObject({
       items: z.array(SourceDocumentLibraryItemV1Schema).max(50),
       nextCursor: text.optional(),
     }),
-    z.strictObject({ kind: z.literal("metadata"), item: SourceDocumentLibraryItemV1Schema }),
+    z.strictObject({
+      kind: z.literal("metadata"),
+      item: SourceDocumentLibraryItemV1Schema,
+      material: z
+        .strictObject({
+          item: MaterialItemV1Schema,
+          original: MaterialOriginalV1Schema,
+          placement: MaterialPlacementV1Schema.optional(),
+        })
+        .optional(),
+    }),
+    z.strictObject({
+      kind: z.literal("parses"),
+      originalRef: MaterialOriginalRefV1Schema,
+      items: z.array(MaterialParseResultV1Schema).max(50),
+      nextCursor: z.string().min(1).optional(),
+    }),
+    z.strictObject({
+      kind: z.literal("rule-usage"),
+      originalRef: MaterialOriginalRefV1Schema,
+      parseResultRef: MaterialParseResultRefV1Schema,
+      items: z
+        .array(
+          z.strictObject({
+            releaseRef: KnowledgeReleaseRefV1Schema,
+            scopeId: IdentifierSchema,
+            ruleIds: z.array(IdentifierSchema).max(10000),
+          }),
+        )
+        .max(50),
+      nextCursor: z.string().min(1).optional(),
+    }),
     z.strictObject({
       kind: z.literal("content"),
       sourceVersionRef: SourceVersionRefV1Schema,

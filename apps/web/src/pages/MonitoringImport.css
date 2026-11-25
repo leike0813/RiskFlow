@@ -18,6 +18,14 @@
   margin-bottom: var(--space-3);
 }
 
+.mjimp-delivery-receipt {
+  margin-top: var(--space-4);
+}
+
+.mjimp-delivery-receipt .ant-table-wrapper {
+  margin-top: var(--space-3);
+}
+
 .mjimp-selected-source,
 .mjimp-section-heading {
   justify-content: space-between;

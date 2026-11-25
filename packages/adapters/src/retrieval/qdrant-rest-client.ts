@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   HYBRID_RETRIEVAL_SCHEMA_VERSION_V1,
   RETRIEVAL_BM25_VECTOR_NAME_V1,
@@ -10,6 +12,7 @@ import {
   RetrievalProjectionObservationV2Schema,
   retrievalCollectionNameFor,
   retrievalSharedCollectionNameFor,
+  rrfContribution,
   type HybridRetrievalFailureCodeV1,
   type HybridRetrievalPolicyV1,
   type RetrievalGenerationRefV1,
@@ -214,15 +217,38 @@ const payloadFor = (
 const routeHitsAt = (
   body: unknown,
   detailCode: string,
-): readonly { readonly pointId: string; readonly rank: number; readonly score: number }[] =>
-  queryPointsAt(body, detailCode).map((point, index) => {
-    const record = recordAt(point, detailCode);
-    return {
-      pointId: pointIdAt(record["id"], detailCode),
-      rank: index + 1,
-      score: finiteNumberAt(record["score"], detailCode),
-    };
-  });
+  shared: boolean,
+  payloads: Map<string, RetrievalPointPayloadV1 | RetrievalPointPayloadV2>,
+  lowerScoreFirst = false,
+): readonly { readonly pointId: string; readonly rank: number; readonly score: number }[] => {
+  const seen = new Set<string>();
+  return queryPointsAt(body, detailCode)
+    .map((point) => {
+      const record = recordAt(point, detailCode);
+      const pointId = pointIdAt(record["id"], detailCode);
+      const payload = (
+        shared ? RetrievalPointPayloadV2Schema : RetrievalPointPayloadV1Schema
+      ).safeParse(record["payload"]);
+      if (!payload.success) throw invalidResponse(`${detailCode}-payload`);
+      if (seen.has(pointId)) throw invalidResponse(`${detailCode}-duplicate-point`);
+      seen.add(pointId);
+      const previous = payloads.get(pointId);
+      if (previous !== undefined && !isDeepStrictEqual(previous, payload.data)) {
+        throw new QdrantRetrievalProjectionError({
+          code: "FUSION_RECONCILIATION_FAILED",
+          detailCode: "route-payload-mismatch",
+        });
+      }
+      payloads.set(pointId, payload.data);
+      return { pointId, score: finiteNumberAt(record["score"], detailCode) };
+    })
+    .sort(
+      (a, b) =>
+        (lowerScoreFirst ? a.score - b.score : b.score - a.score) ||
+        a.pointId.localeCompare(b.pointId, "en"),
+    )
+    .map((hit, index) => ({ ...hit, rank: index + 1 }));
+};
 
 interface WireResponse {
   readonly status: number;
@@ -444,8 +470,7 @@ export class QdrantRetrievalProjection
       query: { nearest: [...input.queryDenseVector] },
       using: policy.dense.vectorName,
       limit: policy.densePrefetchLimit,
-      // 过滤必须同时进入每个 prefetch：融合路径下顶层 filter 不约束各路候选，
-      // 否则无权/跨代际点会占满召回窗口（design D6 候选收窄）。
+      // 两路使用同一可见范围，避免无权或跨代际点占用召回窗口。
       filter,
     };
     const bm25Request = {
@@ -455,66 +480,53 @@ export class QdrantRetrievalProjection
       filter,
     };
 
-    // 耗时只覆盖服务端 RRF 请求本身；p95 门禁以该样本计量（design D11）。
     const started = performance.now();
-    const fusedResponse = await this.#send({
-      method: "POST",
-      path,
-      body: {
-        prefetch: [denseRequest, bm25Request],
-        query: {
-          rrf: { k: policy.rrf.k, weights: [policy.rrf.denseWeight, policy.rrf.bm25Weight] },
-        },
-        limit: policy.topK,
-        with_payload: true,
-        filter,
-      },
-      timeoutMs: policy.projectionTimeoutMs,
-    });
-    const fusedQueryDurationMs = Math.max(0, performance.now() - started);
-
-    const denseResponse = await this.#send({
-      method: "POST",
-      path,
-      body: { ...denseRequest, with_payload: false },
-      timeoutMs: policy.projectionTimeoutMs,
-    });
-    const bm25Response = await this.#send({
-      method: "POST",
-      path,
-      body: { ...bm25Request, with_payload: false },
-      timeoutMs: policy.projectionTimeoutMs,
-    });
-
-    const fused = queryPointsAt(fusedResponse.body, "fused-points").map((point, index) => {
-      const record = recordAt(point, "fused-points");
-      const payload = (
-        shared ? RetrievalPointPayloadV2Schema : RetrievalPointPayloadV1Schema
-      ).safeParse(record["payload"]);
-      if (!payload.success) throw invalidResponse("fused-payload");
-      return {
-        pointId: pointIdAt(record["id"], "fused-points"),
-        rank: index + 1,
-        score: finiteNumberAt(record["score"], "fused-points"),
-        payload: payload.data,
-      };
-    });
-    const denseRoute = routeHitsAt(denseResponse.body, "dense-route");
-    const bm25Route = routeHitsAt(bm25Response.body, "bm25-route");
-
-    // 融合命中必须能被至少一路名次解释；否则不返回部分结果（design D7）。
-    const routedPointIds = new Set([
-      ...denseRoute.map((hit) => hit.pointId),
-      ...bm25Route.map((hit) => hit.pointId),
+    const [denseResponse, bm25Response] = await Promise.all([
+      this.#send({
+        method: "POST",
+        path,
+        body: { ...denseRequest, with_payload: true },
+        timeoutMs: policy.projectionTimeoutMs,
+      }),
+      this.#send({
+        method: "POST",
+        path,
+        body: { ...bm25Request, with_payload: true },
+        timeoutMs: policy.projectionTimeoutMs,
+      }),
     ]);
-    for (const hit of fused) {
-      if (!routedPointIds.has(hit.pointId)) {
-        throw new QdrantRetrievalProjectionError({
-          code: "FUSION_RECONCILIATION_FAILED",
-          detailCode: "fused-hit-missing-from-routes",
-        });
+    const payloads = new Map<string, RetrievalPointPayloadV1 | RetrievalPointPayloadV2>();
+    const denseRoute = routeHitsAt(
+      denseResponse.body,
+      "dense-route",
+      shared,
+      payloads,
+      policy.dense.distance === "euclid",
+    );
+    const bm25Route = routeHitsAt(bm25Response.body, "bm25-route", shared, payloads);
+    const scores = new Map<string, number>();
+    // Qdrant weighted RRF 的参数语义不同；与领域复验共用唯一公式。
+    for (const [route, weight] of [
+      [denseRoute, policy.rrf.denseWeight],
+      [bm25Route, policy.rrf.bm25Weight],
+    ] as const) {
+      for (const hit of route) {
+        scores.set(
+          hit.pointId,
+          (scores.get(hit.pointId) ?? 0) + rrfContribution(weight, policy.rrf.k, hit.rank),
+        );
       }
     }
+    const fused = [...scores]
+      .sort(([aId, aScore], [bId, bScore]) => bScore - aScore || aId.localeCompare(bId, "en"))
+      .slice(0, policy.topK)
+      .map(([pointId, score], index) => ({
+        pointId,
+        score,
+        rank: index + 1,
+        payload: payloads.get(pointId)!,
+      }));
+    const fusedQueryDurationMs = Math.max(0, performance.now() - started);
 
     const result = {
       collectionName: input.collectionName,

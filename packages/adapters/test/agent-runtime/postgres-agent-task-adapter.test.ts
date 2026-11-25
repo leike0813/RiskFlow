@@ -221,6 +221,103 @@ it("only claims task types registered by the current host before queue paginatio
   }
 }, 120_000);
 
+it("only claims tasks inside the deployment claim scope before queue pagination", async () => {
+  const fixture = await startArtifactFixture();
+  const options = {
+    db: fixture.runtime.db,
+    transactionUnit: fixture.transactionUnit,
+    artifactStore: fixture.store,
+    referenceGuard: fixture.registry,
+    // 固定时钟让队列顺序只由 agent_task_id 决定，授权项落在未授权队列之后。
+    now: () => "2030-01-01T00:00:00.000Z",
+  };
+  const shared = new PostgresAgentTaskAdapter({ ...options, registry: definition });
+  const scoped = new PostgresAgentTaskAdapter({
+    ...options,
+    registry: definition,
+    claimScope: [{ taskType: "data-cleaning", projectIds: ["project-2"] }],
+  });
+  const closedScope = new PostgresAgentTaskAdapter({
+    ...options,
+    registry: definition,
+    claimScope: [],
+  });
+  const unregisteredScope = new PostgresAgentTaskAdapter({
+    ...options,
+    registry: new AgentTaskDefinitionRegistry([cleaningDefinition]),
+    claimScope: [{ taskType: "calibration-suggestion", projectIds: ["project-2"] }],
+  });
+  try {
+    const start = async (commandId: string, projectId: string, taskType: AgentTaskTypeV1) => {
+      const started = await shared.startTask({
+        ...startCommand,
+        commandId,
+        idempotencyKey: commandId,
+        projectId,
+        authorization: { ...authorization, projectId },
+        payload: { ...startCommand.payload, taskType },
+      });
+      expect(started.kind).toBe("succeeded");
+      if (started.kind !== "succeeded") throw new Error(commandId);
+      return started.result.agentTaskRef;
+    };
+    // 33 条同类型跨工程任务排在授权项之前，仍不得挤掉分页窗口里的合法任务。
+    const unauthorizedRefs: AgentTaskRefV1[] = [];
+    for (let index = 0; index < 33; index += 1)
+      unauthorizedRefs.push(
+        await start(`a-unauthorized-project-${index}`, "project-1", "data-cleaning"),
+      );
+    const otherTypeRef = await start("a-unauthorized-type", "project-2", "calibration-suggestion");
+    const wantedRef = await start("z-authorized", "project-2", "data-cleaning");
+
+    const claim = await scoped.claim({
+      workerId: "scoped-host",
+      leaseDurationMs: 30_000,
+      now: "2030-01-01T00:00:01.000Z",
+    });
+    expect(claim?.task.envelope.agentTaskRef).toEqual(wantedRef);
+    expect(claim?.task.envelope.projectId).toBe("project-2");
+
+    const unauthorizedIds = [...unauthorizedRefs, otherTypeRef].map(
+      (ref) => ref.reference.entityId,
+    );
+    for (const ref of [...unauthorizedRefs, otherTypeRef])
+      expect((await shared.getTask(ref))?.state.status).toBe("pending");
+    expect(
+      await fixture.runtime.db
+        .selectFrom("business.agent_task_attempts")
+        .selectAll()
+        .where("agent_task_id", "in", unauthorizedIds)
+        .execute(),
+    ).toEqual([]);
+
+    expect(
+      await closedScope.claim({
+        workerId: "closed-host",
+        leaseDurationMs: 30_000,
+        now: "2030-01-01T00:00:02.000Z",
+      }),
+    ).toBeUndefined();
+    expect(
+      await unregisteredScope.claim({
+        workerId: "unregistered-host",
+        leaseDurationMs: 30_000,
+        now: "2030-01-01T00:00:03.000Z",
+      }),
+    ).toBeUndefined();
+
+    // 未设置范围时行为不变：跨工程任务照常被领取。
+    const unscoped = await shared.claim({
+      workerId: "unscoped-host",
+      leaseDurationMs: 30_000,
+      now: "2030-01-01T00:00:04.000Z",
+    });
+    expect(unscoped?.task.envelope.projectId).toBe("project-1");
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);
+
 describe("postgres agent runtime adapter", () => {
   let fixture: ArtifactTestFixture;
   let adapter: PostgresAgentTaskAdapter;
@@ -2627,8 +2724,18 @@ describe("postgres agent runtime adapter V2 execution", () => {
     maxConcurrentActions: 1,
     maxWallClockMs: 60_000,
   };
+  // 合成 rule-fact-extraction 定义只替换任务类型；预算、工具与 schema 引用保持同源。
+  const ruleFactDefinition: AgentTaskDefinitionV1 = {
+    ...cleaningDefinition,
+    metadata: {
+      ...cleaningDefinition.metadata,
+      definitionRef: ref("rule-fact-extraction-definition"),
+      taskType: "rule-fact-extraction",
+    },
+  };
   const registry = new AgentTaskDefinitionRegistry([
     { ...cleaningDefinition, budgetPolicy: v2Policy },
+    { ...ruleFactDefinition, budgetPolicy: v2Policy },
   ]);
 
   beforeAll(async () => {
@@ -2646,7 +2753,11 @@ describe("postgres agent runtime adapter V2 execution", () => {
     await fixture?.close();
   });
 
-  const putArtifact = async (artifactId: string, purposeCode: string) => {
+  const putArtifact = async (
+    artifactId: string,
+    purposeCode: string,
+    artifactKind = "diagnostic",
+  ) => {
     const command = ArtifactPutCommandV1Schema.parse({
       schemaVersion: "1",
       commandId: `put-${artifactId}`,
@@ -2657,7 +2768,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
       authorization,
       requiredCapability: "agent-task.start",
       artifactId,
-      artifactKind: "diagnostic",
+      artifactKind,
       purposeCode,
       mediaType: "application/json",
       parentArtifactRefs: [],
@@ -2675,12 +2786,12 @@ describe("postgres agent runtime adapter V2 execution", () => {
     return result.artifactRef;
   };
 
-  const startTask = async (commandId: string) => {
+  const startTask = async (commandId: string, taskType: AgentTaskTypeV1 = "data-cleaning") => {
     const started = await adapter.startTask({
       ...startCommand,
       commandId,
       idempotencyKey: commandId,
-      payload: { ...startCommand.payload, budgetPolicyRef: v2Policy.policyRef },
+      payload: { ...startCommand.payload, taskType, budgetPolicyRef: v2Policy.policyRef },
     });
     expect(started.kind).toBe("succeeded");
     if (started.kind !== "succeeded") throw new Error(commandId);
@@ -2715,6 +2826,335 @@ describe("postgres agent runtime adapter V2 execution", () => {
   };
 
   const guardState = { interactions: [] };
+
+  /**
+   * 领域复核等待：旧 C07 复核任务与新 input-required 补充等待共用同一条租约事务，
+   * 审计写失败时等待状态、租约释放、部分结果与用量必须一起回滚。
+   */
+  const domainReviewCases = [
+    [
+      "旧C07复核任务",
+      {
+        taskType: "data-cleaning",
+        commandId: "v2-domain-review-c07",
+        workerId: "worker-domain-review-c07",
+        branch: "c07",
+        expectation: "waited",
+      },
+    ],
+    [
+      "新补充输入等待",
+      {
+        taskType: "rule-fact-extraction",
+        commandId: "v2-domain-review-input",
+        workerId: "worker-domain-review-input",
+        branch: "input-required",
+        expectation: "waited",
+      },
+    ],
+    [
+      "非规则事实任务的部分结果等待",
+      {
+        taskType: "data-cleaning",
+        commandId: "v2-domain-review-wrong-type",
+        workerId: "worker-domain-review-wrong-type",
+        branch: "input-required",
+        expectation: "rejected",
+      },
+    ],
+    [
+      "用户文字补充恢复",
+      {
+        taskType: "rule-fact-extraction",
+        commandId: "v2-domain-review-text",
+        workerId: "worker-domain-review-text",
+        branch: "input-required",
+        expectation: "waited",
+        typed: true,
+      },
+    ],
+  ] as const;
+
+  const attemptStatuses = (taskRef: AgentTaskRefV1) =>
+    fixture.runtime.db
+      .selectFrom("business.agent_task_attempts")
+      .select("status")
+      .where("agent_task_id", "=", taskRef.reference.entityId)
+      .execute();
+
+  it.each(domainReviewCases)(
+    "领域复核等待（%s）持久化精确候选，错误绑定不释放租约且原用量不变",
+    async (_name, testCase) => {
+      const taskRef = await startTask(testCase.commandId, testCase.taskType);
+      const claim = await claimTask(testCase.workerId, "2030-01-01T10:00:01.000Z");
+      expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
+      const base = { taskRef, workerId: claim.workerId, leaseToken: claim.leaseToken };
+      const started = await adapter.saveExecution({
+        ...base,
+        execution: {
+          turnNumber: 1,
+          loopNumber: 1,
+          phase: "turn-finished",
+          lastTranscriptSequence: 0,
+          guardState,
+        },
+        entries: [],
+        expectedSequence: 0,
+        now: "2030-01-01T10:00:02.000Z",
+      });
+      const candidateArtifactRef = await putArtifact(
+        testCase.commandId + "-candidate",
+        "agent-candidate",
+        "content",
+      );
+      const incrementArtifactRef = await putArtifact(
+        testCase.commandId + "-increment",
+        "agent-increment",
+      );
+      const validationArtifactRef = await putArtifact(
+        testCase.commandId + "-validation",
+        "agent-validation",
+      );
+      const partialResultRef =
+        testCase.branch === "input-required"
+          ? {
+              kind: "content-artifact" as const,
+              reference: (
+                await putArtifact(
+                  testCase.commandId + "-partial",
+                  "knowledge-modeling.rule-runtime-facts",
+                  "content",
+                )
+              ).reference,
+            }
+          : undefined;
+      await adapter.recordCandidate({
+        ...base,
+        candidate: {
+          schemaVersion: "1",
+          taskRef,
+          candidateVersion: 1,
+          parentCandidateVersion: 0,
+          candidateArtifactRef,
+          incrementArtifactRef,
+          validation: {
+            schemaVersion: "1",
+            disposition: "accepted",
+            items: [],
+            validationArtifactRef,
+            validatedAt: ARTIFACT_TEST_TIMESTAMP,
+          },
+          disposition: "accepted",
+          createdAt: "2030-01-01T10:00:02.000Z",
+        },
+      });
+      const review =
+        partialResultRef === undefined
+          ? {
+              reviewTaskRef: {
+                kind: "review-task" as const,
+                reference: ref(testCase.commandId + "-review"),
+                reviewType: "rule-facts" as const,
+                targetRef: { ...candidateArtifactRef, kind: "content-artifact" as const },
+                waitingRunRef: claim.task.envelope.parentRunRef,
+              },
+              candidateArtifactRef,
+              candidateVersion: 1,
+              validationArtifactRef,
+              frozenInputRef: claim.task.envelope.frozenInputRef,
+            }
+          : {
+              kind: "input-required" as const,
+              candidateArtifactRef,
+              candidateVersion: 1,
+              validationArtifactRef,
+              frozenInputRef: claim.task.envelope.frozenInputRef,
+              partialResultRef,
+            };
+      if (testCase.expectation === "rejected") {
+        // 部分结果等待只允许 rule-fact-extraction 任务；其它绑定都成立时仍必须被拒。
+        await expect(
+          adapter.markDomainReviewWaiting({
+            ...base,
+            review,
+            now: "2030-01-01T10:00:03.000Z",
+          }),
+        ).rejects.toThrow();
+        const rejected = await adapter.getTask(taskRef);
+        expect(rejected?.state.status).toBe("running");
+        expect(rejected?.execution?.domainReview).toBeUndefined();
+        expect(rejected?.execution?.partialResultRef).toBeUndefined();
+        expect(rejected?.budgetLedger).toEqual(started.budgetLedger);
+        expect(await attemptStatuses(taskRef)).toEqual([{ status: "active" }]);
+        await closeTask(taskRef, claim, "2030-01-01T10:00:04.000Z");
+        return;
+      }
+      await expect(
+        adapter.markDomainReviewWaiting({
+          ...base,
+          review: { ...review, candidateVersion: 2 },
+          now: "2030-01-01T10:00:03.000Z",
+        }),
+      ).rejects.toThrow();
+      const beforeWait = await adapter.getTask(taskRef);
+      expect(beforeWait?.state.status).toBe("running");
+      expect(beforeWait?.execution?.domainReview).toBeUndefined();
+      expect(beforeWait?.execution?.partialResultRef).toBeUndefined();
+      expect(await attemptStatuses(taskRef)).toEqual([{ status: "active" }]);
+      await fixture.postgres.adminPool.query(
+        "ALTER TABLE audit.entries ADD CONSTRAINT test_domain_review_audit_failure CHECK (action <> 'agent-task.domain-review-wait') NOT VALID",
+      );
+      try {
+        await expect(
+          adapter.markDomainReviewWaiting({ ...base, review, now: "2030-01-01T10:00:04.000Z" }),
+        ).rejects.toThrow();
+        const rolledBack = await adapter.getTask(taskRef);
+        expect(rolledBack?.state.status).toBe("running");
+        expect(rolledBack?.execution?.domainReview).toBeUndefined();
+        expect(rolledBack?.execution?.partialResultRef).toBeUndefined();
+        expect(rolledBack?.budgetLedger).toEqual(started.budgetLedger);
+        // 租约释放与等待写入同事务，审计失败后 attempt 必须仍可续办。
+        expect(await attemptStatuses(taskRef)).toEqual([{ status: "active" }]);
+      } finally {
+        await fixture.postgres.adminPool.query(
+          "ALTER TABLE audit.entries DROP CONSTRAINT test_domain_review_audit_failure",
+        );
+      }
+      const waited = await adapter.markDomainReviewWaiting({
+        ...base,
+        review,
+        now: "2030-01-01T10:00:04.000Z",
+      });
+      expect(waited.state.status).toBe("waiting-user-confirmation");
+      expect(waited.execution?.domainReview).toEqual(review);
+      expect(waited.execution?.partialResultRef).toEqual(partialResultRef);
+      expect(waited.state.currentProposalRef).toBeUndefined();
+      expect(waited.budgetLedger).toEqual(started.budgetLedger);
+      expect(await attemptStatuses(taskRef)).toEqual([{ status: "released" }]);
+      const replay = await adapter.markDomainReviewWaiting({
+        ...base,
+        review,
+        now: "2030-01-01T10:00:04.000Z",
+      });
+      expect(replay).toEqual(waited);
+      if (testCase.branch === "input-required") {
+        // 恢复凭据在同一命令事务登记：审计失败时不入待处理，也不留凭据。
+        let resumeEvidenceRef = {
+          kind: "diagnostic-artifact" as const,
+          reference: (
+            await putArtifact(testCase.commandId + "-resume-evidence", "agent-resume-evidence")
+          ).reference,
+        };
+        const resumeCommand = {
+          kind: "resume-task" as const,
+          commandId: testCase.commandId + "-resume",
+          idempotencyKey: testCase.commandId + "-resume",
+          projectId: authorization.projectId,
+          actorId: authorization.actorId,
+          issuedAt: "2030-01-01T10:00:05.000Z",
+          authorization: { ...authorization, grantedCapabilities: ["agent-task.resume"] as const },
+          payload: {
+            agentTaskRef: taskRef,
+            resumeReason: "user-confirmed" as const,
+            ...("typed" in testCase
+              ? {
+                  ruleFactInput: {
+                    expectedTaskVersion: waited.state.taskVersion,
+                    partialResultRef: partialResultRef!,
+                    text: "复核原文中的沉降值，仍使用冻结来源",
+                  },
+                }
+              : { resumeEvidenceRef }),
+          },
+        };
+        if ("typed" in testCase) {
+          const stale = await adapter.resumeTask({
+            ...resumeCommand,
+            commandId: `${resumeCommand.commandId}:stale`,
+            idempotencyKey: `${resumeCommand.idempotencyKey}:stale`,
+            payload: {
+              agentTaskRef: taskRef,
+              resumeReason: "user-confirmed",
+              ruleFactInput: {
+                expectedTaskVersion: waited.state.taskVersion - 1,
+                partialResultRef: partialResultRef!,
+                text: "陈旧补充",
+              },
+            },
+          });
+          expect(stale.kind).toBe("failed");
+          expect((await adapter.getTask(taskRef))?.state.status).toBe("waiting-user-confirmation");
+        }
+        await fixture.postgres.adminPool.query(
+          "ALTER TABLE audit.entries ADD CONSTRAINT test_resume_task_audit_failure CHECK (action <> 'agent-task.resume-task') NOT VALID",
+        );
+        try {
+          const failed = await adapter.resumeTask(resumeCommand);
+          expect(failed.kind, "resumeTask returned " + JSON.stringify(failed)).toBe("failed");
+        } finally {
+          await fixture.postgres.adminPool.query(
+            "ALTER TABLE audit.entries DROP CONSTRAINT test_resume_task_audit_failure",
+          );
+        }
+        const afterFailure = await adapter.getTask(taskRef);
+        expect(afterFailure?.state.status).toBe("waiting-user-confirmation");
+        expect(afterFailure?.execution?.domainReview).toEqual({
+          kind: "input-required",
+          candidateArtifactRef,
+          candidateVersion: 1,
+          validationArtifactRef,
+          frozenInputRef: claim.task.envelope.frozenInputRef,
+          partialResultRef,
+        });
+        expect(afterFailure?.budgetLedger).toEqual(waited.budgetLedger);
+
+        const resumed = await adapter.resumeTask(resumeCommand);
+        expect(resumed.kind, "resumeTask returned " + JSON.stringify(resumed)).toBe("succeeded");
+        const afterResume = await adapter.getTask(taskRef);
+        expect(afterResume?.state.status).toBe("pending");
+        if ("typed" in testCase) {
+          const wait = afterResume?.execution?.domainReview;
+          expect(wait && "kind" in wait && wait.resumeEvidenceRef).toBeTruthy();
+          if (wait && "kind" in wait && wait.resumeEvidenceRef)
+            resumeEvidenceRef = wait.resumeEvidenceRef;
+        }
+        expect(afterResume?.execution?.domainReview).toEqual({
+          kind: "input-required",
+          candidateArtifactRef,
+          candidateVersion: 1,
+          validationArtifactRef,
+          frozenInputRef: claim.task.envelope.frozenInputRef,
+          partialResultRef,
+          resumeEvidenceRef,
+        });
+        expect(afterResume?.budgetLedger).toEqual(waited.budgetLedger);
+
+        const resumeReplay = await adapter.resumeTask(resumeCommand);
+        expect(
+          resumeReplay.kind,
+          "resumeTask replay returned " + JSON.stringify(resumeReplay),
+        ).toBe("succeeded");
+        const afterReplay = await adapter.getTask(taskRef);
+        expect(afterReplay?.state.status).toBe("pending");
+        expect(afterReplay?.budgetLedger).toEqual(waited.budgetLedger);
+
+        // 恢复后的 pending 任务必须离场，避免后续 claim 用例命中它。
+        const cancelled = await adapter.cancelTask({
+          kind: "cancel-task" as const,
+          commandId: testCase.commandId + "-cancel",
+          idempotencyKey: testCase.commandId + "-cancel",
+          projectId: authorization.projectId,
+          actorId: authorization.actorId,
+          issuedAt: "2030-01-01T10:00:06.000Z",
+          authorization: cancelAuthorization,
+          payload: { agentTaskRef: taskRef, reasonCode: "test-cleanup" },
+        });
+        expect(cancelled.kind, "cancelTask returned " + JSON.stringify(cancelled)).toBe(
+          "succeeded",
+        );
+      }
+    },
+  );
 
   it("只把turn+1计入回合，同一turn的phase推进与重放不重复计数", async () => {
     const taskRef = await startTask("v2-turn-cursor");

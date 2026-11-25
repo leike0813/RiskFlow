@@ -6,10 +6,180 @@ import {
   readIdentificationRun,
   readKnowledgeRelease,
   readRetrievalResult,
+  readRuleFactReview,
+  prepareRuleFactRevision,
+  sendRuleFactRevision,
   sendStartAssessment,
 } from "../src/api/operations.js";
+import {
+  RuleFactReviewTargetV1Schema,
+  RuleRuntimeFactSourceV1Schema,
+} from "@riskflow/contracts/project-rules";
+import { ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
+import { readReportPreview } from "../src/api/agentAuditOperations.js";
+
+import {
+  materialDocumentPath,
+  materialOriginalPath,
+  prepareMaterialAdoptionCommand,
+  prepareMaterialCommand,
+  prepareMaterialImport,
+  readMaterialAdoptions,
+  readMaterialCatalog,
+  readMaterialDocument,
+  readMaterialImports,
+  readMaterialOriginalBytes,
+  sendMaterialAdoptionCommand,
+  sendMaterialCommand,
+  sendMaterialImport,
+} from "../src/api/materials.js";
+import {
+  prepareRuleCompilation,
+  readRuleCompilation,
+  sendRuleCompilation,
+} from "../src/api/projectRules.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+import { isRouteUnavailableResponse } from "../src/api/openapi.js";
+
+it.each(["STALE_VERSION", "IDEMPOTENCY_CONFLICT"])(
+  "迁入请求保留正式HTTP409信封中的%s及追溯引用",
+  async (code) => {
+    const reference = { kind: "query-result", reference: { entityId: "conflict", versionId: "1" } };
+    await expect(
+      postRaw({
+        path: "/api/v1/projects/project/source-imports/commands",
+        body: {},
+        fetcher: async () =>
+          new Response(
+            JSON.stringify({
+              schemaVersion: "1",
+              requestId: "actual-conflict-request",
+              code,
+              retryable: false,
+              occurredAt: "2026-11-16T07:00:00Z",
+              references: [reference],
+            }),
+            { status: 409 },
+          ),
+      }),
+    ).rejects.toMatchObject({
+      error: { code, requestId: "actual-conflict-request", references: [reference] },
+    });
+  },
+);
+
+it("独立页面在同一时刻生成不同命令身份，冻结请求仍保留原身份", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1794800000000);
+  try {
+    vi.resetModules();
+    const first = await import("../src/api/client.js");
+    const command = first.prepareCommand({
+      projectId: "project",
+      branch: "source-import",
+      payload: {},
+    });
+    vi.resetModules();
+    const second = await import("../src/api/client.js");
+    const other = second.prepareCommand({
+      projectId: "project",
+      branch: "source-import",
+      payload: {},
+    });
+    expect(other.envelope.commandId).not.toBe(command.envelope.commandId);
+    expect(command.envelope.idempotencyKey).toBe(command.envelope.commandId);
+    expect(command.envelope.commandId.length).toBeLessThanOrEqual(200);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("已装配的查询路由不会因查询参数被当作模块缺失", async () => {
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          paths: {
+            "/api/v1/projects/{projectId}/rule-compilation": { get: {} },
+          },
+        }),
+        { status: 200 },
+      ),
+  );
+  expect(
+    await isRouteUnavailableResponse({
+      status: 404,
+      method: "GET",
+      path: "/api/v1/projects/project/rule-compilation?query=%7B%7D",
+      fetcher,
+    }),
+  ).toBe(false);
+});
+
+it("报告预览按唯一契约保留原规则依据和读取时状态", async () => {
+  const ref = (kind: string, id: string) => ({ kind, reference: { entityId: id, versionId: "1" } });
+  const sourceRef = ref("query-result", "report-source"),
+    policyRef = { entityId: "report-policy", versionId: "1" };
+  const fact = {
+    kind: "report-fact",
+    workflowRunRef: ref("workflow-run", "parent"),
+    factRef: ref("risk-assessment-record", "record"),
+    auditTrailRef: ref("audit-trail", "audit"),
+    projectRuleBases: [
+      {
+        status: "superseded",
+        basis: {
+          kind: "governed",
+          runRef: ref("workflow-run", "actual-child"),
+          inputSnapshotRef: ref("assessment-input-snapshot", "original-input"),
+          bindings: [
+            {
+              scopeId: "scope",
+              releaseRef: ref("knowledge-release", "original-release"),
+              documentRef: ref("content-artifact", "original-document"),
+            },
+          ],
+          ruleFactSetRef: ref("content-artifact", "accepted-facts"),
+        },
+      },
+    ],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            kind: "succeeded",
+            result: {
+              kind: "preview",
+              sourceRef,
+              queryType: "risk-overview",
+              items: [fact],
+              scope: {
+                projectRevisionRef: ref("project-revision", "revision"),
+                spatialScopeRefs: [ref("spatial-scope", "space")],
+                asOfRecordedAt: "2030-01-01T00:00:00Z",
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    ),
+  );
+  try {
+    expect(
+      (
+        await readReportPreview("project", {
+          queryResultRef: sourceRef,
+          exportPolicyRef: policyRef,
+        })
+      ).ruleFacts,
+    ).toEqual([fact]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("公共检索结果保留原件、解析及块身份，不投影为工程来源版本", async () => {
   const ref = (kind: string, entityId: string) => ({
@@ -125,7 +295,9 @@ import {
   normalizeOpenApiPath,
 } from "../src/api/openapi.js";
 import {
+  listSystemAccounts,
   prepareCreateSystemAccount,
+  prepareReviseMaterialLibraryGrant,
   sendAdministrationCommand,
 } from "../src/api/agentAuditOperations.js";
 import {
@@ -144,6 +316,180 @@ import {
 } from "../src/api/assessmentScoring.js";
 
 const NOW = "2026-01-01T00:00:00.000Z";
+
+describe("rule fact review client", () => {
+  const target = RuleFactReviewTargetV1Schema.parse({
+    kind: "task",
+    agentTaskRef: {
+      kind: "agent-task",
+      reference: { entityId: "task-1", versionId: "v1" },
+      taskType: "rule-fact-extraction",
+      triggerMode: "embedded",
+      modelDeploymentRef: { entityId: "model", versionId: "v1" },
+      promptTemplateRef: { entityId: "prompt", versionId: "v1" },
+      toolPolicyRef: { entityId: "tools", versionId: "v1" },
+      budgetPolicyRef: { entityId: "budget", versionId: "v1" },
+      incrementSchemaRef: { entityId: "increment", versionId: "v1" },
+      validationPolicyRef: { entityId: "validation", versionId: "v1" },
+    },
+  });
+  const artifact = (entityId: string) => ({
+    kind: "content-artifact" as const,
+    reference: { entityId, versionId: "v1" },
+  });
+  const source = RuleRuntimeFactSourceV1Schema.parse({
+    kind: "document-statement",
+    evidence: {
+      kind: "file",
+      originalRef: {
+        kind: "material-original",
+        reference: { entityId: "original", versionId: "v1" },
+      },
+      parseResultRef: {
+        kind: "material-parse-result",
+        reference: { entityId: "parse", versionId: "v1" },
+      },
+      locator: {
+        sourceSegmentId: "segment",
+        location: { kind: "document", pageNumber: 1, headingPath: ["合成资料"] },
+      },
+    },
+  });
+
+  it("sends exact task target, page bounds and revision reference", async () => {
+    const response = {
+      kind: "facts",
+      target,
+      manifestRef: artifact("manifest"),
+      revisionRef: artifact("revision"),
+      totalCount: 0,
+      rows: [],
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ kind: "succeeded", result: response }), { status: 200 }),
+      );
+    try {
+      await readRuleFactReview("project-1", {
+        kind: "facts",
+        target,
+        offset: 25,
+        limit: 10,
+        revisionRef: artifact("revision"),
+      });
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
+        kind: "facts",
+        target,
+        offset: 25,
+        limit: 10,
+        revisionRef: artifact("revision"),
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("reads a required source and returns its registered body", async () => {
+    const body = {
+      kind: "source",
+      source: {
+        kind: "semantic",
+        source,
+        evidence: source.kind === "document-statement" ? [source.evidence] : [],
+        text: "真实登记正文",
+      },
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ kind: "succeeded", result: body }), { status: 200 }),
+      );
+    try {
+      await readRuleFactReview("project-1", {
+        kind: "source",
+        target,
+        requirementId: "req-1",
+        source,
+      });
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
+        kind: "source",
+        target,
+        requirementId: "req-1",
+        source,
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("prepares offline and retries the same revision command", async () => {
+    const reviewTaskRef = ReviewTaskRefV1Schema.parse({
+      kind: "review-task",
+      reference: { entityId: "review-1", versionId: "v1" },
+      waitingRunRef: { kind: "workflow-run", reference: { entityId: "run-1", versionId: "v1" } },
+      reviewType: "rule-facts",
+      targetRef: artifact("target"),
+    });
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    const prepared = prepareRuleFactRevision({
+      projectId: "project-1",
+      reviewTaskRef,
+      candidateRef: artifact("candidate"),
+      replacements: [
+        {
+          operation: "propose-fact",
+          requirementId: "req-1",
+          source,
+          value: "修订值",
+          rationale: "核对原文",
+        },
+      ],
+      reason: "核实来源",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = {
+      revisionRef: artifact("revision"),
+      revisedCandidateRef: artifact("revised"),
+      validationRef: artifact("validation"),
+    };
+    fetcher.mockImplementation(
+      async () => new Response(JSON.stringify({ kind: "succeeded", result }), { status: 200 }),
+    );
+    try {
+      await sendRuleFactRevision(prepared);
+      await sendRuleFactRevision(prepared);
+      expect(String(fetcher.mock.calls[0]?.[0])).toContain("/rule-facts/revisions");
+      expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
+      expect(await sendRuleFactRevision(prepared)).toEqual(result);
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("closes invalid request and response shapes", async () => {
+    await expect(
+      readRuleFactReview("project-1", {
+        kind: "source",
+        target,
+        requirementId: "req-1",
+        source: {} as never,
+      }),
+    ).rejects.toBeInstanceOf(C09HttpError);
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ kind: "succeeded", result: { kind: "facts" } }), {
+        status: 200,
+      }),
+    );
+    try {
+      await expect(
+        readRuleFactReview("project-1", { kind: "facts", target }),
+      ).rejects.toBeInstanceOf(C09HttpError);
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+});
 
 describe("assessment preparation submission", () => {
   it.each(["assess", "reassess"] as const)(
@@ -1343,5 +1689,452 @@ describe("评分复核窄读与修订命令", () => {
     });
     expect(forbiddenEstimate.ok).toBe(false);
     expect(forbiddenEstimate.issues[0]?.message).toContain("不允许数值估计");
+  });
+});
+
+const materialReceipt = {
+  resultRef: {
+    kind: "content-artifact",
+    reference: { entityId: "artifact-1", versionId: "v1" },
+  },
+  auditEntryId: "audit-1",
+  eventRefs: [],
+  replayed: false,
+};
+
+const materialBatch = {
+  batchId: "batch-1",
+  revision: 1,
+  createdAt: NOW,
+  updatedAt: NOW,
+  items: [],
+};
+
+const materialAdoption = {
+  adoptionId: "adoption-1",
+  revision: 2,
+  projectId: "project-1",
+  spatialScopeRefs: [
+    { kind: "spatial-scope", reference: { entityId: "scope-1", versionId: "v1" } },
+  ],
+  originalRef: {
+    kind: "material-original",
+    reference: { entityId: "material-1", versionId: "v1" },
+  },
+  publicationRef: {
+    kind: "knowledge-release",
+    reference: { entityId: "release-1", versionId: "v1" },
+  },
+  status: "active",
+  validFrom: NOW,
+  audit: { actorId: "account-1", action: "material-adoption", recordedAt: NOW },
+};
+
+describe("materials 公共读取与命令", () => {
+  it("公共原件字节沿同一会话传输读取，不作JSON解码", async () => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response("original bytes", { headers: { "content-type": "text/plain" } }),
+      );
+    try {
+      const signal = new AbortController().signal;
+      const blob = await readMaterialOriginalBytes("original-1", "1", signal);
+      expect(await blob.text()).toBe("original bytes");
+      const url = new URL(String(fetcher.mock.calls[0]?.[0]), "http://localhost");
+      expect(url.pathname).toBe(materialOriginalPath("original-1", "1"));
+      expect(url.searchParams.get("kind")).toBe("original");
+      expect(fetcher.mock.calls[0]?.[1]).toMatchObject({
+        credentials: "same-origin",
+        cache: "no-store",
+        signal,
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+  it("reads public imports and catalog with bounded flat query fields", async () => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ kind: "batches", items: [] }), { status: 200 }),
+      );
+    try {
+      const signal = new AbortController().signal;
+      await readMaterialImports({ kind: "list" }, signal);
+      const url = new URL(String(fetcher.mock.calls[0]?.[0]), "http://localhost");
+      expect(url.pathname).toBe("/api/v1/material-library/source-imports");
+      expect(url.searchParams.get("kind")).toBe("list");
+      expect(url.searchParams.get("limit")).toBe("50");
+      expect(url.searchParams.has("query")).toBe(false);
+      expect(fetcher.mock.calls[0]?.[1]?.signal).toBe(signal);
+      expect(fetcher.mock.calls[0]?.[1]?.body).toBeUndefined();
+    } finally {
+      fetcher.mockRestore();
+    }
+
+    const catalogFetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    try {
+      await readMaterialCatalog({ search: "支护 规范", category: "standard" });
+      const url = new URL(String(catalogFetcher.mock.calls[0]?.[0]), "http://localhost");
+      expect(url.pathname).toBe("/api/v1/material-library/materials");
+      expect(url.searchParams.get("search")).toBe("支护 规范");
+      expect(url.searchParams.get("category")).toBe("standard");
+      expect(url.searchParams.get("limit")).toBe("50");
+      expect(url.searchParams.has("query")).toBe(false);
+    } finally {
+      catalogFetcher.mockRestore();
+    }
+  });
+
+  it("freezes public import identity and rejects invalid commands before sending", async () => {
+    const prepared = prepareMaterialImport({
+      kind: "create-batch",
+      batchId: "batch-1",
+      files: [{ itemId: "file-1", fileName: "规范.csv", mediaType: "text/csv", byteLength: 8 }],
+    });
+    expect(prepared.commandId).toBe(prepared.idempotencyKey);
+    expect(prepared.payload.files[0]?.category).toBe("reference");
+    expect(prepared).not.toHaveProperty("projectId");
+    expect(prepared).not.toHaveProperty("ownerScope");
+
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ kind: "batch", batch: materialBatch }), { status: 200 }),
+      );
+    try {
+      await sendMaterialImport(prepared);
+      await sendMaterialImport(prepared);
+      expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/material-library/source-imports");
+      expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(prepared);
+    } finally {
+      fetcher.mockRestore();
+    }
+
+    const rejected = vi.spyOn(globalThis, "fetch");
+    try {
+      await expect(
+        sendMaterialImport({ ...prepared, commandId: "" } as never),
+      ).rejects.toBeDefined();
+      expect(rejected).not.toHaveBeenCalled();
+    } finally {
+      rejected.mockRestore();
+    }
+  });
+
+  it("sends exact adoption refs and decodes the server receipt", async () => {
+    const command = prepareMaterialAdoptionCommand("project-1", {
+      kind: "adopt",
+      adoptionId: "adoption-1",
+      expectedRevision: 0,
+      publicationRef: materialAdoption.publicationRef,
+      spatialScopeRefs: materialAdoption.spatialScopeRefs,
+      validFrom: NOW,
+    });
+    expect(command.commandId).toBe(command.idempotencyKey);
+    expect(command.action.publicationRef).toEqual(materialAdoption.publicationRef);
+    expect(command).not.toHaveProperty("projectId");
+    expect(command).not.toHaveProperty("actorId");
+    expect(command).not.toHaveProperty("authorization");
+
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify(materialReceipt), { status: 200 }));
+    try {
+      await expect(sendMaterialAdoptionCommand("project-1", command)).resolves.toEqual(
+        materialReceipt,
+      );
+      expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/projects/project-1/material-adoptions");
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(command);
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("keeps adoption revision in GET query and decodes the exact record", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ kind: "adoption", adoption: materialAdoption }), {
+        status: 200,
+      }),
+    );
+    try {
+      await expect(
+        readMaterialAdoptions("project-1", {
+          kind: "adoption",
+          adoptionId: "adoption-1",
+          revision: 2,
+        }),
+      ).resolves.toEqual({ kind: "adoption", adoption: materialAdoption });
+      expect(fetcher.mock.calls[0]?.[0]).toBe(
+        "/api/v1/projects/project-1/material-adoptions?kind=adoption&adoptionId=adoption-1&revision=2",
+      );
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("sends material commands once and decodes the receipt", async () => {
+    const command = prepareMaterialCommand({
+      kind: "create-material",
+      materialId: "material-1",
+      category: "standard",
+      fileName: "规范.pdf",
+    });
+    expect(command.commandId).toBe(command.idempotencyKey);
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify(materialReceipt), { status: 200 }));
+    try {
+      await expect(sendMaterialCommand(command)).resolves.toEqual(materialReceipt);
+      expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/material-library/commands");
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(command);
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("reads public document JSON but never fetches the original stream", async () => {
+    const content = {
+      kind: "content",
+      originalRef: materialAdoption.originalRef,
+      parseResultRef: {
+        kind: "material-parse-result",
+        reference: { entityId: "parse-1", versionId: "v1" },
+      },
+      blocks: [],
+      totalBlocks: 0,
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify(content), { status: 200 }));
+    try {
+      await expect(
+        readMaterialDocument("material-1", "v1", {
+          kind: "content",
+          parseResultId: "parse-1",
+          parseResultVersionId: "v1",
+        }),
+      ).resolves.toEqual(content);
+      const url = String(fetcher.mock.calls[0]?.[0]);
+      expect(url).toContain("/api/v1/material-library/materials/material-1/originals/v1?");
+      const params = new URL(url, "http://localhost").searchParams;
+      expect(params.get("kind")).toBe("content");
+      expect(params.get("parseResultId")).toBe("parse-1");
+      expect(params.get("parseResultVersionId")).toBe("v1");
+      expect(params.get("limit")).toBe("50");
+    } finally {
+      fetcher.mockRestore();
+    }
+
+    const originalFetcher = vi.spyOn(globalThis, "fetch");
+    try {
+      await expect(
+        readMaterialDocument("material-1", "v1", { kind: "original" }),
+      ).rejects.toBeInstanceOf(C09HttpError);
+      expect(originalFetcher).not.toHaveBeenCalled();
+    } finally {
+      originalFetcher.mockRestore();
+    }
+    expect(() => materialOriginalPath("material/1", "v/1")).toThrow();
+    expect(() => materialOriginalPath("material-1", "v/1")).toThrow();
+    expect(materialOriginalPath("material-1", "v 1")).toBe(
+      "/api/v1/material-library/materials/material-1/originals/v%201",
+    );
+    expect(materialDocumentPath("material-1", "v1", { kind: "metadata" })).toBe(
+      "/api/v1/material-library/materials/material-1/originals/v1?kind=metadata",
+    );
+  });
+
+  it("rejects a malformed material response", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ kind: "batches", items: [{ batchId: "batch-1" }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      await expect(readMaterialImports({ kind: "list" })).rejects.toBeDefined();
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+});
+
+describe("projectRules 编制命令与 JSON query", () => {
+  it("freezes command identity and sends the exact action without client project identity", async () => {
+    const command = prepareRuleCompilation("project-1", {
+      kind: "submit-feedback",
+      sessionId: "session-1",
+      expectedRevision: 3,
+      feedback: "按真实规范核对",
+    });
+    expect(command.commandId).toBe(command.idempotencyKey);
+    expect(command.action).toEqual({
+      kind: "submit-feedback",
+      sessionId: "session-1",
+      expectedRevision: 3,
+      feedback: "按真实规范核对",
+    });
+    expect(command).not.toHaveProperty("projectId");
+    expect(command).not.toHaveProperty("actorId");
+
+    const response = { kind: "commit", receipt: materialReceipt };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify(response), { status: 200 }));
+    try {
+      await sendRuleCompilation("project-1", command);
+      await sendRuleCompilation("project-1", command);
+      expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/projects/project-1/rule-compilation");
+      expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(command);
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("encodes one complete query parameter and decodes sessions", async () => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ kind: "sessions", items: [] }), { status: 200 }),
+      );
+    try {
+      const signal = new AbortController().signal;
+      await expect(readRuleCompilation("project-1", { kind: "list" }, signal)).resolves.toEqual({
+        kind: "sessions",
+        items: [],
+      });
+      const url = new URL(String(fetcher.mock.calls[0]?.[0]), "http://localhost");
+      expect(url.pathname).toBe("/api/v1/projects/project-1/rule-compilation");
+      expect(url.searchParams.get("query")).toBe(JSON.stringify({ kind: "list", limit: 50 }));
+      expect(fetcher.mock.calls[0]?.[1]?.signal).toBe(signal);
+      expect(fetcher.mock.calls[0]?.[1]?.body).toBeUndefined();
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("rejects invalid commands and malformed read responses", async () => {
+    expect(() =>
+      prepareRuleCompilation("project-1", {
+        kind: "submit-feedback",
+        sessionId: "session-1",
+        expectedRevision: 0,
+        feedback: "无效修订",
+      }),
+    ).toThrow();
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ kind: "sessions", items: [{}] }), { status: 200 }),
+      );
+    try {
+      await expect(readRuleCompilation("project-1", { kind: "list" })).rejects.toBeDefined();
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+});
+
+describe("系统管理公共资料维护资格", () => {
+  it("账号目录读出维护资格与精确修订，授予命令按真实 expectedVersion 提交并可同键重投", async () => {
+    const calls: { url: string; body: unknown }[] = [];
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({ url: String(input), body: init?.body });
+      if (String(input).endsWith("/api/v1/administration/queries")) {
+        return new Response(
+          JSON.stringify({
+            kind: "succeeded",
+            result: {
+              kind: "accounts",
+              items: [
+                {
+                  accountRef: { entityId: "account-admin", versionId: "3" },
+                  loginName: "admin",
+                  displayName: "系统管理员",
+                  status: "active",
+                  passwordChangeRequired: false,
+                  materialLibraryAccess: {
+                    canMaintain: true,
+                    inherited: true,
+                    revisionRef: {
+                      entityId: "material-library-grant:account-admin",
+                      versionId: "1",
+                    },
+                  },
+                },
+                {
+                  accountRef: { entityId: "account-plain", versionId: "1" },
+                  loginName: "plain",
+                  displayName: "普通账号",
+                  status: "active",
+                  passwordChangeRequired: false,
+                  materialLibraryAccess: { canMaintain: false, inherited: false },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            resultRef: { entityId: "material-library-grant:account-plain", versionId: "1" },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      const accounts = await listSystemAccounts();
+      expect(accounts[0]?.materialLibraryAccess).toEqual({
+        canMaintain: true,
+        inherited: true,
+        revisionRef: { entityId: "material-library-grant:account-admin", versionId: "1" },
+      });
+      expect(accounts[1]?.materialLibraryAccess).toEqual({
+        canMaintain: false,
+        inherited: false,
+      });
+
+      const grant = prepareReviseMaterialLibraryGrant({
+        accountId: "account-plain",
+        canMaintain: true,
+        expectedVersion: "none",
+      });
+      expect(grant.payload).toEqual({
+        kind: "revise-material-library-grant",
+        expectedVersion: "none",
+        accountId: "account-plain",
+        canMaintain: true,
+      });
+
+      await sendAdministrationCommand(grant);
+      await sendAdministrationCommand(grant);
+      expect(calls[1]?.url).toContain("/api/v1/administration/commands");
+      expect(calls[1]?.body).toBe(calls[2]?.body);
+
+      const revoke = prepareReviseMaterialLibraryGrant({
+        accountId: "account-admin",
+        canMaintain: false,
+        expectedVersion: {
+          entityId: "material-library-grant:account-admin",
+          versionId: "1",
+        },
+      });
+      expect(revoke.payload.expectedVersion).toEqual({
+        entityId: "material-library-grant:account-admin",
+        versionId: "1",
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
   });
 });

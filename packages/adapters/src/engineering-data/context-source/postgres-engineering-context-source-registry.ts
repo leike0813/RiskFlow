@@ -1,4 +1,4 @@
-import { TextDecoder } from "node:util";
+import { TextDecoder, isDeepStrictEqual } from "node:util";
 import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
 import {
   sql,
@@ -77,6 +77,7 @@ import {
   SourceVersionV1Schema,
   SpatialScopeRefSetV1Schema,
   normalizeSpatialScopeRefs,
+  type ApplicabilitySnapshotFreezePortV1,
   type ApplicabilityMetadataSnapshotV1,
   type ContextSourceResultV1,
   type ContextSourceSuccessV1,
@@ -158,6 +159,8 @@ import { ApplicabilityMetadataSchema } from "@riskflow/contracts/records";
 import {
   RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1,
   RiskInputFactsV1Schema,
+  RiskInputFactsReadRequestV1Schema,
+  type RiskInputFactsReadRequestV1,
   type AssessmentDownstreamAuthorizerV1,
   type AssessmentPreparationContextReaderV1,
   type RiskInputFactsReaderV1,
@@ -1049,6 +1052,12 @@ const atomicCommand = (
     issuedAt: command.issuedAt,
   });
 
+const applicabilitySnapshotBusinessPayload = (command: CreateApplicabilitySnapshotCommandV1) => ({
+  projectRevisionRef: command.projectRevisionRef,
+  spatialScopeRef: command.spatialScopeRef,
+  formedAt: command.formedAt,
+});
+
 const auditAppend = (
   command: {
     commandId: string;
@@ -1126,6 +1135,7 @@ export class PostgresEngineeringContextSourceRegistry
   implements
     EngineeringDataPortV1,
     EngineeringContextSourceRegistryV1,
+    ApplicabilitySnapshotFreezePortV1,
     AssessmentPreparationContextReaderV1
 {
   readonly #db: Kysely<ContextSourceDatabase>;
@@ -1265,6 +1275,40 @@ export class PostgresEngineeringContextSourceRegistry
       scopeId,
       versionIdFromStorageId(identity.current_revision_id),
     );
+  }
+
+  /** 规则对象核验只读既有事件的精确登记范围，正文仍由风险事实reader读取。 */
+  async readExternalRiskEventScopes(input: RiskInputFactsReadRequestV1) {
+    const request = RiskInputFactsReadRequestV1Schema.parse(input);
+    if (request.riskInput.kind !== "external-risk-event")
+      throw preserveDomainError(readAuthorizationDenied(request.requestId));
+    const query = {
+      queryId: request.requestId,
+      projectId: request.authorization.projectId,
+      actorId: request.authorization.actorId,
+      authorization: request.authorization,
+    };
+    const branch = RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.riskInputFacts;
+    await this.#verifyRead(query, branch, [], []);
+    const row = await this.#db
+      .selectFrom("business.external_risk_events")
+      .select(["external_risk_event_ref", "spatial_scope_refs", "source_version_refs"])
+      .where("project_id", "=", query.projectId)
+      .where("external_risk_event_id", "=", request.riskInput.reference.entityId)
+      .where("version_id", "=", request.riskInput.reference.versionId)
+      .executeTakeFirst();
+    if (!row || !isDeepStrictEqual(row.external_risk_event_ref, request.riskInput))
+      throw preserveDomainError(readAuthorizationDenied(request.requestId));
+    const spatialScopeRefs = SpatialScopeRefV1Schema.array()
+      .min(1)
+      .max(256)
+      .parse(row.spatial_scope_refs);
+    const sourceVersionRefs = SourceVersionRefV1Schema.array()
+      .max(256)
+      .parse(row.source_version_refs);
+    const decision = await this.#verifyRead(query, branch, spatialScopeRefs, sourceVersionRefs);
+    if (decision.redacted) throw preserveDomainError(readAuthorizationDenied(request.requestId));
+    return { spatialScopeRefs, sourceVersionRefs };
   }
 
   /**
@@ -1584,6 +1628,64 @@ export class PostgresEngineeringContextSourceRegistry
     const sourceVersion = await this.#readSourceVersion(query.projectId, query.sourceVersionRef);
     if (sourceVersion === undefined) throw new Error("source original access denied");
     return { registeredBy: sourceVersion.audit.actorId, registeredAt: sourceVersion.recordedAt };
+  }
+
+  async freezeApplicabilitySnapshot(
+    command: CreateApplicabilitySnapshotCommandV1,
+  ): Promise<ContextSourceResultV1> {
+    const parsed = CreateApplicabilitySnapshotCommandV1Schema.safeParse(command);
+    if (!parsed.success)
+      return resultFailure(moduleError("UNSUPPORTED_CONTRACT", "applicability-snapshot-freeze"));
+    const valid = parsed.data;
+    try {
+      const decision = await this.#verifyRead(
+        { ...valid, queryId: valid.commandId },
+        "engineering-data.context-read",
+        [valid.spatialScopeRef],
+        [],
+      );
+      const project =
+        valid.projectRevisionRef.reference.entityId === valid.projectId
+          ? await this.#readProjectRevision(
+              valid.projectId,
+              valid.projectRevisionRef.reference.versionId,
+            )
+          : undefined;
+      const spatial = await this.#readSpatialRevision(
+        valid.projectId,
+        valid.spatialScopeRef.reference.entityId,
+        valid.spatialScopeRef.reference.versionId,
+      );
+      if (project === undefined || spatial === undefined) {
+        return resultFailure(
+          moduleError("ENTITY_NOT_FOUND", valid.commandId, {
+            targetRef: valid.projectRevisionRef,
+          }),
+        );
+      }
+      const verified = { ...valid, actorId: decision.context.actorId };
+      const atomic = atomicCommand(
+        verified,
+        "engineering-data.applicability-snapshot.freeze.v1",
+        applicabilitySnapshotBusinessPayload(verified),
+      );
+      const receipt = await this.#transactionUnit.execute(atomic, async (context) =>
+        this.#persistApplicabilitySnapshotInTransaction(context, verified, project, spatial),
+      );
+      const snapshot = await this.#readSnapshot(valid.projectId, receipt.resultRef);
+      return snapshot === undefined
+        ? resultFailure(moduleError("TERMINAL_FAILURE", valid.commandId))
+        : resultSuccess({ kind: "applicability-snapshot", snapshot });
+    } catch (error) {
+      return resultFailure(
+        this.#mapError(
+          error,
+          valid.commandId,
+          "engineering-data.applicability-snapshot-freeze",
+          "engineering-data.read",
+        ),
+      );
+    }
   }
 
   async createApplicabilitySnapshot(
@@ -3492,6 +3594,15 @@ export class PostgresEngineeringContextSourceRegistry
         moduleError("STALE_VERSION", command.commandId, { targetRef: command.spatialScopeRef }),
       );
     }
+    return this.#persistApplicabilitySnapshotInTransaction(context, command, project, spatial);
+  }
+
+  async #persistApplicabilitySnapshotInTransaction(
+    context: TransactionContextV1,
+    command: CreateApplicabilitySnapshotCommandV1,
+    project: ProjectBusinessRevisionV1,
+    spatial: SpatialBusinessRevisionV1,
+  ): Promise<AtomicCommitV1> {
     if (
       project.lifecycle === "ended" ||
       project.lifecycle === "archived" ||
@@ -3516,7 +3627,7 @@ export class PostgresEngineeringContextSourceRegistry
       );
     }
     const auditId = auditEntryIdFor(command.commandId);
-    await transaction
+    await asTransaction(context)
       .insertInto("business.applicability_metadata_snapshots")
       .values({
         snapshot_id: snapshot.snapshotRef.reference.entityId,

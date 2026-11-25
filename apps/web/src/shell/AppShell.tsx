@@ -473,7 +473,8 @@ const NavigationItem = ({
   onNavigate?: ((routeId: string) => void) | undefined;
 }): ReactNode => {
   const path = routePathFor(item.routeId, registry) ?? item.path;
-  const icon: IconName = item.id === "projects" ? "project" : item.id;
+  const icon: IconName =
+    item.id === "projects" ? "project" : item.id === "materials" ? "knowledge" : item.id;
   // C37 D-17：会话自省不返回能力清单，客户端无从判断。`unknown` 不能渲染成
   // 永久的「权限检查中」——那是界面在说一件永远不成立的话。能力未知时保持可点击，
   // 真正的无权由每条业务读在服务端判定并以 forbidden 状态呈现。
@@ -547,6 +548,11 @@ export const AppShell = ({
   const [dockPanel, setDockPanel] = useState<DockPanelV1>(
     initialDockPanel ?? (mode === "simple" ? "closed" : "todo"),
   );
+  const agentFocusKey =
+    agentContribution?.kind === "ready" ? agentContribution.focusKey : undefined;
+  useEffect(() => {
+    if (agentFocusKey) setDockPanel("agent");
+  }, [agentFocusKey]);
   useEffect(() => {
     if (mode === "simple") setDockPanel("closed");
   }, [mode]);
@@ -847,8 +853,8 @@ export const AppShell = ({
           <dd>打开搜索</dd>
           <dt>Ctrl / ⌘ \\</dt>
           <dd>展开或收起导航</dd>
-          <dt>g，然后 1–6</dt>
-          <dd>切换六个业务导航</dd>
+          <dt>g，然后 1–{WEB_NAVIGATION_V1.length}</dt>
+          <dd>切换业务导航</dd>
           <dt>?</dt>
           <dd>查看快捷键</dd>
           <dt>Esc</dt>

@@ -312,13 +312,14 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     const parsed = conversion?.status === "succeeded";
     const requiresMineru =
       inputKind !== undefined && ["docx", "text-pdf", "ocr-layout"].includes(inputKind);
-    const reason: SourceProcessingViewV1["parse"]["reason"] = parsed
-      ? "already-parsed"
-      : inputKind === undefined
+    const reason: SourceProcessingViewV1["parse"]["reason"] =
+      inputKind === undefined
         ? "unsupported-format"
         : requiresMineru && !this.options.mineruConfigured
           ? "mineru-not-configured"
-          : "ready";
+          : parsed
+            ? "already-parsed"
+            : "ready";
     const policy = this.options.cleaningPolicyRef?.(request.projectId);
     return {
       kind: "succeeded" as const,
@@ -331,7 +332,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         qualityPolicyRef: this.options.qualityPolicyRef,
         converterDeploymentRef: this.options.converterDeploymentRef,
         conversion,
-        parse: { available: reason === "ready", reason },
+        parse: { available: reason === "ready" || reason === "already-parsed", reason },
         cleaning: {
           available: parsed && policy !== undefined,
           reason: !parsed

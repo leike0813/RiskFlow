@@ -1,7 +1,15 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
-import { SourceVersionRefV1Schema, type SourceVersionRefV1 } from "@riskflow/contracts/ports";
+import {
+  SourceVersionRefV1Schema,
+  type SourceVersionRefV1,
+  type SpatialScopeRefV1,
+} from "@riskflow/contracts/ports";
+import {
+  MaterialParseResultRefV1Schema,
+  type MaterialParseResultRefV1,
+} from "@riskflow/contracts/common";
 import { MaterialMetadataInputV1Schema } from "@riskflow/contracts/materials";
 import {
   SOURCE_IMPORT_LIMITS_V1,
@@ -24,6 +32,9 @@ import {
   readSourceDocument,
   readSourceImports,
   readUploadBase64,
+  matchRecoveryFiles,
+  uploadStagedFiles,
+  type RecoveryPairV1,
   sendSourceImport,
 } from "../api/documentWorkspace";
 import { readSourceIngestionWorkspace } from "../api/sourceIngestion";
@@ -36,6 +47,8 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import { SourceDocumentContent } from "./SourceDocumentContent";
+import { DocumentLibraryPane } from "./documents/DocumentLibraryPane";
+import { DocumentReaderPane } from "./documents/DocumentReaderPane";
 import { documentTypeOptions } from "./SourceIngestionReview";
 import { SourceProcessingActions } from "./project/SourceProcessingActions";
 import "./DocumentWorkspace.css";
@@ -43,6 +56,9 @@ import "./DocumentWorkspace.css";
 const DocumentOriginalView = lazy(async () => ({
   default: (await import("./DocumentOriginalView")).DocumentOriginalView,
 }));
+
+export { matchRecoveryFiles, uploadStagedFiles } from "../api/documentWorkspace";
+export type { RecoveryPairV1 } from "../api/documentWorkspace";
 
 type WorkspaceView = "original" | "parsed" | "compare";
 type WorkspaceSection = "library" | "drafts" | "tasks";
@@ -132,50 +148,6 @@ export function prepareNewImport(
   };
 }
 
-export type RecoveryPairV1 = Readonly<{
-  itemId: string;
-  fileName: string;
-  byteLength: number;
-  file: File;
-}>;
-
-type RecoveryMatchV1 = Readonly<{
-  pairs: readonly RecoveryPairV1[];
-  unmatchedFiles: readonly File[];
-  remainingItemIds: readonly string[];
-}>;
-
-/** Recovery matches only the frozen name and byte length, never a newly generated item id. */
-export function matchRecoveryFiles(
-  items: readonly SourceImportItemV1[],
-  files: readonly File[],
-): RecoveryMatchV1 {
-  const available = new Map<string, SourceImportItemV1[]>();
-  for (const item of items) {
-    if (item.status !== "draft" || item.uploaded) continue;
-    const key = `${item.fileName}\u0000${item.byteLength}`;
-    const queue = available.get(key) ?? [];
-    queue.push(item);
-    available.set(key, queue);
-  }
-  const pairs: RecoveryPairV1[] = [];
-  const unmatchedFiles: File[] = [];
-  for (const file of files) {
-    const queue = available.get(`${file.name}\u0000${file.size}`);
-    const item = queue?.shift();
-    if (item === undefined) {
-      unmatchedFiles.push(file);
-      continue;
-    }
-    pairs.push({ itemId: item.itemId, fileName: item.fileName, byteLength: item.byteLength, file });
-  }
-  return {
-    pairs,
-    unmatchedFiles,
-    remainingItemIds: [...available.values()].flatMap((queue) => queue.map((item) => item.itemId)),
-  };
-}
-
 export function prepareRecoveryImport(
   projectId: string,
   batchId: string,
@@ -192,48 +164,6 @@ export function prepareRecoveryImport(
     ),
     files: pairs.map((pair) => pair.file),
   };
-}
-
-/** One failed file is recorded and the same worker continues with its remaining queue. */
-export async function uploadStagedFiles(
-  commands: readonly SourceImportCommandV1[],
-  files: readonly File[],
-  send: (command: SourceImportCommandV1) => Promise<unknown>,
-  read: (file: File) => Promise<string>,
-): Promise<readonly string[]> {
-  const uploads = commands.flatMap((command, index) =>
-    command.payload.kind === "stage-file" && files[index] !== undefined
-      ? [{ command, file: files[index]! }]
-      : [],
-  );
-  const failed: string[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < uploads.length) {
-      const upload = uploads[next++];
-      if (upload === undefined) return;
-      try {
-        const contentBase64 = await read(upload.file);
-        if (upload.command.payload.kind !== "stage-file") return;
-        await send({
-          ...upload.command,
-          payload: {
-            kind: "stage-file",
-            batchId: upload.command.payload.batchId,
-            itemId: upload.command.payload.itemId,
-            contentBase64,
-          },
-        });
-      } catch {
-        if (upload.command.payload.kind === "stage-file")
-          failed.push(upload.command.payload.itemId);
-      }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: SOURCE_IMPORT_LIMITS_V1.uploadConcurrency }, () => worker()),
-  );
-  return failed;
 }
 
 /** Empty public fields inherit their existing item value. */
@@ -362,6 +292,15 @@ function Workspace() {
   const importCursor =
     section === "library" ? undefined : (params.get("importCursor") ?? undefined);
   const historyCursor = params.get("historyCursor") ?? undefined;
+  const parsedId = params.get("parseId");
+  const parsedVersion = params.get("parseVersion");
+  const selectedParse =
+    parsedId && parsedVersion
+      ? MaterialParseResultRefV1Schema.parse({
+          kind: "material-parse-result",
+          reference: { entityId: parsedId, versionId: parsedVersion },
+        })
+      : undefined;
   const selectedLibrary = [...new Set(params.getAll("selection"))].slice(0, 50);
 
   const [revision, setRevision] = useState(0);
@@ -374,6 +313,14 @@ function Workspace() {
   const [showImport, setShowImport] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [maintenance, setMaintenance] = useState<"placement" | "correction" | "parses">();
+  const [placementScopes, setPlacementScopes] = useState<SpatialScopeRefV1[]>([]);
+  const [placementStatus, setPlacementStatus] = useState<"active" | "removed">("active");
+  const [maintenanceReason, setMaintenanceReason] = useState("");
+  const [parseCursor, setParseCursor] = useState<string>();
+  const [correctionFrom, setCorrectionFrom] = useState<MaterialParseResultRefV1>();
+  const [correctionTo, setCorrectionTo] = useState<MaterialParseResultRefV1>();
+  const [usageCursor, setUsageCursor] = useState<string>();
   const [showProcessing, setShowProcessing] = useState(false);
   const [showLibrarySelection, setShowLibrarySelection] = useState(false);
   const [showRecovery, setShowRecovery] = useState(false);
@@ -478,7 +425,11 @@ function Workspace() {
             { scopeId: scope.scopeRef.entityId },
             signal,
           );
-          return { ...scope, name: business.spatial?.name ?? "业务区段" };
+          return {
+            ...scope,
+            name: business.spatial?.name ?? "业务区段",
+            businessRef: business.spatial?.spatialScopeRef,
+          };
         }),
       );
       return { access, context, scopes: { ...scopes, items: named } };
@@ -572,6 +523,47 @@ function Workspace() {
     detail.state.kind === "ready" && detail.state.value?.kind === "metadata"
       ? detail.state.value.item
       : undefined;
+  const material =
+    detail.state.kind === "ready" && detail.state.value?.kind === "metadata"
+      ? detail.state.value.material
+      : undefined;
+  const parseHistory = usePageQuery(
+    async (id, signal) =>
+      sourceRef && maintenance && maintenance !== "placement"
+        ? readSourceDocument(
+            id,
+            {
+              kind: "parses",
+              sourceVersionRef: sourceRef,
+              limit: 50,
+              ...(parseCursor ? { cursor: parseCursor } : {}),
+            },
+            signal,
+          )
+        : null,
+    [sourceKey, maintenance, parseCursor, revision],
+  );
+  const parseHistoryPage =
+    parseHistory.state.kind === "ready" && parseHistory.state.value?.kind === "parses"
+      ? parseHistory.state.value
+      : undefined;
+  const usage = usePageQuery(
+    async (id, signal) =>
+      sourceRef && maintenance === "correction" && correctionFrom
+        ? readSourceDocument(
+            id,
+            {
+              kind: "rule-usage",
+              sourceVersionRef: sourceRef,
+              parseResultRef: correctionFrom,
+              limit: 50,
+              ...(usageCursor ? { cursor: usageCursor } : {}),
+            },
+            signal,
+          )
+        : null,
+    [sourceKey, maintenance, JSON.stringify(correctionFrom), usageCursor, revision],
+  );
   const content = usePageQuery(
     async (id, signal) => {
       if (!sourceRef || view === "original") return null;
@@ -581,6 +573,7 @@ function Workspace() {
         {
           kind: "content",
           sourceVersionRef: sourceRef,
+          ...(selectedParse ? { parseResultRef: selectedParse } : {}),
           ...(position.cursor ? { cursor: position.cursor } : {}),
           ...(segment && !position.cursor ? { sourceSegmentId: segment } : {}),
           ...(position.table ?? {}),
@@ -590,6 +583,8 @@ function Workspace() {
     },
     [
       sourceKey,
+      parsedId,
+      parsedVersion,
       view,
       readerPages.parsed.cursor,
       readerPages.parsed.table?.tableId,
@@ -642,9 +637,25 @@ function Workspace() {
     library.state.kind === "ready" && library.state.value.kind === "library"
       ? library.state.value.items
       : [];
-  const selectedLibraryItems = items.filter((entry) =>
-    selectedLibrary.includes(refKey(entry.sourceVersionRef)),
-  );
+  const libraryNextCursor =
+    library.state.kind === "ready" && library.state.value.kind === "library"
+      ? library.state.value.nextCursor
+      : undefined;
+  const libraryItems = items.map((entry) => ({
+    key: refKey(entry.sourceVersionRef),
+    name: entry.name,
+    ...(entry.fileName === undefined ? {} : { fileName: entry.fileName }),
+    detail: `${entry.fileName ?? entry.category} · 版本 ${entry.versionSequence}`,
+    status: (
+      <Tag>
+        {entry.parseStatus === "parsed"
+          ? "已解析"
+          : entry.parseStatus === "failed"
+            ? "解析失败"
+            : "未解析"}
+      </Tag>
+    ),
+  }));
   const selectionDetails = usePageQuery(
     async (id, signal) => {
       if (!showLibrarySelection) return [];
@@ -773,6 +784,10 @@ function Workspace() {
     query.set("view", view);
     for (const value of selections) query.append("selection", value);
     if (sourceRef && isSameSource(sourceRef, target)) {
+      if (parsedId && parsedVersion) {
+        query.set("parseId", parsedId);
+        query.set("parseVersion", parsedVersion);
+      }
       if (segment) query.set("segment", segment);
       if (page !== undefined) query.set("page", String(page));
       if (originalCursor) query.set("originalCursor", originalCursor);
@@ -784,6 +799,7 @@ function Workspace() {
     protectDirty(() => {
       setDirty(false);
       setShowEditor(false);
+      setMaintenance(undefined);
       const query = documentQuery(target, selectedLibrary);
       navigate(
         path(`/projects/documents/${encodeURIComponent(target.reference.entityId)}?${query}`),
@@ -851,7 +867,12 @@ function Workspace() {
     const first = prepared.commands[0];
     if (!first) throw new Error("COMMAND_REQUIRED");
     const targetRef =
-      first.payload.kind === "revise-source" ? first.payload.sourceVersionRef : undefined;
+      first.payload.kind === "revise-source"
+        ? first.payload.sourceVersionRef
+        : first.payload.kind === "revise-placement" ||
+            first.payload.kind === "record-parse-correction"
+          ? sourceRef
+          : undefined;
     const affectedFiles = new Map<
       string,
       { fileName: string; byteLength?: number; metadata: SourceWorkspaceMetadataV1 }
@@ -886,8 +907,23 @@ function Workspace() {
       operationId: "engineering-data.source-import",
       scope: confirmationScope,
       targets: targetRef ? [targetRef] : [],
-      inputVersions: targetRef ? [targetRef.reference] : [],
-      expectedFacts: [action],
+      inputVersions:
+        first.payload.kind === "revise-placement" ||
+        first.payload.kind === "record-parse-correction"
+          ? [
+              {
+                entityId: first.payload.materialId,
+                versionId: String(first.payload.expectedRevision),
+              },
+            ]
+          : targetRef
+            ? [targetRef.reference]
+            : [],
+      expectedFacts:
+        first.payload.kind === "revise-placement" ||
+        first.payload.kind === "record-parse-correction"
+          ? [action, first.payload.reason]
+          : [action],
       summary: {
         action,
         target,
@@ -897,7 +933,11 @@ function Workspace() {
         impact:
           prepared.files && prepared.files.length > 0
             ? prepared.files.map((file) => `${file.name} · ${file.size} 字节`).join("；")
-            : fileSummary || target,
+            : first.payload.kind === "revise-placement"
+              ? `${first.payload.status === "active" ? "适用" : "已移除"} · ${first.payload.spatialScopeRefs.map((scope) => scope.reference.entityId).join("、")} · ${first.payload.reason}`
+              : first.payload.kind === "record-parse-correction"
+                ? `${first.payload.previousParseResultRef.reference.entityId}@${first.payload.previousParseResultRef.reference.versionId} → ${first.payload.correctedParseResultRef.reference.entityId}@${first.payload.correctedParseResultRef.reference.versionId} · ${first.payload.reason}`
+                : fileSummary || target,
       },
       externalEffects: [prepared.files && prepared.files.length > 0 ? "保存到待整理列表" : action],
       impact: "standard",
@@ -982,9 +1022,18 @@ function Workspace() {
       setShowImport(false);
       setShowRecovery(false);
       setShowEditor(false);
+      setMaintenance(undefined);
       setRecovery(undefined);
       setFiles([]);
       setMetadata({});
+      if (
+        commands.some(
+          (command) =>
+            command.payload.kind === "revise-placement" ||
+            command.payload.kind === "record-parse-correction",
+        )
+      )
+        base.retry();
       if (revisionRef) {
         const targetKey = refKey(revisionRef);
         setSelectionParam([targetKey]);
@@ -1045,6 +1094,12 @@ function Workspace() {
         recovery?.pairs.map((pair) => [pair.itemId, pair.fileName, pair.byteLength]),
         batch?.revision,
         sourceKey,
+        material?.item.revision,
+        placementScopes,
+        placementStatus,
+        maintenanceReason,
+        correctionFrom,
+        correctionTo,
       ])}
       createPlan={create}
       submit={submit}
@@ -1205,6 +1260,12 @@ function Workspace() {
       {() =>
         blocks?.state === "ready" ? (
           <>
+            {blocks.parseResultRef && (
+              <p>
+                解析 {blocks.parseResultRef.reference.entityId}@
+                {blocks.parseResultRef.reference.versionId}
+              </p>
+            )}
             <SourceDocumentContent
               blocks={blocks.blocks}
               {...(segment ? { highlightSegmentId: segment } : {})}
@@ -1345,109 +1406,26 @@ function Workspace() {
           {section === "library" ? (
             <PageStateView state={library.state} title="资料列表">
               {() => (
-                <>
-                  <div className="dw-list-tools">
-                    <Checkbox
-                      checked={items.length > 0 && selectedLibraryItems.length === items.length}
-                      indeterminate={
-                        selectedLibraryItems.length > 0 &&
-                        selectedLibraryItems.length < items.length
-                      }
-                      disabled={items.length === 0}
-                      onChange={(event) =>
-                        setSelectionParam(
-                          event.target.checked
-                            ? items.map((entry) => refKey(entry.sourceVersionRef))
-                            : [],
-                        )
-                      }
-                    >
-                      本页
-                    </Checkbox>
-                    <span>{selectedLibrary.length} 项已选</span>
-                    <Button
-                      size="small"
-                      disabled={selectedLibrary.length === 0}
-                      onClick={() => setShowLibrarySelection(true)}
-                    >
-                      查看已选
-                    </Button>
-                  </div>
-                  {items.length === 0 ? (
-                    <Empty description={search ? "没有匹配的资料" : "暂无资料"} />
-                  ) : (
-                    <ul className="dw-files" aria-label="资料列表">
-                      {items.map((entry) => {
-                        const key = refKey(entry.sourceVersionRef);
-                        const current = sourceKey === key;
-                        return (
-                          <li
-                            key={key}
-                            className={current ? "dw-file-row dw-current" : "dw-file-row"}
-                          >
-                            <Checkbox
-                              aria-label={`选择 ${entry.name}`}
-                              checked={selectedLibrary.includes(key)}
-                              onChange={() => toggleLibrary(key)}
-                            />
-                            <button
-                              type="button"
-                              className="dw-file"
-                              aria-current={current ? "page" : undefined}
-                              onClick={() => go(entry.sourceVersionRef)}
-                            >
-                              <span className="dw-file-type">
-                                {entry.fileName?.split(".").pop()?.toUpperCase() ?? "文档"}
-                              </span>
-                              <span className="dw-file-name">
-                                {entry.name}
-                                <small>
-                                  {entry.fileName ?? entry.category} · 版本 {entry.versionSequence}
-                                </small>
-                              </span>
-                              <Tag>
-                                {entry.parseStatus === "parsed"
-                                  ? "已解析"
-                                  : entry.parseStatus === "failed"
-                                    ? "解析失败"
-                                    : "未解析"}
-                              </Tag>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                  <div className="dw-pager">
-                    <Button
-                      size="small"
-                      disabled={!libraryCursor}
-                      onClick={() => setParam("cursor", undefined)}
-                    >
-                      回到开头
-                    </Button>
-                    <Button
-                      size="small"
-                      disabled={
-                        !(
-                          library.state.kind === "ready" &&
-                          library.state.value.kind === "library" &&
-                          library.state.value.nextCursor
-                        )
-                      }
-                      onClick={() => {
-                        if (
-                          library.state.kind === "ready" &&
-                          library.state.value.kind === "library" &&
-                          library.state.value.nextCursor
-                        )
-                          setParam("cursor", library.state.value.nextCursor);
-                      }}
-                    >
-                      下一批
-                    </Button>
-                  </div>
-                </>
+                <DocumentLibraryPane
+                  items={libraryItems}
+                  {...(sourceKey ? { currentKey: sourceKey } : {})}
+                  selectedKeys={selectedLibrary}
+                  selectedCount={selectedLibrary.length}
+                  onOpen={(key) => {
+                    const target = items.find((entry) => refKey(entry.sourceVersionRef) === key);
+                    if (target) go(target.sourceVersionRef);
+                  }}
+                  onToggle={toggleLibrary}
+                  onTogglePage={(checked) =>
+                    setSelectionParam(checked ? libraryItems.map((entry) => entry.key) : [])
+                  }
+                  onShowSelection={() => setShowLibrarySelection(true)}
+                  emptyDescription={search ? "没有匹配的资料" : "暂无资料"}
+                  canFirst={Boolean(libraryCursor)}
+                  canNext={Boolean(libraryNextCursor)}
+                  onFirst={() => setParam("cursor", undefined)}
+                  onNext={() => setParam("cursor", libraryNextCursor)}
+                />
               )}
             </PageStateView>
           ) : (
@@ -1711,60 +1689,337 @@ function Workspace() {
           )}
         </aside>
 
-        <main className="dw-reader">
-          {!sourceRef ? (
-            <div className="dw-welcome">
-              <h2>选择资料开始阅读</h2>
-              <p>可拖入文件导入，或从左侧选择已有资料。</p>
-            </div>
-          ) : (
+        <DocumentReaderPane
+          selected={Boolean(sourceRef)}
+          title={item?.name ?? "正在读取资料…"}
+          metadata={
+            item && (
+              <>
+                <span>版本 {item.versionSequence}</span>
+                <Tag>
+                  {item.parseStatus === "parsed"
+                    ? "已解析"
+                    : item.parseStatus === "failed"
+                      ? "解析失败"
+                      : "未解析"}
+                </Tag>
+              </>
+            )
+          }
+          actions={
             <>
-              <div className="dw-reader-header">
-                <div className="dw-reader-title">
-                  <h2>{item?.name ?? "正在读取资料…"}</h2>
-                  {item && (
-                    <div className="dw-reader-meta">
-                      <span>版本 {item.versionSequence}</span>
-                      <Tag>
-                        {item.parseStatus === "parsed"
-                          ? "已解析"
-                          : item.parseStatus === "failed"
-                            ? "解析失败"
-                            : "未解析"}
-                      </Tag>
-                    </div>
-                  )}
-                </div>
-                <div className="dw-reader-actions">
-                  <Button onClick={returnToLibrary}>返回目录</Button>
-                  <Button disabled={!item || !writable} onClick={() => openEditor(true)}>
-                    资料信息
-                  </Button>
-                  <Button disabled={!item} onClick={() => setShowHistory(true)}>
-                    历史版本
-                  </Button>
-                  <Button onClick={() => openProcessing()}>处理与清洗</Button>
-                </div>
-              </div>
-              <Tabs
-                activeKey={view}
-                onChange={(value) => changeView(parseView(value))}
-                items={[
-                  { key: "original", label: "原件" },
-                  { key: "parsed", label: "解析结果" },
-                  { key: "compare", label: "并排对照" },
-                ]}
-              />
-              <div className={view === "compare" ? "dw-reading dw-compare" : "dw-reading"}>
-                {view !== "parsed" && <section aria-label="原件阅读区">{showOriginal()}</section>}
-                {view !== "original" && (
-                  <section aria-label="解析结果阅读区">{showContent()}</section>
-                )}
-              </div>
+              {item && !material && <Tag>资料归属待核对</Tag>}
+              <Button onClick={returnToLibrary}>返回目录</Button>
+              <Button disabled={!item || !writable} onClick={() => openEditor(true)}>
+                资料信息
+              </Button>
+              <Button disabled={!item} onClick={() => setShowHistory(true)}>
+                历史版本
+              </Button>
+              <Button
+                disabled={!material}
+                onClick={() => {
+                  setParseCursor(undefined);
+                  setMaintenance("parses");
+                }}
+              >
+                解析历史
+              </Button>
+              <Button
+                disabled={!material || !writable}
+                onClick={() => {
+                  setPlacementScopes(material?.placement?.spatialScopeRefs ?? []);
+                  setPlacementStatus(
+                    material?.placement?.status === "removed" ? "removed" : "active",
+                  );
+                  setMaintenanceReason("");
+                  setMaintenance("placement");
+                }}
+              >
+                适用范围
+              </Button>
+              <Button
+                disabled={!material || !writable}
+                onClick={() => {
+                  setParseCursor(undefined);
+                  setCorrectionFrom(undefined);
+                  setCorrectionTo(undefined);
+                  setUsageCursor(undefined);
+                  setMaintenanceReason("");
+                  setMaintenance("correction");
+                }}
+              >
+                登记解析纠错
+              </Button>
+              <Button onClick={() => openProcessing()}>处理与清洗</Button>
             </>
-          )}
-        </main>
+          }
+          view={view}
+          onViewChange={changeView}
+          original={showOriginal()}
+          parsed={showContent()}
+        />
       </div>
+
+      <Drawer
+        title={
+          maintenance === "placement"
+            ? "资料适用范围"
+            : maintenance === "correction"
+              ? "登记解析纠错"
+              : "解析历史"
+        }
+        open={maintenance !== undefined}
+        onClose={() => setMaintenance(undefined)}
+        width={640}
+      >
+        {material && (
+          <p>
+            资料修订 {material.item.revision} ·{" "}
+            {material.placement?.status === "active"
+              ? "适用"
+              : material.placement?.status === "removed"
+                ? "已移除"
+                : "待核对"}
+          </p>
+        )}
+        {maintenance === "placement" ? (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Select
+              mode="multiple"
+              aria-label="资料适用空间"
+              style={{ width: "100%" }}
+              value={placementScopes.map((scope) => scope.reference.entityId)}
+              options={[
+                ...(base.state.kind === "ready"
+                  ? base.state.value.scopes.items.map((entry) => ({
+                      value: entry.scopeRef.entityId,
+                      label: entry.name,
+                    }))
+                  : []),
+                ...placementScopes
+                  .filter(
+                    (scope) =>
+                      base.state.kind !== "ready" ||
+                      !base.state.value.scopes.items.some(
+                        (entry) => entry.scopeRef.entityId === scope.reference.entityId,
+                      ),
+                  )
+                  .map((scope) => ({
+                    value: scope.reference.entityId,
+                    label: scope.reference.entityId,
+                  })),
+              ]}
+              onChange={(ids: string[]) =>
+                setPlacementScopes(
+                  ids.map((id) => {
+                    const existing = placementScopes.find(
+                      (scope) => scope.reference.entityId === id,
+                    );
+                    if (existing) return existing;
+                    const entry =
+                      base.state.kind === "ready"
+                        ? base.state.value.scopes.items.find(
+                            (scope) => scope.scopeRef.entityId === id,
+                          )
+                        : undefined;
+                    if (!entry?.businessRef) throw new Error("SOURCE_SCOPE_UNAVAILABLE");
+                    return entry.businessRef;
+                  }),
+                )
+              }
+            />
+            <Space>
+              <Button onClick={() => setScopeCursor(undefined)} disabled={!scopeCursor}>
+                空间开头
+              </Button>
+              <Button
+                disabled={base.state.kind !== "ready" || !base.state.value.scopes.nextCursor}
+                onClick={() => {
+                  if (base.state.kind === "ready")
+                    setScopeCursor(base.state.value.scopes.nextCursor);
+                }}
+              >
+                下一批空间
+              </Button>
+            </Space>
+            <Select
+              aria-label="资料适用状态"
+              value={placementStatus}
+              onChange={setPlacementStatus}
+              options={[
+                { value: "active", label: "适用" },
+                { value: "removed", label: "已移除" },
+              ]}
+            />
+          </Space>
+        ) : (
+          <PageStateView state={parseHistory.state} title="解析历史" onRetry={parseHistory.retry}>
+            {() => (
+              <>
+                <ul className="dw-history">
+                  {parseHistoryPage?.items.map((parse) => (
+                    <li key={JSON.stringify(parse.parseResultRef)}>
+                      <span>
+                        {parse.parseResultRef.reference.entityId}@
+                        {parse.parseResultRef.reference.versionId} ·{" "}
+                        {parse.status === "succeeded"
+                          ? "成功"
+                          : parse.status === "failed"
+                            ? "失败"
+                            : parse.status === "running"
+                              ? "解析中"
+                              : "排队"}
+                      </span>
+                      {parse.status === "succeeded" && (
+                        <Space wrap>
+                          <Button
+                            onClick={() => {
+                              updateParams((next) => {
+                                next.set("parseId", parse.parseResultRef.reference.entityId);
+                                next.set("parseVersion", parse.parseResultRef.reference.versionId);
+                                next.set("view", "parsed");
+                                next.delete("parsedCursor");
+                                next.delete("segment");
+                              });
+                              dispatchReader({ type: "start", reader: "parsed" });
+                              setMaintenance(undefined);
+                            }}
+                          >
+                            阅读此解析
+                          </Button>
+                          {maintenance === "correction" && (
+                            <>
+                              <Button
+                                onClick={() => {
+                                  setCorrectionFrom(parse.parseResultRef);
+                                  setUsageCursor(undefined);
+                                }}
+                              >
+                                原解析
+                              </Button>
+                              <Button onClick={() => setCorrectionTo(parse.parseResultRef)}>
+                                更正解析
+                              </Button>
+                            </>
+                          )}
+                        </Space>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <Space>
+                  <Button disabled={!parseCursor} onClick={() => setParseCursor(undefined)}>
+                    解析开头
+                  </Button>
+                  <Button
+                    disabled={!parseHistoryPage?.nextCursor}
+                    onClick={() => setParseCursor(parseHistoryPage?.nextCursor)}
+                  >
+                    下一批解析
+                  </Button>
+                </Space>
+              </>
+            )}
+          </PageStateView>
+        )}
+        {maintenance === "correction" && (
+          <>
+            <p>
+              原解析：
+              {correctionFrom
+                ? `${correctionFrom.reference.entityId}@${correctionFrom.reference.versionId}`
+                : "尚未选择"}
+            </p>
+            <p>
+              更正解析：
+              {correctionTo
+                ? `${correctionTo.reference.entityId}@${correctionTo.reference.versionId}`
+                : "尚未选择"}
+            </p>
+            {correctionFrom && (
+              <PageStateView state={usage.state} title="引用此解析的规则" onRetry={usage.retry}>
+                {(value) =>
+                  value?.kind === "rule-usage" ? (
+                    <>
+                      <ul>
+                        {value.items.map((entry) => (
+                          <li key={JSON.stringify([entry.releaseRef, entry.scopeId])}>
+                            {entry.releaseRef.reference.entityId}@
+                            {entry.releaseRef.reference.versionId} · 范围 {entry.scopeId} ·{" "}
+                            {entry.ruleIds.length ? entry.ruleIds.join("、") : "输入成员"}
+                          </li>
+                        ))}
+                      </ul>
+                      {value.items.length === 0 && <p>本页没有可见规则引用。</p>}
+                      <Space>
+                        <Button disabled={!usageCursor} onClick={() => setUsageCursor(undefined)}>
+                          引用开头
+                        </Button>
+                        <Button
+                          disabled={!value.nextCursor}
+                          onClick={() => setUsageCursor(value.nextCursor)}
+                        >
+                          下一批引用
+                        </Button>
+                      </Space>
+                    </>
+                  ) : null
+                }
+              </PageStateView>
+            )}
+          </>
+        )}
+        {(maintenance === "placement" || maintenance === "correction") && (
+          <>
+            <Input.TextArea
+              aria-label="资料维护理由"
+              placeholder="填写理由"
+              value={maintenanceReason}
+              maxLength={4000}
+              onChange={(event) => setMaintenanceReason(event.target.value)}
+            />
+            {action(
+              "确认资料修订",
+              () => {
+                if (!projectId || !material) throw new Error("CONTEXT_REQUIRED");
+                const payload: SourceImportCommandV1["payload"] =
+                  maintenance === "placement"
+                    ? {
+                        kind: "revise-placement",
+                        materialId: material.item.materialId,
+                        expectedRevision: material.item.revision,
+                        spatialScopeRefs: placementScopes,
+                        status: placementStatus,
+                        reason: maintenanceReason,
+                      }
+                    : {
+                        kind: "record-parse-correction",
+                        materialId: material.item.materialId,
+                        expectedRevision: material.item.revision,
+                        previousParseResultRef: correctionFrom!,
+                        correctedParseResultRef: correctionTo!,
+                        reason: maintenanceReason,
+                      };
+                return plan(
+                  { commands: [prepareSourceImport(projectId, payload)] },
+                  maintenance === "placement" ? "修订资料适用范围" : "登记解析纠错",
+                  item?.name ?? material.item.materialId,
+                );
+              },
+              !!material &&
+                !!maintenanceReason.trim() &&
+                (maintenance === "placement"
+                  ? placementScopes.length > 0
+                  : !!correctionFrom &&
+                    !!correctionTo &&
+                    JSON.stringify(correctionFrom) !== JSON.stringify(correctionTo) &&
+                    usage.state.kind === "ready" &&
+                    usage.state.value?.kind === "rule-usage"),
+            )}
+          </>
+        )}
+      </Drawer>
 
       <Drawer title="导入文件" open={showImport} onClose={() => setShowImport(false)} width={560}>
         <p className="dw-drawer-copy">确认后保存到待整理列表；取消不会写入。</p>

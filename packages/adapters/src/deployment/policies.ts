@@ -11,6 +11,8 @@ import { ModuleBranchV1Schema } from "@riskflow/contracts/ports";
 import {
   ProjectRuleCompilationPolicyV1Schema,
   type ProjectRuleCompilationPolicyV1,
+  RuleFactExtractionPolicyV1Schema,
+  type RuleFactExtractionPolicyV1,
 } from "@riskflow/core/project-rules";
 import {
   AgentHarnessPolicyV1Schema,
@@ -101,6 +103,7 @@ export const DEPLOYMENT_POLICY_TYPE_V1_VALUES = [
   "cleaning",
   "knowledge-validation",
   "project-rule-compilation",
+  "rule-fact-extraction",
   "hybrid-retrieval",
   "retrieval-acceptance",
   "retrieval-review",
@@ -131,6 +134,9 @@ export interface DeploymentPolicyBodyByTypeV1 {
   readonly "knowledge-validation": IdentificationKnowledgeValidationPolicyV1;
   readonly "project-rule-compilation": ProjectRuleCompilationPolicyV1 & {
     readonly budgetPolicy: AgentTaskBudgetPolicy;
+  };
+  readonly "rule-fact-extraction": RuleFactExtractionPolicyV1 & {
+    readonly budgetPolicy: import("@riskflow/core/agent-runtime").AgentTaskBudgetPolicyV2;
   };
   readonly "hybrid-retrieval": HybridRetrievalPolicyV1;
   readonly "retrieval-acceptance": HybridRetrievalAcceptancePolicyV1;
@@ -314,6 +320,7 @@ export const CalibrationValidationPolicyV2Schema = z
 export type CalibrationValidationPolicyV2 = z.infer<typeof CalibrationValidationPolicyV2Schema>;
 
 const entrySchemas = [
+  catalogEntrySchema("rule-fact-extraction", RuleFactExtractionPolicyV1Schema),
   catalogEntrySchema("project-rule-compilation", ProjectRuleCompilationPolicyV1Schema),
   catalogEntrySchema("source-ingestion", SourceIngestionPolicyV1Schema),
   catalogEntrySchema("cleaning", z.union([DataCleaningPolicySchema, DataCleaningPolicyV3Schema])),
@@ -570,6 +577,16 @@ export const createDeploymentPolicyCatalogReaderV1 = (
     entry: DeploymentPolicyCatalogEntryV1,
   ): DeploymentPolicyCatalogEntryV1["body"] => {
     switch (entry.policyType) {
+      case "rule-fact-extraction": {
+        const budgetPolicy = requireBudget(entry.projectId, entry.body.budgetPolicyRef);
+        if (budgetPolicy.schemaVersion !== "2")
+          throw new DeploymentPolicyError(
+            DEPLOYMENT_POLICY_ERROR_V1.malformed,
+            entry.policyType,
+            "budget-version",
+          );
+        return { ...entry.body, budgetPolicy };
+      }
       case "project-rule-compilation": {
         const normalized = {
           ...entry.body,

@@ -18,6 +18,7 @@
 
 import { clearTimeout, setTimeout } from "node:timers";
 import { createRegisteredResourceAuthorizerV1 } from "../../../packages/adapters/dist/auth/index.js";
+import { createRuleFactReviewAdapterV1 } from "../../../packages/adapters/dist/project-rules/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../../packages/adapters/dist/engineering-data/workspace/index.js";
 import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
@@ -292,6 +293,7 @@ export const createDeploymentApiReadProvidersV1 = (options) => {
     authorization: options.access,
     authorizeResource: createRegisteredResourceAuthorizerV1(options.access),
     riskRecordTrace: options.riskRecordTrace,
+    projectRuleBases: options.projectRuleBases,
   };
   const projectionRead = createPostgresWorkflowProjection(projectionStores);
   const reportExport = createPostgresReportExport({
@@ -487,6 +489,39 @@ export const createDeploymentApiPortsV1 = (options) => {
   const reviewTodoRead = createReviewTodoReadService(searchDockOptions);
 
   const ports = {
+    ...(options.ruleFactSources === undefined
+      ? {}
+      : {
+          ruleFactReview: createRuleFactReviewAdapterV1({
+            db: options.db,
+            artifacts: options.artifactStore,
+            transactions: options.transactionUnit,
+            access: options.access,
+            reviews: reviewAuditRead,
+            tasks: options.agentTask,
+            sources: options.ruleFactSources,
+            assertPendingReview: (transaction, input) =>
+              options.reviewAudit.assertPendingRuleFactRevision(transaction, input),
+            async authorizeReviewRead(context) {
+              const decision = await options.access.authorizeBusinessAction({
+                actorId: context.actorId,
+                projectId: context.projectId,
+                invocationId: `${context.requestId}:review-read`,
+                branch: "review-audit.read",
+                capability: "review-audit.read",
+                requestedSpatialScopeRefs: context.authorization.spatialScopeRefs,
+                requestedSourceVersionRefs: [],
+                requestedSourceAccessGrantRefs: context.authorization.sourceAccessGrantRefs,
+              });
+              if (decision.redacted) throw new TypeError("RULE_FACT_REVIEW_ACCESS_DENIED");
+              return {
+                ...context,
+                requestId: `${context.requestId}:review-read`,
+                authorization: decision.context,
+              };
+            },
+          }),
+        }),
     ...(options.sourceProcessing === undefined
       ? {}
       : { sourceProcessing: options.sourceProcessing }),

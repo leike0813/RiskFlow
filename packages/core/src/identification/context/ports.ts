@@ -9,6 +9,7 @@ import type {
   KnowledgeRetrievalResultV1,
   SpatialScopeRefV1,
   SourceVersionRefV1,
+  ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
 import type {
   PersistedIdentificationInputSnapshot,
@@ -57,6 +58,8 @@ export interface IdentificationContextWorkItemV1 {
 export interface IdentificationContextExactInputV1 {
   readonly inputSnapshot: PersistedIdentificationInputSnapshot;
   readonly workItem: IdentificationContextWorkItemV1;
+  readonly projectRuleSupplementRef?: ContentArtifactRefV1;
+  readonly ruleFactSetRef?: ContentArtifactRefV1;
 }
 
 /**
@@ -211,17 +214,36 @@ export interface RetrievalReviewValidationOutcomeV1 {
 /** 由组合根注入的 C21 服务依赖；任一必需项缺失时构造失败，不产生部分组合。 */
 export interface IdentificationContextServiceOptionsV1 {
   readonly shared?: {
+    readonly readRuleExecution?: (input: {
+      readonly snapshot: IdentificationInputSnapshotV2;
+      readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
+      readonly ruleFactSetRef?: ContentArtifactRefV1;
+      readonly nodeId: string;
+      readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
+      readonly authorization: AuthorizationContextV1;
+      readonly requestId: string;
+    }) => Promise<import("@riskflow/contracts/project-rules").RuleRuntimeExecutionV1>;
+    readonly resolveRuleSnapshot?: (input: {
+      readonly snapshot: IdentificationInputSnapshotV2;
+      readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
+      readonly projectRuleSupplementRef: ContentArtifactRefV1;
+      readonly authorization: AuthorizationContextV1;
+      readonly requestId: string;
+    }) => Promise<IdentificationInputSnapshotV2["projectRuleSnapshot"]>;
     readonly facts: import("../../retrieval/ports.js").SharedRetrievalFactReaderV2;
     readonly readRules: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly nodeId: string;
+      readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
       readonly authorization: AuthorizationContextV1;
       readonly requestId: string;
     }) => Promise<
-      readonly import("@riskflow/contracts/project-rules").ProjectRuleRuntimeMemberV1[]
+      readonly import("@riskflow/contracts/project-rules").PersistedProjectRuleRuntimeMember[]
     >;
     readonly checkRules: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;
+      readonly nodeId: string;
+      readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
       readonly authorization: AuthorizationContextV1;
       readonly requestId: string;
     }) => Promise<boolean>;

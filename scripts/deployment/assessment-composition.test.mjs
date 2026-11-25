@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  fixture as factFixture,
+  taskFixture as factTaskFixture,
+} from "../../packages/core/test/project-rules-runtime-facts.fixture.ts";
+import { createDeploymentAssessmentRuleFactSourcesV1 } from "./composition/project-rules.mjs";
 
 import {
   createAssessmentRuntimePolicyProviderV1,
+  createAssessmentGovernedInputProviderV1,
+  createProjectRuleReportBasisReaderV1,
   createDeploymentCalibrationAgentV1,
   createDeploymentAssessmentV1,
   createDeploymentAssessmentGraphPoliciesV1,
@@ -13,6 +20,457 @@ import {
 } from "./composition/assessment.mjs";
 
 const reference = (entityId, versionId = "v1") => ({ entityId, versionId });
+
+it.each([
+  "standardized-risk-record",
+  "risk-assessment-record",
+  "warning-record",
+  "response-recommendation",
+  "deviation-record",
+  "calibration-suggestion",
+])("报告沿 %s 的原事实链读取依据", async (kind) => {
+  const ref = (kind, id) => ({ kind, reference: reference(id) });
+  const risk = ref("standardized-risk-record", "risk"),
+    record = ref("risk-assessment-record", "assessment");
+  const riInput = ref("identification-input-snapshot", "ri-input"),
+    raInput = ref("assessment-input-snapshot", "ra-input");
+  const basis = (inputSnapshotRef, id) => ({
+    kind: "governed",
+    runRef: ref("workflow-run", id),
+    inputSnapshotRef,
+    bindings: [
+      {
+        scopeId: "scope",
+        releaseRef: ref("knowledge-release", id),
+        documentRef: ref("content-artifact", id),
+      },
+    ],
+  });
+  const riBasis = basis(riInput, "ri-run"),
+    raBasis = basis(raInput, "ra-run");
+  const readAssessment = vi.fn(async () => ({ basis: raBasis, riskInput: risk }));
+  const readOrigin = vi.fn(async () => ({
+    inputSnapshotRef: riInput,
+    identificationRunRef: riBasis.runRef,
+  }));
+  const status = vi.fn(async ({ basis }) =>
+    basis.inputSnapshotRef.kind === "identification-input-snapshot" ? "superseded" : "current",
+  );
+  const reader = createProjectRuleReportBasisReaderV1({
+    authorize: async ({ actorId, projectId }) => ({ actorId, projectId, spatialScopeRefs: [] }),
+    ruleStore: { readExecutionBasisStatus: status },
+    identification: {
+      readers: { riskIdentification: { read: async () => ({ kind: "succeeded" }) } },
+      compositions: {
+        candidate: { adapter: { readRecordOrigin: readOrigin } },
+        graph: { adapter: { readProjectRuleBasis: async () => riBasis } },
+      },
+    },
+    assessment: {
+      riskAssessment: { readProjectRuleReportBasis: readAssessment },
+      warning: {
+        read: async () => ({
+          kind: "succeeded",
+          result: { kind: "warning-read", assessmentRecordRef: record },
+        }),
+      },
+      recommendation: { readRuleAssessmentRefs: async () => [record, record] },
+      calibration: {
+        readProjectRuleBasis: async () => ({ inputSnapshotRef: raInput, basis: raBasis }),
+      },
+    },
+  });
+  const result = await reader.read({
+    projectId: "project",
+    actorId: "viewer",
+    requestId: "report",
+    requestedAt: "2030-01-01T00:00:00Z",
+    authorization: { spatialScopeRefs: [] },
+    factRef: kind === "standardized-risk-record" ? risk : ref(kind, kind),
+  });
+  expect(result).toHaveLength(kind === "standardized-risk-record" ? 1 : 2);
+  expect(result).toContainEqual({ basis: riBasis, status: "superseded" });
+  expect(readOrigin).toHaveBeenCalledOnce();
+  if (kind !== "standardized-risk-record")
+    expect(result).toContainEqual({ basis: raBasis, status: "current" });
+  if (kind === "response-recommendation") expect(readAssessment).toHaveBeenCalledOnce();
+  expect(JSON.stringify(result)).not.toContain("正文");
+});
+
+it("RA事实任务固定自身风险输入，同任务部分事实接纳及来源不借用RI", async () => {
+  const data = factFixture();
+  const task = factTaskFixture("ra-fact-task");
+  const content = (id) => ({
+    kind: "content-artifact",
+    reference: reference(id, `sha256:${"a".repeat(64)}`),
+  });
+  const manifestRef = content("ra-manifest"),
+    factSetRef = content("ra-facts");
+  const inputSnapshotRef = { kind: "assessment-input-snapshot", reference: reference("ra-input") };
+  const subject = {
+    kind: "risk-event",
+    riskInput: { kind: "external-risk-event", reference: reference("event") },
+  };
+  const snapshot = structuredClone(data.manifest.projectRuleSnapshot);
+  for (const binding of snapshot.bindings)
+    for (const context of binding.contexts) {
+      context.subject = subject;
+      context.requiredManifestRef = content("ra-required-manifest");
+    }
+  const context = { ...data.manifest.requirements[0].context, subject };
+  const declaration = {
+    ...data.declaration,
+    runtimeBinding: {
+      target: { kind: "context-subject" },
+      time: { kind: "observed-at" },
+      valueSource: { kind: "evidence" },
+    },
+  };
+  const member = {
+    scopeId: snapshot.bindings[0].scopeId,
+    releaseRef: snapshot.bindings[0].releaseRef,
+    context,
+    rule: {
+      ruleId: data.manifest.requirements[0].ruleRef.entityId,
+      versionId: data.manifest.requirements[0].ruleRef.versionId,
+      name: "合成安全条件",
+      scopeIds: [snapshot.bindings[0].scopeId],
+      applicability: {
+        constructionMethod: ["shield"],
+        stratumCondition: ["soil"],
+        engineeringStage: ["construction"],
+      },
+      sourceIds: ["report"],
+      exceptionRuleRefs: [],
+      purpose: "identification-constraint",
+      requirement: "核查原输入",
+      requiredEvidence: [],
+      inputs: [declaration],
+      assertion: { kind: "literal", value: false },
+      assertionSemantics: "engineering-condition",
+    },
+  };
+  let manifest;
+  task.envelope.frozenInputRef = manifestRef;
+  const put = vi.fn(async (_command, stream) => {
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    manifest = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return { artifactRef: manifestRef };
+  });
+  const tasks = {
+    startTask: vi.fn(async () => ({
+      kind: "succeeded",
+      result: { agentTaskRef: task.envelope.agentTaskRef },
+    })),
+    getTask: async () => task,
+  };
+  const read = () => ({
+    manifest,
+    manifestRef,
+    factSet: {
+      projectId: data.manifest.projectId,
+      manifestRef,
+      facts: [
+        {
+          requirementId: manifest.requirements[0].requirementId,
+          value: 12,
+          unit: "mm",
+          source: data.source,
+        },
+      ],
+    },
+  });
+  const extraction = {
+    ready: true,
+    sources: async () => ({ readSource: async () => ({ kind: "registered" }) }),
+    facts: { loadFactSet: async () => read(), readAcceptedFactSet: vi.fn(async () => read()) },
+  };
+  const ruleStore = {
+    readRuntimeRules: vi.fn(async () => [member]),
+    checkRuntimeSources: async () => ({ ready: true }),
+    readRuntimeReadiness: async () => ({ contexts: [{ ready: true }] }),
+  };
+  const authorize = async ({ branch }) => ({
+    ...task.envelope.authorization,
+    grantedCapabilities: [
+      branch === "agent-task.start-task" ? "agent-task.start" : "knowledge-modeling.read",
+    ],
+  });
+  const input = {
+    projectId: task.envelope.projectId,
+    actorId: task.envelope.actorId,
+    requestId: "ra-facts",
+    requestedAt: task.envelope.createdAt,
+    authorization: task.envelope.authorization,
+    inputSnapshotRef,
+    inputSnapshot: {
+      schemaVersion: "3",
+      projectRuleSnapshot: snapshot,
+      createdBy: task.envelope.actorId,
+      createdAt: task.envelope.createdAt,
+    },
+    preparation: {
+      riskInput: subject.riskInput,
+      spatialScopeRef: context.spatialScopeRef,
+      sourceEvidenceReferences: [data.evidence],
+      monitoringSnapshotRefs: [],
+    },
+    execution: { runRef: task.envelope.parentRunRef },
+  };
+  const provider = createAssessmentGovernedInputProviderV1({
+    ruleStore,
+    artifactStore: { put },
+    authorize,
+    tasks,
+    factRuntime: () => extraction,
+    policies: {
+      resolveProject: () => ({
+        policies: {
+          "rule-fact-extraction": {
+            budgetPolicy: task.budgetPolicy,
+            incrementSchemaRef: task.envelope.incrementSchemaRef,
+            validationPolicyRef: task.envelope.validationPolicyRef,
+          },
+        },
+      }),
+    },
+  });
+  expect(await provider.prepareFacts(input)).toMatchObject({
+    kind: "task",
+    agentTaskRef: task.envelope.agentTaskRef,
+    status: "waiting",
+  });
+  expect(manifest).toMatchObject({
+    inputSnapshotRef,
+    requirements: [{ context: { subject }, targetRef: subject }],
+  });
+  const frozen = {
+    ...input,
+    execution: { ...input.execution, ruleFactTaskRef: task.envelope.agentTaskRef },
+  };
+  await provider.prepareFacts(frozen);
+  expect(tasks.startTask).toHaveBeenCalledTimes(1);
+  expect(await provider.inspect(frozen)).toEqual({ ready: false, waitingForFacts: true });
+  task.state.status = "waiting-user-confirmation";
+  task.execution = { partialResultRef: factSetRef };
+  expect(await provider.prepareFacts(frozen)).toMatchObject({ status: "waiting", factSetRef });
+  await provider.acceptFacts({ ...frozen, agentTaskRef: task.envelope.agentTaskRef, factSetRef });
+  expect(extraction.facts.readAcceptedFactSet).toHaveBeenCalledTimes(1);
+  expect(
+    await provider.inspect({
+      ...frozen,
+      execution: { ...frozen.execution, ruleFactSetRef: factSetRef },
+    }),
+  ).toMatchObject({ ready: true, constraints: [{ status: "violated", blocksCandidate: false }] });
+  member.rule.assertionSemantics = "candidate-validity";
+  expect(
+    await provider.inspect({
+      ...frozen,
+      execution: { ...frozen.execution, ruleFactSetRef: factSetRef },
+    }),
+  ).toMatchObject({ ready: false, constraints: [{ status: "violated", blocksCandidate: true }] });
+  ruleStore.readRuntimeReadiness = async () => ({ contexts: [{ ready: false }] });
+  expect(
+    await provider.inspect({
+      ...frozen,
+      execution: { ...frozen.execution, ruleFactSetRef: factSetRef },
+    }),
+  ).toEqual({ ready: false });
+  await expect(
+    provider.acceptFacts({
+      ...frozen,
+      agentTaskRef: task.envelope.agentTaskRef,
+      factSetRef: content("unselected"),
+    }),
+  ).rejects.toThrow("RULE_FACT_RESULT_UNAVAILABLE");
+  const readEvidence = vi.fn(async ({ principal }) => {
+    if (principal.actorId === "revoked-reader") throw new TypeError("AUTHORIZATION_DENIED");
+    return { blocks: [{ text: "原评估来源" }] };
+  });
+  const sourceReader = createDeploymentAssessmentRuleFactSourcesV1({
+    assessment: () => ({
+      readRuleInput: async () => input,
+      readProjectRuleInput: async () => input,
+    }),
+    ruleStore,
+    materials: {
+      store: {},
+      artifacts: { readFileEvidence: readEvidence },
+    },
+    monitoringStore: {},
+    authorize,
+  });
+  const sources = await sourceReader(task, manifest);
+  expect(await sources.readInput(manifest.requirements[0])).toEqual(declaration);
+  expect(
+    await sources.readSource({
+      manifest,
+      requirement: manifest.requirements[0],
+      source: { kind: "document-statement", evidence: data.evidence },
+    }),
+  ).toMatchObject({ kind: "semantic", text: "原评估来源" });
+  const originalActor = task.envelope.actorId;
+  const currentSources = await sourceReader(task, manifest, { actorId: "current-reader" });
+  await currentSources.readSource({
+    manifest,
+    requirement: manifest.requirements[0],
+    source: { kind: "document-statement", evidence: data.evidence },
+  });
+  expect(readEvidence).toHaveBeenLastCalledWith(
+    expect.objectContaining({ principal: { actorId: "current-reader" } }),
+  );
+  const revokedSources = await sourceReader(task, manifest, { actorId: "revoked-reader" });
+  await expect(
+    revokedSources.readSource({
+      manifest,
+      requirement: manifest.requirements[0],
+      source: { kind: "document-statement", evidence: data.evidence },
+    }),
+  ).rejects.toThrow(TypeError);
+  expect(task.envelope.actorId).toBe(originalActor);
+  await expect(
+    sourceReader(task, { ...manifest, inputSnapshotRef: data.manifest.inputSnapshotRef }),
+  ).rejects.toThrow("RULE_FACT_PARENT_INPUT_MISMATCH");
+});
+
+it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", async () => {
+  const ref = (kind, id) => ({
+    kind,
+    reference: reference(id, kind === "content-artifact" ? `sha256:${"a".repeat(64)}` : "v1"),
+  });
+  const space = ref("spatial-scope", "scope-a");
+  const ruleRelease = ref("knowledge-release", "rule-release");
+  const documentRef = ref("content-artifact", "rule-document");
+  const scoringRelease = ref("knowledge-release", "scoring-release");
+  const memberRef = reference("scoring-member");
+  const authorization = {
+    schemaVersion: "1",
+    authorizationContextRef: ref("authorization-context", "auth"),
+    projectId: "project-a",
+    actorId: "operator",
+    grantedCapabilities: ["knowledge-modeling.read"],
+    spatialScopeRefs: [space],
+    sourceAccessGrantRefs: [],
+    authorizationPolicyRef: reference("auth-policy"),
+    decidedAt: "2026-11-13T00:00:00Z",
+    invocation: { kind: "human" },
+  };
+  const input = {
+    projectId: "project-a",
+    actorId: "operator",
+    requestId: "assessment-prepare",
+    requestedAt: authorization.decidedAt,
+    businessAt: authorization.decidedAt,
+    authorization,
+    preparation: {
+      projectRevisionRef: ref("project-revision", "project-a"),
+      spatialScopeRef: space,
+      riskInput: ref("external-risk-event", "event-a"),
+      applicabilityMetadataSnapshotRef: ref("applicability-metadata-snapshot", "applicability"),
+    },
+    applicability: { applicabilityMetadata: { constructionMethod: "shield" } },
+    scoringMembers: [{ releaseRef: scoringRelease, ruleVersion: memberRef }],
+  };
+  const put = vi.fn(async () => ({ artifactRef: ref("content-artifact", "required-manifest") }));
+  const authorize = vi.fn(async () => authorization);
+  const ruleStore = {
+    readPublishedDocuments: vi.fn(async () => ({
+      items: [
+        {
+          releaseRef: ruleRelease,
+          documentRef,
+          document: {
+            availableScopes: [
+              { scopeId: "A", purposes: ["objective-scoring"], spatialScopeRefs: [space] },
+              {
+                scopeId: "B",
+                purposes: ["objective-scoring"],
+                spatialScopeRefs: [ref("spatial-scope", "scope-b")],
+              },
+            ],
+          },
+        },
+      ],
+    })),
+    prepareRuntimeSnapshot: vi.fn(async (request) => {
+      const context = request.scopes[0].contexts[0];
+      await request.persistRequiredManifest({ documentRef, context });
+      return {
+        kind: "prepared",
+        snapshot: { schemaVersion: "2", bindings: [{ scopeId: "A", contexts: [context] }] },
+      };
+    }),
+    readRuntimeRules: vi.fn(async () => [
+      {
+        rule: {
+          purpose: "objective-scoring",
+          inputs: [],
+          scoringRuleReleaseRef: scoringRelease,
+          scoringRuleMemberRef: memberRef,
+        },
+      },
+    ]),
+  };
+  const provider = createAssessmentGovernedInputProviderV1({
+    ruleStore,
+    artifactStore: { put },
+    authorize,
+  });
+  const prepared = await provider.prepare(input);
+  expect(prepared).toMatchObject({ kind: "prepared", snapshot: { schemaVersion: "2" } });
+  ruleStore.checkRuntimeSources = vi.fn(async () => ({ ready: true }));
+  ruleStore.readRuntimeReadiness = vi.fn(async () => ({ contexts: [{ ready: true }] }));
+  const runtimeInput = {
+    ...input,
+    inputSnapshotRef: ref("assessment-input-snapshot", "assessment-input"),
+    inputSnapshot: { schemaVersion: "3", projectRuleSnapshot: prepared.snapshot },
+    execution: { runRef: ref("workflow-run", "assessment-run") },
+  };
+  expect(await provider.inspect(runtimeInput)).toEqual({ ready: true, constraints: [] });
+  ruleStore.readRuntimeReadiness.mockResolvedValueOnce({ contexts: [{ ready: false }] });
+  expect(await provider.inspect(runtimeInput)).toEqual({ ready: false });
+  ruleStore.checkRuntimeSources.mockResolvedValueOnce({
+    ready: false,
+    reasonCode: "source-withdrawn",
+  });
+  await expect(provider.inspect(runtimeInput)).rejects.toThrow("PROJECT_RULE_SOURCE_INVALIDATED");
+  expect(ruleStore.prepareRuntimeSnapshot.mock.calls[0][0].scopes).toMatchObject([
+    {
+      scopeId: "A",
+      contexts: [
+        {
+          subject: { kind: "risk-event", riskInput: input.preparation.riskInput },
+          spatialScopeRef: space,
+        },
+      ],
+    },
+  ]);
+  expect(put.mock.calls[0][0]).toMatchObject({
+    parentArtifactRefs: [documentRef],
+    additionalSpatialScopeRefs: [space],
+  });
+  expect(await provider.prepare({ ...input, scoringMembers: [] })).toMatchObject({
+    kind: "blocked",
+    reasonCode: "project-rule-scoring-basis-mismatch",
+  });
+  const before = put.mock.calls.length;
+  expect(
+    await createAssessmentGovernedInputProviderV1({ artifactStore: { put }, authorize }).prepare(
+      input,
+    ),
+  ).toMatchObject({ kind: "blocked", reasonCode: "project-rules-not-ready" });
+  expect(put).toHaveBeenCalledTimes(before);
+  ruleStore.prepareRuntimeSnapshot.mockResolvedValueOnce({
+    kind: "blocked",
+    reasonCode: "project-rule-selection-required",
+  });
+  expect(await provider.prepare(input)).toMatchObject({
+    kind: "blocked",
+    reasonCode: "project-rule-selection-required",
+  });
+  expect(put).toHaveBeenCalledTimes(before);
+});
 
 it.each(["increment-validation", "recommendation-candidate"])(
   "处置任务写授权映射 %s",

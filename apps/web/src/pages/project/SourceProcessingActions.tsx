@@ -256,7 +256,7 @@ export function SourceProcessingActions({
               <div style={actionRowStyle}>
                 {canParse && view.parse.available ? (
                   <ConfirmButton<PreparedSourceProcessingCommandV1>
-                    label="确认解析"
+                    label={conversion === undefined ? "确认解析" : "重新解析"}
                     availability={availability}
                     requiredPermission={{
                       kind: "business",

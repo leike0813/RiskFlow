@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  ProjectRuleExecutionBasisV1Schema,
+  ProjectionResultItemV1Schema,
+  RuleFactReviewResumeV1Schema,
+} from "../src/ports/index.js";
+import {
   decodeEvidenceReferenceV2,
   EvidenceReferenceV2Schema,
   MaterialOriginalRefV1Schema,
@@ -15,9 +20,16 @@ import { SourceImportCommandV1Schema } from "../src/engineering-workspace/docume
 import {
   ProjectRuleMemberV1Schema,
   ProjectRuleRuntimeSnapshotV1Schema,
+  ProjectRuleRuntimeSnapshotV2Schema,
+  ManualRuleCheckV2Schema,
   RuleCompilationIncrementV1Schema,
   RuleCompilationManifestV1Schema,
+  RuleCompilationCommandV1Schema,
+  RuleCompilationResultV1Schema,
   RuleExpressionV1Schema,
+  RuleRuntimeFactCandidateV1Schema,
+  RuleRuntimeFactSourceV1Schema,
+  RuleRuntimeExecutionV1Schema,
 } from "../src/project-rules/index.js";
 
 const version = { entityId: "material-D01", versionId: "1" };
@@ -31,10 +43,313 @@ const deliveryRef = {
   reference: { entityId: "delivery-1", versionId: "1" },
 } as const;
 const hash = "a".repeat(64);
+
+it("来源名称只映射当前页精确文件来源，缺名不添加权限信息", () => {
+  const source = {
+    kind: "project-fact",
+    sourceId: "file-a",
+    originalRef,
+    parseResultRef: parseRef("parse-a"),
+    metadataRevision: 1,
+    evidence: [
+      {
+        kind: "file",
+        originalRef,
+        parseResultRef: parseRef("parse-a"),
+        locator: {
+          sourceSegmentId: "segment-a",
+          location: { kind: "text", offsetRange: { start: 0, end: 1 } },
+        },
+      },
+    ],
+  };
+  const result = (sourceLabels: unknown[]) => ({
+    kind: "draft",
+    draftRef: version,
+    data: { section: "sources", items: [source], sourceLabels },
+  });
+  for (const label of [{ sourceId: "file-a", fileName: "历史资料.txt" }, { sourceId: "file-a" }])
+    expect(RuleCompilationResultV1Schema.safeParse(result([label])).success).toBe(true);
+  for (const labels of [
+    [],
+    [{ sourceId: "other" }],
+    [{ sourceId: "file-a" }, { sourceId: "file-a" }],
+    [{ sourceId: "file-a", fileName: "../private.txt" }],
+  ])
+    expect(RuleCompilationResultV1Schema.safeParse(result(labels)).success).toBe(false);
+});
+
+it("事实复核续办只接受精确复核与预期任务版本", () => {
+  const value = {
+    expectedTaskVersion: 3,
+    reviewTaskRef: {
+      kind: "review-task",
+      reference: version,
+      reviewType: "rule-facts",
+      targetRef: { kind: "content-artifact", reference: version },
+      waitingRunRef: { kind: "workflow-run", reference: version },
+    },
+  };
+  expect(RuleFactReviewResumeV1Schema.safeParse(value).success).toBe(true);
+  for (const invalid of [
+    { ...value, expectedTaskVersion: 0 },
+    { ...value, reviewTaskRef: { ...value.reviewTaskRef, reviewType: "assessment-scoring" } },
+    { ...value, decision: { kind: "approve-candidate" } },
+  ])
+    expect(RuleFactReviewResumeV1Schema.safeParse(invalid).success).toBe(false);
+});
+
+it("后继依据保留精确原引用，重复范围和报告超界被拒绝", () => {
+  const ref = (kind: string, id: string) => ({ kind, reference: { entityId: id, versionId: "1" } });
+  const basis = {
+    kind: "governed",
+    runRef: ref("workflow-run", "run"),
+    inputSnapshotRef: ref("assessment-input-snapshot", "input"),
+    bindings: [
+      {
+        scopeId: "scope",
+        releaseRef: ref("knowledge-release", "release"),
+        documentRef: ref("content-artifact", "document"),
+      },
+    ],
+    ruleFactSetRef: ref("content-artifact", "accepted-facts"),
+  };
+  expect(ProjectRuleExecutionBasisV1Schema.parse(basis)).toEqual(basis);
+  expect(
+    ProjectRuleExecutionBasisV1Schema.safeParse({
+      ...basis,
+      bindings: [...basis.bindings, ...basis.bindings],
+    }).success,
+  ).toBe(false);
+  expect(
+    ProjectRuleExecutionBasisV1Schema.safeParse({ ...basis, kind: "legacy-unrecorded" }).success,
+  ).toBe(false);
+  const fact = {
+    kind: "report-fact",
+    workflowRunRef: ref("workflow-run", "parent"),
+    factRef: ref("risk-assessment-record", "record"),
+    auditTrailRef: ref("audit-trail", "audit"),
+  };
+  expect(ProjectionResultItemV1Schema.safeParse(fact).success).toBe(true);
+  expect(
+    ProjectionResultItemV1Schema.safeParse({
+      ...fact,
+      projectRuleBases: Array.from({ length: 256 }, () => ({ basis, status: "superseded" })),
+    }).success,
+  ).toBe(true);
+  expect(
+    ProjectionResultItemV1Schema.safeParse({
+      ...fact,
+      projectRuleBases: Array.from({ length: 257 }, () => ({ basis, status: "superseded" })),
+    }).success,
+  ).toBe(false);
+});
+
+it("编制来源准备只接受用户选择，不接受服务端目录和授权字段", () => {
+  const command = {
+    schemaVersion: "1",
+    commandId: "prepare-1",
+    idempotencyKey: "prepare-1",
+    issuedAt: "2030-01-01T00:00:00Z",
+    action: {
+      kind: "prepare-session",
+      selection: {
+        scopes: [
+          {
+            scopeId: "scope-1",
+            processNodeIds: ["node-1"],
+            spatialScopeRefs: [{ kind: "spatial-scope", reference: version }],
+            purposes: ["manual-check"],
+          },
+        ],
+        selectedReferenceMaterialIds: [],
+        userSupplements: [{ sourceId: "user-1", content: "经用户确认的补充" }],
+      },
+    },
+  };
+  expect(RuleCompilationCommandV1Schema.safeParse(command).success).toBe(true);
+  for (const field of ["catalogRevision", "authorization", "projectId"])
+    expect(
+      RuleCompilationCommandV1Schema.safeParse({
+        ...command,
+        action: {
+          ...command.action,
+          selection: { ...command.action.selection, [field]: "client-value" },
+        },
+      }).success,
+    ).toBe(false);
+});
 const now = "2026-11-09T00:00:00Z";
 const artifactRef = { kind: "content-artifact", reference: version } as const;
 
 describe("资料、解析和真实证据契约", () => {
+  it("工作项事实投影的清单与集合引用必须成对，零输入规则无需空任务", () => {
+    const empty = { requirements: [], facts: [], constraints: [] };
+    expect(RuleRuntimeExecutionV1Schema.safeParse(empty).success).toBe(true);
+    for (const refs of [{ manifestRef: artifactRef }, { factSetRef: artifactRef }])
+      expect(RuleRuntimeExecutionV1Schema.safeParse({ ...empty, ...refs }).success).toBe(false);
+    expect(
+      RuleRuntimeExecutionV1Schema.safeParse({
+        ...empty,
+        manifestRef: artifactRef,
+        factSetRef: artifactRef,
+      }).success,
+    ).toBe(true);
+  });
+  it("运行事实候选保留原文身份，不能自报人工确认或伪造已登记观测", () => {
+    const source = {
+      kind: "document-statement",
+      evidence: {
+        kind: "file",
+        originalRef,
+        parseResultRef: parseRef("parse-a"),
+        locator: {
+          sourceSegmentId: "report-value",
+          location: { kind: "text", offsetRange: { start: 0, end: 12 } },
+        },
+      },
+    };
+    const operation = {
+      operation: "propose-fact",
+      requirementId: "settlement-input",
+      source,
+      value: 12,
+      unit: "mm",
+      rationale: "资料中的累计沉降陈述",
+    };
+    const candidate = {
+      schemaVersion: "1",
+      candidateVersion: 1,
+      manifestRef: artifactRef,
+      operations: [operation],
+    };
+    const parsed = RuleRuntimeFactCandidateV1Schema.parse(candidate);
+    expect(parsed.operations[0]).toMatchObject({ source, value: 12 });
+    expect(
+      RuleRuntimeFactCandidateV1Schema.safeParse({
+        ...candidate,
+        operations: [{ ...operation, acceptance: { kind: "human", confirmed: true } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      RuleRuntimeFactSourceV1Schema.safeParse({
+        kind: "registered-observation",
+        evidence: source.evidence,
+      }).success,
+    ).toBe(false);
+    expect(
+      RuleRuntimeFactCandidateV1Schema.safeParse({
+        ...candidate,
+        operations: [{ ...operation, source: { kind: "human-statement", statement: "人工确认" } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      RuleRuntimeFactSourceV1Schema.safeParse({
+        kind: "model-estimate",
+        evidence: [],
+        explanation: "推断",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("V2运行按真实节点和空间区分上下文，拒绝重复及伪对象", () => {
+    const subject = {
+      kind: "process-node",
+      processModelReleaseRef: { kind: "process-model-release", reference: version },
+      nodeId: "node-A",
+    };
+    const context = {
+      subject,
+      spatialScopeRef: { kind: "spatial-scope", reference: version },
+      applicabilitySnapshotRef: { kind: "applicability-metadata-snapshot", reference: version },
+      requiredManifestRef: artifactRef,
+      manualChecks: [],
+    };
+    const binding = {
+      scopeId: "A",
+      releaseRef: { kind: "knowledge-release", reference: version },
+      documentRef: artifactRef,
+      contexts: [
+        context,
+        {
+          ...context,
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { ...version, entityId: "space-B" },
+          },
+        },
+      ],
+    };
+    const snapshot = {
+      schemaVersion: "2",
+      projectId: "project-1",
+      projectRevisionRef: { kind: "project-revision", reference: version },
+      observedAt: now,
+      bindings: [binding],
+    };
+    expect(ProjectRuleRuntimeSnapshotV2Schema.safeParse(snapshot).success).toBe(true);
+    expect(
+      ProjectRuleRuntimeSnapshotV2Schema.safeParse({
+        ...snapshot,
+        bindings: [{ ...binding, contexts: [context, context] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ProjectRuleRuntimeSnapshotV2Schema.safeParse({ ...snapshot, bindings: [binding, binding] })
+        .success,
+    ).toBe(false);
+    expect(
+      ProjectRuleRuntimeSnapshotV2Schema.safeParse({
+        ...snapshot,
+        bindings: [
+          {
+            ...binding,
+            contexts: [{ ...context, subject: { kind: "workflow-run", reference: version } }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    const check = {
+      schemaVersion: "2",
+      reference: version,
+      projectId: "project-1",
+      ruleSetReleaseRef: binding.releaseRef,
+      ruleRef: version,
+      targetRef: subject,
+      spatialScopeRef: context.spatialScopeRef,
+      observedAt: now,
+      result: "satisfied",
+      evidence: [
+        {
+          kind: "file",
+          originalRef,
+          parseResultRef: parseRef("parse"),
+          locator: {
+            sourceSegmentId: "segment",
+            location: { kind: "document", pageNumber: 1, headingPath: [] },
+          },
+        },
+      ],
+      audit: { actorId: "user", action: "record-manual-check", recordedAt: now },
+    };
+    expect(ManualRuleCheckV2Schema.safeParse(check).success).toBe(true);
+    const correction = {
+      ...check,
+      supersedesCheckRefs: [{ entityId: "earlier-check", versionId: "1" }],
+      correctionReason: "重新核查后修正",
+    };
+    expect(ManualRuleCheckV2Schema.safeParse(correction).success).toBe(true);
+    for (const invalid of [
+      { ...check, correctionReason: "未指定旧记录" },
+      { ...check, supersedesCheckRefs: correction.supersedesCheckRefs },
+      { ...correction, supersedesCheckRefs: [check.reference] },
+      {
+        ...correction,
+        supersedesCheckRefs: [...correction.supersedesCheckRefs, ...correction.supersedesCheckRefs],
+      },
+    ])
+      expect(ManualRuleCheckV2Schema.safeParse(invalid).success).toBe(false);
+  });
   it("正式运行快照按范围固定发布，不能重复绑定或使用草稿引用", () => {
     const binding = {
       scopeId: "A",

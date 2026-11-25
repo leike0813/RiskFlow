@@ -94,6 +94,7 @@ import * as ruleCompilationMigration from "../../src/postgres/migrations/knowled
 import * as monitoringDeliveryMigration from "../../src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000071_monitoring_delivery_provenance.js";
 import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000072_project_rule_source_impacts.js";
 import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
+import * as materialQueryBoundsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -705,6 +706,13 @@ const testMigrationManifest = [
         "reorganize-materials-and-governed-project-rules",
         "shared_material_retrieval",
         sharedRetrievalMigration,
+      ],
+      [
+        74,
+        "knowledge-modeling",
+        "reorganize-materials-and-governed-project-rules",
+        "material_query_bounds",
+        materialQueryBoundsMigration,
       ],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({

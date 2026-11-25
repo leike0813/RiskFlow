@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
-  ProjectRuleRuntimeSnapshotV1Schema,
+  PersistedProjectRuleRuntimeSnapshotSchema,
+  ProjectRuleRuntimeSnapshotV2Schema,
   RuleCompilationSessionRefV1Schema,
 } from "../project-rules/index.js";
 
@@ -164,7 +165,7 @@ export type IdentificationInputSnapshotV1 = z.infer<typeof IdentificationInputSn
 export const IdentificationInputSnapshotV2Schema = IdentificationInputSnapshotV1Schema.extend({
   schemaVersion: z.literal("2"),
   retrievalVisibleMembersRef: ContentArtifactRefV1Schema,
-  projectRuleSnapshot: ProjectRuleRuntimeSnapshotV1Schema,
+  projectRuleSnapshot: PersistedProjectRuleRuntimeSnapshotSchema,
 });
 export type IdentificationInputSnapshotV2 = z.infer<typeof IdentificationInputSnapshotV2Schema>;
 export const PersistedIdentificationInputSnapshotSchema = z.discriminatedUnion("schemaVersion", [
@@ -247,9 +248,15 @@ export const AssessmentInputSnapshotV2Schema = AssessmentInputSnapshotV1Schema.p
   createdAt: true,
 }).extend({ schemaVersion: z.literal("2"), ...AssessmentScoringReferencesSchema.shape });
 export type AssessmentInputSnapshotV2 = z.infer<typeof AssessmentInputSnapshotV2Schema>;
+export const AssessmentInputSnapshotV3Schema = AssessmentInputSnapshotV2Schema.extend({
+  schemaVersion: z.literal("3"),
+  projectRuleSnapshot: ProjectRuleRuntimeSnapshotV2Schema,
+});
+export type AssessmentInputSnapshotV3 = z.infer<typeof AssessmentInputSnapshotV3Schema>;
 export const AssessmentInputSnapshotSchema = z.discriminatedUnion("schemaVersion", [
   AssessmentInputSnapshotV1Schema,
   AssessmentInputSnapshotV2Schema,
+  AssessmentInputSnapshotV3Schema,
 ]);
 export type AssessmentInputSnapshot = z.infer<typeof AssessmentInputSnapshotSchema>;
 
@@ -601,6 +608,9 @@ export const IdentificationGraphStateV1Schema = z
     authorizationContextRef: AuthorizationContextRefV1Schema,
     preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
     inputSnapshotRef: IdentificationInputSnapshotRefV1Schema.optional(),
+    projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+    ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
+    ruleFactTaskRef: AgentTaskRefV1Schema.optional(),
     status: WorkflowRunStatusV1Schema,
     stage: IdentificationStageV1Schema,
     workPlanRef: IdentificationWorkPlanRefV1Schema.optional(),
@@ -633,6 +643,9 @@ export const AssessmentGraphStateV1Schema = z
     status: WorkflowRunStatusV1Schema,
     stage: AssessmentStageV1Schema,
     assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema.optional(),
+    projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+    ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
+    ruleFactTaskRef: AgentTaskRefV1Schema.optional(),
     acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
     scoringContextRef: ContentArtifactRefV1Schema.optional(),
     waitingRef: WaitingRefV1Schema.optional(),

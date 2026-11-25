@@ -63,6 +63,16 @@ import {
 
 /** I2 计划缺项时的稳定业务阻断原因码（spec「工作计划不完整时拒绝」）。 */
 const WORK_PLAN_INVALID_REASON_CODE = "WORK_PLAN_INVALID";
+
+export const processNodeFactsOf = (input: {
+  readonly nodeIds: readonly string[];
+  readonly mechanismNodeIds: ReadonlySet<string>;
+}): readonly IdentificationGraphProcessNodeFactV1[] =>
+  input.nodeIds.map((nodeId) => ({
+    nodeId,
+    applicable: input.mechanismNodeIds.has(nodeId),
+    frozenQueryText: `identification-process-node-query:${nodeId}`,
+  }));
 /** 非适用工序节点进入 `excludedWorkItems` 的稳定原因码：工序模型已判定该节点不适用。 */
 const NOT_APPLICABLE_REASON_CODE = "NOT_APPLICABLE";
 /** I9 阻断原因码：计划内工作项尚无终态。 */
@@ -509,7 +519,7 @@ export const summarizeIdentificationRun = (input: {
 };
 
 /**
- * C24 自有等待判别联合到 C02 `WaitingRefV1` 的唯一投影（design D-05/D-10，契约 §4 三路映射）：
+ * C24 自有等待判别联合到 C02 `WaitingRefV1` 的唯一投影：
  *
  * - `knowledge-preparation` → `{kind:"knowledge-preparation"}`：C24 等待事实只有准备快照引用与
  *   原因码，没有可透传的 C15 任务引用，因此补足身份只能由该等待事实确定性派生（`versionId` 摘要
@@ -517,14 +527,17 @@ export const summarizeIdentificationRun = (input: {
  * - `human-review` → `{kind:"review"}`：直接透传精确复核任务引用；
  * - `retrieval-review-agent` → `{kind:"agent-task"}`：直接透传精确 C08 任务引用，与
  *   `ResumeCauseV1` 的 `agent-task-completed` 成对，同一任务引用即可复原该等待。
+ * - `project-rule-check`：直接透传原输入快照和实际受影响工作项。
  *
- * 等待事实 kind 不在上述三类时抛错，绝不改用其它等待类（例如把 Agent 等待投影成人工复核）。
+ * 未知等待事实抛错。
  */
 export const toWaitingRef = (input: {
   readonly waiting: IdentificationGraphWaitingV1;
   readonly groupVersionId?: string;
 }): WaitingRefV1 => {
   switch (input.waiting.kind) {
+    case "project-rule-check":
+      return WaitingRefV1Schema.parse(input.waiting);
     case "knowledge-preparation":
       return WaitingRefV1Schema.parse({
         kind: "knowledge-preparation",
@@ -544,6 +557,7 @@ export const toWaitingRef = (input: {
         kind: "review",
         reviewTaskRef: input.waiting.reviewTaskRef,
       });
+    case "rule-fact-extraction-agent":
     case "retrieval-review-agent":
       return WaitingRefV1Schema.parse({
         kind: "agent-task",

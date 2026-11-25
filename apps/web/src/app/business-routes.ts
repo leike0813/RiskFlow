@@ -40,6 +40,26 @@ interface BusinessRouteSeedV1 {
  * 路由元数据。`render` 使用懒加载包装，真实组件在悬停/导航时才下载。
  */
 const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
+  {
+    routeId: "projects.rules",
+    path: "/projects/rules",
+    title: "工程规则",
+    section: "projects",
+    regions: [{ key: "main", kind: "governance" }],
+    contextRequirement: "project",
+    requiredViewCapability: null,
+    load: () => import("../pages/ProjectRuleCompilationPage.js"),
+  },
+  {
+    routeId: "materials.root",
+    path: "/materials",
+    title: "公共资料",
+    section: "materials",
+    regions: [{ key: "main", kind: "list" }],
+    contextRequirement: "none",
+    requiredViewCapability: null,
+    load: () => import("../pages/MaterialLibraryPage.js"),
+  },
   // 会话门禁：登录与首次改密共用同一份表单，仍经唯一 C09 客户端与 Cookie 会话。
   {
     routeId: "session.login",

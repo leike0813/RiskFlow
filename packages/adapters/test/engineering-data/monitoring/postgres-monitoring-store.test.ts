@@ -850,6 +850,61 @@ describe("C14 PostgreSQL monitoring store", () => {
       evidenceReferences: [{ kind: "manual", deliveryRef: a.deliveryRef, recordKey: "a" }],
     });
     expect(samples[0]).not.toHaveProperty("sourceVersionRef");
+    const readEvidence = async (
+      id: string,
+      deliveryRef: typeof a.deliveryRef,
+      recordKey: string,
+      overrides: { projectId?: string } = {},
+    ) =>
+      fixture.monitoringStore.readDeliveryRecordEvidence({
+        commandId: id,
+        projectId: overrides.projectId ?? projectId,
+        actorId: managerId,
+        issuedAt: now,
+        authorization: await authorization(id, "engineering-data.monitoring-catalog"),
+        deliveryRef,
+        recordKey,
+      });
+    const rejectionCode = async (promise: Promise<unknown>) => {
+      const error = await promise.catch((caught: unknown) => caught);
+      const candidate = error as {
+        monitoringError?: { code?: string };
+        details?: { code?: string };
+      };
+      return candidate.monitoringError?.code ?? candidate.details?.code;
+    };
+    const manualEvidence = await readEvidence("delivery-evidence-manual", a.deliveryRef, "a");
+    expect(manualEvidence).toHaveLength(1);
+    expect(manualEvidence[0]).toMatchObject({
+      sourceSampleKey: "a",
+      canonicalValue: 10,
+      deliverySource: {
+        deliveryRef: a.deliveryRef,
+        sourceRef: { kind: "manual", recordedBy: managerId, recordedAt: now },
+      },
+      evidenceReferences: [{ kind: "manual", deliveryRef: a.deliveryRef, recordKey: "a" }],
+    });
+    expect(manualEvidence[0]).not.toHaveProperty("sourceVersionRef");
+    expect(await readEvidence("delivery-evidence-missing", a.deliveryRef, "missing")).toEqual([]);
+    expect(
+      await rejectionCode(
+        readEvidence(
+          "delivery-evidence-version",
+          {
+            ...a.deliveryRef,
+            reference: { ...a.deliveryRef.reference, versionId: "2" },
+          },
+          "a",
+        ),
+      ),
+    ).toBe("STALE_VERSION");
+    expect(
+      await rejectionCode(
+        readEvidence("delivery-evidence-project", a.deliveryRef, "a", {
+          projectId: "project-not-current",
+        }),
+      ),
+    ).toBe("AUTHORIZATION_DENIED");
     const b = await submit("interface-delivery", [observation("b", 2, 10)], {
       kind: "interface",
       sourceRef: { entityId: "sensor-upstream", versionId: "1" },
@@ -866,6 +921,21 @@ describe("C14 PostgreSQL monitoring store", () => {
       evidenceReferences: [{ kind: "interface", deliveryRef: b.deliveryRef, recordKey: "b" }],
     });
     expect(interfaceSamples[0]).not.toHaveProperty("sourceVersionRef");
+    const interfaceEvidence = await readEvidence("delivery-evidence-interface", b.deliveryRef, "b");
+    expect(interfaceEvidence).toHaveLength(1);
+    expect(interfaceEvidence[0]).toMatchObject({
+      sourceSampleKey: "b",
+      canonicalValue: 10,
+      deliverySource: {
+        deliveryRef: b.deliveryRef,
+        sourceRef: {
+          kind: "interface",
+          sourceRef: { entityId: "sensor-upstream", versionId: "1" },
+          originalDeliveryKey: "upstream-001",
+        },
+      },
+      evidenceReferences: [{ kind: "interface", deliveryRef: b.deliveryRef, recordKey: "b" }],
+    });
     const source = await fixture.registry.readSourceVersion(projectId, sourceVersionRef);
     if (!source) throw new Error("source required");
     const converter = new StructuredDocumentConversionAdapter({
@@ -941,6 +1011,11 @@ describe("C14 PostgreSQL monitoring store", () => {
       fileSources: [
         {
           sourceKey: "1",
+          sourceVersionRef,
+          sourceSegmentSetRef: parsed.result.sourceSegmentSetRef,
+        },
+        {
+          sourceKey: "baseline",
           sourceVersionRef,
           sourceSegmentSetRef: parsed.result.sourceSegmentSetRef,
         },
@@ -1177,11 +1252,28 @@ describe("C14 PostgreSQL monitoring store", () => {
       "delivery-revoked-replay",
       "engineering-data.register-monitoring-batch",
     );
+    const staleEvidenceAuthorization = await authorization(
+      "delivery-evidence-revoked",
+      "engineering-data.monitoring-catalog",
+    );
     await fixture.postgres.adminPool.query(
       "UPDATE business.local_accounts SET status = 'disabled' WHERE account_id = $1",
       [managerId],
     );
     try {
+      expect(
+        await rejectionCode(
+          fixture.monitoringStore.readDeliveryRecordEvidence({
+            commandId: "delivery-evidence-revoked",
+            projectId,
+            actorId: managerId,
+            issuedAt: now,
+            authorization: staleEvidenceAuthorization,
+            deliveryRef: a.deliveryRef,
+            recordKey: "a",
+          }),
+        ),
+      ).toBe("AUTHORIZATION_DENIED");
       await expect(
         fixture.monitoringStore.registerDelivery({
           commandId: "delivery-revoked-replay",

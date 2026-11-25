@@ -33,6 +33,7 @@ import {
 import { ArtifactRefV1Schema } from "../artifacts/schema.js";
 import {
   AgentBudgetLedgerSchema,
+  AgentDomainReviewV1Schema,
   AgentBudgetUsageV1Schema,
   AgentErrorCodeV1Schema,
   AgentExternalEffectV1Schema,
@@ -137,6 +138,7 @@ export const AgentTaskDetailV1Schema = z.strictObject({
   /** 启动/恢复/取消/确认的当前可用性；只读授权不等于写权。 */
   actions: z.array(ReadActionV1Schema).max(8),
   currentProposal: AgentProposalSummaryV1Schema.optional(),
+  domainReview: AgentDomainReviewV1Schema.optional(),
   resultRef: AgentTaskResultRefV1Schema.optional(),
   /** 结构化安全错误：只保留码、类别、可重试标记与阶段，不含失败正文。 */
   safeError: AgentTaskSafeErrorV1Schema.optional(),

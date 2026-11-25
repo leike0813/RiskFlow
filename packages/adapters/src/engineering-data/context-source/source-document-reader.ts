@@ -1,10 +1,16 @@
-import { TextDecoder } from "node:util";
+import { TextDecoder, isDeepStrictEqual } from "node:util";
 import {
   MaterialParseResultRefV1Schema,
   type MaterialParseResultRefV1,
 } from "@riskflow/contracts/common";
 import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
-import { MaterialMetadataRevisionV1Schema } from "@riskflow/contracts/materials";
+import {
+  MaterialItemV1Schema,
+  MaterialMetadataRevisionV1Schema,
+  MaterialOriginalV1Schema,
+  MaterialPlacementV1Schema,
+  type MaterialOriginalV1,
+} from "@riskflow/contracts/materials";
 
 import { sql, type Kysely } from "kysely";
 
@@ -21,6 +27,7 @@ import {
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ContentArtifactRefV1Schema,
+  ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -28,7 +35,9 @@ import {
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
+  type StructuredDocumentConversionRecordV1,
 } from "@riskflow/contracts/ports";
+import type { ProjectRuleSourceUsageReaderV1 } from "@riskflow/core/project-rules";
 import {
   ArtifactReadRequestV1Schema,
   makeArtifactError,
@@ -43,7 +52,7 @@ import {
   STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1,
   StructuredDocumentJsonLdV1Schema,
   type ParsedDocumentV1,
-  type StructuredDocumentJsonLdV1,
+  type PersistedStructuredDocumentJsonLd,
   type TableFieldV1,
 } from "@riskflow/core/engineering-data/document-conversion";
 import type { JsonValue } from "@riskflow/core/persistence";
@@ -52,7 +61,6 @@ import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-iden
 import type { PostgresDatabase } from "../../postgres/types.js";
 import { DocumentParserError } from "../document-conversion/schema.js";
 import { parseCsv, parseDocx, parseTextPlain, parseXlsx } from "../document-conversion/parsers.js";
-import type { StructuredDocumentConversionAdapter } from "../document-conversion/structured-document-converter.js";
 import type { PostgresEngineeringContextSourceRegistry } from "./postgres-engineering-context-source-registry.js";
 
 const BRANCH = "engineering-data.source-catalog" as const;
@@ -119,7 +127,18 @@ export interface SourceDocumentReaderOptionsV1 {
   readonly source: PostgresEngineeringContextSourceRegistry;
   readonly artifactStore: ArtifactStoreV1;
   readonly readManifest: ArtifactManifestReaderV1;
-  readonly converter: StructuredDocumentConversionAdapter;
+  readonly ruleUsage?: Pick<ProjectRuleSourceUsageReaderV1, "readRuleUsage">;
+  readonly converter: {
+    listBySourceVersion(input: {
+      readonly projectId: string;
+      readonly sourceVersionRef: SourceVersionRefV1;
+      readonly limit: number;
+    }): Promise<readonly StructuredDocumentConversionRecordV1[]>;
+    readRecordByRef(
+      projectId: string,
+      conversionRef: StructuredDocumentConversionRecordV1["conversionRef"],
+    ): Promise<StructuredDocumentConversionRecordV1 | undefined>;
+  };
 }
 
 const denied = () =>
@@ -128,6 +147,21 @@ const stale = () =>
   makeArtifactError("ARTIFACT_REFERENCE_NOT_FOUND", "source-document-reader.reference");
 const inputInvalid = (stage: string) => makeArtifactError("ARTIFACT_INPUT_INVALID", stage);
 const tooLarge = (stage: string) => makeArtifactError("ARTIFACT_TOO_LARGE", stage);
+const businessBlocked = (
+  request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1,
+  blockerKind: string,
+  blockerRef: ContentArtifactRefV1 | SourceVersionRefV1,
+) =>
+  ModuleErrorV1Schema.parse({
+    code: "BUSINESS_BLOCKED",
+    category: "business-blocked",
+    retryable: false,
+    stageCode: "source-document-reader.binding",
+    occurredAt: request.requestedAt,
+    causalRunId: request.queryId,
+    blockerKind,
+    blockerRef,
+  });
 
 const referenceKey = (value: {
   kind: string;
@@ -250,7 +284,7 @@ const tableWindow = (cells: readonly DocumentTableCell[], rowOffset: number) => 
 
 /** 将已冻结的 JSON-LD 投影为阅读块；表格按行窗口合并，正文块保持原 sequence。 */
 export const mapStructuredDocumentContentBlocks = (
-  document: StructuredDocumentJsonLdV1,
+  document: PersistedStructuredDocumentJsonLd,
   options: { readonly tableId?: string; readonly rowOffset?: number } = {},
 ): SourceDocumentBlockV1[] => {
   const entityBySourceBlockId = new Map(
@@ -552,32 +586,7 @@ export const pageSourceDocumentBlocks = (
     }
     start = cursor.offset;
   }
-  const page: SourceDocumentBlockV1[] = [];
-  for (let index = start; index < blocks.length && page.length < PAGE_SIZE; index += 1) {
-    let block = blocks[index]!;
-    if (blockBytes(block) > CONTENT_BYTES_MAX - 4096) {
-      const shrunk = shrinkTableBlock(block, CONTENT_BYTES_MAX - 4096);
-      if (shrunk === undefined) throw tooLarge("source-document-reader.content");
-      block = shrunk;
-    }
-    const candidate = [...page, block];
-    const result = SourceDocumentResultV1Schema.parse({
-      kind: "succeeded",
-      result: {
-        kind: "content",
-        sourceVersionRef: options.sourceVersionRef,
-        blocks: candidate,
-        totalBlocks: blocks.length,
-        state: options.state,
-        originalStructure: options.originalStructure,
-      },
-    });
-    if (new TextEncoder().encode(JSON.stringify(result)).byteLength > CONTENT_BYTES_MAX) break;
-    page.push(block);
-  }
-  if (page.length === 0 && start < blocks.length) {
-    throw tooLarge("source-document-reader.content");
-  }
+  const page = pageDocumentBlocks(blocks, start, PAGE_SIZE);
   const next = start + page.length;
   return {
     blocks: page,
@@ -592,6 +601,35 @@ export const pageSourceDocumentBlocks = (
         }
       : {}),
   };
+};
+
+/** 共用块与表格字节窗口，身份和游标由各自 reader 绑定。 */
+export const pageDocumentBlocks = (
+  blocks: readonly SourceDocumentBlockV1[],
+  start: number,
+  limit: number,
+) => {
+  const page: SourceDocumentBlockV1[] = [];
+  for (
+    let index = start;
+    index < blocks.length && page.length < Math.min(PAGE_SIZE, limit);
+    index += 1
+  ) {
+    let block = blocks[index]!;
+    if (blockBytes(block) > CONTENT_BYTES_MAX - 4096) {
+      const shrunk = shrinkTableBlock(block, CONTENT_BYTES_MAX - 4096);
+      if (shrunk === undefined) throw tooLarge("source-document-reader.content");
+      block = shrunk;
+    }
+    const candidate = [...page, block];
+    if (new TextEncoder().encode(JSON.stringify(candidate)).byteLength > CONTENT_BYTES_MAX - 4096)
+      break;
+    page.push(block);
+  }
+  if (page.length === 0 && start < blocks.length) {
+    throw tooLarge("source-document-reader.content");
+  }
+  return page;
 };
 
 export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
@@ -953,15 +991,219 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
 
   async #metadata(request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1) {
     if (request.payload.kind !== "metadata") throw new Error("metadata query required");
-    await this.#authorizeSource(request, request.payload.sourceVersionRef);
+    const { input } = await this.#authorizeSource(request, request.payload.sourceVersionRef);
     const row = await this.#documentRows(request.projectId, request.payload.metadataRevision)
       .where("version.source_version_id", "=", request.payload.sourceVersionRef.reference.entityId)
       .where("version.version_id", "=", request.payload.sourceVersionRef.reference.versionId)
       .executeTakeFirst();
     if (row === undefined) throw stale();
+    const materials = new PostgresMaterialStoreV1(this.#options.db);
+    const original = await materials.readSourceOriginal(request.projectId, input.sourceVersionRef);
+    if (original !== undefined) this.#assertMaterialBinding(request, input, original);
+    const item = original === undefined ? undefined : await materials.readItem(original.materialId);
+    const placement =
+      item === undefined ? undefined : await materials.readPlacement(item.materialId);
+    const material =
+      original === undefined
+        ? undefined
+        : (() => {
+            if (
+              item === undefined ||
+              item.materialId !== original.materialId ||
+              item.materialId !== row.source_item_id ||
+              item.revision !== row.material_revision ||
+              item.ownerScope.kind !== "project" ||
+              item.ownerScope.projectId !== request.projectId ||
+              (placement !== undefined && placement.materialId !== item.materialId)
+            )
+              throw businessBlocked(
+                request,
+                "source-material-binding-invalid",
+                input.sourceVersionRef,
+              );
+            return {
+              item: MaterialItemV1Schema.parse(item),
+              original: MaterialOriginalV1Schema.parse(original),
+              ...(placement === undefined
+                ? {}
+                : { placement: MaterialPlacementV1Schema.parse(placement) }),
+            };
+          })();
     return SourceDocumentResultV1Schema.parse({
       kind: "succeeded",
-      result: { kind: "metadata", item: await this.#toItem(row, request.projectId) },
+      result: {
+        kind: "metadata",
+        item: await this.#toItem(row, request.projectId),
+        ...(material === undefined ? {} : { material }),
+      },
+    });
+  }
+
+  async #resolvedOriginal(
+    request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1,
+    sourceVersionRef: SourceVersionRefV1,
+  ) {
+    const { input } = await this.#authorizeSource(request, sourceVersionRef);
+    const original = await new PostgresMaterialStoreV1(this.#options.db).readSourceOriginal(
+      request.projectId,
+      input.sourceVersionRef,
+    );
+    if (original === undefined)
+      throw businessBlocked(request, "material-source-mapping-unavailable", input.sourceVersionRef);
+    this.#assertMaterialBinding(request, input, original);
+    return { input, original };
+  }
+
+  #assertMaterialBinding(
+    request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1,
+    input: SourceProcessingInputV1,
+    original: MaterialOriginalV1,
+  ) {
+    if (
+      original.materialId !== input.sourceItemId ||
+      original.ownerScope.kind !== "project" ||
+      original.ownerScope.projectId !== request.projectId
+    )
+      throw businessBlocked(request, "source-material-binding-invalid", input.sourceVersionRef);
+  }
+
+  async #parses(request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1) {
+    if (request.payload.kind !== "parses") throw new Error("parses query required");
+    const { input, original } = await this.#resolvedOriginal(
+      request,
+      request.payload.sourceVersionRef,
+    );
+    const binding = {
+      kind: "parses",
+      projectId: request.projectId,
+      sourceVersionRef: input.sourceVersionRef,
+      originalRef: original.originalRef,
+      limit: request.payload.limit,
+    };
+    const materials = new PostgresMaterialStoreV1(this.#options.db);
+    let after: MaterialParseResultRefV1 | undefined;
+    if (request.payload.cursor !== undefined) {
+      const cursor = decodeCursor(request.payload.cursor, "source-document-reader.parses-cursor");
+      if (!isDeepStrictEqual(cursor.binding, binding)) {
+        throw inputInvalid("source-document-reader.parses-cursor");
+      }
+      const parsed = MaterialParseResultRefV1Schema.safeParse(cursor.after);
+      if (!parsed.success) throw inputInvalid("source-document-reader.parses-cursor");
+      after = parsed.data;
+    }
+    const afterParse = after === undefined ? undefined : await materials.readParseResult(after);
+    if (
+      after !== undefined &&
+      (afterParse === undefined ||
+        referenceKey(afterParse.originalRef) !== referenceKey(original.originalRef))
+    )
+      throw inputInvalid("source-document-reader.parses-cursor");
+    const rows = await materials.readParseHistory(
+      original.originalRef,
+      after,
+      request.payload.limit + 1,
+    );
+    const items = rows.slice(0, request.payload.limit);
+    return SourceDocumentResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "parses",
+        originalRef: original.originalRef,
+        items,
+        ...(rows.length > request.payload.limit
+          ? {
+              nextCursor: encodeCursor({
+                binding,
+                after: items[items.length - 1]!.parseResultRef,
+              }),
+            }
+          : {}),
+      },
+    });
+  }
+
+  async #ruleUsage(request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1) {
+    if (request.payload.kind !== "rule-usage") throw new Error("rule-usage query required");
+    const { input, original } = await this.#resolvedOriginal(
+      request,
+      request.payload.sourceVersionRef,
+    );
+    const materials = new PostgresMaterialStoreV1(this.#options.db);
+    const parse = await materials.readParseResult(request.payload.parseResultRef);
+    if (
+      parse === undefined ||
+      parse.status !== "succeeded" ||
+      referenceKey(parse.originalRef) !== referenceKey(original.originalRef) ||
+      parse.contentHash !== original.contentHash
+    ) {
+      throw stale();
+    }
+    const port = this.#options.ruleUsage;
+    if (port === undefined)
+      throw businessBlocked(
+        request,
+        "project-rule-usage-reader-unavailable",
+        input.sourceVersionRef,
+      );
+    const governance = await this.#options.access.authorize({
+      invocationId: `${request.queryId}:source-documents:rule-usage`,
+      projectId: request.projectId,
+      branch: "knowledge-modeling.governance-read",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt: request.requestedAt,
+      invocation: { kind: "human-session", sessionToken: request.sessionToken },
+    });
+    if (governance.redacted) throw denied();
+    const binding = {
+      kind: "rule-usage",
+      projectId: request.projectId,
+      sourceVersionRef: input.sourceVersionRef,
+      originalRef: original.originalRef,
+      parseResultRef: parse.parseResultRef,
+      limit: request.payload.limit,
+    };
+    let after: readonly [string, string, string] | undefined;
+    if (request.payload.cursor !== undefined) {
+      const cursor = decodeCursor(
+        request.payload.cursor,
+        "source-document-reader.rule-usage-cursor",
+      );
+      if (
+        !isDeepStrictEqual(cursor.binding, binding) ||
+        !Array.isArray(cursor.after) ||
+        cursor.after.length !== 3 ||
+        cursor.after.some((value: unknown) => typeof value !== "string" || value.length === 0)
+      ) {
+        throw inputInvalid("source-document-reader.rule-usage-cursor");
+      }
+      after = cursor.after as unknown as readonly [string, string, string];
+    }
+    const page = await port.readRuleUsage({
+      projectId: request.projectId,
+      materialId: original.materialId,
+      parseResultRef: parse.parseResultRef,
+      requestId: `${request.queryId}:source-documents:rule-usage`,
+      authorization: governance.context,
+      ...(after === undefined ? {} : { after }),
+      limit: request.payload.limit,
+    });
+    return SourceDocumentResultV1Schema.parse({
+      kind: "succeeded",
+      result: {
+        kind: "rule-usage",
+        originalRef: original.originalRef,
+        parseResultRef: parse.parseResultRef,
+        items: page.items,
+        ...(page.nextCursor === undefined
+          ? {}
+          : {
+              nextCursor: encodeCursor({
+                binding,
+                after: page.nextCursor,
+              }),
+            }),
+      },
     });
   }
 
@@ -1222,6 +1464,10 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         return this.#versions(valid);
       case "metadata":
         return this.#metadata(valid);
+      case "parses":
+        return this.#parses(valid);
+      case "rule-usage":
+        return this.#ruleUsage(valid);
       case "content":
         return this.#content(valid);
       case "original-structure":

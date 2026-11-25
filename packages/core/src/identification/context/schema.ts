@@ -8,8 +8,9 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
-  ProjectRuleRuntimeSnapshotV1Schema,
-  ProjectRuleRuntimeMemberV1Schema,
+  PersistedProjectRuleRuntimeSnapshotSchema,
+  PersistedProjectRuleRuntimeMemberSchema,
+  RuleRuntimeExecutionV1Schema,
 } from "@riskflow/contracts/project-rules";
 import { ApplicabilityConditionsSchema } from "@riskflow/contracts/records";
 import {
@@ -278,6 +279,8 @@ export const RetrievalReviewCandidateSetV2Schema = RetrievalReviewCandidateSetV1
   generationRef: true,
 }).extend({
   schemaVersion: z.literal("2"),
+  projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+  ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
   visibleMembersRef: ContentArtifactRefV1Schema,
   members: z.array(RetrievalReviewCandidateV2Schema).min(1),
@@ -477,6 +480,8 @@ export const ReviewedRetrievalSetV1Schema = z.strictObject({
 export type ReviewedRetrievalSetV1 = z.infer<typeof ReviewedRetrievalSetV1Schema>;
 export const ReviewedRetrievalSetV2Schema = ReviewedRetrievalSetV1Schema.extend({
   schemaVersion: z.literal("2"),
+  projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+  ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
   selectedMembers: z.array(ReviewedRetrievalMemberV2Schema).min(1),
 });
 export const PersistedReviewedRetrievalSetSchema = z.discriminatedUnion("schemaVersion", [
@@ -583,8 +588,10 @@ export const ModelContextPayloadV1Schema = z.strictObject({
 export type ModelContextPayloadV1 = z.infer<typeof ModelContextPayloadV1Schema>;
 export const ModelContextPayloadV2Schema = ModelContextPayloadV1Schema.extend({
   schemaVersion: z.literal("2"),
-  projectRuleSnapshot: ProjectRuleRuntimeSnapshotV1Schema,
-  requiredRules: z.array(ProjectRuleRuntimeMemberV1Schema).max(10000),
+  projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+  projectRuleSnapshot: PersistedProjectRuleRuntimeSnapshotSchema,
+  requiredRules: z.array(PersistedProjectRuleRuntimeMemberSchema).max(10000),
+  ruleRuntime: RuleRuntimeExecutionV1Schema.optional(),
   retrievalEvidence: z.array(ModelContextRetrievalEvidenceV2Schema).min(1),
 });
 export const PersistedModelContextPayloadSchema = z.discriminatedUnion("schemaVersion", [

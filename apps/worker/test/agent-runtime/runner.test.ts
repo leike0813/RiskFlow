@@ -306,6 +306,8 @@ describe("agent runtime worker", () => {
     "resume",
     "inherited",
     "inherited-long",
+    "domain-review-approve",
+    "domain-review-revision",
   ])("runs V2 durable turns and conversation: %s", async (scenario) => {
     const policy = {
       schemaVersion: "2" as const,
@@ -420,12 +422,14 @@ describe("agent runtime worker", () => {
     let toolCount = 0;
     let validationCount = 0;
     let modelCount = 0;
+    let reviewDecision: "waiting" | "approved" | "revision" = "waiting";
+    const reviewing = scenario.startsWith("domain-review");
     const failures: unknown[] = [];
     const candidate = () => ({
       schemaVersion: "1" as const,
       taskRef,
-      candidateVersion: validationCount + 1,
-      parentCandidateVersion: validationCount,
+      candidateVersion: reviewing ? modelCount : validationCount + 1,
+      parentCandidateVersion: reviewing ? modelCount - 1 : validationCount,
       candidateArtifactRef: artifact,
       incrementArtifactRef: artifact,
       disposition: "pending" as const,
@@ -437,6 +441,42 @@ describe("agent runtime worker", () => {
         return { observationArtifactRef: artifact, effect: "none" };
       }),
       budgetPolicy: policy,
+      ...(reviewing
+        ? {
+            requestDomainReview: async (
+              _value: unknown,
+              context: AgentTaskSnapshotV1,
+              candidate: import("@riskflow/core/agent-runtime").AgentCandidateVersionV1,
+            ) =>
+              candidate.candidateVersion > 1
+                ? undefined
+                : {
+                    reviewTaskRef: {
+                      kind: "review-task" as const,
+                      reference: { entityId: "fact-review", versionId: "1" },
+                      reviewType: "assessment-scoring" as const,
+                      targetRef: candidate.candidateArtifactRef as typeof artifact,
+                      waitingRunRef: context.envelope.parentRunRef,
+                    },
+                    candidateArtifactRef: candidate.candidateArtifactRef,
+                    candidateVersion: candidate.candidateVersion,
+                    validationArtifactRef: candidate.validation!.validationArtifactRef,
+                    frozenInputRef: context.envelope.frozenInputRef,
+                  },
+            resolveDomainReview: async () =>
+              reviewDecision === "approved"
+                ? {
+                    kind: "approved" as const,
+                    resultRef: buildCompletedAgentTaskResult(taskRef, artifact),
+                  }
+                : reviewDecision === "revision"
+                  ? {
+                      kind: "revision" as const,
+                      feedback: { code: "human-revision", reason: "use corrected evidence" },
+                    }
+                  : { kind: "waiting" as const },
+          }
+        : {}),
       validateCandidate: () => {
         const rejected = scenario === "repair" && validationCount++ === 0;
         return {
@@ -482,6 +522,13 @@ describe("agent runtime worker", () => {
         return { task: current, reservation: result.reservation };
       },
       completeAction: async (input) => {
+        if (reviewing)
+          recoveredActions.set(input.actionId, {
+            actionId: input.actionId,
+            actionType: "model-invocation",
+            status: "completed",
+            resultArtifactRef: input.resultArtifactRef,
+          } as AgentTaskActionV1);
         const ledger = AgentBudgetLedgerV2Schema.parse(
           settleAgentBudget(
             policy,
@@ -498,6 +545,14 @@ describe("agent runtime worker", () => {
           ...(input.execution ? { execution: input.execution } : {}),
         };
         transcript.push(...(input.entries ?? []));
+        return current;
+      },
+      markDomainReviewWaiting: async (input) => {
+        current = {
+          ...current,
+          state: { ...current.state, status: "waiting-user-confirmation" },
+          execution: { ...current.execution!, domainReview: input.review },
+        };
         return current;
       },
       failAction: async (input) => {
@@ -601,6 +656,39 @@ describe("agent runtime worker", () => {
       now: () => "2030-01-01T00:00:00.000Z",
     });
     await runner.runOnce();
+    if (reviewing) {
+      expect(failures).toEqual([]);
+      expect(current.state.status).toBe("waiting-user-confirmation");
+      expect(store.calls).not.toContain("complete-task");
+      const usedBeforeReview = structuredClone(current.budgetLedger);
+      const resume = async () => {
+        current = { ...current, state: { ...current.state, status: "running" } };
+        await runner.runOnce();
+      };
+      await resume();
+      expect(current.state.status).toBe("waiting-user-confirmation");
+      expect(current.budgetLedger).toEqual(usedBeforeReview);
+      expect(modelCount).toBe(1);
+      reviewDecision = scenario === "domain-review-approve" ? "approved" : "revision";
+      await resume();
+      expect(failures).toEqual([]);
+      expect(store.calls).toContain("complete-task");
+      const reviewedLedger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
+      if (reviewDecision === "approved") {
+        expect(current.budgetLedger).toEqual(usedBeforeReview);
+        expect(modelCount).toBe(1);
+      } else {
+        expect(reviewedLedger.startedTurns).toBe(2);
+        expect(reviewedLedger.usedWeightedTokens).toBe(36);
+        expect(modelCount).toBe(2);
+        expect(current.execution?.domainReview).toBeUndefined();
+        const messages = (gateway.completeStructured as ReturnType<typeof vi.fn>).mock.calls[1]![0]
+          .messages;
+        expect(JSON.stringify(messages)).toContain("frozen business task");
+        expect(JSON.stringify(messages)).toContain("human-revision");
+      }
+      return;
+    }
     if (scenario === "exhausted") {
       expect(failures).toEqual([expect.objectContaining({ code: "AGENT_BUDGET_EXHAUSTED" })]);
       expect(toolCount).toBe(0);

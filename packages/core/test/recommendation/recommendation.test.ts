@@ -32,6 +32,7 @@ import {
   type MeasureCandidateSetV1,
   type RecommendationFrozenWarningV1,
   type RecommendationValidationOutcomeV1,
+  type ValidateRecommendationCandidateInputV1,
 } from "../../src/recommendation/index.js";
 import { c25ConfigurationDocuments } from "../risk-assessment/fixture.js";
 
@@ -226,6 +227,7 @@ const runValidation = (input: {
   readonly warnings?: readonly RecommendationFrozenWarningV1[];
   readonly policy?: unknown;
   readonly site?: unknown;
+  readonly projectRuleChecks?: ValidateRecommendationCandidateInputV1["projectRuleChecks"];
 }): RecommendationValidationOutcomeV1 =>
   validateRecommendationCandidate({
     candidateSet: candidateSetOf({
@@ -235,6 +237,7 @@ const runValidation = (input: {
     selections: input.selections,
     validationPolicy: ResponseValidationPolicyV1Schema.parse(input.policy ?? validationPolicy),
     siteContext: RecommendationSiteContextV1Schema.parse(input.site ?? siteContext),
+    ...(input.projectRuleChecks ? { projectRuleChecks: input.projectRuleChecks } : {}),
   });
 
 const selectFrozenMeasuresAll = (): ReturnType<typeof selectFrozenMeasures> =>
@@ -382,6 +385,94 @@ describe("C27 措施候选与三项确定性校验", () => {
     expect(outcome.selections.map((entry) => entry.measureId)).toEqual(["measure-a"]);
     expect(outcome.implementationOrder).toEqual(["measure-a"]);
   });
+
+  it.each(["missing", "pending", "conflict", "safety-condition", "satisfied"] as const)(
+    "工程约束按预警依据收口：%s",
+    (status) => {
+      const original = WARNINGS[0]!;
+      const governed: RecommendationFrozenWarningV1 = {
+        ...original,
+        projectRuleBasis: {
+          kind: "governed",
+          runRef: {
+            kind: "workflow-run",
+            reference: { entityId: "synthetic-assessment-run", versionId: "7" },
+          },
+          inputSnapshotRef: original.assessmentInputSnapshotRef,
+          bindings: [
+            {
+              scopeId: "scope-1",
+              releaseRef: {
+                kind: "knowledge-release",
+                reference: { entityId: "rule-release", versionId: "1" },
+              },
+              documentRef: {
+                kind: "content-artifact",
+                reference: { entityId: "rule-document", versionId: "1" },
+              },
+            },
+          ],
+        },
+      };
+      const outcome = runValidation({
+        selections: [{ measureId: "measure-a", order: 1 }],
+        warnings: [governed, WARNINGS[1]!],
+        ...(status === "missing"
+          ? {}
+          : {
+              projectRuleChecks: [
+                {
+                  warningRecordRef: original.warningRecordRef,
+                  constraints: [
+                    {
+                      scopeId: "scope-1",
+                      releaseRef: {
+                        kind: "knowledge-release",
+                        reference: { entityId: "rule-release", versionId: "1" },
+                      },
+                      ruleRef: { entityId: "rule-1", versionId: "2" },
+                      context: {
+                        subject: {
+                          kind: "risk-event",
+                          riskInput: {
+                            kind: "standardized-risk-record",
+                            reference: { entityId: "risk-1", versionId: "1" },
+                          },
+                        },
+                        spatialScopeRef: siteContext.spatialScopeRef,
+                        applicabilitySnapshotRef: {
+                          kind: "applicability-metadata-snapshot",
+                          reference: { entityId: "synthetic-applicability", versionId: "1" },
+                        },
+                      },
+                      requirementIds: [],
+                      status:
+                        status === "pending"
+                          ? "pending"
+                          : status === "satisfied"
+                            ? "satisfied"
+                            : "violated",
+                      reasonCodes: [],
+                      blocksCandidate: status === "conflict",
+                    },
+                  ],
+                },
+              ],
+            }),
+      });
+      expect(outcome.results.standardsCompliance.passed).toBe(
+        status === "satisfied" || status === "safety-condition",
+      );
+      if (status === "missing" || status === "pending" || status === "conflict") {
+        expect(outcome.diagnostics).toContainEqual(
+          expect.objectContaining({
+            passed: false,
+            references: expect.arrayContaining([governed.projectRuleBasis!.runRef]),
+          }),
+        );
+      }
+    },
+  );
 
   it("触发指标缺目标值时逐项失败并保留证据引用", () => {
     const outcome = runValidation({

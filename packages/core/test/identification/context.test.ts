@@ -9,6 +9,7 @@ import {
   type AgentTaskRefV1,
   type AuthorizationContextV1,
   type KnowledgeRetrievalQueryV1,
+  type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
 import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import {
@@ -25,6 +26,7 @@ import {
   RetrievalReviewCandidateSetV1Schema,
   RetrievalReviewPolicyV1Schema,
   ModelContextPayloadV1Schema,
+  ModelContextPayloadV2Schema,
   ReviewedRetrievalSetV1Schema,
   baselineQueryIdFor,
   relationshipQueryIdFor,
@@ -36,7 +38,7 @@ import {
 } from "../../src/identification/context/index.js";
 import {
   HybridRetrievalPolicyV1Schema,
-  HybridRetrievalResultPayloadV1Schema,
+  PersistedHybridRetrievalResultPayloadSchema,
 } from "../../src/retrieval/index.js";
 import { authorizationScopeDigest } from "../../src/retrieval/service.js";
 
@@ -607,6 +609,7 @@ interface HarnessOverrides {
 const makeHarness = (overrides: HarnessOverrides = {}) => {
   const artifacts = new Map<string, Uint8Array>();
   const artifactPurposes = new Map<string, string>();
+  const artifactParents = new Map<string, readonly ArtifactRefV1[]>();
   const rows = new Map<string, Record<string, unknown>>();
   const auditRows: string[] = [];
   const events: unknown[] = [];
@@ -622,7 +625,11 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
 
   const artifactStore = {
     async put(
-      command: { artifactId: string; purposeCode: string },
+      command: {
+        artifactId: string;
+        purposeCode: string;
+        parentArtifactRefs?: readonly ArtifactRefV1[];
+      },
       content: AsyncIterable<Uint8Array>,
     ) {
       const chunks: Uint8Array[] = [];
@@ -640,6 +647,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
       const artifactRef = artifactRefOf(command.artifactId, bytes);
       artifacts.set(artifactRef.reference.versionId, bytes);
       artifactPurposes.set(artifactRef.reference.versionId, command.purposeCode);
+      artifactParents.set(artifactRef.reference.versionId, command.parentArtifactRefs ?? []);
       return {
         artifactRef,
         manifest: {},
@@ -802,10 +810,12 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     },
   };
 
-  const payload = HybridRetrievalResultPayloadV1Schema.parse(overrides.payload ?? hybridPayload());
+  const payload = PersistedHybridRetrievalResultPayloadSchema.parse(
+    overrides.payload ?? hybridPayload(),
+  );
   const officialHybrid = {
     async readOfficial(input: { queryId: string }) {
-      const typed = HybridRetrievalResultPayloadV1Schema.parse({
+      const typed = PersistedHybridRetrievalResultPayloadSchema.parse({
         ...payload,
         queryId: input.queryId,
         authorizationScopeDigest: authorizationScopeDigest(authorization()),
@@ -875,6 +885,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     auditRows,
     artifacts,
     artifactPurposes,
+    artifactParents,
     packageReads,
     events,
     payload,
@@ -1675,6 +1686,460 @@ describe("C21 relationship-context and retrieval review", () => {
     ).toBe(false);
   });
 
+  it.each([false, true])(
+    "V2组装只消费审阅冻结的事实，pending=%s时不登记模型上下文",
+    async (pending) => {
+      const task = taskRef();
+      let currentFactRef: ContentArtifactRefV1;
+      const completed: { current?: AgentTaskSnapshotV1 } = {};
+      const factRef: ContentArtifactRefV1 = {
+        kind: "content-artifact",
+        reference: versionRef("accepted-facts", `sha256:${"a".repeat(64)}`),
+      };
+      const newerRef: ContentArtifactRefV1 = {
+        kind: "content-artifact",
+        reference: versionRef("later-facts", `sha256:${"b".repeat(64)}`),
+      };
+      const generationRef = {
+        kind: "retrieval-generation" as const,
+        reference: versionRef("generation"),
+      };
+      const scope = { kind: "spatial-scope" as const, reference: versionRef("spatial-scope") };
+      const context = {
+        subject: {
+          kind: "process-node" as const,
+          nodeId: NODE_ID,
+          processModelReleaseRef: inputSnapshot().processModelReleaseRef,
+        },
+        spatialScopeRef: scope,
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot" as const,
+          reference: versionRef("applicability"),
+        },
+      };
+      const ruleSnapshot = {
+        schemaVersion: "2" as const,
+        projectId: PROJECT,
+        projectRevisionRef: { kind: "project-revision" as const, reference: versionRef(PROJECT) },
+        observedAt: TIMESTAMP,
+        bindings: [
+          {
+            scopeId: "scope-a",
+            releaseRef: releaseRef("rules"),
+            documentRef: factRef,
+            contexts: [{ ...context, requiredManifestRef: factRef, manualChecks: [] }],
+          },
+        ],
+      };
+      const selected = reviewedSetValue(task).selectedMembers[0]!;
+      const { sourceKind, sourceReleaseRef, sourceEntryId, ...fields } = selected;
+      const member = {
+        ...fields,
+        generationRef,
+        source: {
+          kind: "knowledge-entry" as const,
+          ownerScope: { kind: "project" as const, projectId: PROJECT },
+          sourceKind: sourceKind as "standard-library",
+          sourceReleaseRef,
+          sourceEntryId,
+        },
+      };
+      const reads: (ContentArtifactRefV1 | undefined)[] = [];
+      const {
+        evidenceBaseReleaseRef: _base,
+        memberReleaseRefs: _releases,
+        generationRef: _generation,
+        ...baseline
+      } = hybridPayload();
+      void _base;
+      void _releases;
+      void _generation;
+      const {
+        sourceKind: _kind,
+        sourceReleaseRef: _release,
+        sourceEntryId: _entry,
+        evidenceSourceVersionRefs: _sources,
+        ...hit
+      } = hybridPayload().hits[0]!;
+      void _kind;
+      void _release;
+      void _entry;
+      void _sources;
+      const harness = makeHarness({
+        payload: {
+          ...baseline,
+          schemaVersion: "2",
+          visibleMembersRef: factRef,
+          generationRefs: [generationRef],
+          hits: [{ ...hit, generationRef, source: member.source }],
+        },
+        task: () => completed.current,
+        inputReader: {
+          readExact: async () => ({
+            kind: "succeeded",
+            read: {
+              inputSnapshot: {
+                ...inputSnapshot(),
+                schemaVersion: "2",
+                retrievalVisibleMembersRef: visibleRef,
+                projectRuleSnapshot: ruleSnapshot,
+              },
+              ruleFactSetRef: currentFactRef,
+              workItem: {
+                workItemRef,
+                nodeId: NODE_ID,
+                spatialScopeRefs: [scope],
+                sourceVersionRefs: [{ kind: "source-version", reference: versionRef("source-a") }],
+                frozenQueryText: "变径空间扩挖",
+              },
+            },
+          }),
+        },
+        shared: {
+          readRules: async () => [],
+          checkRules: async () => true,
+          readRuleExecution: async ({ ruleFactSetRef }) => {
+            reads.push(ruleFactSetRef);
+            return {
+              manifestRef: factRef,
+              factSetRef: ruleFactSetRef,
+              requirements: [],
+              facts: [],
+              constraints: [
+                {
+                  scopeId: "scope-a",
+                  releaseRef: releaseRef("rules"),
+                  context,
+                  ruleRef: versionRef("condition"),
+                  requirementIds: [],
+                  status: pending ? "pending" : "violated",
+                  reasonCodes: pending ? ["missing-input"] : [],
+                  blocksCandidate: false,
+                },
+              ],
+            };
+          },
+          facts: {
+            readFrozenMembers: async () => ({
+              manifests: [],
+              members: [{ ...member, text: "冻结检索原文" }] as never,
+              materialAccessDecisions: [],
+              parentArtifactRefs: [],
+            }),
+          },
+        },
+      });
+      const visibleRef = await harness.putValue("visible-members", {
+        schemaVersion: "2",
+        projectId: PROJECT,
+        generationRefs: [generationRef],
+        members: [{ generationRef, pointId: "point" }],
+      });
+      Object.assign(harness.payload, { visibleMembersRef: visibleRef });
+      currentFactRef = factRef;
+      const prepared = await harness.service.prepareReview({
+        projectId: PROJECT,
+        actorId: ACTOR,
+        requestedAt: TIMESTAMP,
+        taskRef: task,
+        inputSnapshotRef,
+        workItemRef,
+        authorization: authorization(),
+      });
+      expect(prepared.candidateSet).toMatchObject({ schemaVersion: "2", ruleFactSetRef: factRef });
+      expect(
+        harness.artifactParents.get(prepared.candidateSetRef.reference.versionId),
+      ).toContainEqual(factRef);
+      currentFactRef = newerRef;
+      const result = await harness.service.finalizeRetrievalReview({
+        task: taskSnapshot(prepared.candidateSetRef),
+        candidate: {
+          schemaVersion: "1",
+          candidateVersion: 1,
+          candidateSetRef: prepared.candidateSetRef,
+          operations: [
+            {
+              operation: "select",
+              memberRef: member.memberRef,
+              evidence: member.evidence,
+              rationaleCode: "supporting-standard",
+            },
+          ],
+        },
+      });
+      if (!("incrementRef" in result) || !result.incrementRef)
+        throw new Error("review result missing");
+      const reviewedRow = [...harness.rows.values()].find(
+        (value) => value["resultKind"] === "reviewed-retrieval",
+      )!;
+      expect(
+        JSON.parse(
+          new TextDecoder().decode(
+            harness.artifacts.get(
+              (reviewedRow["artifactRef"] as ArtifactRefV1).reference.versionId,
+            )!,
+          ),
+        ),
+      ).toMatchObject({ ruleFactSetRef: factRef });
+      completed.current = completedTaskSnapshot(
+        task,
+        result.incrementRef as Parameters<typeof completedTaskSnapshot>[1],
+      );
+      const assemble = () =>
+        harness.service.assembleContext({
+          projectId: PROJECT,
+          actorId: ACTOR,
+          reviewTaskRef: task,
+          inputSnapshotRef,
+          workItemRef,
+          authorization: authorization(),
+        });
+      if (pending) {
+        await expect(assemble()).rejects.toMatchObject({
+          details: { blockerKind: "rule-fact-input-required" },
+        });
+        expect(
+          [...harness.rows.values()].some((value) => value["resultKind"] === "model-context"),
+        ).toBe(false);
+      } else {
+        const result = await assemble();
+        const row = [...harness.rows.values()].find(
+          (value) => value["resultKind"] === "model-context",
+        )!;
+        expect(
+          harness.artifactParents.get((row["artifactRef"] as ArtifactRefV1).reference.versionId),
+        ).toContainEqual(factRef);
+        expect(result.payload).toMatchObject({
+          schemaVersion: "2",
+          ruleRuntime: {
+            factSetRef: factRef,
+            constraints: [{ status: "violated", blocksCandidate: false }],
+          },
+        });
+      }
+      expect(reads).toEqual([factRef]);
+    },
+  );
+
+  it("模型上下文精确重放任务冻结的补录，后来的补录不能扩张旧上下文", async () => {
+    const task = taskRef();
+    const completed: { current?: AgentTaskSnapshotV1 } = {};
+    let governed = false;
+    const oldRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: versionRef("old-rule-supplement", `sha256:${"a".repeat(64)}`),
+    };
+    const newRef: ContentArtifactRefV1 = {
+      kind: "content-artifact",
+      reference: versionRef("new-rule-supplement", `sha256:${"b".repeat(64)}`),
+    };
+    const subject = {
+      kind: "process-node" as const,
+      processModelReleaseRef: inputSnapshot().processModelReleaseRef,
+      nodeId: NODE_ID,
+    };
+    const ruleSnapshot = {
+      schemaVersion: "2" as const,
+      projectId: PROJECT,
+      projectRevisionRef: { kind: "project-revision" as const, reference: versionRef(PROJECT) },
+      observedAt: TIMESTAMP,
+      bindings: [
+        {
+          scopeId: "scope-a",
+          releaseRef: releaseRef("project-rule-release"),
+          documentRef: oldRef,
+          contexts: [
+            {
+              subject,
+              spatialScopeRef: {
+                kind: "spatial-scope" as const,
+                reference: versionRef("spatial-scope"),
+              },
+              applicabilitySnapshotRef: {
+                kind: "applicability-metadata-snapshot" as const,
+                reference: versionRef("applicability"),
+              },
+              requiredManifestRef: oldRef,
+              manualChecks: [],
+            },
+          ],
+        },
+      ],
+    };
+    const effective = (ref: ContentArtifactRefV1) => ({
+      ...ruleSnapshot,
+      bindings: ruleSnapshot.bindings.map((binding) => ({
+        ...binding,
+        contexts: binding.contexts.map((context) => ({
+          ...context,
+          manualChecks: [
+            {
+              ruleRef: versionRef("field-check"),
+              targetRef: subject,
+              checkRefs: [versionRef(ref.reference.entityId)],
+            },
+          ],
+        })),
+      })),
+    });
+    const resolved: ContentArtifactRefV1[] = [];
+    const factReads: (ContentArtifactRefV1 | undefined)[] = [];
+    let factsCurrent = true;
+    const harness = makeHarness({
+      task: () => completed.current,
+      inputReader: {
+        async readExact() {
+          return {
+            kind: "succeeded",
+            read: {
+              inputSnapshot: governed
+                ? {
+                    ...inputSnapshot(),
+                    schemaVersion: "2",
+                    retrievalVisibleMembersRef: oldRef,
+                    projectRuleSnapshot: ruleSnapshot,
+                  }
+                : inputSnapshot(),
+              ...(governed ? { projectRuleSupplementRef: newRef } : {}),
+              workItem: {
+                workItemRef,
+                nodeId: NODE_ID,
+                spatialScopeRefs: [],
+                sourceVersionRefs: [],
+                frozenQueryText: "变径空间扩挖 受力依赖",
+              },
+            },
+          };
+        },
+      },
+      shared: {
+        readRuleExecution: async ({ ruleFactSetRef }) => {
+          factReads.push(ruleFactSetRef);
+          if (!factsCurrent) throw new TypeError("source-withdrawn");
+          return {
+            manifestRef: oldRef,
+            factSetRef: ruleFactSetRef,
+            requirements: [],
+            facts: [],
+            constraints: [],
+          };
+        },
+        readRules: async () => [],
+        checkRules: async () => true,
+        resolveRuleSnapshot: async ({ projectRuleSupplementRef }) => {
+          resolved.push(projectRuleSupplementRef);
+          return effective(projectRuleSupplementRef);
+        },
+        facts: {
+          async readFrozenMembers() {
+            throw new Error("history read does not select retrieval members");
+          },
+        },
+      },
+    });
+    const reviewed = await seedReviewedSet(harness, task);
+    completed.current = completedTaskSnapshot(task, reviewed.retrievalArtifactSetRef);
+    const assembled = await harness.service.assembleContext({
+      projectId: PROJECT,
+      actorId: ACTOR,
+      reviewTaskRef: task,
+      inputSnapshotRef,
+      workItemRef,
+      authorization: authorization(),
+    });
+    const original = ModelContextPayloadV1Schema.parse(assembled.payload);
+    const payload = ModelContextPayloadV2Schema.parse({
+      ...original,
+      schemaVersion: "2",
+      projectRuleSnapshot: effective(oldRef),
+      projectRuleSupplementRef: oldRef,
+      ruleRuntime: {
+        manifestRef: oldRef,
+        factSetRef: oldRef,
+        requirements: [],
+        facts: [],
+        constraints: [],
+      },
+      requiredRules: [],
+      retrievalEvidence: original.retrievalEvidence.map(
+        ({ sourceKind, sourceReleaseRef, sourceEntryId, ...entry }) => ({
+          ...entry,
+          generationRef: {
+            kind: "retrieval-generation",
+            reference: versionRef("frozen-generation"),
+          },
+          source: {
+            kind: "knowledge-entry",
+            ownerScope: { kind: "project", projectId: PROJECT },
+            sourceKind,
+            sourceReleaseRef,
+            sourceEntryId,
+          },
+        }),
+      ),
+    });
+    const row = [...harness.rows.values()].find(
+      (value) => value["resultKind"] === "model-context",
+    )!;
+    row["artifactRef"] = await harness.putValue("synthetic-frozen-model-context", payload);
+    governed = true;
+    const read = {
+      projectId: PROJECT,
+      actorId: ACTOR,
+      requestedAt: TIMESTAMP,
+      workItemRef,
+      retrievalArtifactSetRef: reviewed.retrievalArtifactSetRef,
+      authorization: authorization(),
+    };
+    expect(await harness.service.modelContextReader.readExact(read)).toMatchObject({
+      kind: "succeeded",
+      read: { payload: { projectRuleSupplementRef: oldRef } },
+    });
+    expect(resolved).toEqual([oldRef]);
+    expect(factReads).toEqual([oldRef]);
+    const exactRead = {
+      projectId: PROJECT,
+      actorId: ACTOR,
+      requestedAt: TIMESTAMP,
+      workItemRef,
+      authorization: authorization(),
+      modelContextArtifactSetRef: assembled.modelContextArtifactSetRef,
+    };
+    expect(await harness.service.modelContextReader.readExact(exactRead)).toMatchObject({
+      kind: "succeeded",
+      read: { payload: { projectRuleSupplementRef: oldRef } },
+    });
+    expect(
+      await harness.service.modelContextReader.readExact({
+        ...exactRead,
+        modelContextArtifactSetRef: {
+          ...exactRead.modelContextArtifactSetRef,
+          reference: { ...exactRead.modelContextArtifactSetRef.reference, versionId: "stale" },
+        },
+      }),
+    ).toMatchObject({ kind: "failed", code: "SOURCE_FACT_DRIFT" });
+    factsCurrent = false;
+    expect(await harness.service.modelContextReader.readExact(exactRead)).toMatchObject({
+      kind: "failed",
+      code: "SOURCE_FACT_DRIFT",
+    });
+    factsCurrent = true;
+    expect(
+      await harness.service.modelContextReader.readExact({
+        ...exactRead,
+        workItemRef: { ...workItemRef, reference: versionRef("another-work-item") },
+      }),
+    ).toMatchObject({ kind: "failed", code: "SOURCE_FACT_DRIFT" });
+    row["artifactRef"] = await harness.putValue("synthetic-mismatched-model-context", {
+      ...payload,
+      projectRuleSupplementRef: newRef,
+    });
+    expect(await harness.service.modelContextReader.readExact(read)).toMatchObject({
+      kind: "failed",
+      code: "SOURCE_FACT_DRIFT",
+    });
+  });
+
   it("keeps two reviews of the same work item as separate immutable contexts", async () => {
     const completed: { current?: AgentTaskSnapshotV1 } = {};
     const harness = makeHarness({ task: () => completed.current });
@@ -1907,6 +2372,21 @@ describe("C21 relationship-context and retrieval review", () => {
 
   it("V2查询只读冻结成员，并在规则来源失效后停止下一次查询", async () => {
     let rulesCurrent = true;
+    let projectRuleSupplementRef: ContentArtifactRefV1 | undefined;
+    const resolved: ContentArtifactRefV1[] = [];
+    const shared: NonNullable<IdentificationContextServiceOptionsV1["shared"]> = {
+      readRules: async () => [],
+      checkRules: async () => rulesCurrent,
+      resolveRuleSnapshot: async (input) => {
+        resolved.push(input.projectRuleSupplementRef);
+        return input.snapshot.projectRuleSnapshot;
+      },
+      facts: {
+        async readFrozenMembers() {
+          throw new Error("query input must not read projections");
+        },
+      },
+    };
     const generationRef = {
       kind: "retrieval-generation",
       reference: versionRef("public-generation"),
@@ -1917,6 +2397,7 @@ describe("C21 relationship-context and retrieval review", () => {
           return {
             kind: "succeeded",
             read: {
+              ...(projectRuleSupplementRef ? { projectRuleSupplementRef } : {}),
               inputSnapshot: {
                 ...inputSnapshot(),
                 schemaVersion: "2",
@@ -1959,15 +2440,7 @@ describe("C21 relationship-context and retrieval review", () => {
           };
         },
       },
-      shared: {
-        readRules: async () => [],
-        checkRules: async () => rulesCurrent,
-        facts: {
-          async readFrozenMembers() {
-            throw new Error("query input must not read projections");
-          },
-        },
-      },
+      shared,
     });
     const visibleMembersRef = await harness.putValue("frozen-visible-members", {
       schemaVersion: "2",
@@ -1995,6 +2468,17 @@ describe("C21 relationship-context and retrieval review", () => {
           .digest("hex"),
       },
     });
+    projectRuleSupplementRef = await harness.putValue("exact-rule-supplement", { synthetic: true });
+    expect(await harness.service.queryInputReader.readExact(request)).toMatchObject({
+      kind: "succeeded",
+    });
+    expect(resolved).toEqual([projectRuleSupplementRef]);
+    delete shared.resolveRuleSnapshot;
+    expect(await harness.service.queryInputReader.readExact(request)).toMatchObject({
+      kind: "failed",
+      code: "RETRIEVAL_INPUT_DRIFT",
+    });
+    projectRuleSupplementRef = undefined;
     rulesCurrent = false;
     expect(await harness.service.queryInputReader.readExact(request)).toMatchObject({
       kind: "failed",

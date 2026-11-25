@@ -9,6 +9,7 @@ import type {
   IdentificationZeroResultRefV1,
   ModuleBranchV1,
   ModuleErrorV1,
+  ModelContextArtifactSetRefV1,
   ReviewAuditPortV1,
   ReviewDecisionRefV1,
   ReviewTaskRefV1,
@@ -94,14 +95,18 @@ export interface IdentificationWorkPlanReaderV1 {
  * 读取并解析实际正文；返回前复核工程、输入、工作项、上下文引用、授权摘要与五项内容。
  */
 export interface ModelContextReaderV1 {
-  readExact(input: {
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly requestedAt: string;
-    readonly workItemRef: IdentificationWorkItemRefV1;
-    readonly retrievalArtifactSetRef: { readonly reference: VersionReference };
-    readonly authorization: AuthorizationContextV1;
-  }): Promise<
+  readExact(
+    input: {
+      readonly projectId: string;
+      readonly actorId: string;
+      readonly requestedAt: string;
+      readonly workItemRef: IdentificationWorkItemRefV1;
+      readonly authorization: AuthorizationContextV1;
+    } & (
+      | { readonly retrievalArtifactSetRef: { readonly reference: VersionReference } }
+      | { readonly modelContextArtifactSetRef: ModelContextArtifactSetRefV1 }
+    ),
+  ): Promise<
     | {
         readonly kind: "succeeded";
         readonly read: {

@@ -7,7 +7,13 @@ import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
 import { ASSESSMENT_ROUTE_TITLES } from "../pages/assessmentShared.js";
 
 export type WebNavigationIdV1 =
-  "overview" | "projects" | "identification" | "assessment" | "warnings" | "knowledge";
+  | "overview"
+  | "projects"
+  | "identification"
+  | "assessment"
+  | "warnings"
+  | "knowledge"
+  | "materials";
 
 export type WebRouteIdV1 =
   | "session.login"
@@ -148,6 +154,16 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     contextRequirement: "project",
     // 治理根只做工程上下文门禁：知识概览按自身服务端权限读取，
     // 不阻断有权的审计与报告入口（design D-02）。
+    requiredViewCapability: null,
+    render: null,
+  }),
+  route({
+    routeId: "materials.root",
+    path: "/materials",
+    title: "公共资料",
+    section: "materials",
+    regions: [{ key: "main", kind: "list" }],
+    contextRequirement: "none",
     requiredViewCapability: null,
     render: null,
   }),

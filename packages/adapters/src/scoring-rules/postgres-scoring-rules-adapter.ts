@@ -1808,7 +1808,78 @@ export class PostgresScoringRulesAdapter
             : { declaredBaseRevisionRef: input.command.baseRevisionRef }),
         });
       }
-      return [];
+      const publication = await sql<{
+        definition_id: string;
+        definition_version_id: string;
+        release_id: string | null;
+        version_id: string | null;
+      }>`
+        SELECT revision.definition_id, revision.definition_version_id, previous.release_id, previous.version_id
+        FROM business.knowledge_revisions revision
+        LEFT JOIN LATERAL (
+          SELECT release_id, version_id FROM business.knowledge_releases r
+          WHERE r.project_id = revision.project_id AND r.definition_id = revision.definition_id
+            AND r.definition_version_id = revision.definition_version_id
+            AND r.release_id <> ${input.releaseRef.reference.entityId}
+            AND r.effective_from <= ${input.command.issuedAt}
+            AND r.recorded_at <= ${input.recordedAt}
+            AND NOT EXISTS (SELECT 1 FROM business.knowledge_release_decisions d WHERE d.project_id = r.project_id
+              AND d.release_id = r.release_id AND d.release_version_id = r.version_id AND d.decision = 'deactivated'
+              AND d.occurred_at <= ${input.command.issuedAt} AND d.recorded_at <= ${input.recordedAt})
+          ORDER BY r.effective_from DESC, r.recorded_at DESC, r.release_id DESC LIMIT 1
+        ) previous ON true
+        WHERE revision.project_id = ${input.command.projectId} AND revision.revision_id = ${input.revisionRef.reference.entityId}
+          AND revision.version_id = ${input.revisionRef.reference.versionId}
+      `.execute(transaction);
+      const registered = publication.rows[0];
+      if (!registered)
+        throw new ScoringRuleError({
+          code: "BUSINESS_BLOCKED",
+          reasonCode: "scoring-rule-revision-unverified",
+          targetRef: asContractReference(input.revisionRef),
+        });
+      return [
+        DomainEventV1Schema.parse({
+          schemaVersion: "1",
+          eventId: `knowledge-scoring-published-${sha256CanonicalJson([input.command.projectId, input.releaseRef])}`,
+          eventVersion: 1,
+          projectId: input.command.projectId,
+          aggregateRef: input.releaseRef,
+          occurredAt: input.command.issuedAt,
+          recordedAt: input.recordedAt,
+          causationId: input.command.commandId,
+          correlationId: input.command.idempotencyKey,
+          producerCommandId: input.command.commandId,
+          idempotencyKey: input.command.idempotencyKey,
+          authorizationContextRef: input.command.authorizationContextRef,
+          auditTrailRef: {
+            kind: "audit-trail",
+            reference: {
+              entityId: input.audit.auditEntryId,
+              versionId: input.audit.version.versionId,
+            },
+          },
+          eventType: "knowledge.structured-scoring-rule-published.v1",
+          payload: {
+            releaseRef: input.releaseRef,
+            definitionRef: {
+              entityId: registered.definition_id,
+              versionId: registered.definition_version_id,
+            },
+            ...(registered.release_id && registered.version_id
+              ? {
+                  previousReleaseRef: {
+                    kind: "knowledge-release",
+                    reference: {
+                      entityId: registered.release_id,
+                      versionId: registered.version_id,
+                    },
+                  },
+                }
+              : {}),
+          },
+        }),
+      ];
     }
     if (input.definitionType !== "applicable-rule-set") return [];
     return [

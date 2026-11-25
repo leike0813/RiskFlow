@@ -333,6 +333,67 @@ describe("C22 RI-S57 model runtime", () => {
         location: { kind: "document", headingPath: ["规范"], pageNumber: 1 },
       },
     };
+    const ruleContext = {
+      subject: {
+        kind: "process-node" as const,
+        processModelReleaseRef: {
+          kind: "process-model-release" as const,
+          reference: versionRef("process-model"),
+        },
+        nodeId: NODE_ID,
+      },
+      spatialScopeRef: { kind: "spatial-scope" as const, reference: versionRef("spatial-scope") },
+      applicabilitySnapshotRef: {
+        kind: "applicability-metadata-snapshot" as const,
+        reference: versionRef("applicability"),
+      },
+    };
+    const ruleRuntime = {
+      manifestRef: { kind: "content-artifact" as const, reference: versionRef("requirement") },
+      factSetRef: { kind: "content-artifact" as const, reference: versionRef("fact-set") },
+      requirements: [
+        {
+          requirementId: "settlement-input",
+          requiredManifestRef: {
+            kind: "content-artifact" as const,
+            reference: versionRef("required-rules"),
+          },
+          ruleSetReleaseRef: releaseRef("rules"),
+          ruleRef: versionRef("mandatory-1", "1"),
+          inputId: "S",
+          context: ruleContext,
+          targetRef: ruleContext.subject,
+          timeScope: { kind: "instant" as const, at: TIMESTAMP },
+        },
+      ],
+      facts: [
+        {
+          requirementId: "settlement-input",
+          source: { kind: "document-statement" as const, evidence: file },
+          value: 12,
+          unit: "mm",
+          acceptance: {
+            kind: "deterministic" as const,
+            validationRef: {
+              kind: "content-artifact" as const,
+              reference: versionRef("fact-validation"),
+            },
+          },
+        },
+      ],
+      constraints: [
+        {
+          scopeId: "scope-a",
+          releaseRef: releaseRef("rules"),
+          context: ruleContext,
+          ruleRef: versionRef("mandatory-1", "1"),
+          requirementIds: ["settlement-input"],
+          status: "violated" as const,
+          reasonCodes: [],
+          blocksCandidate: false,
+        },
+      ],
+    };
     const context = ModelContextPayloadV2Schema.parse({
       ...modelContext(),
       schemaVersion: "2",
@@ -382,6 +443,7 @@ describe("C22 RI-S57 model runtime", () => {
           },
         },
       ],
+      ruleRuntime,
       retrievalEvidence: [
         {
           memberRef: { kind: "retrieval-member", reference: versionRef("public-member") },
@@ -420,7 +482,8 @@ describe("C22 RI-S57 model runtime", () => {
     ).toBe("succeeded");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.parentArtifactRefs).toEqual([contextArtifactRef]);
-    expect(JSON.parse(calls[0]!.messages[1]!.content)).toMatchObject({
+    const projected = JSON.parse(calls[0]!.messages[1]!.content);
+    expect(projected).toMatchObject({
       requiredRules: context.requiredRules,
       projectRuleSnapshot: context.projectRuleSnapshot,
       retrievalEvidence: context.retrievalEvidence,
@@ -428,6 +491,16 @@ describe("C22 RI-S57 model runtime", () => {
       stateParameters: context.stateParameters,
       forceDependencies: context.forceDependencies,
       mechanisms: context.mechanisms,
+    });
+    expect(projected.ruleRuntime).toEqual(ruleRuntime);
+    expect(projected.ruleRuntime.facts[0].source).toEqual({
+      kind: "document-statement",
+      evidence: file,
+    });
+    expect(projected.ruleRuntime.requirements[0].requirementId).toBe("settlement-input");
+    expect(projected.ruleRuntime.constraints[0]).toMatchObject({
+      status: "violated",
+      blocksCandidate: false,
     });
     expect(calls[0]!.budgetPolicyRef).toEqual(BUDGET_POLICY);
   });

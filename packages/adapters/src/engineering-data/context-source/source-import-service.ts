@@ -5,9 +5,26 @@ import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import { z } from "zod";
 
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
-import { VersionReferenceSchema, type VersionReference } from "@riskflow/contracts/common";
+import {
+  VersionReferenceSchema,
+  MaterialOriginalRefV1Schema,
+  MaterialParseResultRefV1Schema,
+  type MaterialOriginalRefV1,
+  type VersionReference,
+} from "@riskflow/contracts/common";
+import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
+import { MaterialError } from "@riskflow/core/materials";
+import type { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
+import type { MaterialParseResultV1 } from "@riskflow/contracts/materials";
 import {
   SOURCE_IMPORT_LIMITS_V1,
+  MaterialImportCommandV1Schema,
+  MaterialImportQueryV1Schema,
+  MaterialImportBatchV1Schema,
+  MaterialImportResultV1Schema,
+  type MaterialImportCommandV1,
+  type MaterialImportQueryV1,
+  type MaterialImportsPortV1,
   SourceImportBatchV1Schema,
   SourceImportCommandV1Schema,
   SourceImportQueryV1Schema,
@@ -49,7 +66,7 @@ import {
 } from "@riskflow/core/persistence";
 
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
-import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
+import { getPostgresTransaction, SYSTEM_NAMESPACE } from "../../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 
 export const SOURCE_IMPORT_JOB_LEASE_MS_V1 = 180_000;
@@ -78,6 +95,21 @@ export interface SourceImportConversionRefsV1 {
 }
 
 export interface SourceImportServiceOptionsV1 {
+  readonly materials?: {
+    readonly store: PostgresMaterialStoreV1;
+    readonly catalog: Pick<import("@riskflow/core/materials").MaterialCatalogServiceV1, "execute">;
+    readonly convert: (input: {
+      principal: { actorId: string };
+      requestId: string;
+      originalRef: MaterialOriginalRefV1;
+      parserRef: VersionReference;
+      policyRef: VersionReference;
+    }) => Promise<MaterialParseResultV1>;
+  };
+  readonly materialCatalog?: Pick<
+    import("@riskflow/core/materials").MaterialCatalogServiceV1,
+    "execute"
+  >;
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: PostgresLocalIdentityAccess;
@@ -228,6 +260,32 @@ interface ClaimedJobV1 {
   leaseUntil: Date;
 }
 
+const materialBatchState = z.strictObject({
+  kind: z.literal("material"),
+  batch: MaterialImportBatchV1Schema,
+});
+type MaterialBatchState = z.infer<typeof materialBatchState>;
+const materialJobPayload = z.strictObject({
+  mode: z.literal("material-parse"),
+  batchId: z.string().min(1),
+  itemId: z.string().min(1),
+  jobId: z.string().min(1),
+  projectId: z.literal(SYSTEM_NAMESPACE),
+  ownerId: z.string().min(1),
+  sourceArtifactRef: ContentArtifactRefV1Schema,
+  originalRef: MaterialOriginalRefV1Schema,
+  parseResultRef: MaterialParseResultRefV1Schema,
+  parserRef: VersionReferenceSchema,
+  policyRef: VersionReferenceSchema,
+  parentContext: AuthorizationContextV1Schema,
+});
+type MaterialClaim = {
+  kind: "material";
+  payload: z.infer<typeof materialJobPayload>;
+  jobId: string;
+  leaseUntil: Date;
+};
+
 const storedJobStatus = z.enum(["queued", "ready", "running", "succeeded", "failed"]);
 
 const cursorSchema = z.strictObject({
@@ -361,7 +419,7 @@ const parseState = (value: unknown): StoredBatchStateV1 => storedBatchState.pars
 const parseJob = (value: unknown): JobPayloadV1 => jobPayload.parse(value);
 
 const processingEvent = (
-  command: ProjectImportCommandV1,
+  command: Pick<ProjectImportCommandV1, "projectId" | "commandId" | "idempotencyKey" | "issuedAt">,
   authorization: AuthorizationContextV1,
   auditEntryId: string,
   batchId: string,
@@ -399,7 +457,641 @@ const consumerReceipt = (artifactRef: ContentArtifactRefV1, replayed: boolean): 
 export class SourceImportServiceV1 implements SourceImportsPortV1 {
   #running = false;
 
+  readonly materialImports: MaterialImportsPortV1 = {
+    execute: (input) => this.#executeMaterial(input),
+    read: (input) => this.#readMaterial(input),
+  };
+
   constructor(private readonly options: SourceImportServiceOptionsV1) {}
+
+  #materialOptions() {
+    if (!this.options.materials) throw new MaterialError("BUSINESS_BLOCKED");
+    return this.options.materials;
+  }
+
+  #materialAuthority(
+    principal: { sessionToken: string } | { actorId: string },
+    invocationId: string,
+    materialIds: readonly string[] = [],
+  ) {
+    return this.options.access.authorizeMaterialBusinessAction({
+      principal,
+      ownerScope: { kind: "system" },
+      capability: "material-library.maintain",
+      materialIds,
+      invocationId,
+    });
+  }
+
+  #materialAtomic(
+    command: MaterialImportCommandV1,
+    access: MaterialAccessDecisionV1,
+    payload: object,
+  ) {
+    return AtomicCommandV1Schema.parse({
+      projectId: SYSTEM_NAMESPACE,
+      commandKind: `materials.import.${command.payload.kind}.v1`,
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      payload,
+      actorRef: access.context.actorId,
+      authorizationContextRef: access.context.authorizationContextRef,
+      issuedAt: command.issuedAt,
+    });
+  }
+
+  #materialCommit(
+    command: MaterialImportCommandV1,
+    access: MaterialAccessDecisionV1,
+    resultRef: AtomicCommitV1["resultRef"],
+    events: readonly DomainEventV1[] = [],
+  ): AtomicCommitV1 {
+    if (!("reference" in resultRef)) throw invalidState("RESULT_REFERENCE");
+    return {
+      resultRef,
+      events: events.map((event) =>
+        DomainEventV1Schema.parse({
+          ...event,
+          authorizationContextRef: access.context.authorizationContextRef,
+          auditTrailRef: {
+            kind: "audit-trail",
+            reference: {
+              entityId: auditIdFor(command.commandId),
+              versionId: resultRef.reference.versionId,
+            },
+          },
+        }),
+      ),
+      audit: {
+        auditEntryId: auditIdFor(command.commandId),
+        projectId: SYSTEM_NAMESPACE,
+        action: `materials.import.${command.payload.kind}`,
+        targetRef: resultRef,
+        actorRef: access.context.actorId,
+        authorizationContextRef: access.context.authorizationContextRef,
+        version: resultRef.reference,
+        commandId: command.commandId,
+        idempotencyKey: command.idempotencyKey,
+        occurredAt: command.issuedAt,
+        recordedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  async #materialState(ownerId: string, batchId: string) {
+    const row = await this.#readOwnedBatchRow(SYSTEM_NAMESPACE, ownerId, batchId);
+    if (!row) throw accessDenied();
+    return materialBatchState.parse(row.state);
+  }
+
+  async #executeMaterial(input: { sessionToken: string; command: MaterialImportCommandV1 }) {
+    const services = this.#materialOptions();
+    const command = MaterialImportCommandV1Schema.parse(input.command);
+    const action = command.payload;
+    const principal = { sessionToken: input.sessionToken };
+    const access = await this.#materialAuthority(principal, command.commandId);
+    const actorId = access.context.actorId;
+    if (action.kind === "create-batch") {
+      if (new Set(action.files.map((file) => file.itemId)).size !== action.files.length)
+        throw invalidState("DUPLICATE_ITEM");
+      if (
+        action.files.reduce((sum, file) => sum + file.byteLength, 0) >
+        SOURCE_IMPORT_LIMITS_V1.maxBatchBytes
+      )
+        throw makeArtifactError("ARTIFACT_TOO_LARGE", "material-import.batch-size");
+      await this.options.transactionUnit.execute(
+        this.#materialAtomic(command, access, { command, actorId }),
+        async (context) => {
+          if (!(await this.options.access.verifyMaterialAccessDecision(access, command.commandId)))
+            throw accessDenied();
+          const batch = MaterialImportBatchV1Schema.parse({
+            batchId: action.batchId,
+            revision: 1,
+            createdAt: command.issuedAt,
+            updatedAt: command.issuedAt,
+            items: action.files.map((file) => ({
+              ...file,
+              uploaded: false,
+              status: "draft",
+              metadata: file.metadata ?? { name: file.fileName, documentType: "other" },
+            })),
+          });
+          await getPostgresTransaction(context)
+            .insertInto("business.source_import_batches")
+            .values({
+              batch_id: batch.batchId,
+              project_id: SYSTEM_NAMESPACE,
+              owner_id: actorId,
+              state: jsonValue({ kind: "material", batch }),
+              revision: 1,
+              created_at: command.issuedAt,
+              updated_at: command.issuedAt,
+            })
+            .execute();
+          return this.#materialCommit(command, access, batchReference(batch.batchId, 1));
+        },
+      );
+      return MaterialImportResultV1Schema.parse({
+        kind: "batch",
+        batch: (await this.#materialState(actorId, action.batchId)).batch,
+      });
+    }
+    if (action.kind === "stage-file") {
+      const bytes = decodeOriginal(action.contentBase64);
+      const state = await this.#materialState(actorId, action.batchId);
+      const item = state.batch.items.find((value) => value.itemId === action.itemId);
+      if (!item) throw accessDenied();
+      if (item.byteLength !== bytes.byteLength) throw invalidState("BYTE_LENGTH_MISMATCH");
+      const materialId = `material-import-${hash(actorId, action.batchId, action.itemId).slice(0, 40)}`;
+      const catalog = (
+        suffix: string,
+        operation: import("@riskflow/contracts/materials").MaterialCatalogMutationCommandV1["action"],
+      ) =>
+        services.catalog.execute({
+          principal,
+          ownerScope: { kind: "system" },
+          command: {
+            schemaVersion: "1",
+            commandId: `${materialId}:${suffix}`,
+            idempotencyKey: `${materialId}:${suffix}`,
+            issuedAt: state.batch.createdAt,
+            action: operation,
+          },
+        });
+      await catalog("create", {
+        kind: "create-material",
+        materialId,
+        category: item.category,
+        fileName: item.fileName,
+      });
+      const writeAccess = await this.#materialAuthority(
+        principal,
+        `${command.commandId}:original`,
+        [materialId],
+      );
+      const stored = await this.options.artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: `${command.commandId}:original`,
+          idempotencyKey: `${command.idempotencyKey}:original`,
+          projectId: SYSTEM_NAMESPACE,
+          actorId,
+          issuedAt: command.issuedAt,
+          authorization: writeAccess.context,
+          requiredCapability: "material-library.maintain",
+          materialAccessDecisions: [writeAccess],
+          artifactId: `${materialId}:original`,
+          artifactKind: "content",
+          purposeCode: "engineering-data.register-source-delivery",
+          mediaType: item.mediaType,
+          parentArtifactRefs: [],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield bytes;
+        })(),
+      );
+      const artifactRef = ContentArtifactRefV1Schema.parse(stored.artifactRef);
+      const registered = await catalog("register", {
+        kind: "register-original",
+        materialId,
+        expectedRevision: 1,
+        artifactRef,
+        fileName: item.fileName,
+      });
+      const originalRef = MaterialOriginalRefV1Schema.parse(registered.resultRef);
+      await catalog("metadata", {
+        kind: "revise-metadata",
+        materialId,
+        expectedRevision: 2,
+        metadata: item.metadata,
+      });
+      await this.options.transactionUnit.execute(
+        this.#materialAtomic(command, access, {
+          actorId,
+          batchId: action.batchId,
+          itemId: action.itemId,
+          originalRef,
+          artifactRef,
+        }),
+        async (context) => {
+          if (
+            !(await this.options.access.verifyMaterialAccessDecision(
+              writeAccess,
+              command.commandId,
+            ))
+          )
+            throw accessDenied();
+          const tx = getPostgresTransaction(context);
+          const row = await this.#lockedBatch(tx, SYSTEM_NAMESPACE, actorId, action.batchId);
+          const current = materialBatchState.parse(row.state);
+          const target = current.batch.items.find((value) => value.itemId === action.itemId);
+          if (!target || target.uploaded) throw invalidState("ITEM_ALREADY_UPLOADED");
+          const event = await this.#queueMaterialParse(
+            context,
+            command,
+            writeAccess,
+            current,
+            action.itemId,
+            originalRef,
+            artifactRef,
+          );
+          await this.#writeState(tx, row, current);
+          return this.#materialCommit(
+            command,
+            access,
+            batchReference(action.batchId, current.batch.revision),
+            [event],
+          );
+        },
+      );
+      return MaterialImportResultV1Schema.parse({
+        kind: "batch",
+        batch: (await this.#materialState(actorId, action.batchId)).batch,
+      });
+    }
+    if (action.kind === "retry-items") {
+      await this.options.transactionUnit.execute(
+        this.#materialAtomic(command, access, { actorId, command }),
+        async (context) => {
+          if (!(await this.options.access.verifyMaterialAccessDecision(access, command.commandId)))
+            throw accessDenied();
+          const tx = getPostgresTransaction(context);
+          const row = await this.#lockedBatch(tx, SYSTEM_NAMESPACE, actorId, action.batchId);
+          const state = materialBatchState.parse(row.state);
+          if (state.batch.revision !== action.expectedRevision)
+            throw stale(
+              command.commandId,
+              action.batchId,
+              action.expectedRevision,
+              state.batch.revision,
+            );
+          const events: DomainEventV1[] = [];
+          for (const itemId of action.itemIds) {
+            const item = state.batch.items.find((value) => value.itemId === itemId);
+            if (item?.status !== "failed" || !item.originalRef)
+              throw invalidState("ITEM_NOT_FAILED");
+            const original = await services.store.readOriginal(item.originalRef);
+            if (!original || original.ownerScope.kind !== "system") throw accessDenied();
+            const currentAccess = await this.#materialAuthority(
+              principal,
+              `${command.commandId}:${itemId}`,
+              [original.materialId],
+            );
+            events.push(
+              await this.#queueMaterialParse(
+                context,
+                command,
+                currentAccess,
+                state,
+                itemId,
+                original.originalRef,
+                original.artifactRef,
+              ),
+            );
+          }
+          await this.#writeState(tx, row, state);
+          return this.#materialCommit(
+            command,
+            access,
+            batchReference(action.batchId, state.batch.revision),
+            events,
+          );
+        },
+      );
+      return MaterialImportResultV1Schema.parse({
+        kind: "batch",
+        batch: (await this.#materialState(actorId, action.batchId)).batch,
+      });
+    }
+    const original = await services.store.readOriginal(action.originalRef);
+    const item = original ? await services.store.readItem(original.materialId) : undefined;
+    const metadata = original ? await services.store.readMetadata(original.materialId) : undefined;
+    if (
+      original?.ownerScope.kind !== "system" ||
+      !item ||
+      !metadata ||
+      (item.category !== "standard" && item.category !== "reference")
+    )
+      throw accessDenied();
+    const currentAccess = await this.#materialAuthority(principal, `${command.commandId}:parse`, [
+      original.materialId,
+    ]);
+    const receipt = await this.options.transactionUnit.execute(
+      this.#materialAtomic(command, access, { actorId, command }),
+      async (context) => {
+        if (
+          !(await this.options.access.verifyMaterialAccessDecision(
+            currentAccess,
+            command.commandId,
+          ))
+        )
+          throw accessDenied();
+        const batchId = `material-reparse-${hash(actorId, command.commandId).slice(0, 40)}`;
+        const state = materialBatchState.parse({
+          kind: "material",
+          batch: {
+            batchId,
+            revision: 1,
+            createdAt: command.issuedAt,
+            updatedAt: command.issuedAt,
+            items: [
+              {
+                itemId: original.materialId,
+                category: item.category,
+                fileName: original.fileName ?? metadata.name,
+                mediaType: original.mediaType,
+                byteLength: original.byteLength,
+                metadata: { name: metadata.name, documentType: "other" },
+                status: "draft",
+                uploaded: true,
+                materialId: original.materialId,
+                originalRef: original.originalRef,
+              },
+            ],
+          },
+        });
+        const event = await this.#queueMaterialParse(
+          context,
+          command,
+          currentAccess,
+          state,
+          original.materialId,
+          original.originalRef,
+          original.artifactRef,
+          true,
+        );
+        return this.#materialCommit(command, access, state.batch.items[0]!.parseResultRef!, [
+          event,
+        ]);
+      },
+    );
+    const parsed = await services.store.readParseResult(
+      MaterialParseResultRefV1Schema.parse(receipt.resultRef),
+    );
+    return MaterialImportResultV1Schema.parse({ kind: "parse", parseResult: parsed });
+  }
+
+  async #queueMaterialParse(
+    context: import("@riskflow/core/persistence").TransactionContextV1,
+    command: MaterialImportCommandV1,
+    access: MaterialAccessDecisionV1,
+    state: MaterialBatchState,
+    itemId: string,
+    originalRef: MaterialOriginalRefV1,
+    sourceArtifactRef: ContentArtifactRefV1,
+    createBatch = false,
+  ) {
+    const tx = getPostgresTransaction(context);
+    const requestId = `material-parse-${hash(access.context.actorId, command.commandId, itemId).slice(0, 40)}`;
+    const parse = await this.#materialOptions().store.beginMaterialParse(context, {
+      ownerScope: { kind: "system" },
+      originalRef,
+      parserRef: this.options.conversionRefs.converterDeploymentRef,
+      policyRef: this.options.conversionRefs.conversionPolicyRef,
+      requestId,
+      requestedAt: command.issuedAt,
+    });
+    const jobId = jobIdFor(state.batch.batchId, itemId, parse.requestSequence);
+    const payload = materialJobPayload.parse({
+      mode: "material-parse",
+      batchId: state.batch.batchId,
+      itemId,
+      jobId,
+      projectId: SYSTEM_NAMESPACE,
+      ownerId: access.context.actorId,
+      originalRef,
+      sourceArtifactRef,
+      parseResultRef: parse.parseResultRef,
+      parserRef: parse.parserRef,
+      policyRef: parse.policyRef,
+      parentContext: access.context,
+    });
+    state.batch = {
+      ...state.batch,
+      revision: state.batch.revision + 1,
+      updatedAt: command.issuedAt,
+      items: state.batch.items.map((item) =>
+        item.itemId === itemId
+          ? {
+              ...item,
+              materialId: originalRef.reference.entityId,
+              originalRef,
+              parseResultRef: parse.parseResultRef,
+              uploaded: true,
+              status: "queued",
+              error: undefined,
+            }
+          : item,
+      ),
+    };
+    if (createBatch)
+      await tx
+        .insertInto("business.source_import_batches")
+        .values({
+          batch_id: state.batch.batchId,
+          project_id: SYSTEM_NAMESPACE,
+          owner_id: access.context.actorId,
+          state: jsonValue(state),
+          revision: state.batch.revision,
+          created_at: command.issuedAt,
+          updated_at: command.issuedAt,
+        })
+        .execute();
+    await tx
+      .insertInto("business.source_import_jobs")
+      .values({
+        job_id: jobId,
+        batch_id: state.batch.batchId,
+        item_id: itemId,
+        project_id: SYSTEM_NAMESPACE,
+        owner_id: access.context.actorId,
+        attempt: parse.requestSequence,
+        status: "queued",
+        payload: jsonValue(payload),
+        created_at: command.issuedAt,
+        updated_at: command.issuedAt,
+      })
+      .execute();
+    return processingEvent(
+      { ...command, projectId: SYSTEM_NAMESPACE },
+      access.context,
+      auditIdFor(command.commandId),
+      state.batch.batchId,
+      itemId,
+      jobId,
+      parse.requestSequence,
+      sourceArtifactRef,
+      String(state.batch.revision),
+    );
+  }
+
+  async #readMaterial(input: {
+    sessionToken: string;
+    invocationId: string;
+    query: MaterialImportQueryV1;
+  }) {
+    this.#materialOptions();
+    const query = MaterialImportQueryV1Schema.parse(input.query);
+    const access = await this.#materialAuthority(
+      { sessionToken: input.sessionToken },
+      input.invocationId,
+    );
+    const ownerId = access.context.actorId;
+    if (query.kind === "batch")
+      return MaterialImportResultV1Schema.parse({
+        kind: "batch",
+        batch: (await this.#materialState(ownerId, query.batchId)).batch,
+      });
+    let cursor: string | undefined;
+    if (query.cursor) {
+      try {
+        const value = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
+        if (value.ownerId !== ownerId || value.kind !== "material-batches")
+          throw new Error("binding");
+        cursor = Buffer.from(JSON.stringify(cursorSchema.parse(value.position))).toString(
+          "base64url",
+        );
+      } catch {
+        throw new MaterialError("BUSINESS_BLOCKED");
+      }
+    }
+    const rows = await this.#listRows(SYSTEM_NAMESPACE, ownerId, cursor, query.limit);
+    const last = rows[query.limit - 1];
+    return MaterialImportResultV1Schema.parse({
+      kind: "batches",
+      items: rows.slice(0, query.limit).map((row) => materialBatchState.parse(row.state).batch),
+      ...(rows.length > query.limit && last
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify({
+                kind: "material-batches",
+                ownerId,
+                position: {
+                  batchId: last.batch_id,
+                  createdAt: new Date(last.created_at).toISOString(),
+                },
+              }),
+            ).toString("base64url"),
+          }
+        : {}),
+    });
+  }
+
+  async #runMaterialJob(claim: MaterialClaim): Promise<SourceImportRunOnceResultV1> {
+    const { payload } = claim;
+    let authority: MaterialAccessDecisionV1 | undefined;
+    let failure: string | undefined;
+    try {
+      authority = await this.#materialAuthority(
+        { actorId: payload.ownerId },
+        `${claim.jobId}:execute`,
+        [payload.originalRef.reference.entityId],
+      );
+      const result = await this.#materialOptions().convert({
+        principal: { actorId: payload.ownerId },
+        requestId: payload.parseResultRef.reference.entityId,
+        originalRef: payload.originalRef,
+        parserRef: payload.parserRef,
+        policyRef: payload.policyRef,
+      });
+      if (result.status !== "succeeded")
+        failure = result.status === "failed" ? result.errorCode : "MATERIAL_PARSE_NOT_COMPLETED";
+    } catch (cause) {
+      failure = errorCode(cause);
+    }
+    // 失败记账保留原请求主体；撤权后只允许记失败，不授权正文或成功结果。
+    const authorization = authority?.context ?? payload.parentContext;
+    const commandId = `${claim.jobId}:finished`;
+    await this.options.transactionUnit.execute(
+      AtomicCommandV1Schema.parse({
+        projectId: SYSTEM_NAMESPACE,
+        commandKind: "materials.import.parse-finished.v1",
+        commandId,
+        idempotencyKey: commandId,
+        actorRef: payload.ownerId,
+        authorizationContextRef: authorization.authorizationContextRef,
+        payload: {
+          jobId: claim.jobId,
+          parseResultRef: payload.parseResultRef,
+          ...(failure ? { failure } : {}),
+        },
+      }),
+      async (context) => {
+        if (
+          !failure &&
+          (!authority ||
+            !(await this.options.access.verifyMaterialAccessDecision(authority, commandId)))
+        )
+          throw accessDenied();
+        const tx = getPostgresTransaction(context);
+        const row = await tx
+          .selectFrom("business.source_import_jobs")
+          .selectAll()
+          .where("job_id", "=", claim.jobId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (
+          !row ||
+          row.status !== "running" ||
+          row.lease_until === null ||
+          leaseTime(row.lease_until) !== claim.leaseUntil.getTime()
+        )
+          throw invalidState("JOB_LEASE_LOST");
+        const batch = await this.#lockedBatch(
+          tx,
+          SYSTEM_NAMESPACE,
+          payload.ownerId,
+          payload.batchId,
+        );
+        const state = materialBatchState.parse(batch.state);
+        state.batch = {
+          ...state.batch,
+          revision: state.batch.revision + 1,
+          updatedAt: new Date().toISOString(),
+          items: state.batch.items.map((item) =>
+            item.itemId === payload.itemId
+              ? {
+                  ...item,
+                  status: failure ? "failed" : "succeeded",
+                  ...(failure ? { error: { code: failure } } : {}),
+                }
+              : item,
+          ),
+        };
+        await this.#writeState(tx, batch, state);
+        await tx
+          .updateTable("business.source_import_jobs")
+          .set({
+            status: failure ? "failed" : "succeeded",
+            lease_until: null,
+            updated_at: new Date(),
+          })
+          .where("job_id", "=", claim.jobId)
+          .execute();
+        return {
+          resultRef: payload.parseResultRef,
+          events: [],
+          audit: {
+            auditEntryId: auditIdFor(commandId),
+            projectId: SYSTEM_NAMESPACE,
+            action: failure ? "materials.import.parse-failed" : "materials.import.parse-completed",
+            targetRef: payload.parseResultRef,
+            actorRef: payload.ownerId,
+            authorizationContextRef: authorization.authorizationContextRef,
+            version: payload.parseResultRef.reference,
+            commandId,
+            idempotencyKey: commandId,
+            occurredAt: new Date().toISOString(),
+            recordedAt: new Date().toISOString(),
+          },
+        };
+      },
+    );
+    return { processed: 1, succeeded: failure ? 0 : 1, failed: failure ? 1 : 0 };
+  }
 
   async execute(
     request: SourceImportCommandV1 & SourceWorkspaceSessionV1,
@@ -414,6 +1106,41 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       }),
       projectId: request.projectId,
     };
+    if (
+      command.payload.kind === "revise-placement" ||
+      command.payload.kind === "record-parse-correction"
+    ) {
+      if (!this.options.materialCatalog) throw new TypeError("MATERIAL_CATALOG_UNAVAILABLE");
+      const receipt = await this.options.materialCatalog.execute({
+        principal: { sessionToken: request.sessionToken },
+        ownerScope: { kind: "project", projectId: request.projectId },
+        command: {
+          schemaVersion: command.schemaVersion,
+          commandId: command.commandId,
+          idempotencyKey: command.idempotencyKey,
+          issuedAt: command.issuedAt,
+          action: command.payload,
+        },
+      });
+      if (receipt.resultRef.kind !== "material-item")
+        throw new TypeError("MATERIAL_REVISION_REFERENCE_MISMATCH");
+      return SourceImportResultV1Schema.parse({
+        kind: "succeeded",
+        result: {
+          kind: "material-revision",
+          resultRef: {
+            kind:
+              command.payload.kind === "revise-placement"
+                ? "material-placement"
+                : "material-parse-correction",
+            reference:
+              command.payload.kind === "revise-placement"
+                ? receipt.resultRef.reference
+                : { entityId: command.commandId, versionId: "1" },
+          },
+        },
+      });
+    }
     if (command.payload.kind === "revise-source") {
       const sourceVersionRef = await this.options.revise({
         ...command,
@@ -534,7 +1261,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         row.project_id !== target.projectId
       )
         throw invalidState("EVENT_JOB_MISMATCH");
-      const payload = parseJob(row.payload);
+      const payload = z.union([jobPayload, materialJobPayload]).parse(row.payload);
       const status = storedJobStatus.parse(row.status);
       if (status === "queued") {
         await transaction
@@ -557,6 +1284,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       await this.#runDraftAutoAnalysis();
       const claimed = await this.#claimNextJob();
       if (claimed === undefined) return { processed: 0, succeeded: 0, failed: 0 };
+      if (claimed.kind === "material") return await this.#runMaterialJob(claimed);
       try {
         await this.#processJob(claimed);
         const finished = await this.#finishJob(claimed, undefined);
@@ -1338,7 +2066,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
   async #writeState(
     transaction: TransactionDb,
     row: { readonly batch_id: string; readonly revision: number },
-    state: StoredBatchStateV1,
+    state: StoredBatchStateV1 | MaterialBatchState,
   ) {
     const updated = await transaction
       .updateTable("business.source_import_batches")
@@ -1388,7 +2116,12 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     });
   }
 
-  async #listRows(projectId: string, ownerId: string, cursor: string | undefined) {
+  async #listRows(
+    projectId: string,
+    ownerId: string,
+    cursor: string | undefined,
+    limit: number = SOURCE_IMPORT_LIMITS_V1.maxFiles,
+  ) {
     let query = this.options.db
       .selectFrom("business.source_import_batches")
       .selectAll()
@@ -1414,7 +2147,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     return query
       .orderBy("created_at", "desc")
       .orderBy("batch_id", "desc")
-      .limit(SOURCE_IMPORT_LIMITS_V1.maxFiles + 1)
+      .limit(limit + 1)
       .execute();
   }
 
@@ -1444,6 +2177,37 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         .skipLocked()
         .executeTakeFirst();
       if (row === undefined) return undefined;
+      if (row.project_id === SYSTEM_NAMESPACE) {
+        const payload = materialJobPayload.parse(row.payload);
+        if (
+          payload.jobId !== row.job_id ||
+          payload.ownerId !== row.owner_id ||
+          payload.batchId !== row.batch_id ||
+          payload.itemId !== row.item_id
+        )
+          throw invalidState("JOB_PAYLOAD_MISMATCH");
+        const batch = await this.#lockedBatch(
+          transaction,
+          SYSTEM_NAMESPACE,
+          row.owner_id,
+          row.batch_id,
+        );
+        const state = materialBatchState.parse(batch.state);
+        if (
+          !state.batch.items.some(
+            (item) =>
+              item.itemId === row.item_id &&
+              item.parseResultRef?.reference.entityId === payload.parseResultRef.reference.entityId,
+          )
+        )
+          throw invalidState("JOB_ITEM_MISSING");
+        await transaction
+          .updateTable("business.source_import_jobs")
+          .set({ status: "running", lease_until: leaseUntil, updated_at: now })
+          .where("job_id", "=", row.job_id)
+          .execute();
+        return { kind: "material" as const, payload, jobId: row.job_id, leaseUntil };
+      }
       const payload = parseJob(row.payload);
       const batch = await transaction
         .selectFrom("business.source_import_batches")
@@ -1502,7 +2266,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         },
       };
       await this.#writeState(transaction, batch, next);
-      return { payload, jobId: row.job_id, leaseUntil };
+      return { kind: "project" as const, payload, jobId: row.job_id, leaseUntil };
     });
   }
 

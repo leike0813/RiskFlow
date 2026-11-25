@@ -7,6 +7,9 @@ import type {
   WorkflowRunRefV1,
   AgentTaskResultRefV1,
   AgentTaskRefV1,
+  ContentArtifactRefV1,
+  IdentificationInputSnapshotRefV1,
+  ProjectRuleRuntimeCheckSelectionV1,
 } from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
@@ -18,7 +21,58 @@ import type {
   IdentificationGraphResultRowV1,
   IdentificationGraphRunResultV1,
   IdentificationGraphRunStateV1,
+  IdentificationGraphWorkItemV1,
 } from "./schema.js";
+import type { TransactionContextV1 } from "../../persistence/index.js";
+
+type GovernedRuleRuntimeReadV2 = {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestId: string;
+  readonly requestedAt: string;
+  readonly authorization: AuthorizationContextV1;
+  readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
+  readonly inputSnapshot: IdentificationInputSnapshotV2;
+  readonly projectRuleSupplementRef?: ContentArtifactRefV1;
+};
+
+export interface IdentificationRuleFactRuntimeV1 {
+  prepare(input: GovernedRuleRuntimeReadV2): Promise<AgentTaskRefV1 | undefined>;
+  inspect(
+    input: GovernedRuleRuntimeReadV2 & {
+      readonly workItem: IdentificationGraphWorkItemV1;
+      readonly ruleFactSetRef?: ContentArtifactRefV1;
+    },
+  ): Promise<{ readonly ready: boolean }>;
+  accept(
+    input: GovernedRuleRuntimeReadV2 & {
+      readonly agentTaskRef: AgentTaskRefV1;
+      readonly factSetRef: ContentArtifactRefV1;
+    },
+    transaction: TransactionContextV1,
+  ): Promise<void>;
+}
+
+/** 核查门禁消费原快照与显式补充，不重新准备I1或创建Agent任务。 */
+export interface IdentificationGovernedRuleRuntimeV2 {
+  prepareSupplement?(
+    input: GovernedRuleRuntimeReadV2 & {
+      readonly workItems: readonly IdentificationGraphWorkItemV1[];
+      readonly selections: readonly ProjectRuleRuntimeCheckSelectionV1[];
+    },
+  ): Promise<ContentArtifactRefV1>;
+  inspect(
+    input: GovernedRuleRuntimeReadV2 & {
+      readonly workItem: IdentificationGraphWorkItemV1;
+    },
+  ): Promise<{ readonly ready: boolean }>;
+  acceptSupplement(
+    input: GovernedRuleRuntimeReadV2 & {
+      readonly workItems: readonly IdentificationGraphWorkItemV1[];
+      readonly supplementRef: ContentArtifactRefV1;
+    },
+  ): Promise<void>;
+}
 
 export type IdentificationGraphAuthorizeDownstreamV1 = (input: {
   readonly projectId: string;
@@ -39,6 +93,7 @@ export interface IdentificationGovernedInputProviderV2 {
     readonly requestId: string;
     readonly requestedAt: string;
     readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
+    readonly processModelReleaseRef: IdentificationInputSnapshotV2["processModelReleaseRef"];
     readonly retrievalEvidenceBaseReleaseRef: IdentificationInputSnapshotV2["retrievalEvidenceBaseReleaseRef"];
     readonly policySet: IdentificationGraphPolicySetV1;
     readonly authorization: AuthorizationContextV1;
@@ -188,6 +243,19 @@ export interface IdentificationGraphResumeCommandV1 {
 }
 
 export type IdentificationGraphResumeCauseV1 =
+  | {
+      readonly kind: "rule-facts-available";
+      readonly agentTaskRef: AgentTaskRefV1;
+      readonly factSetRef: ContentArtifactRefV1;
+    }
+  | {
+      readonly kind: "project-rule-checks-ready";
+      readonly selections: readonly ProjectRuleRuntimeCheckSelectionV1[];
+    }
+  | {
+      readonly kind: "project-rule-checks-ready";
+      readonly supplementRef: ContentArtifactRefV1;
+    }
   | {
       readonly kind: "agent-task-failed";
       readonly agentTaskRef: AgentTaskRefV1;

@@ -269,6 +269,7 @@ export interface RecommendationPostgresFixtureV1 {
 
 export const startRecommendationFixture = async (
   variant: "covered" | "missing-mapping" | "uncovered-target" = "covered",
+  ruleBasis?: ConstructorParameters<typeof PostgresRecommendationContextReader>[0]["ruleBasis"],
 ): Promise<RecommendationPostgresFixtureV1> => {
   // 合成样本、待甲方复核：只让 value 阈值命中，并以同版唯一字段映射指向措施目标指标。
   const baseDocuments = c25ConfigurationDocuments();
@@ -773,6 +774,7 @@ export const startRecommendationFixture = async (
   configurationMembers.splice(configurationMembers.indexOf(publishedMeasure), 1);
   // 读者直接构造：接缝需要 configuration 与 runtimePolicies，二者不得被丢弃。
   const contextReader = new PostgresRecommendationContextReader({
+    ...(ruleBasis ? { ruleBasis } : {}),
     db,
     artifactStore,
     basis: basisReader,

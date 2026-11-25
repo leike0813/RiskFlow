@@ -16,6 +16,9 @@ import {
   MaterialCatalogQueryV1Schema,
   MaterialCatalogPageV1Schema,
   ProjectMaterialAdoptionCommandV1Schema,
+  ProjectMaterialAdoptionQueryV1Schema,
+  ProjectMaterialAdoptionResultV1Schema,
+  type ProjectMaterialAdoptionQueryV1,
   type ProjectMaterialAdoptionCommandV1,
   type MaterialCatalogMutationCommandV1,
   type MaterialCatalogQueryV1,
@@ -27,6 +30,71 @@ import { AccessServiceError } from "../access/index.js";
 import type { LocalIdentityAccessV1 } from "../access/index.js";
 import type { ProjectMaterialAdoptionStoreV1, MaterialPublicationLookupV1 } from "./ports.js";
 import type { MaterialPublicationWriteStoreV1, MaterialPublicationCommandV1 } from "./ports.js";
+import type { MaterialDerivedSharingPortV1, MaterialDerivedSharingStoreV1 } from "./ports.js";
+
+export class MaterialDerivedSharingServiceV1 implements MaterialDerivedSharingPortV1 {
+  constructor(
+    private readonly store: MaterialDerivedSharingStoreV1,
+    private readonly access: Pick<LocalIdentityAccessV1, "authorize"> &
+      Pick<MaterialAuthorizationPortV1, "authorizeMaterialBusinessAction">,
+  ) {}
+
+  async execute(input: Parameters<MaterialDerivedSharingPortV1["execute"]>[0]) {
+    const command = MaterialCommandV1Schema.parse(input.command);
+    if (command.action.kind !== "share-derived") throw new MaterialError("BUSINESS_BLOCKED");
+    const publicAccess = await this.access.authorizeMaterialBusinessAction({
+      principal: { sessionToken: input.sessionToken },
+      ownerScope: { kind: "system" },
+      capability: "material-library.maintain",
+      materialIds: [],
+      invocationId: `${command.commandId}:public`,
+    });
+    const source = await this.access.authorize({
+      invocation: { kind: "human-session", sessionToken: input.sessionToken },
+      invocationId: `${publicAccess.context.authorizationContextRef.reference.entityId}:source`,
+      projectId: command.action.sourceProjectId,
+      branch: "knowledge-modeling.submit-revision",
+      requestedAt: command.issuedAt,
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    if (source.redacted || source.context.actorId !== publicAccess.context.actorId)
+      throw new MaterialError("AUTHORIZATION_DENIED");
+    return this.store.executeSharing({
+      command: { ...command, action: command.action },
+      sourceAuthorization: source.context,
+      publicAccess,
+    });
+  }
+}
+
+export class MaterialLibraryCommandServiceV1 {
+  constructor(
+    private readonly services: {
+      readonly catalog: Pick<MaterialCatalogServiceV1, "execute">;
+      readonly publication: Pick<MaterialPublicationServiceV1, "execute">;
+      readonly sharing: MaterialDerivedSharingPortV1;
+    },
+  ) {}
+
+  execute(input: {
+    readonly sessionToken: string;
+    readonly command: import("@riskflow/contracts/materials").MaterialCommandV1;
+  }) {
+    const command = MaterialCommandV1Schema.parse(input.command);
+    const action = command.action;
+    if (action.kind === "share-derived")
+      return this.services.sharing.execute({ ...input, command: { ...command, action } });
+    const principal = { sessionToken: input.sessionToken };
+    if (action.kind === "publish" || action.kind === "withdraw")
+      return this.services.publication.execute({ principal, command: { ...command, action } });
+    return this.services.catalog.execute({
+      principal,
+      ownerScope: { kind: "system" },
+      command: MaterialCatalogMutationCommandV1Schema.parse(command),
+    });
+  }
+}
 
 type MaterialPublicationRequestV1 = {
   readonly principal: MaterialBusinessActionAuthorizationInputV1["principal"];
@@ -247,6 +315,76 @@ export class ProjectMaterialAdoptionServiceV1 {
     private readonly access: Pick<LocalIdentityAccessV1, "authorize"> &
       Pick<MaterialAuthorizationPortV1, "authorizeMaterialBusinessAction">,
   ) {}
+
+  async read(input: {
+    readonly projectId: string;
+    readonly sessionToken: string;
+    readonly invocationId: string;
+    readonly requestedAt: string;
+    readonly query: ProjectMaterialAdoptionQueryV1;
+  }) {
+    const query = ProjectMaterialAdoptionQueryV1Schema.parse(input.query);
+    const adoption =
+      query.kind === "adoption"
+        ? await this.store.readAdoption(input.projectId, query.adoptionId, query.revision)
+        : undefined;
+    if (query.kind === "adoption" && !adoption) throw new MaterialError("AUTHORIZATION_DENIED");
+    const decision = await this.access.authorize({
+      invocation: { kind: "human-session", sessionToken: input.sessionToken },
+      projectId: input.projectId,
+      invocationId: input.invocationId,
+      requestedAt: input.requestedAt,
+      branch: "knowledge-modeling.governance-read",
+      requestedSpatialScopeRefs: adoption?.spatialScopeRefs ?? [],
+      requestedSourceVersionRefs: [],
+    });
+    if (decision.redacted) throw new MaterialError("AUTHORIZATION_DENIED");
+    if (adoption)
+      return ProjectMaterialAdoptionResultV1Schema.parse({ kind: "adoption", adoption });
+    if (query.kind !== "list" || !this.store.readAdoptions)
+      throw new MaterialError("BUSINESS_BLOCKED");
+    let after: string | undefined;
+    if (query.cursor) {
+      try {
+        const cursor = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8")) as {
+          projectId?: string;
+          after?: string;
+          kind?: string;
+        };
+        if (
+          cursor.projectId !== input.projectId ||
+          cursor.kind !== "adoptions" ||
+          typeof cursor.after !== "string" ||
+          !cursor.after
+        )
+          throw new Error("cursor binding");
+        after = cursor.after;
+      } catch {
+        throw new MaterialError("BUSINESS_BLOCKED");
+      }
+    }
+    const rows = await this.store.readAdoptions({
+      projectId: input.projectId,
+      authorization: decision.context,
+      ...(after ? { after } : {}),
+      limit: query.limit + 1,
+    });
+    return ProjectMaterialAdoptionResultV1Schema.parse({
+      kind: "adoptions",
+      items: rows.slice(0, query.limit),
+      ...(rows.length > query.limit
+        ? {
+            nextCursor: Buffer.from(
+              JSON.stringify({
+                kind: "adoptions",
+                projectId: input.projectId,
+                after: rows[query.limit - 1]!.adoptionId,
+              }),
+            ).toString("base64url"),
+          }
+        : {}),
+    });
+  }
 
   async execute(input: {
     readonly projectId: string;

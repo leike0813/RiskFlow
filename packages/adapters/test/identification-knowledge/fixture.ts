@@ -53,6 +53,7 @@ import {
   completeCleaningTask,
   freezeIdentificationPreparation,
   startDataCleaningFixture,
+  type CleaningWorldV1,
   type CleaningWorldOptionsV1,
   type DataCleaningPostgresFixture,
 } from "../engineering-data/cleaning/fixture.js";
@@ -310,6 +311,7 @@ export interface IdentificationKnowledgeFixtureV1 {
     /** 授权故障注入：命中请求时按 C06 语义在副作用前关闭失败。 */
     readonly authorizeDenial?: (input: IdentificationKnowledgeAuthorizationRequestV1) => boolean;
     readonly now?: () => Date;
+    readonly artifactStore?: PostgresIdentificationKnowledgeAdapterOptionsV1["artifactStore"];
     /** IP-11：脚本化的 C19 delegate 结果来源；每次调用都会被记录。 */
     readonly assessmentBasisResolver?: Pick<PostgresScoringRulesAdapter, "resolve">;
   }): {
@@ -489,14 +491,26 @@ const prepareWorld = async (
 /**
  * C17 夹具：真实 C03/C04/C06/C07/C08/C15/C02 read 组合，准备世界只经 C15 公开精确窄读。
  */
+export interface IdentificationKnowledgeFixtureBindingsV1 {
+  readonly cleaning: DataCleaningPostgresFixture;
+  readonly world: CleaningWorldV1;
+  readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
+}
+
 export const startIdentificationKnowledgeFixture =
-  async (): Promise<IdentificationKnowledgeFixtureV1> => {
-    const cleaning = await startDataCleaningFixture();
+  // 外部绑定资源由调用方持有；无绑定时才自建并在 close() 中释放。
+  async (
+    bindings?: IdentificationKnowledgeFixtureBindingsV1,
+  ): Promise<IdentificationKnowledgeFixtureV1> => {
+    const cleaning = bindings?.cleaning ?? (await startDataCleaningFixture());
     const credential = await loginAsUploader(cleaning);
-    const world = await prepareWorld(cleaning, {
-      suffix: "c17",
-      documentKinds: ["csv"],
-    });
+    const world =
+      bindings === undefined
+        ? await prepareWorld(cleaning, {
+            suffix: "c17",
+            documentKinds: ["csv"],
+          })
+        : await readPreparationWorld(cleaning, bindings.world, bindings.preparationSnapshotRef);
     const policy = identificationKnowledgePolicy();
     const reviewAudit = new PostgresReviewAuditAdapter({
       db: cleaning.runtime.db,
@@ -656,7 +670,7 @@ export const startIdentificationKnowledgeFixture =
           db: cleaning.runtime.db,
           transactionUnit: cleaning.transactionUnit,
           access: cleaning.access,
-          artifactStore: cleaning.artifactStore,
+          artifactStore: options?.artifactStore ?? cleaning.artifactStore,
           artifactReferenceGuard: cleaning.artifactRegistry,
           governance: adapterGovernance,
           // IP-11：D-13 窄 delegate；只转发命令，不复制 C19 的授权、解析或持久化。
@@ -813,7 +827,7 @@ export const startIdentificationKnowledgeFixture =
         return extra;
       },
       async close() {
-        await cleaning.close();
+        if (bindings === undefined) await cleaning.close();
       },
     };
   };

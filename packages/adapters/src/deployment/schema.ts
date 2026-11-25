@@ -233,6 +233,17 @@ const retrievalQualityDataset = z.strictObject({
   filePath: absolutePath,
 });
 
+const governancePreparationBinding = z.strictObject({
+  projectId: IdentifierSchema,
+  enableSourcePreparation: z.boolean().default(false),
+  policyCatalogRef: VersionReferenceSchema,
+  policyRefs: z.strictObject({
+    cleaning: VersionReferenceSchema,
+    "knowledge-validation": VersionReferenceSchema,
+    "scoring-rules": VersionReferenceSchema,
+  }),
+});
+
 export const DeploymentConfigV1Schema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -302,6 +313,7 @@ export const DeploymentConfigV1Schema = z
     health: healthBudget,
     log: logBudget,
     projectBindings: z.array(businessPolicyBinding),
+    governancePreparationBindings: z.array(governancePreparationBinding).max(256).default([]),
     publicRetrieval: z
       .strictObject({
         policyRef: VersionReferenceSchema,
@@ -324,6 +336,19 @@ export const DeploymentConfigV1Schema = z
     }),
   })
   .superRefine((config, context) => {
+    const preparationProjects = config.governancePreparationBindings.map(
+      (binding) => binding.projectId,
+    );
+    if (
+      new Set(preparationProjects).size !== preparationProjects.length ||
+      config.projectBindings.some((binding) => preparationProjects.includes(binding.projectId))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["governancePreparationBindings"],
+        message:
+          "governance preparation projects must be unique and separate from complete bindings",
+      });
     if (
       new Set(config.sourceIngestionBindings.map((b) => b.projectId)).size !==
       config.sourceIngestionBindings.length

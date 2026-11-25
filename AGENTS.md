@@ -51,6 +51,9 @@
 - **首次安装与资料接入**：空工程绑定先启动认证、系统管理和基础工程维护 API；管理员改密、维护账号并开通工程后，负责人可以登记工程及空间修订并上传原件。新上传草稿自动技术解析，不以业务元数据或 LLM 配置为前置；正式资料在用户确认后登记并复用正文。资料 Worker 独立运行，`sourceIngestionBindings` 配置齐备后沿统一有界运行时自动理解新批次，未配置时仍能阅读原件与正文。完整识别评估另按工程绑定启用，基础维护不代表完整业务就绪。从零 UI 验收使用独立空库，初始化只创建管理员，工程与资料沿 UI 操作；续办前读取验收记录。
 
 - **公共资料确认接线**：公共维护者确认通过 C07 的 `knowledge-revision` 任务和真实决定参与 C16 同一发布事务；该入口可省略 `waitingRunRef`，其他复核仍绑定真实运行。预置资料保留外部批准来源。修改确认、发布或其读取方时，读取 `reorganize-materials-and-governed-project-rules` 的 D-05/D-11 和 IP-09（归档后读取对应 archive）。
+- **运行事实复核续办**：修改事实复核决定、缺项补充或任务恢复时，读取 `reorganize-materials-and-governed-project-rules` 的 D-16、IP-15 及 `artifacts/reorganize-materials-and-governed-project-rules/rule-fact-review-resume-supplement.md`（归档后读取对应 archive）。C07 决定后的显式 C08 续办与 RI/RA 接纳是独立动作，沿原任务与预算执行。
+- **工程派生摘要共享**：提交者须同时具备来源工程治理/读取与公共维护资格，明确提供脱敏正文；共享先登记独立公共参考草稿，来源依据保留工程权限，公共原件不继承私有父工件。发布沿原 C07/C16 确认并复验来源有效性。修改共享或发布接线时，读取同一 change 的 D-05/D-15、IP-04/IP-12 与 `artifacts/reorganize-materials-and-governed-project-rules/derived-sharing-contract-supplement.md`。
+- **资料与运行依据**：规范、参考、工程资料和监测数据分别管理；原件、信息修订与解析成果具有独立身份，同一原件重解析不产生新版资料。规范整版采用、工程规则人工确认分别成立，运行按原输入和显式接纳的核查补充/事实集合消费精确依据。修改资料身份、采用或运行事实时，读取同一 change 的 D-03～D-08/D-12 与 IP-04/IP-05/IP-10/IP-15；实机续办读取 `artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md`，只记录实际操作和用户核验。
 
 ### 3.1 大型实现编排
 

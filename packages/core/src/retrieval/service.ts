@@ -593,7 +593,7 @@ export const rrfContribution = (weight: number, k: number, rank: number): number
 
 /**
  * 融合复验（design D7）：按精确策略复算每路贡献并核对最终顺序。
- * Qdrant 的 RRF 归一会掩盖绝对分值，因此这里核对顺序与单调性，而不是分值相等。
+ * 核对顺序与单调性，历史服务器融合结果仍按原记录复验。
  */
 export const reconcileRrfResult = (input: {
   readonly policy: HybridRetrievalPolicyV1;

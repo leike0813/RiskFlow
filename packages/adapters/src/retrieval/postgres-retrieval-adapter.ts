@@ -15,6 +15,10 @@ import {
   RetrievalVisibleMembersV2Schema,
   retrievalMemberContentDigest,
   retrievalMemberText,
+  retrievalSharedCollectionNameFor,
+  HybridRetrievalPolicyV1Schema,
+  type HybridRetrievalQueryInputV2,
+  type HybridRetrievalPolicyV1,
   type PublishedMaterialRetrievalSourceReaderV2,
   type SharedRetrievalFactReaderV2,
   type RetrievalIndexManifestV2,
@@ -59,6 +63,7 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   ArtifactRefV1Schema,
+  ArtifactPutCommandV1Schema,
   type ArtifactRefV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
@@ -75,7 +80,10 @@ const MAX_SERIALIZATION_ATTEMPTS_V1 = 3;
 export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 {
   constructor(
     private readonly options: {
-      readonly generations: Pick<RetrievalSharedGenerationStoreV2, "readExactGeneration">;
+      readonly generations: Pick<
+        RetrievalSharedGenerationStoreV2,
+        "readExactGeneration" | "readCurrentSharedActivation" | "readGenerationStatus"
+      >;
       readonly artifacts: ArtifactStoreV1;
       readonly materials: PublishedMaterialRetrievalSourceReaderV2;
       readonly knowledge: IdentificationKnowledgeReleaseReaderV1;
@@ -84,6 +92,140 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
 
   async readFrozenMembers(input: Parameters<SharedRetrievalFactReaderV2["readFrozenMembers"]>[0]) {
     const { frozen, invocationId } = input;
+    const loaded = await this.#readGenerations(frozen, invocationId);
+    const { available, materialAccessDecisions } = loaded;
+    const visible = RetrievalVisibleMembersV2Schema.parse(
+      await this.#readJson(
+        frozen.visibleMembersRef,
+        frozen.authorization,
+        invocationId,
+        "retrieval-visible-members",
+        "knowledge-modeling.retrieve",
+        materialAccessDecisions,
+      ),
+    );
+    if (
+      visible.projectId !== frozen.projectId ||
+      !isDeepStrictEqual(visible.generationRefs, frozen.generationRefs)
+    )
+      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
+    if (visible.members.length > frozen.policy.memberLimit)
+      throw new RangeError("RETRIEVAL_MEMBER_LIMIT");
+    const selected = new Set<string>();
+    const members = visible.members.map((member) => {
+      const key = `${canonicalJson(member.generationRef)}:${member.pointId}`;
+      const current = available.get(key);
+      if (!current || selected.has(key)) throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
+      selected.add(key);
+      return current;
+    });
+    if (
+      sha256CanonicalJson(members.map((member) => member.pointId).sort()) !==
+      frozen.authorizationScopeDigest
+    )
+      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
+    return {
+      manifests: loaded.manifests,
+      members,
+      materialAccessDecisions,
+      parentArtifactRefs: loaded.parentArtifactRefs,
+    };
+  }
+
+  /** 仅新准备选择当前已激活代际；后继读取始终使用已登记清单。 */
+  async freezeVisibleMembers(input: {
+    projectId: string;
+    actorId: string;
+    invocationId: string;
+    requestedAt: string;
+    authorization: AuthorizationContextV1;
+    policy: HybridRetrievalPolicyV1;
+    sources: readonly RetrievalCorpusSourceV2[];
+  }) {
+    const policy = HybridRetrievalPolicyV1Schema.parse(input.policy);
+    if (
+      input.authorization.projectId !== input.projectId ||
+      input.authorization.actorId !== input.actorId ||
+      !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+    )
+      throw new TypeError("RETRIEVAL_AUTHORIZATION_DENIED");
+    if (input.sources.length === 0 || input.sources.length > policy.memberLimit)
+      throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
+    const sources = new Map(input.sources.map((source) => [canonicalJson(source), source]));
+    if (sources.size !== input.sources.length) throw new TypeError("RETRIEVAL_DUPLICATE_SOURCE");
+    const generationRefs: RetrievalGenerationRefV1[] = [];
+    for (const source of [...sources.values()].sort((a, b) =>
+      canonicalJson(a).localeCompare(canonicalJson(b)),
+    )) {
+      if (source.ownerScope.kind === "project" && source.ownerScope.projectId !== input.projectId)
+        throw new TypeError("RETRIEVAL_FOREIGN_GENERATION");
+      const activation = await this.options.generations.readCurrentSharedActivation({
+        source,
+        profileKey: retrievalSharedCollectionNameFor(policy),
+      });
+      if (
+        !activation ||
+        !isDeepStrictEqual(activation.source, source) ||
+        (await this.options.generations.readGenerationStatus(activation.generationRef)) !== "active"
+      )
+        throw new TypeError("RETRIEVAL_GENERATION_NOT_READY");
+      generationRefs.push(activation.generationRef);
+    }
+    const loaded = await this.#readGenerations(
+      { ...input, policy, generationRefs },
+      input.invocationId,
+    );
+    const members = [...loaded.available.values()];
+    if (members.length === 0) throw new TypeError("RETRIEVAL_VISIBLE_MEMBERS_EMPTY");
+    const value = RetrievalVisibleMembersV2Schema.parse({
+      schemaVersion: "2",
+      projectId: input.projectId,
+      generationRefs,
+      members: members.map((member) => ({
+        generationRef: member.generationRef,
+        pointId: member.pointId,
+      })),
+    });
+    const written = await this.options.artifacts.put(
+      ArtifactPutCommandV1Schema.parse({
+        schemaVersion: "1",
+        commandId: input.invocationId,
+        idempotencyKey: input.invocationId,
+        artifactId: input.invocationId,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        issuedAt: input.requestedAt,
+        authorization: input.authorization,
+        requiredCapability: "knowledge-modeling.retrieve",
+        artifactKind: "content",
+        purposeCode: "retrieval-visible-members",
+        mediaType: "application/json",
+        parentArtifactRefs: loaded.parentArtifactRefs,
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+        ...(loaded.materialAccessDecisions.length
+          ? { materialAccessDecisions: loaded.materialAccessDecisions }
+          : {}),
+      }),
+      (async function* () {
+        yield Buffer.from(JSON.stringify(value));
+      })(),
+    );
+    return {
+      visibleMembersRef: written.artifactRef,
+      generationRefs,
+      authorizationScopeDigest: sha256CanonicalJson(members.map((member) => member.pointId).sort()),
+    };
+  }
+
+  async #readGenerations(
+    frozen: Pick<
+      HybridRetrievalQueryInputV2,
+      "projectId" | "actorId" | "authorization" | "policy" | "generationRefs"
+    >,
+    invocationId: string,
+  ) {
     if (frozen.generationRefs.length > frozen.policy.memberLimit)
       throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
     const manifests: RetrievalIndexManifestV2[] = [];
@@ -105,6 +247,18 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       const generation = await this.options.generations.readExactGeneration(generationRef);
       if (!generation || generation.schemaVersion !== "2")
         throw new TypeError("RETRIEVAL_GENERATION_MISSING");
+      if (
+        generation.collectionName !== retrievalSharedCollectionNameFor(frozen.policy) ||
+        !isDeepStrictEqual(
+          generation.identity.modelDeploymentRef,
+          frozen.policy.modelDeploymentRef,
+        ) ||
+        !isDeepStrictEqual(
+          generation.identity.projectionCompatibilityRef,
+          frozen.policy.projectionCompatibilityRef,
+        )
+      )
+        throw new TypeError("RETRIEVAL_GENERATION_POLICY_DRIFT");
       const root = generation.identity.source;
       if (root.ownerScope.kind === "project" && root.ownerScope.projectId !== frozen.projectId)
         throw new TypeError("RETRIEVAL_FOREIGN_GENERATION");
@@ -155,6 +309,12 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       if (
         !isDeepStrictEqual(manifest.generationRef, generationRef) ||
         !isDeepStrictEqual(manifest.source, root) ||
+        !isDeepStrictEqual(manifest.policyRef, generation.identity.policyRef) ||
+        !isDeepStrictEqual(manifest.modelDeploymentRef, generation.identity.modelDeploymentRef) ||
+        !isDeepStrictEqual(
+          manifest.projectionCompatibilityRef,
+          generation.identity.projectionCompatibilityRef,
+        ) ||
         manifest.members.length !== generation.expectedMemberCount ||
         manifest.membersSha256 !== generation.manifestSha256 ||
         sha256CanonicalJson(manifest.members) !== manifest.membersSha256
@@ -168,7 +328,10 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       );
       for (const member of manifest.members) {
         const text = sourceTexts.get(canonicalJson(member.source));
-        if (text === undefined) continue;
+        if (text === undefined) {
+          if (root.kind === "published-material") throw new TypeError("RETRIEVAL_MEMBER_DRIFT");
+          continue;
+        }
         if (
           Buffer.byteLength(text, "utf8") > frozen.policy.memberByteLimit ||
           retrievalMemberContentDigest(text) !== member.contentDigest
@@ -181,39 +344,9 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       manifests.push(manifest);
       parents.set(canonicalJson(generation.manifestArtifactRef), generation.manifestArtifactRef);
     }
-    const visible = RetrievalVisibleMembersV2Schema.parse(
-      await this.#readJson(
-        frozen.visibleMembersRef,
-        frozen.authorization,
-        invocationId,
-        "retrieval-visible-members",
-        "knowledge-modeling.retrieve",
-        materialAccessDecisions,
-      ),
-    );
-    if (
-      visible.projectId !== frozen.projectId ||
-      !isDeepStrictEqual(visible.generationRefs, frozen.generationRefs)
-    )
-      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
-    if (visible.members.length > frozen.policy.memberLimit)
-      throw new RangeError("RETRIEVAL_MEMBER_LIMIT");
-    const selected = new Set<string>();
-    const members = visible.members.map((member) => {
-      const key = `${canonicalJson(member.generationRef)}:${member.pointId}`;
-      const current = available.get(key);
-      if (!current || selected.has(key)) throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
-      selected.add(key);
-      return current;
-    });
-    if (
-      sha256CanonicalJson(members.map((member) => member.pointId).sort()) !==
-      frozen.authorizationScopeDigest
-    )
-      throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");
     return {
       manifests,
-      members,
+      available,
       materialAccessDecisions,
       parentArtifactRefs: [...parents.values()],
     };

@@ -90,6 +90,8 @@ export type SourceIngestionWorkspaceRefV1 = z.infer<typeof SourceIngestionWorksp
 
 export const RuleCompilationSessionRefV1Schema = versionedRef("rule-compilation-session");
 export type RuleCompilationSessionRefV1 = z.infer<typeof RuleCompilationSessionRefV1Schema>;
+export const ManualRuleCheckRefV1Schema = versionedRef("manual-rule-check");
+export type ManualRuleCheckRefV1 = z.infer<typeof ManualRuleCheckRefV1Schema>;
 export const ProjectRuleDraftRefV1Schema = versionedRef("project-rule-draft");
 export type ProjectRuleDraftRefV1 = z.infer<typeof ProjectRuleDraftRefV1Schema>;
 
@@ -312,6 +314,37 @@ export const UserConfirmationRefV1Schema = versionedRef("user-confirmation");
 export type UserConfirmationRefV1 = z.infer<typeof UserConfirmationRefV1Schema>;
 
 export const WorkflowRunRefV1Schema = versionedRef("workflow-run");
+const projectRuleExecutionOriginV1 = {
+  runRef: WorkflowRunRefV1Schema,
+  inputSnapshotRef: z.discriminatedUnion("kind", [
+    IdentificationInputSnapshotRefV1Schema,
+    AssessmentInputSnapshotRefV1Schema,
+  ]),
+};
+export const ProjectRuleExecutionBasisV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("governed"),
+    ...projectRuleExecutionOriginV1,
+    bindings: z
+      .array(
+        z.strictObject({
+          scopeId: IdentifierSchema,
+          releaseRef: KnowledgeReleaseRefV1Schema,
+          documentRef: ContentArtifactRefV1Schema,
+        }),
+      )
+      .min(1)
+      .max(512)
+      .superRefine((bindings, context) => {
+        if (new Set(bindings.map((binding) => binding.scopeId)).size !== bindings.length)
+          context.addIssue({ code: "custom", message: "duplicate rule basis scope" });
+      }),
+    projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+    ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
+  }),
+  z.strictObject({ kind: z.literal("legacy-unrecorded"), ...projectRuleExecutionOriginV1 }),
+]);
+export type ProjectRuleExecutionBasisV1 = z.infer<typeof ProjectRuleExecutionBasisV1Schema>;
 export type WorkflowRunRefV1 = z.infer<typeof WorkflowRunRefV1Schema>;
 
 export const StageResultRefV1Schema = versionedRef("stage-result");
@@ -348,6 +381,7 @@ export const AgentTaskTypeV1Schema = z.enum([
   "assessment-scoring",
   "source-ingestion",
   "project-rule-compilation",
+  "rule-fact-extraction",
 ]);
 export type AgentTaskTypeV1 = z.infer<typeof AgentTaskTypeV1Schema>;
 
@@ -365,6 +399,7 @@ export const AgentTaskStatusV1Schema = z.enum([
 export type AgentTaskStatusV1 = z.infer<typeof AgentTaskStatusV1Schema>;
 
 export const ReviewTypeV1Schema = z.enum([
+  "rule-facts",
   "identification-group",
   "knowledge-revision",
   "rule-conflict",
@@ -422,6 +457,11 @@ const reviewTaskBase = {
 export const ReviewTaskRefV1Schema = z.discriminatedUnion("reviewType", [
   z.strictObject({
     ...reviewTaskBase,
+    reviewType: z.literal("rule-facts"),
+    targetRef: ContentArtifactRefV1Schema,
+  }),
+  z.strictObject({
+    ...reviewTaskBase,
     reviewType: z.literal("assessment-scoring"),
     targetRef: ContentArtifactRefV1Schema,
   }),
@@ -453,6 +493,27 @@ export const ReviewTaskRefV1Schema = z.discriminatedUnion("reviewType", [
   }),
 ]);
 export type ReviewTaskRefV1 = z.infer<typeof ReviewTaskRefV1Schema>;
+
+const agentDomainCandidate = {
+  candidateArtifactRef: z.union([ContentArtifactRefV1Schema, DiagnosticArtifactRefV1Schema]),
+  candidateVersion: z.number().int().positive(),
+  validationArtifactRef: z.union([ContentArtifactRefV1Schema, DiagnosticArtifactRefV1Schema]),
+  frozenInputRef: z.lazy(() => ContractReferenceV1Schema),
+};
+export const AgentDomainReviewReferenceV1Schema = z.union([
+  z.strictObject({
+    ...agentDomainCandidate,
+    reviewTaskRef: ReviewTaskRefV1Schema,
+    resumeEvidenceRef: DiagnosticArtifactRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    ...agentDomainCandidate,
+    kind: z.literal("input-required"),
+    partialResultRef: ContentArtifactRefV1Schema,
+    resumeEvidenceRef: DiagnosticArtifactRefV1Schema.optional(),
+  }),
+]);
+export type AgentDomainReviewReferenceV1 = z.infer<typeof AgentDomainReviewReferenceV1Schema>;
 
 export const RiskInputVersionRefV1Schema = z.discriminatedUnion("kind", [
   StandardizedRiskRecordRefV1Schema,
@@ -513,6 +574,7 @@ export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
   MonitoringDeliveryRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
   RuleCompilationSessionRefV1Schema,
+  ManualRuleCheckRefV1Schema,
   ProjectRuleDraftRefV1Schema,
   AuthorizationContextRefV1Schema,
   ProjectRevisionRefV1Schema,
@@ -591,6 +653,14 @@ export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
   ReviewTaskRefV1Schema,
 ]);
 export type ContractReferenceV1 = z.infer<typeof ContractReferenceV1Schema>;
+
+export const AtomicCommitReceiptV1Schema = z.strictObject({
+  resultRef: ContractReferenceV1Schema,
+  auditEntryId: IdentifierSchema,
+  eventRefs: z.array(DomainEventRefV1Schema),
+  replayed: z.boolean(),
+});
+export type AtomicCommitReceiptV1 = z.infer<typeof AtomicCommitReceiptV1Schema>;
 
 export const ModuleCapabilityV1_VALUES = [
   "material-library.read",
@@ -837,6 +907,14 @@ export const WaitingRefV1Schema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("review"), reviewTaskRef: ReviewTaskRefV1Schema }),
   z.strictObject({
+    kind: z.literal("project-rule-check"),
+    inputSnapshotRef: z.union([
+      IdentificationInputSnapshotRefV1Schema,
+      AssessmentInputSnapshotRefV1Schema,
+    ]),
+    workItemRefs: z.array(IdentificationWorkItemRefV1Schema).min(1).max(10000).optional(),
+  }),
+  z.strictObject({
     kind: z.literal("user-confirmation"),
     userConfirmationRef: UserConfirmationRefV1Schema,
   }),
@@ -966,6 +1044,13 @@ const refineAgentTaskCompletedResult = (
 };
 
 const AgentTaskCompletedResultV1Schema = z.union([
+  z.strictObject({
+    ...agentTaskResultBase,
+    status: z.literal("completed"),
+    agentTaskRef: agentTaskRefForType("rule-fact-extraction"),
+    incrementRef: ContentArtifactRefV1Schema,
+    validationRef: ValidationSnapshotRefV1Schema.optional(),
+  }),
   z.strictObject({
     ...agentTaskResultBase,
     status: z.literal("completed"),
@@ -2005,7 +2090,25 @@ export const WorkflowRunTriggerTypeV1Schema = z.enum([
 ]);
 export type WorkflowRunTriggerTypeV1 = z.infer<typeof WorkflowRunTriggerTypeV1Schema>;
 
+export const ProjectRuleRuntimeCheckSelectionV1Schema = z.strictObject({
+  requiredManifestRef: ContentArtifactRefV1Schema,
+  ruleRef: VersionReferenceSchema,
+  checkRefs: z.array(VersionReferenceSchema).min(1).max(10000),
+});
+export type ProjectRuleRuntimeCheckSelectionV1 = z.infer<
+  typeof ProjectRuleRuntimeCheckSelectionV1Schema
+>;
+
 export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("rule-facts-available"),
+    agentTaskRef: AgentTaskRefV1Schema,
+    factSetRef: ContentArtifactRefV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("project-rule-checks-ready"),
+    selections: z.array(ProjectRuleRuntimeCheckSelectionV1Schema).min(1).max(10000),
+  }),
   z.strictObject({
     kind: z.literal("business-preparation-ready"),
     preparationRef: BusinessPreparationRefSchema,
@@ -2025,7 +2128,12 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("agent-task-failed"),
     agentTaskRef: AgentTaskRefV1Schema.extend({
-      taskType: z.enum(["retrieval-review", "assessment-scoring", "project-rule-compilation"]),
+      taskType: z.enum([
+        "retrieval-review",
+        "assessment-scoring",
+        "project-rule-compilation",
+        "rule-fact-extraction",
+      ]),
       triggerMode: z.literal("embedded"),
     }),
   }),
@@ -2218,14 +2326,37 @@ export const StartAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
 ]);
 export type StartAgentTaskCommandV1 = z.infer<typeof StartAgentTaskCommandV1Schema>;
 
+export const RuleFactInputSupplementV1Schema = z.strictObject({
+  expectedTaskVersion: z.number().int().positive(),
+  partialResultRef: ContentArtifactRefV1Schema,
+  text: z.string().trim().min(1).max(32000),
+});
+export type RuleFactInputSupplementV1 = z.infer<typeof RuleFactInputSupplementV1Schema>;
+export const RuleFactReviewResumeV1Schema = z.strictObject({
+  expectedTaskVersion: z.number().int().positive(),
+  reviewTaskRef: ReviewTaskRefV1Schema.refine((reference) => reference.reviewType === "rule-facts"),
+});
+export type RuleFactReviewResumeV1 = z.infer<typeof RuleFactReviewResumeV1Schema>;
 export const ResumeAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "resume-task",
-    z.strictObject({
-      agentTaskRef: AgentTaskRefV1Schema,
-      resumeReason: z.enum(["transient-recovered", "user-confirmed"]),
-      resumeEvidenceRef: DiagnosticArtifactRefV1Schema,
-    }),
+    z.union([
+      z.strictObject({
+        agentTaskRef: AgentTaskRefV1Schema,
+        resumeReason: z.enum(["transient-recovered", "user-confirmed"]),
+        resumeEvidenceRef: DiagnosticArtifactRefV1Schema,
+      }),
+      z.strictObject({
+        agentTaskRef: AgentTaskRefV1Schema,
+        resumeReason: z.literal("user-confirmed"),
+        ruleFactInput: RuleFactInputSupplementV1Schema,
+      }),
+      z.strictObject({
+        agentTaskRef: AgentTaskRefV1Schema,
+        resumeReason: z.literal("user-confirmed"),
+        ruleFactReview: RuleFactReviewResumeV1Schema,
+      }),
+    ]),
     branchCapability("agent-task.resume-task"),
   ),
 ]);
@@ -2522,6 +2653,15 @@ const CalibrationReviewDecisionV1Schema = z.discriminatedUnion("kind", [
 
 export const ReviewDecisionV1Schema = z.discriminatedUnion("reviewType", [
   z.discriminatedUnion("kind", [
+    z.strictObject({ reviewType: z.literal("rule-facts"), kind: z.literal("approve-candidate") }),
+    z.strictObject({
+      reviewType: z.literal("rule-facts"),
+      kind: z.literal("approve-revised-candidate"),
+      revisedCandidateRef: ContentArtifactRefV1Schema,
+    }),
+    z.strictObject({ reviewType: z.literal("rule-facts"), kind: z.literal("return-for-revision") }),
+  ]),
+  z.discriminatedUnion("kind", [
     z.strictObject({
       reviewType: z.literal("assessment-scoring"),
       kind: z.literal("approve-candidate"),
@@ -2546,6 +2686,7 @@ export type ReviewDecisionV1 = z.infer<typeof ReviewDecisionV1Schema>;
 
 const reviewTargetMatchesType = (reviewType: ReviewTypeV1, targetKind: string) => {
   switch (reviewType) {
+    case "rule-facts":
     case "assessment-scoring":
       return targetKind === "content-artifact";
     case "identification-group":
@@ -3103,9 +3244,10 @@ export type TraceSuccessV1 = z.infer<typeof TraceSuccessV1Schema>;
 export const AgentTaskStartSuccessV1Schema = z.strictObject({ agentTaskRef: AgentTaskRefV1Schema });
 export type AgentTaskStartSuccessV1 = z.infer<typeof AgentTaskStartSuccessV1Schema>;
 
-export const AgentTaskResumeSuccessV1Schema = z.strictObject({
-  agentTaskResultRef: AgentTaskResultRefV1Schema,
-});
+export const AgentTaskResumeSuccessV1Schema = z.union([
+  z.strictObject({ agentTaskRef: AgentTaskRefV1Schema }),
+  z.strictObject({ agentTaskResultRef: AgentTaskResultRefV1Schema }),
+]);
 export type AgentTaskResumeSuccessV1 = z.infer<typeof AgentTaskResumeSuccessV1Schema>;
 
 export const AgentTaskCancelSuccessV1Schema = z.strictObject({
@@ -3278,6 +3420,15 @@ const projectionReportFactItemV1Schema = z.strictObject({
   factRef: ProjectionReportFactRefV1Schema,
   auditTrailRef: AuditTrailRefV1Schema,
   evidenceLocator: EvidenceLocatorSchema.optional(),
+  projectRuleBases: z
+    .array(
+      z.strictObject({
+        basis: ProjectRuleExecutionBasisV1Schema,
+        status: z.enum(["current", "superseded", "invalidated", "unrecorded"]),
+      }),
+    )
+    .max(256)
+    .optional(),
 });
 
 const projectionReportAbsenceItemV1Schema = z.strictObject({

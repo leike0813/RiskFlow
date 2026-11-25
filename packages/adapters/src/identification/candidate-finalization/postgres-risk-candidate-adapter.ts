@@ -63,6 +63,8 @@ interface StandardizedRiskRecordDbRow {
   version_id: string;
   request_digest: string;
   command_id: string;
+  input_snapshot_ref: JsonValue;
+  identification_run_ref: JsonValue;
 }
 
 interface RiskCandidateGenerationExecutionDbRow {
@@ -626,6 +628,25 @@ export class PostgresRiskCandidateFinalizationAdapter
     } catch (error) {
       throw mapPostgresError(error, "identification-candidate-finalization.record-insert");
     }
+  }
+
+  async readRecordOrigin(input: {
+    readonly projectId: string;
+    readonly riskRecordRef: import("@riskflow/contracts/ports").StandardizedRiskRecordRefV1;
+  }) {
+    const row = await this.#db
+      .selectFrom(RECORDS_TABLE)
+      .select(["input_snapshot_ref", "identification_run_ref"])
+      .where("project_id", "=", input.projectId)
+      .where("risk_record_id", "=", input.riskRecordRef.reference.entityId)
+      .where("version_id", "=", input.riskRecordRef.reference.versionId)
+      .executeTakeFirst();
+    return row
+      ? {
+          inputSnapshotRef: row.input_snapshot_ref,
+          identificationRunRef: row.identification_run_ref,
+        }
+      : undefined;
   }
 
   async readRecord(input: { readonly projectId: string; readonly riskRecordId: string }): Promise<

@@ -2125,6 +2125,105 @@ describe("PostgreSQL identification graph persistence", () => {
     });
   }, 90_000);
 
+  it("报告规则依据只取精确输入对应终态接纳的引用", async () => {
+    const plan = await registerPlanFixture(fixture!, "report-basis", inputSnapshotV2());
+    const runVersionId = sha("report-basis-completed");
+    const riskRecordRef = refOf("standardized-risk-record", "report-basis-risk");
+    const factCommandId = "report-basis-facts";
+    const acceptedFacts = (
+      await fixture!.artifactStore.put(
+        {
+          schemaVersion: "1",
+          commandId: factCommandId,
+          idempotencyKey: factCommandId,
+          projectId: PROJECT_ID,
+          actorId: ACTOR_ID,
+          issuedAt: TIMESTAMP,
+          artifactId: factCommandId,
+          artifactKind: "content",
+          purposeCode: "knowledge-modeling.rule-runtime-facts",
+          mediaType: "application/json",
+          authorization: fixture!.access.issue({
+            invocationId: factCommandId,
+            branch: "risk-identification.plan",
+            capability: "risk-identification.run",
+          }).authorization,
+          requiredCapability: "risk-identification.run",
+          parentArtifactRefs: [],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        },
+        (async function* () {
+          yield encoder.encode(JSON.stringify({ synthetic: "committed-reference-test" }));
+        })(),
+      )
+    ).artifactRef;
+    const body = runStateBody({
+      runVersionId,
+      stage: "I5",
+      workItemRef: plan.workItemRef,
+      completedWith: plan.runResultRef,
+    });
+    body.runState.acceptedRiskRecordRefs = [riskRecordRef];
+    body.runState.ruleFactSetRef = acceptedFacts;
+    const artifactRef = await putBodyAs(fixture!, { artifactId: "report-basis-state", body });
+    await registerThroughTransaction(
+      fixture!,
+      [
+        IdentificationGraphResultRowV1Schema.parse({
+          ...resultRowFor("run-state", "report-basis", {
+            runVersionId,
+            occurredAt: OTHER_TIMESTAMP,
+          }),
+          artifactRef,
+        }),
+      ],
+      "first",
+    );
+    const auth = (operation: "context-input" | "run-state", targetId: string) =>
+      fixture!.access.issue({
+        invocationId: identificationGraphReadInvocationIdV1({
+          operation,
+          projectId: PROJECT_ID,
+          targetId,
+        }),
+        branch: "risk-identification.run-read",
+        capability: "risk-identification.read",
+      }).authorization;
+    const input = {
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      requestedAt: OTHER_TIMESTAMP,
+      inputSnapshotRef: plan.inputSnapshotRef,
+      identificationRunRef: RUN_REF,
+      riskRecordRef,
+      authorization: auth(
+        "context-input",
+        `${plan.inputSnapshotRef.reference.entityId}@${plan.inputSnapshotRef.reference.versionId}`,
+      ),
+      runAuthorization: auth("run-state", RUN_ID),
+    };
+    expect(await fixture!.adapter.readProjectRuleBasis(input)).toMatchObject({
+      kind: "governed",
+      runRef: { reference: { entityId: RUN_ID, versionId: runVersionId } },
+      inputSnapshotRef: plan.inputSnapshotRef,
+      ruleFactSetRef: acceptedFacts,
+    });
+    expect(
+      await fixture!.adapter.readProjectRuleBasis({
+        ...input,
+        riskRecordRef: refOf("standardized-risk-record", "unaccepted-risk"),
+      }),
+    ).toBeUndefined();
+    fixture!.access.revoke();
+    try {
+      expect(await fixture!.adapter.readProjectRuleBasis(input)).toBeUndefined();
+    } finally {
+      fixture!.access.restore();
+    }
+  }, 120_000);
+
   it("reads a completed run result by exact reference and keeps unproven evidence closed", async () => {
     const kit = referenceKitFor("completed-run-result");
     // 独立运行版本：`000043` 对 `run-state` 的 `(project_id, run_id, run_version_id)` 唯一索引

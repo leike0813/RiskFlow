@@ -49,6 +49,7 @@ import {
 } from "@riskflow/core/agent-runtime";
 import {
   ArtifactReadRequestV1Schema,
+  ArtifactPutCommandV1Schema,
   type ArtifactRefV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
@@ -674,7 +675,7 @@ export const agentTaskSnapshot = (
     agentTaskRef: taskRef,
     commandId: `c24-graph-task:${taskRef.reference.entityId}`,
     idempotencyKey: `c24-graph-task:${taskRef.reference.entityId}`,
-    taskType: "retrieval-review",
+    taskType: taskRef.taskType,
     triggerMode: "embedded",
     projectId: PROJECT_ID,
     actorId: ACTOR_ID,
@@ -720,7 +721,13 @@ export const agentTaskSnapshot = (
             ),
             status: "completed",
             agentTaskRef: taskRef,
-            incrementRef: { kind: "retrieval-artifact-set", reference: input.incrementRef },
+            incrementRef: {
+              kind:
+                taskRef.taskType === "rule-fact-extraction"
+                  ? "content-artifact"
+                  : "retrieval-artifact-set",
+              reference: input.incrementRef,
+            },
           },
         }
       : {}),
@@ -1440,10 +1447,15 @@ export interface IdentificationGraphHarnessV1 {
   ): Promise<readonly IdentificationGraphResultRowV1[]>;
   /** 经 C04 读取任意已登记工件的正文（用途码与写入时一致）。 */
   readArtifactBody(artifactRef: ArtifactRefV1, purposeCode: string): Promise<unknown>;
+  putJsonArtifact(id: string, purposeCode: string, value: unknown): Promise<ArtifactRefV1>;
   close(): Promise<void>;
 }
 
 export interface StartHarnessOptionsV1 {
+  readonly governedInput?: IdentificationGraphPortsV1["governedInput"];
+  readonly governedRules?: IdentificationGraphPortsV1["governedRules"];
+  readonly ruleFacts?: IdentificationGraphPortsV1["ruleFacts"];
+  readonly agentTaskReader?: IdentificationGraphPortsV1["agentTaskReader"];
   /** 故障注入：令第 N 次检查点写入失败（其余写入仍走真实实现）。 */
   readonly failCheckpointPutAt?: number;
   /** 指定业务动作提交后的首次检查点写入失败。 */
@@ -1535,6 +1547,9 @@ export const startIdentificationGraphHarness = async (
     });
     let stageCommitFailed = false;
     const ports: IdentificationGraphPortsV1 = {
+      ...(options.governedInput ? { governedInput: options.governedInput } : {}),
+      ...(options.governedRules ? { governedRules: options.governedRules } : {}),
+      ...(options.ruleFacts ? { ruleFacts: options.ruleFacts } : {}),
       authorizeDownstream: async ({ branch }) => ({
         ...authorizationContext(),
         grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[branch]],
@@ -1564,6 +1579,7 @@ export const startIdentificationGraphHarness = async (
       bodies: adapter,
       checkpoints: adapter,
       ...createPortDoubles({ world }),
+      ...(options.agentTaskReader ? { agentTaskReader: options.agentTaskReader } : {}),
       now: () => clock.current,
     };
     const graph = createIdentificationGraph({ ports, checkpointer });
@@ -1703,6 +1719,32 @@ export const startIdentificationGraphHarness = async (
           offset += chunk.byteLength;
         }
         return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+      },
+      async putJsonArtifact(id, purposeCode, value) {
+        const written = await store.put(
+          ArtifactPutCommandV1Schema.parse({
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            projectId: PROJECT_ID,
+            actorId: ACTOR_ID,
+            issuedAt: clock.current.toISOString(),
+            authorization: authorizationContext(),
+            requiredCapability: AUTHORIZATION_CAPABILITY,
+            artifactId: id,
+            artifactKind: "content",
+            purposeCode,
+            mediaType: "application/json",
+            parentArtifactRefs: [],
+            evidenceReferences: [],
+            additionalSpatialScopeRefs: [],
+            additionalSourceAccessGrantRefs: [],
+          }),
+          (async function* () {
+            yield new TextEncoder().encode(JSON.stringify(value));
+          })(),
+        );
+        return written.artifactRef;
       },
       async close() {
         await checkpointer?.end().catch(() => undefined);

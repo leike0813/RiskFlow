@@ -14,6 +14,8 @@ import {
   type IdentificationStageResultV1,
   type IdentificationStageV1,
 } from "@riskflow/contracts/workflows";
+import { AgentTaskRefV1Schema, ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
+import type { AgentTaskSnapshotV1 } from "@riskflow/core/agent-runtime";
 import {
   IdentificationGraphArtifactBodyV1Schema,
   IdentificationGraphRunResultV1Schema,
@@ -45,6 +47,7 @@ import {
   zeroResultRefFor,
   type IdentificationGraphHarnessV1,
   type IdentificationGraphRunScopeV1,
+  type StartHarnessOptionsV1,
 } from "./fixture.js";
 
 /** 自动验收组：I6 合并只形成该组时由系统决定直接入库。 */
@@ -53,6 +56,52 @@ const AUTO_GROUP = "group-auto";
 const REVIEW_GROUP = "group-review";
 /** 另一个人工复核组：用于混合拒绝与全封闭场景。 */
 const SECOND_REVIEW_GROUP = "group-review-second";
+
+const governedInput = (
+  contentRef: ReturnType<typeof ContentArtifactRefV1Schema.parse>,
+): NonNullable<StartHarnessOptionsV1["governedInput"]> => ({
+  prepare: async (input) => ({
+    kind: "prepared",
+    context: {
+      retrievalVisibleMembersRef: contentRef,
+      projectRuleSnapshot: {
+        schemaVersion: "2",
+        projectId: input.projectId,
+        projectRevisionRef: {
+          kind: "project-revision",
+          reference: versionRef(input.projectId),
+        },
+        observedAt: input.requestedAt,
+        bindings: [
+          {
+            scopeId: "synthetic-scope",
+            releaseRef: {
+              kind: "knowledge-release",
+              reference: versionRef("synthetic-rule-release"),
+            },
+            documentRef: contentRef,
+            contexts: [
+              {
+                subject: {
+                  kind: "process-node",
+                  processModelReleaseRef: input.processModelReleaseRef,
+                  nodeId: NODE_CURRENT,
+                },
+                spatialScopeRef: input.authorization.spatialScopeRefs[0]!,
+                applicabilitySnapshotRef: {
+                  kind: "applicability-metadata-snapshot",
+                  reference: versionRef("synthetic-applicability"),
+                },
+                requiredManifestRef: contentRef,
+                manualChecks: [],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }),
+});
 
 const workItemCurrentFor = (run: IdentificationGraphRunScopeV1) =>
   workItemRefFor(WORK_PLAN_ENTITY_ID, NODE_CURRENT, run.runRef);
@@ -151,6 +200,297 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     expect(outcomes[0]?.state.inputSnapshotRef).not.toEqual(outcomes[1]?.state.inputSnapshotRef);
     expect(outcomes[0]?.state.agentTaskRefs[0]).not.toEqual(outcomes[1]?.state.agentTaskRefs[0]);
   }, 120_000);
+
+  it.each(["none", "transaction", "checkpoint"])(
+    "事实补录原子接纳并沿原运行恢复；故障=%s",
+    async (failureMode) => {
+      await harness.close();
+      const contentRef = ContentArtifactRefV1Schema.parse({
+        kind: "content-artifact",
+        reference: versionRef("synthetic-governed-facts", `sha256:${"a".repeat(64)}`),
+      });
+      const taskRef = AgentTaskRefV1Schema.parse({
+        kind: "agent-task",
+        reference: versionRef("synthetic-fact-task"),
+        taskType: "rule-fact-extraction",
+        triggerMode: "embedded",
+        modelDeploymentRef: versionRef("model-deployment"),
+        promptTemplateRef: versionRef("prompt-template"),
+        toolPolicyRef: versionRef("tool-policy"),
+        budgetPolicyRef: versionRef("budget-policy"),
+        incrementSchemaRef: versionRef("increment-schema"),
+        validationPolicyRef: versionRef("validation-policy"),
+      });
+      let factTask: AgentTaskSnapshotV1;
+      const prepare = vi.fn(async () => taskRef);
+      const accept = vi.fn(async () => undefined);
+      harness = await startIdentificationGraphHarness({
+        ...(failureMode === "transaction"
+          ? { failStageCommitOnce: "identification-graph.rule-facts" }
+          : {}),
+        ...(failureMode === "checkpoint"
+          ? { failCheckpointAfterCommit: "identification-graph.rule-facts" }
+          : {}),
+        governedInput: governedInput(contentRef),
+        governedRules: {
+          inspect: async () => ({ ready: true }),
+          acceptSupplement: async () => undefined,
+        },
+        ruleFacts: {
+          prepare,
+          inspect: async ({ workItem, ruleFactSetRef }) => ({
+            ready: workItem.nodeId !== NODE_CURRENT || ruleFactSetRef !== undefined,
+          }),
+          accept,
+        },
+        agentTaskReader: {
+          getTask: async (reference) =>
+            reference.taskType === "rule-fact-extraction"
+              ? factTask
+              : agentTaskSnapshot(reference, {
+                  status: "completed",
+                  incrementRef: retrievalArtifactSetRefFor(reference).reference,
+                  parentRunRef: run.runRef,
+                }),
+        },
+      });
+      const run = harness.scope(`fact-supplement-${failureMode}`);
+      factTask = agentTaskSnapshot(taskRef, {
+        status: "waiting-user-confirmation",
+        incrementRef: contentRef.reference,
+        parentRunRef: run.runRef,
+      });
+      const originalTask = structuredClone(factTask);
+      harness.world.routes = [automaticRouteFor(WORK_PLAN_ENTITY_ID, AUTO_GROUP)];
+      const waiting = await harness.runtime.start(harness.startCommand(run));
+      expect(waiting.state).toMatchObject({
+        status: "waiting",
+        stage: "I3",
+        ruleFactTaskRef: taskRef,
+        waitingRef: { kind: "agent-task", agentTaskRef: taskRef },
+      });
+      // 无事实依赖的邻接工作项已继续，提取仍是同一个任务。
+      expect(harness.world.calls.startTask).toHaveLength(1);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      const inputRows = await harness.rows(run, "input-snapshot");
+      const planRows = await harness.rows(run, "work-plan");
+      const factSetRef = ContentArtifactRefV1Schema.parse(
+        await harness.putJsonArtifact(
+          "synthetic-partial-fact-set",
+          "knowledge-modeling.rule-runtime-facts",
+          { synthetic: true, inputSnapshotRef: waiting.state.inputSnapshotRef },
+        ),
+      );
+      factTask = {
+        ...factTask,
+        execution: {
+          turnNumber: 1,
+          loopNumber: 1,
+          phase: "turn-finished",
+          lastTranscriptSequence: 0,
+          guardState: { interactions: [] },
+          partialResultRef: factSetRef,
+        },
+      };
+      const cursor = await harness.latestRunState(run);
+      const resume = harness.resumeCommand(run, {
+        expectedRunVersionId: cursor.runVersionId,
+        resumeCause: { kind: "rule-facts-available", agentTaskRef: taskRef, factSetRef },
+      });
+      const rejected = harness.resumeCommand(run, {
+        expectedRunVersionId: cursor.runVersionId,
+        resumeCause: {
+          kind: "rule-facts-available",
+          agentTaskRef: taskRef,
+          factSetRef: contentRef,
+        },
+      });
+      await expect(harness.runtime.resume(rejected)).rejects.toMatchObject({
+        error: { retryable: false },
+      });
+      expect(accept).not.toHaveBeenCalled();
+      expect((await harness.latestRunState(run)).runVersionId).toBe(cursor.runVersionId);
+      if (failureMode !== "none") {
+        await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+          error: { retryable: true },
+        });
+        expect((await harness.latestRunState(run)).state.ruleFactSetRef).toEqual(
+          failureMode === "transaction" ? undefined : factSetRef,
+        );
+        if (failureMode === "transaction") {
+          const receipts = await harness.app.db
+            .selectFrom("business.command_receipts")
+            .selectAll()
+            .where("project_id", "=", PROJECT_ID)
+            .where("command_kind", "=", "identification-graph.rule-facts")
+            .execute();
+          expect(receipts).toHaveLength(0);
+          expect(
+            await harness.readArtifactBody(factSetRef, "knowledge-modeling.rule-runtime-facts"),
+          ).toMatchObject({ synthetic: true });
+        }
+      }
+      const outcome = await harness.runtime.resume(resume);
+      expect(outcome.state).toMatchObject({
+        status: "completed",
+        ruleFactTaskRef: taskRef,
+        ruleFactSetRef: factSetRef,
+        inputSnapshotRef: waiting.state.inputSnapshotRef,
+      });
+      expect(accept).toHaveBeenCalledTimes(failureMode === "transaction" ? 2 : 1);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(harness.world.calls.startTask).toHaveLength(2);
+      expect(factTask.envelope).toEqual(originalTask.envelope);
+      expect(factTask.budgetLedger).toEqual(originalTask.budgetLedger);
+      expect(await harness.rows(run, "input-snapshot")).toEqual(inputRows);
+      expect(await harness.rows(run, "work-plan")).toEqual(planRows);
+      const rows = await harness.rows(run);
+      expect((await harness.runtime.resume(resume)).state.ruleFactSetRef).toEqual(factSetRef);
+      expect(await harness.rows(run)).toEqual(rows);
+      for (const forged of [
+        { ...outcome.state, ruleFactSetRef: contentRef },
+        { ...outcome.state, projectRuleSupplementRef: contentRef },
+        {
+          ...outcome.state,
+          ruleFactTaskRef: { ...taskRef, budgetPolicyRef: versionRef("other-budget") },
+        },
+        { ...outcome.state, ruleFactSetRef: undefined },
+      ]) {
+        expect(
+          await harness.adapter.reconcileCheckpointReferences({
+            projectId: PROJECT_ID,
+            runId: run.runRef.reference.entityId,
+            state: forged,
+            actorId: originalTask.envelope.actorId,
+            requestedAt: harness.clock.current.toISOString(),
+            authorization: originalTask.envelope.authorization,
+          }),
+        ).toMatchObject({ kind: "inconsistent" });
+      }
+      expect(await harness.rows(run)).toEqual(rows);
+      const input = await harness.adapter.contextInputReader.readExact({
+        projectId: PROJECT_ID,
+        actorId: originalTask.envelope.actorId,
+        queryId: "synthetic-facts-context-read",
+        authorization: originalTask.envelope.authorization,
+        inputSnapshotRef: waiting.state.inputSnapshotRef!,
+        workItemRef: workItemCurrentFor(run),
+      });
+      expect(input).toMatchObject({ kind: "succeeded", read: { ruleFactSetRef: factSetRef } });
+    },
+    120_000,
+  );
+
+  it.each(["none", "transaction", "checkpoint"])(
+    "核查补录原子接纳并沿原运行恢复；故障=%s",
+    async (failureMode) => {
+      const failCommit = failureMode === "transaction";
+      await harness.close();
+      const accepts = vi.fn(async () => undefined);
+      const contentRef = ContentArtifactRefV1Schema.parse({
+        kind: "content-artifact",
+        reference: versionRef("synthetic-governed-facts", `sha256:${"a".repeat(64)}`),
+      });
+      harness = await startIdentificationGraphHarness({
+        ...(failCommit ? { failStageCommitOnce: "identification-graph.rule-supplement" } : {}),
+        ...(failureMode === "checkpoint"
+          ? { failCheckpointAfterCommit: "identification-graph.rule-supplement" }
+          : {}),
+        governedInput: governedInput(contentRef),
+        // 规则/C21/C08是合成窄端口；C24/C03/C04与LangGraph检查点全部真实。
+        governedRules: {
+          inspect: async ({ workItem, projectRuleSupplementRef }) => ({
+            ready: workItem.nodeId !== NODE_CURRENT || projectRuleSupplementRef !== undefined,
+          }),
+          acceptSupplement: accepts,
+          prepareSupplement: async () => supplementRef,
+        },
+      });
+      const run = harness.scope("manual-rule-supplement");
+      harness.world.routes = [automaticRouteFor(WORK_PLAN_ENTITY_ID, AUTO_GROUP)];
+      const waiting = await harness.runtime.start(harness.startCommand(run));
+      expect(waiting.state).toMatchObject({
+        status: "waiting",
+        stage: "I3",
+        waitingRef: { kind: "project-rule-check", workItemRefs: [workItemCurrentFor(run)] },
+      });
+      expect(harness.world.calls.startTask).toHaveLength(1);
+      const previousTask = structuredClone(harness.world.calls.startTask[0]!);
+      const before = await harness.rows(run);
+      const inputRows = before.filter((row) => row.resultKind === "input-snapshot");
+      const planRows = before.filter((row) => row.resultKind === "work-plan");
+      const supplementRef = ContentArtifactRefV1Schema.parse(
+        await harness.putJsonArtifact(
+          "synthetic-run-rule-supplement",
+          "knowledge-modeling.project-rule-runtime-supplement",
+          { synthetic: true, inputSnapshotRef: waiting.state.inputSnapshotRef },
+        ),
+      );
+      const cursor = await harness.latestRunState(run);
+      const resume = harness.resumeCommand(run, {
+        expectedRunVersionId: cursor.runVersionId,
+        resumeCause: {
+          kind: "project-rule-checks-ready",
+          selections: [
+            {
+              requiredManifestRef: contentRef,
+              ruleRef: versionRef("synthetic-rule"),
+              checkRefs: [versionRef("synthetic-check")],
+            },
+          ],
+        },
+      });
+      if (failCommit) {
+        await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+          error: { retryable: true },
+        });
+        expect((await harness.latestRunState(run)).runVersionId).toBe(cursor.runVersionId);
+        expect((await harness.latestRunState(run)).state.projectRuleSupplementRef).toBeUndefined();
+        expect(harness.world.calls.startTask).toHaveLength(1);
+        expect(
+          await harness.readArtifactBody(
+            supplementRef,
+            "knowledge-modeling.project-rule-runtime-supplement",
+          ),
+        ).toMatchObject({ synthetic: true });
+        const success = await harness.app.db
+          .selectFrom("business.command_receipts")
+          .selectAll()
+          .where("project_id", "=", PROJECT_ID)
+          .where("command_kind", "=", "identification-graph.rule-supplement")
+          .execute();
+        expect(success).toHaveLength(0);
+      }
+      if (failureMode === "checkpoint") {
+        await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+          error: { retryable: true },
+        });
+        expect((await harness.latestRunState(run)).state.projectRuleSupplementRef).toEqual(
+          supplementRef,
+        );
+      }
+      const outcome = await harness.runtime.resume(resume);
+      expect(outcome.state).toMatchObject({
+        status: "completed",
+        projectRuleSupplementRef: supplementRef,
+        inputSnapshotRef: waiting.state.inputSnapshotRef,
+      });
+      expect(accepts).toHaveBeenCalledTimes(failCommit ? 2 : 1);
+      expect(harness.world.calls.startTask).toHaveLength(2);
+      expect(harness.world.calls.startTask[0]).toEqual(previousTask);
+      expect(await harness.rows(run, "input-snapshot")).toEqual(inputRows);
+      expect(await harness.rows(run, "work-plan")).toEqual(planRows);
+      expect((await harness.latestRunState(run)).state.projectRuleSupplementRef).toEqual(
+        supplementRef,
+      );
+      const acceptedRows = await harness.rows(run);
+      const replay = await harness.runtime.resume(resume);
+      expect(replay.state.status).toBe("completed");
+      expect(await harness.rows(run)).toEqual(acceptedRows);
+      expect(harness.world.calls.startTask).toHaveLength(2);
+    },
+    120_000,
+  );
 
   it("I0～I2 从合格准备形成唯一输入快照与完整工作计划，并推进到 I9 完成收口", async () => {
     const { world } = harness;
@@ -348,23 +688,34 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       }
 
       // 等待类型与恢复原因不匹配时恢复失败闭合，不改为其它等待类型、不补写业务事实。
-      await expect(
-        harness.runtime.resume(
-          harness.resumeCommand(run, {
-            expectedRunVersionId: cursor.runVersionId,
-            resumeCause: {
-              kind: "agent-task-completed",
-              agentTaskRef: reviewTaskRefFor(workItemCurrentFor(run), run.runRef),
-            },
-          }),
-        ),
-      ).rejects.toMatchObject({
-        error: {
-          code: "UPSTREAM_WAITING",
-          retryable: false,
-          detailCode: "waiting-reference-kind-mismatch",
+      for (const resumeCause of [
+        {
+          kind: "agent-task-completed" as const,
+          agentTaskRef: reviewTaskRefFor(workItemCurrentFor(run), run.runRef),
         },
-      });
+        {
+          kind: "project-rule-checks-ready" as const,
+          supplementRef: {
+            kind: "content-artifact" as const,
+            reference: versionRef("synthetic-unrelated-supplement", `sha256:${"a".repeat(64)}`),
+          },
+        },
+      ]) {
+        await expect(
+          harness.runtime.resume(
+            harness.resumeCommand(run, {
+              expectedRunVersionId: cursor.runVersionId,
+              resumeCause,
+            }),
+          ),
+        ).rejects.toMatchObject({
+          error: {
+            code: "UPSTREAM_WAITING",
+            retryable: false,
+            detailCode: "waiting-reference-kind-mismatch",
+          },
+        });
+      }
       expect(await harness.rows(run, "input-snapshot")).toHaveLength(0);
       expect(await harness.rows(run, "work-plan")).toHaveLength(0);
     } finally {

@@ -18,8 +18,19 @@ import {
   type KnowledgeRetrievalQueryV1,
   type KnowledgeRetrievalResultV1,
   type ModuleErrorV1,
+  type ContentArtifactRefV1,
+  type IdentificationInputSnapshotRefV1,
 } from "@riskflow/contracts/ports";
-import { PersistedIdentificationInputSnapshotSchema } from "@riskflow/contracts/workflows";
+import {
+  PersistedIdentificationInputSnapshotSchema,
+  IdentificationInputSnapshotV2Schema,
+  type PersistedIdentificationInputSnapshot,
+} from "@riskflow/contracts/workflows";
+import { selectProjectRuleRuntimeContexts } from "../../project-rules/service.js";
+import {
+  RuleRuntimeExecutionV1Schema,
+  type RuleRuntimeExecutionV1,
+} from "@riskflow/contracts/project-rules";
 
 import {
   AgentRuntimeError,
@@ -313,8 +324,82 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     return this.#policy;
   }
 
+  async #withRuleSupplement(input: {
+    snapshot: PersistedIdentificationInputSnapshot;
+    inputSnapshotRef: IdentificationInputSnapshotRefV1;
+    projectRuleSupplementRef: ContentArtifactRefV1 | undefined;
+    authorization: AuthorizationContextV1;
+    requestId: string;
+  }): Promise<PersistedIdentificationInputSnapshot> {
+    if (!input.projectRuleSupplementRef) return input.snapshot;
+    const resolver = this.#options.shared?.resolveRuleSnapshot;
+    if (input.snapshot.schemaVersion !== "2" || !resolver)
+      throw new IdentificationContextError(
+        blocked({
+          causalRunId: input.requestId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "rule-supplement-unavailable",
+          blockerRef: input.projectRuleSupplementRef,
+        }),
+      );
+    return {
+      ...input.snapshot,
+      projectRuleSnapshot: await resolver({
+        snapshot: input.snapshot,
+        inputSnapshotRef: input.inputSnapshotRef,
+        projectRuleSupplementRef: input.projectRuleSupplementRef,
+        authorization: input.authorization,
+        requestId: input.requestId,
+      }),
+    };
+  }
+
   get modelContextReader(): ModelContextReaderV1 {
     return { readExact: (input) => this.#readModelContext(input) };
+  }
+
+  async #readRuleExecution(
+    input: Parameters<
+      NonNullable<NonNullable<IdentificationContextServiceOptionsV1["shared"]>["readRuleExecution"]>
+    >[0],
+  ): Promise<RuleRuntimeExecutionV1 | undefined> {
+    const reader = this.#options.shared?.readRuleExecution;
+    if (!reader) {
+      if (!input.ruleFactSetRef) return undefined;
+      throw new IdentificationContextError(
+        blocked({
+          causalRunId: input.requestId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "rule-facts-unavailable",
+          blockerRef: input.ruleFactSetRef,
+        }),
+      );
+    }
+    const execution = RuleRuntimeExecutionV1Schema.parse(await reader(input));
+    if (
+      (execution.factSetRef || input.ruleFactSetRef) &&
+      (!execution.factSetRef ||
+        !input.ruleFactSetRef ||
+        !sameRef(execution.factSetRef.reference, input.ruleFactSetRef.reference))
+    )
+      throw new IdentificationContextError(
+        blocked({
+          causalRunId: input.requestId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "rule-fact-reference-mismatch",
+          blockerRef: input.inputSnapshotRef,
+        }),
+      );
+    if (execution.constraints.some((result) => result.status === "pending"))
+      throw new IdentificationContextError(
+        blocked({
+          causalRunId: input.requestId,
+          occurredAt: this.#now().toISOString(),
+          blockerKind: "rule-fact-input-required",
+          blockerRef: input.inputSnapshotRef,
+        }),
+      );
+    return execution;
   }
 
   async #readModelContext(
@@ -336,7 +421,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     )
       return denied;
     const options = this.#options;
-    const invocationId = `${input.retrievalArtifactSetRef.reference.entityId}:model-context-read`;
+    const contextRef =
+      "modelContextArtifactSetRef" in input ? input.modelContextArtifactSetRef : undefined;
+    const retrievalRef =
+      "retrievalArtifactSetRef" in input ? input.retrievalArtifactSetRef : undefined;
+    const invocationId = `${(contextRef ?? retrievalRef)!.reference.entityId}:model-context-read`;
     let authorization: AuthorizationContextV1;
     try {
       authorization = await options.authorization.issueReadContext({
@@ -363,10 +452,14 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     const row = await options.resultStore.readResult({
       projectId: input.projectId,
       resultKind: "model-context",
-      retrievalArtifactSetRef: {
-        kind: "retrieval-artifact-set",
-        reference: input.retrievalArtifactSetRef.reference,
-      },
+      ...(contextRef
+        ? { resultId: contextRef.reference.entityId }
+        : {
+            retrievalArtifactSetRef: {
+              kind: "retrieval-artifact-set" as const,
+              reference: retrievalRef!.reference,
+            },
+          }),
     });
     if (row === undefined)
       return { kind: "failed", code: "ENTITY_NOT_FOUND", detailCode: "model-context-missing" };
@@ -374,7 +467,9 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       row.resultKind !== "model-context" ||
       row.actorRef !== input.actorId ||
       !sameRef(row.workItemRef.reference, input.workItemRef.reference) ||
-      !sameRef(row.retrievalArtifactSetRef.reference, input.retrievalArtifactSetRef.reference)
+      (contextRef
+        ? !sameRef(row.modelContextArtifactSetRef.reference, contextRef.reference)
+        : !sameRef(row.retrievalArtifactSetRef.reference, retrievalRef!.reference))
     )
       return drift;
     let value: unknown;
@@ -405,10 +500,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       payload.projectId !== input.projectId ||
       !sameRef(payload.workItemRef.reference, input.workItemRef.reference) ||
       !sameRef(payload.inputSnapshotRef.reference, row.inputSnapshotRef.reference) ||
-      !sameRef(
-        payload.retrievalArtifactSetRef.reference,
-        input.retrievalArtifactSetRef.reference,
-      ) ||
+      !sameRef(payload.retrievalArtifactSetRef.reference, row.retrievalArtifactSetRef.reference) ||
       !sameRef(
         payload.relationshipQueryResultRef.reference,
         row.relationshipQueryResultRef.reference,
@@ -424,22 +516,56 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         workItemRef: input.workItemRef,
         authorization: current,
       });
+      if (exact.kind !== "succeeded" || exact.read.inputSnapshot.schemaVersion !== "2")
+        return drift;
+      let frozen: PersistedIdentificationInputSnapshot;
+      try {
+        frozen = await this.#withRuleSupplement({
+          snapshot: exact.read.inputSnapshot,
+          inputSnapshotRef: row.inputSnapshotRef,
+          projectRuleSupplementRef: payload.projectRuleSupplementRef,
+          authorization: current,
+          requestId: invocationId,
+        });
+      } catch {
+        return drift;
+      }
       if (
-        exact.kind !== "succeeded" ||
-        exact.read.inputSnapshot.schemaVersion !== "2" ||
+        frozen.schemaVersion !== "2" ||
         sha256CanonicalJson(payload.projectRuleSnapshot) !==
-          sha256CanonicalJson(exact.read.inputSnapshot.projectRuleSnapshot)
+          sha256CanonicalJson(frozen.projectRuleSnapshot)
       )
         return drift;
       if (
         !options.shared ||
         !(await options.shared.checkRules({
-          snapshot: exact.read.inputSnapshot,
+          snapshot: frozen,
+          nodeId: exact.read.workItem.nodeId,
+          spatialScopeRefs: exact.read.workItem.spatialScopeRefs,
           authorization: current,
           requestId: invocationId,
         }))
       )
         return drift;
+      if (payload.ruleRuntime) {
+        try {
+          const execution = await this.#readRuleExecution({
+            snapshot: exact.read.inputSnapshot,
+            inputSnapshotRef: row.inputSnapshotRef,
+            ...(payload.ruleRuntime.factSetRef
+              ? { ruleFactSetRef: payload.ruleRuntime.factSetRef }
+              : {}),
+            nodeId: exact.read.workItem.nodeId,
+            spatialScopeRefs: exact.read.workItem.spatialScopeRefs,
+            authorization: current,
+            requestId: invocationId,
+          });
+          if (sha256CanonicalJson(execution ?? null) !== sha256CanonicalJson(payload.ruleRuntime))
+            return drift;
+        } catch {
+          return drift;
+        }
+      }
     }
     return {
       kind: "succeeded",
@@ -475,7 +601,24 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             detailCode: exact.detailCode,
           };
         }
-        const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
+        let snapshot: PersistedIdentificationInputSnapshot;
+        try {
+          snapshot = await this.#withRuleSupplement({
+            snapshot: PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot),
+            inputSnapshotRef: input.refs.inputSnapshotRef,
+            projectRuleSupplementRef: exact.read.projectRuleSupplementRef,
+            authorization: input.authorization,
+            requestId: input.queryId,
+          });
+        } catch (error) {
+          if (error instanceof IdentificationContextError)
+            return {
+              kind: "failed",
+              code: "RETRIEVAL_INPUT_DRIFT",
+              detailCode: "rule-supplement-unavailable",
+            };
+          throw error;
+        }
         if (!sameRef(snapshot.retrievalPolicyRef, input.refs.retrievalPolicyRef)) {
           return { kind: "failed", code: "RETRIEVAL_INPUT_DRIFT", detailCode: "policy-ref-drift" };
         }
@@ -506,6 +649,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             !options.shared ||
             !(await options.shared.checkRules({
               snapshot,
+              nodeId: exact.read.workItem.nodeId,
+              spatialScopeRefs: exact.read.workItem.spatialScopeRefs,
               authorization: input.authorization,
               requestId: input.queryId,
             }))
@@ -1401,6 +1546,10 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         : {
             generationRefs: baseline.payload.generationRefs,
             visibleMembersRef: baseline.payload.visibleMembersRef,
+            ...(exact.read.projectRuleSupplementRef
+              ? { projectRuleSupplementRef: exact.read.projectRuleSupplementRef }
+              : {}),
+            ...(exact.read.ruleFactSetRef ? { ruleFactSetRef: exact.read.ruleFactSetRef } : {}),
           }),
       retrievalPolicyRef: snapshot.retrievalPolicyRef,
       reviewAgentPolicyRef: snapshot.retrievalReviewAgentPolicyRef,
@@ -1422,7 +1571,13 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       authorization: input.authorization,
       value: candidateSet,
       parentArtifactRefs:
-        baseline.payload.schemaVersion === "2" ? [baseline.resultArtifactRef] : [],
+        baseline.payload.schemaVersion === "2"
+          ? [
+              baseline.resultArtifactRef,
+              ...(exact.read.projectRuleSupplementRef ? [exact.read.projectRuleSupplementRef] : []),
+              ...(exact.read.ruleFactSetRef ? [exact.read.ruleFactSetRef] : []),
+            ]
+          : [],
       commandId: `${artifactId}:v1`,
     });
     return { candidateSetRef, candidateSet, baselineQueryResultRef };
@@ -1561,7 +1716,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     authorization: AuthorizationContextV1;
     refs: HybridRetrievalInputRefsV1;
   }) {
-    const frozen = await this.queryInputReader.readExact(input);
+    const authorization = await this.#options.authorization.issueReadContext({
+      ...input,
+      invocationId: input.queryId,
+      branch: "knowledge-modeling.hybrid-evidence",
+    });
+    const frozen = await this.queryInputReader.readExact({ ...input, authorization });
     if (frozen.kind !== "succeeded" || frozen.input.schemaVersion !== "2" || !this.#options.shared)
       throw new TypeError("RETRIEVAL_FROZEN_INPUT_UNAVAILABLE");
     return this.#options.shared.facts.readFrozenMembers({
@@ -2607,6 +2767,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     }
     const reviewedSet: PersistedReviewedRetrievalSet = PersistedReviewedRetrievalSetSchema.parse({
       schemaVersion: candidateSet.schemaVersion,
+      ...(candidateSet.schemaVersion === "2" && candidateSet.projectRuleSupplementRef
+        ? { projectRuleSupplementRef: candidateSet.projectRuleSupplementRef }
+        : {}),
+      ...(candidateSet.schemaVersion === "2" && candidateSet.ruleFactSetRef
+        ? { ruleFactSetRef: candidateSet.ruleFactSetRef }
+        : {}),
       projectId: task.envelope.projectId,
       taskRef: task.envelope.agentTaskRef,
       nodeId: candidateSet.nodeId,
@@ -2704,7 +2870,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         }),
       );
     }
-    const snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
+    let snapshot = PersistedIdentificationInputSnapshotSchema.parse(exact.read.inputSnapshot);
     const nodeId = exact.read.workItem.nodeId;
     const relationshipRow = await options.resultStore.readRelationshipResult({
       projectId: input.projectId,
@@ -2813,6 +2979,14 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         authorization: current,
       }),
     );
+    snapshot = await this.#withRuleSupplement({
+      snapshot,
+      inputSnapshotRef: input.inputSnapshotRef,
+      projectRuleSupplementRef:
+        reviewedSet.schemaVersion === "2" ? reviewedSet.projectRuleSupplementRef : undefined,
+      authorization: current,
+      requestId: input.reviewTaskRef.reference.entityId,
+    });
     if (
       !sameRef(relationshipPayload.inputSnapshotRef.reference, input.inputSnapshotRef.reference) ||
       !sameRef(relationshipPayload.workItemRef.reference, input.workItemRef.reference) ||
@@ -3047,9 +3221,24 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       ...(snapshot.schemaVersion === "2"
         ? {
             projectRuleSnapshot: snapshot.projectRuleSnapshot,
+            ruleRuntime: await this.#readRuleExecution({
+              snapshot: IdentificationInputSnapshotV2Schema.parse(exact.read.inputSnapshot),
+              inputSnapshotRef: input.inputSnapshotRef,
+              ...(reviewedSet.schemaVersion === "2" && reviewedSet.ruleFactSetRef
+                ? { ruleFactSetRef: reviewedSet.ruleFactSetRef }
+                : {}),
+              nodeId,
+              spatialScopeRefs: exact.read.workItem.spatialScopeRefs,
+              authorization: current,
+              requestId: input.reviewTaskRef.reference.entityId,
+            }),
+            ...(reviewedSet.schemaVersion === "2" && reviewedSet.projectRuleSupplementRef
+              ? { projectRuleSupplementRef: reviewedSet.projectRuleSupplementRef }
+              : {}),
             requiredRules: await options.shared!.readRules({
               snapshot,
               nodeId,
+              spatialScopeRefs: exact.read.workItem.spatialScopeRefs,
               authorization: current,
               requestId: input.reviewTaskRef.reference.entityId,
             }),
@@ -3125,9 +3314,28 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
           ? [
               reviewedRow.artifactRef,
               relationshipRow.artifactRef,
-              ...snapshot.projectRuleSnapshot.bindings.flatMap((binding) => [
+              ...(payload.schemaVersion === "2" && payload.ruleRuntime?.factSetRef
+                ? [payload.ruleRuntime.factSetRef]
+                : []),
+              ...(reviewedSet.schemaVersion === "2" && reviewedSet.projectRuleSupplementRef
+                ? [reviewedSet.projectRuleSupplementRef]
+                : []),
+              ...(snapshot.projectRuleSnapshot.schemaVersion === "2"
+                ? selectProjectRuleRuntimeContexts(
+                    snapshot.projectRuleSnapshot,
+                    {
+                      kind: "process-node",
+                      processModelReleaseRef: snapshot.processModelReleaseRef,
+                      nodeId,
+                    },
+                    exact.read.workItem.spatialScopeRefs,
+                  )
+                : snapshot.projectRuleSnapshot.bindings
+              ).flatMap((binding) => [
                 binding.documentRef,
-                binding.requiredManifestRef,
+                ...("requiredManifestRef" in binding
+                  ? [binding.requiredManifestRef]
+                  : binding.contexts.map((context) => context.requiredManifestRef)),
               ]),
             ]
           : [],

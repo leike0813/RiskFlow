@@ -16,6 +16,7 @@
  * 技术重试次数与退避只来自冻结 `retryPolicyRef`；动作 ID 与首次相同，attempt 单调增加。
  */
 import { GraphInterrupt, type LangGraphRunnableConfig } from "@langchain/langgraph";
+import { isDeepStrictEqual } from "node:util";
 
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
@@ -56,6 +57,7 @@ import {
   readCursor,
   readFrozenPolicyForRun,
   identificationAuthorizationFor,
+  factSetOfTask,
   toIdentificationGraphError,
   type IdentificationGraphPortsV1,
   type IdentificationGraphRunContextV1,
@@ -543,20 +545,15 @@ export const createIdentificationGraphRuntime = (
     )
       inconsistent();
     const taskRefs = [...checkpointState.agentTaskRefs];
-    if (stageResult?.stage === "I3") {
-      for (const taskRef of stageResult.agentTaskRefs) {
-        if (
-          !taskRefs.some(
-            (ref) =>
-              ref.reference.entityId === taskRef.reference.entityId &&
-              ref.reference.versionId === taskRef.reference.versionId,
-          )
-        )
-          taskRefs.push(taskRef);
-      }
-    }
-    if (cursor.lastWaitingRef?.kind === "retrieval-review-agent") {
-      const taskRef = cursor.lastWaitingRef.agentTaskRef;
+    const committedTaskRefs = [
+      ...(stageResult?.stage === "I3" ? stageResult.agentTaskRefs : []),
+      ...(cursor.ruleFactTaskRef ? [cursor.ruleFactTaskRef] : []),
+      ...(cursor.lastWaitingRef?.kind === "retrieval-review-agent" ||
+      cursor.lastWaitingRef?.kind === "rule-fact-extraction-agent"
+        ? [cursor.lastWaitingRef.agentTaskRef]
+        : []),
+    ];
+    for (const taskRef of committedTaskRefs) {
       if (
         !taskRefs.some(
           (ref) =>
@@ -576,6 +573,9 @@ export const createIdentificationGraphRuntime = (
       ...checkpointState,
       stage: cursor.stage,
       status: cursor.status,
+      projectRuleSupplementRef: cursor.projectRuleSupplementRef,
+      ruleFactSetRef: cursor.ruleFactSetRef,
+      ruleFactTaskRef: cursor.ruleFactTaskRef,
       inputSnapshotRef:
         snapshot?.resultKind === "input-snapshot"
           ? snapshot.inputSnapshotRef
@@ -650,7 +650,7 @@ export const createIdentificationGraphRuntime = (
       | {
           readonly kind: "recover";
           readonly state: IdentificationGraphStateV1;
-          readonly completedNode: IdentificationGraphStateV1["stage"];
+          readonly completedNode: IdentificationGraphStateV1["stage"] | "wait";
         };
     readonly stage: IdentificationGraphStateV1["stage"];
   }): Promise<IdentificationGraphStateV1> => {
@@ -702,6 +702,9 @@ export const createIdentificationGraphRuntime = (
     cursor.status === "running" ||
     cursor.stage !== state.stage ||
     cursor.status !== state.status ||
+    !isDeepStrictEqual(cursor.projectRuleSupplementRef, state.projectRuleSupplementRef) ||
+    !isDeepStrictEqual(cursor.ruleFactSetRef, state.ruleFactSetRef) ||
+    !isDeepStrictEqual(cursor.ruleFactTaskRef, state.ruleFactTaskRef) ||
     (cursor.lastStageResultRef !== undefined &&
       (cursor.lastStageResultRef.reference.entityId !==
         state.lastStageResultRef?.reference.entityId ||
@@ -814,7 +817,25 @@ export const createIdentificationGraphRuntime = (
     });
     return await runGraph({
       run: input.run,
-      graphInput: { kind: "recover", state: rebuilt, completedNode: input.state.stage },
+      graphInput: {
+        kind: "recover",
+        state: rebuilt,
+        completedNode:
+          input.cursor.status === "running" &&
+          input.cursor.stage === "I3" &&
+          ((input.state.waitingRef?.kind === "project-rule-check" &&
+            input.cursor.projectRuleSupplementRef !== undefined &&
+            !isDeepStrictEqual(
+              input.cursor.projectRuleSupplementRef,
+              input.state.projectRuleSupplementRef,
+            )) ||
+            (input.state.waitingRef?.kind === "agent-task" &&
+              input.state.waitingRef.agentTaskRef.taskType === "rule-fact-extraction" &&
+              input.cursor.ruleFactSetRef !== undefined &&
+              !isDeepStrictEqual(input.cursor.ruleFactSetRef, input.state.ruleFactSetRef)))
+            ? "wait"
+            : input.state.stage,
+      },
       stage: input.cursor.stage,
     });
   };
@@ -967,7 +988,8 @@ export const createIdentificationGraphRuntime = (
         if (
           task === undefined ||
           task.state.status !== "terminal-failure" ||
-          taskRef.taskType !== "retrieval-review" ||
+          (taskRef.taskType !== "retrieval-review" &&
+            taskRef.taskType !== "rule-fact-extraction") ||
           taskRef.triggerMode !== "embedded" ||
           sha256CanonicalJson(task.envelope.agentTaskRef) !== sha256CanonicalJson(taskRef) ||
           sha256CanonicalJson(task.state.agentTaskRef) !== sha256CanonicalJson(taskRef) ||
@@ -1042,13 +1064,46 @@ export const createIdentificationGraphRuntime = (
           occurredAt: options.now().toISOString(),
         });
       }
+      if (command.resumeCause.kind === "rule-facts-available") {
+        const cause = command.resumeCause;
+        const task = await ports.agentTaskReader.getTask(cause.agentTaskRef);
+        const waiting = cursorBefore.lastWaitingRef;
+        const alreadyAccepted = isDeepStrictEqual(cursorBefore.ruleFactSetRef, cause.factSetRef);
+        if (
+          !task ||
+          cause.agentTaskRef.taskType !== "rule-fact-extraction" ||
+          cause.agentTaskRef.triggerMode !== "embedded" ||
+          !isDeepStrictEqual(task.envelope.agentTaskRef, cause.agentTaskRef) ||
+          !isDeepStrictEqual(task.state.agentTaskRef, cause.agentTaskRef) ||
+          task.envelope.projectId !== command.projectId ||
+          task.envelope.actorId !== command.actorId ||
+          !isDeepStrictEqual(task.envelope.parentRunRef, command.runRef) ||
+          !isDeepStrictEqual(cursorBefore.ruleFactTaskRef, cause.agentTaskRef) ||
+          (!alreadyAccepted &&
+            (waiting?.kind !== "rule-fact-extraction-agent" ||
+              !isDeepStrictEqual(waiting.agentTaskRef, cause.agentTaskRef) ||
+              !isDeepStrictEqual(factSetOfTask(task), cause.factSetRef)))
+        ) {
+          throw runFailure({
+            stage: cursorBefore.stage,
+            code: "BUSINESS_BLOCKED",
+            retryable: false,
+            detailCode: "rule-fact-result-unavailable",
+            occurredAt: options.now().toISOString(),
+          });
+        }
+      }
       const replayed = await recordCommandReceipt({
         ports,
         projectId: command.projectId,
         actorId: command.actorId,
         commandId: command.commandId,
         idempotencyKey: command.idempotencyKey,
-        commandKind: "identification-graph.resume",
+        commandKind:
+          command.resumeCause.kind === "project-rule-checks-ready" ||
+          command.resumeCause.kind === "rule-facts-available"
+            ? "identification-graph.resume-requested"
+            : "identification-graph.resume",
         issuedAt: command.issuedAt,
         authorization: authorized,
         payload: {
@@ -1061,6 +1116,17 @@ export const createIdentificationGraphRuntime = (
             : {}),
           ...(command.resumeCause.kind === "review-resolved"
             ? { reviewDecisionRef: command.resumeCause.reviewDecisionRef }
+            : {}),
+          ...(command.resumeCause.kind === "project-rule-checks-ready"
+            ? "selections" in command.resumeCause
+              ? { selections: [...command.resumeCause.selections] }
+              : { supplementRef: command.resumeCause.supplementRef }
+            : {}),
+          ...(command.resumeCause.kind === "rule-facts-available"
+            ? {
+                agentTaskRef: command.resumeCause.agentTaskRef,
+                factSetRef: command.resumeCause.factSetRef,
+              }
             : {}),
         },
         resultRef: command.runRef,
@@ -1238,8 +1304,13 @@ export const createIdentificationGraphRuntime = (
       } else if (
         ((command.resumeCause.kind === "agent-task-completed" ||
           command.resumeCause.kind === "agent-task-failed") &&
-          waiting.kind !== "retrieval-review-agent") ||
-        (command.resumeCause.kind === "review-resolved" && waiting.kind !== "human-review")
+          waiting.kind !== "retrieval-review-agent" &&
+          waiting.kind !== "rule-fact-extraction-agent") ||
+        (command.resumeCause.kind === "rule-facts-available" &&
+          waiting.kind !== "rule-fact-extraction-agent") ||
+        (command.resumeCause.kind === "review-resolved" && waiting.kind !== "human-review") ||
+        (command.resumeCause.kind === "project-rule-checks-ready" &&
+          waiting.kind !== "project-rule-check")
       ) {
         throw runFailure({
           stage: expected.stage,
@@ -1250,12 +1321,11 @@ export const createIdentificationGraphRuntime = (
         });
       } else if (
         (command.resumeCause.kind === "agent-task-completed" ||
-          command.resumeCause.kind === "agent-task-failed") &&
-        (waiting.kind !== "retrieval-review-agent" ||
-          waiting.agentTaskRef.reference.entityId !==
-            command.resumeCause.agentTaskRef.reference.entityId ||
-          waiting.agentTaskRef.reference.versionId !==
-            command.resumeCause.agentTaskRef.reference.versionId)
+          command.resumeCause.kind === "agent-task-failed" ||
+          command.resumeCause.kind === "rule-facts-available") &&
+        ((waiting.kind !== "retrieval-review-agent" &&
+          waiting.kind !== "rule-fact-extraction-agent") ||
+          !isDeepStrictEqual(waiting.agentTaskRef, command.resumeCause.agentTaskRef))
       ) {
         throw runFailure({
           stage: expected.stage,

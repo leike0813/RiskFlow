@@ -734,6 +734,36 @@ export class PostgresKnowledgeGovernanceAdapter {
   }
 
   /** 编制输入只能冻结本定义的精确当前发布，沿用原修订基线检查。 */
+  async readCurrentCompilationRelease(input: {
+    projectId: string;
+    requestId: string;
+    definitionType: "process-model" | "project-rule-set" | "structured-scoring-rule";
+    subjectKey: string;
+    authorization: AuthorizationContextV1;
+  }) {
+    await this.#verifyAuthorization(
+      input.authorization,
+      input.projectId,
+      input.requestId,
+      "knowledge-modeling.governance-read",
+    );
+    const row = await this.#db
+      .selectFrom("business.knowledge_definitions")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("definition_type", "=", input.definitionType)
+      .where("subject_key", "=", input.subjectKey)
+      .executeTakeFirst();
+    if (!row) return undefined;
+    const facts = await this.#releaseFacts(
+      this.#db,
+      input.projectId,
+      definitionFromRow(row).definitionRef.reference.entityId,
+    );
+    return this.#currentRelease(facts.releases, facts.decisions, this.#now().toISOString())
+      ?.releaseRef;
+  }
+
   async readCompilationPublicationBase(input: {
     projectId: string;
     requestId: string;

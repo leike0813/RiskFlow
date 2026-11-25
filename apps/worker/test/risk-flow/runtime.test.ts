@@ -1240,6 +1240,64 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       ],
     });
 
+  it.each(["facts", "checks"])("父图向原评估子运行转交规则恢复：%s", async (kind) => {
+    const taskRef = AgentTaskRefV1Schema.parse({
+      ...scoringAgentTaskRef(),
+      taskType: "rule-fact-extraction",
+    });
+    const inputSnapshotRef = {
+      kind: "assessment-input-snapshot" as const,
+      reference: { entityId: "ra-input", versionId: "1" },
+    };
+    const artifactRef = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "ra-facts", versionId: `sha256:${"a".repeat(64)}` },
+    };
+    const waiting: WaitingRefV1 =
+      kind === "facts"
+        ? { kind: "agent-task", agentTaskRef: taskRef }
+        : { kind: "project-rule-check", inputSnapshotRef };
+    const cause: ResumeCauseV1 =
+      kind === "facts"
+        ? { kind: "rule-facts-available", agentTaskRef: taskRef, factSetRef: artifactRef }
+        : {
+            kind: "project-rule-checks-ready",
+            selections: [
+              {
+                requiredManifestRef: artifactRef,
+                ruleRef: { entityId: "rule", versionId: "1" },
+                checkRefs: [{ entityId: "check", versionId: "1" }],
+              },
+            ],
+          };
+    const run = assessmentRunCommandFor(`ra-rules-${kind}`);
+    const { started, child, childState, resumed, original } = await startWaitingOnAssessmentTask({
+      run,
+      waiting: () => waiting,
+    });
+    try {
+      const result = await harness.riskFlowRuntime.workflowPort.resumeRun(
+        publicResumeCommandFor({
+          runRef: run.runRef,
+          stateVersion: started.runVersionId,
+          key: `ra-rules-${kind}`,
+          resumeCause: cause,
+        }),
+      );
+      expect(result.kind).toBe("waiting");
+      expect(resumed).toHaveBeenCalledOnce();
+      expect(resumed.mock.calls[0]?.[0]).toMatchObject({
+        runRef: child.runRef,
+        expectedRunVersionId: childState!.runVersionId,
+        resumeCause: cause,
+      });
+    } finally {
+      harness.assessment.runtime.resume = original;
+      harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+      harness.assessment.commands.length = 0;
+    }
+  });
+
   it("IP06 父图评估复核等待按等待运行事实接收决定并转交原复核任务", async () => {
     const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
       kind: "review-decision",
@@ -2748,6 +2806,96 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       expect(state?.lastWaitingRef).toBeUndefined();
       expect(state?.resultRef).toBeDefined();
       expect(harness.assessment.commands).toHaveLength(assessmentBefore);
+    },
+    120_000,
+  );
+
+  it.each(["checks", "facts"] as const)(
+    "规则补充经公开恢复传到原C24子运行，其他等待不能借用：%s",
+    async (kind) => {
+      const taskRef = {
+        ...completedAgentTaskResultFixture().agentTaskRef,
+        taskType: "rule-fact-extraction" as const,
+      };
+      const { run, stateVersion } = await startWaitingOnIdentificationTask({
+        key: `project-rule-supplement-${kind}`,
+        waitingFor: () =>
+          kind === "facts"
+            ? { kind: "agent-task", agentTaskRef: taskRef }
+            : {
+                kind: "project-rule-check",
+                inputSnapshotRef: {
+                  kind: "identification-input-snapshot",
+                  reference: { entityId: "original-input", versionId: "1" },
+                },
+                workItemRefs: [
+                  {
+                    kind: "identification-work-item",
+                    reference: { entityId: "original-work", versionId: "1" },
+                  },
+                ],
+              },
+      });
+      const cause =
+        kind === "facts"
+          ? {
+              kind: "rule-facts-available" as const,
+              agentTaskRef: taskRef,
+              factSetRef: {
+                kind: "content-artifact" as const,
+                reference: { entityId: "partial-facts", versionId: `sha256:${"a".repeat(64)}` },
+              },
+            }
+          : {
+              kind: "project-rule-checks-ready" as const,
+              selections: [
+                {
+                  requiredManifestRef: {
+                    kind: "content-artifact" as const,
+                    reference: {
+                      entityId: "original-required",
+                      versionId: `sha256:${"a".repeat(64)}`,
+                    },
+                  },
+                  ruleRef: { entityId: "rule", versionId: "1" },
+                  checkRefs: [{ entityId: "check", versionId: "1" }],
+                },
+              ],
+            };
+      const command = publicResumeCommandFor({
+        runRef: run.runRef,
+        stateVersion,
+        key: `rule-check-resume-${kind}`,
+        resumeCause: cause,
+      });
+      expect(await harness.riskFlowRuntime.workflowPort.resumeRun(command)).toMatchObject({
+        kind: "succeeded",
+      });
+      expect(harness.identification.resumes).toHaveLength(1);
+      const child = harness.identification.resumes[0]!;
+      expect(child.resumeCause).toEqual(cause);
+      expect(child.runRef).toEqual(harness.identification.startOutcomes.at(-1)!.state.runRef);
+      const other = await startWaitingOnIdentificationTask({
+        key: `wrong-rule-check-wait-${kind}`,
+        waitingFor: () => ({
+          kind: "knowledge-preparation",
+          knowledgePreparationTaskRef: {
+            kind: "knowledge-preparation-task",
+            reference: { entityId: "other-wait", versionId: "1" },
+          },
+        }),
+      });
+      expect(
+        await harness.riskFlowRuntime.workflowPort.resumeRun(
+          publicResumeCommandFor({
+            runRef: other.run.runRef,
+            stateVersion: other.stateVersion,
+            key: `wrong-rule-check-${kind}`,
+            resumeCause: cause,
+          }),
+        ),
+      ).toMatchObject({ kind: "failed" });
+      expect(harness.identification.resumes).toHaveLength(0);
     },
     120_000,
   );

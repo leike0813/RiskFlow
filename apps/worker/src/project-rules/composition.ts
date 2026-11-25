@@ -132,6 +132,7 @@ export const createProjectRuleCompilationComposition = (options: {
     authorization: AuthorizationContextV1;
     purposeCode: string;
     parentArtifactRefs: ContentArtifactRefV1[];
+    issuedAt?: string;
   }): Promise<ContentArtifactRefV1>;
   readSource(input: {
     source: RuleCompilationManifestV1["sources"][number];
@@ -523,6 +524,7 @@ export const createProjectRuleCompilationComposition = (options: {
             projectId: task.envelope.projectId,
             requestId: `${task.envelope.commandId}:${candidate.candidateVersion}:${purposeCode}`,
             authorization: result.authorization,
+            issuedAt: result.frozen.createdAt,
             purposeCode,
             parentArtifactRefs: [result.frozen.inputManifestRef],
           });
@@ -762,6 +764,7 @@ export const createProjectRuleCompilationComposition = (options: {
         projectId: command.projectId,
         requestId: `${command.commandId}:entry`,
         authorization,
+        issuedAt: command.issuedAt,
         purposeCode: "knowledge-modeling.project-rule-entry",
         parentArtifactRefs: [command.payload.inputManifestRef],
       });
@@ -782,24 +785,32 @@ export const createProjectRuleCompilationComposition = (options: {
         userRequest: command.payload.userRequest,
       });
       const previousTask = frozen.previousTaskRef
-        ? await options.tasks.getTask(frozen.previousTaskRef) : undefined;
-      if (frozen.previousTaskRef && (!previousTask ||
-        previousTask.envelope.projectId !== command.projectId ||
-        !isDeepStrictEqual(previousTask.envelope.agentTaskRef, frozen.previousTaskRef)))
+        ? await options.tasks.getTask(frozen.previousTaskRef)
+        : undefined;
+      if (
+        frozen.previousTaskRef &&
+        (!previousTask ||
+          previousTask.envelope.projectId !== command.projectId ||
+          !isDeepStrictEqual(previousTask.envelope.agentTaskRef, frozen.previousTaskRef))
+      )
         throw new TypeError("RULE_COMPILATION_PREVIOUS_TASK_UNAVAILABLE");
       const frozenInputRef = await options.putJson({
         value: frozen,
         projectId: command.projectId,
         requestId,
         authorization,
+        issuedAt: command.issuedAt,
         purposeCode: "knowledge-modeling.project-rule-input-snapshot",
         parentArtifactRefs: [
           command.payload.inputManifestRef,
           ...preparation.feedbackRefs,
           ...(command.payload.baseDraftRef ? [command.payload.baseDraftRef] : []),
-          ...(previousTask ? [ContentArtifactRefV1Schema.parse(previousTask.envelope.frozenInputRef)] : []),
+          ...(previousTask
+            ? [ContentArtifactRefV1Schema.parse(previousTask.envelope.frozenInputRef)]
+            : []),
           ...(previousTask?.execution?.currentProjectionRef
-            ? [ContentArtifactRefV1Schema.parse(previousTask.execution.currentProjectionRef)] : []),
+            ? [ContentArtifactRefV1Schema.parse(previousTask.execution.currentProjectionRef)]
+            : []),
         ],
       });
       const taskCommandId = `${command.commandId}:task`;
@@ -892,6 +903,7 @@ export const createProjectRuleCompilationComposition = (options: {
             projectId: task.envelope.projectId,
             requestId: `${task.envelope.commandId}:failed:${purposeCode}`,
             authorization: loaded.authorization,
+            issuedAt: loaded.frozen.createdAt,
             purposeCode,
             parentArtifactRefs: [loaded.frozen.inputManifestRef],
           });
@@ -1009,6 +1021,7 @@ export const createProjectRuleCompilationComposition = (options: {
           projectId: task.envelope.projectId,
           requestId: `${task.envelope.commandId}:${candidate.candidateVersion}:${purposeCode}`,
           authorization: result.authorization,
+          issuedAt: result.frozen.createdAt,
           purposeCode,
           parentArtifactRefs: [result.frozen.inputManifestRef],
         });
@@ -1025,6 +1038,7 @@ export const createProjectRuleCompilationComposition = (options: {
         projectId: task.envelope.projectId,
         requestId: `${task.envelope.commandId}:${candidate.candidateVersion}:draft-validation`,
         authorization: result.authorization,
+        issuedAt: result.frozen.createdAt,
         purposeCode: "knowledge-modeling.project-rule-validation",
         parentArtifactRefs: [result.frozen.inputManifestRef],
       });

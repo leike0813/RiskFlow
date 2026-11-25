@@ -9,6 +9,12 @@
  * 管理密码只出现在调用参数里，不进入任何缓存、冻结命令表或 store。
  */
 import {
+  AgentDomainReviewReferenceV1Schema,
+  type AgentDomainReviewReferenceV1,
+  ProjectionResultItemV1Schema,
+  type ProjectionResultItemV1,
+} from "@riskflow/contracts/ports";
+import {
   C09HttpError,
   clientError,
   getRaw,
@@ -414,6 +420,7 @@ export interface AgentTaskDetailView {
   readonly budget: AgentBudgetView;
   readonly actions: readonly ActionAvailabilityView[];
   readonly currentProposal?: AgentProposalSummaryView;
+  readonly domainReview?: AgentDomainReviewReferenceV1;
   readonly resultRef?: KindRef;
   readonly safeError?: {
     readonly code: string;
@@ -456,6 +463,9 @@ export const readAgentTaskDetail = async (
       ? {}
       : { currentProposal: asProposalSummary(result.currentProposal) }),
     ...(result.resultRef === undefined ? {} : { resultRef: asKindRef(result.resultRef) }),
+    ...(result.domainReview === undefined
+      ? {}
+      : { domainReview: AgentDomainReviewReferenceV1Schema.parse(result.domainReview) }),
     ...(safeError === undefined
       ? {}
       : {
@@ -906,6 +916,7 @@ export interface ReportPreviewView {
   readonly sourceRef: KindRef;
   readonly queryType: string;
   readonly itemCount: number;
+  readonly ruleFacts?: readonly Extract<ProjectionResultItemV1, { kind: "report-fact" }>[];
   readonly scope: {
     readonly projectRevisionRef: KindRef;
     readonly spatialScopeRefs: readonly KindRef[];
@@ -942,6 +953,13 @@ export const readReportPreview = async (
     sourceRef: asKindRef(result.sourceRef),
     queryType: asString(result.queryType),
     itemCount: asArray(result.items).length,
+    ruleFacts: asArray(result.items).flatMap((item) => {
+      const record = asRecord(item);
+      if (record.kind !== "report-fact" || record.projectRuleBases === undefined) return [];
+      const parsed = ProjectionResultItemV1Schema.safeParse(record);
+      if (!parsed.success || parsed.data.kind !== "report-fact") throw drift();
+      return [parsed.data];
+    }),
     scope: {
       projectRevisionRef: asKindRef(scope.projectRevisionRef),
       spatialScopeRefs: asArray(scope.spatialScopeRefs).map(asKindRef),
@@ -1128,6 +1146,19 @@ export interface SystemAccountView {
   readonly displayName: string;
   readonly status: string;
   readonly passwordChangeRequired: boolean;
+  readonly materialLibraryAccess?: SystemMaterialLibraryAccessView;
+}
+
+/**
+ * 公共资料维护资格（design D-02）：管理员默认继承与普通账号显式授予分别显示。
+ *
+ * `inherited` 为真时资格来自系统管理员身份，页面不得据此伪造撤销默认权。
+ */
+export interface SystemMaterialLibraryAccessView {
+  readonly canMaintain: boolean;
+  readonly inherited: boolean;
+  /** 显式授予记录的精确修订；尚无授予记录时缺席，首次提交用 `none`。 */
+  readonly revisionRef?: VersionRef;
 }
 
 export interface SystemProjectView {
@@ -1166,6 +1197,15 @@ const administrationQuery = async (
   return asRecord(body.result);
 };
 
+const asMaterialLibraryAccess = (value: unknown): SystemMaterialLibraryAccessView => {
+  const record = asRecord(value);
+  return {
+    canMaintain: asBoolean(record.canMaintain),
+    inherited: asBoolean(record.inherited),
+    ...(record.revisionRef === undefined ? {} : { revisionRef: asVersionRef(record.revisionRef) }),
+  };
+};
+
 export const listSystemAccounts = async (
   signal?: AbortSignal,
 ): Promise<readonly SystemAccountView[]> => {
@@ -1179,6 +1219,9 @@ export const listSystemAccounts = async (
       displayName: asString(record.displayName),
       status: asString(record.status),
       passwordChangeRequired: asBoolean(record.passwordChangeRequired),
+      ...(record.materialLibraryAccess === undefined
+        ? {}
+        : { materialLibraryAccess: asMaterialLibraryAccess(record.materialLibraryAccess) }),
     };
   });
 };
@@ -1404,6 +1447,29 @@ export const prepareReviseSystemMembership = (input: {
       roles: input.roles,
       spatialScopeRefs: input.spatialScopeRefs,
       status: input.status,
+    },
+    input.commandId,
+  );
+
+/**
+ * 公共资料维护资格授予／撤销（design D-02）。
+ *
+ * expectedVersion 沿原语义：尚无授予记录时为 `none`，已有记录用其精确修订；
+ * canMaintain 为真表示授予，为假表示撤销。授权身份由服务端注入，客户端不提交。
+ */
+export const prepareReviseMaterialLibraryGrant = (input: {
+  readonly accountId: string;
+  readonly canMaintain: boolean;
+  readonly expectedVersion: VersionRef | "none";
+  readonly commandId?: string;
+}): PreparedAdministrationCommandV1 =>
+  prepareAdministrationCommand(
+    "revise-material-library-grant",
+    {
+      kind: "revise-material-library-grant",
+      expectedVersion: input.expectedVersion,
+      accountId: input.accountId,
+      canMaintain: input.canMaintain,
     },
     input.commandId,
   );

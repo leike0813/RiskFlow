@@ -447,7 +447,7 @@ export const RetrievalHybridQueryResultV1Schema = z.strictObject({
   fused: z.array(RetrievalFusedHitV1Schema),
   denseRoute: z.array(RetrievalRouteHitV1Schema),
   bm25Route: z.array(RetrievalRouteHitV1Schema),
-  /** 服务端 RRF 请求自身的墙钟耗时；p95 以该样本计量。 */
+  /** 双路并行召回至确定性融合完成的墙钟耗时；p95 以该样本计量。 */
   fusedQueryDurationMs: z.number().finite().nonnegative(),
 });
 export type RetrievalHybridQueryResultV1 = z.infer<typeof RetrievalHybridQueryResultV1Schema>;

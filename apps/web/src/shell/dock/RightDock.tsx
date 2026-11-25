@@ -17,7 +17,7 @@ export type DockTabV1 = Exclude<DockPanelV1, "closed">;
 export type DockContributionV1 =
   | Readonly<{ kind: "forbidden" }>
   | Readonly<{ kind: "unavailable" }>
-  | Readonly<{ kind: "ready"; slot: () => ReactNode }>;
+  | Readonly<{ kind: "ready"; slot: () => ReactNode; focusKey?: string }>;
 
 export type TodoContributionV1 = DockContributionV1;
 export type AgentContributionV1 = DockContributionV1;

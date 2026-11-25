@@ -10,7 +10,7 @@ import {
   type ProjectWorkspaceAccessReadSuccessV1,
   type SpatialBusinessRevisionV1,
 } from "@riskflow/contracts/engineering-workspace";
-import { clientError, postRaw, unwrapQueryResult } from "./client.js";
+import { clientError, nextCommandId, postRaw, unwrapQueryResult } from "./client.js";
 import { MemberProjectPageV1Schema } from "@riskflow/contracts/ports";
 
 export const readMemberProjects = async (cursor?: string, signal?: AbortSignal) => {
@@ -262,7 +262,7 @@ export const prepareEngineeringWorkspaceRevision = (
 ): PreparedEngineeringWorkspaceRevisionV1 => {
   const parsed = EngineeringWorkspaceCommandPayloadV1Schema.safeParse(payload);
   if (!parsed.success) throw clientError("CONTRACT_INVALID");
-  const id = commandId ?? nextId("revision");
+  const id = commandId ?? nextCommandId(projectId, "workspace-revision");
   return Object.freeze({
     projectId,
     commandId: id,
@@ -364,7 +364,7 @@ export const prepareWorkspaceAccessCommand = (
 ): PreparedWorkspaceAccessCommandV1 => {
   const parsed = ProjectWorkspaceAccessCommandPayloadV1Schema.safeParse(payload);
   if (!parsed.success) throw clientError("CONTRACT_INVALID");
-  const id = commandId ?? nextId("access");
+  const id = commandId ?? nextCommandId(projectId, "workspace-access");
   return Object.freeze({
     projectId,
     commandId: id,

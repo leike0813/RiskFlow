@@ -129,6 +129,22 @@ export const NormalizedMonitoringDeliveryV1Schema = z
   });
 export type NormalizedMonitoringDeliveryV1 = z.infer<typeof NormalizedMonitoringDeliveryV1Schema>;
 
+/** 公开交付入口只收真实观测；手工录入主体及时间由服务端登记。 */
+export const MonitoringDeliveryCommandV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  commandId: IdentifierSchema,
+  idempotencyKey: IdentifierSchema,
+  issuedAt: IsoDateTimeSchema,
+  delivery: z.strictObject({
+    ...NormalizedMonitoringDeliveryV1Schema.shape,
+    sourceRef: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("manual") }),
+      MonitoringDeliverySourceV1Schema.options[2],
+    ]),
+  }),
+});
+export type MonitoringDeliveryCommandV1 = z.infer<typeof MonitoringDeliveryCommandV1Schema>;
+
 export const MonitoringDeliveryReceiptV1Schema = z.strictObject({
   deliveryRef: MonitoringDeliveryRefV1Schema,
   sourceRef: MonitoringDeliverySourceV1Schema,

@@ -9,6 +9,8 @@ import { useEngineering, usePageQuery, useProjectPath, type PageState } from "..
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
+import { ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
+import { RuleFactsReview } from "./RuleFactsReview";
 import {
   asContractReference,
   prepareReviewDecision,
@@ -68,6 +70,11 @@ export interface ReviewDecisionOption {
  * 不归并为通用「原样通过」，也不扩张契约分支。
  */
 const REVIEW_DECISION_OPTIONS: Readonly<Record<string, readonly ReviewDecisionOption[]>> = {
+  "rule-facts": [
+    { kind: "approve-candidate", label: "接受事实候选", requiresCandidateRef: false },
+    { kind: "approve-revised-candidate", label: "批准修订事实", requiresCandidateRef: true },
+    { kind: "return-for-revision", label: "退回修订", requiresCandidateRef: false },
+  ],
   "assessment-scoring": [
     { kind: "approve-candidate", label: "接受评分候选", requiresCandidateRef: false },
     { kind: "approve-revised-candidate", label: "批准修订评分", requiresCandidateRef: true },
@@ -115,7 +122,7 @@ const reasonCodeFor = (kind: string): string =>
       : "review-approve";
 
 const candidateKindFor = (reviewType: string): string => {
-  if (reviewType === "assessment-scoring") return "content-artifact";
+  if (reviewType === "assessment-scoring" || reviewType === "rule-facts") return "content-artifact";
   if (reviewType === "identification-group") return "identification-candidate-set";
   if (reviewType === "response-candidate") return "recommendation-candidate";
   throw new Error(`复核类型 ${reviewType} 没有候选集引用形态`);
@@ -750,6 +757,7 @@ export function CalibrationValidationPanel({
 }
 
 export function ReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
+  if (props.detail.reviewType === "rule-facts") return <RuleFactReviewTaskBody {...props} />;
   if (props.detail.reviewType === "assessment-scoring") {
     return <AssessmentScoringReviewTaskBody {...props} />;
   }
@@ -759,6 +767,31 @@ export function ReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0
     <IdentificationReviewTaskBody {...props} />
   ) : (
     <ReviewTaskBodyContent {...props} />
+  );
+}
+
+function RuleFactReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
+  const [revised, setRevised] = useState<{ candidate: KindRef; revision: KindRef }>();
+  const [params] = useSearchParams();
+  const selected =
+    revised &&
+    revised.revision.reference.entityId === params.get("factRevision") &&
+    revised.revision.reference.versionId === params.get("factRevisionVersion");
+  const detail = { ...props.detail, revisedCandidateRefs: selected ? [revised.candidate] : [] };
+  return (
+    <>
+      <RuleFactsReview
+        target={{
+          kind: "review",
+          reviewTaskRef: ReviewTaskRefV1Schema.parse(props.detail.reviewTaskRef),
+        }}
+        availability={decideAvailability(props.detail, [REVIEW_DECIDE_BRANCH])}
+        onRevised={(candidate, revision) =>
+          setRevised(candidate && revision ? { candidate, revision } : undefined)
+        }
+      />
+      <ReviewTaskBodyContent {...props} detail={detail} />
+    </>
   );
 }
 

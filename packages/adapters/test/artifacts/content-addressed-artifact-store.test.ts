@@ -681,6 +681,18 @@ describe("content-addressed artifact store", () => {
       const publicRead = await fixture.store.open(publicRequest);
       expect(await collect(publicRead.content)).toEqual(body);
       await publicRead.completed;
+      const fromProject = {
+        ...readRequest("public-from-project", publicOriginal.artifactRef),
+        materialAccessDecisions: [readDecision],
+      };
+      const projectRead = await fixture.store.open(fromProject);
+      expect(await collect(projectRead.content)).toEqual(body);
+      await projectRead.completed;
+      await expect(
+        fixture.store.open(
+          readRequest("public-without-material-access", publicOriginal.artifactRef),
+        ),
+      ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
       const unpublished = await fixture.store.put(
         ArtifactPutCommandV1Schema.parse({
           ...putCommand("material-unpublished"),

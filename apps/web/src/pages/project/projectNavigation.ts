@@ -7,6 +7,7 @@
 export const PROJECT_NAVIGATION_ITEMS_V1 = [
   { to: "/projects/documents", label: "资料" },
   { to: "/projects/monitoring", label: "监测" },
+  { to: "/projects/rules", label: "工程规则" },
   { to: "/projects/spatial-scopes", label: "工程上下文" },
   { to: "/projects/members", label: "成员" },
   { to: "/projects/opening", label: "开通" },

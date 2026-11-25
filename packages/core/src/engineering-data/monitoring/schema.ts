@@ -29,7 +29,15 @@ import {
   type AuthorizationContextV1,
   type SourceIngestionWorkspaceRefV1,
 } from "@riskflow/contracts/ports";
-import { MonitoringIndicatorSchema } from "@riskflow/contracts/vocabulary";
+import {
+  MonitoringIndicatorSchema,
+  MonitoringFeatureTypeV1Schema,
+  type MonitoringFeatureTypeV1,
+} from "@riskflow/contracts/vocabulary";
+export {
+  MonitoringFeatureTypeV1Schema,
+  type MonitoringFeatureTypeV1,
+} from "@riskflow/contracts/vocabulary";
 import {
   MonitoringSampleVersionRefV1Schema,
   SourceIngestionBaselineResultV1Schema,
@@ -527,14 +535,6 @@ export const MonitoringAlignedPointV1Schema = z
     }
   });
 export type MonitoringAlignedPointV1 = z.infer<typeof MonitoringAlignedPointV1Schema>;
-
-export const MonitoringFeatureTypeV1Schema = z.enum([
-  "short-term-slope",
-  "acceleration",
-  "dominant-frequency",
-  "anomaly-score",
-]);
-export type MonitoringFeatureTypeV1 = z.infer<typeof MonitoringFeatureTypeV1Schema>;
 
 export const MonitoringFeatureStatusV1Schema = z.enum(["available", "unavailable"]);
 export type MonitoringFeatureStatusV1 = z.infer<typeof MonitoringFeatureStatusV1Schema>;

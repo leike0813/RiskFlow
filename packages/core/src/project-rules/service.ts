@@ -5,6 +5,7 @@ import {
   type AuthorizationContextV1,
   type KnowledgeReleaseRefV1,
   type ContentArtifactRefV1,
+  ProjectRevisionRefV1Schema,
 } from "@riskflow/contracts/ports";
 import {
   ProjectRuleSetDocumentV1Schema,
@@ -31,13 +32,36 @@ import {
   type RuleCompilationCandidateV1,
   type RuleCompilationIncrementV1,
   type ProjectRuleValidationResultV1,
+  ProjectRuleRuntimeSnapshotV2Schema,
+  ProjectRuleRuntimeContextIdentityV1Schema,
+  ProjectRuleRequiredManifestV2Schema,
+  ManualRuleCheckV2Schema,
+  RuleRuntimeTargetV1Schema,
+  type ProjectRuleRuntimeSnapshotV2,
+  type ProjectRuleRequiredManifestV2,
+  type ProjectRuleRuntimeContextIdentityV1,
+  type RuleRuntimeTargetV1,
+  type ManualRuleCheckV2,
+  type ProjectRuleMemberV1,
+  type RuleRuntimeSubjectV1,
+  type ProjectRuleRuntimeMemberV2,
+  ProjectRuleRuntimeSupplementV1Schema,
+  type ProjectRuleRuntimeSupplementV1,
 } from "@riskflow/contracts/project-rules";
 import type { ApplicabilityMetadata, StructuredScoringRule } from "@riskflow/contracts/records";
-import { IsoDateTimeSchema, VersionReferenceSchema } from "@riskflow/contracts/common";
+import {
+  IdentifierSchema,
+  IsoDateTimeSchema,
+  VersionReferenceSchema,
+} from "@riskflow/contracts/common";
 import type { ProjectRuleScoringMemberReaderV1, PublishedProjectRuleDocumentV1 } from "./ports.js";
 import { projectRuleScoringKey, validateProjectRuleDocument } from "./validation.js";
 import type { RuleEvaluationMethodRegistration } from "./evaluation.js";
 import type { VersionReference } from "@riskflow/contracts/common";
+import { canonicalJson } from "../persistence/canonical-json.js";
+
+export const PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1 =
+  "knowledge-modeling.project-rule-runtime-supplement";
 import {
   AgentTaskDefinitionMetadataV1Schema,
   AgentTaskBudgetPolicySchema,
@@ -574,6 +598,19 @@ const selectProjectRulePublication = (input: ProjectRulePublicationSelection) =>
   return { kind: "selected" as const, publication: eligible[0]! };
 };
 
+const applicableRuntimeMembers = (
+  document: ProjectRuleSetDocumentV1,
+  scopeId: string,
+  applicability: ApplicabilityMetadata,
+) =>
+  document.members.filter(
+    (member) =>
+      member.scopeIds.includes(scopeId) &&
+      Object.entries(member.applicability).every(([dimension, values]) =>
+        values.includes(applicability[dimension as keyof ApplicabilityMetadata]),
+      ),
+  );
+
 /** 正式必需成员按范围和适用性完整选取，不消费检索排名。 */
 export const resolveProjectRuleRuntimeScope = (
   input: ProjectRulePublicationSelection & {
@@ -587,13 +624,7 @@ export const resolveProjectRuleRuntimeScope = (
   if (selected.kind === "blocked") return selected;
   const publication = selected.publication;
   const document = ProjectRuleSetDocumentV1Schema.parse(publication.document);
-  const members = document.members.filter(
-    (member) =>
-      member.scopeIds.includes(input.scopeId) &&
-      Object.entries(member.applicability).every(([dimension, values]) =>
-        values.includes(input.applicability[dimension as keyof ApplicabilityMetadata]),
-      ),
-  );
+  const members = applicableRuntimeMembers(document, input.scopeId, input.applicability);
   const requiredManifest = ProjectRuleRequiredManifestV1Schema.parse({
     schemaVersion: "1",
     projectId: input.projectId,
@@ -720,6 +751,474 @@ export const prepareProjectRuleRuntimeSnapshot = async (
     readiness: ProjectRuleReadinessResultV1Schema.parse({
       scopes: resolved.flatMap((result) => result.manualReadiness.scopes),
     }),
+  };
+};
+
+export type ProjectRuleRuntimePreparationV2 = Omit<
+  ProjectRuleRuntimeSnapshotV2,
+  "schemaVersion" | "bindings"
+> & {
+  readonly scopes: readonly {
+    scopeId: string;
+    releaseRef?: KnowledgeReleaseRefV1;
+    contexts: readonly (ProjectRuleRuntimeContextIdentityV1 & {
+      applicability: ApplicabilityMetadata;
+    })[];
+  }[];
+};
+
+export const selectProjectRuleRuntimeContexts = (
+  snapshot: ProjectRuleRuntimeSnapshotV2,
+  subject: RuleRuntimeSubjectV1,
+  spatialScopeRefs: readonly import("@riskflow/contracts/ports").SpatialScopeRefV1[],
+) =>
+  snapshot.bindings
+    .map((binding) => ({
+      ...binding,
+      contexts: binding.contexts.filter(
+        (context) =>
+          isDeepStrictEqual(context.subject, subject) &&
+          spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, context.spatialScopeRef)),
+      ),
+    }))
+    .filter((binding) => binding.contexts.length > 0);
+
+const matchingManualChecksV2 = (input: {
+  projectId: string;
+  releaseRef: KnowledgeReleaseRefV1;
+  ruleRef: VersionReference;
+  targetRef: RuleRuntimeTargetV1;
+  spatialScopeRef: ProjectRuleRuntimeContextIdentityV1["spatialScopeRef"];
+  observedAt: string;
+  checks: readonly ManualRuleCheckV2[];
+}) => {
+  const matching = input.checks.filter(
+    (check) =>
+      check.projectId === input.projectId &&
+      isDeepStrictEqual(check.ruleSetReleaseRef, input.releaseRef) &&
+      isDeepStrictEqual(check.ruleRef, input.ruleRef) &&
+      isDeepStrictEqual(check.targetRef, input.targetRef) &&
+      isDeepStrictEqual(check.spatialScopeRef, input.spatialScopeRef) &&
+      Date.parse(check.observedAt) === Date.parse(input.observedAt),
+  );
+  const resolved = resolveManualRuleCheckCorrectionsV2(matching);
+  const outcomes = new Set(resolved.checks.map((check) => check.result));
+  const code = !resolved.valid
+    ? "manual-check-conflict"
+    : outcomes.size === 0
+      ? "manual-check-missing"
+      : outcomes.size > 1
+        ? "manual-check-conflict"
+        : outcomes.has("unknown")
+          ? "manual-check-unknown"
+          : !outcomes.has("satisfied")
+            ? "manual-check-unsatisfied"
+            : undefined;
+  return { matching, code };
+};
+
+/** 纠正关系只在调用方选定的同一核查身份内生效，绝不按记录时间覆盖。 */
+export const resolveManualRuleCheckCorrectionsV2 = (values: readonly ManualRuleCheckV2[]) => {
+  const checks = values.map((value) => ManualRuleCheckV2Schema.parse(value));
+  const byRef = new Map(checks.map((check) => [canonicalJson(check.reference), check]));
+  if (byRef.size !== checks.length) return { valid: false as const, checks: [] };
+  const identity = (check: ManualRuleCheckV2) =>
+    canonicalJson([
+      check.projectId,
+      check.ruleSetReleaseRef,
+      check.ruleRef,
+      check.targetRef,
+      check.spatialScopeRef,
+      Date.parse(check.observedAt),
+    ]);
+  const degree = new Map<string, number>();
+  const descendants = new Map<string, string[]>();
+  const superseded = new Set<string>();
+  for (const check of checks) {
+    const key = canonicalJson(check.reference);
+    degree.set(key, check.supersedesCheckRefs?.length ?? 0);
+    for (const ref of check.supersedesCheckRefs ?? []) {
+      const priorKey = canonicalJson(ref);
+      const prior = byRef.get(priorKey);
+      if (!prior || identity(prior) !== identity(check))
+        return { valid: false as const, checks: [] };
+      superseded.add(priorKey);
+      const children = descendants.get(priorKey) ?? [];
+      children.push(key);
+      descendants.set(priorKey, children);
+    }
+  }
+  const pending = [...degree].filter(([, count]) => count === 0).map(([key]) => key);
+  let visited = 0;
+  while (pending.length) {
+    const key = pending.pop()!;
+    visited++;
+    for (const child of descendants.get(key) ?? []) {
+      const remaining = degree.get(child)! - 1;
+      degree.set(child, remaining);
+      if (!remaining) pending.push(child);
+    }
+  }
+  return visited === checks.length
+    ? {
+        valid: true as const,
+        checks: checks.filter((check) => !superseded.has(canonicalJson(check.reference))),
+      }
+    : { valid: false as const, checks: [] };
+};
+
+/** 补录仅展开原context的核查引用；规则、资料和适用性仍来自原快照。 */
+export const applyProjectRuleRuntimeSupplementV1 = async (input: {
+  snapshot: ProjectRuleRuntimeSnapshotV2;
+  members: readonly ProjectRuleRuntimeMemberV2[];
+  inputSnapshotRef: ProjectRuleRuntimeSupplementV1["inputSnapshotRef"];
+  supplement: ProjectRuleRuntimeSupplementV1;
+  validateTarget: (member: ProjectRuleRuntimeSupplementV1["members"][number]) => Promise<boolean>;
+}) => {
+  const snapshot = ProjectRuleRuntimeSnapshotV2Schema.parse(input.snapshot);
+  const supplement = ProjectRuleRuntimeSupplementV1Schema.parse(input.supplement);
+  if (
+    supplement.projectId !== snapshot.projectId ||
+    !isDeepStrictEqual(supplement.inputSnapshotRef, input.inputSnapshotRef)
+  )
+    throw new TypeError("PROJECT_RULE_SUPPLEMENT_INPUT_MISMATCH");
+  const required = new Set(
+    input.members
+      .filter((member) => member.rule.purpose === "manual-check")
+      .map((member) =>
+        canonicalJson([
+          member.scopeId,
+          member.releaseRef,
+          member.context,
+          { entityId: member.rule.ruleId, versionId: member.rule.versionId },
+        ]),
+      ),
+  );
+  const contexts = new Map(
+    snapshot.bindings.flatMap((binding) =>
+      binding.contexts.map(
+        (context) =>
+          [
+            canonicalJson([
+              binding.scopeId,
+              binding.releaseRef,
+              {
+                subject: context.subject,
+                spatialScopeRef: context.spatialScopeRef,
+                applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+              },
+            ]),
+            context,
+          ] as const,
+      ),
+    ),
+  );
+  const targets = new Map(
+    snapshot.bindings.flatMap((binding) =>
+      binding.contexts.flatMap((context) =>
+        context.manualChecks.map(
+          (check) =>
+            [
+              canonicalJson([
+                binding.scopeId,
+                binding.releaseRef,
+                {
+                  subject: context.subject,
+                  spatialScopeRef: context.spatialScopeRef,
+                  applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+                },
+                check.ruleRef,
+              ]),
+              check,
+            ] as const,
+        ),
+      ),
+    ),
+  );
+  for (const member of supplement.members) {
+    const key = [member.scopeId, member.releaseRef, member.context];
+    const context = contexts.get(canonicalJson(key));
+    const targetKey = canonicalJson([...key, member.ruleRef]);
+    if (!context || !required.has(targetKey) || !(await input.validateTarget(member)))
+      throw new TypeError("PROJECT_RULE_SUPPLEMENT_CONTEXT_MISMATCH");
+    const prior = targets.get(targetKey);
+    if (prior && !isDeepStrictEqual(prior.targetRef, member.targetRef))
+      throw new TypeError("PROJECT_RULE_SUPPLEMENT_TARGET_MISMATCH");
+    if (prior)
+      prior.checkRefs = [
+        ...new Map(
+          [...prior.checkRefs, ...member.checkRefs].map((ref) => [canonicalJson(ref), ref]),
+        ).values(),
+      ];
+    else {
+      const binding = {
+        ruleRef: member.ruleRef,
+        targetRef: member.targetRef,
+        checkRefs: member.checkRefs,
+      };
+      context.manualChecks.push(binding);
+      targets.set(targetKey, binding);
+    }
+  }
+  return ProjectRuleRuntimeSnapshotV2Schema.parse(snapshot);
+};
+
+/** 运行只消费已冻结核查引用；后来的记录须经显式补录才能参与放行。 */
+export const projectRuleRuntimeReadinessV2 = (input: {
+  snapshot: ProjectRuleRuntimeSnapshotV2;
+  members: readonly ProjectRuleRuntimeMemberV2[];
+  checks: readonly ManualRuleCheckV2[];
+}) => {
+  const snapshot = ProjectRuleRuntimeSnapshotV2Schema.parse(input.snapshot);
+  const checks = new Map<string, ManualRuleCheckV2[]>();
+  for (const value of input.checks) {
+    const check = ManualRuleCheckV2Schema.parse(value);
+    const key = canonicalJson(check.reference);
+    checks.set(key, [...(checks.get(key) ?? []), check]);
+  }
+  const memberGroups = new Map<string, ProjectRuleRuntimeMemberV2[]>();
+  for (const member of input.members) {
+    if (member.rule.purpose !== "manual-check") continue;
+    const key = canonicalJson([member.scopeId, member.releaseRef, member.context]);
+    const group = memberGroups.get(key) ?? [];
+    group.push(member);
+    memberGroups.set(key, group);
+  }
+  return {
+    contexts: snapshot.bindings.flatMap((binding) =>
+      binding.contexts.map((context) => {
+        const findings: ProjectRuleValidationFindingV1[] = [];
+        const identity = {
+          subject: context.subject,
+          spatialScopeRef: context.spatialScopeRef,
+          applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+        };
+        const group =
+          memberGroups.get(canonicalJson([binding.scopeId, binding.releaseRef, identity])) ?? [];
+        const targets = new Map(
+          context.manualChecks.map((check) => [canonicalJson(check.ruleRef), check]),
+        );
+        for (const member of group) {
+          const ruleRef = { entityId: member.rule.ruleId, versionId: member.rule.versionId };
+          const bound = targets.get(canonicalJson(ruleRef));
+          let code: ProjectRuleValidationFindingV1["code"] | undefined = "target-binding-required";
+          if (bound) {
+            const selected = bound.checkRefs.flatMap((ref) => checks.get(canonicalJson(ref)) ?? []);
+            const result = matchingManualChecksV2({
+              projectId: snapshot.projectId,
+              releaseRef: binding.releaseRef,
+              ruleRef,
+              targetRef: bound.targetRef,
+              spatialScopeRef: context.spatialScopeRef,
+              observedAt: snapshot.observedAt,
+              checks: selected,
+            });
+            code =
+              result.matching.length !== bound.checkRefs.length
+                ? "manual-check-missing"
+                : result.code;
+          }
+          if (code)
+            findings.push({
+              code,
+              path: `members.${ruleRef.entityId}`,
+              scopeIds: [binding.scopeId],
+              ruleRef,
+            });
+        }
+        return {
+          scopeId: binding.scopeId,
+          context: {
+            subject: context.subject,
+            spatialScopeRef: context.spatialScopeRef,
+            applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+          },
+          ready: findings.length === 0,
+          findings,
+        };
+      }),
+    ),
+  };
+};
+
+/** 所有范围先完成发布选择和来源检查，再保存逐context完整清单。 */
+export const prepareProjectRuleRuntimeSnapshotV2 = async (
+  input: ProjectRuleRuntimePreparationV2 & {
+    readonly readPublications: (
+      releaseRef?: KnowledgeReleaseRefV1,
+    ) => Promise<readonly PublishedProjectRuleDocumentV1[]>;
+    readonly readManualChecks: (
+      releaseRef: KnowledgeReleaseRefV1,
+    ) => Promise<readonly ManualRuleCheckV2[]>;
+    readonly resolveTargets: (input: {
+      rule: Extract<ProjectRuleMemberV1, { purpose: "manual-check" }>;
+      context: ProjectRuleRuntimeContextIdentityV1;
+      publication: PublishedProjectRuleDocumentV1;
+    }) => Promise<readonly RuleRuntimeTargetV1[]>;
+    readonly checkSources: (
+      scopeId: string,
+      releaseRef: KnowledgeReleaseRefV1,
+    ) => Promise<{ ready: boolean; reasonCode?: string }>;
+    readonly persistRequiredManifest: (
+      manifest: ProjectRuleRequiredManifestV2,
+    ) => Promise<ContentArtifactRefV1>;
+  },
+) => {
+  IdentifierSchema.parse(input.projectId);
+  ProjectRevisionRefV1Schema.parse(input.projectRevisionRef);
+  IsoDateTimeSchema.parse(input.observedAt);
+  if (
+    !input.scopes.length ||
+    input.scopes.length > 512 ||
+    new Set(input.scopes.map((scope) => scope.scopeId)).size !== input.scopes.length
+  )
+    throw new RangeError("project rule runtime scopes must be nonempty, unique and bounded");
+  const resolved = [];
+  let contextCount = 0;
+  for (const scope of input.scopes) {
+    if (!scope.contexts.length || (contextCount += scope.contexts.length) > 10000)
+      throw new RangeError("project rule runtime context limit");
+    const selected = selectProjectRulePublication({
+      ...scope,
+      projectId: input.projectId,
+      publications: await input.readPublications(scope.releaseRef),
+    });
+    if (selected.kind === "blocked") return selected;
+    const publication = selected.publication;
+    const document = ProjectRuleSetDocumentV1Schema.parse(publication.document);
+    const definition = document.availableScopes.find((item) => item.scopeId === scope.scopeId)!;
+    const sourceStatus = await input.checkSources(scope.scopeId, publication.releaseRef);
+    if (!sourceStatus.ready)
+      return {
+        kind: "blocked" as const,
+        scopeId: scope.scopeId,
+        reasonCode: sourceStatus.reasonCode ?? "source-revision-required",
+      };
+    const checks = (await input.readManualChecks(publication.releaseRef)).map((check) =>
+      ManualRuleCheckV2Schema.parse(check),
+    );
+    const contexts = [];
+    const seen = new Set<string>();
+    for (const entry of scope.contexts) {
+      const context = ProjectRuleRuntimeContextIdentityV1Schema.parse({
+        subject: entry.subject,
+        spatialScopeRef: entry.spatialScopeRef,
+        applicabilitySnapshotRef: entry.applicabilitySnapshotRef,
+      });
+      const key = JSON.stringify([context.subject, context.spatialScopeRef]);
+      if (seen.has(key)) throw new TypeError("duplicate project rule runtime context");
+      seen.add(key);
+      if (
+        !definition.spatialScopeRefs.some((ref) =>
+          isDeepStrictEqual(ref, context.spatialScopeRef),
+        ) ||
+        (context.subject.kind === "process-node" &&
+          !definition.processNodeIds.includes(context.subject.nodeId))
+      )
+        return {
+          kind: "blocked" as const,
+          scopeId: scope.scopeId,
+          context,
+          reasonCode: "runtime-context-scope-mismatch",
+        };
+      const members = applicableRuntimeMembers(document, scope.scopeId, entry.applicability);
+      const manualChecks = [];
+      const findings: ProjectRuleValidationFindingV1[] = [];
+      for (const rule of members) {
+        if (rule.purpose !== "manual-check") continue;
+        const ruleRef = { entityId: rule.ruleId, versionId: rule.versionId };
+        const targets = [
+          ...new Map(
+            (await input.resolveTargets({ rule, context, publication })).map((target) => {
+              const parsed = RuleRuntimeTargetV1Schema.parse(target);
+              return [JSON.stringify(parsed), parsed];
+            }),
+          ).values(),
+        ];
+        if (targets.length !== 1) {
+          findings.push({
+            code: "target-binding-required",
+            path: `members.${rule.ruleId}`,
+            scopeIds: [scope.scopeId],
+            ruleRef,
+          });
+          continue;
+        }
+        const targetRef = targets[0]!;
+        const { matching, code } = matchingManualChecksV2({
+          projectId: input.projectId,
+          releaseRef: publication.releaseRef,
+          ruleRef,
+          targetRef,
+          spatialScopeRef: context.spatialScopeRef,
+          observedAt: input.observedAt,
+          checks,
+        });
+        if (code)
+          findings.push({
+            code,
+            path: `members.${rule.ruleId}`,
+            scopeIds: [scope.scopeId],
+            ruleRef,
+          });
+        manualChecks.push({
+          ruleRef,
+          targetRef,
+          checkRefs: matching.map((check) => check.reference),
+        });
+      }
+      const manifest = ProjectRuleRequiredManifestV2Schema.parse({
+        schemaVersion: "2",
+        projectId: input.projectId,
+        scopeId: scope.scopeId,
+        releaseRef: publication.releaseRef,
+        documentRef: publication.documentRef,
+        context,
+        requiredMemberRefs: members
+          .map((member) => ({ entityId: member.ruleId, versionId: member.versionId }))
+          .sort(
+            (a, b) =>
+              a.entityId.localeCompare(b.entityId) || a.versionId.localeCompare(b.versionId),
+          ),
+      });
+      contexts.push({ context, manifest, manualChecks, findings });
+    }
+    resolved.push({ scopeId: scope.scopeId, publication, contexts });
+  }
+  const bindings: ProjectRuleRuntimeSnapshotV2["bindings"] = [];
+  const readiness = [];
+  for (const scope of resolved) {
+    const contexts = [];
+    for (const item of scope.contexts) {
+      contexts.push({
+        ...item.context,
+        requiredManifestRef: await input.persistRequiredManifest(item.manifest),
+        manualChecks: item.manualChecks,
+      });
+      readiness.push({
+        scopeId: scope.scopeId,
+        context: item.context,
+        ready: item.findings.length === 0,
+        findings: item.findings,
+      });
+    }
+    bindings.push({
+      scopeId: scope.scopeId,
+      releaseRef: scope.publication.releaseRef,
+      documentRef: scope.publication.documentRef,
+      contexts,
+    });
+  }
+  return {
+    kind: "prepared" as const,
+    snapshot: ProjectRuleRuntimeSnapshotV2Schema.parse({
+      schemaVersion: "2",
+      projectId: input.projectId,
+      projectRevisionRef: input.projectRevisionRef,
+      observedAt: input.observedAt,
+      bindings,
+    }),
+    readiness: { contexts: readiness },
   };
 };
 

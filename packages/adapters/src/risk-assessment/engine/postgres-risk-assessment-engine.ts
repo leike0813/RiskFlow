@@ -96,6 +96,9 @@ import {
   type AssessmentScoringContextV1,
   type DeterministicAssessmentV1,
   type RiskInputFactsV1,
+  type AssessmentGovernedInputProviderV1,
+  type AssessmentRuleExecutionV1,
+  type AssessmentRuleRuntimeInputV1,
 } from "@riskflow/core/risk-assessment/engine";
 import {
   AssessmentBasisReleaseSetReadResultV1Schema,
@@ -109,6 +112,7 @@ import {
 import {
   AssessmentInputSnapshotSchema,
   AssessmentInputSnapshotV2Schema,
+  AssessmentInputSnapshotV3Schema,
   AssessmentScoringReferencesSchema,
   AssessmentPreparationSnapshotV1Schema,
 } from "@riskflow/contracts/workflows";
@@ -587,6 +591,7 @@ interface LoadedBasisV1 {
 }
 
 export interface PostgresRiskAssessmentEngineOptionsV1 {
+  readonly governedInput?: AssessmentGovernedInputProviderV1;
   readonly scoringPolicy?: (
     projectId: string,
   ) =>
@@ -638,6 +643,13 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   >;
   /** C30 实现的运行投影窄读：按精确运行引用返回已登记的阶段与结果引用。 */
   readonly runRead: AssessmentRunReadPortV1;
+  readonly ruleBasisRuns?: Pick<
+    import("@riskflow/core/workflow").WorkflowGraphRegistrationStoreV1,
+    "readLatestRunState"
+  > &
+    Partial<
+      Pick<import("@riskflow/core/workflow").WorkflowGraphRegistrationStoreV1, "listRunLinks">
+    >;
   /** C30 实现的入口元数据窄读：重评前驱、原因与变化引用只来自已登记入口事实。 */
   readonly entriesRead: AssessmentEntriesReadPortV1;
   /** C33 实现的识别只读：待评估目录的风险记录候选由其自有接缝提供。 */
@@ -673,6 +685,7 @@ export class PostgresRiskAssessmentEngine
     PostgresRiskAssessmentEngineOptionsV1,
     "scoringPolicy" | "scoringTasks" | "scoringReview"
   >;
+  readonly #governedInput: AssessmentGovernedInputProviderV1 | undefined;
   readonly #db: Kysely<RiskAssessmentDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
   readonly #access: LocalIdentityAccessV1;
@@ -685,12 +698,15 @@ export class PostgresRiskAssessmentEngine
   readonly #entryContext: AssessmentEntryContextReadPortV1;
   readonly #configuration: PostgresRiskAssessmentEngineOptionsV1["configuration"];
   readonly #runRead: AssessmentRunReadPortV1;
+  readonly #ruleBasisRuns: PostgresRiskAssessmentEngineOptionsV1["ruleBasisRuns"];
   readonly #entriesRead: AssessmentEntriesReadPortV1;
   readonly #recordCatalog: RiskIdentificationReadPortV1;
   readonly #entryRunPolicy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"];
   readonly #now: () => Date;
 
   constructor(options: PostgresRiskAssessmentEngineOptionsV1) {
+    this.#governedInput = options.governedInput;
+    this.#ruleBasisRuns = options.ruleBasisRuns;
     this.#scoringOptions = options;
     this.#db = options.db as unknown as Kysely<RiskAssessmentDatabase>;
     this.#transactionUnit = options.transactionUnit;
@@ -820,6 +836,10 @@ export class PostgresRiskAssessmentEngine
       if (field === undefined && member.definitionType !== "structured-scoring-rule") {
         throw moduleError("STALE_VERSION", input.requestId, { targetRef: targetRef.data });
       }
+      const projectRuleBasis = await this.readProjectRuleBasis({
+        ...input,
+        inputSnapshotRef: snapshotRef.data,
+      });
       return {
         kind: "succeeded",
         projectId: input.projectId,
@@ -827,10 +847,315 @@ export class PostgresRiskAssessmentEngine
         basisReleaseSetRef: basisRef,
         targetReleaseRef: targetRef.data,
         targetContentDigest: member.contentDigest,
+        ...(projectRuleBasis ? { projectRuleBasis } : {}),
       };
     } catch (error: unknown) {
       return { kind: "failed", error: failureToModuleError(error, input.requestId) };
     }
+  }
+
+  async #readProjectRuleBasisContext(
+    input: Parameters<
+      import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]
+    >[0],
+  ): Promise<{
+    basis: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined;
+    runtime?: AssessmentRuleRuntimeInputV1;
+    riskInput?: import("@riskflow/contracts/ports").RiskInputVersionRefV1;
+  }> {
+    if (
+      input.authorization.projectId !== input.projectId ||
+      input.authorization.actorId !== input.actorId
+    )
+      throw moduleError("AUTHORIZATION_DENIED", input.requestId);
+    const row = await this.#db
+      .selectFrom("business.assessment_input_snapshots")
+      .select("snapshot_payload")
+      .where("project_id", "=", input.projectId)
+      .where("input_snapshot_id", "=", input.inputSnapshotRef.reference.entityId)
+      .where("version_id", "=", input.inputSnapshotRef.reference.versionId)
+      .executeTakeFirst();
+    if (!row) throw moduleError("AUTHORIZATION_DENIED", input.requestId);
+    const snapshot = AssessmentInputSnapshotSchema.parse(row.snapshot_payload);
+    const declared = await this.#declaredPreparation(
+      input.projectId,
+      input.requestId,
+      snapshot.preparationSnapshotRef,
+    );
+    const authorization = await this.#authorizeFor(
+      {
+        branch: "risk-assessment.read-input-snapshot",
+        invocationId: `${input.requestId}:rule-basis-input`,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [declared.spatialScopeRef],
+        requestedSourceVersionRefs: declared.sourceVersionRefs,
+      },
+      "risk-assessment.read",
+    );
+    await this.#verifyCommand(
+      {
+        commandId: `${input.requestId}:rule-basis-input`,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        authorization,
+      },
+      "risk-assessment.read-input-snapshot",
+      {
+        spatialScopeRefs: [declared.spatialScopeRef],
+        sourceVersionRefs: declared.sourceVersionRefs,
+      },
+    );
+    const { preparation } = await this.#loadPreparationContext(
+      {
+        commandId: input.requestId,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        issuedAt: input.requestedAt,
+      },
+      snapshot.preparationSnapshotRef,
+    );
+    if (snapshot.schemaVersion !== "3") {
+      if (!preparation.causalRunRef) return { basis: undefined, riskInput: preparation.riskInput };
+      return {
+        riskInput: preparation.riskInput,
+        basis: {
+          kind: "legacy-unrecorded",
+          runRef: preparation.causalRunRef,
+          inputSnapshotRef: input.inputSnapshotRef,
+        },
+      };
+    }
+    if (!preparation.causalRunRef || !this.#ruleBasisRuns)
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-basis-not-ready",
+        blockerRef: input.inputSnapshotRef,
+      });
+    const invocationId = `${input.requestId}:rule-basis-run`;
+    const runAuthorization = await this.#authorizeFor(
+      {
+        branch: "projection.query",
+        invocationId,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [preparation.spatialScopeRef],
+        requestedSourceVersionRefs: declared.sourceVersionRefs,
+      },
+      "projection.query",
+    );
+    const committed = await this.#ruleBasisRuns.readLatestRunState({
+      projectId: input.projectId,
+      runId: preparation.causalRunRef.reference.entityId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      invocationId,
+      authorization: runAuthorization,
+    });
+    let state = committed?.state;
+    let executionRunRef = preparation.causalRunRef;
+    if (
+      state &&
+      !isDeepStrictEqual(state.assessmentInputSnapshotRef, input.inputSnapshotRef) &&
+      state.assessmentRunRefs.length
+    ) {
+      if (state.assessmentRunRefs.length > 50 || !this.#ruleBasisRuns.listRunLinks)
+        throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+          blockerKind: "assessment-rule-basis-not-ready",
+          blockerRef: input.inputSnapshotRef,
+        });
+      const links = await this.#ruleBasisRuns.listRunLinks({
+        projectId: input.projectId,
+        runId: state.runId,
+        limit: 1001,
+      });
+      if (links.length > 1000)
+        throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+          blockerKind: "assessment-rule-basis-overflow",
+          blockerRef: input.inputSnapshotRef,
+        });
+      const matched = [];
+      for (const childRef of state.assessmentRunRefs) {
+        if (
+          !links.some(
+            (link) =>
+              link.relation === "parent-child" &&
+              isDeepStrictEqual(link.fromRef, preparation.causalRunRef) &&
+              isDeepStrictEqual(link.toRef, childRef),
+          )
+        )
+          continue;
+        const childInvocationId = `${invocationId}:child:${childRef.reference.entityId}`;
+        const childAuthorization = await this.#authorizeFor(
+          {
+            branch: "projection.query",
+            invocationId: childInvocationId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            requestedAt: input.requestedAt,
+            requestedSpatialScopeRefs: [preparation.spatialScopeRef],
+            requestedSourceVersionRefs: declared.sourceVersionRefs,
+          },
+          "projection.query",
+        );
+        const child = await this.#ruleBasisRuns.readLatestRunState({
+          projectId: input.projectId,
+          runId: childRef.reference.entityId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          invocationId: childInvocationId,
+          authorization: childAuthorization,
+        });
+        if (
+          child?.state.projectId === input.projectId &&
+          child.state.runId === childRef.reference.entityId &&
+          isDeepStrictEqual(child.state.assessmentInputSnapshotRef, input.inputSnapshotRef)
+        )
+          matched.push({ state: child.state, runRef: childRef });
+      }
+      state = matched.length === 1 ? matched[0]!.state : undefined;
+      if (matched.length === 1) executionRunRef = matched[0]!.runRef;
+    }
+    if (
+      !state ||
+      state.projectId !== input.projectId ||
+      state.runId !== executionRunRef.reference.entityId ||
+      state.status !== "completed" ||
+      !isDeepStrictEqual(state.assessmentInputSnapshotRef, input.inputSnapshotRef) ||
+      !state.assessmentRecordRefs.length ||
+      (input.assessmentRecordRef &&
+        !state.assessmentRecordRefs.some((ref) =>
+          isDeepStrictEqual(ref, input.assessmentRecordRef),
+        ))
+    )
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-basis-not-committed",
+        blockerRef: input.inputSnapshotRef,
+      });
+    const basis = {
+      kind: "governed",
+      runRef: {
+        kind: "workflow-run",
+        reference: { entityId: state.runId, versionId: state.runVersionId },
+      },
+      inputSnapshotRef: input.inputSnapshotRef,
+      bindings: snapshot.projectRuleSnapshot.bindings.map(
+        ({ scopeId, releaseRef, documentRef }) => ({ scopeId, releaseRef, documentRef }),
+      ),
+      ...(state.projectRuleSupplementRef
+        ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+        : {}),
+      ...(state.ruleFactSetRef ? { ruleFactSetRef: state.ruleFactSetRef } : {}),
+    } satisfies import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1;
+    return {
+      basis,
+      riskInput: preparation.riskInput,
+      runtime: {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestId: input.requestId,
+        requestedAt: input.requestedAt,
+        authorization,
+        inputSnapshotRef: input.inputSnapshotRef,
+        inputSnapshot: snapshot,
+        preparation,
+        execution: {
+          runRef: executionRunRef,
+          ...(state.projectRuleSupplementRef
+            ? { projectRuleSupplementRef: state.projectRuleSupplementRef }
+            : {}),
+          ...(state.ruleFactSetRef ? { ruleFactSetRef: state.ruleFactSetRef } : {}),
+          ...(state.ruleFactTaskRef ? { ruleFactTaskRef: state.ruleFactTaskRef } : {}),
+        },
+      },
+    };
+  }
+
+  async readProjectRuleBasis(
+    input: Parameters<
+      import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]
+    >[0],
+  ) {
+    return (await this.#readProjectRuleBasisContext(input)).basis;
+  }
+
+  async readProjectRuleInput(
+    input: Parameters<
+      import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]
+    >[0],
+  ) {
+    return (await this.#readProjectRuleBasisContext(input)).runtime;
+  }
+
+  async readProjectRuleReportBasis(
+    input: Omit<
+      Parameters<
+        import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]
+      >[0],
+      "inputSnapshotRef" | "assessmentRecordRef"
+    > & {
+      readonly factRef:
+        | import("@riskflow/contracts/ports").RiskAssessmentRecordRefV1
+        | import("@riskflow/contracts/ports").AssessmentInputSnapshotRefV1;
+    },
+  ) {
+    let inputSnapshotRef: import("@riskflow/contracts/ports").AssessmentInputSnapshotRefV1;
+    if (input.factRef.kind === "risk-assessment-record") {
+      const row = await this.#db
+        .selectFrom("business.risk_assessment_records")
+        .select("input_snapshot_ref")
+        .where("project_id", "=", input.projectId)
+        .where("record_id", "=", input.factRef.reference.entityId)
+        .where("version_id", "=", input.factRef.reference.versionId)
+        .executeTakeFirst();
+      if (!row) throw moduleError("AUTHORIZATION_DENIED", input.requestId);
+      inputSnapshotRef = AssessmentInputSnapshotRefV1Schema.parse(row.input_snapshot_ref);
+    } else inputSnapshotRef = input.factRef;
+    const { basis, riskInput } = await this.#readProjectRuleBasisContext({
+      ...input,
+      inputSnapshotRef,
+      ...(input.factRef.kind === "risk-assessment-record"
+        ? { assessmentRecordRef: input.factRef }
+        : {}),
+    });
+    if (!basis)
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-origin-unrecorded",
+        blockerRef: input.factRef,
+      });
+    return { basis, riskInput };
+  }
+
+  async readProjectRuleConstraints(
+    input: Parameters<
+      import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleConstraintReaderV1["readProjectRuleConstraints"]
+    >[0],
+  ) {
+    const { basis, runtime } = await this.#readProjectRuleBasisContext(input);
+    if (!isDeepStrictEqual(basis, input.basis))
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-basis-mismatch",
+        blockerRef: input.inputSnapshotRef,
+      });
+    if (basis?.kind !== "governed") return [];
+    if (!this.#governedInput?.inspect)
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-runtime-not-ready",
+        blockerRef: input.inputSnapshotRef,
+      });
+    if (!runtime) throw moduleError("UNSUPPORTED_CONTRACT", input.requestId);
+    const inspected = await this.#governedInput.inspect(runtime);
+    if (
+      !inspected.constraints ||
+      (!inspected.ready && !inspected.constraints.some((result) => result.blocksCandidate)) ||
+      inspected.constraints.some((result) => result.status === "pending")
+    )
+      throw moduleError("BUSINESS_BLOCKED", input.requestId, {
+        blockerKind: "assessment-rule-input-required",
+        blockerRef: input.inputSnapshotRef,
+      });
+    return inspected.constraints;
   }
 
   /**
@@ -1823,10 +2148,57 @@ export class PostgresRiskAssessmentEngine
 
       const recordedAt = this.#now().toISOString();
       const auditEntryId = `audit-${valid.commandId}:assessment-input`;
-      const inputSnapshot = AssessmentInputSnapshotV2Schema.parse({
+      const scoringReferences = this.#inputSnapshotReferences(basis);
+      const previous = await this.#db
+        .selectFrom("business.assessment_input_snapshots")
+        .selectAll()
+        .where("project_id", "=", valid.projectId)
+        .where("idempotency_key", "=", valid.idempotencyKey)
+        .executeTakeFirst();
+      const frozen = previous
+        ? AssessmentInputSnapshotSchema.parse(previous.snapshot_payload)
+        : undefined;
+      if (
+        previous &&
+        frozen &&
+        (previous.actor_ref !== valid.actorId ||
+          !isDeepStrictEqual(frozen.preparationSnapshotRef, valid.payload.preparationSnapshotRef) ||
+          !isDeepStrictEqual(previous.basis_release_set_ref, basisRef) ||
+          previous.entry_kind !== valid.kind ||
+          (valid.kind === "reassessment" &&
+            !isDeepStrictEqual(
+              previous.previous_assessment_record_ref,
+              valid.payload.previousAssessmentRecordRef,
+            )) ||
+          (valid.kind === "historical-backfill" &&
+            (previous.effective_at === null ||
+              new Date(previous.effective_at).getTime() !== Date.parse(valid.payload.effectiveAt))))
+      )
+        throw moduleError("IDEMPOTENCY_CONFLICT", valid.commandId);
+      const governed =
+        !frozen && this.#governedInput
+          ? await this.#governedInput.prepare({
+              projectId: valid.projectId,
+              actorId: verified.actorId,
+              requestId: valid.commandId,
+              requestedAt: valid.issuedAt,
+              businessAt,
+              authorization: verified,
+              preparation,
+              applicability: preparationRead.applicability,
+              assessmentBasisReleaseSetRef: basisRef,
+              scoringReferences,
+              scoringMembers: basis.applicableRuleSet.includedMembers,
+            })
+          : undefined;
+      if (governed?.kind === "blocked")
+        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+          blockerKind: governed.reasonCode,
+        });
+      const snapshotHead = {
         schemaVersion: "2",
         preparationSnapshotRef: valid.payload.preparationSnapshotRef,
-        ...this.#inputSnapshotReferences(basis),
+        ...scoringReferences,
         authorizationContextRef: valid.authorization.authorizationContextRef,
         auditTrailRef: {
           kind: "audit-trail",
@@ -1834,7 +2206,16 @@ export class PostgresRiskAssessmentEngine
         },
         createdBy: verified.actorId,
         createdAt: recordedAt,
-      });
+      };
+      const inputSnapshot =
+        frozen ??
+        (governed?.kind === "prepared"
+          ? AssessmentInputSnapshotV3Schema.parse({
+              ...snapshotHead,
+              schemaVersion: "3",
+              projectRuleSnapshot: governed.snapshot,
+            })
+          : AssessmentInputSnapshotV2Schema.parse(snapshotHead));
       const referenceDigest = sha256CanonicalJson({
         projectId: valid.projectId,
         ...withoutClock(inputSnapshot as unknown as Record<string, unknown>),
@@ -1936,6 +2317,170 @@ export class PostgresRiskAssessmentEngine
         error: failureToModuleError(error, valid.commandId),
       });
     }
+  }
+
+  async #ruleInputsReady(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    inputSnapshotRef: InputSnapshotRefV1,
+    inputSnapshot: AssessmentInputSnapshot,
+    preparation: AssessmentPreparationSnapshotV1,
+    execution?: AssessmentRuleExecutionV1,
+  ): Promise<boolean> {
+    if (inputSnapshot.schemaVersion !== "3") return true;
+    if (!execution || !this.#governedInput?.inspect)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-runtime-not-ready",
+      });
+    return (
+      await this.#governedInput.inspect({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestId: command.commandId,
+        requestedAt: command.issuedAt,
+        authorization: command.authorization,
+        inputSnapshotRef,
+        inputSnapshot,
+        preparation,
+        execution,
+      })
+    ).ready;
+  }
+
+  async #assertRuleInputs(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV1;
+    },
+    inputSnapshotRef: InputSnapshotRefV1,
+    inputSnapshot: AssessmentInputSnapshot,
+    preparation: AssessmentPreparationSnapshotV1,
+    execution?: AssessmentRuleExecutionV1,
+  ): Promise<void> {
+    if (
+      !(await this.#ruleInputsReady(
+        command,
+        inputSnapshotRef,
+        inputSnapshot,
+        preparation,
+        execution,
+      ))
+    )
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "project-rule-input-required",
+      });
+  }
+
+  async #runtimeInput(
+    command: AssessmentEvaluationCommandV1,
+    execution: AssessmentRuleExecutionV1,
+  ): Promise<AssessmentRuleRuntimeInputV1 | undefined> {
+    const parsed = AssessmentEvaluationCommandV1Schema.parse(command);
+    const row = await this.#db
+      .selectFrom("business.assessment_input_snapshots")
+      .selectAll()
+      .where("project_id", "=", parsed.projectId)
+      .where("input_snapshot_id", "=", parsed.payload.assessmentInputSnapshotRef.reference.entityId)
+      .where("version_id", "=", parsed.payload.assessmentInputSnapshotRef.reference.versionId)
+      .executeTakeFirst();
+    if (!row) throw moduleError("AUTHORIZATION_DENIED", parsed.commandId);
+    const snapshot = AssessmentInputSnapshotSchema.parse(row.snapshot_payload);
+    const read = await this.#loadPreparationContext(parsed, snapshot.preparationSnapshotRef);
+    await this.#verifyCommand(
+      parsed,
+      "risk-assessment.evaluate",
+      this.#preparationBinding(parsed.commandId, parsed.authorization, read.preparation),
+    );
+    return snapshot.schemaVersion !== "3"
+      ? undefined
+      : {
+          projectId: parsed.projectId,
+          actorId: parsed.actorId,
+          requestId: parsed.commandId,
+          requestedAt: parsed.issuedAt,
+          authorization: parsed.authorization,
+          inputSnapshotRef: parsed.payload.assessmentInputSnapshotRef,
+          inputSnapshot: snapshot,
+          preparation: read.preparation,
+          execution,
+        };
+  }
+
+  async inspectRules(command: AssessmentEvaluationCommandV1, execution: AssessmentRuleExecutionV1) {
+    const input = await this.#runtimeInput(command, execution);
+    if (!input) return { ready: true };
+    if (!this.#governedInput?.inspect)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-runtime-not-ready",
+      });
+    return this.#governedInput.inspect(input);
+  }
+
+  readRuleInput(command: AssessmentEvaluationCommandV1, execution: AssessmentRuleExecutionV1) {
+    return this.#runtimeInput(command, execution);
+  }
+
+  async prepareRuleFacts(
+    command: AssessmentEvaluationCommandV1,
+    execution: AssessmentRuleExecutionV1,
+  ) {
+    const input = await this.#runtimeInput(command, execution);
+    if (!input) return { kind: "not-required" as const };
+    if (!this.#governedInput?.prepareFacts)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-facts-not-ready",
+      });
+    return this.#governedInput.prepareFacts(input);
+  }
+
+  async acceptRuleFacts(
+    command: AssessmentEvaluationCommandV1,
+    execution: AssessmentRuleExecutionV1,
+    agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1,
+    factSetRef: ContentArtifactRefV1,
+    transaction: import("@riskflow/core/persistence").TransactionContextV1,
+  ) {
+    const input = await this.#runtimeInput(command, execution);
+    if (!input || !this.#governedInput?.acceptFacts)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-facts-not-ready",
+      });
+    await this.#governedInput.acceptFacts({ ...input, agentTaskRef, factSetRef }, transaction);
+  }
+
+  async prepareRuleSupplement(
+    command: AssessmentEvaluationCommandV1,
+    execution: AssessmentRuleExecutionV1,
+    selections: readonly import("@riskflow/contracts/ports").ProjectRuleRuntimeCheckSelectionV1[],
+  ) {
+    const input = await this.#runtimeInput(command, execution);
+    if (!input || !this.#governedInput?.prepareSupplement)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-runtime-not-ready",
+      });
+    return this.#governedInput.prepareSupplement({ ...input, selections });
+  }
+
+  async acceptRuleSupplement(
+    command: AssessmentEvaluationCommandV1,
+    execution: AssessmentRuleExecutionV1,
+    supplementRef: ContentArtifactRefV1,
+    transaction: import("@riskflow/core/persistence").TransactionContextV1,
+  ) {
+    const input = await this.#runtimeInput(command, execution);
+    if (!input || !this.#governedInput?.acceptSupplement)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-rule-runtime-not-ready",
+      });
+    await this.#governedInput.acceptSupplement({ ...input, supplementRef }, transaction);
   }
 
   #assertEntryBranch(
@@ -2193,6 +2738,7 @@ export class PostgresRiskAssessmentEngine
 
   async #scoringContext(
     command: Extract<AssessmentScoringCommandV1, { kind: "prepare-scoring" }>,
+    execution?: AssessmentRuleExecutionV1,
   ): Promise<AgentAssessmentScoringContextV1 | undefined> {
     const ref = command.payload.assessmentInputSnapshotRef;
     const row = await this.#db
@@ -2211,6 +2757,7 @@ export class PostgresRiskAssessmentEngine
       read.preparation,
     );
     await this.#verifyCommand(command, "risk-assessment.prepare-scoring", binding);
+    await this.#assertRuleInputs(command, ref, snapshot, read.preparation, execution);
     const basis = await this.#loadBasis({
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
@@ -2336,13 +2883,17 @@ export class PostgresRiskAssessmentEngine
     });
   }
 
-  async scoring(command: AssessmentScoringCommandV1): Promise<AssessmentScoringResultV1> {
-    return this.#score(command);
+  async scoring(
+    command: AssessmentScoringCommandV1,
+    execution?: AssessmentRuleExecutionV1,
+  ): Promise<AssessmentScoringResultV1> {
+    return this.#score(command, undefined, execution);
   }
 
   async #score(
     command: AssessmentScoringCommandV1,
     expected?: { ref: ContentArtifactRefV1; value: AcceptedAssessmentScoringSetV1 },
+    execution?: AssessmentRuleExecutionV1,
   ): Promise<AssessmentScoringResultV1> {
     const parsed = AssessmentScoringCommandV1Schema.safeParse(command);
     if (!parsed.success)
@@ -2352,7 +2903,7 @@ export class PostgresRiskAssessmentEngine
       const branch = `risk-assessment.${valid.kind}` as ModuleBranchV1;
       await this.#verifyCommand(valid, branch);
       if (valid.kind === "prepare-scoring") {
-        const context = await this.#scoringContext(valid);
+        const context = await this.#scoringContext(valid, execution);
         return context === undefined
           ? { kind: "succeeded", result: { kind: "not-required" } }
           : {
@@ -2725,7 +3276,10 @@ export class PostgresRiskAssessmentEngine
     return buildCompletedAgentTaskResult(input.task.envelope.agentTaskRef, ref);
   }
 
-  async evaluate(command: AssessmentEvaluationCommandV1): Promise<AssessmentEvaluationResultV1> {
+  async evaluate(
+    command: AssessmentEvaluationCommandV1,
+    execution?: AssessmentRuleExecutionV1,
+  ): Promise<AssessmentEvaluationResultV1> {
     const parsed = AssessmentEvaluationCommandV1Schema.safeParse(command);
     if (!parsed.success) {
       return AssessmentEvaluationResultV1Schema.parse({
@@ -2769,6 +3323,13 @@ export class PostgresRiskAssessmentEngine
       const preparation = preparationRead.preparation;
       const binding = this.#preparationBinding(valid.commandId, valid.authorization, preparation);
       const verified = await this.#verifyCommand(valid, "risk-assessment.evaluate", binding);
+      await this.#assertRuleInputs(
+        valid,
+        valid.payload.assessmentInputSnapshotRef,
+        inputSnapshot,
+        preparation,
+        execution,
+      );
       const runRef = this.#assessmentRunRef(verified, preparation, valid.commandId);
       const businessAt =
         inputRow.entry_kind === "historical-backfill" && inputRow.effective_at !== null

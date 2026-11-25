@@ -1,5 +1,9 @@
 import { C09HttpError, HTTP_JSON_MEDIA_TYPE_V1, makeSafeHttpError, type C09Fetch } from "./http.js";
-import type { HttpErrorCodeV1 } from "./errors.js";
+import {
+  decodeSafeHttpError,
+  safeErrorCode as isHttpErrorCode,
+  type HttpErrorCodeV1,
+} from "./errors.js";
 import { C09RouteUnavailableError, isRouteUnavailableResponse } from "./openapi.js";
 import { notifySessionRequired } from "./sessionEvents";
 
@@ -110,7 +114,6 @@ const assertProjectId = (projectId: string): void => {
 };
 
 let querySequence = 0;
-let commandSequence = 0;
 
 /** 查询标识只用于审计关联，不承载业务语义。 */
 export const nextQueryId = (projectId: string, branch: string): string => {
@@ -120,8 +123,7 @@ export const nextQueryId = (projectId: string, branch: string): string => {
 
 /** 命令标识即幂等键：同一 commandId 重放同一命令，不重复产生业务事实。 */
 export const nextCommandId = (projectId: string, branch: string): string => {
-  commandSequence += 1;
-  return `web-${branch}-${projectId}-${Date.now().toString(36)}-${commandSequence}`;
+  return `web-${branch}-${projectId}-${crypto.randomUUID()}`;
 };
 
 const readJsonBody = async (response: Response): Promise<unknown> => {
@@ -197,6 +199,15 @@ const requestJson = async (input: {
     )
       throw new C09RouteUnavailableError(input.method, input.path);
     notifySessionRequired(response.status);
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "schemaVersion" in body &&
+      body.schemaVersion === "1" &&
+      "code" in body &&
+      isHttpErrorCode(body.code)
+    )
+      throw new C09HttpError(decodeSafeHttpError(body));
     const code = errorCodeFor(response.status, body);
     throw new C09HttpError(
       makeSafeHttpError({
@@ -225,17 +236,25 @@ export const readSourceOriginalBytes = async (input: {
   readonly versionId: string;
   readonly signal: AbortSignal;
   readonly fetcher?: C09Fetch;
+}): Promise<Blob> =>
+  readOriginalBytes({
+    path: sourceOriginalPath(input.projectId, input.sourceId, input.versionId),
+    signal: input.signal,
+    ...(input.fetcher ? { fetcher: input.fetcher } : {}),
+  });
+
+export const readOriginalBytes = async (input: {
+  readonly path: string;
+  readonly signal: AbortSignal;
+  readonly fetcher?: C09Fetch;
 }): Promise<Blob> => {
   let response: Response;
   try {
-    response = await (input.fetcher ?? liveFetcher)(
-      sourceOriginalPath(input.projectId, input.sourceId, input.versionId),
-      {
-        credentials: "same-origin",
-        cache: "no-store",
-        signal: input.signal,
-      },
-    );
+    response = await (input.fetcher ?? liveFetcher)(input.path, {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: input.signal,
+    });
   } catch (error) {
     if (input.signal.aborted) throw error;
     throw clientError("TRANSIENT_FAILURE", true);

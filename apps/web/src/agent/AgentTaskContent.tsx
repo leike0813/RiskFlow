@@ -5,10 +5,19 @@
  * 安全工具行动与 tool 引用、候选版本与逐项 accepted/rejected/reason、原预算策略与原台账
  * （上限／已用／预留／墙钟）、正式结果引用／安全失败／提案深链。
  *
- * 段落游标与在途页只由唯一的 `AgentTaskProvider` 持有：这里不发请求、不轮询，
- * 也绝不呈现模型原始响应或思维链。
+ * 段落游标与在途页由唯一的 `AgentTaskProvider` 持有；事实操作只窄读当前任务对应的
+ * 复核与输入，不另发全库轮询，也不呈现模型原始响应或思维链。
  */
-import type { ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  AgentTaskRefV1Schema,
+  ResumeAgentTaskResultV1Schema,
+  ResumeWorkflowRunResultV1Schema,
+  WorkflowRunRefV1Schema,
+  type AgentTaskRefV1,
+  type ContentArtifactRefV1,
+  type WorkflowRunRefV1,
+} from "@riskflow/contracts/ports";
 import { Link } from "react-router-dom";
 
 import { DataTable, type DataTableColumn } from "../components/DataTable";
@@ -22,8 +31,17 @@ import {
   unwrapQueryResult,
   type PreparedCommandV1,
 } from "../api/client";
-import { asContractReference } from "../api/operations";
+import {
+  asContractReference,
+  readTraceChainLinks,
+  readAssessmentRun,
+  actionAvailability,
+  readRuleFactReview,
+} from "../api/operations";
 import { availabilityFromBusiness } from "../shared/actions";
+import { useProjectPath, useEngineering } from "../api/engineering";
+import { readAgentTaskDetail, readReviewTaskDetail } from "../api/agentAuditOperations";
+import { RuleFactsReview } from "../pages/RuleFactsReview";
 import type {
   AgentReadFailureView,
   AgentTaskDetailView,
@@ -43,6 +61,318 @@ import {
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
+
+function RuleFactTaskActions({
+  detail,
+  refresh,
+}: {
+  readonly detail: AgentTaskDetailView;
+  readonly refresh: () => void;
+}) {
+  const scope = useProjectConfirmationScope();
+  const path = useProjectPath();
+  const { selector } = useEngineering();
+  const [text, setText] = useState("");
+  // 确认期间固定业务输入，避免自动刷新在成功提示关闭前卸载操作。
+  const [heldDetail, setHeldDetail] = useState<AgentTaskDetailView>();
+  const [decided, setDecided] = useState(false);
+  const [reviewError, setReviewError] = useState(false);
+  const succeeded = useRef(false);
+  const current = heldDetail ?? detail;
+  const wait = current.domainReview;
+  const taskRef = AgentTaskRefV1Schema.parse(current.summary.agentTaskRef);
+  const taskKey = JSON.stringify(detail.summary.agentTaskRef.reference);
+  useEffect(() => {
+    setHeldDetail(undefined);
+    setText("");
+  }, [taskKey, selector.projectId]);
+  useEffect(() => {
+    setDecided(false);
+    setReviewError(false);
+    if (!selector.projectId || !wait || "kind" in wait || current.summary.status !== "waiting")
+      return;
+    const controller = new AbortController();
+    void readReviewTaskDetail(selector.projectId, wait.reviewTaskRef, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted)
+          setDecided(result.status === "decided" && !!result.decision);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReviewError(true);
+      });
+    return () => controller.abort();
+  }, [current, selector.projectId]);
+  const liveAvailability = detail.actions.find(
+    (item) => item.branch === "agent-task.resume-task",
+  )?.availability;
+  const rawAvailability =
+    liveAvailability === "denied" || liveAvailability === "hidden"
+      ? liveAvailability
+      : current.actions.find((item) => item.branch === "agent-task.resume-task")?.availability;
+  const availability =
+    rawAvailability === "allowed" ||
+    rawAvailability === "denied" ||
+    rawAvailability === "business-unavailable"
+      ? rawAvailability
+      : "hidden";
+  if (!wait) return null;
+  const partial = "kind" in wait;
+  const action = partial ? "补充并继续" : "按复核决定继续";
+  return (
+    <AgentCard title="运行事实">
+      {partial ? (
+        <label>
+          补充说明
+          <textarea
+            aria-label="补充事实输入"
+            value={text}
+            maxLength={32000}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+      ) : (
+        <Link
+          to={path(
+            `/review/${encodeURIComponent(wait.reviewTaskRef.reference.entityId)}?version=${encodeURIComponent(wait.reviewTaskRef.reference.versionId)}`,
+          )}
+        >
+          复核事实候选
+        </Link>
+      )}
+      {reviewError ? <p role="alert">复核状态暂不可用，请刷新任务后重试。</p> : null}
+      {(partial || decided) && current.summary.status === "waiting" ? (
+        <ConfirmButton<PreparedCommandV1>
+          label={action}
+          scope={scope}
+          availability={availabilityFromBusiness(
+            partial && !text.trim() ? "business-unavailable" : availability,
+            { kind: "business", capability: "agent-task.resume" },
+          )}
+          requiredPermission={{ kind: "business", capability: "agent-task.resume" }}
+          intentRevision={JSON.stringify([taskRef, current.summary.taskVersion, wait, text])}
+          createPlan={() => {
+            if (!scope || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
+            const request = prepareCommand({
+              projectId: scope.projectId,
+              branch: "agent-task.resume-task",
+              payload: {
+                agentTaskRef: taskRef,
+                resumeReason: "user-confirmed",
+                ...(partial
+                  ? {
+                      ruleFactInput: {
+                        expectedTaskVersion: current.summary.taskVersion,
+                        partialResultRef: wait.partialResultRef,
+                        text,
+                      },
+                    }
+                  : {
+                      ruleFactReview: {
+                        expectedTaskVersion: current.summary.taskVersion,
+                        reviewTaskRef: wait.reviewTaskRef,
+                      },
+                    }),
+              },
+            });
+            setHeldDetail(current);
+            return {
+              confirmationId: `confirm-${request.envelope.commandId}`,
+              operationId: request.branch,
+              scope,
+              targets: [asContractReference(taskRef)],
+              inputVersions: [
+                taskRef.reference,
+                partial ? wait.partialResultRef.reference : wait.reviewTaskRef.reference,
+              ],
+              expectedFacts: ["agent-task-resume-requested"],
+              externalEffects: [],
+              impact: "standard",
+              summary: { action, target: taskRef.reference.entityId },
+              commandId: request.envelope.commandId,
+              idempotencyKey: request.envelope.idempotencyKey,
+              request,
+            };
+          }}
+          submit={async (plan) => ({
+            kind: "command-result",
+            result: ResumeAgentTaskResultV1Schema.parse({
+              kind: "succeeded",
+              result: unwrapQueryResult(await sendPreparedCommand(plan.request)),
+            }),
+          })}
+          onSucceeded={() => {
+            succeeded.current = true;
+          }}
+          onClosed={() => {
+            setHeldDetail(undefined);
+            if (succeeded.current) {
+              succeeded.current = false;
+              setText("");
+              refresh();
+            }
+          }}
+        />
+      ) : null}
+      <RuleFactsReview
+        key={current.summary.taskVersion}
+        target={{ kind: "task", agentTaskRef: taskRef }}
+      />
+    </AgentCard>
+  );
+}
+
+/** 用户主动读取当前事实后，确认只提交这次读出的原运行版本和事实引用。 */
+export function RuleFactRunContinuation({
+  taskReference,
+  workflowRunRef,
+  onContinued,
+}: {
+  readonly taskReference: KindRef;
+  readonly workflowRunRef?: KindRef;
+  readonly onContinued: () => void;
+}) {
+  const { selector } = useEngineering();
+  const scope = useProjectConfirmationScope();
+  const [selection, setSelection] = useState<{
+    taskRef: AgentTaskRefV1;
+    factRef: ContentArtifactRefV1;
+    runRef: WorkflowRunRefV1;
+    version: string;
+    availability: "allowed" | "denied" | "hidden" | "business-unavailable";
+  }>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const load = async () => {
+    if (!selector.projectId) return;
+    setLoading(true);
+    setError(undefined);
+    setSelection(undefined);
+    try {
+      const detail = await readAgentTaskDetail(selector.projectId, {
+        kind: "agent-task",
+        reference: taskReference.reference,
+      });
+      const taskRef = AgentTaskRefV1Schema.parse(detail.summary.agentTaskRef);
+      if (taskRef.taskType !== "rule-fact-extraction") throw clientError("BUSINESS_BLOCKED");
+      let parent = workflowRunRef;
+      if (!parent) {
+        const child = detail.summary.parentRunRef;
+        const links = await readTraceChainLinks(selector.projectId, child);
+        const parents = links.filter(
+          (link) =>
+            link.relation === "parent-child" &&
+            link.toRef.kind === child.kind &&
+            link.toRef.reference.entityId === child.reference.entityId &&
+            link.toRef.reference.versionId === child.reference.versionId,
+        );
+        if (parents.length !== 1) throw clientError("BUSINESS_BLOCKED");
+        parent = parents[0]!.fromRef;
+      }
+      const runRef = WorkflowRunRefV1Schema.parse(parent);
+      const run = await readAssessmentRun(selector.projectId, { workflowRunRef: runRef });
+      if (
+        run.status !== "waiting" ||
+        run.waitingRef?.kind !== "agent-task" ||
+        run.waitingRef.ref?.reference.entityId !== taskRef.reference.entityId
+      )
+        throw clientError("STALE_VERSION");
+      const facts = await readRuleFactReview(selector.projectId, {
+        kind: "facts",
+        target: { kind: "task", agentTaskRef: taskRef },
+        offset: 0,
+        limit: 1,
+      });
+      const factRef =
+        facts.kind === "facts" ? (facts.resultRef ?? facts.partialResultRef) : undefined;
+      if (!factRef) throw clientError("BUSINESS_BLOCKED");
+      setSelection({
+        taskRef,
+        factRef,
+        runRef,
+        version: run.stateVersion.versionId,
+        availability: actionAvailability(run.actions, "workflow.resume-run") ?? "hidden",
+      });
+    } catch (failure) {
+      setError(
+        failure instanceof Error && "code" in failure ? String(failure.code) : "BUSINESS_BLOCKED",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <section aria-label="事实接纳与运行续办">
+      <button type="button" className="ag-btn" disabled={loading} onClick={() => void load()}>
+        {loading ? "读取中…" : "选择当前事实结果"}
+      </button>
+      {error ? <p role="alert">当前事实结果尚不能用于续办（{error}）</p> : null}
+      {selection ? (
+        <>
+          <TechnicalDetails
+            items={[
+              { label: "本次事实集合", value: kindRefValue(selection.factRef) },
+              { label: "等待运行版本", value: selection.version },
+            ]}
+          />
+          <ConfirmButton<PreparedCommandV1>
+            label="接纳事实并继续"
+            scope={scope}
+            requiredPermission={{ kind: "business", capability: "workflow.resume" }}
+            availability={availabilityFromBusiness(selection.availability, {
+              kind: "business",
+              capability: "workflow.resume",
+            })}
+            intentRevision={`${selection.version}:${selection.factRef.reference.versionId}`}
+            createPlan={() => {
+              if (!scope || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
+              const request = prepareCommand({
+                projectId: scope.projectId,
+                branch: "workflow.resume-run",
+                payload: {
+                  workflowRunRef: selection.runRef,
+                  expectedStateVersion: selection.version,
+                  resumeCause: {
+                    kind: "rule-facts-available",
+                    agentTaskRef: selection.taskRef,
+                    factSetRef: selection.factRef,
+                  },
+                },
+              });
+              return {
+                confirmationId: `confirm-${request.envelope.commandId}`,
+                operationId: request.branch,
+                scope,
+                targets: [asContractReference(selection.runRef)],
+                inputVersions: [selection.runRef.reference, selection.factRef.reference],
+                expectedFacts: ["rule-facts-accepted"],
+                externalEffects: [],
+                impact: "standard",
+                summary: {
+                  action: "接纳事实并继续运行",
+                  target: selection.runRef.reference.entityId,
+                },
+                commandId: request.envelope.commandId,
+                idempotencyKey: request.envelope.idempotencyKey,
+                request,
+              };
+            }}
+            submit={async (plan) => {
+              const result = ResumeWorkflowRunResultV1Schema.parse(
+                await sendPreparedCommand(plan.request),
+              );
+              if (result.kind === "failed") throw clientError(result.error.code);
+              return { kind: "command-result", result: { kind: result.kind } };
+            }}
+            onSucceeded={() => {
+              setSelection(undefined);
+              onContinued();
+            }}
+          />
+        </>
+      ) : null}
+    </section>
+  );
+}
 
 const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
@@ -373,6 +703,9 @@ export function AgentTaskContent({
 
   return (
     <div className="agent-task-content" data-agent-task-content="true">
+      {summary.agentTaskRef.taskType === "rule-fact-extraction" ? (
+        <RuleFactTaskActions detail={detail} refresh={refreshNow} />
+      ) : null}
       <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined}>
         <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
           <section

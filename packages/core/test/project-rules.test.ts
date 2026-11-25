@@ -6,7 +6,10 @@ import {
   ProjectRuleDraftDocumentV1Schema,
   RuleClauseInventoryV1Schema,
   RuleCompilationCandidateV1Schema,
+  ProjectRuleRequiredManifestV2Schema,
   type ManualRuleCheckV1,
+  type ManualRuleCheckV2,
+  type RuleRuntimeTargetV1,
   type RuleExpressionV1,
 } from "@riskflow/contracts/project-rules";
 import {
@@ -21,6 +24,10 @@ import {
   projectRuleManualCheckReadiness,
   resolveProjectRuleRuntimeScope,
   prepareProjectRuleRuntimeSnapshot,
+  prepareProjectRuleRuntimeSnapshotV2,
+  projectRuleRuntimeReadinessV2,
+  resolveManualRuleCheckCorrectionsV2,
+  applyProjectRuleRuntimeSupplementV1,
 } from "../src/project-rules/service.js";
 import { makeScoringRule } from "./scoring-rules/fixture.js";
 import { evaluateScoringRule } from "../src/scoring-rules/index.js";
@@ -1167,6 +1174,367 @@ describe("工程规则目录及既有评分成员", () => {
       scoringRules,
     });
     expect(duplicate.scopes[0]!.findings.map((f) => f.code)).toContain("clause-coverage-conflict");
+  });
+  it("多空间适用性和不同核查对象分别冻结，缺项不冒充其它context就绪", async () => {
+    const original = base.members[0]!;
+    const documentRef = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "runtime-document", versionId: "1" },
+    };
+    const modelRef = {
+      kind: "process-model-release" as const,
+      reference: { entityId: "process-model", versionId: "1" },
+    };
+    const nodeId = base.availableScopes[0]!.processNodeIds[0]!;
+    const subject = { kind: "process-node" as const, processModelReleaseRef: modelRef, nodeId };
+    const spaceA = base.availableScopes[0]!.spatialScopeRefs[0]!;
+    const spaceB = { ...spaceA, reference: { ...spaceA.reference, entityId: "space-B" } };
+    const targetA = subject;
+    const targetB: RuleRuntimeTargetV1 = {
+      kind: "structural-component",
+      processModelReleaseRef: modelRef,
+      nodeId,
+      component: "锚杆",
+    };
+    const manual = (ruleId: string, target: string) => ({
+      ruleId,
+      versionId: original.versionId,
+      name: ruleId,
+      scopeIds: original.scopeIds,
+      inputs: [],
+      sourceIds: original.sourceIds,
+      exceptionRuleRefs: [],
+      applicability: {
+        ...original.applicability,
+        stratumCondition: ["soil-A", scoring.applicabilityConditions.stratumCondition[0]!],
+      },
+      purpose: "manual-check" as const,
+      target,
+      requirement: "现场核验",
+      requiredEvidence: ["现场记录"],
+    });
+    const document = ProjectRuleSetDocumentV1Schema.parse({
+      ...base,
+      availableScopes: [{ ...base.availableScopes[0]!, spatialScopeRefs: [spaceA, spaceB] }],
+      members: [
+        manual("workface", "工作面"),
+        manual("support", "支护"),
+        {
+          ...original,
+          ruleId: "only-A",
+          applicability: { ...original.applicability, stratumCondition: ["soil-A"] },
+        },
+      ],
+    });
+    const applicability = {
+      constructionMethod: scoring.applicabilityConditions.constructionMethod[0]!,
+      stratumCondition: scoring.applicabilityConditions.stratumCondition[0]!,
+      engineeringStage: scoring.applicabilityConditions.engineeringStage[0]!,
+    };
+    const check = (ruleId: string, targetRef: RuleRuntimeTargetV1): ManualRuleCheckV2 => ({
+      schemaVersion: "2",
+      reference: { entityId: `check-${ruleId}`, versionId: "1" },
+      projectId: base.projectId,
+      ruleSetReleaseRef: releaseRef,
+      ruleRef: { entityId: ruleId, versionId: original.versionId },
+      targetRef,
+      spatialScopeRef: spaceA,
+      observedAt: source.recordedAt,
+      result: "satisfied",
+      evidence,
+      audit: { actorId: "owner", action: "record-manual-check", recordedAt: source.recordedAt },
+    });
+    let checks = [check("workface", targetA), check("support", targetB)];
+    const saved: unknown[] = [];
+    const request = {
+      projectId: base.projectId,
+      projectRevisionRef: base.projectRevisionRef,
+      observedAt: source.recordedAt,
+      scopes: [
+        {
+          scopeId: "A",
+          contexts: [
+            {
+              subject,
+              spatialScopeRef: spaceA,
+              applicabilitySnapshotRef: base.applicabilitySnapshotRef,
+              applicability: { ...applicability, stratumCondition: "soil-A" },
+            },
+            {
+              subject,
+              spatialScopeRef: spaceB,
+              applicabilitySnapshotRef: {
+                ...base.applicabilitySnapshotRef,
+                reference: { entityId: "app-B", versionId: "1" },
+              },
+              applicability,
+            },
+          ],
+        },
+      ],
+      readPublications: async () => [{ document, documentRef, releaseRef }],
+      readManualChecks: async () => checks,
+      resolveTargets: async ({ rule }: { rule: { ruleId: string } }) => [
+        rule.ruleId === "workface" ? targetA : targetB,
+      ],
+      checkSources: async () => ({ ready: true }),
+      persistRequiredManifest: async (manifest: unknown) => {
+        saved.push(manifest);
+        return documentRef;
+      },
+    };
+    const result = await prepareProjectRuleRuntimeSnapshotV2(request);
+    expect(result).toMatchObject({
+      kind: "prepared",
+      snapshot: { schemaVersion: "2" },
+      readiness: {
+        contexts: [
+          { context: { spatialScopeRef: spaceA }, ready: true },
+          { context: { spatialScopeRef: spaceB }, ready: false },
+        ],
+      },
+    });
+    expect(saved).toMatchObject([
+      {
+        requiredMemberRefs: [
+          expect.objectContaining({ entityId: "only-A" }),
+          expect.objectContaining({ entityId: "support" }),
+          expect.objectContaining({ entityId: "workface" }),
+        ],
+      },
+      {
+        requiredMemberRefs: [
+          expect.objectContaining({ entityId: "support" }),
+          expect.objectContaining({ entityId: "workface" }),
+        ],
+      },
+    ]);
+    if (result.kind !== "prepared") throw new Error("V2 runtime not prepared");
+    const members = saved.flatMap((value) => {
+      const manifest = ProjectRuleRequiredManifestV2Schema.parse(value);
+      return manifest.requiredMemberRefs.map((ref) => ({
+        scopeId: manifest.scopeId,
+        releaseRef: manifest.releaseRef,
+        context: manifest.context,
+        rule: document.members.find(
+          (rule) => rule.ruleId === ref.entityId && rule.versionId === ref.versionId,
+        )!,
+      }));
+    });
+    expect(
+      projectRuleRuntimeReadinessV2({ snapshot: result.snapshot, members, checks }),
+    ).toMatchObject({
+      contexts: [{ ready: true }, { ready: false }],
+    });
+    const laterChecks = checks.map((check) => ({
+      ...check,
+      reference: { ...check.reference, entityId: `later-${check.reference.entityId}` },
+      spatialScopeRef: spaceB,
+    }));
+    const frozenBefore = structuredClone(result.snapshot);
+    const snapshotRef = {
+      kind: "identification-input-snapshot" as const,
+      reference: { entityId: "frozen-input", versionId: "1" },
+    };
+    const supplement = {
+      schemaVersion: "1" as const,
+      projectId: base.projectId,
+      inputSnapshotRef: snapshotRef,
+      members: laterChecks.map((check) => ({
+        scopeId: "A",
+        releaseRef,
+        ruleRef: check.ruleRef,
+        context: {
+          subject,
+          spatialScopeRef: spaceB,
+          applicabilitySnapshotRef: request.scopes[0]!.contexts[1]!.applicabilitySnapshotRef,
+        },
+        targetRef: check.targetRef,
+        checkRefs: [check.reference],
+      })),
+      createdBy: "owner",
+      createdAt: source.recordedAt,
+    };
+    const supplemented = await applyProjectRuleRuntimeSupplementV1({
+      snapshot: result.snapshot,
+      members,
+      inputSnapshotRef: snapshotRef,
+      supplement,
+      validateTarget: async () => true,
+    });
+    expect(result.snapshot).toEqual(frozenBefore);
+    expect(
+      projectRuleRuntimeReadinessV2({
+        snapshot: supplemented,
+        members,
+        checks: [...checks, ...laterChecks],
+      }),
+    ).toMatchObject({
+      contexts: [{ ready: true }, { ready: true }],
+    });
+    for (const invalid of [
+      { ...supplement, projectId: "another-project" },
+      {
+        ...supplement,
+        inputSnapshotRef: {
+          ...snapshotRef,
+          reference: { ...snapshotRef.reference, versionId: "2" },
+        },
+      },
+      {
+        ...supplement,
+        members: supplement.members.map((member) => ({ ...member, targetRef: targetA })),
+      },
+      {
+        ...supplement,
+        members: supplement.members.map((member) => ({
+          ...member,
+          ruleRef: { entityId: "not-required", versionId: "1" },
+        })),
+      },
+    ]) {
+      await expect(
+        applyProjectRuleRuntimeSupplementV1({
+          snapshot: result.snapshot,
+          members,
+          inputSnapshotRef: snapshotRef,
+          supplement: invalid,
+          validateTarget: async () => true,
+        }),
+      ).rejects.toThrow(TypeError);
+    }
+    await expect(
+      applyProjectRuleRuntimeSupplementV1({
+        snapshot: result.snapshot,
+        members,
+        inputSnapshotRef: snapshotRef,
+        supplement,
+        validateTarget: async () => false,
+      }),
+    ).rejects.toThrow(TypeError);
+    const oldCheck = { ...checks[0]!, result: "unknown" as const };
+    const corrected = {
+      ...checks[0]!,
+      reference: { entityId: "correction", versionId: "1" },
+      supersedesCheckRefs: [oldCheck.reference],
+      correctionReason: "重新核验后修正",
+    };
+    expect(resolveManualRuleCheckCorrectionsV2([oldCheck, corrected])).toMatchObject({
+      valid: true,
+      checks: [corrected],
+    });
+    for (const records of [
+      [corrected],
+      [oldCheck, { ...corrected, spatialScopeRef: spaceB }],
+      [
+        { ...oldCheck, supersedesCheckRefs: [corrected.reference], correctionReason: "形成循环" },
+        corrected,
+      ],
+    ])
+      expect(resolveManualRuleCheckCorrectionsV2(records).valid).toBe(false);
+    const correctionBinding = {
+      ...result.snapshot,
+      bindings: result.snapshot.bindings.map((binding) => ({
+        ...binding,
+        contexts: binding.contexts.map((context) => ({
+          ...context,
+          manualChecks: context.manualChecks.map((manual) =>
+            manual.ruleRef.entityId === oldCheck.ruleRef.entityId
+              ? { ...manual, checkRefs: [oldCheck.reference, corrected.reference] }
+              : manual,
+          ),
+        })),
+      })),
+    };
+    expect(
+      projectRuleRuntimeReadinessV2({
+        snapshot: correctionBinding,
+        members,
+        checks: [oldCheck, corrected, checks[1]!],
+      }),
+    ).toMatchObject({ contexts: [{ ready: true }, { ready: false }] });
+    const conflict = {
+      ...corrected,
+      reference: { entityId: "parallel-correction", versionId: "1" },
+      result: "unsatisfied" as const,
+    };
+    correctionBinding.bindings[0]!.contexts[0]!.manualChecks.find(
+      (manual) => manual.ruleRef.entityId === oldCheck.ruleRef.entityId,
+    )!.checkRefs.push(conflict.reference);
+    expect(
+      projectRuleRuntimeReadinessV2({
+        snapshot: correctionBinding,
+        members,
+        checks: [oldCheck, corrected, conflict, checks[1]!],
+      }),
+    ).toMatchObject({
+      contexts: [
+        { ready: false, findings: [expect.objectContaining({ code: "manual-check-conflict" })] },
+        { ready: false },
+      ],
+    });
+    expect(
+      projectRuleRuntimeReadinessV2({
+        snapshot: result.snapshot,
+        members,
+        checks: [...checks, ...laterChecks],
+      }),
+    ).toMatchObject({
+      contexts: [{ ready: true }, { ready: false }],
+    });
+    for (const changed of [
+      { ...checks[1]!, targetRef: targetA },
+      { ...checks[1]!, spatialScopeRef: spaceB },
+      { ...checks[1]!, observedAt: "2030-01-02T00:00:00Z" },
+      { ...checks[1]!, result: "unknown" as const },
+      { ...checks[1]!, result: "unsatisfied" as const },
+    ]) {
+      expect(
+        projectRuleRuntimeReadinessV2({
+          snapshot: result.snapshot,
+          members,
+          checks: [checks[0]!, changed],
+        }),
+      ).toMatchObject({ contexts: [{ ready: false }, { ready: false }] });
+    }
+    for (const changed of [
+      { ...checks[1]!, targetRef: targetA },
+      { ...checks[1]!, spatialScopeRef: spaceB },
+      { ...checks[1]!, observedAt: "2030-01-02T00:00:00Z" },
+      { ...checks[1]!, result: "unknown" as const },
+      { ...checks[1]!, result: "unsatisfied" as const },
+    ]) {
+      checks = [check("workface", targetA), changed];
+      expect(await prepareProjectRuleRuntimeSnapshotV2(request)).toMatchObject({
+        kind: "prepared",
+        readiness: { contexts: [{ ready: false }, expect.anything()] },
+      });
+    }
+    saved.length = 0;
+    checks = [check("workface", targetA), check("support", targetB)];
+    expect(
+      await prepareProjectRuleRuntimeSnapshotV2({
+        ...request,
+        resolveTargets: async ({ rule, context }) =>
+          context.spatialScopeRef.reference.entityId === spaceA.reference.entityId
+            ? [rule.ruleId === "workface" ? targetA : targetB]
+            : [targetA, targetB],
+      }),
+    ).toMatchObject({
+      kind: "prepared",
+      readiness: {
+        contexts: [
+          { ready: true },
+          {
+            ready: false,
+            findings: expect.arrayContaining([
+              expect.objectContaining({ code: "target-binding-required" }),
+            ]),
+          },
+        ],
+      },
+    });
+    expect(saved).toHaveLength(2);
   });
   it("核查定义可发布，精确运行结果只有satisfied放行", () => {
     const original = base.members[0]!;

@@ -2,7 +2,7 @@
  * 系统管理域共享件（IP-10，design D-10/D-11）。
  *
  * 只承载跨页复用的三样东西：系统读状态原语、五个系统页的二级页签与页面外框、
- * 六项 C06 管理动作与目录状态的显示映射。页面之间不共享任何业务状态。
+ * 系统管理动作与目录状态的显示映射。页面之间不共享任何业务状态。
  *
  * 系统读不依赖工程上下文：这些路由在 EngineeringGate 之外，没有 ?project=
  * 也照常读取；只有明确带工程的已登记来源读才由页面自己决定是否停在 idle。
@@ -13,6 +13,7 @@ import { SectionTabs } from "../../components/SectionTabs";
 import { C09HttpError } from "../../api/client";
 import { makeSafeHttpError } from "../../api/http";
 import { clientErrorCode } from "../../api/client";
+import { C09RouteUnavailableError } from "../../api/openapi";
 
 // ------------------------------------------------------------------ 系统读状态
 
@@ -23,6 +24,7 @@ export type SystemReadState<T> =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly value: T }
   | { readonly kind: "forbidden" }
+  | { readonly kind: "unavailable" }
   | { readonly kind: "error"; readonly code: string };
 
 /**
@@ -52,6 +54,10 @@ export function useSystemRead<T>(
       .then((value) => settle({ kind: "ready", value }))
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
+        if (error instanceof C09RouteUnavailableError) {
+          settle({ kind: "unavailable" });
+          return;
+        }
         if (
           error instanceof C09HttpError &&
           (error.error.code === "NOT_FOUND" || error.error.code === "AUTHENTICATION_REQUIRED")
@@ -136,10 +142,12 @@ export function SystemReadView<T>({
       ? ({ kind: "loading", previous: null } as const)
       : state.kind === "forbidden"
         ? ({ kind: "forbidden", requiredCapability: FORBIDDEN_CAPABILITY } as const)
-        : ({
-            kind: "error",
-            error: makeSafeHttpError({ code: clientErrorCode(state.code), retryable: false }),
-          } as const);
+        : state.kind === "unavailable"
+          ? ({ kind: "unavailable", reasons: [{ code: "ROUTE_UNAVAILABLE" }] } as const)
+          : ({
+              kind: "error",
+              error: makeSafeHttpError({ code: clientErrorCode(state.code), retryable: false }),
+            } as const);
   return (
     <PageStateView
       state={pageState}
@@ -155,7 +163,7 @@ export function SystemReadView<T>({
 
 // ------------------------------------------------------------------ 显示映射
 
-/** 六项 C06 管理动作（SYSTEM_ACCESS_ACTIONS_V1 原值，界面不另造动作码）。 */
+/** 系统管理动作（SYSTEM_ACCESS_ACTIONS_V1 原值，界面不另造动作码）。 */
 export const SYSTEM_ACCESS_ACTIONS = [
   "create-account",
   "disable-account",
@@ -163,6 +171,7 @@ export const SYSTEM_ACCESS_ACTIONS = [
   "open-project",
   "suspend-project",
   "revise-membership",
+  "revise-material-library-grant",
 ] as const;
 
 export const SYSTEM_ACTION_LABEL: Record<string, string> = {
@@ -172,6 +181,7 @@ export const SYSTEM_ACTION_LABEL: Record<string, string> = {
   "open-project": "开通工程",
   "suspend-project": "暂停工程",
   "revise-membership": "修订成员",
+  "revise-material-library-grant": "修订公共资料维护资格",
 };
 
 /** 高影响动作：停用/重置/工程暂停，命令确认必须附勾选。 */

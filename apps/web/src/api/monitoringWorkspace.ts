@@ -1,17 +1,22 @@
 import {
+  MonitoringDeliveryCommandV1Schema,
+  MonitoringDeliveryReceiptV1Schema,
   MonitoringWorkspaceCommandV1Schema,
   MonitoringWorkspaceQueryV1Schema,
   MonitoringWorkspaceResultV1Schema,
+  type MonitoringDeliveryCommandV1,
+  type MonitoringDeliveryReceiptV1,
   type MonitoringImportJobV1,
   type MonitoringImportRequestV1,
   type MonitoringPreparedImportRequestV1,
+  type NormalizedMonitoringObservationV1,
   type MonitoringWorkspaceCommandV1,
   type MonitoringWorkspaceQueryV1,
   type MonitoringWorkspaceResultV1,
 } from "@riskflow/contracts/engineering-workspace";
 import type { MonitoringBatchRefV1, MonitoringSeriesRefV1 } from "@riskflow/contracts/ports";
 
-import { clientError, nextCommandId, nextQueryId, postRaw } from "./client";
+import { clientError, getRaw, nextCommandId, nextQueryId, postRaw } from "./client";
 
 type QueryPayload = MonitoringWorkspaceQueryV1["payload"];
 type CommandPayload = MonitoringWorkspaceCommandV1["payload"];
@@ -22,6 +27,17 @@ export type PreparedMonitoringWorkspaceCommandV1 = Readonly<{
   projectId: string;
   command: MonitoringWorkspaceCommandV1;
 }>;
+
+export type PreparedMonitoringDeliveryCommandV1 = Readonly<{
+  projectId: string;
+  command: MonitoringDeliveryCommandV1;
+}>;
+
+export type MonitoringDeliverySourceInputV1 = MonitoringDeliveryCommandV1["delivery"]["sourceRef"];
+export type MonitoringDeliveryObservationInputV1 = Omit<
+  NormalizedMonitoringObservationV1,
+  "evidenceReferences"
+>;
 
 const workspacePath = (projectId: string, kind: "queries" | "commands"): string =>
   `/api/v1/projects/${encodeURIComponent(projectId)}/monitoring-workspace/${kind}`;
@@ -205,3 +221,77 @@ export const sendMonitoringWorkspaceCommand = async (
       ...(signal === undefined ? {} : { signal }),
     }),
   ).result;
+
+export const prepareMonitoringDeliveryCommand = (
+  projectId: string,
+  input: Readonly<{
+    sourceRef: MonitoringDeliverySourceInputV1;
+    observations: readonly MonitoringDeliveryObservationInputV1[];
+  }>,
+  commandId: string = nextCommandId(projectId, "monitoring-delivery"),
+  issuedAt: string = new Date().toISOString(),
+): PreparedMonitoringDeliveryCommandV1 => {
+  if (input.observations.length === 0) throw clientError("CONTRACT_INVALID");
+  const deliveryRef = {
+    kind: "monitoring-delivery" as const,
+    reference: { entityId: commandId, versionId: "1" },
+  };
+  // 唯一契约先要求本次交付证据；服务端按首次受理事实重建并覆盖该占位。
+  const observations = input.observations.map((observation) => ({
+    ...observation,
+    evidenceReferences: [
+      input.sourceRef.kind === "manual"
+        ? { kind: "manual" as const, deliveryRef, recordKey: observation.recordKey }
+        : {
+            kind: "interface" as const,
+            sourceRef: input.sourceRef.sourceRef,
+            deliveryRef,
+            recordKey: observation.recordKey,
+          },
+    ],
+  }));
+  const command = MonitoringDeliveryCommandV1Schema.parse({
+    schemaVersion: "1",
+    commandId,
+    idempotencyKey: commandId,
+    issuedAt,
+    delivery: {
+      contractVersion: "1",
+      deliveryId: commandId,
+      sourceRef: input.sourceRef,
+      observations,
+    },
+  });
+  return Object.freeze({ projectId, command: Object.freeze(command) });
+};
+
+export const sendMonitoringDelivery = async (
+  prepared: PreparedMonitoringDeliveryCommandV1,
+  signal?: AbortSignal,
+): Promise<MonitoringDeliveryReceiptV1> => {
+  const parsed = MonitoringDeliveryReceiptV1Schema.safeParse(
+    await postRaw({
+      path: `/api/v1/projects/${encodeURIComponent(prepared.projectId)}/monitoring-deliveries`,
+      body: prepared.command,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (!parsed.success) throw drift();
+  return parsed.data;
+};
+
+/** 按精确交付标识读取原回执；当前读资格与登记事实由服务端判定。 */
+export const readMonitoringDelivery = async (
+  projectId: string,
+  deliveryId: string,
+  signal?: AbortSignal,
+): Promise<MonitoringDeliveryReceiptV1> => {
+  const parsed = MonitoringDeliveryReceiptV1Schema.safeParse(
+    await getRaw({
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/monitoring-deliveries/${encodeURIComponent(deliveryId)}`,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (!parsed.success) throw drift();
+  return parsed.data;
+};

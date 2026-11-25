@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { PostgresProjectRuleSourceUsageReaderV1 } from "../../packages/adapters/dist/project-rules/index.js";
 import {
   readFile,
   lstat,
@@ -68,6 +69,7 @@ import {
 } from "./composition/identification.mjs";
 import {
   createDeploymentAssessmentV1,
+  createProjectRuleReportBasisReaderV1,
   createDeploymentAssessmentGraphPoliciesV1,
   createDeploymentRecommendationAgentV1,
   createDeploymentRecommendationTaskAuthorizationV1,
@@ -75,7 +77,13 @@ import {
 } from "./composition/assessment.mjs";
 import { createDeploymentCalibrationTaskPortV1 } from "./composition/calibration-task.mjs";
 import { createDeploymentSourceIngestionV1 } from "./composition/source-ingestion.mjs";
-import { createDeploymentProjectRulesV1 } from "./composition/project-rules.mjs";
+import {
+  createDeploymentProjectRulesV1,
+  createDeploymentRuleFactExtractionV1,
+  createDeploymentIdentificationRuleFactSourcesV1,
+  createDeploymentAssessmentRuleFactSourcesV1,
+  createDeploymentIdentificationRuleFactsV1,
+} from "./composition/project-rules.mjs";
 import { createDeploymentMaterialsV1 } from "./composition/materials.mjs";
 import {
   createDeploymentRiskFlowV1,
@@ -128,6 +136,10 @@ import { buildApi } from "../../apps/api/dist/index.js";
 import { createDeploymentApiPortsV1 } from "./composition/api-ports.mjs";
 import { createDeploymentBasicReadPortsV1 } from "./composition/basic-read-ports.mjs";
 import {
+  createDeploymentGovernancePreparationV1,
+  createDeploymentGovernanceFoundationV1,
+} from "./composition/governance-preparation.mjs";
+import {
   ApiLifecycleV1,
   WorkerLifecycleV1,
   LifecycleStateV1,
@@ -148,6 +160,7 @@ import {
 import {
   HybridRetrievalAcceptanceReportV1Schema,
   normalizeRetrievalMembersV2,
+  retrievalGenerationRefForV2,
   retrievalSharedCollectionNameFor,
   authorizationScopeDigest,
   retrievalMemberText,
@@ -286,6 +299,7 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
       policies.calibration?.budgetPolicy,
       policies["assessment-scoring"]?.budgetPolicy,
       policies["project-rule-compilation"]?.budgetPolicy,
+      policies["rule-fact-extraction"]?.budgetPolicy,
     ]) {
       if (agent !== undefined) requireModel(agent.modelDeploymentRef, "completeStructured");
     }
@@ -299,7 +313,24 @@ export const resolveDeploymentPoliciesV1 = ({ config: input, catalog: rawCatalog
     "calibration",
     "assessment-scoring",
     "project-rule-compilation",
+    "rule-fact-extraction",
   ];
+  for (const binding of config.governancePreparationBindings) {
+    requireSameRef(binding.policyCatalogRef, catalog.catalogRef);
+    const policies = Object.fromEntries(
+      Object.entries(binding.policyRefs).map(([policyType, policyRef]) => [
+        policyType,
+        reader.resolve({ projectId: binding.projectId, policyType, policyRef }),
+      ]),
+    );
+    if (binding.enableSourcePreparation) {
+      const ref = policies.cleaning.agent.modelDeploymentRef;
+      const model = config.models.find(({ config: model }) => sameRef(model.deploymentRef, ref));
+      if (!model?.config.capabilities.includes("completeStructured"))
+        throw new TypeError("DEPLOYMENT_POLICY_MODEL_MISMATCH");
+    }
+    projects.set(binding.projectId, Object.freeze({ binding, policies: Object.freeze(policies) }));
+  }
   for (const policyType of sharedKinds) {
     const bodies = [...projects.values()].map(({ policies }) => {
       if (policies[policyType] === undefined) return undefined;
@@ -603,19 +634,33 @@ export const createDeploymentRetrievalQualityGateV1 = ({
           let memberCount = 0;
           for (const corpus of corpora) {
             signal?.throwIfAborted();
+            const identity = {
+              source: corpus.source,
+              policyRef: policy.policyRef,
+              modelDeploymentRef: policy.modelDeploymentRef,
+              projectionCompatibilityRef: policy.projectionCompatibilityRef,
+            };
+            const registered = await generationStore.readExactGeneration(
+              retrievalGenerationRefForV2(identity),
+              transactionContext,
+            );
             const normalized = normalizeRetrievalMembersV2({
-              identity: {
-                source: corpus.source,
-                policyRef: policy.policyRef,
-                modelDeploymentRef: policy.modelDeploymentRef,
-                projectionCompatibilityRef: policy.projectionCompatibilityRef,
-              },
+              identity,
               policy,
-              authorizationScopeDigest: authorizationScopeDigest(corpus.authorization),
+              authorizationScopeDigest:
+                registered?.authorizationScopeDigest ??
+                authorizationScopeDigest(corpus.authorization),
               members: corpus.members,
             });
             if (normalized.kind !== "succeeded")
               throw new TypeError("DEPLOYMENT_BENCHMARK_SOURCE_INVALID");
+            if (
+              registered &&
+              (registered.schemaVersion !== "2" ||
+                registered.manifestSha256 !== normalized.manifest.membersSha256 ||
+                registered.expectedMemberCount !== normalized.manifest.members.length)
+            )
+              throw new TypeError("DEPLOYMENT_BENCHMARK_REGISTERED_SOURCE_DRIFT");
             memberCount += normalized.manifest.members.length;
             if (memberCount > policy.memberLimit)
               throw new RangeError("DEPLOYMENT_BENCHMARK_MEMBER_LIMIT");
@@ -819,6 +864,7 @@ export const createDeploymentScoringGovernanceV1 = ({
   resolveDeploymentPolicies,
   authorizeDownstream,
   review,
+  bindings = foundation.config.projectBindings,
 }) => {
   const identification = new SingleBindingV1("C18/C19→C17");
   const compilation = new SingleBindingV1("C19→project-rule-compilation");
@@ -843,7 +889,7 @@ export const createDeploymentScoringGovernanceV1 = ({
     governedReleases,
   });
   const adapters = new Map();
-  for (const binding of foundation.config.projectBindings) {
+  for (const binding of bindings) {
     if (adapters.has(binding.projectId))
       throw new TypeError("DEPLOYMENT_SCORING_PROJECT_DUPLICATE");
     const policy = resolveDeploymentPolicies.resolveProject(binding.projectId).policies[
@@ -1504,10 +1550,12 @@ const verifyMaterialRequestV1 = async (request, access) => {
     )
       throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
   }
-  if (!request.requiredCapability.startsWith("material-library.")) return undefined;
   const root = decisions.find(
     (decision) =>
-      decision.capability === request.requiredCapability &&
+      (decision.capability === request.requiredCapability ||
+        (decision.ownerScope.kind === "project" &&
+          decision.ownerScope.projectId === request.projectId &&
+          decision.context.grantedCapabilities.includes(request.requiredCapability))) &&
       isDeepStrictEqual(
         decision.context.authorizationContextRef,
         request.authorization.authorizationContextRef,
@@ -1515,7 +1563,10 @@ const verifyMaterialRequestV1 = async (request, access) => {
       decision.context.projectId === request.projectId &&
       decision.materialIds.length > 0,
   );
-  if (!root) throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
+  if (!root) {
+    if (!request.requiredCapability.startsWith("material-library.")) return undefined;
+    throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
+  }
   return { context: root.context, redacted: false };
 };
 
@@ -1972,7 +2023,10 @@ export const loadDeploymentFoundationInputV1 = async ({
   const administrationOnly =
     (role === "api" || role === "worker") && config.projectBindings.length === 0;
   const policies =
-    role === "provision" || (administrationOnly && config.sourceIngestionBindings.length === 0)
+    role === "provision" ||
+    (administrationOnly &&
+      config.sourceIngestionBindings.length === 0 &&
+      config.governancePreparationBindings.length === 0)
       ? undefined
       : await loadDeploymentPoliciesV1(config);
   const retrievalDatasets =
@@ -1988,7 +2042,9 @@ export const loadDeploymentFoundationInputV1 = async ({
     if (credentialRef !== null && credentialRef !== undefined) ids.add(credentialRef);
   }
   if (
-    (!administrationOnly || config.sourceIngestionBindings.length > 0) &&
+    (!administrationOnly ||
+      config.sourceIngestionBindings.length > 0 ||
+      config.governancePreparationBindings.some((binding) => binding.enableSourcePreparation)) &&
     (role === "api" || role === "worker")
   ) {
     if (!administrationOnly) ids.add(config.database.rolePasswordSecretIds.checkpointerRoleName);
@@ -2079,6 +2135,7 @@ export const createDeploymentFoundationV1 = async ({
           ids,
           refs,
           new PostgresMaterialPublicationReaderV1(runtime.db),
+          (projectId, ref) => localArtifactStore.readManifest(projectId, ref),
         ),
     });
     closers.push(() => localAccess.close());
@@ -2241,6 +2298,7 @@ export const createDeploymentGraphsV1 = async (input) => {
     consumer = createPostgresIdempotentConsumer(
       deploymentConnectionV1(config, input.secrets, input.role),
     );
+    const review = createPostgresReviewAuditAdapter({ db, transactionUnit, access });
     const tasks = new PostgresAgentTaskAdapter({
       db,
       registry,
@@ -2248,8 +2306,8 @@ export const createDeploymentGraphsV1 = async (input) => {
       authorization: access,
       artifactStore,
       referenceGuard: foundation.referenceGuard,
+      ruleFactReviews: review,
     });
-    const review = createPostgresReviewAuditAdapter({ db, transactionUnit, access });
     taskAuthority.bind(tasks);
     const workflowAdapter = createPostgresWorkflowAdapter({
       db,
@@ -2339,8 +2397,21 @@ export const createDeploymentGraphsV1 = async (input) => {
       review,
       workflowAdapter,
       scoring,
+      knowledgeReader: {
+        readExact: (input) => identification.compositions.knowledge.adapter.readExact(input),
+      },
+    });
+    const identificationFacts = createDeploymentIdentificationRuleFactsV1({
+      foundation,
+      policies,
+      ruleStore: projectRules.store,
+      tasks,
+      authorize: authorizeDownstream,
+      extraction: () => ruleFacts,
+      graphAdapter: () => identification.compositions.graph.adapter,
     });
     const identification = createDeploymentIdentificationV1({
+      ruleFacts: identificationFacts,
       foundation,
       materials,
       projectRules,
@@ -2361,6 +2432,29 @@ export const createDeploymentGraphsV1 = async (input) => {
     });
     cleaning.bind(identification.compositions.cleaning.store);
     scoring.bind(identification);
+    const ruleFacts = createDeploymentRuleFactExtractionV1({
+      foundation,
+      policies,
+      registry,
+      review,
+      sources: async (task, manifest, reader) =>
+        (manifest.inputSnapshotRef.kind === "assessment-input-snapshot"
+          ? createDeploymentAssessmentRuleFactSourcesV1({
+              assessment: () => assessment.compositions.riskAssessment,
+              ruleStore: projectRules.store,
+              materials,
+              monitoringStore: foundation.monitoringStore,
+              authorize: authorizeDownstream,
+            })
+          : createDeploymentIdentificationRuleFactSourcesV1({
+              inputSnapshots: identification.compositions.graph.adapter,
+              preparationReader: identification.readers.preparationKnowledge,
+              ruleStore: projectRules.store,
+              materials,
+              monitoringStore: foundation.monitoringStore,
+              authorize: authorizeDownstream,
+            }))(task, manifest, reader),
+    });
     acceptance.bind(
       createDeploymentAcceptanceRoutesV1({
         resultStore: identification.compositions.candidate.adapter,
@@ -2422,6 +2516,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       "knowledge-authoring": identification.compositions.knowledge.modelStep,
       "retrieval-review": identification.compositions.context.modelStep,
       ...(projectRules.ready ? { "project-rule-compilation": projectRules.modelStep } : {}),
+      ...(ruleFacts.ready ? { "rule-fact-extraction": ruleFacts } : {}),
     };
     const innerModelStep = Object.fromEntries(
       ["renderModelStep", "interpretModelStep"].map((method) => [
@@ -2435,7 +2530,9 @@ export const createDeploymentGraphsV1 = async (input) => {
       ]),
     );
     const assessment = createDeploymentAssessmentV1({
+      ruleFacts: () => ruleFacts,
       foundation,
+      projectRules,
       registry,
       checkpointer: foundation.checkpointer,
       resolveDeploymentPolicies: policies,
@@ -2612,6 +2709,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       scoring,
       riskFlow,
       projectRules,
+      ruleFacts,
       materials,
       humanDecisionFeedback,
       persistArtifact,
@@ -2838,6 +2936,7 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
       "materials.material-adoption-changed.v1",
       "materials.material-publication-changed.v1",
       "materials.material-parse-corrected.v1",
+      "knowledge.structured-scoring-rule-published.v1",
     ])
       registry.register(eventType, "project-rule-source-impact", (event) =>
         consumeSourceImpact(event),
@@ -2920,49 +3019,78 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
 export const createDeploymentWorkerV1 = async (input) => {
   if (input.config.projectBindings.length === 0) {
     let taskStore;
-    const foundation = await createDeploymentFoundationV1({
-      ...input,
-      role: "api",
-      registeredTaskReader: (...args) => taskStore?.getTask(...args),
-    });
     const policies =
       input.policies ??
-      (input.config.sourceIngestionBindings?.length
+      (input.config.sourceIngestionBindings?.length ||
+      input.config.governancePreparationBindings?.length
         ? await loadDeploymentPoliciesV1(input.config)
         : undefined);
+    const preparationHost = input.config.governancePreparationBindings?.length
+      ? await createDeploymentGovernanceFoundationV1({
+          input: { ...input, policies },
+          createFoundation: createDeploymentFoundationV1,
+          createScoring: createDeploymentScoringGovernanceV1,
+          createAuthorization: createDeploymentIdentificationAuthorizationV1,
+        })
+      : undefined;
+    const preparation = preparationHost?.preparation;
+    const foundation =
+      preparationHost?.foundation ??
+      (await createDeploymentFoundationV1({
+        ...input,
+        role: "api",
+        downstreamAuthorizationPolicy: policies?.downstreamAuthorization,
+        registeredTaskReader: (...args) => taskStore?.getTask(...args),
+      }));
     const { sourceImports, monitoringWorkspace, sourceIngestion, sourceIngestionRuntime } =
-      createDeploymentDocumentWorkspaceV1(foundation, { secrets: input.secrets, policies });
+      createDeploymentDocumentWorkspaceV1(foundation, {
+        secrets: input.secrets,
+        policies,
+        registry: preparation?.registry,
+        tasks: preparation?.tasks,
+      });
     taskStore = sourceIngestionRuntime.tasks;
     let modelContextLimits;
     const modelContextLimitFor = (reference) =>
       (modelContextLimits ??= createDeploymentModelContextLimitsV1(input.config))(reference);
-    const agentRunner = input.config.sourceIngestionBindings?.length
-      ? createAgentRuntimeRunner({
-          store: taskStore,
-          registry: sourceIngestionRuntime.registry,
-          workerId: input.config.instanceId,
-          leaseDurationMs: input.config.worker.leaseTimeoutMs,
-          maxConcurrentTasks: input.config.worker.maxConcurrency,
-          modelGateway: createDeploymentModelGatewayV1({
-            config: input.config,
-            secrets: input.secrets,
-            access: foundation.access,
+    const agentRunner =
+      input.config.sourceIngestionBindings?.length || preparation?.cleaningEnabled
+        ? createAgentRuntimeRunner({
+            store: taskStore,
+            registry: sourceIngestionRuntime.registry,
+            workerId: input.config.instanceId,
+            leaseDurationMs: input.config.worker.leaseTimeoutMs,
+            maxConcurrentTasks: input.config.worker.maxConcurrency,
+            modelGateway: createDeploymentModelGatewayV1({
+              config: input.config,
+              secrets: input.secrets,
+              access: foundation.access,
+              artifactStore: foundation.artifactStore,
+              readArtifactManifest: foundation.readArtifactManifest,
+            }),
             artifactStore: foundation.artifactStore,
-            readArtifactManifest: foundation.readArtifactManifest,
-          }),
-          artifactStore: foundation.artifactStore,
-          readToolObservation: createDeploymentToolObservationReaderV1(foundation),
-          ...(policies === undefined
-            ? {}
-            : {
-                resolveHarnessPolicy: (reference) =>
-                  policies.reader.resolveHarnessPolicy(reference),
-              }),
-          modelContextLimits: modelContextLimitFor,
-          ...sourceIngestionRuntime.modelStep,
-          persistArtifact: (value) => sourceIngestion.persistAgentArtifact(value),
-        })
-      : undefined;
+            readToolObservation: createDeploymentToolObservationReaderV1(foundation),
+            ...(policies === undefined
+              ? {}
+              : {
+                  resolveHarnessPolicy: (reference) =>
+                    policies.reader.resolveHarnessPolicy(reference),
+                }),
+            modelContextLimits: modelContextLimitFor,
+            ...(preparation
+              ? preparation.modelStep(sourceIngestionRuntime.modelStep)
+              : sourceIngestionRuntime.modelStep),
+            persistArtifact:
+              preparation?.persistArtifact ??
+              ((value) => sourceIngestion.persistAgentArtifact(value)),
+            ...(preparation
+              ? {
+                  runTask: foundation.authorizationScope.runTask,
+                  onAction: foundation.authorizationScope.setTaskAction,
+                }
+              : {}),
+          })
+        : undefined;
     const outbox = createPostgresOutbox(
       deploymentConnectionV1(input.config, input.secrets, "worker"),
     );
@@ -3044,6 +3172,8 @@ export const createDeploymentWorkerV1 = async (input) => {
     return {
       capability: "source-processing",
       foundation,
+      preparation,
+      agents,
       sourceImports,
       monitoringWorkspace,
       events,
@@ -3295,6 +3425,9 @@ export const createDeploymentSystemOperationsV1 = (options) => {
 /** 构造与监听分开；完整真实端口及请求来源作用域就绪后才能显式 listen。 */
 export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {}) => {
   const { access, artifactStore, config } = foundation;
+  const materialServices =
+    agentOptions.materials ??
+    createDeploymentMaterialsV1({ foundation, secrets: agentOptions.secrets });
   const materials = new MaterialCatalogServiceV1(
     new PostgresMaterialCatalogWriterV1({
       transactions: foundation.transactionUnit,
@@ -3326,6 +3459,7 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
     artifactStore,
     readManifest: foundation.readArtifactManifest,
     converter: foundation.documentConverter,
+    ruleUsage: new PostgresProjectRuleSourceUsageReaderV1({ db: foundation.runtime.db, access }),
   });
   let sourceImports;
   const ingestion = createDeploymentSourceIngestionV1({
@@ -3336,6 +3470,12 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
     getDraft: (...args) => sourceImports.getDraft(...args),
   });
   sourceImports = new SourceImportServiceV1({
+    materials: {
+      store: materialServices.store,
+      catalog: materialServices.catalog,
+      convert: materialServices.conversion.convert,
+    },
+    materialCatalog: materials,
     db: foundation.runtime.db,
     transactionUnit: foundation.transactionUnit,
     access,
@@ -3419,6 +3559,7 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
   });
   return {
     sourceImports,
+    materialImports: sourceImports.materialImports,
     sourceDocuments,
     monitoringWorkspace,
     sourceIngestion: ingestion.sourceIngestion,
@@ -3428,13 +3569,30 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
 
 export const createDeploymentApiV1 = async (input) => {
   const administrationOnly = input.config.projectBindings.length === 0;
+  if (administrationOnly && input.config.governancePreparationBindings?.length && !input.policies)
+    input = { ...input, policies: await loadDeploymentPoliciesV1(input.config) };
   const host = administrationOnly
-    ? { foundation: await createDeploymentFoundationV1({ ...input, role: "api" }) }
+    ? await createDeploymentGovernanceFoundationV1({
+        input,
+        createFoundation: createDeploymentFoundationV1,
+        createScoring: createDeploymentScoringGovernanceV1,
+        createAuthorization: createDeploymentIdentificationAuthorizationV1,
+      })
     : await createDeploymentGraphsV1({ ...input, role: "api" });
   const { foundation, identification, assessment, scoring, workflowAdapter } = host;
   const { access, artifactStore, authorizationScope, transactionUnit, config } = foundation;
   let app;
   try {
+    const preparation =
+      host.preparation ??
+      createDeploymentGovernancePreparationV1({
+        foundation,
+        policies: host.policies ?? input.policies,
+        createScoring: createDeploymentScoringGovernanceV1,
+        authorization: config.governancePreparationBindings.length
+          ? createDeploymentIdentificationAuthorizationV1({ access, authorizationScope })
+          : undefined,
+      });
     const materials =
       host.materials ?? createDeploymentMaterialsV1({ foundation, secrets: input.secrets });
     const sourceProcessing = new SourceProcessingServiceV1({
@@ -3447,12 +3605,16 @@ export const createDeploymentApiV1 = async (input) => {
       qualityPolicyRef: config.documentConversion.qualityPolicyRef,
       converterDeploymentRef: config.documentConversion.converterDeploymentRef,
       mineruConfigured: config.documentConversion.mineru !== null,
-      ...(administrationOnly
+      ...(administrationOnly && !preparation?.cleaningEnabled
         ? {}
         : {
             cleaningPolicyRef: (projectId) =>
-              host.policies.resolveProject(projectId).policies.cleaning.policyRef,
-            getTask: (ref) => host.tasks.getTask(ref),
+              administrationOnly
+                ? config.governancePreparationBindings.find(
+                    (binding) => binding.projectId === projectId && binding.enableSourcePreparation,
+                  )?.policyRefs.cleaning
+                : host.policies.resolveProject(projectId).policies.cleaning.policyRef,
+            getTask: (ref) => (host.tasks ?? preparation.tasks).getTask(ref),
           }),
     });
     const basePorts = administrationOnly
@@ -3534,9 +3696,39 @@ export const createDeploymentApiV1 = async (input) => {
           assessmentConfiguration: scoring.configuration,
           riskAssessment: assessment.api.riskAssessment,
           riskAssessmentRead: assessment.readers.riskAssessment,
+          projectRuleBases: createProjectRuleReportBasisReaderV1({
+            assessment: assessment.compositions,
+            identification,
+            ruleStore: host.projectRules.store,
+            authorize: authorizationScope.authorizeDownstream,
+          }),
           workflow: host.riskFlow.api.workflow,
           humanDecisionFeedback: host.humanDecisionFeedback,
           reviewAudit: host.review,
+          ruleFactSources: (context, manifest) => {
+            const scope = {
+              projectId: context.projectId,
+              actorId: context.actorId,
+              commandId: context.requestId,
+              frozenAuthorization: context.authorization,
+            };
+            const options = {
+              ruleStore: host.projectRules.store,
+              materials,
+              monitoringStore: foundation.monitoringStore,
+              authorize: authorizationScope.authorizeDownstream,
+            };
+            return manifest.inputSnapshotRef.kind === "assessment-input-snapshot"
+              ? createDeploymentAssessmentRuleFactSourcesV1({
+                  ...options,
+                  assessment: () => assessment.compositions.riskAssessment,
+                })(scope, manifest)
+              : createDeploymentIdentificationRuleFactSourcesV1({
+                  ...options,
+                  inputSnapshots: identification.compositions.graph.adapter,
+                  preparationReader: identification.readers.preparationKnowledge,
+                })(scope, manifest);
+          },
           agentTask: host.tasks,
           agentTaskRead: host.tasks,
           warningLifecycle: assessment.compositions.warning,
@@ -3571,14 +3763,23 @@ export const createDeploymentApiV1 = async (input) => {
           }),
         });
     const documentWorkspace = createDeploymentDocumentWorkspaceV1(foundation, {
+      materials,
       secrets: input.secrets,
       policies: host.policies ?? input.policies,
-      registry: host.registry,
-      tasks: host.tasks,
+      registry: host.registry ?? preparation?.registry,
+      tasks: host.tasks ?? preparation?.tasks,
     });
     const ports = {
       ...basePorts,
+      ...preparation?.ports(basePorts),
       ...documentWorkspace,
+      materialCatalog: materials.catalogReader,
+      materialCommands: materials.commands,
+      materialAdoptions: materials.adoptions,
+      materialAdoptionRead: materials.adoptions,
+      materialDocuments: materials.documents,
+      ...(host.projectRules?.http ? { ruleCompilation: host.projectRules.http } : {}),
+      monitoringDeliveries: foundation.monitoringStore,
       agentTaskRead: host.tasks ?? documentWorkspace.sourceIngestionRuntime.tasks,
     };
     app = buildApi({
@@ -3593,6 +3794,7 @@ export const createDeploymentApiV1 = async (input) => {
     let closed = false;
     return {
       ...host,
+      preparation,
       materials,
       capability: administrationOnly ? "administration" : "business",
       app,

@@ -14,6 +14,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { TextEncoder } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
@@ -28,10 +29,19 @@ import {
 import { createContentAddressedArtifactStore } from "../../../../packages/adapters/dist/artifacts/index.js";
 import {
   createDeploymentAuthorizedArtifactStoreV1,
+  createDeploymentAuthorizationScopeV1,
   createDeploymentDocumentWorkspaceV1,
   createDeploymentToolObservationReaderV1,
 } from "../../../../scripts/deployment/start.mjs";
 import { WorkerLifecycleV1 } from "../../../../scripts/deployment/lifecycle.mjs";
+import { createDeploymentMaterialsV1 } from "../../../../scripts/deployment/composition/materials.mjs";
+import {
+  createDeploymentProjectRulesV1,
+  createDeploymentRuleFactExtractionV1,
+  createDeploymentIdentificationRuleFactsV1,
+  createDeploymentIdentificationRuleFactSourcesV1,
+} from "../../../../scripts/deployment/composition/project-rules.mjs";
+import { createRuleFactReviewAdapterV1 } from "../../../../packages/adapters/dist/project-rules/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import {
   createAssessmentEntryContextReadPort,
@@ -59,10 +69,13 @@ import {
   PostgresKnowledgeGovernanceAdapter,
   governedReleaseResolutionInvocationId,
   createPostgresKnowledgeGovernanceReadAdapter,
+  PostgresMaterialPublicationReaderV1,
 } from "../../../../packages/adapters/dist/knowledge-governance/index.js";
+import { PostgresMaterialStoreV1 } from "../../../../packages/adapters/dist/materials/index.js";
 import {
   IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
   PostgresIdentificationKnowledgeAdapter,
+  PostgresIdentificationPreparationKnowledgeReader,
   PostgresIdentificationKnowledgeReleasePolicy,
 } from "../../../../packages/adapters/dist/identification-knowledge/index.js";
 import { createPostgresAssessmentConfigurationAdapter } from "../../../../packages/adapters/dist/assessment-config/index.js";
@@ -190,7 +203,10 @@ import {
   IdentificationGraphResultRowV1Schema,
   IdentificationGraphRunStateV1Schema,
 } from "../../../../packages/core/dist/identification/graph/index.js";
-import { authorizationScopeDigest } from "../../../../packages/core/dist/retrieval/index.js";
+import {
+  authorizationScopeDigest,
+  RetrievalVisibleMembersV2Schema,
+} from "../../../../packages/core/dist/retrieval/index.js";
 import {
   WorkflowGraphArtifactBodyV1Schema,
   WorkflowGraphResultRowV1Schema,
@@ -201,7 +217,10 @@ import {
   createSearchReadService,
 } from "../../../../packages/core/dist/search-dock/index.js";
 import { StandardizedRiskRecordEnvelopeSchema } from "../../../../packages/contracts/dist/records/index.js";
-import { IdentificationInputSnapshotV1Schema } from "../../../../packages/contracts/dist/workflows/index.js";
+import {
+  IdentificationInputSnapshotV1Schema,
+  IdentificationInputSnapshotV2Schema,
+} from "../../../../packages/contracts/dist/workflows/index.js";
 
 import { startLoopbackTlsTermination } from "./server.mjs";
 
@@ -245,6 +264,8 @@ process.on("uncaughtException", (error) => {
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
@@ -685,6 +706,14 @@ export const startBusinessBrowserServer = async ({
       hmacKey: HMAC_KEY,
       keyVersion: KEY_VERSION,
       projectNameReader: (projectIds) => registry.readProjectNames(projectIds),
+      registeredTaskReader: (taskRef) => cleaning.agentTaskAdapter.getTask(taskRef),
+      materialAccessTargetReader: (ids, refs) =>
+        new PostgresMaterialStoreV1(appRuntime.db).readAccessTargets(
+          ids,
+          refs,
+          new PostgresMaterialPublicationReaderV1(appRuntime.db),
+          artifactStore.readManifest,
+        ),
     });
     closeables.push(() => access.close());
     const adminLogin = await access.login({
@@ -2762,6 +2791,14 @@ export const startBusinessBrowserServer = async ({
         auditEntryId: `demo-c33-${input.suffix}:audit`,
       };
       switch (input.kind) {
+        case "input-snapshot":
+          return IdentificationGraphResultRowV1Schema.parse({
+            ...base,
+            resultKind: "input-snapshot",
+            parentRunRef: input.parentRunRef,
+            preparationSnapshotRef: identificationPreparationSnapshotRef,
+            inputSnapshotRef: input.inputSnapshotRef,
+          });
         case "work-plan":
           return IdentificationGraphResultRowV1Schema.parse({
             ...base,
@@ -3952,6 +3989,7 @@ export const startBusinessBrowserServer = async ({
     governanceTargets.assessmentConfiguration = assessmentConfiguration;
     const scoringRulesPolicy = createScoringRulesPolicy();
     const scoringAgentTasksRef = {};
+    let compilationStore;
     /**
      * C19 修订声明的比较基线，按定义类型分别记录。
      *
@@ -3964,7 +4002,7 @@ export const startBusinessBrowserServer = async ({
     const scoringRules = createPostgresScoringRulesAdapter({
       db: appRuntime.db,
       transactionUnit,
-      artifactStore,
+      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
       artifactReferenceGuard: artifactStore.referenceGuard,
       access,
       // C08 适配器持有 C19 编制任务定义：编制任务与清洗任务走同一 C08 契约入口。
@@ -3978,6 +4016,9 @@ export const startBusinessBrowserServer = async ({
         loadFrozenInput: (task) => cleaning.store.loadFrozenInput(task),
       },
       configuration: assessmentConfiguration,
+      compilationRevisions: {
+        assertScoringCandidate: (...args) => compilationStore.assertScoringCandidate(...args),
+      },
       governedReleases: governedReleaseResolver,
       // 准备快照投影由所属的 C11 提供，不注入假投影。
       preparationSnapshot: registry,
@@ -4076,13 +4117,15 @@ export const startBusinessBrowserServer = async ({
      * CH-9：确认使用原 C08 端口与 C16 提交修订，执行产物为真实 draft 修订引用。
      */
     const ch9ExecutedCommands = [];
+    const scoringAgentRegistry = new AgentTaskDefinitionRegistry([scoringRuleAuthoringDefinition]);
     scoringAgentTasksRef.current = new PostgresAgentTaskAdapter({
       db: appRuntime.db,
-      registry: new AgentTaskDefinitionRegistry([scoringRuleAuthoringDefinition]),
+      registry: scoringAgentRegistry,
       transactionUnit,
-      artifactStore,
+      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
       referenceGuard: artifactStore.referenceGuard,
       authorization: access,
+      ruleFactReviews: reviewAudit,
       commandExecutor: {
         execute: async ({ proposal, command, authorization }) => {
           const submitAuthorization = await authorizeDownstream({
@@ -6138,12 +6181,456 @@ export const startBusinessBrowserServer = async ({
       artifactStore,
       referenceGuard: artifactStore.referenceGuard,
       authorization: access,
+      ruleFactReviews: reviewAudit,
     });
     // 资料工作区直接复用生产导入/阅读装配；配置外形按部署契约给全，资料理解按工程绑定。
+    const materialFoundation = {
+      access,
+      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      runtime: appRuntime,
+      transactionUnit,
+      referenceGuard: artifactStore.referenceGuard,
+      readArtifactManifest: artifactStore.readManifest,
+      monitoringStore,
+      config: {
+        documentConversion: {
+          resourcePolicy: {
+            ...DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1,
+            policyRef: conversionPolicyRef,
+          },
+          qualityPolicyRef: conversionQualityPolicyRef,
+          converterDeploymentRef: conversionDeploymentRef,
+          mineru: null,
+        },
+      },
+    };
+    const materials = createDeploymentMaterialsV1({ foundation: materialFoundation });
+    const compilationAuthorization = createDeploymentAuthorizationScopeV1({ access });
+    const compilationRegistry = new AgentTaskDefinitionRegistry();
+    const compilationTasks = new PostgresAgentTaskAdapter({
+      db: appRuntime.db,
+      registry: compilationRegistry,
+      transactionUnit,
+      artifactStore,
+      referenceGuard: artifactStore.referenceGuard,
+      authorization: access,
+      ruleFactReviews: reviewAudit,
+    });
+    const compilationPolicy = {
+      policyRef: versionRef("synthetic-browser-compilation-policy"),
+      graphVersion: versionRef("synthetic-browser-compilation-graph"),
+      definitionRef: versionRef("synthetic-browser-compilation-definition"),
+      incrementSchemaRef: versionRef("synthetic-browser-compilation-increments"),
+      validationPolicyRef: versionRef("synthetic-browser-compilation-validation"),
+      catalogToolRef: versionRef("synthetic-browser-compilation-catalog"),
+      sourceToolRef: versionRef("synthetic-browser-compilation-source"),
+      budgetPolicy: {
+        schemaVersion: "2",
+        policyRef: versionRef("synthetic-browser-compilation-budget"),
+        modelDeploymentRef: versionRef("synthetic-browser-compilation-model"),
+        promptTemplateRef: versionRef("synthetic-browser-compilation-prompt"),
+        toolPolicyRef: versionRef("synthetic-browser-compilation-tools"),
+        harnessPolicyRef: agentHarnessPolicyExample.policyRef,
+        maxTurns: 4,
+        maxWeightedTokens: 524288,
+        outputTokenWeight: 4,
+        maxCandidates: 2,
+        maxObjects: 64,
+        maxTransientRetries: 0,
+        maxConcurrentActions: 1,
+        maxWallClockMs: 600000,
+      },
+    };
+    const projectRules = createDeploymentProjectRulesV1({
+      foundation: {
+        ...materialFoundation,
+        checkpointer,
+        contextSource: registry,
+        authorizationScope: compilationAuthorization,
+        config: {
+          ...materialFoundation.config,
+          projectBindings: [
+            { projectId: PROJECT_ID, policyRefs: { retry: DEMO_RISK_FLOW_CONFIG.retryPolicyRef } },
+          ],
+        },
+      },
+      policies: {
+        resolveProject: () => ({
+          binding: { graphVersions: DEMO_RISK_FLOW_CONFIG.subGraphVersions },
+          policies: {
+            "project-rule-compilation": compilationPolicy,
+            "scoring-rules": scoringRulesPolicy,
+          },
+        }),
+      },
+      registry: compilationRegistry,
+      tasks: compilationTasks,
+      review: reviewAudit,
+      workflowAdapter: workflow,
+      materials,
+      knowledgeReader: riskIdentificationGovernanceRead,
+      scoring: {
+        policy: forwardTo(() => scoringRules),
+        configuration: assessmentConfiguration,
+        bindCompilation: (store) => {
+          compilationStore = store;
+        },
+        readScoringMember: (input) => scoringRules.readScoringMember(input),
+        readScoringBaseline: (input) => scoringRules.readScoringBaseline(input),
+      },
+      now: () => new Date(NOW),
+    });
+    scoringAgentRegistry.register(compilationRegistry.get("project-rule-compilation"));
+    sourceIngestionRegistry.register(compilationRegistry.get("project-rule-compilation"));
+    registeredAgentTaskDefinitions.push(compilationRegistry.get("project-rule-compilation"));
+    const compilationModelGateway = {
+      async completeStructured(request, schema) {
+        // 合成模型只编制用户已确认的补充；任务、工具读取、校验、预算与落库均用正式实现。
+        const messages = request.messages.map((message) => {
+          try {
+            return JSON.parse(message.content);
+          } catch {
+            return undefined;
+          }
+        });
+        const payload = messages.filter((value) => value?.inputSnapshot).at(-1);
+        if (!payload) throw new Error("SYNTHETIC_COMPILATION_INPUT_REQUIRED");
+        const catalog =
+          messages.filter((value) => value?.input?.kind === "read-rule-compilation-catalog").at(-1)
+            ?.observation ??
+          payload.completedReads.find((read) => read.input.kind === "read-rule-compilation-catalog")
+            ?.observation;
+        let action;
+        if (!catalog)
+          action = { kind: "read-rule-compilation-catalog", section: "sources", limit: 50 };
+        else {
+          const source = catalog.items.find(
+            (item) => item.kind === "user-supplement" && item.confirmed,
+          );
+          if (!source) throw new Error("SYNTHETIC_COMPILATION_CONFIRMED_SOURCE_REQUIRED");
+          const requirement = `${source.content}；${payload.inputSnapshot.userRequest}`;
+          action = {
+            kind: "submit-rule-compilation",
+            candidate: {
+              schemaVersion: "1",
+              candidateVersion: payload.expectedCandidateVersion,
+              increments: catalog.scopes.flatMap((scope) => [
+                {
+                  operation: "upsert-clause",
+                  reason: "合成用户要求，待甲方复核",
+                  clause: {
+                    clauseId: scope.scopeId,
+                    sourceId: source.sourceId,
+                    chapter: "现场核查",
+                    requirement,
+                    evidence: [],
+                    scopeIds: [scope.scopeId],
+                    mandatory: false,
+                    applicability: { status: "applicable" },
+                  },
+                },
+                {
+                  operation: "upsert-rule",
+                  member: {
+                    ruleId: `check:${scope.scopeId}`,
+                    versionId: payload.inputSnapshot.compilationSessionRef.reference.versionId,
+                    name: "合成现场核查",
+                    scopeIds: [scope.scopeId],
+                    applicability: {
+                      constructionMethod: ["variable-diameter-shield"],
+                      stratumCondition: ["soft-soil"],
+                      engineeringStage: ["expansion-preparation"],
+                    },
+                    inputs: scope.purposes.includes("identification-constraint")
+                      ? ["现场条件", "记录内容"].map((inputId) => ({
+                          inputId,
+                          meaning: `从冻结报告提取${inputId}`,
+                          dataType: "string",
+                          target: scope.processNodeIds[0],
+                          allowedSourceKinds: ["file"],
+                          runtimeBinding: {
+                            target: { kind: "context-subject" },
+                            time: { kind: "observed-at" },
+                            valueSource: { kind: "evidence" },
+                          },
+                        }))
+                      : [],
+                    sourceIds: [source.sourceId],
+                    exceptionRuleRefs: [],
+                    ...(scope.purposes.includes("identification-constraint")
+                      ? { purpose: "identification-constraint" }
+                      : { purpose: "manual-check", target: scope.scopeId }),
+                    requirement,
+                    requiredEvidence: ["现场记录"],
+                  },
+                },
+                {
+                  operation: "record-coverage",
+                  coverage: {
+                    coverageId: `coverage:${scope.scopeId}`,
+                    clauseId: scope.scopeId,
+                    sourceId: source.sourceId,
+                    clause: requirement,
+                    scopeIds: [scope.scopeId],
+                    status: scope.purposes.includes("identification-constraint")
+                      ? "rule"
+                      : "manual-check",
+                    ruleRefs: [
+                      versionRef(
+                        `check:${scope.scopeId}`,
+                        payload.inputSnapshot.compilationSessionRef.reference.versionId,
+                      ),
+                    ],
+                  },
+                },
+              ]),
+            },
+          };
+        }
+        return {
+          schemaVersion: "1",
+          invocationId: request.invocationId,
+          modelDeploymentRef: request.modelDeploymentRef,
+          serverBuildRef: versionRef("synthetic-browser-compiler-build"),
+          modelVersionRef: versionRef("synthetic-browser-compiler-version"),
+          usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          rawResponseRef: {
+            kind: "diagnostic-artifact",
+            reference: versionRef(`synthetic-compiler-raw-${request.invocationId}`),
+          },
+          promptTemplateRef: request.promptTemplateRef,
+          outputSchemaRef: request.outputSchemaRef,
+          value: schema.parse(action),
+          finishReason: "stop",
+        };
+      },
+    };
+    const factPolicy = {
+      schemaVersion: "1",
+      policyRef: versionRef("synthetic-browser-fact-policy"),
+      definitionRef: versionRef("synthetic-browser-fact-definition"),
+      incrementSchemaRef: versionRef("synthetic-browser-fact-increment"),
+      validationPolicyRef: versionRef("synthetic-browser-fact-validation"),
+      catalogToolRef: versionRef("synthetic-browser-fact-catalog"),
+      sourceToolRef: versionRef("synthetic-browser-fact-source"),
+      budgetPolicyRef: versionRef("synthetic-browser-fact-budget"),
+      budgetPolicy: {
+        ...compilationPolicy.budgetPolicy,
+        policyRef: versionRef("synthetic-browser-fact-budget"),
+        modelDeploymentRef: versionRef("synthetic-browser-fact-model"),
+        promptTemplateRef: versionRef("synthetic-browser-fact-prompt"),
+        toolPolicyRef: versionRef("synthetic-browser-fact-tools"),
+        maxTurns: 16,
+      },
+    };
+    const factPolicies = {
+      resolveProject: () => ({ policies: { "rule-fact-extraction": factPolicy } }),
+    };
+    const factSources = (authorize) =>
+      createDeploymentIdentificationRuleFactSourcesV1({
+        inputSnapshots: graphAdapter,
+        preparationReader: new PostgresIdentificationPreparationKnowledgeReader({
+          narrowRead: { preparationRead: cleaning.store, engineeringData: registry },
+          authorize,
+          artifactStore: materialFoundation.artifactStore,
+        }),
+        ruleStore: projectRules.store,
+        materials,
+        monitoringStore,
+        authorize,
+        now: () => new Date(NOW).toISOString(),
+      });
+    const ruleFacts = createDeploymentRuleFactExtractionV1({
+      foundation: {
+        ...materialFoundation,
+        config: { ...materialFoundation.config, projectBindings: [{ projectId: PROJECT_ID }] },
+        authorizationScope: compilationAuthorization,
+      },
+      policies: factPolicies,
+      registry: sourceIngestionRegistry,
+      review: reviewAudit,
+      sources: factSources(compilationAuthorization.authorizeDownstream),
+      // 候选时间参与租约校验，沿 Worker 实时时钟；业务观测仍冻结为 NOW。
+      now: () => new Date().toISOString(),
+    });
+    scoringAgentRegistry.register(ruleFacts.definition);
+    registeredAgentTaskDefinitions.push(ruleFacts.definition);
+    const identificationRuleFacts = createDeploymentIdentificationRuleFactsV1({
+      foundation: materialFoundation,
+      policies: factPolicies,
+      ruleStore: projectRules.store,
+      tasks: compilationTasks,
+      extraction: () => ruleFacts,
+      graphAdapter: () => graphAdapter,
+      authorize: authorizeDownstream,
+    });
+    compilationRegistry.register(ruleFacts.definition);
+    const ruleFactReview = createRuleFactReviewAdapterV1({
+      db: appRuntime.db,
+      artifacts: materialFoundation.artifactStore,
+      transactions: transactionUnit,
+      access,
+      reviews: reviewAuditRead,
+      tasks: compilationTasks,
+      sources: (context, manifest) =>
+        factSources(authorizeDownstream)(
+          {
+            projectId: context.projectId,
+            actorId: context.actorId,
+            commandId: context.requestId,
+            frozenAuthorization: context.authorization,
+          },
+          manifest,
+        ),
+      assertPendingReview: (transaction, input) =>
+        reviewAudit.assertPendingRuleFactRevision(transaction, input),
+      async authorizeReviewRead(context) {
+        const requestId = `${context.requestId}:review-read`;
+        return {
+          ...context,
+          requestId,
+          authorization: await authorizeDownstream({
+            projectId: context.projectId,
+            actorId: context.actorId,
+            invocationId: requestId,
+            branch: "review-audit.read",
+            requestedSpatialScopeRefs: context.authorization.spatialScopeRefs,
+            requestedSourceVersionRefs: [],
+          }),
+        };
+      },
+    });
+    const factVersions = new Map();
+    const factScenarios = new Map();
+    const factModelGateway = {
+      async completeStructured(request, schema) {
+        const messages = request.messages.flatMap((message) => {
+          try {
+            return [JSON.parse(message.content)];
+          } catch {
+            return [];
+          }
+        });
+        const payload = messages.find((item) => item.manifestRef);
+        const observations = messages.filter((item) => item.input && item.observation);
+        const requirements = observations
+          .find((item) => item.input.kind === "read-rule-fact-requirements")
+          ?.observation.requirements.map((item) => item.requirement);
+        let value;
+        if (!requirements) value = { kind: "read-rule-fact-requirements", offset: 0 };
+        else {
+          for (const requirement of requirements) {
+            const listing = observations.find(
+              (item) =>
+                item.input.kind === "list-rule-fact-sources" &&
+                item.input.requirementId === requirement.requirementId,
+            );
+            const reading = observations.find(
+              (item) =>
+                item.input.kind === "read-rule-fact-source" &&
+                item.input.requirementId === requirement.requirementId,
+            );
+            if (!listing) {
+              value = {
+                kind: "list-rule-fact-sources",
+                requirementId: requirement.requirementId,
+                offset: 0,
+              };
+              break;
+            }
+            if (!reading) {
+              if (!listing.observation.sources.length)
+                throw new Error("SYNTHETIC_FACT_SOURCE_MISSING");
+              value = {
+                kind: "read-rule-fact-source",
+                requirementId: requirement.requirementId,
+                source: listing.observation.sources[0],
+              };
+              break;
+            }
+          }
+          if (!value) {
+            const key = JSON.stringify(payload.manifestRef);
+            const candidateVersion = (factVersions.get(key) ?? 0) + 1;
+            factVersions.set(key, candidateVersion);
+            value = {
+              schemaVersion: "1",
+              manifestRef: payload.manifestRef,
+              candidateVersion,
+              operations: requirements.map((requirement, index) => {
+                if (
+                  candidateVersion === 1 &&
+                  index === requirements.length - 1 &&
+                  factScenarios.get(payload.inputSnapshotRef.reference.entityId) === "partial"
+                )
+                  return {
+                    operation: "report-input-issue",
+                    requirementId: requirement.requirementId,
+                    code: "missing",
+                    evidence: [],
+                    explanation: "合成缺项：请核对原冻结报告后继续",
+                  };
+                const reading = observations.find(
+                  (item) =>
+                    item.input.kind === "read-rule-fact-source" &&
+                    item.input.requirementId === requirement.requirementId,
+                );
+                if (reading.observation.kind !== "semantic")
+                  throw new Error("SYNTHETIC_FACT_TEXT_REQUIRED");
+                return {
+                  operation: "propose-fact",
+                  requirementId: requirement.requirementId,
+                  source: reading.input.source,
+                  value: reading.observation.text.slice(0, 160),
+                  rationale: "合成模型按冻结原文提出陈述，待人工核对及甲方复核",
+                };
+              }),
+            };
+          }
+        }
+        const rawId = `synthetic-fact-raw-${request.invocationId}`;
+        const raw = await materialFoundation.artifactStore.put(
+          {
+            schemaVersion: "1",
+            commandId: rawId,
+            idempotencyKey: rawId,
+            projectId: request.projectId,
+            actorId: request.actorId,
+            issuedAt: request.issuedAt,
+            authorization: request.authorization,
+            requiredCapability: request.requiredCapability,
+            artifactId: rawId,
+            artifactKind: "diagnostic",
+            purposeCode: "model-raw-response",
+            mediaType: "application/json",
+            parentArtifactRefs: request.parentArtifactRefs,
+            evidenceReferences: request.evidenceReferences,
+            additionalSpatialScopeRefs: [],
+            additionalSourceAccessGrantRefs: [],
+          },
+          (async function* () {
+            yield new TextEncoder().encode(JSON.stringify(value));
+          })(),
+        );
+        return {
+          schemaVersion: "1",
+          invocationId: request.invocationId,
+          modelDeploymentRef: request.modelDeploymentRef,
+          serverBuildRef: versionRef("synthetic-browser-fact-build"),
+          modelVersionRef: versionRef("synthetic-browser-fact-model-version"),
+          usage: { available: true, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          rawResponseRef: raw.artifactRef,
+          promptTemplateRef: request.promptTemplateRef,
+          outputSchemaRef: request.outputSchemaRef,
+          value: schema.parse(value),
+          finishReason: "stop",
+        };
+      },
+    };
     const documentWorkspace = createDeploymentDocumentWorkspaceV1(
       {
         access,
-        artifactStore,
+        artifactStore: materialFoundation.artifactStore,
         runtime: appRuntime,
         transactionUnit,
         contextSource: registry,
@@ -6167,6 +6654,7 @@ export const startBusinessBrowserServer = async ({
         },
       },
       {
+        materials,
         secrets: {},
         policies: {
           reader: {
@@ -6183,13 +6671,27 @@ export const startBusinessBrowserServer = async ({
         tasks: sourceIngestionTasks,
       },
     );
+    const ingestionModelGateway = createSyntheticSourceIngestionGateway();
     const sourceIngestionRunner = createAgentRuntimeRunner({
       store: sourceIngestionTasks,
       registry: sourceIngestionRegistry,
       workerId: "demo-browser-source-ingestion",
       leaseDurationMs: 180_000,
       maxConcurrentTasks: 1,
-      modelGateway: createSyntheticSourceIngestionGateway(),
+      runTask: (task, operation, execution) =>
+        compilationAuthorization.runTask(task, operation, execution),
+      onAction: (actionId) => compilationAuthorization.setTaskAction(actionId),
+      modelGateway: {
+        completeStructured: (request, schema) =>
+          (request.modelDeploymentRef.entityId ===
+          factPolicy.budgetPolicy.modelDeploymentRef.entityId
+            ? factModelGateway
+            : request.modelDeploymentRef.entityId ===
+                compilationPolicy.budgetPolicy.modelDeploymentRef.entityId
+              ? compilationModelGateway
+              : ingestionModelGateway
+          ).completeStructured(request, schema),
+      },
       artifactStore,
       readToolObservation: createDeploymentToolObservationReaderV1({
         artifactStore,
@@ -6209,8 +6711,30 @@ export const startBusinessBrowserServer = async ({
         maxMessages: 256,
         maxOutputTokens: 4_096,
       }),
-      ...documentWorkspace.sourceIngestionRuntime.modelStep,
-      persistArtifact: (input) => documentWorkspace.sourceIngestion.persistAgentArtifact(input),
+      renderModelStep: (task, ...args) =>
+        (task.envelope.taskType === "rule-fact-extraction"
+          ? ruleFacts
+          : task.envelope.taskType === "project-rule-compilation"
+            ? projectRules.modelStep
+            : documentWorkspace.sourceIngestionRuntime.modelStep
+        ).renderModelStep(task, ...args),
+      interpretModelStep: (response, task, ...args) =>
+        (task.envelope.taskType === "rule-fact-extraction"
+          ? ruleFacts
+          : task.envelope.taskType === "project-rule-compilation"
+            ? projectRules.modelStep
+            : documentWorkspace.sourceIngestionRuntime.modelStep
+        ).interpretModelStep(response, task, ...args),
+      persistArtifact: (input) =>
+        ["project-rule-compilation", "rule-fact-extraction"].includes(input.task.envelope.taskType)
+          ? putJson(
+              `${input.actionId}:${input.purposeCode}`,
+              input.purposeCode,
+              input.value,
+              input.task.envelope.authorization,
+              input.task.envelope.authorization.grantedCapabilities[0],
+            )
+          : documentWorkspace.sourceIngestion.persistAgentArtifact(input),
     });
     const sourceImportOutbox = createPostgresOutbox(roleConfig("riskflow_outbox_worker_login"));
     const sourceImportPolicy = {
@@ -6281,6 +6805,7 @@ export const startBusinessBrowserServer = async ({
         // 资料理解任务与导入作业同属一轮有限轮询：草稿解析收口后自动起任务，
         // 同一轮再由真实 C08 runner 领取执行。
         await sourceIngestionRunner.runOnce();
+        await projectRules.settle();
       },
     });
     sourceImportEvents.start();
@@ -6293,6 +6818,8 @@ export const startBusinessBrowserServer = async ({
     const api = buildApi({
       access,
       ports: {
+        ruleFactReview,
+        ruleCompilation: projectRules.http,
         sourceProcessing: new SourceProcessingServiceV1({
           access,
           source: registry,
@@ -6305,6 +6832,13 @@ export const startBusinessBrowserServer = async ({
           mineruConfigured: false,
         }),
         sourceImports: documentWorkspace.sourceImports,
+        materialImports: documentWorkspace.materialImports,
+        materialCatalog: materials.catalogReader,
+        materialCommands: materials.commands,
+        materialAdoptions: materials.adoptions,
+        materialAdoptionRead: materials.adoptions,
+        materialDocuments: materials.documents,
+        monitoringDeliveries: monitoringStore,
         sourceDocuments: documentWorkspace.sourceDocuments,
         monitoringWorkspace: documentWorkspace.monitoringWorkspace,
         sourceIngestion: documentWorkspace.sourceIngestion,
@@ -6540,20 +7074,22 @@ export const startBusinessBrowserServer = async ({
     // 新前缀，逐个登记深链前缀迟早还会漏。这里按 SPA 语义统一回落：
     // 任何非 `/api/`、非 `/assets/` 的 GET 都返回同一 index.html，由前端路由解析；
     // `/api/` 下的未匹配请求仍走 404 JSON，不被 SPA 吞掉。
-    api.get("/assets/*", async (request, reply) => {
+    const serveStatic = async (request, reply) => {
       const requested = request.url.split("?")[0];
       const candidate = resolve(WEB_DIST, `.${requested}`);
       if (!candidate.startsWith(`${WEB_DIST}/`) || !existsSync(candidate)) {
         return reply.code(404).send({ code: "NOT_FOUND" });
       }
       return sendFile(reply, candidate, 200);
-    });
+    };
+    api.get("/assets/*", serveStatic);
+    api.get("/pdfjs/*", serveStatic);
     // C37 D-17：生产路由迁到 `/projects`、`/review-audit`、`/assessment/quality` 等新前缀，
     // 逐个登记深链前缀迟早还会漏。这里按 SPA 语义统一回落：未匹配的非 API/资源 GET
     // 一律返回同一 index.html，由前端路由解析；`/api/` 下的未匹配请求仍走既有 404。
     api.get("/*", async (request, reply) => {
       const path = request.url.split("?")[0];
-      if (path.startsWith("/api/") || path.startsWith("/assets/")) {
+      if (path.startsWith("/api/") || path.startsWith("/assets/") || path.startsWith("/pdfjs/")) {
         return reply.code(404).send({ code: "NOT_FOUND" });
       }
       return sendFile(reply, indexHtml, 200);
@@ -6566,6 +7102,339 @@ export const startBusinessBrowserServer = async ({
       projectId: PROJECT_ID,
       projectRevisionRef,
       dashboardRiskRefs,
+      async readCompilationTask(sessionId, taskRef) {
+        const attempt = await workflow.readProjectRuleCompilationAttempt({
+          projectId: PROJECT_ID,
+          sessionId,
+        });
+        if (!taskRef && !attempt?.agentTaskRef) return attempt;
+        const task = await compilationTasks.getTask(taskRef ?? attempt.agentTaskRef);
+        return {
+          attempt,
+          state: task?.state,
+          execution: task?.execution,
+          budgetUsage: task?.budgetUsage,
+        };
+      },
+      async createCompilationSession(suffix, factInputs = false) {
+        const sessionId = `synthetic-browser-compilation-${suffix}`;
+        const baseAuthorization = await operatorAuth(
+          `${sessionId}:base`,
+          "knowledge-modeling.governance-read",
+        );
+        const scoringRuleReleaseRef = await knowledgeGovernance.readCurrentCompilationRelease({
+          projectId: PROJECT_ID,
+          requestId: `${sessionId}:base`,
+          definitionType: "structured-scoring-rule",
+          subjectKey: "",
+          authorization: baseAuthorization,
+        });
+        const configurationRequest = `${sessionId}:configuration`;
+        const configurationAuthorization = await operatorAuth(
+          configurationRequest,
+          "knowledge-modeling.assessment-basis",
+          [sourceA.sourceVersionRef],
+        );
+        const configuration = await assessmentConfiguration.resolveConfigurationSet({
+          purpose: "assessment",
+          requestId: configurationRequest,
+          idempotencyKey: configurationRequest,
+          projectId: PROJECT_ID,
+          actorId: operatorSession.accountRef.entityId,
+          requestedAt: NOW,
+          authorization: configurationAuthorization,
+          requiredAt: NOW,
+          asOfRecordedAt: NOW,
+        });
+        if (configuration.kind !== "succeeded") throw configuration.error;
+        const indicator = configuration.configurationSet.members.find(
+          (member) => member.definitionType === "indicator-system",
+        );
+        const indicatorDocument = await assessmentConfiguration.readPublishedConfigurationMember({
+          projectId: PROJECT_ID,
+          requestId: configurationRequest,
+          releaseRef: indicator.releaseRef.reference,
+          authorization: configurationAuthorization,
+        });
+        const command = (action) => ({
+          schemaVersion: "1",
+          commandId: action.kind === "create-session" ? sessionId : `${sessionId}:compile`,
+          idempotencyKey: action.kind === "create-session" ? sessionId : `${sessionId}:compile`,
+          issuedAt: NOW,
+          action,
+        });
+        const created = await projectRules.http.execute({
+          projectId: PROJECT_ID,
+          sessionToken: operatorSession.sessionToken,
+          command: command({
+            kind: "create-session",
+            manifest: {
+              projectRevisionRef,
+              applicabilitySnapshotRef,
+              publicationBase: { ...(scoringRuleReleaseRef ? { scoringRuleReleaseRef } : {}) },
+              scoringConfiguration: {
+                configurationSetRef: configuration.configurationSet.configurationSetRef,
+                compatibilityRef: scoringRulesPolicy.compatibilityRef,
+                scoringPolicyRef: scoringRulesPolicy.policyRef,
+                indicatorIds: indicatorDocument.body.content.indicators.map(
+                  (indicator) => indicator.indicatorId,
+                ),
+              },
+              scopes: [
+                {
+                  scopeId: factInputs ? `browser-facts-${suffix}` : "browser-check",
+                  processNodeIds: [factInputs ? "PN-EXPAND-02" : "synthetic-browser-node"],
+                  spatialScopeRefs: [factInputs ? spatialScopeRef : businessSpatialScopeRef],
+                  purposes: [factInputs ? "identification-constraint" : "manual-check"],
+                },
+              ],
+              selection: {
+                spatialScopeRefs: [factInputs ? spatialScopeRef : businessSpatialScopeRef],
+                materialRoles: ["project-fact"],
+                selectedMaterialIds: [],
+                catalogRevision: await materials.store.readCatalogRevision(PROJECT_ID),
+              },
+              sources: [
+                {
+                  kind: "user-supplement",
+                  sourceId: "browser-supplement",
+                  proposedBy: operatorSession.accountRef.entityId,
+                  content: "合成现场条件核查，待甲方复核",
+                  confirmed: true,
+                  recordedAt: NOW,
+                },
+              ],
+            },
+          }),
+        });
+        if (created.kind !== "commit")
+          throw new Error(`SYNTHETIC_COMPILATION_CREATE_FAILED:${JSON.stringify(created)}`);
+        const compiled = await projectRules.http.execute({
+          projectId: PROJECT_ID,
+          sessionToken: operatorSession.sessionToken,
+          command: command({
+            kind: "compile-revision",
+            sessionId,
+            expectedRevision: 1,
+            userRequest: "形成合成现场核查草稿",
+          }),
+        });
+        if (compiled.kind !== "workflow" || compiled.result.kind !== "waiting")
+          throw new Error(`SYNTHETIC_COMPILATION_START_FAILED:${JSON.stringify(compiled)}`);
+        return sessionId;
+      },
+      async createRuleFactTask(suffix, scenario = "review") {
+        const sessionId = await this.createCompilationSession(suffix, true);
+        const readSession = () =>
+          projectRules.http.read({
+            projectId: PROJECT_ID,
+            sessionToken: operatorSession.sessionToken,
+            invocationId: `${sessionId}:read:${Date.now()}`,
+            requestedAt: NOW,
+            query: { kind: "read-session", sessionId },
+          });
+        let settled;
+        const deadline = Date.now() + 60000;
+        do {
+          settled = await readSession();
+          if (
+            settled.latestRevision &&
+            JSON.stringify(settled.session.currentDraftRef) ===
+              JSON.stringify(settled.latestRevision.reference)
+          )
+            break;
+          await delay(100);
+        } while (Date.now() < deadline);
+        if (settled?.latestRevision?.status !== "ready")
+          throw new Error(`SYNTHETIC_FACT_COMPILATION_FAILED:${JSON.stringify(settled)}`);
+        const scopeId = `browser-facts-${suffix}`;
+        const header = await projectRules.http.read({
+          projectId: PROJECT_ID,
+          sessionToken: operatorSession.sessionToken,
+          invocationId: `${sessionId}:header`,
+          requestedAt: NOW,
+          query: {
+            kind: "read-draft",
+            sessionId,
+            draftRef: settled.latestRevision.reference,
+            section: "header",
+          },
+        });
+        const publication = await projectRules.http.execute({
+          projectId: PROJECT_ID,
+          sessionToken: operatorSession.sessionToken,
+          command: {
+            schemaVersion: "1",
+            commandId: `${sessionId}:publish`,
+            idempotencyKey: `${sessionId}:publish`,
+            issuedAt: NOW,
+            action: {
+              kind: "confirm-and-publish",
+              sessionId,
+              expectedRevision: settled.session.revision,
+              draftRef: settled.latestRevision.reference,
+              clauseInventoryRef: header.data.clauseInventoryRef,
+              selectedArtifactRefs: [settled.latestRevision.draftArtifactRef],
+              inputManifestRef: settled.latestRevision.inputManifestRef,
+              availableScopes: [
+                {
+                  scopeId,
+                  processNodeIds: ["PN-EXPAND-02"],
+                  spatialScopeRefs: [spatialScopeRef],
+                  purposes: ["identification-constraint"],
+                },
+              ],
+            },
+          },
+        });
+        if (publication.kind !== "commit") throw new Error("SYNTHETIC_FACT_PUBLICATION_FAILED");
+        const requestId = `${sessionId}:snapshot`;
+        const authorization = await authorizeDownstream({
+          projectId: PROJECT_ID,
+          actorId: baseAuth.actorId,
+          invocationId: requestId,
+          branch: "knowledge-modeling.governance-read",
+          requestedSpatialScopeRefs: [spatialScopeRef],
+        });
+        const prepared = await projectRules.store.prepareRuntimeSnapshot({
+          projectId: PROJECT_ID,
+          requestId,
+          projectRevisionRef,
+          observedAt: NOW,
+          authorization,
+          scopes: [
+            {
+              scopeId,
+              contexts: [
+                {
+                  subject: {
+                    kind: "process-node",
+                    processModelReleaseRef: {
+                      kind: "process-model-release",
+                      reference: processModelReleaseRef.reference,
+                    },
+                    nodeId: "PN-EXPAND-02",
+                  },
+                  spatialScopeRef,
+                  applicabilitySnapshotRef,
+                  applicability: {
+                    constructionMethod: "variable-diameter-shield",
+                    stratumCondition: "soft-soil",
+                    engineeringStage: "expansion-preparation",
+                  },
+                },
+              ],
+            },
+          ],
+          resolveTargets: async () => {
+            throw new Error("SYNTHETIC_FACT_UNEXPECTED_MANUAL_CHECK");
+          },
+          persistRequiredManifest: (manifest) =>
+            putJson(
+              `${requestId}:required`,
+              "knowledge-modeling.project-rule-required-manifest",
+              manifest,
+              authorization,
+              "knowledge-modeling.read",
+            ),
+        });
+        if (prepared.kind !== "prepared")
+          throw new Error(`SYNTHETIC_FACT_SNAPSHOT_FAILED:${JSON.stringify(prepared)}`);
+        const parentRunRef = await seedRiskOverviewRun(`facts-${suffix}`, undefined, "waiting");
+        const snapshotRef = kindRef(
+          "identification-input-snapshot",
+          `${sessionId}:input`,
+          sha(`${sessionId}:input`),
+        );
+        // 本夹具只执行事实任务，检索输入单独标记为合成空成员，不执行检索图。
+        const retrievalVisibleMembersRef = await putJson(
+          `${sessionId}:visible-members`,
+          "retrieval-visible-members",
+          RetrievalVisibleMembersV2Schema.parse({
+            schemaVersion: "2",
+            projectId: PROJECT_ID,
+            generationRefs: [kindRef("retrieval-generation", "synthetic-browser-fact-generation")],
+            members: [],
+          }),
+          authorization,
+          "knowledge-modeling.read",
+        );
+        const snapshot = IdentificationInputSnapshotV2Schema.parse({
+          schemaVersion: "2",
+          identificationRunRef: parentRunRef,
+          preparationSnapshotRef: identificationPreparationSnapshotRef,
+          processModelReleaseRef: {
+            kind: "process-model-release",
+            reference: processModelReleaseRef.reference,
+          },
+          riskMechanismReleaseRef: {
+            kind: "risk-mechanism-release",
+            reference: mechanismReleaseRef.reference,
+          },
+          retrievalEvidenceBaseReleaseRef: kindRef(
+            "retrieval-evidence-base-release",
+            "synthetic-browser-fact-evidence",
+          ),
+          retrievalVisibleMembersRef,
+          identificationPolicySetRef: kindRef(
+            "identification-policy-set",
+            "synthetic-browser-fact-policy-set",
+          ),
+          retrievalPolicyRef: versionRef("demo-retrieval-policy"),
+          retrievalReviewAgentPolicyRef: versionRef("demo-review-agent-policy"),
+          repairPolicyRef: versionRef("demo-repair-policy"),
+          confidencePolicyRef: versionRef("demo-confidence-policy"),
+          forcedReviewPolicyRef: versionRef("demo-forced-review-policy"),
+          retryPolicyRef: versionRef("demo-retry-policy"),
+          modelDeploymentRef: factPolicy.budgetPolicy.modelDeploymentRef,
+          promptTemplateRef: factPolicy.budgetPolicy.promptTemplateRef,
+          authorizationContextRef: authorization.authorizationContextRef,
+          auditTrailRef: kindRef("audit-trail", `${sessionId}:audit`),
+          createdBy: baseAuth.actorId,
+          createdAt: NOW,
+          projectRuleSnapshot: prepared.snapshot,
+        });
+        const artifactRef = await putGraphBody(`${sessionId}:input-body`, {
+          bodyKind: "input-snapshot",
+          inputSnapshot: snapshot,
+        });
+        await registerGraphRows(
+          [
+            graphRowFor({
+              kind: "input-snapshot",
+              resultId: snapshotRef.reference.entityId,
+              suffix: `${sessionId}:input`,
+              runId: parentRunRef.reference.entityId,
+              runVersionId: parentRunRef.reference.versionId,
+              parentRunRef,
+              inputSnapshotRef: snapshotRef,
+              artifactRef,
+              validAt: NOW,
+            }),
+          ].map((row) => ({ ...row, resultVersionId: snapshotRef.reference.versionId })),
+          `${sessionId}:register-input`,
+        );
+        factScenarios.set(snapshotRef.reference.entityId, scenario);
+        const agentTaskRef = await identificationRuleFacts.prepare({
+          projectId: PROJECT_ID,
+          actorId: baseAuth.actorId,
+          requestId: `${sessionId}:facts`,
+          requestedAt: NOW,
+          authorization,
+          inputSnapshotRef: snapshotRef,
+          inputSnapshot: snapshot,
+        });
+        if (!agentTaskRef) throw new Error("SYNTHETIC_FACT_REQUIREMENTS_MISSING");
+        return agentTaskRef;
+      },
+      async readRuleFactTask(taskRef) {
+        const task = await compilationTasks.getTask(taskRef);
+        return {
+          state: task?.state,
+          execution: task?.execution,
+          budgetUsage: task?.budgetLedger.used,
+        };
+      },
       async createIdentificationMonitor() {
         const runId = runIdFor("live-monitor");
         const item = kindRef("identification-work-item", `work-item:${runId}`);

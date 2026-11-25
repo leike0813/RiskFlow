@@ -14,6 +14,18 @@ import {
 } from "../src/pages/knowledgeShared.js";
 
 describe("C37 生产路由注册表", () => {
+  it("公共资料中心独立于工程上下文", () => {
+    expect(
+      resolveWebRoute("/materials?category=standard", BUSINESS_ROUTE_REGISTRY_V1),
+    ).toMatchObject({
+      kind: "matched",
+      route: {
+        routeId: "materials.root",
+        contextRequirement: "none",
+        requiredViewCapability: null,
+      },
+    });
+  });
   it("全部登记业务路由且都能解析", () => {
     for (const path of BUSINESS_ROUTE_PATHS_V1) {
       const probe = path.replace(/:[^/]+/g, "probe-1");

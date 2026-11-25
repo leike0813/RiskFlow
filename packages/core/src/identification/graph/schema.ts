@@ -125,6 +125,16 @@ export type IdentificationGraphWorkPlanBodyV1 = z.infer<
  */
 export const IdentificationGraphWaitingV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
+    kind: z.literal("rule-fact-extraction-agent"),
+    inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
+    agentTaskRef: AgentTaskRefV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("project-rule-check"),
+    inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
+    workItemRefs: z.array(IdentificationWorkItemRefV1Schema).min(1).max(10000),
+  }),
+  z.strictObject({
     kind: z.literal("knowledge-preparation"),
     preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
     reasonCode: IdentifierSchema,
@@ -223,6 +233,9 @@ export const IdentificationGraphRunStateV1Schema = z.strictObject({
   rejectedGroupRefs: z.array(IdentificationGroupRefV1Schema),
   pendingGroupRefs: z.array(IdentificationGroupRefV1Schema),
   acceptedRouteSetRef: AcceptanceRouteSetRefV1Schema.optional(),
+  projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
+  ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
+  ruleFactTaskRef: AgentTaskRefV1Schema.optional(),
   lastStageResultRef: StageResultRefV1Schema.optional(),
   lastWaitingRef: IdentificationGraphWaitingV1Schema.optional(),
   lastErrorRef: WorkflowErrorRefV1Schema.optional(),

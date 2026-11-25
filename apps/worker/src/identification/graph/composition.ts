@@ -64,6 +64,8 @@ export type IdentificationGraphReviewDecisionReaderV1 = ContextReviewDecisionRea
 
 export interface IdentificationGraphCompositionOptionsV1 {
   readonly governedInput?: IdentificationGraphPortsV1["governedInput"];
+  readonly governedRules?: IdentificationGraphPortsV1["governedRules"];
+  readonly ruleFacts?: IdentificationGraphPortsV1["ruleFacts"];
   /** 传 `runtime.db` 即可（`Kysely<PostgresDatabase & IdentificationGraphDatabase>`）。 */
   readonly db: unknown;
   /** C03 事务单元：登记行与业务事实同事务提交。 */
@@ -185,6 +187,8 @@ export const createIdentificationGraphComposition = (
 
   const ports: IdentificationGraphPortsV1 = {
     ...(options.governedInput ? { governedInput: options.governedInput } : {}),
+    ...(options.governedRules ? { governedRules: options.governedRules } : {}),
+    ...(options.ruleFacts ? { ruleFacts: options.ruleFacts } : {}),
     authorizeDownstream: options.authorizeDownstream,
     transactionUnit: options.transactionUnit,
     registrationStore: adapter.registrationStore,

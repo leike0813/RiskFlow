@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   AgentTaskDefinitionRegistry,
   AgentRuntimeError,
   AgentCandidateVersionV1Schema,
   AgentValidationResultV1Schema,
+  AgentDomainReviewV1Schema,
   agentTaskRefEquals,
   buildCompletedAgentTaskResult,
   classifyValidationFailure,
@@ -821,8 +823,14 @@ export class AgentRuntimeRunner {
         loopNumber: execution.loopNumber,
         message,
         required,
-        ...(summary === undefined ? {} : { summary: { role,
-          content: typeof summary === "string" ? summary : JSON.stringify(summary) } }),
+        ...(summary === undefined
+          ? {}
+          : {
+              summary: {
+                role,
+                content: typeof summary === "string" ? summary : JSON.stringify(summary),
+              },
+            }),
       };
       const contentArtifactRef = await this.#persistJson(
         currentTask,
@@ -947,6 +955,75 @@ export class AgentRuntimeRunner {
         }
         contextEntries.sort((a, b) => a.sequence - b.sequence);
         actionId = actionIdFor(taskRef, sequence);
+      }
+      if (currentTask.execution?.domainReview !== undefined) {
+        const review = currentTask.execution.domainReview;
+        if (definition.resolveDomainReview === undefined)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_POLICY_MISMATCH",
+              category: "policy",
+              stage: "worker.domain-review.resolver",
+              taskRef,
+            }),
+          );
+        const decision = await awaitWithAbort(
+          definition.resolveDomainReview(review, currentTask),
+          operationController.signal,
+        );
+        throwLeaseFailure();
+        if (decision.kind === "waiting") {
+          await this.#options.store.markDomainReviewWaiting({
+            taskRef,
+            workerId: claim.workerId,
+            leaseToken: claim.leaseToken,
+            review,
+            now: this.#now(),
+          });
+          return;
+        }
+        if (decision.kind === "input-required") {
+          await this.#options.store.markDomainReviewWaiting({
+            taskRef,
+            workerId: claim.workerId,
+            leaseToken: claim.leaseToken,
+            review: decision.wait,
+            now: this.#now(),
+          });
+          return;
+        }
+        if (decision.kind === "approved") {
+          const result = AgentTaskResultRefV1Schema.parse(decision.resultRef);
+          if (!agentTaskRefEquals(result.agentTaskRef, taskRef))
+            throw new AgentRuntimeError(
+              makeAgentError({
+                code: "AGENT_INPUT_INVALID",
+                category: "input",
+                stage: "worker.domain-review.result",
+                taskRef,
+              }),
+            );
+          buildCompletedAgentTaskResult(
+            taskRef,
+            primaryReferenceFromAgentTaskResult(result),
+            undefined,
+            definition.metadata.resultFamilies,
+          );
+          await this.#options.store.completeTask({
+            taskRef,
+            workerId: claim.workerId,
+            leaseToken: claim.leaseToken,
+            resultRef: result,
+            now: this.#now(),
+          });
+          return;
+        }
+        nextExecution = { ...currentTask.execution, phase: "turn-finished" };
+        delete nextExecution.domainReview;
+        await appendMessage("validation-feedback", decision.feedback, "user", true);
+        await saveExecution(nextExecution!, pendingEntries);
+        pendingEntries = [];
+        nextExecution = undefined;
       }
       let completed = await this.#options.store.findAction(taskRef, actionId);
       while (
@@ -1355,6 +1432,9 @@ export class AgentRuntimeRunner {
                   ...(prior?.currentProjectionRef === undefined
                     ? {}
                     : { currentProjectionRef: prior.currentProjectionRef }),
+                  ...(prior?.partialResultRef === undefined
+                    ? {}
+                    : { partialResultRef: prior.partialResultRef }),
                   guardState: prior?.guardState ?? { interactions: [] },
                 });
               }
@@ -2077,6 +2157,7 @@ export class AgentRuntimeRunner {
           continue;
         }
         let finalizedResult: AgentTaskResultRefV1 | undefined;
+        let domainReview: import("@riskflow/core/agent-runtime").AgentDomainReviewV1 | undefined;
         if (outcome.candidate !== undefined) {
           let candidate: AgentCandidateVersionV1;
           try {
@@ -2138,31 +2219,79 @@ export class AgentRuntimeRunner {
             actionType === "model-invocation" &&
             outcome.kind === "completed"
           ) {
-            finalizedResult = AgentTaskResultRefV1Schema.parse(
-              await awaitWithAbort(
-                Promise.resolve(
-                  definition.finalizeCandidate(candidatePayload as never, reservation.task),
+            if (definition.requestDomainReview !== undefined) {
+              if (harness === undefined || definition.resolveDomainReview === undefined)
+                throw new AgentRuntimeError(
+                  makeAgentError({
+                    code: "AGENT_POLICY_MISMATCH",
+                    category: "policy",
+                    stage: "worker.domain-review.configuration",
+                    taskRef,
+                  }),
+                );
+              domainReview = AgentDomainReviewV1Schema.optional().parse(
+                await awaitWithAbort(
+                  definition.requestDomainReview(
+                    candidatePayload as never,
+                    reservation.task,
+                    candidate,
+                  ),
+                  operationController.signal,
                 ),
-                operationController.signal,
-              ),
-            );
-            if (!agentTaskRefEquals(finalizedResult.agentTaskRef, taskRef))
-              throw new AgentRuntimeError(
-                makeAgentError({
-                  code: "AGENT_INPUT_INVALID",
-                  category: "input",
-                  stage: "worker.result.task-ref",
-                  taskRef,
-                  actionId,
-                }),
               );
-            buildCompletedAgentTaskResult(
-              taskRef,
-              primaryReferenceFromAgentTaskResult(finalizedResult),
-              undefined,
-              definition.metadata.resultFamilies,
-            );
-            candidate = { ...candidate, disposition: "completed", resultRef: finalizedResult };
+              if (
+                domainReview !== undefined &&
+                (domainReview.candidateVersion !== candidate.candidateVersion ||
+                  domainReview.candidateArtifactRef.kind !== candidate.candidateArtifactRef.kind ||
+                  domainReview.candidateArtifactRef.reference.entityId !==
+                    candidate.candidateArtifactRef.reference.entityId ||
+                  domainReview.candidateArtifactRef.reference.versionId !==
+                    candidate.candidateArtifactRef.reference.versionId ||
+                  !isDeepStrictEqual(
+                    domainReview.frozenInputRef,
+                    reservation.task.envelope.frozenInputRef,
+                  ))
+              )
+                throw new AgentRuntimeError(
+                  makeAgentError({
+                    code: "AGENT_INPUT_INVALID",
+                    category: "input",
+                    stage: "worker.domain-review.binding",
+                    taskRef,
+                  }),
+                );
+            }
+            if (domainReview === undefined) {
+              finalizedResult = AgentTaskResultRefV1Schema.parse(
+                await awaitWithAbort(
+                  Promise.resolve(
+                    definition.finalizeCandidate(
+                      candidatePayload as never,
+                      reservation.task,
+                      candidate,
+                    ),
+                  ),
+                  operationController.signal,
+                ),
+              );
+              if (!agentTaskRefEquals(finalizedResult.agentTaskRef, taskRef))
+                throw new AgentRuntimeError(
+                  makeAgentError({
+                    code: "AGENT_INPUT_INVALID",
+                    category: "input",
+                    stage: "worker.result.task-ref",
+                    taskRef,
+                    actionId,
+                  }),
+                );
+              buildCompletedAgentTaskResult(
+                taskRef,
+                primaryReferenceFromAgentTaskResult(finalizedResult),
+                undefined,
+                definition.metadata.resultFamilies,
+              );
+              candidate = { ...candidate, disposition: "completed", resultRef: finalizedResult };
+            }
           }
           throwLeaseFailure();
           await this.#options.store.recordCandidate({
@@ -2250,6 +2379,30 @@ export class AgentRuntimeRunner {
             });
             return;
           }
+        }
+        if (domainReview !== undefined) {
+          nextExecution = { ...nextExecution!, phase: "turn-finished", domainReview };
+          currentTask = await this.#options.store.completeAction({
+            taskRef,
+            workerId: claim.workerId,
+            leaseToken: claim.leaseToken,
+            actionId,
+            resultArtifactRef: outcome.resultArtifactRef ?? evidenceRef,
+            usage,
+            ...executionResult(),
+            activeWallClockMs: activeActionWallClockMs(),
+            now: this.#now(),
+          });
+          intentRecorded = false;
+          clearAction();
+          await this.#options.store.markDomainReviewWaiting({
+            taskRef,
+            workerId: claim.workerId,
+            leaseToken: claim.leaseToken,
+            review: domainReview,
+            now: this.#now(),
+          });
+          return;
         }
         if (outcome.kind === "waiting") {
           if (nextExecution !== undefined)

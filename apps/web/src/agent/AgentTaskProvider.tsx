@@ -82,6 +82,10 @@ export interface AgentValidationSegmentState extends AgentSegmentState<AgentVali
 const EMPTY_SEGMENT: AgentSegmentState<never> = Object.freeze({ items: [], loading: false });
 
 export interface AgentTaskContextValue extends AgentTaskSnapshot {
+  readonly compilationPanel?: { readonly key: string; readonly content: ReactNode };
+  setCompilationPanel: (
+    panel: { readonly key: string; readonly content: ReactNode } | undefined,
+  ) => void;
   readonly allowed: boolean;
   /** 四段页事实：与目录/详情同一份刷新，不另发轮询。 */
   readonly actionPage: AgentSegmentState<AgentActionEntryView>;
@@ -176,6 +180,8 @@ export function AgentTaskProvider(props: {
 }): ReactElement {
   const allowed = props.allowed !== false;
   const [snapshot, setSnapshot] = useState<AgentTaskSnapshot>(EMPTY_SNAPSHOT);
+  const [compilationPanel, setCompilationPanel] = useState<{ key: string; content: ReactNode }>();
+  useEffect(() => setCompilationPanel(undefined), [props.projectId, allowed]);
   const [filters, setFiltersState] = useState<AgentTaskFilters>({});
   const [listCursor, setListCursor] = useState<string | undefined>();
   const [pageRefresh, setPageRefresh] = useState(0);
@@ -526,6 +532,8 @@ export function AgentTaskProvider(props: {
   const value = useMemo<AgentTaskContextValue>(
     () => ({
       ...snapshot,
+      ...(compilationPanel ? { compilationPanel } : {}),
+      setCompilationPanel,
       allowed,
       actionPage,
       candidatePage,
@@ -613,6 +621,7 @@ export function AgentTaskProvider(props: {
     [
       allowed,
       snapshot,
+      compilationPanel,
       actionPage,
       candidatePage,
       validationPage,

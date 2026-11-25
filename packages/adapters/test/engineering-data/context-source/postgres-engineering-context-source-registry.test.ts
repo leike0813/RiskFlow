@@ -3886,6 +3886,31 @@ describe("C11 PostgreSQL context/source registry", () => {
       for (const item of result.result.items) {
         const row = byRef.get(JSON.stringify(item.riskInput));
         if (row === undefined) throw new Error("the catalog returned an unregistered event");
+        const query = await entryQuery({
+          operation: "external-event-catalog",
+          suffix: `rule-target:${item.riskInput.reference.entityId}`,
+          spatialScopeRef: eventScopeRef,
+        });
+        const targetRead = {
+          requestId: query.queryId,
+          idempotencyKey: query.queryId,
+          requestedAt: query.requestedAt,
+          authorization: query.authorization,
+          riskInput: item.riskInput,
+        };
+        expect(await fixture.registry.readExternalRiskEventScopes(targetRead)).toEqual({
+          spatialScopeRefs: row.spatial_scope_refs,
+          sourceVersionRefs: row.source_version_refs,
+        });
+        await expect(
+          fixture.registry.readExternalRiskEventScopes({
+            ...targetRead,
+            riskInput: {
+              ...item.riskInput,
+              reference: { ...item.riskInput.reference, versionId: "missing" },
+            },
+          }),
+        ).rejects.toMatchObject({ contextSourceError: { code: "AUTHORIZATION_DENIED" } });
         // 来源引用逐项等于登记值：不合并其它来源、不解析为“当前资料”。
         expect(item.sourceVersionRefs).toEqual(row.source_version_refs);
         expect(item.evidenceReferences).toEqual(row.evidence_references);
@@ -3945,7 +3970,10 @@ describe("C11 PostgreSQL context/source registry", () => {
         return result.result.snapshot.snapshotRef;
       };
 
-      const createChildScope = async (scopeId: string): Promise<CatalogScope> => {
+      const createChildScope = async (
+        scopeId: string,
+        engineeringStage = "shield-expansion",
+      ): Promise<CatalogScope> => {
         const state = requireE2eState();
         await fixture.access.administerProject({
           kind: "create-spatial-scope",
@@ -3988,7 +4016,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           expectedVersion: "none",
           name: "C34 分页验收区段",
           worksiteLocation: "合成区段",
-          applicabilityOverrides: { engineeringStage: "shield-expansion" },
+          applicabilityOverrides: { engineeringStage },
           status: "active",
           effectivePeriod: { validFrom: "2030-01-01T00:00:00.000Z" },
         });
@@ -4053,6 +4081,189 @@ describe("C11 PostgreSQL context/source registry", () => {
           await seedSnapshot(`c34-paging-${String(index).padStart(2, "0")}`, childScope);
         }
       }, 240_000);
+
+      it("只凭当前读取资格冻结A/B精确适用性，重投幂等且失败不留半写", async () => {
+        const state = requireE2eState();
+        const scopeA = await createChildScope("c11-freeze-scope-a", "shield-expansion");
+        const scopeB = await createChildScope("c11-freeze-scope-b", "station-construction");
+        const timestamp = "2030-01-01T00:00:00.000Z";
+        const revisionState = async () =>
+          (
+            await fixture.postgres.adminPool.query<{
+              project_revisions: number;
+              spatial_revisions: number;
+              project_pointer: string;
+              spatial_pointer: string;
+            }>(
+              `SELECT (SELECT count(*)::int FROM business.engineering_project_revisions) AS project_revisions,
+                      (SELECT count(*)::int FROM business.engineering_spatial_segment_revisions) AS spatial_revisions,
+                      (SELECT current_revision_id FROM business.engineering_projects WHERE project_id = $1) AS project_pointer,
+                      (SELECT current_revision_id FROM business.engineering_spatial_segments WHERE project_id = $1 AND scope_id = $2) AS spatial_pointer`,
+              [state.projectId, scopeA.business.reference.entityId],
+            )
+          ).rows[0]!;
+        const snapshotCount = async () =>
+          (
+            await fixture.postgres.adminPool.query<{ count: number }>(
+              "SELECT count(*)::int AS count FROM business.applicability_metadata_snapshots WHERE project_id = $1",
+              [state.projectId],
+            )
+          ).rows[0]!.count;
+        const freeze = async (input: {
+          readonly commandId: string;
+          readonly idempotencyKey?: string;
+          readonly scope: CatalogScope;
+          readonly authorizationScope?: SpatialScopeRefV1;
+          readonly formedAt?: string;
+        }) => {
+          const authorization = await state.authorize(
+            `${input.commandId}-authorize`,
+            [],
+            "engineering-data.context-read",
+            [input.authorizationScope ?? input.scope.access],
+          );
+          expect(authorization.grantedCapabilities).toEqual(["engineering-data.read"]);
+          return fixture.registry.freezeApplicabilitySnapshot({
+            commandId: input.commandId,
+            idempotencyKey: input.idempotencyKey ?? input.commandId,
+            projectId: state.projectId,
+            actorId: state.managerId,
+            issuedAt: timestamp,
+            authorization,
+            projectRevisionRef: catalogRevision,
+            spatialScopeRef: input.scope.business,
+            formedAt: input.formedAt ?? timestamp,
+          });
+        };
+        const expectSnapshot = (result: Awaited<ReturnType<typeof freeze>>, context: string) => {
+          expect(result, context).toMatchObject({
+            kind: "succeeded",
+            result: { kind: "applicability-snapshot" },
+          });
+          if (result.kind !== "succeeded" || result.result.kind !== "applicability-snapshot")
+            throw new Error(`${context}: 适用性冻结未成功`);
+          return result.result.snapshot;
+        };
+
+        const before = await revisionState();
+        const firstA = expectSnapshot(
+          await freeze({ commandId: "c11-freeze-a", scope: scopeA }),
+          "A",
+        );
+        const firstB = expectSnapshot(
+          await freeze({ commandId: "c11-freeze-b", scope: scopeB }),
+          "B",
+        );
+        expect(firstA.applicabilityMetadata.engineeringStage).toBe("shield-expansion");
+        expect(firstB.applicabilityMetadata.engineeringStage).toBe("station-construction");
+        expect(firstA.projectRevisionRef).toEqual(catalogRevision);
+        expect(firstB.projectRevisionRef).toEqual(catalogRevision);
+        expect(firstA.spatialScopeRef).toEqual(scopeA.business);
+        expect(firstB.spatialScopeRef).toEqual(scopeB.business);
+
+        const replayed = expectSnapshot(
+          await freeze({
+            commandId: "c11-freeze-a-new-authorization",
+            idempotencyKey: "c11-freeze-a",
+            scope: scopeA,
+          }),
+          "new-authorization replay",
+        );
+        expect(replayed.snapshotRef).toEqual(firstA.snapshotRef);
+        expect(
+          await freeze({
+            commandId: "c11-freeze-a-conflict",
+            idempotencyKey: "c11-freeze-a",
+            scope: scopeA,
+            formedAt: "2030-01-01T00:00:01.000Z",
+          }),
+        ).toMatchObject({ kind: "failed", error: { code: "IDEMPOTENCY_CONFLICT" } });
+
+        expect(
+          await freeze({
+            commandId: "c11-freeze-b-outside-a",
+            scope: scopeB,
+            authorizationScope: scopeA.access,
+          }),
+        ).toMatchObject({
+          kind: "failed",
+          error: {
+            code: "AUTHORIZATION_DENIED",
+            requiredCapability: "engineering-data.read",
+          },
+        });
+
+        const receipt = await fixture.postgres.adminPool.query<{
+          command_kind: string;
+          action: string;
+        }>(
+          `SELECT receipt.command_kind, audit.action
+             FROM business.command_receipts AS receipt
+             JOIN audit.entries AS audit ON audit.audit_entry_id = receipt.audit_entry_id
+            WHERE receipt.command_id = $1 AND audit.command_id = $1`,
+          ["c11-freeze-a"],
+        );
+        expect(receipt.rows[0]).toEqual({
+          command_kind: "engineering-data.applicability-snapshot.freeze.v1",
+          action: "engineering-data.create-applicability-snapshot",
+        });
+
+        const auditCommandId = "c11-freeze-audit-rollback";
+        const auditAuthorization = await state.authorize(
+          `${auditCommandId}-authorize`,
+          [],
+          "engineering-data.context-read",
+          [scopeA.access],
+        );
+        const auditCommand = {
+          commandId: auditCommandId,
+          idempotencyKey: auditCommandId,
+          projectId: state.projectId,
+          actorId: state.managerId,
+          issuedAt: timestamp,
+          authorization: auditAuthorization,
+          projectRevisionRef: catalogRevision,
+          spatialScopeRef: scopeA.business,
+          formedAt: timestamp,
+        };
+        const snapshotsBeforeFailure = await snapshotCount();
+        const revokingAccess = Object.create(fixture.access) as typeof fixture.access;
+        const verify = fixture.access.verify.bind(fixture.access);
+        let failNext = true;
+        revokingAccess.verify = async (request) => {
+          const decision = await verify(request);
+          if (failNext) {
+            failNext = false;
+            await fixture.postgres.adminPool.query(
+              "REVOKE INSERT ON TABLE audit.entries FROM riskflow_app",
+            );
+          }
+          return decision;
+        };
+        const failingRegistry = new PostgresEngineeringContextSourceRegistry({
+          db: fixture.runtime.db,
+          transactionUnit: fixture.transactionUnit,
+          access: revokingAccess,
+          artifactStore: fixture.artifactStore,
+          artifactReferenceGuard: fixture.artifactRegistry,
+          monitoringStore: fixture.monitoringStore,
+        });
+        let failed: Awaited<ReturnType<typeof failingRegistry.freezeApplicabilitySnapshot>>;
+        try {
+          failed = await failingRegistry.freezeApplicabilitySnapshot(auditCommand);
+        } finally {
+          await fixture.postgres.adminPool.query(
+            "GRANT INSERT ON TABLE audit.entries TO riskflow_app",
+          );
+        }
+        expect(failed!).toMatchObject({ kind: "failed" });
+        expect(await snapshotCount()).toBe(snapshotsBeforeFailure);
+        expect(await fixture.registry.freezeApplicabilitySnapshot(auditCommand)).toMatchObject({
+          kind: "succeeded",
+          result: { kind: "applicability-snapshot" },
+        });
+        expect(await revisionState()).toEqual(before);
+      }, 120_000);
 
       it("页大小上界 50：51 条登记稳定续页，单页读取有界且预览零写入", async () => {
         const state = requireE2eState();

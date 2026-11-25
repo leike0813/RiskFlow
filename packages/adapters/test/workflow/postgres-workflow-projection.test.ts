@@ -152,6 +152,9 @@ const createAccess = () => {
 };
 
 interface ProjectionTestFixture {
+  readonly ruleBases: {
+    reader?: import("@riskflow/core/workflow").ReportProjectRuleBasisReaderV1["read"];
+  };
   readonly postgres: PostgresTestFixture;
   readonly runtime: PostgresRuntime;
   readonly transactionUnit: PostgresTransactionUnit;
@@ -205,6 +208,7 @@ const startFixture = async (): Promise<ProjectionTestFixture> => {
       invocations: [],
       override: undefined,
     };
+    const ruleBases: ProjectionTestFixture["ruleBases"] = {};
     const projection = createPostgresWorkflowProjection({
       db: runtime.db,
       registrationStore: workflow.registrationStore,
@@ -253,6 +257,7 @@ const startFixture = async (): Promise<ProjectionTestFixture> => {
           } as RiskRecordTraceReadResultV1;
         },
       },
+      projectRuleBases: { read: (input) => ruleBases.reader?.(input) ?? Promise.resolve([]) },
       now: () => new Date(TIMESTAMP),
     });
     return {
@@ -261,6 +266,7 @@ const startFixture = async (): Promise<ProjectionTestFixture> => {
       transactionUnit,
       workflow,
       projection,
+      ruleBases,
       artifactStore,
       access,
       trace,
@@ -1215,8 +1221,15 @@ describe("C30 workflow projection adapter", () => {
     for (const fact of facts) {
       expect(Object.keys(fact).sort()).toEqual(
         fact.factRef.kind === "standardized-risk-record"
-          ? ["auditTrailRef", "evidenceLocator", "factRef", "kind", "workflowRunRef"]
-          : ["auditTrailRef", "factRef", "kind", "workflowRunRef"],
+          ? [
+              "auditTrailRef",
+              "evidenceLocator",
+              "factRef",
+              "kind",
+              "projectRuleBases",
+              "workflowRunRef",
+            ]
+          : ["auditTrailRef", "factRef", "kind", "projectRuleBases", "workflowRunRef"],
       );
     }
     expect(first.nextCursor).toBeDefined();
@@ -1309,6 +1322,89 @@ describe("C30 workflow projection adapter", () => {
     expect(page).toMatchObject({ kind: "failed" });
     if (page.kind === "failed") {
       expect(page.error).toMatchObject({ blockerKind: "risk-overview-incomplete" });
+    }
+  });
+
+  it.each([false, true])("报告保留原规则依据，超界整页失败：%s", async (overflow) => {
+    const revisionRef = {
+      kind: "project-revision" as const,
+      reference: { entityId: `rule-basis-revision-${overflow}`, versionId: "1" },
+    };
+    await seedOverviewRun({
+      runId: `report-rule-basis-${overflow}`,
+      runVersionId: sha(`report-rule-basis-${overflow}`),
+      suffix: `report-rule-basis-${overflow}`,
+      revisionRef,
+      acceptedRiskRecordRefs: [],
+      assessmentRecordRefs: [ASSESSMENT_RECORD_REF],
+      skippedTails: [],
+    });
+    const basis = {
+      kind: "governed" as const,
+      runRef: {
+        kind: "workflow-run" as const,
+        reference: { entityId: "actual-assessment-child", versionId: "7" },
+      },
+      inputSnapshotRef: {
+        kind: "assessment-input-snapshot" as const,
+        reference: { entityId: "actual-input", versionId: "1" },
+      },
+      bindings: [
+        {
+          scopeId: "scope",
+          releaseRef: {
+            kind: "knowledge-release" as const,
+            reference: { entityId: "original-rule", versionId: "1" },
+          },
+          documentRef: {
+            kind: "content-artifact" as const,
+            reference: { entityId: "original-document", versionId: "1" },
+          },
+        },
+      ],
+      ruleFactSetRef: {
+        kind: "content-artifact" as const,
+        reference: { entityId: "accepted-facts", versionId: "1" },
+      },
+    };
+    const targets: ContractReferenceV1[] = [];
+    fixture.ruleBases.reader = async (input) => {
+      targets.push(input.factRef);
+      return Array.from({ length: overflow ? 257 : 1 }, () => ({
+        basis,
+        status: "superseded" as const,
+      }));
+    };
+    try {
+      const queried = await queryFor(`query-report-rule-basis-${overflow}`, {
+        queryType: "risk-overview",
+        projectRevisionRef: revisionRef,
+        spatialScopeRef: SPATIAL_SCOPE_REF,
+      });
+      expect(queried.kind).toBe("succeeded");
+      if (queried.kind !== "succeeded") return;
+      const page = await fixture.projection.resultRead.readPage(
+        readRequest({ queryResultRef: queried.result.queryResultRef, limit: 10 }),
+      );
+      expect(targets).toEqual([ASSESSMENT_RECORD_REF]);
+      if (overflow)
+        expect(page).toMatchObject({
+          kind: "failed",
+          error: { blockerKind: "risk-overview-overflow" },
+        });
+      else {
+        expect(page.kind).toBe("page");
+        if (page.kind === "page")
+          expect(page.items).toContainEqual(
+            expect.objectContaining({
+              kind: "report-fact",
+              factRef: ASSESSMENT_RECORD_REF,
+              projectRuleBases: [{ basis, status: "superseded" }],
+            }),
+          );
+      }
+    } finally {
+      delete fixture.ruleBases.reader;
     }
   });
 

@@ -5,7 +5,11 @@
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { AuthorizationContextV1Schema, type ModuleErrorV1 } from "@riskflow/contracts/ports";
+import {
+  AuthorizationContextV1Schema,
+  type ModuleErrorV1,
+  type ProjectRuleExecutionBasisV1,
+} from "@riskflow/contracts/ports";
 import { AssessmentConfigurationDocumentV1Schema } from "@riskflow/core/assessment-config";
 import { makeArtifactError } from "@riskflow/core/artifacts";
 
@@ -259,7 +263,37 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   });
 
   it("已越限事实进入校准：冻结输入落工件且公共记录身份稳定", async () => {
-    const fact = fixture!.deviationFacts.seed({ suffix: "exceeded", thresholdExceeded: true });
+    const projectRuleBasis: ProjectRuleExecutionBasisV1 = {
+      kind: "governed",
+      runRef: { kind: "workflow-run", reference: { entityId: "c29-rule-run", versionId: "3" } },
+      inputSnapshotRef: {
+        kind: "assessment-input-snapshot",
+        reference: { entityId: "c29-assessment-input-exceeded", versionId: "1" },
+      },
+      bindings: [
+        {
+          scopeId: "c29-rule-scope",
+          releaseRef: fixture!.targetReleaseRef,
+          documentRef: {
+            kind: "content-artifact",
+            reference: { entityId: "c29-rule-document", versionId: "2" },
+          },
+        },
+      ],
+      projectRuleSupplementRef: {
+        kind: "content-artifact",
+        reference: { entityId: "c29-rule-supplement", versionId: "1" },
+      },
+      ruleFactSetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "c29-rule-facts", versionId: "1" },
+      },
+    };
+    const fact = fixture!.deviationFacts.seed({
+      suffix: "exceeded",
+      thresholdExceeded: true,
+      projectRuleBasis,
+    });
     const evidenceCount = fact.evidenceReferences.length;
     fact.evidenceReferences.push(fact.evidenceReferences[0]!);
     const first = await fixture!.prepareInput({
@@ -299,6 +333,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       deviationRecordRef: first.result.deviationRecordRef,
       targetDefinitionType: fixture!.targetDefinitionType,
       targetReleaseRef: fixture!.targetReleaseRef,
+      projectRuleBasis,
       baseContentDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
     });
     const snapshot = await fixture!.readArtifact(
@@ -505,6 +540,30 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   it("合格候选收口：建议、pending 记录、复核任务与 Outbox 事件原子成立", async () => {
     const seeded = await seedSuggestion({ suffix: "happy", threshold: "3" });
     const suggestionRef = seeded.result.calibrationSuggestionRef;
+
+    const basisRequestId = "c29-report-rule-basis";
+    const basisAuthorization = await fixture!.readAuthorization({
+      invocationId: basisRequestId,
+      spatialScopeRefs: [fixture!.rootScopeRef],
+    });
+    const reportBasisInput = {
+      projectId: fixture!.projectId,
+      actorId: fixture!.managerId,
+      requestedAt: basisAuthorization.decidedAt,
+      invocationId: basisRequestId,
+      authorization: basisAuthorization,
+    };
+    const suggestionBasis = await fixture!.calibration.readProjectRuleBasis({
+      ...reportBasisInput,
+      factRef: suggestionRef,
+    });
+    expect(suggestionBasis?.inputSnapshotRef).toEqual(seeded.fact.frozenAssessmentBasisRef);
+    expect(
+      await fixture!.calibration.readProjectRuleBasis({
+        ...reportBasisInput,
+        factRef: seeded.prepared.result.deviationRecordRef,
+      }),
+    ).toEqual(suggestionBasis);
 
     const suggestions = await suggestionRows();
     expect(suggestions).toHaveLength(1);

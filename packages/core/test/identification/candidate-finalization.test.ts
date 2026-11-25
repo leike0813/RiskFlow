@@ -13,7 +13,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import type { VersionReference } from "@riskflow/contracts/common";
-import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
+import {
+  IdentificationInputSnapshotV1Schema,
+  PersistedIdentificationInputSnapshotSchema,
+} from "@riskflow/contracts/workflows";
 import {
   IdentificationAnalysisCommandV1Schema,
   IdentificationFinalizationCommandV1Schema,
@@ -1397,6 +1400,70 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   };
 };
 
+const seedAutomaticAcceptance = (harness: ReturnType<typeof makeHarness>) => {
+  const routeSet = AcceptanceRouteSetV1Schema.parse(routeSetValue());
+  const route = routeSet.routes[0];
+  if (route?.routeKind !== "automatic") throw new Error("automatic route fixture required");
+  const candidateArtifactRef = harness.putValue(
+    "candidate-artifact-candidate-001",
+    RiskCandidateV1Schema.parse(candidateValue()),
+  );
+  const group = IdentificationGroupV1Schema.parse(
+    groupValue({
+      disposition: "no-duplicate",
+      skipReasonCode: MERGE_SKIP_REASON_CODE_V1,
+      members: [
+        {
+          ...groupMemberValue("candidate-001", 1),
+          candidateRef: candidateArtifactRef,
+        },
+      ],
+    }),
+  );
+  harness.seedRow(acceptanceRouteSetRow(), routeSet);
+  harness.seedRow(
+    {
+      ...resultRowBase(
+        "route-decision",
+        route.routeDecisionRef.reference.entityId,
+        route.routeDecisionRef.reference.versionId,
+      ),
+      workPlanRef,
+      groupRef: route.groupRef,
+      routeDecisionRef: route.routeDecisionRef,
+    },
+    {
+      schemaVersion: "1",
+      projectId: PROJECT,
+      workPlanRef,
+      inputSnapshotRef,
+      mergePlanRef: mergePlanRefValue,
+      groupId: route.groupId,
+      groupVersionId: route.groupVersionId,
+      groupRef: route.groupRef,
+      routeDecisionRef: route.routeDecisionRef,
+      decision: "accept-unchanged",
+      compositeConfidence: route.compositeConfidence,
+      confidencePolicyRef: versionRef("confidence-policy"),
+      forcedReviewPolicyRef: versionRef("forced-review-policy"),
+      decidedAt: TIMESTAMP,
+    },
+  );
+  harness.seedRow(
+    {
+      ...resultRowBase(
+        "identification-group",
+        route.groupRef.reference.entityId,
+        route.groupRef.reference.versionId,
+      ),
+      workPlanRef,
+      groupRef: route.groupRef,
+    },
+    group,
+  );
+  return { routeSet, route, group, candidateArtifactRef };
+};
+
 /**
  * RI-S58 有界修正的既有夹具：登记一份只含可修正候选（工序节点不匹配）的候选集。
  * 返回登记引用，供需要区分新增候选集的用例使用。
@@ -2017,6 +2084,103 @@ describe("C22 确定性逐项校验", () => {
     expect(satisfiedSimulation.disposition).toBe("accepted");
   });
 
+  it.each([
+    ["satisfied", false, "accepted", undefined],
+    ["violated", false, "accepted", undefined],
+    ["violated", true, "terminal", REASON.ruleConflict],
+  ] as const)(
+    "规则运行结果 %s、blocksCandidate=%s 时候选处置为 %s",
+    (status, blocksCandidate, disposition, reasonCode) => {
+      const ruleRef = versionRef("mandatory-rule");
+      const releaseRef = {
+        kind: "knowledge-release" as const,
+        reference: versionRef("project-rules"),
+      };
+      const context = {
+        subject: {
+          kind: "process-node" as const,
+          processModelReleaseRef: {
+            kind: "process-model-release" as const,
+            reference: versionRef("process-model"),
+          },
+          nodeId: NODE_ID,
+        },
+        spatialScopeRef,
+        applicabilitySnapshotRef: {
+          kind: "applicability-metadata-snapshot" as const,
+          reference: versionRef("applicability"),
+        },
+      };
+      const modelContextV2 = ModelContextPayloadV2Schema.parse({
+        ...modelContextValue(),
+        schemaVersion: "2",
+        projectRuleSnapshot: {
+          schemaVersion: "1",
+          projectId: PROJECT,
+          projectRevisionRef: { kind: "project-revision", reference: versionRef(PROJECT) },
+          applicabilitySnapshotRef: context.applicabilitySnapshotRef,
+          target: NODE_ID,
+          observedAt: TIMESTAMP,
+          bindings: [
+            {
+              scopeId: "scope-a",
+              releaseRef,
+              documentRef: contentRef("rule-document"),
+              requiredManifestRef: contentRef("required-rules"),
+              manualCheckRefs: [],
+            },
+          ],
+        },
+        requiredRules: [],
+        ruleRuntime: {
+          requirements: [],
+          facts: [],
+          constraints: [
+            {
+              scopeId: "scope-a",
+              releaseRef,
+              context,
+              ruleRef,
+              requirementIds: [],
+              status,
+              reasonCodes: [],
+              blocksCandidate,
+            },
+          ],
+        },
+        retrievalEvidence: modelContextValue().retrievalEvidence.map(
+          ({ sourceKind, sourceReleaseRef, sourceEntryId, ...entry }) => ({
+            ...entry,
+            generationRef: { kind: "retrieval-generation", reference: versionRef("generation") },
+            source: {
+              kind: "knowledge-entry",
+              ownerScope: { kind: "project", projectId: PROJECT },
+              sourceKind,
+              sourceReleaseRef,
+              sourceEntryId,
+            },
+          }),
+        ),
+      });
+      const entry = evaluateCandidate({
+        candidate: RiskCandidateV1Schema.parse(candidateValue()),
+        candidateRef: versionRef("candidate-artifact-candidate-001"),
+        modelContext: modelContextV2,
+        visible: buildVisibleEvidenceIndex(modelContextV2),
+        policy: validationPolicy(),
+      });
+
+      expect(entry.disposition).toBe(disposition);
+      expect(checkOf(entry, CHECK.ruleConsistency)).toMatchObject({
+        passed: reasonCode === undefined,
+        reasonCode: reasonCode ?? REASON.accepted,
+      });
+      expect(entry.checks.filter((check) => !check.passed)).toHaveLength(
+        reasonCode === undefined ? 0 : 1,
+      );
+    },
+  );
+
   it("每项检查的失败原因码取自稳定失败码表", () => {
     const failing = [
       { nodeId: RELATED_NODE_ID },
@@ -2543,6 +2707,114 @@ describe("C22 服务接入（端口驱动）", () => {
     expect(harness.calls.registerCalls).toBe(0);
   });
 
+  it.each(["source-withdrawn", "parse-corrected"])(
+    "V2候选后%s阻止提交，原精确上下文有效才入库",
+    async (reasonCode) => {
+      const harness = makeHarness();
+      const { route, candidateArtifactRef } = seedAutomaticAcceptance(harness);
+      const snapshot = PersistedIdentificationInputSnapshotSchema.parse({
+        ...inputSnapshot(),
+        schemaVersion: "2",
+        retrievalVisibleMembersRef: contentRef("visible-members"),
+        projectRuleSnapshot: {
+          schemaVersion: "1",
+          projectId: PROJECT,
+          projectRevisionRef: { kind: "project-revision", reference: versionRef(PROJECT) },
+          applicabilitySnapshotRef: {
+            kind: "applicability-metadata-snapshot",
+            reference: versionRef("applicability"),
+          },
+          target: NODE_ID,
+          observedAt: TIMESTAMP,
+          bindings: [
+            {
+              scopeId: "scope-a",
+              releaseRef: { kind: "knowledge-release", reference: versionRef("project-rules") },
+              documentRef: contentRef("rule-document"),
+              requiredManifestRef: contentRef("required-manifest"),
+              manualCheckRefs: [],
+            },
+          ],
+        },
+      });
+      if (snapshot.schemaVersion !== "2") throw new Error("V2 fixture required");
+      const context = ModelContextPayloadV2Schema.parse({
+        ...modelContext(),
+        schemaVersion: "2",
+        projectRuleSnapshot: snapshot.projectRuleSnapshot,
+        requiredRules: [],
+        retrievalEvidence: modelContext().retrievalEvidence.map(
+          ({ sourceKind, sourceReleaseRef, sourceEntryId, ...entry }) => ({
+            ...entry,
+            generationRef: { kind: "retrieval-generation", reference: versionRef("generation") },
+            source: {
+              kind: "knowledge-entry",
+              ownerScope: { kind: "project", projectId: PROJECT },
+              sourceKind,
+              sourceReleaseRef,
+              sourceEntryId,
+            },
+          }),
+        ),
+      });
+      const planRead = await harness.options.workPlanReader.readExact({
+        projectId: PROJECT,
+        actorId: ACTOR,
+        requestedAt: TIMESTAMP,
+        workPlanRef,
+        authorization: governanceAuthorization(),
+      });
+      if (planRead.kind !== "succeeded") throw new Error("work plan fixture required");
+      harness.options.workPlanReader.readExact = async () => ({
+        ...planRead,
+        read: { ...planRead.read, inputSnapshot: snapshot },
+      });
+      let invalid = true;
+      const seenContexts: unknown[] = [];
+      harness.options.modelContextReader.readExact = async (input) => {
+        if (!("modelContextArtifactSetRef" in input))
+          throw new Error("exact context reference required");
+        seenContexts.push(input.modelContextArtifactSetRef);
+        return invalid
+          ? { kind: "failed", code: "SOURCE_FACT_DRIFT", detailCode: reasonCode }
+          : {
+              kind: "succeeded",
+              read: {
+                payload: context,
+                payloadDigest: digestOf(context),
+                modelContextArtifactSetRef,
+                authorizationScopeDigest: DIGEST_A,
+                authorizationContextRef,
+              },
+            };
+      };
+      const command = acceptCommand({
+        payload: {
+          acceptanceRouteSetRef: acceptanceRouteSetRefValue,
+          acceptedGroupRefs: [route.groupRef],
+          decisionRefs: [route.routeDecisionRef],
+        },
+      });
+      const originalCandidate = harness.artifacts.get(candidateArtifactRef.reference.versionId);
+      const originalRows = [...harness.rows.values()];
+      const failed = await harness.service.finalize(command);
+      expect(blockedKindOf(failed)).toBe(reasonCode);
+      expect(harness.calls.recordInsertCalls).toBe(0);
+      expect(harness.receipts.size).toBe(0);
+      expect(harness.artifacts.get(candidateArtifactRef.reference.versionId)).toEqual(
+        originalCandidate,
+      );
+      expect([...harness.rows.values()]).toEqual(originalRows);
+      invalid = false;
+      const accepted = await harness.service.finalize(command);
+      expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+      expect(harness.calls.recordInsertCalls).toBe(1);
+      expect(seenContexts).toEqual([modelContextArtifactSetRef, modelContextArtifactSetRef]);
+      expect(harness.calls.generateCalls).toBe(0);
+      expect(harness.calls.embedCalls).toBe(0);
+    },
+  );
+
   it("自动路线按路线中的组与系统决定逐项匹配并原子写入记录和事件", async () => {
     const authorizationChecks = new Map<string, number>();
     const harness = makeHarness({
@@ -2566,66 +2838,7 @@ describe("C22 服务接入（端口驱动）", () => {
         { kind: "replayed" },
       ],
     });
-    const routeSet = AcceptanceRouteSetV1Schema.parse(routeSetValue());
-    const route = routeSet.routes[0];
-    if (route?.routeKind !== "automatic") throw new Error("automatic route fixture required");
-    const candidateArtifactRef = harness.putValue(
-      "candidate-artifact-candidate-001",
-      RiskCandidateV1Schema.parse(candidateValue()),
-    );
-    const group = IdentificationGroupV1Schema.parse(
-      groupValue({
-        disposition: "no-duplicate",
-        skipReasonCode: MERGE_SKIP_REASON_CODE_V1,
-        members: [
-          {
-            ...groupMemberValue("candidate-001", 1),
-            candidateRef: candidateArtifactRef,
-          },
-        ],
-      }),
-    );
-    harness.seedRow(acceptanceRouteSetRow(), routeSet);
-    harness.seedRow(
-      {
-        ...resultRowBase(
-          "route-decision",
-          route.routeDecisionRef.reference.entityId,
-          route.routeDecisionRef.reference.versionId,
-        ),
-        workPlanRef,
-        groupRef: route.groupRef,
-        routeDecisionRef: route.routeDecisionRef,
-      },
-      {
-        schemaVersion: "1",
-        projectId: PROJECT,
-        workPlanRef,
-        inputSnapshotRef,
-        mergePlanRef: mergePlanRefValue,
-        groupId: route.groupId,
-        groupVersionId: route.groupVersionId,
-        groupRef: route.groupRef,
-        routeDecisionRef: route.routeDecisionRef,
-        decision: "accept-unchanged",
-        compositeConfidence: route.compositeConfidence,
-        confidencePolicyRef: versionRef("confidence-policy"),
-        forcedReviewPolicyRef: versionRef("forced-review-policy"),
-        decidedAt: TIMESTAMP,
-      },
-    );
-    harness.seedRow(
-      {
-        ...resultRowBase(
-          "identification-group",
-          route.groupRef.reference.entityId,
-          route.groupRef.reference.versionId,
-        ),
-        workPlanRef,
-        groupRef: route.groupRef,
-      },
-      group,
-    );
+    const { routeSet, route, group } = seedAutomaticAcceptance(harness);
 
     const result = await harness.service.finalize(
       acceptCommand({

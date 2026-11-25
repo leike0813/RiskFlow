@@ -7,7 +7,9 @@
 import {
   C09HttpError,
   clientError,
+  nextCommandId,
   prepareCommand,
+  postRaw,
   sendPreparedCommand,
   submitQuery,
   unwrapQueryResult,
@@ -24,6 +26,7 @@ import {
   type RiskInputFactFieldV1,
   RiskDashboardReadSuccessV1Schema,
   RiskRecordReadSuccessV1Schema,
+  type ContentArtifactRefV1,
   type ContractReferenceV1,
   type ProjectRuleScoringProvenanceV1,
   type RiskDashboardReadSuccessV1,
@@ -42,6 +45,18 @@ import {
   type EvidenceReference,
   type ScoringRuleEvidenceLocatorV1,
 } from "@riskflow/contracts/common";
+import {
+  RuleFactReviewQueryV1Schema,
+  RuleFactReviewResultV1Schema,
+  RuleFactRevisionCommandV1Schema,
+  RuleFactRevisionResultV1Schema,
+  type RuleFactReviewResultV1,
+  type RuleFactReviewTargetV1,
+  type RuleFactRevisionCommandV1,
+  type RuleFactRevisionResultV1,
+  type RuleRuntimeFactOperationV1,
+  type RuleRuntimeFactSourceV1,
+} from "@riskflow/contracts/project-rules";
 
 // ------------------------------------------------------------------ 解码工具
 
@@ -2005,6 +2020,7 @@ const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
 
 export interface WaitingRefView {
   readonly kind: string;
+  readonly agentTaskType?: string;
   readonly ref?: KindRef;
   readonly missingKinds?: readonly string[];
 }
@@ -2031,7 +2047,13 @@ const asWaitingRef = (value: unknown): WaitingRefView => {
             : kind === "human-decision"
               ? record.routeDecisionRef
               : undefined;
-  return { kind, ...(inner === undefined ? {} : { ref: asKindRef(inner) }) };
+  return {
+    kind,
+    ...(inner === undefined ? {} : { ref: asKindRef(inner) }),
+    ...(kind === "agent-task" && inner !== undefined && typeof asRecord(inner).taskType === "string"
+      ? { agentTaskType: asString(asRecord(inner).taskType) }
+      : {}),
+  };
 };
 
 export interface IdentificationRunResultCountsView {
@@ -5058,4 +5080,126 @@ export const sendCalibrationGovernanceDraft = async (
     deviationRecordRef: asKindRef(result.deviationRecordRef),
     deviationRecordVersionId: asString(result.deviationRecordVersionId),
   };
+};
+
+// ------------------------------------------------------------------ 运行事实复核读取与批量人工修订
+
+/**
+ * 运行事实复核的读取目标：精确复核任务或精确事实任务。
+ * 目标只携带真实引用，不携带任何授权声明；当前用户、工程与授权由服务端注入。
+ */
+export type RuleFactReviewTargetView = RuleFactReviewTargetV1;
+
+/** 事实复核读取查询：事实分页、来源目录与单个来源正文三种读取。 */
+export type RuleFactReviewQueryInput =
+  | {
+      readonly kind: "facts";
+      readonly target: RuleFactReviewTargetView;
+      readonly offset?: number;
+      readonly limit?: number;
+      /** 精确修订引用：给定即按该修订读取，不自动取最新。 */
+      readonly revisionRef?: ContentArtifactRefV1;
+    }
+  | {
+      readonly kind: "sources";
+      readonly target: RuleFactReviewTargetView;
+      readonly requirementId: string;
+      readonly offset?: number;
+      readonly limit?: number;
+    }
+  | {
+      readonly kind: "source";
+      readonly target: RuleFactReviewTargetView;
+      readonly requirementId: string;
+      readonly source: RuleRuntimeFactSourceV1;
+    };
+
+/** 事实复核的候选操作：沿用契约唯一的候选操作联合，不另造结构。 */
+export type RuleFactReviewReplacementView = RuleRuntimeFactOperationV1;
+
+/** 事实修订请求在确认这一刻定型：重试只重发同一份命令身份与载荷。 */
+export interface PreparedRuleFactRevisionV1 {
+  readonly projectId: string;
+  readonly command: RuleFactRevisionCommandV1;
+}
+
+const parseRuleFact = <T>(
+  schema: { safeParse: (value: unknown) => { success: boolean; data?: T } },
+  value: unknown,
+): T => {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success || parsed.data === undefined) throw drift();
+  return parsed.data;
+};
+
+/**
+ * 读取运行事实：事实分页、要求冻结来源目录或单个来源的真实正文与登记值。
+ * 请求体只含领域载荷，响应沿既有 succeeded 信封；形状漂移收敛为 TERMINAL_FAILURE。
+ */
+export const readRuleFactReview = async (
+  projectId: string,
+  query: RuleFactReviewQueryInput,
+  signal?: AbortSignal,
+): Promise<RuleFactReviewResultV1> => {
+  const body = {
+    kind: query.kind,
+    target: query.target,
+    ...(query.kind === "facts"
+      ? {
+          offset: query.offset ?? 0,
+          limit: query.limit ?? 25,
+          ...(query.revisionRef === undefined ? {} : { revisionRef: query.revisionRef }),
+        }
+      : query.kind === "sources"
+        ? {
+            requirementId: query.requirementId,
+            offset: query.offset ?? 0,
+            limit: query.limit ?? 50,
+          }
+        : { requirementId: query.requirementId, source: query.source }),
+  };
+  const response = await postRaw({
+    path: `/api/v1/projects/${encodeURIComponent(projectId)}/rule-facts/queries`,
+    body: parseRuleFact(RuleFactReviewQueryV1Schema, body),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return parseRuleFact(RuleFactReviewResultV1Schema, unwrapQueryResult(response));
+};
+
+/**
+ * 准备事实修订命令：命令身份、幂等键与载荷在确认这一刻定型。
+ * 只替换请求列出的操作，其余操作由服务端从原候选保留。
+ */
+export const prepareRuleFactRevision = (input: {
+  readonly projectId: string;
+  readonly reviewTaskRef: RuleFactRevisionCommandV1["reviewTaskRef"];
+  readonly candidateRef: ContentArtifactRefV1;
+  readonly replacements: readonly RuleFactReviewReplacementView[];
+  readonly reason: string;
+}): PreparedRuleFactRevisionV1 => {
+  const commandId = nextCommandId(input.projectId, "rule-facts.revise");
+  const command = parseRuleFact(RuleFactRevisionCommandV1Schema, {
+    schemaVersion: "1",
+    commandId,
+    idempotencyKey: commandId,
+    issuedAt: new Date().toISOString(),
+    reviewTaskRef: input.reviewTaskRef,
+    candidateRef: input.candidateRef,
+    replacements: input.replacements,
+    reason: input.reason,
+  });
+  return Object.freeze({ projectId: input.projectId, command });
+};
+
+/** 提交事实修订：返回修订记录、后继候选与校验的精确引用。 */
+export const sendRuleFactRevision = async (
+  prepared: PreparedRuleFactRevisionV1,
+  signal?: AbortSignal,
+): Promise<RuleFactRevisionResultV1> => {
+  const response = await postRaw({
+    path: `/api/v1/projects/${encodeURIComponent(prepared.projectId)}/rule-facts/revisions`,
+    body: prepared.command,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return parseRuleFact(RuleFactRevisionResultV1Schema, unwrapQueryResult(response));
 };

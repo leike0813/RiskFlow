@@ -879,6 +879,35 @@ describe("IP-11 I9 汇总：工作项与分组终态", () => {
 });
 
 describe("IP-11 等待投影：C24 等待事实到 C02 WaitingRefV1", () => {
+  it("核查等待保留原输入和受影响工作项，公开恢复只选择真实核查引用", () => {
+    const waiting: IdentificationGraphWaitingV1 = {
+      kind: "project-rule-check",
+      inputSnapshotRef: inputSnapshotRefFor(),
+      workItemRefs: [firstPlannedItem],
+    };
+    expect(toWaitingRef({ waiting })).toEqual(waiting);
+    const cause = {
+      kind: "project-rule-checks-ready",
+      selections: [
+        {
+          requiredManifestRef: {
+            kind: "content-artifact",
+            reference: versionRef("rule-supplement", `sha256:${"a".repeat(64)}`),
+          },
+          ruleRef: versionRef("rule"),
+          checkRefs: [versionRef("check")],
+        },
+      ],
+    };
+    expect(ResumeCauseV1Schema.safeParse(cause).success).toBe(true);
+    expect(ResumeCauseV1Schema.safeParse({ ...cause, result: "satisfied" }).success).toBe(false);
+    expect(
+      ResumeCauseV1Schema.safeParse({
+        kind: cause.kind,
+        supplementRef: cause.selections[0]!.requiredManifestRef,
+      }).success,
+    ).toBe(false);
+  });
   it("知识准备等待投影为知识准备任务引用，且同一等待重复投影得到同一引用", () => {
     const waiting: IdentificationGraphWaitingV1 = {
       kind: "knowledge-preparation",

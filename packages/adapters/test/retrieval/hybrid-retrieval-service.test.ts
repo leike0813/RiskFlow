@@ -1147,6 +1147,7 @@ describe("冻结成员从精确工件和当前来源读取", () => {
     };
     const state = {
       revoked: false,
+      status: "active",
       privateVisible: true,
       text: member.text,
       visible,
@@ -1155,7 +1156,20 @@ describe("冻结成员从精确工件和当前来源读取", () => {
       publicRefs: [] as KnowledgeReleaseRefV1[],
     };
     const artifacts: ArtifactStoreV1 = {
-      put: (command, content) => h.artifacts.put(command, content),
+      put: async (command, content) => {
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of content) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        const result = await h.artifacts.put(
+          command,
+          (async function* () {
+            yield bytes;
+          })(),
+        );
+        if (command.purposeCode === "retrieval-visible-members")
+          state.visible = JSON.parse(bytes.toString("utf8"));
+        return result;
+      },
       open: async (request) => {
         ArtifactReadRequestV1Schema.parse(request);
         state.reads.push(request.purposeCode);
@@ -1184,6 +1198,25 @@ describe("冻结成员从精确工件和当前来源读取", () => {
     };
     const reader = new RetrievalFrozenFactReaderV2({
       generations: {
+        readGenerationStatus: async () => state.status,
+        readCurrentSharedActivation: async ({ source, profileKey }) => {
+          const current = h.generations.find(
+            (item) => JSON.stringify(item.identity.source) === JSON.stringify(source),
+          );
+          if (!current || profileKey !== current.collectionName) return undefined;
+          return {
+            schemaVersion: "2",
+            generationRef: current.generationRef,
+            source: current.identity.source,
+            profileKey,
+            policyRef: current.identity.policyRef,
+            authorizationScopeDigest: current.authorizationScopeDigest,
+            activationOrdinal: 1,
+            activatedAt: TIMESTAMP,
+            actorRef: authorization.actorId,
+            authorizationContextRef: authorization.authorizationContextRef,
+          };
+        },
         readExactGeneration: async (ref) =>
           h.generations.find(
             (item) => item.generationRef.reference.versionId === ref.reference.versionId,
@@ -1224,7 +1257,21 @@ describe("冻结成员从精确工件和当前来源读取", () => {
         },
       },
     });
-    return { reader, state, frozen, member, generation };
+    return {
+      reader,
+      state,
+      frozen,
+      member,
+      generation,
+      artifacts: h.artifacts,
+      sources: h.generations
+        .filter((item) =>
+          frozen.generationRefs.some(
+            (ref) => ref.reference.versionId === item.generationRef.reference.versionId,
+          ),
+        )
+        .map((item) => item.identity.source),
+    };
   };
 
   it("使用已存清单和精确发布正文，重读时立即检查撤回", async () => {
@@ -1245,6 +1292,83 @@ describe("冻结成员从精确工件和当前来源读取", () => {
       h.reader.readFrozenMembers({ frozen: h.frozen, invocationId: "read-after-withdrawal" }),
     ).rejects.toThrow();
   });
+
+  it("新准备冻结完整获权成员，工程成员不可读时不进入清单，重读仍使用原清单", async () => {
+    const h = await setup(true);
+    h.state.privateVisible = false;
+    const frozen = await h.reader.freezeVisibleMembers({
+      projectId: PROJECT_ID,
+      actorId: authorization.actorId,
+      authorization,
+      policy: h.frozen.policy,
+      invocationId: "new-visible-members",
+      requestedAt: TIMESTAMP,
+      sources: h.sources,
+    });
+    expect(h.state.visible.members).toHaveLength(1);
+    expect(h.state.visible.members[0]!.pointId).toBe(h.member.pointId);
+    const write = h.artifacts.puts.at(-1)!.command;
+    expect(write.purposeCode).toBe("retrieval-visible-members");
+    expect(write.parentArtifactRefs).toHaveLength(2);
+    h.state.privateVisible = true;
+    expect(
+      (
+        await h.reader.readFrozenMembers({
+          frozen: { ...h.frozen, ...frozen },
+          invocationId: "replay-visible-members",
+        })
+      ).members,
+    ).toEqual([h.member]);
+  });
+
+  it.each(["not-active", "withdrawn", "foreign"])(
+    "新冻结不接受%s来源，也不保存成功清单",
+    async (scenario) => {
+      const h = await setup();
+      const before = h.artifacts.puts.length;
+      if (scenario === "not-active") h.state.status = "ready";
+      if (scenario === "withdrawn") h.state.revoked = true;
+      const sources =
+        scenario === "foreign"
+          ? [
+              {
+                kind: "knowledge" as const,
+                ownerScope: { kind: "project" as const, projectId: "foreign" },
+                evidenceBaseReleaseRef: {
+                  kind: "retrieval-evidence-base-release" as const,
+                  reference: { entityId: "foreign", versionId: "1" },
+                },
+                memberReleaseRefs: {
+                  riskMechanismRef:
+                    h.member.source.kind === "material-text"
+                      ? h.member.source.publicationRef
+                      : h.member.source.sourceReleaseRef,
+                  standardLibraryRef:
+                    h.member.source.kind === "material-text"
+                      ? h.member.source.publicationRef
+                      : h.member.source.sourceReleaseRef,
+                  caseLibraryRef:
+                    h.member.source.kind === "material-text"
+                      ? h.member.source.publicationRef
+                      : h.member.source.sourceReleaseRef,
+                },
+              },
+            ]
+          : h.sources;
+      await expect(
+        h.reader.freezeVisibleMembers({
+          projectId: PROJECT_ID,
+          actorId: authorization.actorId,
+          authorization,
+          policy: h.frozen.policy,
+          invocationId: `freeze-${scenario}`,
+          requestedAt: TIMESTAMP,
+          sources,
+        }),
+      ).rejects.toThrow();
+      expect(h.artifacts.puts).toHaveLength(before);
+    },
+  );
 
   it("工程成员失去读取资格时不能只返回剩余公共成员", async () => {
     const h = await setup(true);

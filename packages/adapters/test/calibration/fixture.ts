@@ -80,6 +80,7 @@ import {
   type DeviationRecordRefV1,
   type KnowledgeReleaseRefV1,
   type ModuleCapabilityV1,
+  type ProjectRuleExecutionBasisV1,
   type ReviewDecisionRefV1,
   type ReviewTaskRefV1,
   type SpatialScopeRefV1,
@@ -217,6 +218,7 @@ export interface CalibrationDeviationFactStubV1 {
   seed(input: {
     readonly suffix: string;
     readonly thresholdExceeded: boolean;
+    readonly projectRuleBasis?: ProjectRuleExecutionBasisV1;
   }): ResponseDeviationFactV1;
   setUnavailable(value: boolean): void;
 }
@@ -858,6 +860,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
     const seedDeviationFact = (input: {
       suffix: string;
       thresholdExceeded: boolean;
+      projectRuleBasis?: ProjectRuleExecutionBasisV1;
     }): ResponseDeviationFactV1 => {
       const deviationFactRef = {
         kind: "response-deviation-fact" as const,
@@ -912,6 +915,9 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         targetContentDigest: configurationMembers.find(
           (member) => member.definitionType === "deviation-policy",
         )!.contentDigest,
+        ...(input.projectRuleBasis === undefined
+          ? {}
+          : { projectRuleBasis: input.projectRuleBasis }),
       });
       return fact;
     };

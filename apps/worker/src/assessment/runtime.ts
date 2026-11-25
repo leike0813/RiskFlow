@@ -12,6 +12,7 @@ import {
   type AuthorizationContextV1,
   type ModuleBranchV1,
   type WorkflowRunRefV1,
+  ResumeCauseV1Schema,
 } from "@riskflow/contracts/ports";
 import {
   AssessmentGraphStateV1Schema,
@@ -231,6 +232,14 @@ const stateOfCursor = async (
   });
   return AssessmentGraphStateV1Schema.parse({
     ...initialStateOf(run),
+    ...(cursor.assessmentInputSnapshotRef
+      ? { assessmentInputSnapshotRef: cursor.assessmentInputSnapshotRef }
+      : {}),
+    ...(cursor.projectRuleSupplementRef
+      ? { projectRuleSupplementRef: cursor.projectRuleSupplementRef }
+      : {}),
+    ...(cursor.ruleFactSetRef ? { ruleFactSetRef: cursor.ruleFactSetRef } : {}),
+    ...(cursor.ruleFactTaskRef ? { ruleFactTaskRef: cursor.ruleFactTaskRef } : {}),
     ...(cursor.scoringContextRef === undefined
       ? {}
       : { scoringContextRef: cursor.scoringContextRef }),
@@ -354,7 +363,7 @@ export const createAssessmentGraphRuntime = (
       | {
           readonly kind: "recover";
           readonly state: AssessmentGraphStateV1;
-          readonly completedNode: AssessmentGraphStateV1["stage"];
+          readonly completedNode: AssessmentGraphStateV1["stage"] | "wait";
         };
     readonly stage: AssessmentGraphStateV1["stage"];
   }): Promise<AssessmentGraphStateV1> => {
@@ -576,7 +585,77 @@ export const createAssessmentGraphRuntime = (
         disposition: "already-cancelled",
       });
     }
+    const parsedCause = ResumeCauseV1Schema.safeParse(command.resumeCause);
+    const factResume =
+      parsedCause.success &&
+      (parsedCause.data.kind === "rule-facts-available" ||
+        (parsedCause.data.kind === "agent-task-completed" &&
+          parsedCause.data.agentTaskResultRef.agentTaskRef.taskType === "rule-fact-extraction") ||
+        (parsedCause.data.kind === "agent-task-failed" &&
+          parsedCause.data.agentTaskRef.taskType === "rule-fact-extraction"));
+    const ruleResume =
+      parsedCause.success && (parsedCause.data.kind === "project-rule-checks-ready" || factResume);
+    let replayed = false;
+    if (ruleResume) {
+      const receipt = await ports.transactionUnit.execute(
+        {
+          projectId: run.projectId,
+          commandKind: "assessment-graph.resume-requested",
+          commandId: command.commandId,
+          idempotencyKey: command.idempotencyKey,
+          actorRef: run.actorId,
+          authorizationContextRef: authorized.authorizationContextRef,
+          issuedAt: command.issuedAt,
+          runId: run.runRef.reference.entityId,
+          payload: JSON.parse(
+            JSON.stringify({
+              runRef: run.runRef,
+              expectedRunVersionId: command.expectedRunVersionId,
+              resumeCause: parsedCause.data,
+            }),
+          ) as Record<string, JsonValue>,
+        },
+        async () => ({
+          resultRef: run.runRef,
+          audit: {
+            auditEntryId: `${command.commandId}:requested`,
+            projectId: run.projectId,
+            action: "assessment-graph.resume-requested",
+            targetRef: run.runRef,
+            actorRef: run.actorId,
+            authorizationContextRef: authorized.authorizationContextRef,
+            occurredAt: command.issuedAt,
+            recordedAt: command.issuedAt,
+            version: run.runRef.reference,
+            commandId: command.commandId,
+            idempotencyKey: command.idempotencyKey,
+            runId: run.runRef.reference.entityId,
+          },
+          events: [],
+        }),
+      );
+      replayed = receipt.replayed;
+    }
+    if (
+      replayed &&
+      parsedCause.success &&
+      parsedCause.data.kind === "rule-facts-available" &&
+      cursorBefore.status === "waiting" &&
+      sha256CanonicalJson(cursorBefore.ruleFactSetRef ?? null) ===
+        sha256CanonicalJson(parsedCause.data.factSetRef)
+    )
+      return outcomeOf({
+        cursor: cursorBefore,
+        state: await stateOfCursor(ports, run, cursorBefore),
+        disposition: "existing",
+      });
     if (cursorBefore.status === "completed" || cursorBefore.status === "terminal-failure") {
+      if (replayed)
+        return outcomeOf({
+          cursor: cursorBefore,
+          state: await stateOfCursor(ports, run, cursorBefore),
+          disposition: "existing",
+        });
       throw runFailure({
         stage: cursorStage,
         code: "RUN_TERMINATED",
@@ -585,7 +664,7 @@ export const createAssessmentGraphRuntime = (
         occurredAt: options.now().toISOString(),
       });
     }
-    if (cursorBefore.runVersionId !== command.expectedRunVersionId) {
+    if (cursorBefore.runVersionId !== command.expectedRunVersionId && !replayed) {
       throw runFailure({
         stage: cursorStage,
         code: "VERSION_CONFLICT",
@@ -636,10 +715,77 @@ export const createAssessmentGraphRuntime = (
         occurredAt: options.now().toISOString(),
       });
     }
+    const ruleReferenceFields = [
+      "projectRuleSupplementRef",
+      "ruleFactSetRef",
+      "ruleFactTaskRef",
+    ] as const;
+    if (ruleReferenceFields.some((field) => cursorBefore[field] || checkpointState[field])) {
+      let proven = false;
+      const committed = rows
+        .filter((row) => row.resultKind === "run-state")
+        .sort(
+          (left, right) =>
+            right.persistedAt.localeCompare(left.persistedAt) ||
+            right.runVersionId.localeCompare(left.runVersionId),
+        )
+        .slice(0, 2);
+      for (const row of committed) {
+        if (!row.artifactRef) continue;
+        const body = await ports.bodies.readBody({
+          projectId: run.projectId,
+          actorId: run.actorId,
+          requestedAt: options.now().toISOString(),
+          invocationId: run.issuedInvocationId,
+          authorization: run.authorization,
+          artifactRef: row.artifactRef,
+        });
+        if (
+          body?.bodyKind === "run-state" &&
+          ruleReferenceFields.every(
+            (field) =>
+              sha256CanonicalJson(body.runState[field] ?? null) ===
+              sha256CanonicalJson(checkpointState[field] ?? null),
+          )
+        ) {
+          proven = true;
+          break;
+        }
+      }
+      if (!proven)
+        throw runFailure({
+          stage: cursorStage,
+          code: "CHECKPOINT_INCONSISTENT",
+          retryable: false,
+          detailCode: "checkpoint-rule-reference-mismatch",
+          occurredAt: options.now().toISOString(),
+        });
+    }
     const reconciliation = reconcileCheckpointReference({
       checkpointStage: checkpointState.stage,
       registeredStage: cursorBefore.stage,
     });
+    const ruleAcceptanceAhead =
+      ruleResume &&
+      replayed &&
+      cursorBefore.status === "running" &&
+      ((checkpointState.waitingRef?.kind === "project-rule-check" &&
+        cursorBefore.projectRuleSupplementRef !== undefined &&
+        sha256CanonicalJson(cursorBefore.projectRuleSupplementRef) !==
+          sha256CanonicalJson(checkpointState.projectRuleSupplementRef ?? null)) ||
+        (checkpointState.waitingRef?.kind === "agent-task" &&
+          checkpointState.waitingRef.agentTaskRef.taskType === "rule-fact-extraction" &&
+          cursorBefore.ruleFactSetRef !== undefined &&
+          sha256CanonicalJson(cursorBefore.ruleFactSetRef) !==
+            sha256CanonicalJson(checkpointState.ruleFactSetRef ?? null)));
+    const restoredReferences = {
+      ...(ruleAcceptanceAhead
+        ? { status: cursorBefore.status, stage: cursorStage, waitingRef: undefined }
+        : {}),
+      projectRuleSupplementRef: cursorBefore.projectRuleSupplementRef,
+      ruleFactSetRef: cursorBefore.ruleFactSetRef,
+      ruleFactTaskRef: cursorBefore.ruleFactTaskRef,
+    };
     const provable =
       reconciliation === "business-ahead" &&
       businessAheadIsProvable({ cursor: cursorBefore, rows });
@@ -673,11 +819,15 @@ export const createAssessmentGraphRuntime = (
                   : { acceptedScoringRef: cursorBefore.acceptedScoringRef }),
               },
             }
-          : provable
+          : provable || ruleAcceptanceAhead
             ? {
                 kind: "recover",
                 state: {
                   ...checkpointState,
+                  ...restoredReferences,
+                  status: cursorBefore.status,
+                  stage: cursorStage,
+                  lastStageResultRef: cursorBefore.lastStageResultRef,
                   ...(cursorBefore.scoringContextRef === undefined
                     ? {}
                     : { scoringContextRef: cursorBefore.scoringContextRef }),
@@ -685,7 +835,7 @@ export const createAssessmentGraphRuntime = (
                     ? {}
                     : { acceptedScoringRef: cursorBefore.acceptedScoringRef }),
                 },
-                completedNode: checkpointState.stage,
+                completedNode: ruleAcceptanceAhead ? "wait" : checkpointState.stage,
               }
             : { kind: "resume", resumeCause: command.resumeCause },
       stage: cursorBefore.status === "waiting" ? cursorStage : checkpointState.stage,

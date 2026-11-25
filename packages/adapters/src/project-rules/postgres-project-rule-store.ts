@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
+import type { ProjectRuleSourceUsageReaderV1 } from "@riskflow/core/project-rules";
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
   RuleCompilationCommandV1Schema,
+  RuleCompilationQueryV1Schema,
+  RuleCompilationResultV1Schema,
+  RuleCompilationDiffV1Schema,
+  type RuleCompilationQueryV1,
+  type ProjectRuleSourceV1,
+  type RuleCompilationDiffV1,
   RuleCompilationManifestV1Schema,
   RuleCompilationSessionV1Schema,
   RuleCompilationRevisionV1Schema,
@@ -16,17 +23,27 @@ import {
   type RuleCompilationManifestV1,
   type RuleClauseInventoryV1,
   type ProjectRuleSourceImpactPageV1,
-  ManualRuleCheckV1Schema,
-  ProjectRuleRequiredManifestV1Schema,
   ProjectRuleRuntimeMemberV1Schema,
   type ProjectRuleRuntimeSnapshotV1,
-  type ProjectRuleRuntimeMemberV1,
+  PersistedManualRuleCheckSchema,
+  PersistedProjectRuleRequiredManifestSchema,
+  ProjectRuleRuntimeMemberV2Schema,
+  type PersistedProjectRuleRuntimeSnapshot,
+  type PersistedProjectRuleRuntimeMember,
+  type RuleRuntimeSubjectV1,
+  type ManualRuleCheckV1,
+  type ManualRuleCheckV2,
+  type ProjectRuleRuntimeSnapshotV2,
+  ManualRuleCheckV2Schema,
+  type ProjectRuleMemberV1,
+  ProjectRuleRuntimeSupplementV1Schema,
 } from "@riskflow/contracts/project-rules";
 import {
   ContentArtifactRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   SpatialScopeRefV1Schema,
   ModuleErrorV1Schema,
+  ManualRuleCheckRefV1Schema,
   MODULE_BRANCH_CAPABILITY_V1,
   type AuthorizationContextV1,
   type ContentArtifactRefV1,
@@ -34,6 +51,7 @@ import {
   type ModuleCapabilityV1,
   type ProjectRuleScoringProvenanceV1,
   type KnowledgeReleaseRefV1,
+  type SpatialScopeRefV1,
   type ReviewDecisionRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -54,7 +72,7 @@ import type {
   TransactionContextV1,
   TransactionUnitV1,
 } from "@riskflow/core/persistence";
-import { sha256CanonicalJson } from "@riskflow/core/persistence";
+import { canonicalJson, sha256CanonicalJson } from "@riskflow/core/persistence";
 import {
   ArtifactReadRequestV1Schema,
   type ArtifactStoreV1,
@@ -71,7 +89,13 @@ import {
   prepareProjectRuleDocument,
   resolveProjectRuleDraft,
   prepareProjectRuleRuntimeSnapshot,
+  prepareProjectRuleRuntimeSnapshotV2,
+  selectProjectRuleRuntimeContexts,
+  projectRuleRuntimeReadinessV2,
+  resolveManualRuleCheckCorrectionsV2,
+  PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
   type ProjectRuleRuntimePreparationV1,
+  type ProjectRuleRuntimePreparationV2,
   type ProjectRuleScoringMemberReaderV1,
   type ProjectRulePublicationReaderV1,
   type PublishedProjectRuleDocumentV1,
@@ -91,6 +115,21 @@ import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identit
 
 type SessionRow = Selectable<PostgresDatabase["business.rule_compilation_sessions"]>;
 const jsonValue = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
+type RuntimePreparationInputV1 = ProjectRuleRuntimePreparationV1 & {
+  requestId: string;
+  authorization: AuthorizationContextV1;
+  persistRequiredManifest: Parameters<
+    typeof prepareProjectRuleRuntimeSnapshot
+  >[0]["persistRequiredManifest"];
+};
+type RuntimePreparationInputV2 = ProjectRuleRuntimePreparationV2 & {
+  requestId: string;
+  authorization: AuthorizationContextV1;
+  persistRequiredManifest: Parameters<
+    typeof prepareProjectRuleRuntimeSnapshotV2
+  >[0]["persistRequiredManifest"];
+  resolveTargets: Parameters<typeof prepareProjectRuleRuntimeSnapshotV2>[0]["resolveTargets"];
+};
 const sessionFrom = (row: SessionRow) =>
   RuleCompilationSessionV1Schema.parse({
     sessionId: row.session_id,
@@ -169,15 +208,13 @@ export class PostgresProjectRuleStoreV1 {
     return { items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
   }
 
-  async prepareRuntimeSnapshot(
-    input: ProjectRuleRuntimePreparationV1 & {
-      requestId: string;
-      authorization: AuthorizationContextV1;
-      persistRequiredManifest: Parameters<
-        typeof prepareProjectRuleRuntimeSnapshot
-      >[0]["persistRequiredManifest"];
-    },
-  ) {
+  prepareRuntimeSnapshot(
+    input: RuntimePreparationInputV1,
+  ): ReturnType<typeof prepareProjectRuleRuntimeSnapshot>;
+  prepareRuntimeSnapshot(
+    input: RuntimePreparationInputV2,
+  ): ReturnType<typeof prepareProjectRuleRuntimeSnapshotV2>;
+  async prepareRuntimeSnapshot(input: RuntimePreparationInputV1 | RuntimePreparationInputV2) {
     const authorization = await this.#verify(
       input.projectId,
       input.requestId,
@@ -185,29 +222,29 @@ export class PostgresProjectRuleStoreV1 {
       "knowledge-modeling.governance-read",
     );
     const publications = new Map<string, PublishedProjectRuleDocumentV1[]>();
-    const checks = new Map<string, ReturnType<typeof ManualRuleCheckV1Schema.parse>[]>();
-    return prepareProjectRuleRuntimeSnapshot({
-      ...input,
-      readManualChecks: async (releaseRef) => {
-        const key = JSON.stringify(releaseRef.reference);
-        if (checks.has(key)) return checks.get(key)!;
-        const rows = await this.options.db
-          .selectFrom("business.project_rule_manual_checks")
-          .select("check_record")
-          .where("project_id", "=", input.projectId)
-          .where("target", "=", input.target)
-          .where(sql<boolean>`observed_at = ${input.observedAt}::timestamptz`)
-          .where(sql<boolean>`rule_set_release_ref = ${JSON.stringify(releaseRef)}::jsonb`)
-          .orderBy("check_id")
-          .orderBy("version_id")
-          .limit(10001)
-          .execute();
-        if (rows.length > 10000) throw new RangeError("project rule runtime manual check limit");
-        const items = rows.map((row) => ManualRuleCheckV1Schema.parse(row.check_record));
-        checks.set(key, items);
-        return items;
-      },
-      readPublications: async (releaseRef) => {
+    const checks = new Map<string, ReturnType<typeof PersistedManualRuleCheckSchema.parse>[]>();
+    const legacyTarget = "target" in input ? input.target : undefined;
+    const readManualChecks = async (releaseRef: KnowledgeReleaseRefV1) => {
+      const key = JSON.stringify(releaseRef.reference);
+      if (checks.has(key)) return checks.get(key)!;
+      const rows = await this.options.db
+        .selectFrom("business.project_rule_manual_checks")
+        .select("check_record")
+        .where("project_id", "=", input.projectId)
+        .$if(legacyTarget !== undefined, (query) => query.where("target", "=", legacyTarget!))
+        .where(sql<boolean>`observed_at = ${input.observedAt}::timestamptz`)
+        .where(sql<boolean>`rule_set_release_ref = ${JSON.stringify(releaseRef)}::jsonb`)
+        .orderBy("check_id")
+        .orderBy("version_id")
+        .limit(10001)
+        .execute();
+      if (rows.length > 10000) throw new RangeError("project rule runtime manual check limit");
+      const items = rows.map((row) => PersistedManualRuleCheckSchema.parse(row.check_record));
+      checks.set(key, items);
+      return items;
+    };
+    const readers = {
+      readPublications: async (releaseRef?: KnowledgeReleaseRefV1) => {
         const key = releaseRef ? JSON.stringify(releaseRef.reference) : "current";
         if (publications.has(key)) return publications.get(key)!;
         const items: PublishedProjectRuleDocumentV1[] = [];
@@ -228,7 +265,7 @@ export class PostgresProjectRuleStoreV1 {
         publications.set(key, items);
         return items;
       },
-      checkSources: (scopeId, releaseRef) =>
+      checkSources: (scopeId: string, releaseRef: KnowledgeReleaseRefV1) =>
         this.checkRuntimeSources({
           projectId: input.projectId,
           requestId: input.requestId,
@@ -237,20 +274,59 @@ export class PostgresProjectRuleStoreV1 {
           scopeId,
           phase: "preparation",
         }),
-    });
+    };
+    return "target" in input
+      ? prepareProjectRuleRuntimeSnapshot({
+          ...input,
+          ...readers,
+          readManualChecks: async (releaseRef) =>
+            (await readManualChecks(releaseRef)).filter(
+              (check): check is ManualRuleCheckV1 => "target" in check,
+            ),
+        })
+      : prepareProjectRuleRuntimeSnapshotV2({
+          ...input,
+          ...readers,
+          readManualChecks: async (releaseRef) =>
+            (await readManualChecks(releaseRef)).filter(
+              (check): check is ManualRuleCheckV2 => "schemaVersion" in check,
+            ),
+        });
   }
 
   async readRuntimeRules(input: {
     projectId: string;
     requestId: string;
-    nodeId: string;
-    snapshot: ProjectRuleRuntimeSnapshotV1;
+    nodeId?: string;
+    snapshot: PersistedProjectRuleRuntimeSnapshot;
+    subject?: RuleRuntimeSubjectV1;
+    spatialScopeRefs?: readonly SpatialScopeRefV1[];
     authorization: AuthorizationContextV1;
-  }): Promise<ProjectRuleRuntimeMemberV1[]> {
+  }): Promise<PersistedProjectRuleRuntimeMember[]> {
     if (input.snapshot.projectId !== input.projectId)
       this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-project-mismatch");
-    const rules: ProjectRuleRuntimeMemberV1[] = [];
-    for (const binding of input.snapshot.bindings) {
+    if (input.snapshot.schemaVersion === "2" && (!input.subject || !input.spatialScopeRefs?.length))
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-context-required");
+    const nodeId =
+      input.snapshot.schemaVersion === "1"
+        ? input.nodeId
+        : input.subject?.kind === "process-node"
+          ? input.subject.nodeId
+          : undefined;
+    if (input.snapshot.schemaVersion === "1" && !nodeId)
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-node-required");
+    if (
+      input.subject?.kind === "process-node" &&
+      input.nodeId !== undefined &&
+      input.nodeId !== nodeId
+    )
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-context-mismatch");
+    const selected =
+      input.snapshot.schemaVersion === "1"
+        ? input.snapshot.bindings
+        : selectProjectRuleRuntimeContexts(input.snapshot, input.subject!, input.spatialScopeRefs!);
+    const rules: PersistedProjectRuleRuntimeMember[] = [];
+    for (const binding of selected) {
       const page = await this.readPublishedDocuments({
         ...input,
         releaseRef: binding.releaseRef,
@@ -263,40 +339,437 @@ export class PostgresProjectRuleStoreV1 {
         (scope) => scope.scopeId === binding.scopeId,
       );
       if (!scope) this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-scope-mismatch");
-      if (!scope.processNodeIds.includes(input.nodeId)) continue;
-      const manifest = ProjectRuleRequiredManifestV1Schema.parse(
-        await this.#readArtifact(
-          binding.requiredManifestRef,
-          input.authorization,
-          input.requestId,
-          "knowledge-modeling.project-rule-required-manifest",
-          "knowledge-modeling.read",
-        ),
-      );
-      if (
-        manifest.projectId !== input.projectId ||
-        manifest.scopeId !== binding.scopeId ||
-        !isDeepStrictEqual(manifest.releaseRef, binding.releaseRef) ||
-        !isDeepStrictEqual(manifest.documentRef, binding.documentRef)
-      )
-        this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-manifest-mismatch");
-      for (const ref of manifest.requiredMemberRefs) {
-        const rule = publication.document.members.find(
-          (member) => member.ruleId === ref.entityId && member.versionId === ref.versionId,
+      if (nodeId !== undefined && !scope.processNodeIds.includes(nodeId)) continue;
+      for (const runtimeContext of "contexts" in binding ? binding.contexts : [undefined]) {
+        const manifest = PersistedProjectRuleRequiredManifestSchema.parse(
+          await this.#readArtifact(
+            runtimeContext
+              ? runtimeContext.requiredManifestRef
+              : (binding as ProjectRuleRuntimeSnapshotV1["bindings"][number]).requiredManifestRef,
+            input.authorization,
+            input.requestId,
+            "knowledge-modeling.project-rule-required-manifest",
+            "knowledge-modeling.read",
+          ),
         );
-        if (!rule || !rule.scopeIds.includes(binding.scopeId))
-          this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-member-missing");
-        rules.push(
-          ProjectRuleRuntimeMemberV1Schema.parse({
-            scopeId: binding.scopeId,
-            releaseRef: binding.releaseRef,
-            rule,
-          }),
-        );
-        if (rules.length > 10000) throw new RangeError("project rule runtime member limit");
+        if (
+          manifest.projectId !== input.projectId ||
+          manifest.scopeId !== binding.scopeId ||
+          !isDeepStrictEqual(manifest.releaseRef, binding.releaseRef) ||
+          !isDeepStrictEqual(manifest.documentRef, binding.documentRef) ||
+          (runtimeContext !== undefined &&
+            (manifest.schemaVersion !== "2" ||
+              !isDeepStrictEqual(manifest.context, {
+                subject: runtimeContext.subject,
+                spatialScopeRef: runtimeContext.spatialScopeRef,
+                applicabilitySnapshotRef: runtimeContext.applicabilitySnapshotRef,
+              }))) ||
+          (runtimeContext === undefined && manifest.schemaVersion !== "1")
+        )
+          this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-manifest-mismatch");
+        for (const ref of manifest.requiredMemberRefs) {
+          const rule = publication.document.members.find(
+            (member) => member.ruleId === ref.entityId && member.versionId === ref.versionId,
+          );
+          if (!rule || !rule.scopeIds.includes(binding.scopeId))
+            this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-member-missing");
+          rules.push(
+            (runtimeContext
+              ? ProjectRuleRuntimeMemberV2Schema
+              : ProjectRuleRuntimeMemberV1Schema
+            ).parse({
+              scopeId: binding.scopeId,
+              releaseRef: binding.releaseRef,
+              rule,
+              ...(runtimeContext
+                ? {
+                    context: {
+                      subject: runtimeContext.subject,
+                      spatialScopeRef: runtimeContext.spatialScopeRef,
+                      applicabilitySnapshotRef: runtimeContext.applicabilitySnapshotRef,
+                    },
+                  }
+                : {}),
+            }),
+          );
+          if (rules.length > 10000) throw new RangeError("project rule runtime member limit");
+        }
       }
     }
     return rules;
+  }
+
+  async readRuntimeReadiness(input: {
+    projectId: string;
+    requestId: string;
+    nodeId?: string;
+    subject: RuleRuntimeSubjectV1;
+    spatialScopeRefs: readonly SpatialScopeRefV1[];
+    snapshot: ProjectRuleRuntimeSnapshotV2;
+    authorization: AuthorizationContextV1;
+  }) {
+    const authorization = await this.#verify(
+      input.projectId,
+      input.requestId,
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const members = await this.readRuntimeRules({ ...input, authorization });
+    const bindings = selectProjectRuleRuntimeContexts(
+      input.snapshot,
+      input.subject,
+      input.spatialScopeRefs,
+    );
+    const refs = new Map<string, VersionReference>();
+    for (const binding of bindings)
+      for (const context of binding.contexts)
+        for (const check of context.manualChecks)
+          for (const ref of check.checkRefs) {
+            refs.set(JSON.stringify(ref), ref);
+            if (refs.size > 10000) throw new RangeError("project rule runtime manual check limit");
+          }
+    const checks = (await this.#readManualCheckRecords(input.projectId, [...refs.values()])).filter(
+      (check): check is ManualRuleCheckV2 => "schemaVersion" in check,
+    );
+    // 无依赖context无需核查；有依赖时只读原manifest与原核查，不重选发布。
+    return bindings.length === 0
+      ? { contexts: [] }
+      : projectRuleRuntimeReadinessV2({
+          snapshot: { ...input.snapshot, bindings },
+          members: members.map((member) => ProjectRuleRuntimeMemberV2Schema.parse(member)),
+          checks,
+        });
+  }
+
+  async #readManualCheckRecords(
+    projectId: string,
+    references: readonly VersionReference[],
+    context?: TransactionContextV1,
+  ) {
+    const refs = [...new Map(references.map((ref) => [canonicalJson(ref), ref])).values()];
+    if (refs.length > 10000) throw new RangeError("project rule runtime manual check limit");
+    if (!refs.length) return [];
+    const rows = (
+      await sql<{ check_record: unknown }>`
+      SELECT checks.check_record FROM business.project_rule_manual_checks checks
+      JOIN jsonb_to_recordset(${JSON.stringify(refs)}::jsonb) AS wanted("entityId" text, "versionId" text)
+        ON checks.check_id = wanted."entityId" AND checks.version_id = wanted."versionId"
+      WHERE checks.project_id = ${projectId}
+    `.execute(context ? getPostgresTransaction(context) : this.options.db)
+    ).rows;
+    return rows.map((row) => PersistedManualRuleCheckSchema.parse(row.check_record));
+  }
+
+  async readManualChecks(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV1;
+    checkRefs: readonly VersionReference[];
+  }): Promise<ManualRuleCheckV2[]> {
+    const authorization = await this.#verify(
+      input.projectId,
+      input.requestId,
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const checks = await this.#readManualCheckRecords(input.projectId, input.checkRefs);
+    const expected = new Set(input.checkRefs.map((ref) => canonicalJson(ref)));
+    if (
+      checks.length !== expected.size ||
+      checks.some(
+        (check) =>
+          !("schemaVersion" in check) ||
+          check.projectId !== input.projectId ||
+          !expected.has(canonicalJson(check.reference)),
+      )
+    )
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "manual-check-reference-unavailable");
+    const scopes: SpatialScopeRefV1[] = [];
+    for (const id of new Set(
+      (checks as ManualRuleCheckV2[]).map((check) => check.spatialScopeRef.reference.entityId),
+    )) {
+      const scope = await this.options.access.readCurrentSpatialScopeRef(input.projectId, id);
+      if (!scope)
+        this.#fail(
+          "AUTHORIZATION_DENIED",
+          input.requestId,
+          "manual-check-space-unavailable",
+          "knowledge-modeling.read",
+        );
+      scopes.push(scope);
+    }
+    const decision = await this.options.access.verify({
+      authorizationContextRef: authorization.authorizationContextRef,
+      projectId: input.projectId,
+      invocationId: input.requestId,
+      branch: "knowledge-modeling.governance-read",
+      requestedSpatialScopeRefs: scopes,
+      requestedSourceVersionRefs: [],
+      requestedAt: this.#now(),
+    });
+    if (decision.redacted || decision.context.actorId !== authorization.actorId)
+      this.#fail(
+        "AUTHORIZATION_DENIED",
+        input.requestId,
+        "manual-check-space-denied",
+        "knowledge-modeling.read",
+      );
+    return checks.map((check) => ManualRuleCheckV2Schema.parse(check));
+  }
+
+  async readRuntimeSupplement(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV1;
+    supplementRef: ContentArtifactRefV1;
+  }) {
+    const authorization = await this.#verify(
+      input.projectId,
+      input.requestId,
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const supplement = ProjectRuleRuntimeSupplementV1Schema.parse(
+      await this.#readArtifact(
+        input.supplementRef,
+        authorization,
+        input.requestId,
+        PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
+        "knowledge-modeling.read",
+      ),
+    );
+    if (supplement.projectId !== input.projectId)
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-supplement-project-mismatch");
+    return supplement;
+  }
+
+  /** 调用方的领域窄读验证真实对象和证据；本写入口只受理人工核查事实。 */
+  async recordManualCheck(input: {
+    projectId: string;
+    command: RuleCompilationCommandV1;
+    authorization: AuthorizationContextV1;
+    readAuthorization: AuthorizationContextV1;
+    validateCheck(input: {
+      check: Omit<ManualRuleCheckV2, "reference" | "projectId" | "audit">;
+      rule: Extract<ProjectRuleMemberV1, { purpose: "manual-check" }>;
+      scope: PublishedProjectRuleDocumentV1["document"]["availableScopes"][number];
+      authorization: AuthorizationContextV1;
+      requestId: string;
+    }): Promise<boolean>;
+  }) {
+    const command = RuleCompilationCommandV1Schema.parse(input.command);
+    const action = command.action;
+    if (action.kind !== "record-manual-check")
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-v2-required");
+    const check = action.check;
+    if (!("schemaVersion" in check))
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-v2-required");
+    const authorization = await this.#verify(
+      input.projectId,
+      command.commandId,
+      input.authorization,
+      "knowledge-modeling.submit-revision",
+    );
+    if (authorization.invocation.kind !== "human")
+      this.#fail("AUTHORIZATION_DENIED", command.commandId, "human-manual-check-required");
+    if (
+      input.readAuthorization.actorId !== authorization.actorId ||
+      input.readAuthorization.projectId !== input.projectId
+    )
+      this.#fail("AUTHORIZATION_DENIED", command.commandId, "manual-check-reader-mismatch");
+    const currentScope = await this.options.access.readCurrentSpatialScopeRef(
+      input.projectId,
+      check.spatialScopeRef.reference.entityId,
+    );
+    if (!currentScope)
+      this.#fail("AUTHORIZATION_DENIED", command.commandId, "manual-check-space-unavailable");
+    const decision = await this.options.access.verify({
+      authorizationContextRef: authorization.authorizationContextRef,
+      projectId: input.projectId,
+      invocationId: command.commandId,
+      branch: "knowledge-modeling.submit-revision",
+      requestedSpatialScopeRefs: [currentScope],
+      requestedSourceVersionRefs: [],
+      requestedAt: this.#now(),
+    });
+    if (decision.redacted || decision.context.actorId !== authorization.actorId)
+      this.#fail("AUTHORIZATION_DENIED", command.commandId, "manual-check-space-denied");
+    const reference = {
+      entityId: `manual-rule-check:${command.commandId}`,
+      versionId: sha256CanonicalJson({ projectId: input.projectId, check }),
+    };
+    return this.#execute(
+      {
+        projectId: input.projectId,
+        commandKind: "knowledge.project-rule-manual-check.v2",
+        commandId: command.commandId,
+        idempotencyKey: command.idempotencyKey,
+        actorRef: authorization.actorId,
+        authorizationContextRef: authorization.authorizationContextRef,
+        issuedAt: command.issuedAt,
+        payload: jsonValue({ check }) as JsonObject,
+      },
+      async (context) => {
+        const tx = getPostgresTransaction(context);
+        const publication = (
+          await this.readPublishedDocuments({
+            projectId: input.projectId,
+            requestId: command.commandId,
+            authorization: input.readAuthorization,
+            releaseRef: check.ruleSetReleaseRef,
+            limit: 1,
+          })
+        ).items[0];
+        const rule = publication?.document.members.find(
+          (member) =>
+            member.ruleId === check.ruleRef.entityId &&
+            member.versionId === check.ruleRef.versionId,
+        );
+        if (!publication || rule?.purpose !== "manual-check")
+          this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-rule-unavailable");
+        const scopes = publication.document.availableScopes.filter(
+          (scope) =>
+            rule.scopeIds.includes(scope.scopeId) &&
+            scope.spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, check.spatialScopeRef)),
+        );
+        if (!scopes.length)
+          this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-scope-mismatch");
+        let validated = false;
+        for (const scope of scopes) {
+          if (
+            await input.validateCheck({
+              check,
+              rule,
+              scope,
+              authorization: decision.context,
+              requestId: command.commandId,
+            })
+          ) {
+            validated = true;
+            break;
+          }
+        }
+        if (!validated)
+          this.#fail(
+            "BUSINESS_BLOCKED",
+            command.commandId,
+            "manual-check-evidence-or-target-invalid",
+          );
+        const recordedAt = this.#now();
+        const record = ManualRuleCheckV2Schema.parse({
+          ...check,
+          reference,
+          projectId: input.projectId,
+          audit: {
+            actorId: authorization.actorId,
+            action: "knowledge.project-rule.record-manual-check",
+            recordedAt,
+          },
+        });
+        const ancestors = new Map<string, ManualRuleCheckV2>();
+        let pending = check.supersedesCheckRefs ?? [];
+        while (pending.length) {
+          const rows = (
+            await sql<{ check_record: unknown }>`
+          SELECT checks.check_record FROM business.project_rule_manual_checks checks
+          JOIN jsonb_to_recordset(${JSON.stringify(pending)}::jsonb) AS wanted("entityId" text, "versionId" text)
+          ON checks.check_id = wanted."entityId" AND checks.version_id = wanted."versionId"
+          WHERE checks.project_id = ${input.projectId}
+        `.execute(tx)
+          ).rows;
+          if (rows.length !== pending.length)
+            this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-correction-missing");
+          const next = new Map<string, VersionReference>();
+          for (const row of rows) {
+            const prior = ManualRuleCheckV2Schema.safeParse(row.check_record);
+            if (!prior.success)
+              this.#fail(
+                "BUSINESS_BLOCKED",
+                command.commandId,
+                "manual-check-correction-identity-mismatch",
+              );
+            ancestors.set(JSON.stringify(prior.data.reference), prior.data);
+            if (ancestors.size > 10000)
+              throw new RangeError("project rule manual check correction limit");
+            for (const ref of prior.data.supersedesCheckRefs ?? [])
+              if (!ancestors.has(JSON.stringify(ref))) {
+                next.set(JSON.stringify(ref), ref);
+                if (next.size > 10000)
+                  throw new RangeError("project rule manual check correction limit");
+              }
+          }
+          pending = [...next.values()].filter((ref) => !ancestors.has(JSON.stringify(ref)));
+        }
+        if (!resolveManualRuleCheckCorrectionsV2([...ancestors.values(), record]).valid)
+          this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-correction-invalid");
+        await tx
+          .insertInto("business.project_rule_manual_checks")
+          .values({
+            check_id: reference.entityId,
+            version_id: reference.versionId,
+            project_id: input.projectId,
+            rule_set_release_ref: jsonValue(check.ruleSetReleaseRef),
+            rule_id: check.ruleRef.entityId,
+            target: sha256CanonicalJson([check.targetRef, check.spatialScopeRef]),
+            observed_at: check.observedAt,
+            check_record: jsonValue(record),
+          })
+          .execute();
+        const resultRef = ManualRuleCheckRefV1Schema.parse({
+          kind: "manual-rule-check",
+          reference,
+        });
+        return {
+          resultRef,
+          events: [],
+          audit: {
+            auditEntryId: randomUUID(),
+            projectId: input.projectId,
+            actorRef: authorization.actorId,
+            action: "knowledge.project-rule.record-manual-check",
+            targetRef: resultRef,
+            authorizationContextRef: authorization.authorizationContextRef,
+            version: reference,
+            occurredAt: command.issuedAt,
+            recordedAt,
+            commandId: command.commandId,
+            idempotencyKey: command.idempotencyKey,
+          },
+        };
+      },
+    );
+  }
+
+  async readExecutionBasisStatus(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV1;
+    basis: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1;
+  }): Promise<"current" | "superseded" | "invalidated" | "unrecorded"> {
+    await this.#verify(
+      input.projectId,
+      input.requestId,
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    if (input.basis.kind === "legacy-unrecorded") return "unrecorded";
+    let status: "current" | "superseded" = "current";
+    for (const binding of input.basis.bindings) {
+      const sources = await this.checkRuntimeSources({ ...input, ...binding, phase: "in-flight" });
+      if (!sources.ready) return "invalidated";
+      const newer = await sql<{
+        changed: boolean;
+      }>`SELECT EXISTS (SELECT 1 FROM business.knowledge_releases original
+        JOIN business.knowledge_releases next ON next.project_id = original.project_id AND next.definition_id = original.definition_id AND next.definition_version_id = original.definition_version_id
+        WHERE original.project_id = ${input.projectId} AND original.release_id = ${binding.releaseRef.reference.entityId} AND original.version_id = ${binding.releaseRef.reference.versionId}
+          AND next.effective_from > original.effective_from AND next.effective_from <= ${this.#now()} AND next.recorded_at <= ${this.#now()}
+          AND NOT EXISTS (SELECT 1 FROM business.knowledge_release_decisions d WHERE d.project_id = next.project_id AND d.release_id = next.release_id
+            AND d.release_version_id = next.version_id AND d.decision = 'deactivated' AND d.occurred_at <= ${this.#now()} AND d.recorded_at <= ${this.#now()})) AS changed`.execute(
+        this.options.db,
+      );
+      if (newer.rows[0]?.changed) status = "superseded";
+    }
+    return status;
   }
 
   async checkRuntimeSources(input: {
@@ -372,6 +845,42 @@ export class PostgresProjectRuleStoreV1 {
       });
     }
     if (input.phase === "preparation") {
+      const scoringRefs = [
+        ...new Map(
+          publication.document.members
+            .filter(
+              (member) =>
+                member.scopeIds.includes(input.scopeId) &&
+                (member.purpose === "objective-scoring" || member.purpose === "judgment-scoring"),
+            )
+            .map((member) => {
+              const ref = (
+                member as Extract<
+                  typeof member,
+                  { purpose: "objective-scoring" | "judgment-scoring" }
+                >
+              ).scoringRuleReleaseRef.reference;
+              return [JSON.stringify(ref), ref] as const;
+            }),
+        ).values(),
+      ];
+      if (scoringRefs.length) {
+        const stale = await sql<{ stale: boolean }>`SELECT EXISTS (
+          SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(scoringRefs)}::jsonb) wanted("entityId" text, "versionId" text)
+          LEFT JOIN business.knowledge_releases frozen ON frozen.project_id = ${input.projectId}
+            AND frozen.release_id = wanted."entityId" AND frozen.version_id = wanted."versionId"
+          LEFT JOIN LATERAL (SELECT r.release_id, r.version_id FROM business.knowledge_releases r
+            WHERE r.project_id = frozen.project_id AND r.definition_id = frozen.definition_id AND r.definition_version_id = frozen.definition_version_id
+              AND r.effective_from <= ${this.#now()} AND r.recorded_at <= ${this.#now()}
+              AND NOT EXISTS (SELECT 1 FROM business.knowledge_release_decisions d WHERE d.project_id = r.project_id
+                AND d.release_id = r.release_id AND d.release_version_id = r.version_id AND d.decision = 'deactivated'
+                AND d.occurred_at <= ${this.#now()} AND d.recorded_at <= ${this.#now()})
+            ORDER BY r.effective_from DESC, r.recorded_at DESC, r.release_id DESC LIMIT 1
+          ) current ON true
+          WHERE frozen.release_id IS NULL OR current.release_id IS DISTINCT FROM frozen.release_id OR current.version_id IS DISTINCT FROM frozen.version_id
+        ) AS stale`.execute(this.options.db);
+        if (stale.rows[0]?.stale) return blocked("scoring-rule-revision-required");
+      }
       const range = await this.options.db
         .selectFrom("business.project_rule_input_ranges")
         .select("input_manifest_ref")
@@ -531,7 +1040,7 @@ export class PostgresProjectRuleStoreV1 {
       "knowledge-modeling.governance-read",
     );
     const limit = Math.min(50, Math.max(1, input.limit ?? 50));
-    const rows = await this.options.db
+    const query = this.options.db
       .selectFrom("business.project_rule_impacts")
       .selectAll()
       .where("project_id", "=", input.projectId)
@@ -541,17 +1050,30 @@ export class PostgresProjectRuleStoreV1 {
           .where("release_version_id", "=", input.releaseRef!.reference.versionId),
       )
       .$if(input.scopeId !== undefined, (q) => q.where("scope_id", "=", input.scopeId!))
-      .$if(input.pendingOnly === true, (q) => q.where("resolution_release_ref", "is", null))
       .$if(input.after !== undefined, (q) => q.where("impact_id", ">", input.after!))
-      .orderBy("impact_id")
-      .limit(limit + 1)
-      .execute();
+      .orderBy(sql<boolean>`(resolution_release_ref IS NULL)`)
+      .orderBy("impact_id");
+    const pages = (input.pendingOnly ? [true] : [true, false]).map((pending) =>
+      // 保留同一布尔表达式，避免 = false 被改写为 IS NOT NULL 后失去表达式索引。
+      query
+        .where(sql<boolean>`(resolution_release_ref IS NULL) = ANY(ARRAY[${pending}]::boolean[])`)
+        .limit(limit + 1),
+    );
+    const { rows } = await sql<Selectable<PostgresDatabase["business.project_rule_impacts"]>>`
+      SELECT impact.* FROM (${sql.join(
+        pages.map((page) => sql`(${page})`),
+        sql` UNION ALL `,
+      )}) AS impact
+      ORDER BY impact.impact_id LIMIT ${limit + 1}
+    `.execute(this.options.db);
     const visible: typeof rows = [];
     const currentScopes = new Map<
       string,
       Awaited<ReturnType<PostgresLocalIdentityAccess["readCurrentSpatialScopeRef"]>>
     >();
+    let scanned = 0;
     for (const row of rows.slice(0, limit)) {
+      scanned++;
       const ranges = await this.options.db
         .selectFrom("business.project_rule_input_ranges")
         .select("spatial_scope_id")
@@ -591,6 +1113,7 @@ export class PostgresProjectRuleStoreV1 {
         if (!(error instanceof AccessServiceError && error.details.code === "AUTHORIZATION_DENIED"))
           throw error;
       }
+      if (visible.length === limit) break;
     }
     const items = visible.map((row) =>
       ProjectRuleSourceImpactV1Schema.parse({
@@ -611,7 +1134,10 @@ export class PostgresProjectRuleStoreV1 {
         recordedAt: new Date(row.recorded_at).toISOString(),
       }),
     );
-    return { items, ...(rows.length > limit ? { nextCursor: rows[limit - 1]!.impact_id } : {}) };
+    return {
+      items,
+      ...(scanned < rows.length ? { nextCursor: rows[scanned - 1]!.impact_id } : {}),
+    };
   }
 
   async recordSourceImpacts(context: TransactionContextV1, event: DomainEventV1) {
@@ -976,6 +1502,385 @@ export class PostgresProjectRuleStoreV1 {
       .where("session_id", "=", input.sessionId)
       .executeTakeFirst();
     return row ? sessionFrom(row) : undefined;
+  }
+
+  /** 对外读取在固定候选窗口内筛选，正文页始终绑定不可变修订。 */
+  async readCompilation(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV1;
+    query: RuleCompilationQueryV1;
+    readSourceLabel(
+      source: Exclude<ProjectRuleSourceV1, { kind: "user-supplement" }>,
+    ): Promise<string | undefined>;
+    readSource(
+      source: Exclude<ProjectRuleSourceV1, { kind: "user-supplement" }>,
+      options: { offset: number; limit: number; tableId?: string; rowOffset?: number },
+    ): Promise<{
+      blocks: import("@riskflow/contracts/engineering-workspace").SourceDocumentBlockV1[];
+      nextOffset?: number;
+    }>;
+    readAttempt?(sessionId: string): Promise<
+      | {
+          workflowRunRef: import("@riskflow/contracts/ports").WorkflowRunRefV1;
+          agentTaskRef?: import("@riskflow/contracts/ports").AgentTaskRefV1;
+        }
+      | undefined
+    >;
+  }) {
+    const query = RuleCompilationQueryV1Schema.parse(input.query);
+    const authorization = await this.#verify(
+      input.projectId,
+      input.requestId,
+      input.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const { cursor: cursorValue, ...selection } =
+      "cursor" in query ? query : { ...query, cursor: undefined };
+    const binding = {
+      projectId: input.projectId,
+      actorId: authorization.actorId,
+      query: selection,
+    };
+    let position: unknown;
+    if (cursorValue) {
+      try {
+        const decoded = JSON.parse(Buffer.from(cursorValue, "base64url").toString("utf8"));
+        if (!isDeepStrictEqual(decoded.binding, binding)) throw new Error("binding");
+        position = decoded.position;
+      } catch {
+        this.#fail("BUSINESS_BLOCKED", input.requestId, "compilation-cursor-invalid");
+      }
+    }
+    const encode = (next: string | number) =>
+      Buffer.from(JSON.stringify({ binding, position: next })).toString("base64url");
+    const result = (value: unknown) => RuleCompilationResultV1Schema.parse(value);
+    const manifestFor = async (ref: ContentArtifactRefV1) => {
+      const manifest = RuleCompilationManifestV1Schema.parse(
+        await this.#readArtifact(
+          ref,
+          authorization,
+          input.requestId,
+          "knowledge-modeling.project-rule-manifest",
+          "knowledge-modeling.read",
+        ),
+      );
+      const scopes = [
+        ...new Map(
+          manifest.scopes
+            .flatMap((scope) => scope.spatialScopeRefs)
+            .map((ref) => [canonicalJson(ref), ref]),
+        ).values(),
+      ];
+      const decision = await this.options.access.verify({
+        projectId: input.projectId,
+        authorizationContextRef: authorization.authorizationContextRef,
+        invocationId: input.requestId,
+        branch: "knowledge-modeling.governance-read",
+        requestedSpatialScopeRefs: scopes,
+        requestedSourceVersionRefs: [],
+        requestedAt: this.#now(),
+      });
+      if (decision.redacted) this.#fail("AUTHORIZATION_DENIED", input.requestId, input.projectId);
+      return manifest;
+    };
+    if (query.kind === "list" || query.kind === "read-impact") {
+      if (position !== undefined && typeof position !== "string")
+        this.#fail("BUSINESS_BLOCKED", input.requestId, "compilation-cursor-invalid");
+      if (query.kind === "read-impact") {
+        const page = await this.readImpacts({
+          ...input,
+          authorization,
+          limit: 50,
+          pendingOnly: query.pendingOnly,
+          ...(query.releaseRef ? { releaseRef: query.releaseRef } : {}),
+          ...(query.scopeId ? { scopeId: query.scopeId } : {}),
+          ...(position ? { after: position as string } : {}),
+        });
+        const items = page.items.slice(0, query.limit);
+        const next =
+          page.items.length > query.limit ? items.at(-1)!.reference.entityId : page.nextCursor;
+        return result({ kind: "impacts", items, ...(next ? { nextCursor: encode(next) } : {}) });
+      }
+      const rows = await this.options.db
+        .selectFrom("business.rule_compilation_sessions")
+        .selectAll()
+        .where("project_id", "=", input.projectId)
+        .$if(position !== undefined, (q) => q.where("session_id", ">", position as string))
+        .orderBy("session_id")
+        .limit(51)
+        .execute();
+      const items = [];
+      let scanned = 0;
+      for (const row of rows.slice(0, 50)) {
+        scanned++;
+        try {
+          await manifestFor(ContentArtifactRefV1Schema.parse(row.input_manifest_ref));
+        } catch (cause) {
+          const code =
+            cause instanceof AccessServiceError
+              ? cause.details.code
+              : typeof cause === "object" && cause !== null && "code" in cause
+                ? cause.code
+                : undefined;
+          if (
+            code === "AUTHORIZATION_DENIED" ||
+            (typeof cause === "object" &&
+              cause !== null &&
+              "details" in cause &&
+              (cause.details as { code?: string }).code === "ARTIFACT_ACCESS_DENIED")
+          )
+            continue;
+          throw cause;
+        }
+        items.push(sessionFrom(row));
+        if (items.length === query.limit) break;
+      }
+      return result({
+        kind: "sessions",
+        items,
+        ...(scanned < rows.length ? { nextCursor: encode(rows[scanned - 1]!.session_id) } : {}),
+      });
+    }
+    const session = await this.readSession({ ...input, authorization, sessionId: query.sessionId });
+    if (!session) this.#fail("AUTHORIZATION_DENIED", input.requestId, query.sessionId);
+    if (query.kind === "read-session") {
+      await manifestFor(session.inputManifestRef);
+      const row = await this.options.db
+        .selectFrom("business.rule_compilation_revisions")
+        .select("revision_record")
+        .where("project_id", "=", input.projectId)
+        .where("session_id", "=", query.sessionId)
+        .orderBy("recorded_at", "desc")
+        .orderBy("revision_id", "desc")
+        .limit(1)
+        .executeTakeFirst();
+      const revision = row ? RuleCompilationRevisionV1Schema.parse(row.revision_record) : undefined;
+      const attempt = await input.readAttempt?.(query.sessionId);
+      return result({
+        kind: "session",
+        session,
+        ...(revision ? { latestRevision: revision } : {}),
+        ...(attempt ??
+          (revision
+            ? { workflowRunRef: revision.workflowRunRef, agentTaskRef: revision.agentTaskRef }
+            : {})),
+      });
+    }
+    const revision = await this.readRevision({
+      ...input,
+      authorization,
+      reference: query.draftRef,
+    });
+    if (!revision || revision.sessionRef.reference.entityId !== query.sessionId)
+      this.#fail("AUTHORIZATION_DENIED", input.requestId, query.sessionId);
+    const manifest = await manifestFor(revision.inputManifestRef);
+    const loadDraft = async (ref: RuleCompilationRevisionV1) => ({
+      document: ProjectRuleDraftDocumentV1Schema.parse(
+        await this.#readArtifact(
+          ref.draftArtifactRef,
+          authorization,
+          input.requestId,
+          "knowledge-modeling.project-rule-draft",
+          "knowledge-modeling.read",
+        ),
+      ),
+      inventory: RuleClauseInventoryV1Schema.parse(
+        await this.#readArtifact(
+          ref.clauseInventoryArtifactRef,
+          authorization,
+          input.requestId,
+          "knowledge-modeling.project-rule-clause-inventory",
+          "knowledge-modeling.read",
+        ),
+      ),
+    });
+    const { document, inventory } = await loadDraft(revision);
+    if (
+      document.projectId !== input.projectId ||
+      !isDeepStrictEqual(document.reference, query.draftRef) ||
+      !isDeepStrictEqual(document.clauseInventoryRef, inventory.reference)
+    )
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "compilation-draft-binding");
+    if (
+      position !== undefined &&
+      (typeof position !== "number" || !Number.isSafeInteger(position) || position < 0)
+    )
+      this.#fail("BUSINESS_BLOCKED", input.requestId, "compilation-cursor-invalid");
+    const offset = (position as number | undefined) ?? 0;
+    const page = <T>(values: readonly T[]) => ({
+      items: values.slice(offset, offset + query.limit),
+      ...(offset + query.limit < values.length ? { nextCursor: encode(offset + query.limit) } : {}),
+    });
+    if (query.kind === "read-source") {
+      const source = document.sources.find((value) => value.sourceId === query.sourceId);
+      if (!source || !manifest.sources.some((value) => isDeepStrictEqual(value, source)))
+        this.#fail("AUTHORIZATION_DENIED", input.requestId, query.sourceId);
+      if (source.kind === "user-supplement")
+        return result({
+          kind: "source",
+          sourceId: source.sourceId,
+          content: source.content,
+          blocks: [],
+        });
+      const sourcePage = await input.readSource(source, {
+        offset,
+        limit: query.limit,
+        ...(query.tableId ? { tableId: query.tableId } : {}),
+        ...(query.rowOffset === undefined ? {} : { rowOffset: query.rowOffset }),
+      });
+      return result({
+        kind: "source",
+        sourceId: source.sourceId,
+        blocks: sourcePage.blocks,
+        ...(sourcePage.nextOffset === undefined
+          ? {}
+          : { nextCursor: encode(sourcePage.nextOffset) }),
+      });
+    }
+    if (query.kind === "read-coverage")
+      return result({
+        kind: "coverage",
+        ...page(
+          document.coverage.filter(
+            (value) =>
+              (!query.sourceId || value.sourceId === query.sourceId) &&
+              (!query.scopeId || value.scopeIds.includes(query.scopeId)),
+          ),
+        ),
+      });
+    if (query.kind === "read-diff") {
+      let base:
+        | {
+            document: import("@riskflow/contracts/project-rules").ProjectRuleDraftDocumentV1;
+            inventory: RuleClauseInventoryV1;
+          }
+        | undefined;
+      if (revision.baseRevisionRef) {
+        const prior = await this.readRevision({
+          ...input,
+          authorization,
+          reference: revision.baseRevisionRef,
+        });
+        if (!prior || prior.sessionRef.reference.entityId !== query.sessionId)
+          this.#fail("BUSINESS_BLOCKED", input.requestId, "compilation-diff-base");
+        await manifestFor(prior.inputManifestRef);
+        base = await loadDraft(prior);
+      } else if (manifest.publicationBase?.projectRuleReleaseRef)
+        base = await this.#readPublicationBases(
+          manifest,
+          query.sessionId,
+          authorization,
+          input.requestId,
+          "knowledge-modeling.governance-read",
+        );
+      const changes: RuleCompilationDiffV1[] = [];
+      const compare = <T>(
+        kind: "member" | "clause" | "source" | "coverage" | "scope",
+        before: readonly T[],
+        after: readonly T[],
+        key: (item: T) => string,
+      ) => {
+        const left = new Map(before.map((value) => [key(value), value]));
+        const right = new Map(after.map((value) => [key(value), value]));
+        for (const id of [...new Set([...left.keys(), ...right.keys()])].sort()) {
+          const old = left.get(id),
+            value = right.get(id);
+          if (isDeepStrictEqual(old, value)) continue;
+          const reason =
+            kind === "clause"
+              ? inventory.changes.find((change) => change.clauseId === id)?.reason
+              : undefined;
+          changes.push(
+            RuleCompilationDiffV1Schema.parse({
+              kind,
+              key: id,
+              change: old === undefined ? "added" : value === undefined ? "removed" : "changed",
+              ...(old === undefined ? {} : { before: old }),
+              ...(value === undefined ? {} : { after: value }),
+              ...(reason ? { reason } : {}),
+            }),
+          );
+        }
+      };
+      compare("member", base?.document.members ?? [], document.members, (value) => value.ruleId);
+      compare(
+        "clause",
+        base?.inventory.clauses ?? [],
+        inventory.clauses,
+        (value) => value.clauseId,
+      );
+      compare("source", base?.document.sources ?? [], document.sources, (value) => value.sourceId);
+      compare(
+        "coverage",
+        base?.document.coverage ?? [],
+        document.coverage,
+        (value) => value.coverageId,
+      );
+      compare(
+        "scope",
+        base?.document.availableScopes ?? [],
+        document.availableScopes,
+        (value) => value.scopeId,
+      );
+      return result({ kind: "diff", ...page(changes) });
+    }
+    const validation = ProjectRuleValidationResultV1Schema.parse(
+      await this.#readArtifact(
+        revision.validationRef,
+        authorization,
+        input.requestId,
+        "knowledge-modeling.project-rule-validation",
+        "knowledge-modeling.read",
+      ),
+    );
+    const sections = {
+      members: document.members,
+      clauses: inventory.clauses,
+      sources: document.sources,
+      issues: document.issues,
+      scopes: document.availableScopes,
+      configuration: document.configurationRefs,
+      findings: validation.findings,
+      changes: inventory.changes,
+    };
+    if (query.section === "header")
+      return result({
+        kind: "draft",
+        draftRef: query.draftRef,
+        data: {
+          section: "header",
+          reference: document.reference,
+          projectId: document.projectId,
+          projectRevisionRef: document.projectRevisionRef,
+          applicabilitySnapshotRef: document.applicabilitySnapshotRef,
+          clauseInventoryRef: document.clauseInventoryRef,
+          counts: Object.fromEntries(
+            Object.entries(sections).map(([key, values]) => [key, values.length]),
+          ),
+        },
+      });
+    if (query.section === "sources") {
+      const sources = page(document.sources);
+      const sourceLabels = [];
+      for (const source of sources.items) {
+        if (source.kind === "user-supplement") continue;
+        if (!manifest.sources.some((value) => isDeepStrictEqual(value, source)))
+          this.#fail("AUTHORIZATION_DENIED", input.requestId, source.sourceId);
+        const fileName = await input.readSourceLabel(source);
+        sourceLabels.push({ sourceId: source.sourceId, ...(fileName ? { fileName } : {}) });
+      }
+      return result({
+        kind: "draft",
+        draftRef: query.draftRef,
+        data: { section: "sources", ...sources, sourceLabels },
+      });
+    }
+    return result({
+      kind: "draft",
+      draftRef: query.draftRef,
+      data: { section: query.section, ...page<unknown>(sections[query.section]) },
+    });
   }
 
   async readRevision(input: {
@@ -1567,7 +2472,28 @@ export class PostgresProjectRuleStoreV1 {
           { releaseRef, memberRef: item.candidateRef },
         );
       }
-      const document = resolveProjectRuleDraft({ document: selectedDraft, publishedCandidates });
+      const resolved = resolveProjectRuleDraft({ document: selectedDraft, publishedCandidates });
+      const document = ProjectRuleSetDocumentV1Schema.parse({
+        ...resolved,
+        members: resolved.members.map((member) => {
+          if (
+            (member.purpose !== "objective-scoring" && member.purpose !== "judgment-scoring") ||
+            !isDeepStrictEqual(
+              member.scoringRuleReleaseRef,
+              manifest.publicationBase?.scoringRuleReleaseRef,
+            )
+          )
+            return member;
+          const retained = [...candidateBodies.entries()].filter(([, body]) =>
+            body.members.some((candidate) =>
+              isDeepStrictEqual(candidate.rule.ruleVersion, member.scoringRuleMemberRef),
+            ),
+          );
+          if (retained.length !== 1) return member;
+          const releaseRef = scoringReleases.get(retained[0]![0]);
+          return releaseRef ? { ...member, scoringRuleReleaseRef: releaseRef } : member;
+        }),
+      });
       const formalArtifactRef = await this.#writeArtifact({
         projectId: input.projectId,
         commandId: `${command.commandId}:formal`,
@@ -2080,6 +3006,131 @@ export class PostgresProjectRuleStoreV1 {
   }
 }
 
+export class PostgresProjectRuleSourceUsageReaderV1 implements ProjectRuleSourceUsageReaderV1 {
+  constructor(
+    private readonly options: {
+      db: Kysely<PostgresDatabase>;
+      access: Pick<PostgresLocalIdentityAccess, "verify" | "readCurrentSpatialScopeRef">;
+    },
+  ) {}
+
+  async readRuleUsage(input: Parameters<ProjectRuleSourceUsageReaderV1["readRuleUsage"]>[0]) {
+    if (
+      input.authorization.projectId !== input.projectId ||
+      !Number.isInteger(input.limit) ||
+      input.limit < 1 ||
+      input.limit > 50
+    )
+      throw new TypeError("RULE_USAGE_INPUT_INVALID");
+    const { db, access } = this.options;
+    const decision = await access.verify({
+      projectId: input.projectId,
+      invocationId: input.requestId,
+      authorizationContextRef: input.authorization.authorizationContextRef,
+      branch: "knowledge-modeling.governance-read",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    if (decision.redacted) throw new TypeError("RULE_USAGE_AUTHORIZATION_DENIED");
+    const selected = await sql<{
+      release_id: string;
+      release_version_id: string;
+      scope_id: string;
+    }>`
+      WITH matched AS (
+        SELECT release_id, release_version_id, scope_id FROM business.project_rule_input_members
+          WHERE project_id = ${input.projectId} AND material_id = ${input.materialId}
+            AND parse_result_ref = ${JSON.stringify(input.parseResultRef)}::jsonb
+        UNION SELECT release_id, release_version_id, scope_id FROM business.project_rule_source_dependencies
+          WHERE project_id = ${input.projectId} AND source_kind = 'material-parse-result'
+            AND source_entity_id = ${input.parseResultRef.reference.entityId}
+            AND source_version_id = ${input.parseResultRef.reference.versionId}
+      ) SELECT * FROM matched
+      ${input.after ? sql`WHERE (release_id, release_version_id, scope_id) > (${sql.join(input.after)})` : sql``}
+      ORDER BY release_id, release_version_id, scope_id LIMIT ${input.limit + 1}`.execute(db);
+    const items: { releaseRef: KnowledgeReleaseRefV1; scopeId: string; ruleIds: string[] }[] = [];
+    for (const row of selected.rows.slice(0, input.limit)) {
+      const ranges = await db
+        .selectFrom("business.project_rule_input_ranges")
+        .select("spatial_scope_id")
+        .distinct()
+        .where("project_id", "=", input.projectId)
+        .where("release_id", "=", row.release_id)
+        .where("release_version_id", "=", row.release_version_id)
+        .where("scope_id", "=", row.scope_id)
+        .limit(129)
+        .execute();
+      if (!ranges.length || ranges.length > 128) continue;
+      const scopes = await Promise.all(
+        ranges.map((range) =>
+          access.readCurrentSpatialScopeRef(input.projectId, range.spatial_scope_id),
+        ),
+      );
+      if (scopes.some((scope) => scope === undefined)) continue;
+      try {
+        const visible = await access.verify({
+          projectId: input.projectId,
+          invocationId: input.requestId,
+          authorizationContextRef: decision.context.authorizationContextRef,
+          branch: "knowledge-modeling.governance-read",
+          requestedSpatialScopeRefs: scopes.filter(
+            (scope): scope is SpatialScopeRefV1 => scope !== undefined,
+          ),
+          requestedSourceVersionRefs: [],
+        });
+        if (visible.redacted) continue;
+      } catch (error) {
+        if (error instanceof AccessServiceError && error.details.code === "AUTHORIZATION_DENIED")
+          continue;
+        throw error;
+      }
+      const rules = await db
+        .selectFrom("business.project_rule_source_dependencies")
+        .select("rule_id")
+        .distinct()
+        .where("project_id", "=", input.projectId)
+        .where("release_id", "=", row.release_id)
+        .where("release_version_id", "=", row.release_version_id)
+        .where("scope_id", "=", row.scope_id)
+        .where("source_kind", "=", "material-parse-result")
+        .where("source_entity_id", "=", input.parseResultRef.reference.entityId)
+        .where("source_version_id", "=", input.parseResultRef.reference.versionId)
+        .orderBy("rule_id")
+        .limit(10001)
+        .execute();
+      if (rules.length > 10000)
+        throw ModuleErrorV1Schema.parse({
+          code: "BUSINESS_BLOCKED",
+          category: "business-blocked",
+          retryable: false,
+          stageCode: "project-rule.source-usage",
+          occurredAt: new Date().toISOString(),
+          causalRunId: input.requestId,
+          blockerKind: "rule-usage-limit-exceeded",
+          blockerRef: {
+            kind: "knowledge-release",
+            reference: { entityId: row.release_id, versionId: row.release_version_id },
+          },
+        });
+      items.push({
+        releaseRef: {
+          kind: "knowledge-release",
+          reference: { entityId: row.release_id, versionId: row.release_version_id },
+        },
+        scopeId: row.scope_id,
+        ruleIds: rules.map((rule) => rule.rule_id),
+      });
+    }
+    const last = selected.rows[Math.min(input.limit, selected.rows.length) - 1];
+    return {
+      items,
+      ...(selected.rows.length > input.limit && last
+        ? { nextCursor: [last.release_id, last.release_version_id, last.scope_id] as const }
+        : {}),
+    };
+  }
+}
+
 export async function recordProjectRuleSourceImpacts(
   context: TransactionContextV1,
   event: DomainEventV1,
@@ -2094,7 +3145,16 @@ export async function recordProjectRuleSourceImpacts(
   let rangeMatch = sql<boolean>`false`;
   let dependencyMatch = sql<boolean>`false`;
   let memberMatch = sql<boolean>`false`;
-  if (event.eventType === "materials.material-catalog-changed.v1") {
+  if (event.eventType === "knowledge.structured-scoring-rule-published.v1") {
+    const p = event.payload;
+    if (!p.previousReleaseRef) return { resultRef: event.aggregateRef };
+    materialId = p.previousReleaseRef.reference.entityId;
+    reason = "source-changed";
+    previous = [p.previousReleaseRef.reference];
+    next = [p.releaseRef.reference];
+    dependencyMatch = sql<boolean>`d.project_id = ${event.projectId} AND d.source_kind = 'knowledge-release'
+      AND d.source_entity_id = ${p.previousReleaseRef.reference.entityId} AND d.source_version_id = ${p.previousReleaseRef.reference.versionId}`;
+  } else if (event.eventType === "materials.material-catalog-changed.v1") {
     const p = event.payload;
     if (
       p.ownerScope.kind !== "project" ||
@@ -2317,6 +3377,14 @@ async function findImpactResolution(
           event.payload.status === "withdrawn"
         ? sql<boolean>`m.publication_ref = ${JSON.stringify(event.payload.publicationRef)}::jsonb`
         : sql<boolean>`false`;
+  const invalidScoringDependency =
+    event.eventType === "knowledge.structured-scoring-rule-published.v1" &&
+    event.payload.previousReleaseRef
+      ? sql<boolean>`EXISTS (SELECT 1 FROM business.project_rule_source_dependencies d WHERE d.project_id = n.project_id
+      AND d.release_id = n.release_id AND d.release_version_id = n.version_id AND d.scope_id = ${scope.scope_id}
+      AND d.source_kind = 'knowledge-release' AND d.source_entity_id = ${event.payload.previousReleaseRef.reference.entityId}
+      AND d.source_version_id = ${event.payload.previousReleaseRef.reference.versionId})`
+      : sql<boolean>`false`;
   const found = await sql<{
     release_id: string;
     version_id: string;
@@ -2331,6 +3399,7 @@ async function findImpactResolution(
           AND r.members_indexed AND r.catalog_revision >= ${catalogRevision ?? 0})
         AND NOT EXISTS (SELECT 1 FROM business.project_rule_input_members m WHERE m.project_id = n.project_id
           AND m.release_id = n.release_id AND m.release_version_id = n.version_id AND m.scope_id = ${scope.scope_id} AND ${invalidInput})
+        AND NOT (${invalidScoringDependency})
       ORDER BY n.effective_from, n.release_id LIMIT 1`.execute(getPostgresTransaction(context));
   const row = found.rows[0];
   return row

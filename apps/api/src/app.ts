@@ -3,6 +3,25 @@ import { Readable } from "node:stream";
 
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
+import {
+  MaterialCatalogQueryV1Schema,
+  MaterialCatalogPageV1Schema,
+  MaterialCommandV1Schema,
+  ProjectMaterialAdoptionCommandV1Schema,
+  ProjectMaterialAdoptionQueryV1Schema,
+  ProjectMaterialAdoptionResultV1Schema,
+} from "@riskflow/contracts/materials";
+import { AtomicCommitReceiptV1Schema } from "@riskflow/core/persistence";
+import {
+  RuleFactReviewQueryV1Schema,
+  RuleFactReviewResultV1Schema,
+  RuleFactRevisionCommandV1Schema,
+  RuleFactRevisionResultV1Schema,
+  RuleCompilationCommandV1Schema,
+  RuleCompilationCommandResultV1Schema,
+  RuleCompilationQueryV1Schema,
+  RuleCompilationResultV1Schema,
+} from "@riskflow/contracts/project-rules";
 
 import {
   ProjectAccessPresentationRequestV1Schema,
@@ -24,6 +43,9 @@ import {
   ProjectWorkspaceAccessCommandRequestV1Schema,
   ProjectWorkspaceAccessReadPayloadV1Schema,
   SourceImportCommandV1Schema,
+  MaterialImportCommandV1Schema,
+  MaterialImportQueryV1Schema,
+  MaterialImportResultV1Schema,
   SourceImportQueryV1Schema,
   SourceImportResultV1Schema,
   SourceIngestionCommandV1Schema,
@@ -31,9 +53,14 @@ import {
   SourceIngestionResultV1Schema,
   SourceDocumentQueryV1Schema,
   SourceDocumentResultV1Schema,
+  MaterialDocumentQueryV1Schema,
+  MaterialDocumentResultV1Schema,
   MonitoringWorkspaceQueryV1Schema,
   MonitoringWorkspaceCommandV1Schema,
   MonitoringWorkspaceResultV1Schema,
+  MonitoringDeliveryCommandV1Schema,
+  MonitoringDeliveryReceiptV1Schema,
+  NormalizedMonitoringDeliveryV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ProjectionQueryV1Schema,
@@ -226,6 +253,9 @@ const sessionFailure = (
   if (token === undefined) return responseFailure(reply, authenticationRequired(requestId, now));
   return undefined;
 };
+
+const originalContentDisposition = (fileName: string, disposition: "inline" | "attachment") =>
+  `${disposition}; filename="document"; filename*=UTF-8''${encodeURIComponent(fileName).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
 const setSessionCookie = (reply: FastifyReply, token: string, clear = false): void => {
   const value = clear ? "" : encodeURIComponent(token);
@@ -572,6 +602,285 @@ const runSystem = async (input: {
   if (sessionError !== undefined) return sessionError;
   input.reply.header("cache-control", "no-store");
   try {
+    if (
+      input.entry.kind === "material-import-command" ||
+      input.entry.kind === "material-import-query"
+    ) {
+      const result =
+        input.entry.kind === "material-import-command"
+          ? await input.ports.materialImports!.execute({
+              sessionToken: token as string,
+              command: MaterialImportCommandV1Schema.parse(input.request.body),
+            })
+          : await input.ports.materialImports!.read({
+              sessionToken: token as string,
+              invocationId: input.requestId,
+              query: MaterialImportQueryV1Schema.parse(
+                z
+                  .object({ limit: z.coerce.number().optional() })
+                  .passthrough()
+                  .parse(input.request.query),
+              ),
+            });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(MaterialImportResultV1Schema.parse(result));
+    }
+    if (input.entry.kind === "rule-compilation-command") {
+      const result = await input.ports.ruleCompilation!.execute({
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        command: RuleCompilationCommandV1Schema.parse(input.request.body),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(RuleCompilationCommandResultV1Schema.parse(result));
+    }
+    if (input.entry.kind === "rule-compilation-query") {
+      const params = z.strictObject({ query: z.string().min(1) }).parse(input.request.query);
+      let decoded: unknown;
+      try {
+        decoded = JSON.parse(params.query);
+      } catch {
+        throw new HttpTransportError(invalidRequest(input.requestId, input.now));
+      }
+      const result = await input.ports.ruleCompilation!.read({
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        invocationId: input.requestId,
+        requestedAt: asIso(input.now),
+        query: RuleCompilationQueryV1Schema.parse(decoded),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(RuleCompilationResultV1Schema.parse(result));
+    }
+    if (input.entry.kind === "material-adoption-query") {
+      const raw = z
+        .object({
+          kind: z.enum(["list", "adoption"]),
+          limit: z.coerce.number().optional(),
+          revision: z.coerce.number().optional(),
+        })
+        .passthrough()
+        .parse(input.request.query);
+      const result = await input.ports.materialAdoptionRead!.read({
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        invocationId: input.requestId,
+        requestedAt: asIso(input.now),
+        query: ProjectMaterialAdoptionQueryV1Schema.parse(raw),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(ProjectMaterialAdoptionResultV1Schema.parse(result));
+    }
+    if (input.entry.kind === "material-document-query") {
+      const params = z
+        .strictObject({ id: IdentifierSchema, versionId: IdentifierSchema })
+        .parse(input.request.params);
+      const raw = z
+        .object({
+          kind: z.enum(["metadata", "original", "parses", "content"]),
+          limit: z.coerce.number().optional(),
+          rowOffset: z.coerce.number().optional(),
+        })
+        .passthrough()
+        .parse(input.request.query);
+      const query = MaterialDocumentQueryV1Schema.parse(raw);
+      const request = {
+        sessionToken: token as string,
+        invocationId: input.requestId,
+        originalRef: {
+          kind: "material-original" as const,
+          reference: { entityId: params.id, versionId: params.versionId },
+        },
+      };
+      if (query.kind !== "original")
+        return input.reply
+          .code(200)
+          .type(HTTP_JSON_MEDIA_TYPE_V1)
+          .send(
+            MaterialDocumentResultV1Schema.parse(
+              await input.ports.materialDocuments!.read({ ...request, query }),
+            ),
+          );
+      if (
+        singleHeader(input.request, "sec-fetch-site") === "cross-site" ||
+        (headerPresent(input.request, "origin") &&
+          !sameOrigin(input.request, input.options.publicOrigin)) ||
+        headerPresent(input.request, "range")
+      )
+        throw new HttpTransportError(invalidRequest(input.requestId, input.now));
+      const opened = await input.ports.materialDocuments!.openOriginal(request);
+      const stream = Readable.from(
+        (async function* () {
+          yield* opened.artifact.content;
+          await opened.artifact.completed;
+        })(),
+      );
+      void opened.artifact.completed.catch(() => stream.destroy());
+      const timeout = setTimeout(
+        () => stream.destroy(),
+        input.options.sourceOriginalTimeoutMs ?? 120_000,
+      );
+      const cleanup = () => {
+        clearTimeout(timeout);
+        stream.destroy();
+      };
+      input.request.raw.once("aborted", cleanup);
+      input.reply.raw.once("close", cleanup);
+      input.reply.raw.once("finish", () => {
+        clearTimeout(timeout);
+        input.request.raw.off("aborted", cleanup);
+        input.reply.raw.off("close", cleanup);
+      });
+      return input.reply
+        .header("x-content-type-options", "nosniff")
+        .header("content-length", opened.original.byteLength)
+        .header(
+          "content-disposition",
+          originalContentDisposition(opened.original.fileName ?? "document", "attachment"),
+        )
+        .type(opened.original.mediaType)
+        .send(stream);
+    }
+    if (input.entry.kind === "material-library-command") {
+      const result = await input.ports.materialCommands!.execute({
+        sessionToken: token as string,
+        command: MaterialCommandV1Schema.parse(input.request.body),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(AtomicCommitReceiptV1Schema.parse(result));
+    }
+    if (input.entry.kind === "material-catalog-query") {
+      const query = z
+        .strictObject({
+          ...MaterialCatalogQueryV1Schema.shape,
+          limit: z.coerce
+            .number()
+            .pipe(MaterialCatalogQueryV1Schema.shape.limit.unwrap())
+            .optional(),
+        })
+        .parse(input.request.query);
+      const result = await input.ports.materialCatalog!.read({
+        principal: { sessionToken: token as string },
+        ownerScope: { kind: "system" },
+        invocationId: input.requestId,
+        query: MaterialCatalogQueryV1Schema.parse(query),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(MaterialCatalogPageV1Schema.parse(result));
+    }
+    if (input.entry.kind === "material-adoption-command") {
+      const result = await input.ports.materialAdoptions!.execute({
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        command: ProjectMaterialAdoptionCommandV1Schema.parse(input.request.body),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(AtomicCommitReceiptV1Schema.parse(result));
+    }
+    if (
+      input.entry.kind === "monitoring-delivery-command" ||
+      input.entry.kind === "monitoring-delivery-query"
+    ) {
+      const command =
+        input.entry.kind === "monitoring-delivery-command"
+          ? MonitoringDeliveryCommandV1Schema.parse(input.request.body)
+          : undefined;
+      const params = z
+        .object({ projectId: IdentifierSchema, deliveryId: IdentifierSchema.optional() })
+        .parse(input.request.params);
+      if (!command) z.strictObject({}).parse(input.request.query);
+      const decision = await authorize({
+        access: input.options.access,
+        invocationId: command?.commandId ?? input.requestId,
+        projectId: params.projectId,
+        branch: command
+          ? "engineering-data.register-monitoring-batch"
+          : "engineering-data.monitoring-snapshot-query",
+        sessionToken: token as string,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        requestedAt: asIso(input.now),
+      });
+      const context = {
+        commandId: command?.commandId ?? input.requestId,
+        projectId: params.projectId,
+        actorId: decision.context.actorId,
+        issuedAt: command?.issuedAt ?? asIso(input.now),
+        authorization: decision.context,
+      };
+      const result = command
+        ? await input.ports.monitoringDeliveries!.registerDelivery({
+            ...context,
+            idempotencyKey: command.idempotencyKey,
+            delivery: NormalizedMonitoringDeliveryV1Schema.parse({
+              ...command.delivery,
+              sourceRef:
+                command.delivery.sourceRef.kind === "manual"
+                  ? { kind: "manual", recordedBy: context.actorId, recordedAt: asIso(input.now) }
+                  : command.delivery.sourceRef,
+            }),
+          })
+        : await input.ports.monitoringDeliveries!.readDelivery({
+            ...context,
+            deliveryId: IdentifierSchema.parse(params.deliveryId),
+          });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(MonitoringDeliveryReceiptV1Schema.parse(result));
+    }
+    if (input.entry.kind === "rule-fact-query" || input.entry.kind === "rule-fact-revision") {
+      const port = input.ports.ruleFactReview;
+      if (!port) throw new HttpTransportError(notFound(input.requestId, input.now));
+      const projectId = pathProjectId(input.request);
+      const command =
+        input.entry.kind === "rule-fact-revision"
+          ? RuleFactRevisionCommandV1Schema.parse(input.request.body)
+          : undefined;
+      const query = command ? undefined : RuleFactReviewQueryV1Schema.parse(input.request.body);
+      const decision = await authorize({
+        access: input.options.access,
+        invocationId: input.requestId,
+        projectId,
+        branch: command
+          ? "review-audit.decide-review"
+          : query?.target.kind === "task"
+            ? "agent-task.read"
+            : "review-audit.read",
+        sessionToken: token as string,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        requestedAt: asIso(input.now),
+      });
+      const context = {
+        projectId,
+        actorId: decision.context.actorId,
+        requestId: input.requestId,
+        requestedAt: asIso(input.now),
+        authorization: decision.context,
+      };
+      const result = command
+        ? RuleFactRevisionResultV1Schema.parse(await port.revise(context, command))
+        : RuleFactReviewResultV1Schema.parse(await port.query(context, query!));
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send({ kind: "succeeded", result });
+    }
     if (
       input.entry.kind === "source-ingestion-command" ||
       input.entry.kind === "source-ingestion-query"
@@ -995,7 +1304,7 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
             .header("content-length", opened.info.byteLength)
             .header(
               "content-disposition",
-              `${disposition}; filename="document"; filename*=UTF-8''${encodeURIComponent(opened.info.fileName).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+              originalContentDisposition(opened.info.fileName, disposition),
             )
             .type(opened.info.mediaType);
           const handle = opened;

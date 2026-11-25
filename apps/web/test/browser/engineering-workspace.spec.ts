@@ -6,6 +6,7 @@
  * 页面只经生产 Web 构建访问，任何一步失败都计为失败，不以静态断言或关键 skip 代替。
  */
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
 
@@ -680,8 +681,10 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
   };
   page.on("request", captureWrite);
 
+  const importButton = page.getByRole("button", { name: "导入文件", exact: true });
+  await expect(importButton).toBeVisible({ timeout: 60_000 });
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "导入文件", exact: true }).click();
+  await importButton.click();
   await (
     await chooser
   ).setFiles([
@@ -862,16 +865,81 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
   await expect(page.getByRole("heading", { name: revisedName, level: 2 })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText("版本 2", { exact: true })).toBeVisible();
-  expect(new URL(page.url()).pathname).not.toBe(originalVersionPath);
+  await expect(page.getByText("版本 1", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(originalVersionPath);
 
   await page.getByRole("button", { name: "历史版本", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: `版本 2 · ${revisedName}`, exact: true }),
+    page.getByRole("button", { name: `版本 1 · ${revisedName}`, exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: `版本 1 · ${tableFile}`, exact: true }).click();
-  await expect(page.getByRole("heading", { name: tableFile, level: 2 })).toBeVisible();
+  await page.getByRole("button", { name: `版本 1 · ${revisedName}`, exact: true }).click();
+  await expect(page.getByRole("heading", { name: revisedName, level: 2 })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(originalVersionPath);
+  await page.getByRole("button", { name: "解析历史", exact: true }).click();
+  const parseDrawer = page
+    .getByRole("dialog")
+    .filter({ has: page.getByText("解析历史", { exact: true }) });
+  await expect(
+    parseDrawer.getByRole("button", { name: "阅读此解析", exact: true }).first(),
+  ).toBeVisible();
+  await parseDrawer.getByRole("button", { name: "阅读此解析", exact: true }).first().click();
+  expect(new URL(page.url()).searchParams.get("parseId")).toBeTruthy();
+  const exactParseId = new URL(page.url()).searchParams.get("parseId");
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "解析结果阅读区" }).getByRole("table"),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("parseId")).toBe(exactParseId);
+  await page.getByRole("button", { name: "适用范围", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "资料维护理由", exact: true })
+    .fill("合成范围确认，待甲方复核");
+  const writesBeforeCancel = writeRequests.length;
+  await page.getByRole("button", { name: "确认资料修订", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(writeRequests).toHaveLength(writesBeforeCancel);
+  const placement = await submitCommand(page, "source-imports/commands", async () => {
+    await page.getByRole("button", { name: "确认资料修订", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  expect(placement).toMatchObject({
+    kind: "material-revision",
+    resultRef: { kind: "material-placement" },
+  });
+  await closeConfirmation(page);
+  await page.getByRole("button", { name: "处理与清洗", exact: true }).click();
+  await submitCommand(page, "source-processing/commands", async () => {
+    await page.getByRole("button", { name: "重新解析", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  await closeConfirmation(page);
+  await page.getByRole("dialog").locator(".ant-drawer-close").click();
+  await page.getByRole("button", { name: "登记解析纠错", exact: true }).click();
+  const correctionDrawer = page.getByRole("dialog");
+  const successfulParses = correctionDrawer
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "原解析", exact: true }) });
+  await expect(successfulParses).toHaveCount(2);
+  await successfulParses
+    .filter({ hasText: exactParseId! })
+    .getByRole("button", { name: "原解析", exact: true })
+    .click();
+  await successfulParses
+    .filter({ hasNotText: exactParseId! })
+    .getByRole("button", { name: "更正解析", exact: true })
+    .click();
+  await correctionDrawer
+    .getByRole("textbox", { name: "资料维护理由", exact: true })
+    .fill("显式登记合成解析纠错，待甲方复核");
+  const corrected = await submitCommand(page, "source-imports/commands", async () => {
+    await correctionDrawer.getByRole("button", { name: "确认资料修订", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  expect(corrected).toMatchObject({
+    kind: "material-revision",
+    resultRef: { kind: "material-parse-correction" },
+  });
+  await closeConfirmation(page);
   page.off("request", captureWrite);
 });
 
@@ -911,6 +979,87 @@ test("接入任务呈现已登记来源的解析与清洗事实", async ({ page 
   await expect(cleaningStage.locator(".technical-details").first()).toContainText("@");
 });
 
+test("手工与标准接口监测交付沿真实序列确认，取消零写且上游重投复用", async ({ page }) => {
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/monitoring/import?project=${server.projectId}`,
+  );
+  const form = page
+    .locator(".card")
+    .filter({ has: page.getByText("手工录入与标准接口交付", { exact: true }) });
+  const series = page.getByRole("combobox", { name: "精确监测序列" });
+  await series.click();
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: `${server.seriesEntityId}@${server.seriesVersionId}` })
+    .click();
+  const recordKey = `synthetic-manual-${Date.now()}`;
+  await page.getByRole("textbox", { name: "本次记录键", exact: true }).fill(recordKey);
+  await page.getByLabel("观测时间", { exact: true }).fill("2026-11-01T08:00");
+  await page.getByRole("textbox", { name: "观测值", exact: true }).fill("1.25");
+  await page.getByRole("textbox", { name: "单位", exact: true }).fill("mm");
+  await page.getByLabel("数据可用时间", { exact: true }).fill("2026-11-01T08:01");
+  await page.getByRole("button", { name: "核验并预览", exact: true }).click();
+  let posts = 0;
+  const capture = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/monitoring-deliveries")
+    )
+      posts++;
+  };
+  page.on("request", capture);
+  await page.getByRole("button", { name: "确认提交监测交付", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(posts).toBe(0);
+  const submitDelivery = async () => {
+    const response = page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === "POST" &&
+        new URL(candidate.url()).pathname.endsWith("/monitoring-deliveries"),
+    );
+    await page.getByRole("button", { name: "确认提交监测交付", exact: true }).click();
+    await confirmationDialog(page).getByRole("checkbox", { name: "我已确认高影响操作" }).check();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    const settled = await response;
+    const body = await settled.json();
+    expect(settled.status(), JSON.stringify(body)).toBe(200);
+    expect(body.sequences).toEqual([expect.objectContaining({ status: "succeeded" })]);
+    await closeConfirmation(page);
+    return { body, command: settled.request().postDataJSON() };
+  };
+  const manual = await submitDelivery();
+  expect(manual.command.delivery.sourceRef).toEqual({ kind: "manual" });
+  expect(manual.body.recordedBy).toBe(server.operatorAccountId);
+  expect(manual.command.delivery.observations[0]).toMatchObject({
+    recordKey,
+    value: 1.25,
+    evidenceReferences: [{ kind: "manual" }],
+  });
+  await form.locator(".ant-segmented-item-label").getByText("标准接口", { exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "本次记录键", exact: true })
+    .fill(`synthetic-interface-${Date.now()}`);
+  await page
+    .getByRole("textbox", { name: "上游来源标识", exact: true })
+    .fill("synthetic-browser-sensor");
+  await page.getByRole("textbox", { name: "上游来源版本", exact: true }).fill("1");
+  await page
+    .getByRole("textbox", { name: "上游原始交付键", exact: true })
+    .fill(`synthetic-upstream-${Date.now()}`);
+  await page.getByRole("button", { name: "核验并预览", exact: true }).click();
+  const upstream = await submitDelivery();
+  expect(upstream.command.delivery.sourceRef.kind).toBe("interface");
+  await page.getByRole("button", { name: "核验并预览", exact: true }).click();
+  const replay = await submitDelivery();
+  expect(replay.command.delivery.deliveryId).toBe(upstream.command.delivery.deliveryId);
+  expect(replay.body.deliveryRef).toEqual(upstream.body.deliveryRef);
+  page.off("request", capture);
+  expect(posts).toBe(3);
+  await expect(form).toBeVisible();
+});
+
 test("监测详情按精确序列读取并提供快照选择", async ({ page }) => {
   await login(
     page,
@@ -943,13 +1092,14 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   const draftList = page.getByRole("list", { name: "待整理文件" });
 
   const choose = async (label, value, root = page) => {
-    await root.getByLabel(label).filter({ visible: true }).last().click();
+    const select = root.getByLabel(label).filter({ visible: true }).last();
+    await select.click();
     await page
       .locator(".ant-select-dropdown:visible")
       .getByText(value, { exact: true })
       .last()
       .click();
-    await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
+    await select.press("Escape");
   };
 
   // 只准备合成 CSV；草稿解析、资料理解、监测事实、策略与快照全部经可见 UI 和正式接缝生成。
@@ -1178,6 +1328,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   );
   await closeConfirmation(page);
   expect(committed.kind).toBe("job");
+  let completedJob;
   await expect
     .poll(
       async () => {
@@ -1191,11 +1342,15 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
           },
         );
         expect(read.status, JSON.stringify(read.body)).toBe(200);
-        return read.body.result.job.items[0].status;
+        completedJob = read.body.result.job;
+        return completedJob.items.some(
+          (item) => item.status === "queued" || item.status === "running",
+        );
       },
       { timeout: 90_000 },
     )
-    .toBe("succeeded");
+    .toBe(false);
+  expect(completedJob.items).toEqual([expect.objectContaining({ status: "succeeded" })]);
   await expect(page.getByRole("link", { name: "打开监测序列", exact: true })).toBeVisible({
     timeout: 60_000,
   });
@@ -1259,6 +1414,671 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   });
   expect(new URL(page.url()).pathname).toBe("/projects/documents");
 });
+
+test("公共资料稀疏搜索的空窗口仍可翻页，修改条件回到首窗", async ({ page }) => {
+  await login(
+    page,
+    server.administratorLogin,
+    "/materials?category=reference",
+    server.administratorPassword,
+  );
+  const runId = Date.now().toString(36);
+  const targetName = `Case%_Tail-${runId}.txt`;
+  // 合成目录经正式命令登记；前50项无命中，第51项才匹配。
+  for (let index = 0; index < 51; index += 1) {
+    const commandId = `bounds-${runId}-${index}`;
+    const result = await postJson(page, "/api/v1/material-library/commands", {
+      schemaVersion: "1",
+      commandId,
+      idempotencyKey: commandId,
+      issuedAt: new Date().toISOString(),
+      action: {
+        kind: "create-material",
+        materialId: `000-bounds-${runId}-${String(index).padStart(4, "0")}`,
+        category: "reference",
+        fileName: index === 50 ? targetName : `候选-${index}.txt`,
+      },
+    });
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+  }
+  await page.goto(
+    `${server.origin}/materials?category=reference&search=${encodeURIComponent(`case%_tail-${runId}`)}`,
+  );
+  await expect(page.getByText("本页无匹配资料", { exact: true })).toBeVisible();
+  const next = page.getByRole("button", { name: "下一批", exact: true });
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(
+    page.getByRole("checkbox", { name: `选择 ${targetName}`, exact: true }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("cursor")).toBeTruthy();
+  await page.getByLabel("搜索公共资料").fill(`absent-${runId}`);
+  await expect(page.getByText("本页无匹配资料", { exact: true })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get("cursor")).toBeNull();
+  await expect(next).toBeEnabled();
+});
+
+test("PDF原件不依赖解析服务即可预览缩放，损坏文件保留下载", async ({ page }) => {
+  await login(
+    page,
+    server.administratorLogin,
+    "/materials?category=reference",
+    server.administratorPassword,
+  );
+  const valid = await readFile(
+    new URL(
+      "../../../../packages/adapters/test/fixtures/structured-document-conversion/sample.pdf",
+      import.meta.url,
+    ),
+  );
+  const multipage = await readFile(
+    new URL(
+      "../../../../references/acceptance/synthetic-v1/documents/SYN-DEV/method-statement.pdf",
+      import.meta.url,
+    ),
+  );
+  for (const [kind, bytes] of [
+    ["valid", valid],
+    ["multipage", multipage],
+    ["damaged", Buffer.from("%PDF-1.4\ninvalid")],
+  ] as const) {
+    await page.goto(`${server.origin}/materials?category=reference`);
+    const name = `pdf-${kind}-${Date.now()}.pdf`;
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "导入文件", exact: true }).click();
+    await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer: bytes });
+    await page
+      .getByRole("dialog", { name: "导入公共资料", exact: true })
+      .getByRole("button", { name: "确认导入", exact: true })
+      .click();
+    const staged = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/v1/material-library/source-imports" &&
+        response.request().postDataJSON().payload.kind === "stage-file",
+    );
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    const response = await staged;
+    expect(response.status()).toBe(200);
+    const item = (await response.json()).batch.items.find((item) => item.fileName === name);
+    await closeConfirmation(page);
+    const ref = item.originalRef.reference;
+    await page.goto(
+      `${server.origin}/materials?category=reference&view=original&original=${encodeURIComponent(ref.entityId)}&version=${encodeURIComponent(ref.versionId)}`,
+    );
+    const original = page.getByRole("region", { name: "资料原件" });
+    if (kind === "valid") {
+      await expect(original.locator(".textLayer")).toContainText("C12 fixture PDF");
+      await expect(original.locator("canvas")).toHaveAttribute("width", "300");
+      await original.getByRole("button", { name: "放大", exact: true }).click();
+      await expect(original.locator("canvas")).toHaveAttribute("width", "375");
+      await expect(original.getByRole("alert")).toHaveCount(0);
+    } else if (kind === "multipage") {
+      await expect(original.locator(".original-toolbar")).toContainText("1 / 7");
+      await expect(original.locator("canvas")).toBeVisible();
+      const initialWidth = await original.locator("canvas").getAttribute("width");
+      await original.getByRole("button", { name: "下一页", exact: true }).click();
+      await expect(original.locator(".original-toolbar")).toContainText("2 / 7");
+      await original.getByRole("button", { name: "上一页", exact: true }).click();
+      await expect(original.locator(".original-toolbar")).toContainText("1 / 7");
+      await original.getByRole("button", { name: "放大", exact: true }).click();
+      await expect
+        .poll(async () => Number(await original.locator("canvas").getAttribute("width")))
+        .toBeGreaterThan(Number(initialWidth));
+      await expect(original.getByRole("alert")).toHaveCount(0);
+    } else {
+      await expect(original.getByRole("alert")).toBeVisible();
+    }
+    const download = await page.request.get(
+      `${server.origin}/api/v1/material-library/materials/${encodeURIComponent(ref.entityId)}/originals/${encodeURIComponent(ref.versionId)}?kind=original`,
+    );
+    expect(download.status()).toBe(200);
+    expect((await download.body()).equals(bytes)).toBe(true);
+  }
+});
+
+test("公共资料无工程导入可取消，规范发布后可采用、撤回并读取历史", async ({ page }) => {
+  await login(
+    page,
+    server.administratorLogin,
+    "/materials?category=standard",
+    server.administratorPassword,
+  );
+  await expect(page.getByRole("heading", { name: "公共资料", exact: true })).toBeVisible();
+  const fileName = `public-standard-${Date.now().toString(36)}.txt`;
+  const content = `合成公共规范资料 ${fileName}，待甲方复核。`;
+  const writes = [];
+  const capture = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/material-library/source-imports"
+    )
+      writes.push(request);
+  };
+  page.on("request", capture);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "导入文件", exact: true }).click();
+  await (
+    await chooser
+  ).setFiles({ name: fileName, mimeType: "text/plain", buffer: Buffer.from(content) });
+  const upload = page.getByRole("dialog", { name: "导入公共资料", exact: true });
+  await upload.getByRole("button", { name: "确认导入", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(writes).toHaveLength(0);
+  await upload.getByRole("button", { name: "确认导入", exact: true }).click();
+  const staged = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/material-library/source-imports" &&
+      response.request().postDataJSON().payload.kind === "stage-file",
+  );
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  const response = await staged;
+  const body = await response.json();
+  expect(response.status(), JSON.stringify(body)).toBe(200);
+  expect(body.kind).toBe("batch");
+  const item = body.batch.items.find((entry) => entry.fileName === fileName);
+  expect(item.originalRef.kind).toBe("material-original");
+  expect(item.sourceVersionRef).toBeUndefined();
+  await closeConfirmation(page);
+  await expect(page.getByRole("tab", { name: "导入记录", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  page.off("request", capture);
+  for (const request of writes) {
+    const payload = request.postDataJSON();
+    expect(payload.projectId).toBeUndefined();
+    expect(payload.actorId).toBeUndefined();
+    expect(payload.payload.spatialScopeRefs).toBeUndefined();
+  }
+  const metadataPath = `/api/v1/material-library/materials/${encodeURIComponent(item.originalRef.reference.entityId)}/originals/${encodeURIComponent(item.originalRef.reference.versionId)}`;
+  await expect
+    .poll(
+      async () => {
+        const metadata = await page.request.get(`${server.origin}${metadataPath}?kind=metadata`);
+        expect(metadata.status()).toBe(200);
+        return (await metadata.json()).currentParse?.status;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe("succeeded");
+  await page.getByRole("tab", { name: "资料", exact: true }).click();
+  await page
+    .locator(".dw-toolbar")
+    .getByRole("button", { name: /刷\s*新/u })
+    .click();
+  const row = page
+    .getByRole("list", { name: "资料列表" })
+    .getByRole("listitem")
+    .filter({ hasText: fileName });
+  await row.locator("button.dw-file").click();
+  await expect(page.getByText(content, { exact: true }).first()).toBeVisible();
+  const original = await page.request.get(`${server.origin}${metadataPath}?kind=original`);
+  expect(original.status()).toBe(200);
+  expect(await original.text()).toBe(content);
+  const selected = new URL(page.url());
+  expect(selected.searchParams.get("original")).toBe(item.originalRef.reference.entityId);
+  expect(selected.searchParams.get("parse")).toBeTruthy();
+  expect(selected.searchParams.has("project")).toBe(false);
+  await page.reload();
+  await expect(page.getByText(content, { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "资料信息", exact: true }).click();
+  await page.getByRole("button", { name: "确认发布", exact: true }).click();
+  const publicationResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/material-library/commands",
+  );
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  const published = await publicationResponse;
+  expect(published.status(), JSON.stringify(await published.json())).toBe(200);
+  await closeConfirmation(page);
+
+  await page.context().clearCookies();
+  const adoptedPath = `${selected.pathname}?${selected.searchParams.toString()}&project=${server.projectId}`;
+  await login(page, server.operatorLogin, adoptedPath);
+  await selectProject(page);
+  await page.locator(".app-engineering-menu").locator("summary").click();
+  await expect(page.getByText(content, { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "采用到当前工程", exact: true }).click();
+  const adoptionModal = page.getByRole("dialog", { name: "采用到当前工程", exact: true });
+  await adoptionModal.getByRole("combobox", { name: "采用范围", exact: true }).click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option-content")
+    .first()
+    .click();
+  await page.keyboard.press("Escape");
+  const adoptionWrites = [];
+  const captureAdoption = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === `/api/v1/projects/${server.projectId}/material-adoptions`
+    )
+      adoptionWrites.push(request);
+  };
+  page.on("request", captureAdoption);
+  await adoptionModal.getByRole("button", { name: "确认采用", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(adoptionWrites).toHaveLength(0);
+  const adopt = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/v1/projects/${server.projectId}/material-adoptions`,
+  );
+  await adoptionModal.getByRole("button", { name: "确认采用", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  const adoptedResponse = await adopt;
+  expect(adoptedResponse.status(), JSON.stringify(await adoptedResponse.json())).toBe(200);
+  await closeConfirmation(page);
+  const adoptionId = adoptionWrites[0].postDataJSON().action.adoptionId;
+  await page.getByRole("button", { name: "工程已采用", exact: true }).click();
+  const adopted = page.getByRole("list", { name: "工程已采用资料", exact: true });
+  await expect(adopted.getByRole("listitem")).toHaveCount(1);
+  await adopted.getByRole("button").click();
+  await page.getByRole("textbox", { name: "撤回采用理由", exact: true }).fill("合成采用撤回核验");
+  await page.getByRole("button", { name: "撤回采用", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(adoptionWrites).toHaveLength(1);
+  const withdraw = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/v1/projects/${server.projectId}/material-adoptions`,
+  );
+  await page.getByRole("button", { name: "撤回采用", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  expect((await withdraw).status()).toBe(200);
+  await closeConfirmation(page);
+  await expect(page.getByRole("textbox", { name: "采用修订号", exact: true })).toHaveValue("2");
+  const readAdoption = async (revision) => {
+    const response = await page.request.get(
+      `${server.origin}/api/v1/projects/${server.projectId}/material-adoptions?kind=adoption&adoptionId=${encodeURIComponent(adoptionId)}&revision=${revision}`,
+    );
+    expect(response.status()).toBe(200);
+    return (await response.json()).adoption;
+  };
+  expect(await readAdoption(2)).toMatchObject({ revision: 2, status: "withdrawn" });
+  expect(await readAdoption(1)).toMatchObject({ revision: 1, status: "active" });
+  await page.getByRole("textbox", { name: "采用修订号", exact: true }).fill("1");
+  await page.getByRole("button", { name: "读取该修订", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "采用修订号", exact: true })).toHaveValue("1");
+  await expect(page.getByRole("button", { name: "撤回采用", exact: true })).toHaveCount(0);
+  page.off("request", captureAdoption);
+});
+
+test("公共资料按指定账号发布，取消保留范围且未列入账号不可读取", async ({ page }) => {
+  await login(
+    page,
+    server.administratorLogin,
+    "/materials?category=reference",
+    server.administratorPassword,
+  );
+  const fileName = `specified-reference-${Date.now().toString(36)}.txt`;
+  const content = "指定账号可见的合成公共参考，待甲方复核。";
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "导入文件", exact: true }).click();
+  await (
+    await chooser
+  ).setFiles({ name: fileName, mimeType: "text/plain", buffer: Buffer.from(content) });
+  const upload = page.getByRole("dialog", { name: "导入公共资料", exact: true });
+  await upload.getByRole("button", { name: "确认导入", exact: true }).click();
+  const staged = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/material-library/source-imports" &&
+      response.request().postDataJSON().payload.kind === "stage-file",
+  );
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  const stagedResponse = await staged;
+  expect(stagedResponse.status()).toBe(200);
+  const item = (await stagedResponse.json()).batch.items.find(
+    (entry) => entry.fileName === fileName,
+  );
+  await closeConfirmation(page);
+  const base = `/api/v1/material-library/materials/${encodeURIComponent(item.originalRef.reference.entityId)}/originals/${encodeURIComponent(item.originalRef.reference.versionId)}`;
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`${server.origin}${base}?kind=metadata`)).json())
+          .currentParse?.status,
+      { timeout: 60000 },
+    )
+    .toBe("succeeded");
+  await page.goto(
+    `${server.origin}/materials?category=reference&original=${encodeURIComponent(item.originalRef.reference.entityId)}&version=${encodeURIComponent(item.originalRef.reference.versionId)}`,
+  );
+  await page.getByRole("button", { name: "资料信息", exact: true }).click();
+  await page.getByRole("combobox", { name: "资料可见范围", exact: true }).click();
+  await page.locator(".ant-select-dropdown:visible").getByText("指定账号", { exact: true }).click();
+  const publish = page.getByRole("button", { name: "确认发布", exact: true });
+  await expect(publish).toBeDisabled();
+  const accounts = page.getByRole("combobox", { name: "可见账号标识", exact: true });
+  await accounts.fill(server.operatorAccountId);
+  await accounts.press("Enter");
+  await accounts.press("Escape");
+  let writes = 0;
+  const capture = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/material-library/commands"
+    )
+      writes++;
+  };
+  page.on("request", capture);
+  await publish.click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(writes).toBe(0);
+  await publish.click();
+  const response = page.waitForResponse(
+    (candidate) =>
+      candidate.request().method() === "POST" &&
+      new URL(candidate.url()).pathname === "/api/v1/material-library/commands",
+  );
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  const settled = await response;
+  expect(settled.status(), JSON.stringify(await settled.json())).toBe(200);
+  expect(settled.request().postDataJSON().action.visibility).toEqual({
+    kind: "specified",
+    accountIds: [server.operatorAccountId],
+  });
+  await closeConfirmation(page);
+  page.off("request", capture);
+  expect(writes).toBe(1);
+  await page.context().clearCookies();
+  await login(page, server.operatorLogin, "/materials?category=reference");
+  const allowed = await page.request.get(`${server.origin}${base}?kind=metadata`);
+  expect(allowed.status()).toBe(200);
+  expect((await allowed.json()).publication.visibility).toEqual({
+    kind: "specified",
+    accountIds: [server.operatorAccountId],
+  });
+  await page.context().clearCookies();
+  await login(page, server.viewerLogin, `/overview?project=${server.projectId}`);
+  expect((await page.request.get(`${server.origin}${base}?kind=metadata`)).status()).toBe(404);
+  expect((await page.request.get(`${server.origin}${base}?kind=original`)).status()).toBe(404);
+});
+
+test("工程规则编制读取精确来源、覆盖与差异，停靠区意见续编且取消发布零写", async ({ page }) => {
+  page.setDefaultTimeout(15000);
+  const sessionId = await server.createCompilationSession(Date.now().toString(36));
+  const route = `/projects/rules?project=${server.projectId}&session=${sessionId}`;
+  await login(page, server.operatorLogin, route);
+  await expect(page.getByRole("heading", { name: "工程规则", exact: true })).toBeVisible();
+  const read = () =>
+    page.evaluate(
+      async (path) => {
+        const response = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+        return { status: response.status, body: await response.json() };
+      },
+      `/api/v1/projects/${server.projectId}/rule-compilation?query=${encodeURIComponent(JSON.stringify({ kind: "read-session", sessionId }))}`,
+    );
+  await expect
+    .poll(async () => !!(await read()).body?.latestRevision, { timeout: 60000 })
+    .toBe(true);
+  const settled = (await read()).body;
+  expect(
+    settled.latestRevision.status,
+    JSON.stringify(
+      await server.readCompilationTask(sessionId, settled.latestRevision.agentTaskRef),
+    ),
+  ).toBe("ready");
+  await page.getByRole("button", { name: /^刷\s*新$/u }).click();
+  await expect(page.getByRole("heading", { name: "合成现场核查", exact: true })).toBeVisible();
+  const initial = (await read()).body;
+  await page.getByRole("tab", { name: "覆盖", exact: true }).click();
+  await expect(page.getByText("人工核查", { exact: true }).first()).toBeVisible();
+  await page.getByRole("tab", { name: "来源", exact: true }).click();
+  await page.getByRole("button", { name: "browser-supplement", exact: true }).click();
+  const source = page.getByRole("dialog", { name: "来源正文", exact: true });
+  await expect(source.getByText("合成现场条件核查，待甲方复核", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(source).not.toBeVisible();
+  await page.getByRole("tab", { name: "助手工作", exact: true }).click();
+  const chat = page.getByRole("region", { name: "工程规则编制对话", exact: true });
+  await expect(chat).toBeVisible();
+  const feedbackText = "补充现场记录要求，合成意见待甲方复核";
+  await chat.getByLabel("编制意见").fill(feedbackText);
+  await chat.getByRole("button", { name: "保存意见", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  await expect(chat.getByLabel("编制意见")).toHaveValue(feedbackText);
+  expect((await read()).body.session.revision).toBe(initial.session.revision);
+  await chat.getByRole("button", { name: "保存意见", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  await closeConfirmation(page);
+  const feedback = (await read()).body;
+  expect(feedback.session.sessionId).toBe(sessionId);
+  expect(feedback.session.revision).toBeGreaterThan(initial.session.revision);
+  await chat.getByLabel("编制意见").fill("合成续编：补充现场记录要求");
+  await chat.getByRole("button", { name: "按意见编制", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  await closeConfirmation(page);
+  await expect
+    .poll(async () => (await read()).body?.latestRevision?.reference, { timeout: 60000 })
+    .not.toEqual(initial.latestRevision.reference);
+  await page.getByRole("button", { name: /^刷\s*新$/u }).click();
+  await page.getByRole("tab", { name: "差异", exact: true }).click();
+  await expect(
+    page.getByText("合成续编：补充现场记录要求", { exact: false }).first(),
+  ).toBeVisible();
+  const current = (await read()).body;
+  await page.goto(
+    `${server.origin}${route}&draft=${encodeURIComponent(initial.latestRevision.reference.entityId)}&draftVersion=${encodeURIComponent(initial.latestRevision.reference.versionId)}`,
+  );
+  await expect(page.getByRole("heading", { name: "合成现场核查", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认发布", exact: true })).toBeDisabled();
+  expect(new URL(page.url()).searchParams.get("draft")).toBe(
+    initial.latestRevision.reference.entityId,
+  );
+  await page.getByRole("button", { name: "查看最近草稿", exact: true }).click();
+  await page.getByRole("button", { name: "确认发布", exact: true }).click();
+  const publish = page.getByRole("dialog", { name: "确认发布工程规则", exact: true });
+  await publish
+    .getByRole("checkbox", { name: "browser-check · synthetic-browser-node", exact: true })
+    .check();
+  await publish.getByRole("button", { name: "确认发布", exact: true }).click();
+  await expect(confirmationDialog(page)).toContainText("browser-check");
+  let publishWrites = 0;
+  const capture = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/rule-compilation")
+    )
+      publishWrites++;
+  };
+  page.on("request", capture);
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  page.off("request", capture);
+  expect(publishWrites).toBe(0);
+  expect((await read()).body.session.revision).toBe(current.session.revision);
+});
+
+test("运行事实批量修订后按真实复核决定续办原任务，批准不增加模型用量", async ({ page }) => {
+  page.setDefaultTimeout(15000);
+  const taskRef = await server.createRuleFactTask(Date.now().toString(36));
+  await expect
+    .poll(
+      async () => {
+        const task = await server.readRuleFactTask(taskRef);
+        return ["waiting-user-confirmation", "terminal-failure"].includes(task.state?.status);
+      },
+      { timeout: 60000 },
+    )
+    .toBe(true);
+  const before = await server.readRuleFactTask(taskRef);
+  expect(before.state.status, JSON.stringify(before.state.error)).toBe("waiting-user-confirmation");
+  const review = before.execution.domainReview.reviewTaskRef;
+  const route = `/review-audit/tasks/${encodeURIComponent(review.reference.entityId)}?project=${server.projectId}&version=${encodeURIComponent(review.reference.versionId)}`;
+  await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
+  await page.goto(`${server.origin}${route}`);
+  await expect(page.getByLabel("现场条件的值")).toBeVisible();
+  await expect(page.getByLabel("记录内容的值")).toBeVisible();
+  await page.getByRole("button", { name: "查看依据", exact: true }).first().click();
+  const evidence = page.getByRole("region", { name: "选中事实的依据" });
+  await expect(evidence.locator("blockquote")).toContainText("地表沉降");
+  await page.getByLabel("现场条件的值").fill("人工核对现场条件，合成样本待甲方复核");
+  await page.getByLabel("记录内容的值").fill("人工核对记录内容，合成样本待甲方复核");
+  await page.getByLabel("修订原因", { exact: true }).fill("按冻结报告核对两项陈述");
+  let writes = 0;
+  const capture = (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/rule-facts/revisions")
+    )
+      writes++;
+  };
+  page.on("request", capture);
+  await page.getByRole("button", { name: "保存修订（2项）", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect(writes).toBe(0);
+  await expect(page.getByLabel("现场条件的值")).toHaveValue("人工核对现场条件，合成样本待甲方复核");
+  await page.getByRole("button", { name: "保存修订（2项）", exact: true }).click();
+  await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  await closeConfirmation(page);
+  page.off("request", capture);
+  expect(writes).toBe(1);
+  await expect.poll(() => new URL(page.url()).searchParams.get("factRevision")).toBeTruthy();
+  const revisedUrl = page.url();
+  await page.reload();
+  await expect(
+    page.getByText("人工核对现场条件，合成样本待甲方复核", { exact: false }).first(),
+  ).toBeVisible();
+  const approve = page
+    .locator('[data-review-decision="approve-revised-candidate"]')
+    .getByRole("button", { name: "批准修订事实", exact: true });
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect((await server.readRuleFactTask(taskRef)).state.status).toBe("waiting-user-confirmation");
+  expect(page.url()).toBe(revisedUrl);
+  const decision = await submitCommand(page, "commands/review-audit.decide-review", async () => {
+    await approve.click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  expect(decision.reviewDecisionRef.kind).toBe("review-decision");
+  const after = await server.readRuleFactTask(taskRef);
+  expect(after.state.status).toBe("waiting-user-confirmation");
+  expect(after.state.agentTaskRef).toEqual(before.state.agentTaskRef);
+  expect(after.budgetUsage.modelInvocations).toBe(before.budgetUsage.modelInvocations);
+  await page.goto(
+    `${server.origin}/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`,
+  );
+  const resume = page.getByRole("button", { name: "按复核决定继续", exact: true });
+  await expect(resume).toBeEnabled();
+  await resume.click();
+  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+  expect((await server.readRuleFactTask(taskRef)).state.taskVersion).toBe(after.state.taskVersion);
+  await resume.click();
+  const queued = await submitCommand(page, "commands/agent-task.resume-task", async () => {
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  expect(queued.agentTaskRef).toEqual(taskRef);
+  await closeConfirmation(page);
+  await expect
+    .poll(async () => (await server.readRuleFactTask(taskRef)).state.status, { timeout: 60000 })
+    .toBe("completed");
+  expect((await server.readRuleFactTask(taskRef)).budgetUsage.modelInvocations).toBe(
+    before.budgetUsage.modelInvocations,
+  );
+});
+
+for (const scenario of ["return", "partial"] as const) {
+  test(`事实复核和缺项补充沿同一任务累计预算续办：${scenario}`, async ({ page }) => {
+    page.setDefaultTimeout(15000);
+    const taskRef = await server.createRuleFactTask(
+      `${scenario}-${Date.now().toString(36)}`,
+      scenario,
+    );
+    const read = () => server.readRuleFactTask(taskRef);
+    await expect
+      .poll(
+        async () =>
+          ["waiting-user-confirmation", "terminal-failure"].includes((await read()).state.status),
+        { timeout: 60000 },
+      )
+      .toBe(true);
+    const first = await read();
+    expect(first.state.status, JSON.stringify(first.state.error)).toBe("waiting-user-confirmation");
+    const taskPath = `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`;
+    const reviewPath = (reference) =>
+      `/review-audit/tasks/${encodeURIComponent(reference.reference.entityId)}?project=${server.projectId}&version=${encodeURIComponent(reference.reference.versionId)}`;
+    const resume = async () => {
+      await page.goto(`${server.origin}${taskPath}`);
+      await page.getByRole("button", { name: "按复核决定继续", exact: true }).click();
+      await submitCommand(page, "commands/agent-task.resume-task", async () => {
+        await confirmationDialog(page)
+          .getByRole("button", { name: "确认提交", exact: true })
+          .click();
+      });
+      await closeConfirmation(page);
+    };
+    await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
+    await page.goto(`${server.origin}${taskPath}`);
+    await expect(page.getByRole("link", { name: "复核事实候选", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "按复核决定继续", exact: true })).toHaveCount(0);
+    await page.goto(`${server.origin}${reviewPath(first.execution.domainReview.reviewTaskRef)}`);
+    await page
+      .locator(
+        `[data-review-decision="${scenario === "return" ? "return-for-revision" : "approve-candidate"}"]`,
+      )
+      .getByRole("button")
+      .click();
+    await submitCommand(page, "commands/review-audit.decide-review", async () => {
+      await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    });
+    await resume();
+    if (scenario === "partial") {
+      await expect
+        .poll(async () => (await read()).execution.domainReview?.kind, { timeout: 60000 })
+        .toBe("input-required");
+      const partial = await read();
+      expect(partial.budgetUsage.modelInvocations).toBe(first.budgetUsage.modelInvocations);
+      await page.reload();
+      const input = page.getByLabel("补充事实输入");
+      await expect(input).toBeVisible();
+      await expect(
+        page.getByText("合成缺项：请核对原冻结报告后继续", { exact: false }).first(),
+      ).toBeVisible();
+      await input.fill("请按原冻结报告核对记录内容，沿原来源补齐");
+      await page.getByRole("button", { name: "补充并继续", exact: true }).click();
+      await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
+      await expect(input).toHaveValue("请按原冻结报告核对记录内容，沿原来源补齐");
+      expect((await read()).state.taskVersion).toBe(partial.state.taskVersion);
+      await page.getByRole("button", { name: "补充并继续", exact: true }).click();
+      await submitCommand(page, "commands/agent-task.resume-task", async () => {
+        await confirmationDialog(page)
+          .getByRole("button", { name: "确认提交", exact: true })
+          .click();
+      });
+      await closeConfirmation(page);
+    }
+    await expect
+      .poll(async () => (await read()).state.latestCandidateVersion, { timeout: 60000 })
+      .toBe(2);
+    await expect
+      .poll(async () => (await read()).state.status, { timeout: 60000 })
+      .toBe("waiting-user-confirmation");
+    const revised = await read();
+    expect(revised.state.agentTaskRef).toEqual(first.state.agentTaskRef);
+    expect(revised.budgetUsage.modelInvocations).toBeGreaterThan(
+      first.budgetUsage.modelInvocations,
+    );
+    expect(revised.execution.domainReview.reviewTaskRef.reference).not.toEqual(
+      first.execution.domainReview.reviewTaskRef.reference,
+    );
+    await page.goto(`${server.origin}${reviewPath(revised.execution.domainReview.reviewTaskRef)}`);
+    await page.locator('[data-review-decision="approve-candidate"]').getByRole("button").click();
+    await submitCommand(page, "commands/review-audit.decide-review", async () => {
+      await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    });
+    await resume();
+    await expect
+      .poll(async () => (await read()).state.status, { timeout: 60000 })
+      .toBe("completed");
+    expect((await read()).budgetUsage.modelInvocations).toBe(revised.budgetUsage.modelInvocations);
+  });
+}
 
 test("工程开通入口在没有当前工程时仍然可达", async ({ page }) => {
   await login(page, server.administratorLogin, "/projects/opening", server.administratorPassword);

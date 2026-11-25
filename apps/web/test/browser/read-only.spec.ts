@@ -160,19 +160,20 @@ test("工程概览呈现真实上下文、适用性三维与发布集合", async
 
 test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible();
   const sourceRow = page
-    .locator(".data-table-host tbody tr", { hasText: "C32 验收资料 A" })
+    .getByRole("list", { name: "资料列表" })
+    .getByRole("button", { name: /C32 验收资料 A/ })
     .first();
   await expect(sourceRow).toBeVisible();
-  await revealIdentifier(page, server.sourceAVersionEntityId);
-  // 资料页提供首份资料接入入口；写操作只经统一确认提交，未确认前不发出上传请求。
-  await expect(page.getByRole("heading", { name: "接入资料", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "确认接入资料", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "导入文件", exact: true })).toBeVisible();
 
   await sourceRow.click();
   await page.waitForURL(/\/projects\/documents\//);
-  await page.locator(".pjdd-original > summary").click();
+  await expect(page).toHaveURL((url) => url.pathname.endsWith(server.sourceAVersionEntityId));
+  await expect(
+    page.locator(".dw-reader").getByRole("heading", { name: "C32 验收资料 A" }),
+  ).toBeVisible();
   await expect(page.getByRole("link", { name: "下载原件" })).toBeVisible();
   const original = await page.getByRole("link", { name: "下载原件" }).getAttribute("href");
   const authorized = await page.evaluate(async (href) => {
@@ -189,12 +190,11 @@ test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async
   } finally {
     await anonymousContext.dispose();
   }
-  await expect(page.getByRole("heading", { name: "资料信息", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "资料目录与分段", exact: true })).toBeVisible();
-
+  await expect(page.getByRole("button", { name: "资料信息", exact: true })).toBeEnabled();
+  await page.goto(`${server.origin}/knowledge/mechanisms?project=${server.projectId}`);
   await page
-    .locator(".pjdd-segments")
-    .getByRole("button", { name: "验收章节", exact: true })
+    .locator(".kme-evidence-list")
+    .getByRole("button", { name: "查看资料证据", exact: true })
     .first()
     .click();
   await expect(page.locator(".evidence-drawer-title")).toBeVisible();
@@ -531,10 +531,12 @@ test("viewer 可查看知识治理页但不具备追溯投影与资料接入权�
     page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
   ).toBeVisible();
   await page.goto(`${server.origin}/projects/documents?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "接入资料", exact: true })).toBeVisible();
-  await expect(page.getByText(/需要工程资料写入权限/)).toBeVisible();
-  await expect(page.locator('input[type="file"]')).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "确认接入资料", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "资料列表" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "导入文件", exact: true })).toHaveCount(0);
+  await page.getByRole("list", { name: "资料列表" }).getByRole("button").first().click();
+  await expect(page.getByRole("button", { name: "资料信息", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "适用范围", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "登记解析纠错", exact: true })).toBeDisabled();
 });
 
 /** 一次性故障注入：只影响这一次请求，后续走真实服务端。 */
@@ -778,9 +780,9 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     if (url.origin !== server.origin) foreign.push(request.url());
   });
 
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const theme = await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement);
@@ -858,22 +860,22 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
   expect(foreign, `外部或非部署 origin 请求：${foreign.join(", ")}`).toEqual([]);
 });
 
-const nextSourceCatalog = (page) =>
+const nextMonitoringCatalog = (page) =>
   page
     .waitForResponse(
       (response) =>
-        response.url().endsWith("/queries/engineering-data.source-catalog") &&
+        response.url().endsWith("/queries/engineering-data.monitoring-catalog") &&
         response.ok() &&
-        response.request().postDataJSON().requestedSourceVersionRefs.length === 0,
+        response.request().postDataJSON().payload.monitoringSeriesRef === undefined,
     )
     .then((response) => response.json())
     .then((body) => body.result);
 
 test("共享表格保留当前页全部行与行身份，且不引入第二套客户端分页", async ({ page }) => {
-  const catalogRead = nextSourceCatalog(page);
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  const catalogRead = nextMonitoringCatalog(page);
+  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const host = page.locator(".data-table-host").first();
   await expect(host).toBeVisible();
@@ -885,14 +887,14 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
   await expect(rows).toHaveCount(catalog.items.length);
   const catalogDetails = page
     .locator("details.technical-details")
-    .filter({ hasText: catalog.items[0].sourceVersionRef.reference.entityId })
+    .filter({ hasText: catalog.items[0].monitoringSeriesRef.reference.entityId })
     .first();
   await openDetails(catalogDetails);
   for (const item of catalog.items) {
-    await expect(catalogDetails).toContainText(item.sourceVersionRef.reference.entityId);
+    await expect(catalogDetails).toContainText(item.monitoringSeriesRef.reference.entityId);
   }
   const [nameColumn, typeColumn, versionColumn] = await Promise.all(
-    ["资料名称", "类型", "版本"].map((name) =>
+    ["监测对象", "监测指标", "当前版本"].map((name) =>
       host
         .getByRole("columnheader", { name, exact: true })
         .evaluate((header) => (header as HTMLTableCellElement).cellIndex),
@@ -900,15 +902,17 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
   );
   for (const [index, item] of catalog.items.entries()) {
     const cells = rows.nth(index).locator("td");
-    await expect(cells.nth(nameColumn)).toContainText(item.sourceName ?? "资料名称未登记");
-    await expect(cells.nth(typeColumn)).toHaveText(item.documentType ?? "—");
-    await expect(cells.nth(versionColumn)).toContainText(item.externalVersion ?? "—");
+    await expect(cells.nth(nameColumn)).toContainText(item.monitoringObject);
+    await expect(cells.nth(typeColumn)).toHaveText(item.monitoringIndicator);
+    await expect(cells.nth(versionColumn)).toContainText(
+      item.monitoringSeriesRef.reference.versionId,
+    );
     await rows.nth(index).focus();
     await page.keyboard.press(index % 2 === 0 ? "Enter" : "Space");
     await expect(page).toHaveURL(
       (url) =>
-        url.pathname === `/projects/documents/${item.sourceVersionRef.reference.entityId}` &&
-        url.searchParams.get("version") === item.sourceVersionRef.reference.versionId,
+        url.pathname === `/projects/monitoring/${item.monitoringSeriesRef.reference.entityId}` &&
+        url.searchParams.get("version") === item.monitoringSeriesRef.reference.versionId,
     );
     await page.goBack();
     await expect(rows).toHaveCount(catalog.items.length);
@@ -916,9 +920,9 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
 });
 
 test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const clickable = page.locator(".data-table-host tbody tr.data-table-row--clickable").first();
   await expect(clickable).toHaveAttribute("tabindex", "0");
@@ -926,7 +930,7 @@ test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
   await clickable.focus();
   await expect(clickable).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/projects\/documents\/[^/]+/);
+  await expect(page).toHaveURL(/\/projects\/monitoring\/[^/]+/);
 });
 
 test("减弱动态效果时非必要动画停用且状态仍可读", async ({ page }) => {
@@ -1010,14 +1014,14 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
 });
 
 test("缩小视口时二维表格在自身区域滚动，操作控件不被裁掉", async ({ page }) => {
-  const catalogRead = nextSourceCatalog(page);
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
+  const catalogRead = nextMonitoringCatalog(page);
+  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   // 仅模拟较窄 CSS 视口；不作为真实浏览器 200% 缩放证据。
-  await page.setViewportSize({ width: 640, height: 360 });
-  await expect(page.getByRole("heading", { name: "资料目录", level: 1 })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const host = page.locator(".data-table-host").first();
   const overflow = await host.evaluate((node) => {
@@ -1035,11 +1039,11 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
     .locator("main, .app-main")
     .first()
     .evaluate((node) => node.clientWidth);
-  expect(mainWidth).toBeLessThanOrEqual(640);
+  expect(mainWidth).toBeLessThanOrEqual(360);
   expect(overflow.scrollable).toBe(true);
   expect(overflow.moved).toBe(true);
   const row = host.locator("tbody tr.data-table-row--clickable").first();
-  const sourceName = (await catalogRead).items[0].sourceName ?? "资料名称未登记";
+  const sourceName = (await catalogRead).items[0].monitoringObject;
   await row.focus();
   await expect(row).toBeFocused();
   const visible = await row.evaluate((node) => {
@@ -1054,7 +1058,7 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
   });
   expect(visible).toBe(true);
   await page.keyboard.press("Space");
-  await expect(page).toHaveURL(/\/projects\/documents\/[^/]+/);
+  await expect(page).toHaveURL(/\/projects\/monitoring\/[^/]+/);
   await expect(page.getByRole("heading", { name: sourceName!, level: 1 })).toBeVisible();
 });
 

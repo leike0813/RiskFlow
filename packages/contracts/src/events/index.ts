@@ -256,6 +256,25 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
   ),
   eventSchema("engineering.assessment-input-changed.v1", AssessmentInputChangedPayloadV1Schema),
   eventSchema(
+    "knowledge.structured-scoring-rule-published.v1",
+    z.strictObject({
+      releaseRef: KnowledgeReleaseRefV1Schema,
+      previousReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
+      definitionRef: VersionReferenceSchema,
+    }),
+  ).superRefine((event, context) => {
+    if (
+      event.aggregateRef.kind !== "knowledge-release" ||
+      event.aggregateRef.reference.entityId !== event.payload.releaseRef.reference.entityId ||
+      event.aggregateRef.reference.versionId !== event.payload.releaseRef.reference.versionId
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["aggregateRef"],
+        message: "scoring publication aggregate mismatch",
+      });
+  }),
+  eventSchema(
     "knowledge.assessment-basis-published.v1",
     z.strictObject({
       basisKind: z.literal("assessment-basis"),

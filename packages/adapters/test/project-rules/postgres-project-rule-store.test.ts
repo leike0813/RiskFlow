@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isDeepStrictEqual } from "node:util";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
@@ -18,6 +19,7 @@ import {
   RuleCompilationCandidateV1Schema,
   RuleCompilationCommandV1Schema,
   RuleCompilationRevisionV1Schema,
+  RuleCompilationQueryV1Schema,
 } from "@riskflow/contracts/project-rules";
 import { ProjectRuleCompilationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import {
@@ -43,10 +45,13 @@ import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
 import { startProjectRuleFixture } from "./fixture.js";
 import { CLEANING_TEST_TIMESTAMP as at } from "../engineering-data/cleaning/fixture.js";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
-import { MaterialCatalogServiceV1 } from "@riskflow/core/materials";
+import { MaterialCatalogServiceV1, MaterialReaderV1 } from "@riskflow/core/materials";
 import { PostgresMaterialCatalogWriterV1 } from "../../src/materials/index.js";
 import { PostgresIdempotentConsumer } from "../../src/postgres/idempotent-consumer.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
+import { createDeploymentGovernedRuleRuntimeV2 } from "../../../../scripts/deployment/composition/identification.mjs";
+import { PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1 } from "@riskflow/core/project-rules";
+import { PostgresProjectRuleSourceUsageReaderV1 } from "../../src/project-rules/index.js";
 
 const versionRef = (entityId: string, versionId = "1"): VersionReference => ({
   entityId,
@@ -897,6 +902,73 @@ describe.sequential("工程规则编制会话持久化", () => {
       workflowRunRef: attempt.revision.workflowRunRef,
       status: "ready",
     });
+    const readCompilation = async (query: unknown) =>
+      f.store.readCompilation({
+        projectId: f.world.projectId,
+        requestId: "read-compilation-pages",
+        authorization: await f.world.authorizeBranch(
+          "read-compilation-pages",
+          "knowledge-modeling.governance-read",
+          [],
+        ),
+        query: RuleCompilationQueryV1Schema.parse(query),
+        readSourceLabel: async () => {
+          throw new Error("file label not requested");
+        },
+        readSource: async () => {
+          throw new Error("source not requested");
+        },
+      });
+    const target = { sessionId: "session-create", draftRef: attempt.revision.reference };
+    expect(
+      await readCompilation({ kind: "read-session", sessionId: "session-create" }),
+    ).toMatchObject({
+      kind: "session",
+      session: { currentDraftRef: attempt.revision.reference },
+      latestRevision: { reference: attempt.revision.reference },
+    });
+    expect(
+      await readCompilation({ kind: "read-draft", ...target, section: "header" }),
+    ).toMatchObject({
+      kind: "draft",
+      draftRef: target.draftRef,
+      data: { section: "header", counts: { members: 1 } },
+    });
+    const members = await readCompilation({
+      kind: "read-draft",
+      ...target,
+      section: "members",
+      limit: 1,
+    });
+    expect(members).toMatchObject({
+      kind: "draft",
+      data: { section: "members", items: [{ ruleId: expect.any(String) }] },
+    });
+    const difference = await readCompilation({ kind: "read-diff", ...target, limit: 1 });
+    expect(difference).toMatchObject({
+      kind: "diff",
+      items: [expect.objectContaining({ change: "added" })],
+    });
+    if (difference.kind === "diff" && difference.nextCursor) {
+      const next = await readCompilation({
+        kind: "read-diff",
+        ...target,
+        limit: 1,
+        cursor: difference.nextCursor,
+      });
+      expect(next.kind).toBe("diff");
+      await expect(
+        readCompilation({ kind: "read-coverage", ...target, cursor: difference.nextCursor }),
+      ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    }
+    await expect(
+      readCompilation({
+        kind: "read-draft",
+        ...target,
+        sessionId: "different-session",
+        section: "header",
+      }),
+    ).rejects.toMatchObject({ code: "AUTHORIZATION_DENIED" });
     const nextPreparation = await prepareCurrent("ready-prepare-after");
     expect(nextPreparation.baseRevision?.reference).toEqual(attempt.revision.reference);
   }, 30_000);
@@ -1160,6 +1232,427 @@ describe.sequential("工程规则编制会话持久化", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    const subject = {
+      kind: "process-node" as const,
+      processModelReleaseRef: {
+        kind: "process-model-release" as const,
+        reference: versionRef("synthetic-runtime-model"),
+      },
+      nodeId: runtimeRead.nodeId,
+    };
+    const spatialScopeRef = f.manifest.scopes.find((scope) => scope.scopeId === "A")!
+      .spatialScopeRefs[0]!;
+    const runtimeV2 = await f.store.prepareRuntimeSnapshot({
+      projectId: f.world.projectId,
+      requestId: "runtime-v2-prepare",
+      projectRevisionRef: f.manifest.projectRevisionRef,
+      observedAt: at,
+      scopes: [
+        {
+          scopeId: "A",
+          releaseRef: first.resultRef as import("@riskflow/contracts/ports").KnowledgeReleaseRefV1,
+          contexts: [
+            {
+              subject,
+              spatialScopeRef,
+              applicabilitySnapshotRef: f.manifest.applicabilitySnapshotRef,
+              applicability: {
+                constructionMethod: "synthetic-shield",
+                stratumCondition: "synthetic-soft-soil",
+                engineeringStage: "synthetic-construction",
+              },
+            },
+          ],
+        },
+      ],
+      authorization: runtimeRead.authorization,
+      resolveTargets: async () => [subject],
+      persistRequiredManifest: (manifest) =>
+        f.put("runtime-v2-required", "knowledge-modeling.project-rule-required-manifest", manifest),
+    });
+    expect(runtimeV2).toMatchObject({
+      kind: "prepared",
+      snapshot: { schemaVersion: "2" },
+      readiness: { contexts: [{ context: { spatialScopeRef }, ready: false }] },
+    });
+    if (runtimeV2.kind !== "prepared") throw new Error("V2 runtime not prepared");
+    const v2Read = {
+      ...runtimeRead,
+      requestId: "runtime-v2-read",
+      snapshot: runtimeV2.snapshot,
+      subject,
+      spatialScopeRefs: [spatialScopeRef],
+    };
+    const members = await f.store.readRuntimeRules(v2Read);
+    const riskSubject = {
+      kind: "risk-event" as const,
+      riskInput: {
+        kind: "external-risk-event" as const,
+        reference: versionRef("synthetic-assessment-event"),
+      },
+    };
+    const riskRuntime = await f.store.prepareRuntimeSnapshot({
+      projectId: f.world.projectId,
+      requestId: "runtime-risk-event-prepare",
+      projectRevisionRef: f.manifest.projectRevisionRef,
+      observedAt: at,
+      scopes: [
+        {
+          scopeId: "A",
+          releaseRef: runtimeV2.snapshot.bindings[0]!.releaseRef,
+          contexts: [
+            {
+              subject: riskSubject,
+              spatialScopeRef,
+              applicabilitySnapshotRef: f.manifest.applicabilitySnapshotRef,
+              applicability: {
+                constructionMethod: "synthetic-shield",
+                stratumCondition: "synthetic-soft-soil",
+                engineeringStage: "synthetic-construction",
+              },
+            },
+          ],
+        },
+      ],
+      authorization: runtimeRead.authorization,
+      resolveTargets: async () => [riskSubject],
+      persistRequiredManifest: (manifest) =>
+        f.put(
+          "runtime-risk-event-required",
+          "knowledge-modeling.project-rule-required-manifest",
+          manifest,
+        ),
+    });
+    if (riskRuntime.kind !== "prepared") throw new Error("risk-event runtime not prepared");
+    const riskRead = {
+      projectId: f.world.projectId,
+      requestId: "runtime-risk-event-read",
+      snapshot: riskRuntime.snapshot,
+      subject: riskSubject,
+      spatialScopeRefs: [spatialScopeRef],
+      authorization: runtimeRead.authorization,
+    };
+    const riskMembers = await f.store.readRuntimeRules(riskRead);
+    expect(riskMembers.map((member) => member.rule)).toEqual(members.map((member) => member.rule));
+    expect(
+      riskMembers.every(
+        (member) => "context" in member && member.context.subject.kind === "risk-event",
+      ),
+    ).toBe(true);
+    expect(await f.store.readRuntimeReadiness(riskRead)).toMatchObject({
+      contexts: [{ context: { subject: riskSubject }, ready: false }],
+    });
+    expect(await f.store.readRuntimeReadiness(v2Read)).toMatchObject({
+      contexts: [
+        {
+          context: { spatialScopeRef },
+          ready: false,
+          findings: [expect.objectContaining({ code: "manual-check-missing" })],
+        },
+      ],
+    });
+    expect(members.length).toBeGreaterThan(0);
+    expect(
+      members.every(
+        (member) =>
+          "context" in member &&
+          member.context.subject.kind === "process-node" &&
+          member.context.subject.nodeId === subject.nodeId &&
+          member.context.spatialScopeRef.reference.entityId === spatialScopeRef.reference.entityId,
+      ),
+    ).toBe(true);
+    await expect(
+      f.store.readRuntimeRules({ ...v2Read, spatialScopeRefs: [] }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    const manual = members.find((member) => member.rule.purpose === "manual-check")!.rule;
+    const requestCheck = async (
+      id: string,
+      result: "unknown" | "satisfied",
+      supersedesCheckRefs?: VersionReference[],
+    ) => ({
+      projectId: f.world.projectId,
+      command: RuleCompilationCommandV1Schema.parse({
+        schemaVersion: "1",
+        commandId: id,
+        idempotencyKey: id,
+        issuedAt: at,
+        action: {
+          kind: "record-manual-check",
+          check: {
+            schemaVersion: "2",
+            ruleSetReleaseRef: first.resultRef,
+            ruleRef: { entityId: manual.ruleId, versionId: manual.versionId },
+            targetRef: subject,
+            spatialScopeRef,
+            observedAt: at,
+            result,
+            evidence: [
+              {
+                kind: "manual",
+                deliveryRef: {
+                  kind: "monitoring-delivery",
+                  reference: versionRef("synthetic-verified-delivery"),
+                },
+                recordKey: "synthetic-field-check",
+              },
+            ],
+            ...(supersedesCheckRefs
+              ? { supersedesCheckRefs, correctionReason: "现场复核后明确纠正原结果" }
+              : {}),
+          },
+        },
+      }),
+      authorization: await f.world.authorizeBranch(id, "knowledge-modeling.submit-revision", []),
+      readAuthorization: await f.world.authorizeBranch(
+        id,
+        "knowledge-modeling.governance-read",
+        [],
+      ),
+      // 此用例验证真实C03/C06核查写入；对象和监测证据验证器是明确的合成窄端口。
+      validateCheck: async ({
+        check,
+      }: Parameters<Parameters<typeof f.store.recordManualCheck>[0]["validateCheck"]>[0]) =>
+        check.targetRef.kind === "process-node" && check.targetRef.nodeId === subject.nodeId,
+    });
+    const unknownRequest = await requestCheck("manual-unknown", "unknown");
+    const unknown = await f.store.recordManualCheck(unknownRequest);
+    expect(await f.store.recordManualCheck(unknownRequest)).toMatchObject({
+      replayed: true,
+      resultRef: unknown.resultRef,
+    });
+    const correctionRequest = await requestCheck("manual-corrected", "satisfied", [
+      unknown.resultRef.reference,
+    ]);
+    const corrected = await f.store.recordManualCheck(correctionRequest);
+    expect(await f.store.readRuntimeReadiness(v2Read)).toMatchObject({
+      contexts: [{ ready: false }],
+    });
+    const boundSnapshot = {
+      ...v2Read.snapshot,
+      bindings: v2Read.snapshot.bindings.map((binding) => ({
+        ...binding,
+        contexts: binding.contexts.map((context) => ({
+          ...context,
+          manualChecks: context.manualChecks.map((check) => ({
+            ...check,
+            checkRefs: [unknown.resultRef.reference, corrected.resultRef.reference],
+          })),
+        })),
+      })),
+    };
+    expect(
+      await f.store.readRuntimeReadiness({ ...v2Read, snapshot: boundSnapshot }),
+    ).toMatchObject({ contexts: [{ ready: true }] });
+    await expect(
+      f.store.recordManualCheck({
+        ...(await requestCheck("manual-invalid", "satisfied")),
+        validateCheck: async () => false,
+      }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    await expect(
+      f.store.recordManualCheck(
+        await requestCheck("manual-missing-correction", "satisfied", [versionRef("missing")]),
+      ),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    await expect(
+      f.store.recordManualCheck({
+        ...correctionRequest,
+        command: {
+          ...correctionRequest.command,
+          action: {
+            ...correctionRequest.command.action,
+            kind: "record-manual-check",
+            check: {
+              ...(
+                correctionRequest.command.action as Extract<
+                  typeof correctionRequest.command.action,
+                  { kind: "record-manual-check" }
+                >
+              ).check,
+              result: "unsatisfied",
+            },
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    const auditRequest = await requestCheck("manual-audit-failure", "satisfied");
+    await f.fixture.postgres.adminPool.query("REVOKE INSERT ON audit.entries FROM riskflow_app");
+    try {
+      await expect(f.store.recordManualCheck(auditRequest)).rejects.toBeDefined();
+    } finally {
+      await f.fixture.postgres.adminPool.query("GRANT INSERT ON audit.entries TO riskflow_app");
+    }
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("business.project_rule_manual_checks")
+        .select("check_id")
+        .where("check_id", "=", "manual-rule-check:manual-audit-failure")
+        .execute(),
+    ).toHaveLength(0);
+    expect(await f.store.recordManualCheck(auditRequest)).toMatchObject({ replayed: false });
+    const originRef = {
+      kind: "identification-input-snapshot" as const,
+      reference: versionRef("synthetic-frozen-rule-input"),
+    };
+    const originalContext = runtimeV2.snapshot.bindings[0]!.contexts[0]!;
+    const supplement = {
+      schemaVersion: "1" as const,
+      projectId: f.world.projectId,
+      inputSnapshotRef: originRef,
+      createdBy: runtimeRead.authorization.actorId,
+      createdAt: at,
+      members: [
+        {
+          scopeId: "A",
+          releaseRef: first.resultRef,
+          ruleRef: { entityId: manual.ruleId, versionId: manual.versionId },
+          context: {
+            subject,
+            spatialScopeRef,
+            applicabilitySnapshotRef: originalContext.applicabilitySnapshotRef,
+          },
+          targetRef: subject,
+          checkRefs: [unknown.resultRef.reference, corrected.resultRef.reference],
+        },
+      ],
+    };
+    const supplementRef = await f.put(
+      "runtime-exact-supplement",
+      PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
+      supplement,
+    );
+    expect(
+      await f.store.readRuntimeSupplement({
+        projectId: f.world.projectId,
+        requestId: runtimeRead.requestId,
+        authorization: runtimeRead.authorization,
+        supplementRef,
+      }),
+    ).toEqual(supplement);
+    expect(
+      await f.store.readManualChecks({
+        projectId: f.world.projectId,
+        requestId: runtimeRead.requestId,
+        authorization: runtimeRead.authorization,
+        checkRefs: supplement.members[0]!.checkRefs,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ reference: unknown.resultRef.reference, result: "unknown" }),
+        expect.objectContaining({ reference: corrected.resultRef.reference, result: "satisfied" }),
+      ]),
+    );
+    await expect(
+      f.store.readManualChecks({
+        projectId: f.world.projectId,
+        requestId: runtimeRead.requestId,
+        authorization: runtimeRead.authorization,
+        checkRefs: [versionRef("unregistered-check")],
+      }),
+    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    const governed = createDeploymentGovernedRuleRuntimeV2({
+      ruleStore: f.store,
+      artifactStore: f.fixture.artifactStore,
+      authorize: ({
+        invocationId,
+        branch,
+      }: {
+        invocationId: string;
+        branch: Parameters<typeof f.world.authorizeBranch>[1];
+      }) => f.world.authorizeBranch(invocationId, branch, []),
+      // 发布、核查、工件、授权与补充解析是真实实现；此处工序模型身份仍为明确合成输入。
+      validateTarget: async ({ member }: { member: (typeof supplement.members)[number] }) =>
+        member.targetRef.nodeId === subject.nodeId,
+    });
+    const workItem = { nodeId: subject.nodeId, spatialScopeRefs: [spatialScopeRef] };
+    const runtimeInput = {
+      projectId: f.world.projectId,
+      actorId: runtimeRead.authorization.actorId,
+      requestId: runtimeRead.requestId,
+      requestedAt: at,
+      authorization: runtimeRead.authorization,
+      inputSnapshotRef: originRef,
+      inputSnapshot: {
+        schemaVersion: "2",
+        processModelReleaseRef: subject.processModelReleaseRef,
+        projectRuleSnapshot: runtimeV2.snapshot,
+      },
+      workItem,
+    };
+    expect(await governed.inspect(runtimeInput)).toEqual({ ready: false });
+    expect(
+      await governed.inspect({ ...runtimeInput, projectRuleSupplementRef: supplementRef }),
+    ).toEqual({ ready: true });
+    await governed.acceptSupplement({ ...runtimeInput, workItems: [workItem], supplementRef });
+    const beforeSupplement = structuredClone(runtimeV2.snapshot);
+    const resolved = await governed.resolveRuleSnapshot({
+      snapshot: runtimeInput.inputSnapshot,
+      inputSnapshotRef: originRef,
+      projectRuleSupplementRef: supplementRef,
+      requestId: runtimeRead.requestId,
+      authorization: runtimeRead.authorization,
+    });
+    expect(resolved).toEqual(boundSnapshot);
+    expect(runtimeV2.snapshot).toEqual(beforeSupplement);
+    const selectionInput = {
+      ...runtimeInput,
+      workItems: [workItem],
+      selections: [
+        {
+          requiredManifestRef: originalContext.requiredManifestRef,
+          ruleRef: supplement.members[0]!.ruleRef,
+          checkRefs: supplement.members[0]!.checkRefs,
+        },
+      ],
+    };
+    const generatedRef = await governed.prepareSupplement(selectionInput);
+    expect(await governed.prepareSupplement(selectionInput)).toEqual(generatedRef);
+    expect(
+      await f.store.readRuntimeSupplement({
+        projectId: f.world.projectId,
+        requestId: runtimeRead.requestId,
+        authorization: runtimeRead.authorization,
+        supplementRef: generatedRef,
+      }),
+    ).toEqual(supplement);
+    expect(
+      await governed.inspect({ ...runtimeInput, projectRuleSupplementRef: generatedRef }),
+    ).toEqual({ ready: true });
+    expect(runtimeV2.snapshot).toEqual(beforeSupplement);
+    for (const selections of [
+      [...selectionInput.selections, ...selectionInput.selections],
+      [{ ...selectionInput.selections[0]!, ruleRef: versionRef("unregistered-rule") }],
+      [{ ...selectionInput.selections[0]!, checkRefs: [versionRef("unregistered-check")] }],
+      [{ ...selectionInput.selections[0]!, requiredManifestRef: supplementRef }],
+    ])
+      await expect(
+        governed.prepareSupplement({ ...selectionInput, selections }),
+      ).rejects.toBeDefined();
+    await expect(
+      governed.inspect({
+        ...runtimeInput,
+        inputSnapshotRef: { ...originRef, reference: versionRef("other-input") },
+        projectRuleSupplementRef: supplementRef,
+      }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      governed.acceptSupplement({
+        ...runtimeInput,
+        workItems: [{ ...workItem, nodeId: "other-node" }],
+        supplementRef,
+      }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      governed.acceptSupplement({
+        ...runtimeInput,
+        workItems: [workItem],
+        supplementRef,
+        projectRuleSupplementRef: {
+          ...supplementRef,
+          reference: { ...supplementRef.reference, entityId: "other-previous-supplement" },
+        },
+      }),
+    ).rejects.toThrow(TypeError);
     const decisions = await f.fixture.runtime.db
       .selectFrom("business.review_decisions")
       .selectAll()
@@ -1261,6 +1754,79 @@ describe.sequential("工程规则编制会话持久化", () => {
     expect(await read("selected-without-source")).toBeUndefined();
   });
 
+  it("精确解析的规则使用按发布范围分页，跨工程和无权空间不泄露", async () => {
+    const parseResultRef = f.materialSources.projectFact.parseResultRef;
+    const releaseId = "synthetic-source-usage";
+    const entries = [
+      ["usage-A", f.spaces.A],
+      ["usage-B", f.spaces.B],
+      [
+        "usage-hidden",
+        { kind: "spatial-scope", reference: versionRef("unregistered-usage-scope") },
+      ],
+    ] as const;
+    // 合成依赖投影只验证分页与当前资格，正式编制发布由相邻用例验证。
+    for (const [scopeId, spatial] of entries) {
+      await f.fixture.postgres.adminPool.query(
+        `INSERT INTO business.project_rule_input_ranges
+        (project_id,release_id,release_version_id,scope_id,spatial_scope_id,material_role,catalog_revision,members_indexed,input_manifest_ref)
+        VALUES ($1,$2,'1',$3,$4,'project-fact',0,true,'{}')`,
+        [f.world.projectId, releaseId, scopeId, spatial.reference.entityId],
+      );
+      await f.fixture.postgres.adminPool.query(
+        `INSERT INTO business.project_rule_source_dependencies
+        (project_id,release_id,release_version_id,scope_id,rule_id,source_kind,source_entity_id,source_version_id)
+        VALUES ($1,$2,'1',$3,$4,'material-parse-result',$5,$6)`,
+        [
+          f.world.projectId,
+          releaseId,
+          scopeId,
+          `rule:${scopeId}`,
+          parseResultRef.reference.entityId,
+          parseResultRef.reference.versionId,
+        ],
+      );
+    }
+    const usage = new PostgresProjectRuleSourceUsageReaderV1({
+      db: f.fixture.runtime.db,
+      access: f.materialAccess,
+    });
+    const requestId = "source-usage-read";
+    const request = {
+      projectId: f.world.projectId,
+      materialId: f.materialSources.projectFact.materialId,
+      parseResultRef,
+      requestId,
+      authorization: await f.world.authorizeBranch(requestId, "knowledge-modeling.governance-read"),
+      limit: 1,
+    };
+    const first = await usage.readRuleUsage(request);
+    expect(first.items).toEqual([
+      {
+        releaseRef: { kind: "knowledge-release", reference: versionRef(releaseId) },
+        scopeId: "usage-A",
+        ruleIds: ["rule:usage-A"],
+      },
+    ]);
+    expect(first.nextCursor).toEqual([releaseId, "1", "usage-A"]);
+    const second = await usage.readRuleUsage({ ...request, after: first.nextCursor! });
+    expect(second.items.map((item) => item.scopeId)).toEqual(["usage-B"]);
+    const hidden = await usage.readRuleUsage({ ...request, after: second.nextCursor! });
+    expect(hidden.items).toEqual([]);
+    expect(hidden.nextCursor).toBeUndefined();
+    expect(
+      (
+        await usage.readRuleUsage({
+          ...request,
+          parseResultRef: { kind: "material-parse-result", reference: versionRef("other-parse") },
+        })
+      ).items,
+    ).toEqual([]);
+    await expect(usage.readRuleUsage({ ...request, projectId: "other-project" })).rejects.toThrow(
+      "RULE_USAGE_INPUT_INVALID",
+    );
+  });
+
   it("真实公共标准与工程事实可确认，撤回发布后不再形成工程规则发布", async () => {
     f.setCurrentTime(secondAt(800));
     const startMaterialSession = async (
@@ -1335,6 +1901,74 @@ describe.sequential("工程规则编制会话持久化", () => {
     };
     const first = await startMaterialSession("session-material-sources", 810);
     await f.reviseProjectFactName();
+    const sourceReader = new MaterialReaderV1(f.materialStore, f.materialAccess);
+    const labelReads: string[] = [];
+    let unreadable = false;
+    const readSources = async (cursor?: string, sessionId = "session-material-sources") =>
+      f.store.readCompilation({
+        projectId: f.world.projectId,
+        requestId: "source-label-page",
+        authorization: await f.world.authorizeBranch(
+          "source-label-page",
+          "knowledge-modeling.governance-read",
+          [],
+        ),
+        query: RuleCompilationQueryV1Schema.parse({
+          kind: "read-draft",
+          sessionId,
+          draftRef: first.attempt.revision.reference,
+          section: "sources",
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        }),
+        readSourceLabel: async (source) => {
+          labelReads.push(source.sourceId);
+          if (unreadable) return undefined;
+          const material = await sourceReader.read({
+            principal: { actorId: f.world.uploaderId },
+            invocationId: `source-label:${source.sourceId}`,
+            originalRef: source.originalRef,
+            parseResultRef: source.parseResultRef,
+          });
+          return material.original.fileName;
+        },
+        readSource: async () => {
+          throw new Error("source body not requested");
+        },
+      });
+    const firstPage = await readSources();
+    expect(firstPage).toMatchObject({
+      kind: "draft",
+      data: { section: "sources", sourceLabels: [] },
+    });
+    expect(labelReads).toEqual([]);
+    if (firstPage.kind !== "draft" || firstPage.data.section !== "sources")
+      throw new Error("sources expected");
+    const filePage = await readSources(firstPage.data.nextCursor);
+    expect(filePage).toMatchObject({
+      kind: "draft",
+      data: {
+        section: "sources",
+        sourceLabels: [
+          { sourceId: "synthetic-standard-source", fileName: "project-rule-standard.csv" },
+        ],
+      },
+    });
+    expect(labelReads).toEqual(["synthetic-standard-source"]);
+    unreadable = true;
+    const unavailable = await readSources(firstPage.data.nextCursor);
+    expect(unavailable).toMatchObject({
+      kind: "draft",
+      data: { section: "sources", sourceLabels: [{ sourceId: "synthetic-standard-source" }] },
+    });
+    if (unavailable.kind !== "draft" || unavailable.data.section !== "sources")
+      throw new Error("sources expected");
+    expect(unavailable.data.sourceLabels).toEqual([{ sourceId: "synthetic-standard-source" }]);
+    const calls = labelReads.length;
+    await expect(readSources(undefined, "different-session")).rejects.toMatchObject({
+      code: "AUTHORIZATION_DENIED",
+    });
+    expect(labelReads).toHaveLength(calls);
     const firstPublication = await confirm(
       "session-material-sources",
       first.preparation,
@@ -2452,6 +3086,8 @@ describe.sequential("工程规则编制会话持久化", () => {
           }),
         };
         const before = await governedReleases();
+        const previousProjectBase = projectBase;
+        const previousScoreBase = scoreBase;
         const frozenTaskBefore = await agentTasks.getTask(next.taskRef);
         projectBase = (await f.store.confirmAndPublish(nextRequest))
           .resultRef as typeof projectBase;
@@ -2485,11 +3121,59 @@ describe.sequential("工程规则编制会话持久化", () => {
           [...before, ...added].map(releaseKey).sort(),
         );
         const scoreRelease = added.find((row) => row.definition_type === "structured-scoring-rule");
-        if (scoreRelease)
+        if (scoreRelease) {
           scoreBase = {
             kind: "knowledge-release",
             reference: versionRef(scoreRelease.release_id, scoreRelease.version_id),
           };
+          const publishedEvent = (
+            await f.fixture.postgres.adminPool.query<{ event_json: unknown }>(
+              "SELECT event_json FROM outbox.events WHERE project_id = $1 AND event_type = 'knowledge.structured-scoring-rule-published.v1' AND event_json->'payload'->'releaseRef' = $2::jsonb",
+              [f.world.projectId, JSON.stringify(scoreBase)],
+            )
+          ).rows[0];
+          expect(publishedEvent).toBeDefined();
+          const event = DomainEventV1Schema.parse(publishedEvent!.event_json);
+          expect(event).toMatchObject({
+            payload: { releaseRef: scoreBase, previousReleaseRef: previousScoreBase },
+          });
+          expect(
+            await runtimeGate(`${prefix}:old-preparation`, previousProjectBase, "preparation"),
+          ).toMatchObject({ ready: false, reasonCode: "scoring-rule-revision-required" });
+          expect(
+            await runtimeGate(`${prefix}:old-inflight`, previousProjectBase, "in-flight"),
+          ).toEqual({ ready: true });
+          expect(
+            await runtimeGate(`${prefix}:new-preparation`, projectBase, "preparation"),
+          ).toEqual({ ready: true });
+          const worker = createPostgresRuntime(f.fixture.postgres.worker);
+          try {
+            const consumer = new PostgresIdempotentConsumer(worker.db);
+            const consume = () =>
+              consumer.consume("project-rule-source-impact", event, (context, registered) =>
+                f.store.recordSourceImpacts(context, registered),
+              );
+            expect(await consume()).toMatchObject({ replayed: false });
+            expect(await consume()).toMatchObject({ replayed: true });
+            const impacts = await f.fixture.runtime.db
+              .selectFrom("business.project_rule_impacts")
+              .select(["reason_code", "severity", "resolution_release_ref"])
+              .where("project_id", "=", f.world.projectId)
+              .where("source_event_id", "=", event.eventId)
+              .execute();
+            expect(impacts.length).toBeGreaterThan(0);
+            expect(
+              impacts.every(
+                (impact) =>
+                  impact.reason_code === "source-changed" &&
+                  impact.severity === "new-preparation" &&
+                  isDeepStrictEqual(impact.resolution_release_ref, projectBase),
+              ),
+            ).toBe(true);
+          } finally {
+            await worker.close();
+          }
+        }
         const verifyId = `${prefix}:verify`;
         const full = await f.scoring.readScoringBaseline({
           projectId: f.world.projectId,

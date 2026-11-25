@@ -1194,6 +1194,74 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
     expect(await reviewAuditCounts(fixture!, projectId)).toEqual(before);
   });
 
+  it.each(["approve-candidate", "return-for-revision"] as const)(
+    "事实候选复核按真实C07决定读取：%s",
+    async (kind) => {
+      const projectId = `project-rule-fact-${kind}`;
+      const authorization = authorizationFor(projectId);
+      const { adapter } = adapterFor(fixture!, authorization);
+      const candidateRef: ContentArtifactRefV1 = {
+        kind: "content-artifact",
+        reference: { entityId: "fact-candidate", versionId: "1" },
+      };
+      const request = requestFor({
+        suffix: `rule-fact-${kind}`,
+        projectId,
+        reviewType: "rule-facts",
+        targetRef: candidateRef,
+        authorization,
+      });
+      const created = await adapter.requestReview(request);
+      if (created.kind !== "succeeded") throw new Error("fact review creation failed");
+      const input = {
+        projectId,
+        actorId: authorization.actorId,
+        requestId: `read-${kind}`,
+        requestedAt: REVIEW_TEST_TIMESTAMP,
+        authorization,
+        reviewTaskRef: created.result.reviewTaskRef,
+        candidateRef,
+      };
+      expect(await adapter.readRuleFactDecision(input)).toEqual({ status: "pending" });
+      expect(await adapter.readAssessmentScoringDecision(input)).toEqual({ status: "unavailable" });
+      const decided = await adapter.decideReview(
+        ReviewDecisionCommandV1Schema.parse({
+          kind: "decide-review",
+          commandId: nextId("fact-decision"),
+          idempotencyKey: nextId("fact-decision-key"),
+          projectId,
+          actorId: authorization.actorId,
+          issuedAt: REVIEW_TEST_TIMESTAMP,
+          authorization,
+          payload: {
+            reviewTaskRef: created.result.reviewTaskRef,
+            targetRef: candidateRef,
+            decision: { reviewType: "rule-facts", kind },
+            reasonCode: "human-fact-review",
+          },
+        }),
+      );
+      if (decided.kind !== "succeeded") throw new Error("fact decision failed");
+      expect(await adapter.readRuleFactDecision(input)).toMatchObject({
+        status: "decided",
+        review: {
+          decision: { reviewType: "rule-facts", kind },
+          reviewDecisionRef: decided.result.reviewDecisionRef,
+          reasonCode: "human-fact-review",
+        },
+      });
+      expect(
+        await adapter.readRuleFactDecision({
+          ...input,
+          candidateRef: {
+            ...candidateRef,
+            reference: { ...candidateRef.reference, versionId: "other" },
+          },
+        }),
+      ).toEqual({ status: "unavailable" });
+    },
+  );
+
   it("reads exact assessment-scoring review facts for C25 without writes or fallback", async () => {
     const projectId = "project-assessment-scoring-decision-read";
     const authorization = authorizationFor(projectId);
@@ -1248,6 +1316,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       actorId: reviewerAuthorization.actorId,
       requestedBy: authorization.actorId,
       requestedAuthorizationContextRef: authorization.authorizationContextRef,
+      reasonCode: expect.any(String),
     });
 
     const revisedCandidateRef: ContentArtifactRefV1 = {
@@ -1295,6 +1364,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       actorId: reviewerAuthorization.actorId,
       requestedBy: authorization.actorId,
       requestedAuthorizationContextRef: authorization.authorizationContextRef,
+      reasonCode: expect.any(String),
     });
     expect(
       await adapter.readAssessmentScoringDecision({

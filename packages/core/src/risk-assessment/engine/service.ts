@@ -16,6 +16,8 @@ import {
   type SpatialScopeRefV1,
   type SourceVersionRefV1,
   type WaitingRefV1,
+  type WorkflowRunRefV1,
+  type ProjectRuleRuntimeCheckSelectionV1,
 } from "@riskflow/contracts/ports";
 import {
   type MonitoringResultV1,
@@ -24,8 +26,14 @@ import {
 } from "../../engineering-data/monitoring/index.js";
 import type { ApplicabilityMetadataSnapshotV1 } from "../../engineering-data/context-source/index.js";
 import type { ForecastRiskStateRequestV1, ForecastRiskStateResultV1 } from "./schema.js";
-import type { AssessmentPreparationSnapshotV1 } from "@riskflow/contracts/workflows";
+import type {
+  AssessmentPreparationSnapshotV1,
+  AssessmentScoringReferences,
+  AssessmentInputSnapshotV3,
+} from "@riskflow/contracts/workflows";
+import type { ProjectRuleRuntimeSnapshotV2 } from "@riskflow/contracts/project-rules";
 import type { EvidenceReference } from "@riskflow/contracts/common";
+import type { TransactionContextV1 } from "../../persistence/index.js";
 import {
   ArtifactReadRequestV1Schema,
   type ArtifactReadHandleV1,
@@ -43,6 +51,7 @@ import {
   structuredScoringRuleDocumentDigest,
   type ApplicableRuleSetDocumentV1,
   type StructuredScoringRuleDocumentV1,
+  type ApplicableRuleSetIncludedMemberV1,
 } from "../../scoring-rules/index.js";
 import {
   RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
@@ -69,6 +78,117 @@ export interface RiskInputFactsReaderV1 {
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   >;
 }
+
+/** C25 在登记输入前冻结规则；端口内部的 C04 预写独立于业务事务。 */
+export interface AssessmentGovernedInputProviderV1 {
+  prepare(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly businessAt: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly preparation: AssessmentPreparationSnapshotV1;
+    readonly applicability: ApplicabilityMetadataSnapshotV1;
+    readonly assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
+    readonly scoringReferences: AssessmentScoringReferences;
+    readonly scoringMembers: readonly ApplicableRuleSetIncludedMemberV1[];
+  }): Promise<
+    | { readonly kind: "prepared"; readonly snapshot: ProjectRuleRuntimeSnapshotV2 }
+    | { readonly kind: "blocked"; readonly reasonCode: string }
+  >;
+  inspect?(input: AssessmentRuleRuntimeInputV1): Promise<{
+    readonly ready: boolean;
+    readonly waitingForFacts?: boolean;
+    readonly constraints?: readonly import("@riskflow/contracts/project-rules").RuleRuntimeConstraintResultV1[];
+  }>;
+  prepareFacts?(input: AssessmentRuleRuntimeInputV1): Promise<AssessmentRuleFactOutcomeV1>;
+  acceptFacts?(
+    input: AssessmentRuleRuntimeInputV1 & {
+      readonly agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1;
+      readonly factSetRef: ContentArtifactRefV1;
+    },
+    transaction: TransactionContextV1,
+  ): Promise<void>;
+  prepareSupplement?(
+    input: AssessmentRuleRuntimeInputV1 & {
+      readonly selections: readonly ProjectRuleRuntimeCheckSelectionV1[];
+    },
+  ): Promise<ContentArtifactRefV1>;
+  acceptSupplement?(
+    input: AssessmentRuleRuntimeInputV1 & {
+      readonly supplementRef: ContentArtifactRefV1;
+    },
+    transaction: TransactionContextV1,
+  ): Promise<void>;
+}
+
+export type AssessmentRuleFactOutcomeV1 =
+  | { readonly kind: "not-required" }
+  | {
+      readonly kind: "task";
+      readonly agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1;
+      readonly status: "waiting" | "completed" | "failed";
+      readonly factSetRef?: ContentArtifactRefV1;
+      readonly resultRef?: import("@riskflow/contracts/ports").AgentTaskResultRefV1;
+    };
+
+export interface AssessmentRuleRuntimeInputV1 {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestId: string;
+  readonly requestedAt: string;
+  readonly authorization: AuthorizationContextV1;
+  readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
+  readonly inputSnapshot: AssessmentInputSnapshotV3;
+  readonly preparation: AssessmentPreparationSnapshotV1;
+  readonly execution: AssessmentRuleExecutionV1;
+}
+
+/** 由图从已提交游标传入的内部调用上下文，不属于HTTP命令载荷。 */
+export interface AssessmentRuleExecutionV1 {
+  readonly runRef: WorkflowRunRefV1;
+  readonly projectRuleSupplementRef?: ContentArtifactRefV1;
+  readonly ruleFactSetRef?: ContentArtifactRefV1;
+  readonly ruleFactTaskRef?: import("@riskflow/contracts/ports").AgentTaskRefV1;
+}
+
+export type AssessmentRuleAwarePortV1 = Omit<RiskAssessmentPortV1, "evaluate" | "scoring"> & {
+  prepareRuleFacts?(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution: AssessmentRuleExecutionV1,
+  ): Promise<AssessmentRuleFactOutcomeV1>;
+  acceptRuleFacts?(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution: AssessmentRuleExecutionV1,
+    agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1,
+    factSetRef: ContentArtifactRefV1,
+    transaction: TransactionContextV1,
+  ): Promise<void>;
+  inspectRules?(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution: AssessmentRuleExecutionV1,
+  ): Promise<{ readonly ready: boolean; readonly waitingForFacts?: boolean }>;
+  prepareRuleSupplement?(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution: AssessmentRuleExecutionV1,
+    selections: readonly ProjectRuleRuntimeCheckSelectionV1[],
+  ): Promise<ContentArtifactRefV1>;
+  acceptRuleSupplement?(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution: AssessmentRuleExecutionV1,
+    supplementRef: ContentArtifactRefV1,
+    transaction: TransactionContextV1,
+  ): Promise<void>;
+  evaluate(
+    command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
+    execution?: AssessmentRuleExecutionV1,
+  ): ReturnType<RiskAssessmentPortV1["evaluate"]>;
+  scoring?(
+    command: Parameters<NonNullable<RiskAssessmentPortV1["scoring"]>>[0],
+    execution?: AssessmentRuleExecutionV1,
+  ): ReturnType<NonNullable<RiskAssessmentPortV1["scoring"]>>;
+};
 
 export interface AssessmentPreparationContextReaderV1 {
   readAssessmentPreparationContext(input: {
@@ -105,6 +225,27 @@ export interface AssessmentPreparationContextReaderV1 {
   >;
 }
 
+/** C25 按实际业务事实读取工程规则依据，后继模块不自行定位运行。 */
+export interface AssessmentProjectRuleBasisReaderV1 {
+  readProjectRuleBasis(input: {
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
+    readonly assessmentRecordRef?: import("@riskflow/contracts/ports").RiskAssessmentRecordRefV1;
+  }): Promise<import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined>;
+}
+
+export interface AssessmentProjectRuleConstraintReaderV1 {
+  readProjectRuleConstraints(
+    input: Parameters<AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]>[0] & {
+      readonly basis: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1;
+    },
+  ): Promise<readonly import("@riskflow/contracts/project-rules").RuleRuntimeConstraintResultV1[]>;
+}
+
 /** C25 owns the exact frozen assessment input; C29 consumes only this projection. */
 export interface AssessmentInputSnapshotReaderV1 {
   readInputSnapshot(input: {
@@ -123,6 +264,7 @@ export interface AssessmentInputSnapshotReaderV1 {
         readonly basisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
         readonly targetReleaseRef: KnowledgeReleaseRefV1;
         readonly targetContentDigest: string;
+        readonly projectRuleBasis?: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1;
       }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   >;

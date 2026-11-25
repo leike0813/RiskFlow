@@ -11,6 +11,12 @@ import {
 import { readSourceOriginalBytes, sourceOriginalPath, submitQuery } from "../api/client.js";
 import { useEngineering } from "../api/engineering.js";
 import type { KindRef } from "../api/operations.js";
+import type { MaterialOriginalRefV1 } from "@riskflow/contracts/common";
+import {
+  readMaterialDocument,
+  readMaterialOriginalBytes,
+  materialDocumentPath,
+} from "../api/materials";
 import "./DocumentOriginalView.css";
 
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -59,6 +65,8 @@ function PdfOriginal({
     setSearchParams(query, { replace: true });
   }, [document, page, searchParams, setSearchParams]);
   useEffect(() => {
+    setError(false);
+    setDocument(undefined);
     const task = getDocument({
       data: bytes.slice(),
       cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
@@ -188,22 +196,28 @@ function PdfOriginal({
 
 export function DocumentOriginalView({
   sourceVersionRef,
+  materialOriginalRef,
   initialPage,
   highlight,
-}: {
-  readonly sourceVersionRef: KindRef;
+}: (
+  | { readonly sourceVersionRef: KindRef; readonly materialOriginalRef?: never }
+  | { readonly materialOriginalRef: MaterialOriginalRefV1; readonly sourceVersionRef?: never }
+) & {
   readonly initialPage?: number | undefined;
   readonly highlight?: OriginalHighlight | undefined;
 }) {
   const { selector } = useEngineering();
-  const [info, setInfo] = useState<SourceOriginalInfoV1>();
+  const [info, setInfo] =
+    useState<
+      Pick<SourceOriginalInfoV1, "sourceName" | "originalFileName" | "byteLength" | "previewKind">
+    >();
   const [url, setUrl] = useState<string>();
   const [text, setText] = useState<string>();
   const [error, setError] = useState<string>();
   const [imageZoom, setImageZoom] = useState(1);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array>();
   useEffect(() => {
-    if (selector.projectId === null) return;
+    if (!materialOriginalRef && (selector.projectId === null || !sourceVersionRef)) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     setInfo(undefined);
@@ -212,24 +226,55 @@ export function DocumentOriginalView({
     setError(undefined);
     setPdfBytes(undefined);
     void (async () => {
-      const value = SourceOriginalInfoV1Schema.parse(
-        await submitQuery({
-          projectId: selector.projectId!,
-          branch: "engineering-data.source-original-read",
-          sourceVersionRefs: [sourceVersionRef as SourceVersionRefV1],
-          payload: { sourceVersionRef },
-          signal: controller.signal,
-        }),
-      );
+      const publicMetadata = materialOriginalRef
+        ? await readMaterialDocument(
+            materialOriginalRef.reference.entityId,
+            materialOriginalRef.reference.versionId,
+            { kind: "metadata" },
+            controller.signal,
+          )
+        : undefined;
+      if (materialOriginalRef && publicMetadata?.kind !== "metadata")
+        throw new Error("CONTRACT_INVALID");
+      const value =
+        publicMetadata?.kind === "metadata"
+          ? {
+              sourceName: publicMetadata.metadata.name,
+              originalFileName: publicMetadata.original.fileName,
+              byteLength: publicMetadata.original.byteLength,
+              previewKind:
+                publicMetadata.original.mediaType === "application/pdf"
+                  ? ("pdf" as const)
+                  : publicMetadata.original.mediaType.startsWith("image/")
+                    ? ("image" as const)
+                    : publicMetadata.original.mediaType.startsWith("text/")
+                      ? ("text" as const)
+                      : ("download" as const),
+            }
+          : SourceOriginalInfoV1Schema.parse(
+              await submitQuery({
+                projectId: selector.projectId!,
+                branch: "engineering-data.source-original-read",
+                sourceVersionRefs: [sourceVersionRef as SourceVersionRefV1],
+                payload: { sourceVersionRef },
+                signal: controller.signal,
+              }),
+            );
       controller.signal.throwIfAborted();
       setInfo(value);
       if (value.previewKind === "download") return;
-      const blob = await readSourceOriginalBytes({
-        projectId: selector.projectId!,
-        sourceId: sourceVersionRef.reference.entityId,
-        versionId: sourceVersionRef.reference.versionId,
-        signal: controller.signal,
-      });
+      const blob = materialOriginalRef
+        ? await readMaterialOriginalBytes(
+            materialOriginalRef.reference.entityId,
+            materialOriginalRef.reference.versionId,
+            controller.signal,
+          )
+        : await readSourceOriginalBytes({
+            projectId: selector.projectId!,
+            sourceId: sourceVersionRef!.reference.entityId,
+            versionId: sourceVersionRef!.reference.versionId,
+            signal: controller.signal,
+          });
       controller.signal.throwIfAborted();
       if (value.previewKind === "pdf") {
         const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -254,11 +299,18 @@ export function DocumentOriginalView({
     };
   }, [
     selector.projectId,
-    sourceVersionRef.reference.entityId,
-    sourceVersionRef.reference.versionId,
+    sourceVersionRef?.reference.entityId,
+    sourceVersionRef?.reference.versionId,
+    materialOriginalRef?.reference.entityId,
+    materialOriginalRef?.reference.versionId,
   ]);
-  const href =
-    selector.projectId === null
+  const href = materialOriginalRef
+    ? materialDocumentPath(
+        materialOriginalRef.reference.entityId,
+        materialOriginalRef.reference.versionId,
+        { kind: "original" },
+      )
+    : selector.projectId === null || !sourceVersionRef
       ? undefined
       : `${sourceOriginalPath(selector.projectId, sourceVersionRef.reference.entityId, sourceVersionRef.reference.versionId)}?disposition=attachment`;
   return (

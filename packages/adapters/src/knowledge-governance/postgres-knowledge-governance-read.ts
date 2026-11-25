@@ -99,6 +99,60 @@ export class PostgresMaterialPublicationReaderV1 implements MaterialPublicationL
     return this.#read(materialId);
   }
 
+  /** 材料共享只核验精确已登记来源，正文权限由材料共享协调者另行裁决。 */
+  async readPublishedArtifactReleases(input: {
+    readonly projectId: string;
+    readonly artifactRef: import("@riskflow/contracts/ports").ContentArtifactRefV1;
+    readonly transaction?: TransactionContextV1;
+  }): Promise<readonly KnowledgeReleaseRefV1[]> {
+    const at = this.now();
+    const rows = await sql<{ release_id: string; version_id: string }>`
+      SELECT r.release_id, r.version_id
+      FROM business.knowledge_revisions v
+      JOIN business.knowledge_releases r ON r.project_id = v.project_id
+        AND r.revision_id = v.revision_id AND r.revision_version_id = v.version_id
+      WHERE v.project_id = ${input.projectId}
+        AND v.candidate_artifact_entity_id = ${input.artifactRef.reference.entityId}
+        AND v.candidate_artifact_version_id = ${input.artifactRef.reference.versionId}
+        AND v.definition_type <> 'material-publication'
+        AND r.effective_from <= ${at} AND r.recorded_at <= ${at}
+        AND NOT EXISTS (SELECT 1 FROM business.knowledge_release_decisions d
+          WHERE d.project_id = r.project_id AND d.release_id = r.release_id
+            AND d.release_version_id = r.version_id AND d.decision = 'deactivated'
+            AND d.occurred_at <= ${at} AND d.recorded_at <= ${at})
+      ORDER BY r.release_id, r.version_id LIMIT 51
+    `.execute(input.transaction ? getPostgresTransaction(input.transaction) : this.db);
+    if (rows.rows.length > 50) throw new MaterialError("BUSINESS_BLOCKED");
+    return rows.rows.map((row) =>
+      KnowledgeReleaseRefV1Schema.parse({
+        kind: "knowledge-release",
+        reference: { entityId: row.release_id, versionId: row.version_id },
+      }),
+    );
+  }
+
+  async areReleasesActive(input: {
+    readonly projectId: string;
+    readonly releaseRefs: readonly KnowledgeReleaseRefV1[];
+    readonly transaction?: TransactionContextV1;
+  }) {
+    if (input.releaseRefs.length === 0 || input.releaseRefs.length > 50) return false;
+    const refs = input.releaseRefs.map((reference) => KnowledgeReleaseRefV1Schema.parse(reference));
+    const at = this.now();
+    const rows = await sql<{ release_id: string; version_id: string }>`
+      SELECT r.release_id, r.version_id FROM business.knowledge_releases r
+      WHERE r.project_id = ${input.projectId}
+        AND (r.release_id, r.version_id) IN (${sql.join(refs.map((ref) => sql`(${ref.reference.entityId}, ${ref.reference.versionId})`))})
+        AND r.effective_from <= ${at} AND r.recorded_at <= ${at}
+        AND NOT EXISTS (SELECT 1 FROM business.knowledge_release_decisions d
+          WHERE d.project_id = r.project_id AND d.release_id = r.release_id
+            AND d.release_version_id = r.version_id AND d.decision = 'deactivated'
+            AND d.occurred_at <= ${at} AND d.recorded_at <= ${at})
+      LIMIT 51
+    `.execute(input.transaction ? getPostgresTransaction(input.transaction) : this.db);
+    return rows.rows.length === refs.length;
+  }
+
   readPublicationForOriginal(materialId: string, originalRef: MaterialOriginalRefV1) {
     return this.#read(materialId, MaterialOriginalRefV1Schema.parse(originalRef));
   }
@@ -1136,14 +1190,17 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
               ...(names.get(member.rule.indicatorItem) === undefined
                 ? {}
                 : { indicatorName: names.get(member.rule.indicatorItem) }),
-              binding: "kind" in member.binding ? (() => {
-                const { sources: _sources, ...binding } = member.binding;
-                void _sources;
-                return binding;
-              })() : {
-                sourceVersionRef: member.binding.sourceVersionRef,
-                evidenceReferences: member.binding.evidenceReferences,
-              },
+              binding:
+                "kind" in member.binding
+                  ? (() => {
+                      const { sources: _sources, ...binding } = member.binding;
+                      void _sources;
+                      return binding;
+                    })()
+                  : {
+                      sourceVersionRef: member.binding.sourceVersionRef,
+                      evidenceReferences: member.binding.evidenceReferences,
+                    },
             })),
           });
         }

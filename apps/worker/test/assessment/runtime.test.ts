@@ -24,7 +24,7 @@ import {
   StateGraph,
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
@@ -1096,6 +1096,10 @@ interface AssessmentGraphHarnessV1 {
   runResultBody(runRef: WorkflowRunRefV1): Promise<WorkflowGraphRunResultV1>;
   checkpointState(threadId: string): Promise<AssessmentGraphStateV1>;
   checkpointConfig(threadId: string): LangGraphRunnableConfig;
+  putRuleSupplement(
+    id: string,
+    purposeCode?: string,
+  ): Promise<ReturnType<typeof ContentArtifactRefV1Schema.parse>>;
   close(): Promise<void>;
 }
 
@@ -1283,6 +1287,35 @@ const startHarness = async (): Promise<AssessmentGraphHarnessV1> => {
         return parsed.data;
       },
       checkpointConfig,
+      async putRuleSupplement(
+        id,
+        purposeCode = "knowledge-modeling.project-rule-runtime-supplement",
+      ) {
+        const result = await artifactStore!.put(
+          {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            artifactId: id,
+            projectId: PROJECT_ID,
+            actorId: ACTOR_ID,
+            issuedAt: now().toISOString(),
+            authorization: AUTHORIZATION,
+            requiredCapability: AUTHORIZATION.grantedCapabilities[0]!,
+            artifactKind: "content",
+            purposeCode,
+            mediaType: "application/json",
+            parentArtifactRefs: [],
+            evidenceReferences: [],
+            additionalSpatialScopeRefs: [],
+            additionalSourceAccessGrantRefs: [],
+          },
+          (async function* () {
+            yield Buffer.from(JSON.stringify({ synthetic: true, id }));
+          })(),
+        );
+        return ContentArtifactRefV1Schema.parse(result.artifactRef);
+      },
       async close() {
         await checkpointer?.end().catch(() => undefined);
         await artifactStore?.close().catch(() => undefined);
@@ -1667,6 +1700,235 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
       expect(harness.world.calls.prepare).toHaveLength(0);
     },
   );
+  it.each(["none", "transaction", "checkpoint"])(
+    "评估核查补录原子接纳并沿原运行恢复；故障=%s",
+    async (failureMode) => {
+      resetWorld();
+      const riskAssessment = harness.composition.ports.riskAssessment;
+      const previous = {
+        inspectRules: riskAssessment.inspectRules,
+        prepareRuleSupplement: riskAssessment.prepareRuleSupplement,
+        acceptRuleSupplement: riskAssessment.acceptRuleSupplement,
+      };
+      const supplementRef = await harness.putRuleSupplement(
+        `synthetic-ra-supplement-${failureMode}`,
+      );
+      const accepts = vi.fn(async () => {
+        if (failureMode === "transaction" && accepts.mock.calls.length === 1)
+          throw new Error("synthetic acceptance rollback");
+        if (failureMode === "checkpoint" && accepts.mock.calls.length === 1)
+          harness.failNextCheckpointAt("A3");
+      });
+      riskAssessment.inspectRules = async (_command, execution) => ({
+        ready: execution.projectRuleSupplementRef !== undefined,
+      });
+      riskAssessment.prepareRuleSupplement = async () => supplementRef;
+      riskAssessment.acceptRuleSupplement = accepts;
+      try {
+        const inputs = entryInputsFor(`rule-supplement-${failureMode}`);
+        const scope = harness.scope({
+          entryMode: "assess",
+          frozenRefs: inputs.frozenRefs,
+          riskRecordRef: inputs.riskInput,
+        });
+        const command = harness.startCommand({
+          scope,
+          entryMode: "assess",
+          overrides: {
+            spatialScopeRef: SPATIAL_SCOPE_REF,
+            applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+            monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+            acceptedRiskRecordRef: inputs.riskInput,
+          },
+        });
+        const waiting = await harness.runtime.start(command);
+        expect(waiting).toMatchObject({
+          status: "waiting",
+          stage: "A3",
+          lastWaitingRef: { kind: "project-rule-check" },
+        });
+        expect(harness.world.calls.evaluate).toHaveLength(0);
+        const resume = {
+          ...command,
+          commandId: `${command.commandId}:rule-resume`,
+          idempotencyKey: `${command.idempotencyKey}:rule-resume`,
+          issuedInvocationId: `${command.issuedInvocationId}:rule-resume`,
+          expectedRunVersionId: waiting.runVersionId,
+          resumeCause: {
+            kind: "project-rule-checks-ready",
+            selections: [
+              {
+                requiredManifestRef: supplementRef,
+                ruleRef: versionRef("synthetic-ra-rule"),
+                checkRefs: [versionRef("synthetic-ra-check")],
+              },
+            ],
+          },
+        };
+        if (failureMode === "none") {
+          const getState = harness.graph.getState.bind(harness.graph);
+          const forged = vi.spyOn(harness.graph, "getState").mockImplementation(async (config) => {
+            const original = (await getState(config)) as { values: Record<string, unknown> };
+            return {
+              ...original,
+              values: { ...original.values, projectRuleSupplementRef: supplementRef },
+            };
+          });
+          try {
+            await expect(
+              harness.runtime.resume({
+                ...resume,
+                commandId: `${resume.commandId}:forged`,
+                idempotencyKey: `${resume.idempotencyKey}:forged`,
+              }),
+            ).rejects.toMatchObject({ error: { code: "CHECKPOINT_INCONSISTENT" } });
+            expect(accepts).not.toHaveBeenCalled();
+            expect(
+              (await harness.latestState(scope.runRef))?.state.projectRuleSupplementRef,
+            ).toBeUndefined();
+          } finally {
+            forged.mockRestore();
+          }
+        }
+        if (failureMode !== "none") {
+          await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+            error: { retryable: true },
+          });
+          expect((await harness.latestState(scope.runRef))?.state.projectRuleSupplementRef).toEqual(
+            failureMode === "transaction" ? undefined : supplementRef,
+          );
+          if (failureMode === "transaction") {
+            const receipts = await harness.app.db
+              .selectFrom("business.command_receipts")
+              .selectAll()
+              .where("project_id", "=", PROJECT_ID)
+              .where("command_kind", "=", "assessment-graph.rule-supplement")
+              .execute();
+            expect(
+              receipts.filter((receipt) => receipt.run_id === scope.runRef.reference.entityId),
+            ).toHaveLength(0);
+            expect(harness.world.calls.evaluate).toHaveLength(0);
+          }
+        }
+        expect(await harness.runtime.resume(resume)).toMatchObject({ status: "completed" });
+        expect(accepts).toHaveBeenCalledTimes(failureMode === "transaction" ? 2 : 1);
+        expect(harness.world.calls.prepare).toHaveLength(1);
+        expect((await harness.latestState(scope.runRef))?.state.projectRuleSupplementRef).toEqual(
+          supplementRef,
+        );
+        const before = await harness.rows(scope.runRef);
+        expect(await harness.runtime.resume(resume)).toMatchObject({ status: "completed" });
+        expect(await harness.rows(scope.runRef)).toEqual(before);
+      } finally {
+        Object.assign(riskAssessment, previous);
+      }
+    },
+    120_000,
+  );
+
+  it.each(["none", "transaction", "checkpoint"])(
+    "评估事实在原事务接纳并恢复同一任务；故障=%s",
+    async (failureMode) => {
+      resetWorld();
+      const riskAssessment = harness.composition.ports.riskAssessment;
+      const previous = {
+        inspectRules: riskAssessment.inspectRules,
+        prepareRuleFacts: riskAssessment.prepareRuleFacts,
+        acceptRuleFacts: riskAssessment.acceptRuleFacts,
+      };
+      const taskRef = AgentTaskRefV1Schema.parse({
+        ...scoringTaskRefOf(`facts-${failureMode}`),
+        taskType: "rule-fact-extraction",
+      });
+      const factSetRef = await harness.putRuleSupplement(
+        `synthetic-facts-${failureMode}`,
+        "knowledge-modeling.rule-runtime-facts",
+      );
+      let available = false;
+      const accepts = vi.fn(async () => {
+        if (failureMode === "transaction" && accepts.mock.calls.length === 1)
+          throw new Error("synthetic fact acceptance failure");
+        if (failureMode === "checkpoint" && accepts.mock.calls.length === 1)
+          harness.failNextCheckpointAt("A3");
+      });
+      riskAssessment.prepareRuleFacts = async () => ({
+        kind: "task",
+        agentTaskRef: taskRef,
+        status: "waiting",
+        ...(available ? { factSetRef } : {}),
+      });
+      riskAssessment.inspectRules = async (_command, execution) => ({
+        ready: execution.ruleFactSetRef !== undefined,
+        waitingForFacts: true,
+      });
+      riskAssessment.acceptRuleFacts = accepts;
+      try {
+        const inputs = entryInputsFor(`rule-facts-${failureMode}`);
+        const scope = harness.scope({
+          entryMode: "assess",
+          frozenRefs: inputs.frozenRefs,
+          riskRecordRef: inputs.riskInput,
+        });
+        const command = harness.startCommand({
+          scope,
+          entryMode: "assess",
+          overrides: {
+            spatialScopeRef: SPATIAL_SCOPE_REF,
+            applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+            monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+            acceptedRiskRecordRef: inputs.riskInput,
+          },
+        });
+        const waiting = await harness.runtime.start(command);
+        expect(waiting).toMatchObject({
+          status: "waiting",
+          stage: "A3",
+          lastWaitingRef: { kind: "agent-task", agentTaskRef: taskRef },
+        });
+        expect((await harness.latestState(scope.runRef))?.state.ruleFactTaskRef).toEqual(taskRef);
+        expect(harness.world.calls.evaluate).toHaveLength(0);
+        available = true;
+        const resume = {
+          ...command,
+          commandId: `${command.commandId}:facts`,
+          idempotencyKey: `${command.idempotencyKey}:facts`,
+          issuedInvocationId: `${command.issuedInvocationId}:facts`,
+          expectedRunVersionId: waiting.runVersionId,
+          resumeCause: { kind: "rule-facts-available", agentTaskRef: taskRef, factSetRef },
+        };
+        if (failureMode !== "none") {
+          await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+            error: { retryable: true },
+          });
+          expect((await harness.latestState(scope.runRef))?.state.ruleFactSetRef).toEqual(
+            failureMode === "transaction" ? undefined : factSetRef,
+          );
+          if (failureMode === "transaction") {
+            const rows = await harness.app.db
+              .selectFrom("business.command_receipts")
+              .selectAll()
+              .where("project_id", "=", PROJECT_ID)
+              .where("command_kind", "=", "assessment-graph.rule-facts")
+              .execute();
+            expect(
+              rows.filter((row) => row.run_id === scope.runRef.reference.entityId),
+            ).toHaveLength(0);
+          }
+        }
+        expect(await harness.runtime.resume(resume)).toMatchObject({ status: "completed" });
+        expect(accepts).toHaveBeenCalledTimes(failureMode === "transaction" ? 2 : 1);
+        expect((await harness.latestState(scope.runRef))?.state.ruleFactSetRef).toEqual(factSetRef);
+        const before = await harness.rows(scope.runRef);
+        expect(await harness.runtime.resume(resume)).toMatchObject({ status: "completed" });
+        expect(await harness.rows(scope.runRef)).toEqual(before);
+        expect(harness.world.calls.prepare).toHaveLength(1);
+      } finally {
+        Object.assign(riskAssessment, previous);
+      }
+    },
+    120_000,
+  );
+
   it("评分配置未齐保持等待，精确准备引用补齐后续办且不重复冻结资料", async () => {
     resetWorld({ basisResolution: "missing-configuration" });
     const inputs = entryInputsFor("business-preparation");
@@ -1762,11 +2024,24 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     });
     const cursor = await harness.latestState(scope.runRef);
     expect(cursor?.state.stage).toBe("A2");
-    const resumed = await harness.runtime.resume({
-      ...command,
-      expectedRunVersionId: cursor!.state.runVersionId,
-      resumeCause: { kind: "user-confirmed" },
-    });
+    // 固定提交后检查点仍落后一阶段，避免异步落盘时序掩盖重复执行。
+    const getState = harness.graph.getState.bind(harness.graph);
+    const laggingCheckpoint = vi
+      .spyOn(harness.graph, "getState")
+      .mockImplementation(async (config) => {
+        const snapshot = (await getState(config)) as { values: Record<string, unknown> };
+        return { ...snapshot, values: { ...snapshot.values, stage: "A1" } };
+      });
+    let resumed: AssessmentRunOutcomeV1;
+    try {
+      resumed = await harness.runtime.resume({
+        ...command,
+        expectedRunVersionId: cursor!.state.runVersionId,
+        resumeCause: { kind: "user-confirmed" },
+      });
+    } finally {
+      laggingCheckpoint.mockRestore();
+    }
     expect(resumed.status, JSON.stringify(resumed)).toBe("completed");
     expect(harness.world.calls.basisResolve).toHaveLength(1);
     expect(harness.world.calls.freeze).toHaveLength(1);

@@ -1,5 +1,26 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import {
+  IdentificationInputSnapshotRefV1Schema,
+  WorkflowRunRefV1Schema,
+  ProjectRuleExecutionBasisV1Schema,
+} from "../../../packages/contracts/dist/ports/index.js";
+import { identificationGraphReadInvocationIdV1 } from "../../../packages/adapters/dist/identification/graph/index.js";
+import {
+  canonicalJson,
+  sha256CanonicalJson,
+} from "../../../packages/core/dist/persistence/index.js";
+import { ArtifactPutCommandV1Schema } from "../../../packages/core/dist/artifacts/index.js";
+import {
+  evaluateRuleRuntimeConstraints,
+  prepareRuleRuntimeFactManifest,
+} from "../../../packages/core/dist/project-rules/index.js";
 import { createDeploymentResponseModelStepV1 } from "./response-model-step.mjs";
+import { checkDeploymentRuleFactSourcesV1 } from "./project-rules.mjs";
+import {
+  createDeploymentGovernedRuleRuntimeV2,
+  createDeploymentRuleTargetReaderV2,
+} from "./identification.mjs";
 
 import { createAssessmentGraphComposition } from "../../../apps/worker/dist/index.js";
 import { createPostgresRiskAssessmentEngine } from "../../../packages/adapters/dist/risk-assessment/engine/index.js";
@@ -43,6 +64,7 @@ import {
   CalibrationInputSnapshotRefV1Schema,
   CalibrationSuggestionRefV1Schema,
   ContentArtifactRefV1Schema,
+  ModuleErrorV1Schema,
   DeviationRecordRefV1Schema,
   KnowledgeQueryResultRefV1Schema,
   KnowledgeReleaseRefV1Schema,
@@ -68,6 +90,564 @@ const requiredMethod = (value, name, method) => {
 
 const sameRef = (left, right) =>
   left?.entityId === right?.entityId && left?.versionId === right?.versionId;
+
+/** C25冻结规则与原评分成员；C04预写在C25登记事务之前完成。 */
+export const createProjectRuleReportBasisReaderV1 = ({
+  assessment,
+  identification,
+  ruleStore,
+  authorize,
+}) => ({
+  async read(input) {
+    const bases = new Map();
+    const visited = new Set();
+    const blocked = (reason) => {
+      throw ModuleErrorV1Schema.parse({
+        code: "BUSINESS_BLOCKED",
+        category: "business-blocked",
+        retryable: false,
+        stageCode: "projection.report-rule-basis",
+        causalRunId: input.requestId,
+        occurredAt: input.requestedAt,
+        blockerKind: reason,
+        blockerRef: input.factRef,
+      });
+    };
+    const issue = (branch, invocationId) =>
+      authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        branch,
+        invocationId,
+        requestedSpatialScopeRefs: input.authorization.spatialScopeRefs,
+        requestedSourceVersionRefs: [],
+      });
+    const add = (basis) => {
+      const parsed = ProjectRuleExecutionBasisV1Schema.parse(basis);
+      bases.set(canonicalJson(parsed), parsed);
+      if (bases.size > 256) blocked("report-rule-basis-overflow");
+    };
+    const visit = async (ref) => {
+      const key = canonicalJson(ref);
+      if (visited.has(key)) return;
+      visited.add(key);
+      const requestId = `${input.requestId}:origin:${visited.size}`;
+      if (ref.kind === "standardized-risk-record") {
+        const authorization = await issue("risk-identification.record-read", requestId);
+        const read = await identification.readers.riskIdentification.read({
+          kind: "record-read",
+          queryId: requestId,
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          authorization,
+          payload: { riskRecordRef: ref },
+        });
+        if (read.kind !== "succeeded") throw read.error;
+        const origin = await identification.compositions.candidate.adapter.readRecordOrigin({
+          projectId: input.projectId,
+          riskRecordRef: ref,
+        });
+        if (!origin) blocked("report-identification-origin-missing");
+        const inputSnapshotRef = IdentificationInputSnapshotRefV1Schema.parse(
+          origin.inputSnapshotRef,
+        );
+        const identificationRunRef = WorkflowRunRefV1Schema.parse(origin.identificationRunRef);
+        const contextId = identificationGraphReadInvocationIdV1({
+          operation: "context-input",
+          projectId: input.projectId,
+          targetId: `${inputSnapshotRef.reference.entityId}@${inputSnapshotRef.reference.versionId}`,
+        });
+        const runId = identificationGraphReadInvocationIdV1({
+          operation: "run-state",
+          projectId: input.projectId,
+          targetId: identificationRunRef.reference.entityId,
+        });
+        const basis = await identification.compositions.graph.adapter.readProjectRuleBasis({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          inputSnapshotRef,
+          identificationRunRef,
+          riskRecordRef: ref,
+          authorization: await issue("risk-identification.run-read", contextId),
+          runAuthorization: await issue("risk-identification.run-read", runId),
+        });
+        if (!basis) blocked("report-identification-basis-not-committed");
+        add(basis);
+      } else if (
+        ref.kind === "risk-assessment-record" ||
+        ref.kind === "assessment-input-snapshot"
+      ) {
+        const authorization = await issue("risk-assessment.read-input-snapshot", requestId);
+        const origin = await assessment.riskAssessment.readProjectRuleReportBasis({
+          ...input,
+          requestId,
+          authorization,
+          factRef: ref,
+        });
+        add(origin.basis);
+        if (origin.riskInput?.kind === "standardized-risk-record") await visit(origin.riskInput);
+      } else if (ref.kind === "warning-record") {
+        const authorization = await issue("warning-response.read", requestId);
+        const read = await assessment.warning.read({
+          kind: "read",
+          queryId: requestId,
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          authorization,
+          payload: { operation: "warning-read", warningRecordRef: ref },
+        });
+        if (read.kind !== "succeeded") throw read.error;
+        if (read.result.kind !== "warning-read") blocked("report-warning-origin-missing");
+        await visit(read.result.assessmentRecordRef);
+      } else if (ref.kind === "response-recommendation") {
+        const refs = await assessment.recommendation.readRuleAssessmentRefs({
+          ...input,
+          invocationId: requestId,
+          authorization: await issue("warning-response.read", requestId),
+          responseRecommendationRef: ref,
+        });
+        if (!refs) blocked("report-recommendation-origin-missing");
+        for (const upstream of refs) await visit(upstream);
+      } else if (ref.kind === "deviation-record" || ref.kind === "calibration-suggestion") {
+        const origin = await assessment.calibration.readProjectRuleBasis({
+          ...input,
+          invocationId: requestId,
+          authorization: await issue("warning-response.read", requestId),
+          factRef: ref,
+        });
+        if (!origin) blocked("report-calibration-origin-missing");
+        if (origin.basis) add(origin.basis);
+        await visit(origin.inputSnapshotRef);
+      } else blocked("report-rule-origin-unsupported");
+    };
+    await visit(input.factRef);
+    const result = [];
+    for (const basis of bases.values()) {
+      const requestId = `${input.requestId}:status:${result.length}`;
+      result.push({
+        basis,
+        status: await ruleStore.readExecutionBasisStatus({
+          ...input,
+          requestId,
+          basis,
+          authorization: await issue("knowledge-modeling.governance-read", requestId),
+        }),
+      });
+    }
+    return result;
+  },
+});
+
+export const createAssessmentGovernedInputProviderV1 = ({
+  ruleStore,
+  artifactStore,
+  authorize,
+  validateTarget,
+  tasks,
+  factRuntime,
+  policies,
+}) => {
+  const runtime = () =>
+    createDeploymentGovernedRuleRuntimeV2({ ruleStore, artifactStore, authorize, validateTarget });
+  const runtimeInput = (input) => ({
+    ...input,
+    snapshot: input.inputSnapshot,
+    riskInput: input.preparation.riskInput,
+    spatialScopeRefs: [input.preparation.spatialScopeRef],
+    ...(input.execution.projectRuleSupplementRef
+      ? { projectRuleSupplementRef: input.execution.projectRuleSupplementRef }
+      : {}),
+  });
+  const factTask = async (input, reference = input.execution.ruleFactTaskRef) => {
+    const task = reference && (await tasks?.getTask(reference));
+    if (
+      !task ||
+      !isDeepStrictEqual(task.envelope.agentTaskRef, reference) ||
+      !isDeepStrictEqual(task.state.agentTaskRef, reference) ||
+      task.envelope.projectId !== input.projectId ||
+      task.envelope.actorId !== input.inputSnapshot.createdBy ||
+      task.envelope.taskType !== "rule-fact-extraction" ||
+      !isDeepStrictEqual(task.envelope.parentRunRef, input.execution.runRef)
+    )
+      throw new TypeError("RULE_FACT_TASK_BINDING_MISMATCH");
+    return task;
+  };
+  const selectedFacts = (task) =>
+    task.state.status === "completed" && task.state.resultRef?.status === "completed"
+      ? task.state.resultRef.incrementRef
+      : task.state.status === "waiting-user-confirmation"
+        ? task.execution?.partialResultRef
+        : undefined;
+  const readFacts = async (input, reference, accept = false) => {
+    const task = await factTask(input);
+    const runtime = factRuntime?.();
+    if (!runtime?.ready) throw new TypeError("RULE_FACT_RUNTIME_UNAVAILABLE");
+    const readerAuthorization = await authorize({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      invocationId: `${input.requestId}:fact-reader`,
+      branch: "knowledge-modeling.governance-read",
+      requestedAt: input.requestedAt,
+      requestedSpatialScopeRefs: [input.preparation.spatialScopeRef],
+      requestedSourceVersionRefs: [],
+    });
+    const reader = { actorId: input.actorId, authorization: readerAuthorization };
+    const read = await runtime.facts[accept ? "readAcceptedFactSet" : "loadFactSet"](
+      task,
+      reference,
+      reader,
+    );
+    if (
+      !isDeepStrictEqual(read.manifest.inputSnapshotRef, input.inputSnapshotRef) ||
+      !isDeepStrictEqual(read.manifest.projectRuleSnapshot, input.inputSnapshot.projectRuleSnapshot)
+    )
+      throw new TypeError("RULE_FACT_MANIFEST_BINDING_MISMATCH");
+    if (!accept)
+      await checkDeploymentRuleFactSourcesV1({
+        runtime,
+        task,
+        reader,
+        manifest: read.manifest,
+        requirements: read.manifest.requirements,
+        facts: read.factSet.facts,
+      });
+    return read;
+  };
+  return {
+    async prepareFacts(input) {
+      let agentTaskRef = input.execution.ruleFactTaskRef;
+      if (!agentTaskRef) {
+        const readId = `${input.requestId}:fact-rules`;
+        const authorization = await authorize({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          invocationId: readId,
+          branch: "knowledge-modeling.governance-read",
+          requestedAt: input.requestedAt,
+          requestedSpatialScopeRefs: [input.preparation.spatialScopeRef],
+          requestedSourceVersionRefs: [],
+        });
+        const snapshot = input.inputSnapshot.projectRuleSnapshot;
+        const members = await ruleStore.readRuntimeRules({
+          projectId: input.projectId,
+          requestId: readId,
+          authorization,
+          snapshot,
+          subject: { kind: "risk-event", riskInput: input.preparation.riskInput },
+          spatialScopeRefs: [input.preparation.spatialScopeRef],
+        });
+        const prepared = prepareRuleRuntimeFactManifest({
+          projectId: input.projectId,
+          inputSnapshotRef: input.inputSnapshotRef,
+          projectRuleSnapshot: snapshot,
+          members,
+          createdBy: input.inputSnapshot.createdBy,
+          createdAt: input.inputSnapshot.createdAt,
+        });
+        if (!prepared.manifest) return { kind: "not-required" };
+        const policy = policies?.resolveProject(input.projectId).policies["rule-fact-extraction"];
+        if (!policy || !factRuntime?.()?.ready || !tasks)
+          throw ModuleErrorV1Schema.parse({
+            code: "BUSINESS_BLOCKED",
+            category: "business-blocked",
+            retryable: false,
+            stageCode: "risk-assessment.rules",
+            causalRunId: input.requestId,
+            occurredAt: input.requestedAt,
+            blockerKind: "rule-fact-extraction-not-ready",
+            blockerRef: input.inputSnapshotRef,
+          });
+        const identity = `assessment-rule-facts:${sha256CanonicalJson([input.inputSnapshotRef, input.execution.runRef])}`;
+        const taskAuthorization = await authorize({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          invocationId: identity,
+          branch: "agent-task.start-task",
+          requestedAt: input.requestedAt,
+          requestedSpatialScopeRefs: [input.preparation.spatialScopeRef],
+          requestedSourceVersionRefs: [],
+        });
+        const bytes = Buffer.from(JSON.stringify(prepared.manifest));
+        if (bytes.byteLength > 16 * 1024 * 1024)
+          throw new RangeError("RULE_FACT_MANIFEST_TOO_LARGE");
+        const manifest = await artifactStore.put(
+          ArtifactPutCommandV1Schema.parse({
+            schemaVersion: "1",
+            commandId: `${identity}:manifest:${sha256CanonicalJson(taskAuthorization)}`,
+            idempotencyKey: `${identity}:manifest:${sha256CanonicalJson(taskAuthorization)}`,
+            artifactId: `${identity}:manifest`,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            issuedAt: input.inputSnapshot.createdAt,
+            authorization: taskAuthorization,
+            requiredCapability: "agent-task.start",
+            artifactKind: "content",
+            purposeCode: "knowledge-modeling.rule-fact-manifest",
+            mediaType: "application/json",
+            parentArtifactRefs: snapshot.bindings.flatMap((binding) =>
+              binding.contexts.map((context) => context.requiredManifestRef),
+            ),
+            evidenceReferences: [],
+            additionalSpatialScopeRefs: [],
+            additionalSourceAccessGrantRefs: [],
+          }),
+          (async function* () {
+            yield bytes;
+          })(),
+        );
+        const started = await tasks.startTask(
+          StartAgentTaskCommandV1Schema.parse({
+            kind: "start-task",
+            commandId: identity,
+            idempotencyKey: identity,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            issuedAt: input.inputSnapshot.createdAt,
+            authorization: taskAuthorization,
+            payload: {
+              taskType: "rule-fact-extraction",
+              triggerMode: "embedded",
+              parentRunRef: input.execution.runRef,
+              frozenInputRef: manifest.artifactRef,
+              modelDeploymentRef: policy.budgetPolicy.modelDeploymentRef,
+              promptTemplateRef: policy.budgetPolicy.promptTemplateRef,
+              toolPolicyRef: policy.budgetPolicy.toolPolicyRef,
+              budgetPolicyRef: policy.budgetPolicy.policyRef,
+              incrementSchemaRef: policy.incrementSchemaRef,
+              validationPolicyRef: policy.validationPolicyRef,
+            },
+          }),
+        );
+        if (started.kind !== "succeeded")
+          throw started.kind === "failed"
+            ? started.error
+            : new TypeError("RULE_FACT_TASK_NOT_STARTED");
+        agentTaskRef = started.result.agentTaskRef;
+      }
+      const task = await factTask(input, agentTaskRef);
+      return {
+        kind: "task",
+        agentTaskRef,
+        status:
+          task.state.status === "completed"
+            ? "completed"
+            : ["terminal-failure", "cancelled"].includes(task.state.status)
+              ? "failed"
+              : "waiting",
+        ...(task.state.status === "completed" ? { resultRef: task.state.resultRef } : {}),
+        ...(selectedFacts(task) ? { factSetRef: selectedFacts(task) } : {}),
+      };
+    },
+    async acceptFacts(input) {
+      if (!isDeepStrictEqual(input.execution.ruleFactTaskRef, input.agentTaskRef))
+        throw new TypeError("RULE_FACT_TASK_BINDING_MISMATCH");
+      const task = await factTask(input, input.agentTaskRef);
+      if (!isDeepStrictEqual(selectedFacts(task), input.factSetRef))
+        throw new TypeError("RULE_FACT_RESULT_UNAVAILABLE");
+      await readFacts(
+        { ...input, execution: { ...input.execution, ruleFactTaskRef: input.agentTaskRef } },
+        input.factSetRef,
+        true,
+      );
+    },
+    async prepare(input) {
+      const blocked = (reasonCode) => ({ kind: "blocked", reasonCode });
+      if (!ruleStore) return blocked("project-rules-not-ready");
+      const authorization = await authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: input.requestId,
+        branch: "knowledge-modeling.governance-read",
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [input.preparation.spatialScopeRef],
+        requestedSourceVersionRefs: [],
+      });
+      const subject = { kind: "risk-event", riskInput: input.preparation.riskInput };
+      const scopes = new Set();
+      let afterDefinitionId;
+      let scanned = 0;
+      do {
+        const page = await ruleStore.readPublishedDocuments({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          authorization,
+          limit: 128,
+          ...(afterDefinitionId ? { afterDefinitionId } : {}),
+        });
+        scanned += page.items.length;
+        if (scanned > 10000) throw new RangeError("project rule definition limit");
+        for (const publication of page.items)
+          for (const scope of publication.document.availableScopes)
+            if (
+              scope.purposes.some((purpose) => purpose !== "identification-constraint") &&
+              scope.spatialScopeRefs.some((ref) =>
+                isDeepStrictEqual(ref, input.preparation.spatialScopeRef),
+              )
+            ) {
+              scopes.add(scope.scopeId);
+              if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
+            }
+        if (page.nextCursor && page.nextCursor === afterDefinitionId)
+          throw new TypeError("PROJECT_RULE_CATALOG_CURSOR_STALLED");
+        afterDefinitionId = page.nextCursor;
+      } while (afterDefinitionId);
+      if (!scopes.size) return blocked("project-rules-not-ready");
+      const prepared = await ruleStore.prepareRuntimeSnapshot({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        projectRevisionRef: input.preparation.projectRevisionRef,
+        observedAt: input.businessAt,
+        scopes: [...scopes].map((scopeId) => ({
+          scopeId,
+          contexts: [
+            {
+              subject,
+              spatialScopeRef: input.preparation.spatialScopeRef,
+              applicabilitySnapshotRef: input.preparation.applicabilityMetadataSnapshotRef,
+              applicability: input.applicability.applicabilityMetadata,
+            },
+          ],
+        })),
+        resolveTargets: async ({ rule }) =>
+          rule.target === subject.riskInput.reference.entityId ? [subject] : [],
+        persistRequiredManifest: async (manifest) => {
+          const commandId = `assessment-rule-required:${sha256CanonicalJson([input.requestId, manifest])}`;
+          const written = await artifactStore.put(
+            ArtifactPutCommandV1Schema.parse({
+              schemaVersion: "1",
+              commandId,
+              idempotencyKey: commandId,
+              artifactId: commandId,
+              projectId: input.projectId,
+              actorId: input.actorId,
+              issuedAt: input.requestedAt,
+              authorization,
+              requiredCapability: "knowledge-modeling.read",
+              artifactKind: "content",
+              purposeCode: "knowledge-modeling.project-rule-required-manifest",
+              mediaType: "application/json",
+              parentArtifactRefs: [manifest.documentRef],
+              evidenceReferences: [],
+              additionalSpatialScopeRefs: [manifest.context.spatialScopeRef],
+              additionalSourceAccessGrantRefs: [],
+            }),
+            (async function* () {
+              yield Buffer.from(JSON.stringify(manifest));
+            })(),
+          );
+          return written.artifactRef;
+        },
+      });
+      if (prepared.kind !== "prepared") return blocked(prepared.reasonCode);
+      const members = await ruleStore.readRuntimeRules({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        snapshot: prepared.snapshot,
+        subject,
+        spatialScopeRefs: [input.preparation.spatialScopeRef],
+      });
+      const scoring = new Set(
+        input.scoringMembers.map((member) =>
+          canonicalJson([member.releaseRef, member.ruleVersion]),
+        ),
+      );
+      for (const { rule } of members)
+        if (
+          (rule.purpose === "objective-scoring" || rule.purpose === "judgment-scoring") &&
+          !scoring.has(canonicalJson([rule.scoringRuleReleaseRef, rule.scoringRuleMemberRef]))
+        )
+          return blocked("project-rule-scoring-basis-mismatch");
+      return { kind: "prepared", snapshot: prepared.snapshot };
+    },
+    async inspect(input) {
+      if (!ruleStore) return { ready: false };
+      const snapshot = await runtime().resolveRuleSnapshot(runtimeInput(input));
+      const authorization = await authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: input.requestId,
+        branch: "knowledge-modeling.governance-read",
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [input.preparation.spatialScopeRef],
+        requestedSourceVersionRefs: [],
+      });
+      const subject = { kind: "risk-event", riskInput: input.preparation.riskInput };
+      for (const binding of snapshot.bindings) {
+        const sources = await ruleStore.checkRuntimeSources({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          authorization,
+          releaseRef: binding.releaseRef,
+          scopeId: binding.scopeId,
+          phase: "in-flight",
+        });
+        if (!sources.ready)
+          throw new TypeError(`PROJECT_RULE_SOURCE_INVALIDATED:${sources.reasonCode}`);
+      }
+      const members = await ruleStore.readRuntimeRules({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        snapshot,
+        subject,
+        spatialScopeRefs: [input.preparation.spatialScopeRef],
+      });
+      const facts = input.execution.ruleFactSetRef
+        ? await readFacts(input, input.execution.ruleFactSetRef)
+        : undefined;
+      const bound = new Map(
+        facts?.manifest.requirements.map((entry) => [
+          canonicalJson([entry.ruleSetReleaseRef, entry.ruleRef, entry.context, entry.inputId]),
+          entry.requirementId,
+        ]) ?? [],
+      );
+      const available = new Set(facts?.factSet.facts.map((fact) => fact.requirementId) ?? []);
+      if (
+        members.some((member) =>
+          member.rule.inputs.some(
+            (declaration) =>
+              !available.has(
+                bound.get(
+                  canonicalJson([
+                    member.releaseRef,
+                    { entityId: member.rule.ruleId, versionId: member.rule.versionId },
+                    member.context,
+                    declaration.inputId,
+                  ]),
+                ),
+              ),
+          ),
+        )
+      )
+        return { ready: false, waitingForFacts: true };
+      const constraints = evaluateRuleRuntimeConstraints({ members, ...(facts ?? {}) });
+      if (constraints.some((result) => result.status === "pending"))
+        return { ready: false, constraints };
+      const readiness = await ruleStore.readRuntimeReadiness({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        snapshot,
+        subject,
+        spatialScopeRefs: [input.preparation.spatialScopeRef],
+      });
+      const checksReady =
+        readiness.contexts.length > 0 && readiness.contexts.every((context) => context.ready);
+      return {
+        ...(checksReady ? { constraints } : {}),
+        ready: checksReady && !constraints.some((result) => result.blocksCandidate),
+      };
+    },
+    prepareSupplement: (input) => runtime().prepareSupplement(runtimeInput(input)),
+    acceptSupplement: (input) => runtime().acceptSupplement(runtimeInput(input)),
+  };
+};
 
 /**
  * 按调用方工程取精确登记策略；工程未登记即宿主装配缺陷，直接失败而不是伪造失败 DTO。
@@ -925,6 +1505,21 @@ export const createDeploymentAssessmentV1 = (options) => {
     );
 
   const riskAssessment = createPostgresRiskAssessmentEngine({
+    governedInput: createAssessmentGovernedInputProviderV1({
+      tasks: agentTasks,
+      factRuntime: options.ruleFacts,
+      policies: resolveDeploymentPolicies,
+      ruleStore: options.projectRules?.store,
+      artifactStore,
+      authorize: authorizeDownstream,
+      validateTarget: createDeploymentRuleTargetReaderV2({
+        knowledgeReader: options.governance,
+        authorize: authorizeDownstream,
+        monitoringStore,
+        riskInputFacts,
+        contextSource: engineeringData,
+      }),
+    }),
     scoringPolicy: (projectId) => projects.get(projectId)?.policies["assessment-scoring"],
     scoringTasks: agentTasks,
     scoringReview: review,
@@ -949,6 +1544,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     },
     configuration: options.configuration,
     runRead: workflowAdapter.runRead,
+    ruleBasisRuns: workflowAdapter.registrationStore,
     entriesRead: workflowAdapter.entriesRead,
     recordCatalog: identificationRead,
   });
@@ -991,8 +1587,13 @@ export const createDeploymentAssessmentV1 = (options) => {
         },
         input.frozenInputRef,
       );
-      const source=await access.readDeploymentAuthorizationSource({projectId:input.run.projectId,actorId:input.run.actorId,authorizationContextRef:authorization.authorizationContextRef});
-      if(source===undefined)return {kind:"failed",reasonCode:"assessment-scoring-source-missing"};
+      const source = await access.readDeploymentAuthorizationSource({
+        projectId: input.run.projectId,
+        actorId: input.run.actorId,
+        authorizationContextRef: authorization.authorizationContextRef,
+      });
+      if (source === undefined)
+        return { kind: "failed", reasonCode: "assessment-scoring-source-missing" };
       return startEmbeddedTask({
         tasks: agentTasks,
         authorizeDownstream,
@@ -1046,6 +1647,7 @@ export const createDeploymentAssessmentV1 = (options) => {
       db,
       artifactStore,
       basis,
+      ruleBasis: riskAssessment,
       authorizeDownstream,
       configuration: options.configuration,
       runtimePolicies: (projectId) => {

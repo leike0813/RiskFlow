@@ -678,6 +678,10 @@ export const evaluateCandidate = (input: {
   const riskEventPassed =
     output.riskEvent.trim() !== output.riskSource.trim() &&
     output.riskEvent.trim() !== output.riskFactor.trim();
+  const ruleRuntimeBlocksCandidate =
+    modelContext.schemaVersion === "2" &&
+    (modelContext.ruleRuntime?.constraints.some((constraint) => constraint.blocksCandidate) ??
+      false);
 
   const checks: CandidateValidationCheckV1[] = [
     candidateCheck({
@@ -720,7 +724,10 @@ export const evaluateCandidate = (input: {
     }),
     candidateCheck({
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.ruleConsistency,
-      passed: missingMechanismTypes.length === 0 && missingRelationTypes.length === 0,
+      passed:
+        missingMechanismTypes.length === 0 &&
+        missingRelationTypes.length === 0 &&
+        !ruleRuntimeBlocksCandidate,
       okReasonCode: accepted,
       failReasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.ruleConflict,
     }),
@@ -4612,6 +4619,7 @@ export class RiskCandidateFinalizationService {
       : undefined;
     const records: StandardizedRiskRecordEnvelope[] = [];
     const recordWrites: StandardizedRiskRecordWriteV1[] = [];
+    const closingCandidates = new Map<string, RiskCandidateV1>();
     const skippedGroupRefs: AcceptanceRouteSetV1["routes"][number]["groupRef"][] = [];
     for (const route of routeSet.routes) {
       let decisionKind: string;
@@ -4784,14 +4792,46 @@ export class RiskCandidateFinalizationService {
         memberWorkItems.flatMap((item) => item.sourceVersionRefs),
         evidenceReferences,
       );
-      const candidatePayload = (await this.#readArtifactJson({
-        artifactRef: representative.candidateRef.reference,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: occurredAt,
-        purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
-        authorization: current,
-      })) as RiskCandidateV1;
+      if (workPlanRead.read.inputSnapshot.schemaVersion === "2") {
+        for (const member of group.members) {
+          const key = referenceKey(member.candidateRef.reference);
+          if (closingCandidates.has(key)) continue;
+          const candidate = RiskCandidateV1Schema.parse(
+            await this.#readArtifactJson({
+              artifactRef: member.candidateRef.reference,
+              projectId: command.projectId,
+              actorId: command.actorId,
+              requestedAt: occurredAt,
+              purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+              authorization: current,
+            }),
+          );
+          if (
+            candidate.projectId !== command.projectId ||
+            !sameRef(candidate.inputSnapshotRef.reference, routeSet.inputSnapshotRef.reference) ||
+            !sameRef(candidate.workItemRef.reference, member.workItemRef.reference)
+          )
+            throw new RiskCandidateFinalizationError(
+              blocked({
+                causalRunId: command.commandId,
+                occurredAt,
+                blockerKind: "candidate-context-binding-mismatch",
+                blockerRef: member.candidateRef,
+              }),
+            );
+          closingCandidates.set(key, candidate);
+        }
+      }
+      const candidatePayload =
+        closingCandidates.get(referenceKey(representative.candidateRef.reference)) ??
+        ((await this.#readArtifactJson({
+          artifactRef: representative.candidateRef.reference,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: occurredAt,
+          purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+          authorization: current,
+        })) as RiskCandidateV1);
       const recordDigest = sha256CanonicalJson({
         groupRef: route.groupRef.reference,
         representative: representative.candidateRef.reference,
@@ -4897,6 +4937,42 @@ export class RiskCandidateFinalizationService {
       policyRef: command.authorization.authorizationPolicyRef,
       capability: "risk-identification.finalize",
     });
+    const checkedContexts = new Set<string>();
+    for (const candidate of closingCandidates.values()) {
+      const key = referenceKey(candidate.modelContextArtifactSetRef.reference);
+      if (checkedContexts.has(key)) continue;
+      const read = await options.modelContextReader.readExact({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: this.#now().toISOString(),
+        workItemRef: candidate.workItemRef,
+        modelContextArtifactSetRef: candidate.modelContextArtifactSetRef,
+        authorization: closing,
+      });
+      if (
+        read.kind === "failed" ||
+        read.read.payload.schemaVersion !== "2" ||
+        !sameRef(
+          read.read.modelContextArtifactSetRef.reference,
+          candidate.modelContextArtifactSetRef.reference,
+        ) ||
+        !sameRef(
+          read.read.payload.inputSnapshotRef.reference,
+          routeSet.inputSnapshotRef.reference,
+        ) ||
+        !sameRef(read.read.payload.workItemRef.reference, candidate.workItemRef.reference)
+      )
+        throw new RiskCandidateFinalizationError(
+          blocked({
+            causalRunId: command.commandId,
+            occurredAt: this.#now().toISOString(),
+            blockerKind:
+              read.kind === "failed" ? read.detailCode : "candidate-context-binding-mismatch",
+            blockerRef: candidate.modelContextArtifactSetRef,
+          }),
+        );
+      checkedContexts.add(key);
+    }
     const closingScopeDigest = authorizationScopeDigest(closing);
     const closingRecordWrites = recordWrites.map((row) => ({
       ...row,

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { taskFixture } from "../project-rules-runtime-facts.fixture.js";
 
 import {
   AgentTaskDefinitionRegistry,
+  AGENT_TASK_TYPE_VALUES,
   AgentTaskRuntime,
   AgentTaskStateV1Schema,
   AgentTaskEnvelopeV1Schema,
@@ -35,7 +37,7 @@ import {
 } from "../../src/agent-runtime/index.js";
 import {
   AgentTaskRefV1Schema,
-  type AgentTaskTypeV1,
+  ResumeAgentTaskResultV1Schema,
   type ContractReferenceV1,
 } from "@riskflow/contracts/ports";
 
@@ -114,6 +116,7 @@ const definition = (
       resultFamilies:
         taskType === "data-cleaning" ||
         taskType === "assessment-scoring" ||
+        taskType === "rule-fact-extraction" ||
         taskType === "source-ingestion"
           ? ["content-artifact"]
           : taskType === "knowledge-authoring"
@@ -174,6 +177,65 @@ const startCommand = {
 };
 
 describe("agent runtime core", () => {
+  it("复核续办由服务端准备凭据并传递精确预期等待", async () => {
+    const snapshot = taskFixture("runtime-review-resume");
+    const evidence = {
+      ...artifact("diagnostic-artifact", "review-resume"),
+      kind: "diagnostic-artifact" as const,
+    };
+    const reviewTaskRef = {
+      kind: "review-task" as const,
+      reference: ref("actual-review"),
+      reviewType: "rule-facts" as const,
+      targetRef: {
+        ...artifact("content-artifact", "candidate"),
+        kind: "content-artifact" as const,
+      },
+      waitingRunRef: snapshot.envelope.parentRunRef,
+    };
+    let received: Parameters<AgentTaskStoreV1["resumeTask"]>[0] | undefined;
+    const unused = async (): Promise<never> => {
+      throw new Error("unused test port");
+    };
+    const store: AgentTaskStoreV1 = {
+      createTask: unused,
+      getTask: async () => snapshot,
+      cancelTask: unused,
+      confirmCommand: unused,
+      prepareRuleFactReview: async (command) => {
+        expect(command.payload).toMatchObject({
+          ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+        });
+        return evidence;
+      },
+      resumeTask: async (input) => {
+        received = input;
+        return snapshot;
+      },
+    };
+    const runtime = new AgentTaskRuntime({ registry: new AgentTaskDefinitionRegistry(), store });
+    const result = await runtime.resumeTask({
+      kind: "resume-task",
+      commandId: "resume-review",
+      idempotencyKey: "resume-review",
+      projectId: snapshot.envelope.projectId,
+      actorId: snapshot.envelope.actorId,
+      authorization: snapshot.envelope.authorization,
+      issuedAt: snapshot.envelope.createdAt,
+      payload: {
+        agentTaskRef: snapshot.envelope.agentTaskRef,
+        resumeReason: "user-confirmed",
+        ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+      },
+    });
+    expect(result.kind).toBe("succeeded");
+    expect(received).toMatchObject({
+      taskRef: snapshot.envelope.agentTaskRef,
+      evidenceRef: evidence,
+      expectedTaskVersion: 3,
+      expectedReviewTaskRef: reviewTaskRef,
+    });
+  });
   const harness = AgentHarnessPolicyV1Schema.parse({
     schemaVersion: "1",
     policyRef: ref("harness"),
@@ -318,22 +380,9 @@ describe("agent runtime core", () => {
     expect(ledger.usedWeightedTokens).toBe(54);
   });
   it("registers the supported task types and rejects extra DTO fields", () => {
-    const registry = new AgentTaskDefinitionRegistry(
-      (
-        [
-          "data-cleaning",
-          "knowledge-authoring",
-          "project-rule-compilation",
-          "retrieval-review",
-          "response-recommendation",
-          "calibration-suggestion",
-          "assessment-scoring",
-          "source-ingestion",
-        ] as AgentTaskTypeV1[]
-      ).map(definition),
-    );
+    const registry = new AgentTaskDefinitionRegistry(AGENT_TASK_TYPE_VALUES.map(definition));
     registry.assertComplete();
-    expect(registry.values()).toHaveLength(8);
+    expect(registry.has("rule-fact-extraction")).toBe(true);
     expect(registry.has("retrieval-review")).toBe(true);
     expect(registry.has("source-ingestion")).toBe(true);
     expect(AgentTaskRefV1Schema.safeParse({ ...startCommand.payload, extra: true }).success).toBe(
@@ -617,6 +666,30 @@ describe("agent runtime core", () => {
     expect(result.kind).toBe("succeeded");
     if (result.kind === "succeeded")
       expect(result.result.agentTaskRef).toEqual(snapshot?.envelope.agentTaskRef);
+    if (!snapshot) throw new Error("task snapshot missing");
+    const beforeResume = snapshot;
+    const resumed = await runtime.resumeTask({
+      kind: "resume-task",
+      commandId: "resume-original-task",
+      idempotencyKey: "resume-original-task",
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      authorization,
+      issuedAt: "2030-01-01T00:00:01.000Z",
+      payload: {
+        agentTaskRef: snapshot.envelope.agentTaskRef,
+        resumeReason: "transient-recovered",
+        resumeEvidenceRef: {
+          ...artifact("diagnostic-artifact", "resume-evidence"),
+          kind: "diagnostic-artifact",
+        },
+      },
+    });
+    expect(ResumeAgentTaskResultV1Schema.parse(resumed)).toEqual({
+      kind: "succeeded",
+      result: { agentTaskRef: snapshot.envelope.agentTaskRef },
+    });
+    expect(snapshot).toEqual(beforeResume);
   });
 });
 

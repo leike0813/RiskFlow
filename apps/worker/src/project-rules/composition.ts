@@ -4,7 +4,7 @@ import {
   type BaseCheckpointSaver,
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { FileEvidenceReferenceV2, VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
   ProjectRuleDraftRefV1Schema,
@@ -33,6 +33,7 @@ import {
   RuleCompilationCandidateV1Schema,
   type ProjectRuleDraftDocumentV1,
   type ProjectRuleScoringCandidateV1,
+  type ProjectRuleValidationFindingV1,
   type RuleClauseInventoryV1,
   type RuleCompilationManifestV1,
 } from "@riskflow/contracts/project-rules";
@@ -68,6 +69,7 @@ import {
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import type { PostgresProjectRuleStoreV1 } from "@riskflow/adapters/project-rules";
 import { createProjectRuleCompilationGraph } from "./graph.js";
+import { usesEngineeringRulePrompt } from "./runtime.js";
 import {
   validateProjectScoringCandidates,
   StructuredScoringRuleDocumentV1Schema,
@@ -138,8 +140,15 @@ export const createProjectRuleCompilationComposition = (options: {
     source: RuleCompilationManifestV1["sources"][number];
     offset: number;
     limit: number;
+    searchText?: string;
+    showEvidence: boolean;
     task: AgentTaskSnapshotV1;
   }): Promise<unknown>;
+  readMissingEvidence(input: {
+    sources: RuleCompilationManifestV1["sources"];
+    evidence: readonly FileEvidenceReferenceV2[];
+    task: AgentTaskSnapshotV1;
+  }): Promise<readonly FileEvidenceReferenceV2[]>;
   now?: () => string;
 }) => {
   const now = options.now ?? (() => new Date().toISOString());
@@ -357,8 +366,102 @@ export const createProjectRuleCompilationComposition = (options: {
       authorization: scoringAuthorization,
       scoring: options.scoring,
       scoringCandidates,
+      requireExecutableConstraints: usesEngineeringRulePrompt(task),
     });
-    return { ...loaded, applied, prepared, configuration };
+    const findings = [...prepared.validation.findings];
+    const repairable: ProjectRuleValidationFindingV1[] = [...findings];
+    let readyScopeIds: string[] | undefined;
+    if (usesEngineeringRulePrompt(task) && prepared.validation.valid) {
+      const references = [
+        ...applied.inventory.clauses.flatMap((clause) => [
+          {
+            evidence: clause.evidence,
+            path: `clauses.${clause.clauseId}`,
+            scopeIds: clause.scopeIds,
+          },
+          ...(clause.applicability.status === "not-applicable"
+            ? [
+                {
+                  evidence: clause.applicability.evidence,
+                  path: `clauses.${clause.clauseId}.applicability`,
+                  scopeIds: clause.scopeIds,
+                },
+              ]
+            : []),
+        ]),
+        ...applied.document.coverage.flatMap((coverage) =>
+          coverage.status === "not-applicable"
+            ? [
+                {
+                  evidence: coverage.evidence,
+                  path: `coverage.${coverage.coverageId}`,
+                  scopeIds: coverage.scopeIds,
+                },
+              ]
+            : [],
+        ),
+      ];
+      const evidenceKey = (ref: FileEvidenceReferenceV2) => JSON.stringify(ref);
+      const evidence = new Map<string, FileEvidenceReferenceV2>();
+      for (const item of references)
+        for (const ref of item.evidence)
+          if (ref.kind === "file") evidence.set(evidenceKey(ref), ref);
+      const missing = evidence.size
+        ? new Set(
+            (
+              await options.readMissingEvidence({
+                sources: loaded.manifest.sources,
+                evidence: [...evidence.values()],
+                task,
+              })
+            ).map(evidenceKey),
+          )
+        : new Set<string>();
+      for (const item of references)
+        if (item.evidence.some((ref) => ref.kind === "file" && missing.has(evidenceKey(ref))))
+          repairable.push({
+            code: "file-evidence-unresolved",
+            path: item.path,
+            scopeIds: item.scopeIds,
+          });
+      readyScopeIds = prepared.readiness.scopes
+        .filter((scope) => scope.ready)
+        .map((scope) => scope.scopeId);
+      const scopeFindings = new Map(
+        prepared.readiness.scopes.flatMap((scope) =>
+          scope.findings.map((finding) => [JSON.stringify(finding), finding] as const),
+        ),
+      );
+      for (const finding of scopeFindings.values()) {
+        findings.push(finding);
+        if (
+          [
+            "clause-coverage-missing",
+            "clause-coverage-conflict",
+            "clause-applicability-conflict",
+            "scope-not-prepared",
+          ].includes(finding.code) ||
+          (finding.code === "clause-inventory-empty" &&
+            !loaded.manifest.scopes.every((scope) =>
+              applied.document.issues.some(
+                (issue) =>
+                  issue.status === "open" &&
+                  (issue.reason === "coverage-unknown" || issue.reason === "pending-review") &&
+                  issue.scopeIds.includes(scope.scopeId),
+              ),
+            ))
+        )
+          repairable.push(finding);
+      }
+    }
+    return {
+      ...loaded,
+      applied,
+      validation: { valid: repairable.length === 0, findings },
+      repairable,
+      readyScopeIds,
+      configuration,
+    };
   };
   const definition = createProjectRuleCompilationTaskDefinition({
     ...options.definition,
@@ -431,6 +534,8 @@ export const createProjectRuleCompilationComposition = (options: {
                   source,
                   offset: action.offset,
                   limit: action.limit,
+                  ...(action.searchText ? { searchText: action.searchText } : {}),
+                  showEvidence: usesEngineeringRulePrompt(context.task),
                   task: context.task,
                 });
         }
@@ -481,7 +586,7 @@ export const createProjectRuleCompilationComposition = (options: {
           (item) => item.disposition === "rejected",
         );
         const findings = [
-          ...result.prepared.validation.findings,
+          ...result.repairable,
           ...rejected.map((item) => ({
             code: item.reasonCode ?? "increment-rejected",
             path: `increments.${item.index}`,
@@ -489,7 +594,11 @@ export const createProjectRuleCompilationComposition = (options: {
           })),
         ];
         const validationArtifactRef = await options.putJson({
-          value: { ...result.prepared.validation, increments: result.applied.increments },
+          value: {
+            valid: findings.length === 0,
+            findings: findings.length === 0 ? result.validation.findings : findings,
+            increments: result.applied.increments,
+          },
           projectId: task.envelope.projectId,
           requestId: `${task.envelope.commandId}:${candidate.candidateVersion}:validation`,
           authorization: result.authorization,
@@ -501,7 +610,7 @@ export const createProjectRuleCompilationComposition = (options: {
           disposition: findings.length === 0 ? "accepted" : "rejected",
           ...(findings.length === 0 ? {} : { rejectionClass: "repairable" }),
           items: findings.map((finding, index) => ({
-            checkId: `${index}`,
+            checkId: `${finding.path}#${index}`,
             disposition: "rejected",
             rejectionClass: "repairable",
             reasonCode: finding.code,
@@ -513,7 +622,10 @@ export const createProjectRuleCompilationComposition = (options: {
       },
       complete: async (candidate, task) => {
         const result = await prepareCandidate(candidate, task);
-        if (!result.prepared.validation.valid)
+        if (
+          !result.validation.valid ||
+          result.applied.increments.some((item) => item.disposition === "rejected")
+        )
           throw new TypeError("RULE_COMPILATION_CANDIDATE_INVALID");
         for (const [purposeCode, value] of [
           ["knowledge-modeling.project-rule-draft", result.applied.document],
@@ -1011,7 +1123,7 @@ export const createProjectRuleCompilationComposition = (options: {
       );
       const result = await prepareCandidate(candidate, task);
       if (
-        !result.prepared.validation.valid ||
+        !result.validation.valid ||
         !isDeepStrictEqual(result.applied.document.reference, draftRef.reference)
       )
         throw new TypeError("RULE_COMPILATION_RESULT_MISMATCH");
@@ -1034,7 +1146,7 @@ export const createProjectRuleCompilationComposition = (options: {
         result.applied.inventory,
       );
       const validationRef = await options.putJson({
-        value: result.prepared.validation,
+        value: result.validation,
         projectId: task.envelope.projectId,
         requestId: `${task.envelope.commandId}:${candidate.candidateVersion}:draft-validation`,
         authorization: result.authorization,
@@ -1137,6 +1249,7 @@ export const createProjectRuleCompilationComposition = (options: {
           ...(loaded.base ? { baseRevisionRef: loaded.base.document.reference } : {}),
           validationRef,
           status: "ready",
+          ...(result.readyScopeIds ? { readyScopeIds: result.readyScopeIds } : {}),
           requestedAt: run.command.issuedAt,
           completedAt: task.state.updatedAt,
           recordedAt: now(),

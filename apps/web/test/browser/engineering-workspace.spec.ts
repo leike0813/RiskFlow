@@ -1826,11 +1826,14 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   ).toBe("ready");
   await page.getByRole("button", { name: /^刷\s*新$/u }).click();
   await expect(page.getByRole("heading", { name: "合成现场核查", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "查看来源：补充说明", exact: true }).first(),
+  ).toBeVisible();
   const initial = (await read()).body;
   await page.getByRole("tab", { name: "覆盖", exact: true }).click();
   await expect(page.getByText("人工核查", { exact: true }).first()).toBeVisible();
   await page.getByRole("tab", { name: "来源", exact: true }).click();
-  await page.getByRole("button", { name: "browser-supplement", exact: true }).click();
+  await page.getByRole("button", { name: "补充说明", exact: true }).click();
   const source = page.getByRole("dialog", { name: "来源正文", exact: true });
   await expect(source.getByText("合成现场条件核查，待甲方复核", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -1862,6 +1865,8 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   await expect(
     page.getByText("合成续编：补充现场记录要求", { exact: false }).first(),
   ).toBeVisible();
+  await expect(page.getByLabel("修改前").first()).toBeVisible();
+  await expect(page.getByLabel("修改后").first()).toBeVisible();
   const current = (await read()).body;
   await page.goto(
     `${server.origin}${route}&draft=${encodeURIComponent(initial.latestRevision.reference.entityId)}&draftVersion=${encodeURIComponent(initial.latestRevision.reference.versionId)}`,
@@ -1874,11 +1879,11 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   await page.getByRole("button", { name: "查看最近草稿", exact: true }).click();
   await page.getByRole("button", { name: "确认发布", exact: true }).click();
   const publish = page.getByRole("dialog", { name: "确认发布工程规则", exact: true });
-  await publish
-    .getByRole("checkbox", { name: "browser-check · synthetic-browser-node", exact: true })
-    .check();
+  const publicationScope = publish.locator('input[type="checkbox"][value="browser-check"]');
+  await publicationScope.check();
+  await expect(publicationScope).toBeChecked();
   await publish.getByRole("button", { name: "确认发布", exact: true }).click();
-  await expect(confirmationDialog(page)).toContainText("browser-check");
+  await expect(confirmationDialog(page)).toBeVisible();
   let publishWrites = 0;
   const capture = (request) => {
     if (

@@ -1175,6 +1175,66 @@ describe("工程规则目录及既有评分成员", () => {
     });
     expect(duplicate.scopes[0]!.findings.map((f) => f.code)).toContain("clause-coverage-conflict");
   });
+
+  it("要求可执行的约束拒绝重复触发条件的断言和无绑定输入", () => {
+    const sourceRule = base.members[0]!;
+    const scope = { ...base.availableScopes[0]!, purposes: ["identification-constraint" as const] };
+    const displacement = inputs[0]!;
+    const condition: RuleExpressionV1 = {
+      kind: "gte",
+      left: { kind: "abs", operand: input(displacement.inputId) },
+      right: { kind: "literal", value: 8, unit: "mm" },
+    };
+    const member = {
+      ruleId: sourceRule.ruleId,
+      versionId: sourceRule.versionId,
+      name: "达到累计位移控制值后的人工复核",
+      scopeIds: [scope.scopeId],
+      applicability: sourceRule.applicability,
+      sourceIds: sourceRule.sourceIds,
+      exceptionRuleRefs: [],
+      purpose: "identification-constraint" as const,
+      requirement: "累计位移达到控制值后应完成现场复核。",
+      requiredEvidence: [],
+      condition,
+      assertionSemantics: "engineering-condition" as const,
+    };
+    const validationFor = (
+      assertion: RuleExpressionV1,
+      declarations: (typeof base.members)[number]["inputs"],
+    ) =>
+      validateProjectRuleDocument({
+        document: {
+          ...base,
+          availableScopes: [scope],
+          members: [{ ...member, assertion, inputs: declarations }],
+        },
+        manifest: { ...manifest, scopes: [scope] },
+        inventory,
+        scoringRules,
+        requireExecutableConstraints: true,
+      });
+    expect(validationFor(condition, [displacement]).findings.map((item) => item.code)).toEqual(
+      expect.arrayContaining(["assertion-guaranteed-by-condition", "input-binding-missing"]),
+    );
+
+    const runtimeBinding = {
+      target: { kind: "context-subject" as const },
+      time: { kind: "observed-at" as const },
+      valueSource: { kind: "evidence" as const },
+    };
+    const confirmed = {
+      inputId: "review-confirmed",
+      meaning: "本工点已完成复核签认",
+      target: "作业点",
+      dataType: "boolean" as const,
+      allowedSourceKinds: ["file" as const],
+      runtimeBinding,
+    };
+    expect(
+      validationFor(input(confirmed.inputId), [{ ...displacement, runtimeBinding }, confirmed]),
+    ).toMatchObject({ valid: true });
+  });
   it("多空间适用性和不同核查对象分别冻结，缺项不冒充其它context就绪", async () => {
     const original = base.members[0]!;
     const documentRef = {

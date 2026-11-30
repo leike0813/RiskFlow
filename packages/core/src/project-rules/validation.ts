@@ -30,6 +30,7 @@ export const validateProjectRuleDocument = (input: {
   readonly scoringRules: ReadonlyMap<string, StructuredScoringRule>;
   readonly scoringCandidates?: ReadonlyMap<string, StructuredScoringRule>;
   readonly methods?: readonly RuleEvaluationMethodRegistration[];
+  readonly requireExecutableConstraints?: boolean;
 }): ProjectRuleValidationResultV1 => {
   const parsed = (
     input.scoringCandidates ? ProjectRuleDraftDocumentV1Schema : ProjectRuleSetDocumentV1Schema
@@ -195,6 +196,28 @@ export const validateProjectRuleDocument = (input: {
   for (const [index, member] of doc.members.entries()) {
     const path = `members.${index}`;
     const ruleRef = { entityId: member.ruleId, versionId: member.versionId };
+    if (input.requireExecutableConstraints && member.purpose === "identification-constraint") {
+      const assertion = member.assertion;
+      if (!assertion) add("assertion-missing", path, member.scopeIds, ruleRef);
+      if (!member.assertionSemantics)
+        add("assertion-semantics-missing", path, member.scopeIds, ruleRef);
+      if (
+        assertion &&
+        ((assertion.kind === "literal" && assertion.value === true) ||
+          isDeepStrictEqual(member.condition, assertion) ||
+          (member.condition?.kind === "all" &&
+            member.condition.operands.some((operand) => isDeepStrictEqual(operand, assertion))))
+      )
+        add("assertion-guaranteed-by-condition", `${path}.assertion`, member.scopeIds, ruleRef);
+      for (const declaration of member.inputs)
+        if (!declaration.runtimeBinding)
+          add(
+            "input-binding-missing",
+            `${path}.inputs.${declaration.inputId}`,
+            member.scopeIds,
+            ruleRef,
+          );
+    }
     for (const scopeId of member.scopeIds) {
       const scope = scopes.get(scopeId);
       if (!scope) add("unknown-scope", path, member.scopeIds, ruleRef);

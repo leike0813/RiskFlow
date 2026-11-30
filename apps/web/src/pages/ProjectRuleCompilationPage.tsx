@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
 import {
@@ -12,8 +12,9 @@ import {
   type RuleCoverageV1,
   type RuleExpressionV1,
   type RuleRuntimeTargetV1,
+  type RuleClauseV1,
 } from "@riskflow/contracts/project-rules";
-import { type VersionReference } from "@riskflow/contracts/common";
+import type { EvidenceReferenceV2, VersionReference } from "@riskflow/contracts/common";
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 import { useEngineering, useProjectPath } from "../api/engineering";
 import {
@@ -59,6 +60,34 @@ const PURPOSES = [
   { value: "judgment-scoring", label: "判断评分" },
   { value: "manual-check", label: "人工核查" },
 ] as const;
+const COVERAGE_STATUS_LABELS = {
+  rule: "已转为规则",
+  "manual-check": "人工核查",
+  "not-applicable": "不适用",
+  "needs-input": "待补充",
+  unsupported: "暂不支持",
+} as const;
+const ISSUE_REASON_LABELS = {
+  "missing-input": "缺少输入",
+  "source-changed": "来源已变化",
+  "source-withdrawn": "来源已撤回",
+  "pending-review": "待人工复核",
+  "unsupported-method": "计算方法暂不支持",
+  conflict: "规则冲突",
+  "coverage-unknown": "覆盖未知",
+} as const;
+const ISSUE_STATUS_LABELS = { open: "未解决", resolved: "已解决" } as const;
+const SOURCE_KIND_LABELS = {
+  "project-fact": "工程资料",
+  "adopted-standard": "已采用规范",
+  reference: "参考资料",
+  "user-supplement": "补充说明",
+} as const;
+type OpenSource = (
+  sourceId: string,
+  segmentIds?: readonly string[],
+  evidence?: EvidenceReferenceV2,
+) => void;
 type Section =
   | "members"
   | "clauses"
@@ -71,6 +100,20 @@ type Section =
   | "coverage"
   | "diff"
   | "impacts";
+
+const compilationFindingLabels: Readonly<Record<string, string>> = {
+  "clause-applicability-pending": "条款适用性待核对",
+  "clause-inventory-empty": "条款清单缺失",
+  "coverage-unknown": "条款覆盖待核对",
+  "missing-input": "编制依据待补充",
+  "needs-input": "条款处理依据待补充",
+  "pending-review": "待人工核对",
+  unsupported: "条款暂无法落实",
+  "unsupported-method": "判定方法暂不支持",
+  "source-changed": "依据已变更",
+  "source-withdrawn": "依据已撤回",
+  conflict: "依据或要求存在冲突",
+};
 
 export function compilationConfirmAction(
   session: SessionResult,
@@ -99,6 +142,7 @@ export function compilationConfirmAction(
     !artifacts.some((ref) => text(ref.reference) === text(revision.draftArtifactRef.reference)) ||
     !availableScopes.length ||
     availableScopes.length !== scopeIds.length ||
+    (revision.readyScopeIds && scopeIds.some((id) => !revision.readyScopeIds!.includes(id))) ||
     artifacts.length !== selectedArtifacts.length
   )
     throw new Error("PUBLICATION_SELECTION_REQUIRED");
@@ -310,87 +354,129 @@ function targetText(target: RuleRuntimeTargetV1): string {
       : node;
 }
 
-export function RuleMemberBody({
-  member,
-  labels = {},
-}: {
-  member: ProjectRuleDraftMemberV1;
-  labels?: CompilationLabels;
-}) {
-  const projectPath = useProjectPath();
-  const inputNames = Object.fromEntries(
-    member.inputs.map((input) => [input.inputId, input.meaning]),
-  );
+function RuleFacts({ items }: { items: readonly { label: string; content: ReactNode }[] }) {
   return (
-    <section>
-      <h3>{member.name}</h3>
-      <p>
-        {PURPOSES.find((purpose) => purpose.value === member.purpose)?.label} ·{" "}
-        {scopeNames(member.scopeIds, labels)}
-      </p>
-      <p>
-        工法 {member.applicability.constructionMethod.join("、")} · 地层{" "}
-        {member.applicability.stratumCondition.join("、")} · 阶段{" "}
-        {member.applicability.engineeringStage.join("、")}
-      </p>
-      {"scoringRuleReleaseRef" in member ? (
-        <p>
-          <a
-            href={projectPath(
-              `/knowledge/rules?${new URLSearchParams({ definitionType: "structured-scoring-rule", release: member.scoringRuleReleaseRef.reference.entityId, releaseVersion: member.scoringRuleReleaseRef.reference.versionId })}`,
+    <dl className="rule-compilation-facts">
+      {items.map((item) => (
+        <div key={item.label}>
+          <dt>{item.label}</dt>
+          <dd>{item.content}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const evidenceSegments = (evidence: readonly EvidenceReferenceV2[]): string[] =>
+  evidence.flatMap((item) => (item.kind === "file" ? [item.locator.sourceSegmentId] : []));
+
+export function firstVisibleEvidenceSegment(
+  segmentIds: readonly string[],
+  blocks: readonly { readonly sourceSegmentId?: string | undefined }[],
+): string | undefined {
+  return segmentIds.find((segmentId) =>
+    blocks.some((block) => block.sourceSegmentId === segmentId),
+  );
+}
+
+function SourceLinks({
+  sourceIds,
+  labels,
+  sourceSegments = {},
+  onOpenSource,
+  emptyLabel = "未关联来源",
+}: {
+  sourceIds: readonly string[];
+  labels: CompilationLabels;
+  sourceSegments?: Record<string, readonly string[]>;
+  onOpenSource?: OpenSource;
+  emptyLabel?: string;
+}) {
+  if (!sourceIds.length) return <span>{emptyLabel}</span>;
+  return (
+    <span className="rule-compilation-source-links">
+      {sourceIds.map((sourceId, index) => {
+        const name = labels.sources?.[sourceId] ?? "资料名称暂不可读";
+        return (
+          <span key={sourceId}>
+            {index > 0 ? "、" : null}
+            {onOpenSource ? (
+              <Button
+                type="link"
+                size="small"
+                aria-label={`查看来源：${name}`}
+                onClick={() => onOpenSource(sourceId, sourceSegments[sourceId])}
+              >
+                {name}
+              </Button>
+            ) : (
+              name
             )}
-          >
-            查看评分正文
-          </a>
-        </p>
-      ) : "scoringCandidateRef" in member ? (
-        <p>本批次评分候选</p>
-      ) : null}
-      <ul>
-        {member.inputs.map((input) => (
-          <li key={input.inputId}>
-            {input.meaning} · {INPUT_TYPE_LABELS[input.dataType] ?? input.dataType}
-            {"unit" in input && input.unit ? ` · ${input.unit}` : ""}
-            <p>
-              对象 {input.target}
-              {input.time && ` · 时间 ${input.time}`}
-              {input.space && ` · 空间 ${input.space}`}
-              {input.aggregation && ` · 聚合 ${input.aggregation}`}
-            </p>
-            {input.valueDomain && (
-              <p>
-                取值 {input.valueDomain.min !== undefined && `下限 ${input.valueDomain.min} `}
-                {input.valueDomain.max !== undefined && `上限 ${input.valueDomain.max} `}
-                {input.valueDomain.values?.join("、")}
-              </p>
-            )}
-            <p>
-              允许来源{" "}
-              {input.allowedSourceKinds
-                .map((kind) => ({ file: "文件", manual: "人工记录", interface: "接口记录" })[kind])
-                .join("、")}
-              {input.allowModelEstimate && " · 允许模型估计"}
-            </p>
-            {input.runtimeBinding && (
-              <p>
-                运行对象{" "}
-                {input.runtimeBinding.target.kind === "context-subject"
-                  ? "当前运行对象"
-                  : targetText(input.runtimeBinding.target.targetRef)}{" "}
-                ·{" "}
-                {input.runtimeBinding.time.kind === "observed-at"
-                  ? "运行观测时点"
-                  : input.runtimeBinding.time.kind === "instant"
-                    ? input.runtimeBinding.time.at
-                    : `${input.runtimeBinding.time.from} 至 ${input.runtimeBinding.time.to}`}{" "}
-                ·{" "}
-                {input.runtimeBinding.valueSource.kind === "evidence"
-                  ? "证据取值"
-                  : input.runtimeBinding.valueSource.kind === "monitoring-sample"
-                    ? "单次监测"
-                    : `监测特征 ${input.runtimeBinding.valueSource.featureType}`}
-              </p>
-            )}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function RuleInputList({ inputs }: { inputs: ProjectRuleDraftMemberV1["inputs"] }) {
+  if (!inputs.length) return <p>无需业务输入。</p>;
+  return (
+    <ul className="rule-compilation-inputs">
+      {inputs.map((input) => {
+        const valueDomain = [
+          input.valueDomain?.min === undefined ? undefined : `下限 ${input.valueDomain.min}`,
+          input.valueDomain?.max === undefined ? undefined : `上限 ${input.valueDomain.max}`,
+          input.valueDomain?.values?.join("、"),
+        ]
+          .filter((value): value is string => value !== undefined)
+          .join(" · ");
+        return (
+          <li className="rule-compilation-input" key={input.inputId}>
+            <div className="rule-compilation-input__heading">
+              <strong>{input.meaning}</strong>
+              <Tag>{INPUT_TYPE_LABELS[input.dataType] ?? input.dataType}</Tag>
+              {"unit" in input && input.unit ? <span>{input.unit}</span> : null}
+            </div>
+            <RuleFacts
+              items={[
+                { label: "对象", content: input.target },
+                ...(input.time ? [{ label: "时间", content: input.time }] : []),
+                ...(input.space ? [{ label: "空间", content: input.space }] : []),
+                ...(input.aggregation ? [{ label: "聚合", content: input.aggregation }] : []),
+                ...(valueDomain ? [{ label: "取值", content: valueDomain }] : []),
+                {
+                  label: "允许来源",
+                  content: `${input.allowedSourceKinds
+                    .map(
+                      (kind) => ({ file: "文件", manual: "人工记录", interface: "接口记录" })[kind],
+                    )
+                    .join("、")}${input.allowModelEstimate ? " · 允许模型估计" : ""}`,
+                },
+                ...(input.runtimeBinding
+                  ? [
+                      {
+                        label: "运行取值",
+                        content: [
+                          input.runtimeBinding.target.kind === "context-subject"
+                            ? "当前运行对象"
+                            : targetText(input.runtimeBinding.target.targetRef),
+                          input.runtimeBinding.time.kind === "observed-at"
+                            ? "运行观测时点"
+                            : input.runtimeBinding.time.kind === "instant"
+                              ? input.runtimeBinding.time.at
+                              : `${input.runtimeBinding.time.from} 至 ${input.runtimeBinding.time.to}`,
+                          input.runtimeBinding.valueSource.kind === "evidence"
+                            ? "证据取值"
+                            : input.runtimeBinding.valueSource.kind === "monitoring-sample"
+                              ? "单次监测"
+                              : `监测特征 ${input.runtimeBinding.valueSource.featureType}`,
+                        ].join(" · "),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
             <TechnicalDetails
               items={[
                 { label: "输入", value: input.inputId },
@@ -400,20 +486,106 @@ export function RuleMemberBody({
               ]}
             />
           </li>
-        ))}
-      </ul>
-      {"requirement" in member && <p>{member.requirement}</p>}
-      {"target" in member && <p>核查对象 {member.target}</p>}
-      {member.condition && <p>适用条件 {expressionText(member.condition, inputNames)}</p>}
-      {"assertion" in member && member.assertion && (
-        <p>
-          {member.assertionSemantics === "candidate-validity" ? "候选合法性" : "工程安全条件"}{" "}
-          {expressionText(member.assertion, inputNames)}
-        </p>
-      )}
-      {"requiredEvidence" in member && <p>所需证据 {member.requiredEvidence.join("、")}</p>}
-      {!!member.exceptionRuleRefs.length && <p>例外规则 {member.exceptionRuleRefs.length}项</p>}
-      <p>来源 {sourceNames(member.sourceIds, labels)}</p>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function RuleMemberBody({
+  member,
+  labels = {},
+  sourceSegments = {},
+  onOpenSource,
+  headingLevel = 3,
+}: {
+  member: ProjectRuleDraftMemberV1;
+  labels?: CompilationLabels;
+  sourceSegments?: Record<string, readonly string[]>;
+  onOpenSource?: OpenSource;
+  headingLevel?: 3 | 4 | 5;
+}) {
+  const projectPath = useProjectPath();
+  const Heading = `h${headingLevel}` as "h3" | "h4" | "h5";
+  const inputNames = Object.fromEntries(
+    member.inputs.map((input) => [input.inputId, input.meaning]),
+  );
+  const requirement =
+    "requirement" in member ? (
+      <p>{member.requirement}</p>
+    ) : "scoringRuleReleaseRef" in member ? (
+      <a
+        href={projectPath(
+          `/knowledge/rules?${new URLSearchParams({ definitionType: "structured-scoring-rule", release: member.scoringRuleReleaseRef.reference.entityId, releaseVersion: member.scoringRuleReleaseRef.reference.versionId })}`,
+        )}
+      >
+        查看评分正文
+      </a>
+    ) : (
+      <p>本批次评分候选</p>
+    );
+  return (
+    <section className="rule-compilation-rule-card">
+      <header className="rule-compilation-card__header">
+        <Heading>{member.name}</Heading>
+        <Tag>{PURPOSES.find((purpose) => purpose.value === member.purpose)?.label}</Tag>
+      </header>
+      <RuleFacts
+        items={[
+          { label: "规则要求", content: requirement },
+          {
+            label: "适用范围",
+            content: (
+              <div>
+                <p>{scopeNames(member.scopeIds, labels)}</p>
+                <p>
+                  工法 {member.applicability.constructionMethod.join("、")} · 地层{" "}
+                  {member.applicability.stratumCondition.join("、")} · 阶段{" "}
+                  {member.applicability.engineeringStage.join("、")}
+                </p>
+              </div>
+            ),
+          },
+          ...("target" in member ? [{ label: "核查对象", content: member.target }] : []),
+          ...(member.condition
+            ? [
+                {
+                  label: "适用条件",
+                  content: expressionText(member.condition, inputNames),
+                },
+              ]
+            : []),
+          ...("assertion" in member && member.assertion
+            ? [
+                {
+                  label:
+                    member.assertionSemantics === "candidate-validity"
+                      ? "候选合法性"
+                      : "工程安全条件",
+                  content: expressionText(member.assertion, inputNames),
+                },
+              ]
+            : []),
+          {
+            label: "来源",
+            content: (
+              <SourceLinks
+                sourceIds={member.sourceIds}
+                labels={labels}
+                sourceSegments={sourceSegments}
+                {...(onOpenSource ? { onOpenSource } : {})}
+              />
+            ),
+          },
+          ...("requiredEvidence" in member && member.requiredEvidence.length
+            ? [{ label: "所需证据", content: member.requiredEvidence.join("、") }]
+            : []),
+          { label: "输入", content: <RuleInputList inputs={member.inputs} /> },
+          ...(member.exceptionRuleRefs.length
+            ? [{ label: "例外规则", content: `${member.exceptionRuleRefs.length}项` }]
+            : []),
+        ]}
+      />
       <TechnicalDetails
         items={[
           { label: "规则", value: `${member.ruleId} / ${member.versionId}` },
@@ -445,28 +617,49 @@ export function RuleMemberBody({
 export function CompilationCoverageBody({
   coverage,
   labels = {},
+  headingLevel = 3,
 }: {
   coverage: RuleCoverageV1;
   labels?: CompilationLabels;
+  headingLevel?: 3 | 4 | 5;
 }) {
-  const statusLabels = {
-    rule: "已转为规则",
-    "manual-check": "人工核查",
-    "not-applicable": "不适用",
-    "needs-input": "待补充",
-    unsupported: "暂不支持",
-  };
+  const Heading = `h${headingLevel}` as "h3" | "h4" | "h5";
   return (
-    <section>
-      <h3>{coverage.clause}</h3>
-      <Tag>{statusLabels[coverage.status]}</Tag>
-      <p>范围 {scopeNames(coverage.scopeIds, labels)}</p>
-      {"ruleRefs" in coverage && <p>关联规则 {coverage.ruleRefs.length}项</p>}
-      {"issueIds" in coverage && <p>待解决 {coverage.issueIds.length}项</p>}
-      {"reason" in coverage && <p>{coverage.reason}</p>}
+    <section className="rule-compilation-coverage-card">
+      <header className="rule-compilation-card__header">
+        <Heading>{coverage.clause}</Heading>
+        <Tag>{COVERAGE_STATUS_LABELS[coverage.status]}</Tag>
+      </header>
+      <RuleFacts
+        items={[
+          { label: "覆盖状态", content: COVERAGE_STATUS_LABELS[coverage.status] },
+          { label: "适用范围", content: scopeNames(coverage.scopeIds, labels) },
+          {
+            label: "来源",
+            content: sourceNames([coverage.sourceId], labels),
+          },
+          ...("ruleRefs" in coverage
+            ? [{ label: "关联规则", content: `${coverage.ruleRefs.length}项` }]
+            : []),
+          ...("issueIds" in coverage
+            ? [
+                {
+                  label: "待解决项",
+                  content: coverage.issueIds.length
+                    ? coverage.issueIds.join("、")
+                    : "未登记待解决项",
+                },
+              ]
+            : []),
+          ...("reason" in coverage ? [{ label: "实际原因", content: coverage.reason }] : []),
+        ]}
+      />
       <TechnicalDetails
         items={[
+          { label: "覆盖", value: coverage.coverageId },
+          { label: "条款", value: coverage.clauseId },
           { label: "范围", value: coverage.scopeIds.join("、") },
+          { label: "来源", value: coverage.sourceId },
           ...("ruleRefs" in coverage
             ? [{ label: "规则", value: coverage.ruleRefs.map(text).join("；") }]
             : []),
@@ -479,35 +672,258 @@ export function CompilationCoverageBody({
   );
 }
 
+function RuleClauseBody({
+  clause,
+  labels = {},
+  onOpenSource,
+  headingLevel = 3,
+}: {
+  clause: RuleClauseV1;
+  labels?: CompilationLabels;
+  onOpenSource?: OpenSource;
+  headingLevel?: 3 | 4 | 5;
+}) {
+  const Heading = `h${headingLevel}` as "h3" | "h4" | "h5";
+  const segments = evidenceSegments(clause.evidence);
+  const locations = clause.evidence.flatMap((item) => {
+    if (item.kind !== "file") return [];
+    const location = item.locator.location;
+    if (location.kind === "document" && location.pageNumber)
+      return [`第 ${location.pageNumber} 页`];
+    if (location.kind === "table") {
+      const { start, end } = location.rowRange;
+      return [`${location.sheet} · 第 ${start === end ? start : `${start}–${end}`} 行`];
+    }
+    if (location.kind === "record") return [`记录 ${location.stableRecordKey}`];
+    return [];
+  });
+  const applicability =
+    clause.applicability.status === "applicable" ? (
+      <Tag>适用</Tag>
+    ) : clause.applicability.status === "pending-review" ? (
+      <div>
+        <Tag>待人工复核</Tag>
+        <p>{clause.applicability.reason}</p>
+      </div>
+    ) : (
+      <div>
+        <Tag>不适用</Tag>
+        <p>{clause.applicability.reason}</p>
+      </div>
+    );
+  return (
+    <section className="rule-compilation-clause-card">
+      <header className="rule-compilation-card__header">
+        <Heading>{clause.chapter}</Heading>
+        <Tag>{clause.mandatory ? "强制" : "一般"}</Tag>
+      </header>
+      <RuleFacts
+        items={[
+          { label: "条款要求", content: <p>{clause.requirement}</p> },
+          { label: "适用范围", content: scopeNames(clause.scopeIds, labels) },
+          { label: "适用判定", content: applicability },
+          {
+            label: "来源",
+            content: (
+              <SourceLinks
+                sourceIds={[clause.sourceId]}
+                labels={labels}
+                sourceSegments={{ [clause.sourceId]: segments }}
+                {...(onOpenSource
+                  ? {
+                      onOpenSource: (sourceId, segmentIds) =>
+                        onOpenSource(
+                          sourceId,
+                          segmentIds,
+                          clause.evidence.find((ref) => ref.kind === "file"),
+                        ),
+                    }
+                  : {})}
+              />
+            ),
+          },
+          ...(locations.length
+            ? [{ label: "原文位置", content: [...new Set(locations)].join("；") }]
+            : []),
+        ]}
+      />
+      <TechnicalDetails
+        items={[
+          { label: "条款", value: clause.clauseId },
+          { label: "来源", value: clause.sourceId },
+          { label: "范围", value: clause.scopeIds.join("、") },
+          ...(segments.length ? [{ label: "证据段", value: segments.join("、") }] : []),
+        ]}
+      />
+    </section>
+  );
+}
+
+type DiffSide = "before" | "after";
+type DiffField = { label: string; before?: string; after?: string };
+
+function changedField<T>(
+  label: string,
+  before: T | undefined,
+  after: T | undefined,
+  format: (value: T, side: DiffSide) => string,
+): DiffField[] {
+  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  return [
+    {
+      label,
+      ...(before === undefined ? {} : { before: format(before, "before") }),
+      ...(after === undefined ? {} : { after: format(after, "after") }),
+    },
+  ];
+}
+
+const formatScopeIds = (scopeIds: readonly string[], side: DiffSide, labels: CompilationLabels) =>
+  scopeIds
+    .map((scopeId) => (side === "after" ? (labels.scopes?.[scopeId] ?? scopeId) : scopeId))
+    .join("、");
+
+const formatSourceIds = (sourceIds: readonly string[], side: DiffSide, labels: CompilationLabels) =>
+  sourceIds
+    .map((sourceId) =>
+      side === "after" ? (labels.sources?.[sourceId] ?? "资料名称暂不可读") : sourceId,
+    )
+    .join("、");
+
+const formatInputs = (inputs: ProjectRuleDraftMemberV1["inputs"]) => {
+  if (!inputs.length) return "无输入";
+  return inputs
+    .map((input) => {
+      const sourceKinds = input.allowedSourceKinds
+        .map((kind) => ({ file: "文件", manual: "人工记录", interface: "接口记录" })[kind])
+        .join("、");
+      const valueDomain = [
+        input.valueDomain?.min === undefined ? undefined : `下限 ${input.valueDomain.min}`,
+        input.valueDomain?.max === undefined ? undefined : `上限 ${input.valueDomain.max}`,
+        input.valueDomain?.values?.join("、"),
+      ]
+        .filter((value): value is string => value !== undefined)
+        .join(" · ");
+      return [
+        `${input.meaning}（${INPUT_TYPE_LABELS[input.dataType] ?? input.dataType}${"unit" in input && input.unit ? `，${input.unit}` : ""}）`,
+        `对象 ${input.target}`,
+        ...(input.time ? [`时间 ${input.time}`] : []),
+        ...(input.space ? [`空间 ${input.space}`] : []),
+        ...(input.aggregation ? [`聚合 ${input.aggregation}`] : []),
+        ...(valueDomain ? [`取值 ${valueDomain}`] : []),
+        `允许来源 ${sourceKinds}${input.allowModelEstimate ? "、允许模型估计" : ""}`,
+      ].join(" · ");
+    })
+    .join("\n");
+};
+
+function memberDiffFields(
+  before: ProjectRuleDraftMemberV1 | undefined,
+  after: ProjectRuleDraftMemberV1 | undefined,
+  labels: CompilationLabels,
+): DiffField[] {
+  const requirement = (member: ProjectRuleDraftMemberV1 | undefined) =>
+    member && "requirement" in member ? member.requirement : undefined;
+  const target = (member: ProjectRuleDraftMemberV1 | undefined) =>
+    member && "target" in member ? member.target : undefined;
+  const requiredEvidence = (member: ProjectRuleDraftMemberV1 | undefined) =>
+    member && "requiredEvidence" in member ? member.requiredEvidence : undefined;
+  const assertion = (member: ProjectRuleDraftMemberV1 | undefined) =>
+    member && "assertion" in member ? member.assertion : undefined;
+  const beforeInputNames = Object.fromEntries(
+    (before?.inputs ?? []).map((input) => [input.inputId, input.meaning]),
+  );
+  const afterInputNames = Object.fromEntries(
+    (after?.inputs ?? []).map((input) => [input.inputId, input.meaning]),
+  );
+  return [
+    ...changedField("规则名称", before?.name, after?.name, (value) => value),
+    ...changedField("用途", before?.purpose, after?.purpose, (value) =>
+      value ? (PURPOSES.find((purpose) => purpose.value === value)?.label ?? value) : "未设置",
+    ),
+    ...changedField("规则要求", requirement(before), requirement(after), (value) => value),
+    ...changedField("适用范围", before?.scopeIds, after?.scopeIds, (value, side) =>
+      formatScopeIds(value, side, labels),
+    ),
+    ...changedField("适用条件", before?.condition, after?.condition, (value, side) =>
+      expressionText(value, side === "after" ? afterInputNames : beforeInputNames),
+    ),
+    ...changedField("工程判定", assertion(before), assertion(after), (value, side) =>
+      expressionText(value, side === "after" ? afterInputNames : beforeInputNames),
+    ),
+    ...changedField("核查对象", target(before), target(after), (value) => value),
+    ...changedField("输入", before?.inputs, after?.inputs, (value) => formatInputs(value)),
+    ...changedField("所需证据", requiredEvidence(before), requiredEvidence(after), (value) =>
+      value.length ? value.join("、") : "无额外证据要求",
+    ),
+    ...changedField("来源", before?.sourceIds, after?.sourceIds, (value, side) =>
+      formatSourceIds(value, side, labels),
+    ),
+  ];
+}
+
+function diffFields(entry: RuleCompilationDiffV1, labels: CompilationLabels): DiffField[] {
+  return entry.kind === "member" ? memberDiffFields(entry.before, entry.after, labels) : [];
+}
+
 export function CompilationDiffBody({
   entry,
   labels = {},
+  sourceSegments = {},
+  onOpenSource,
 }: {
   entry: RuleCompilationDiffV1;
   labels?: CompilationLabels;
+  sourceSegments?: Record<string, readonly string[]>;
+  onOpenSource?: OpenSource;
 }) {
-  const version = (side: "before" | "after") => {
+  const fields = diffFields(entry, labels);
+  const title = (side: DiffSide) =>
+    entry.change === "changed"
+      ? side === "before"
+        ? "修改前"
+        : "修改后"
+      : side === "after"
+        ? "新增内容"
+        : "移除前内容";
+  const version = (side: DiffSide) => {
+    const sideLabels = side === "after" ? labels : {};
+    const sideSourceSegments = side === "after" ? sourceSegments : {};
+    const sourceLink = side === "after" && onOpenSource ? { onOpenSource } : {};
     if (entry.kind === "member")
-      return entry[side] && <RuleMemberBody member={entry[side]} labels={labels} />;
+      return (
+        entry[side] && (
+          <RuleMemberBody
+            member={entry[side]}
+            labels={sideLabels}
+            sourceSegments={sideSourceSegments}
+            headingLevel={5}
+            {...sourceLink}
+          />
+        )
+      );
     if (entry.kind === "clause")
       return (
         entry[side] && (
-          <>
-            <h4>{entry[side].chapter}</h4>
-            <p>{entry[side].requirement}</p>
-            <p>
-              {entry[side].mandatory ? "强制" : "一般"} · {scopeNames(entry[side].scopeIds, labels)}
-            </p>
-          </>
+          <RuleClauseBody
+            clause={entry[side]}
+            labels={sideLabels}
+            headingLevel={5}
+            {...sourceLink}
+          />
         )
       );
     if (entry.kind === "coverage")
-      return entry[side] && <CompilationCoverageBody coverage={entry[side]} labels={labels} />;
+      return (
+        entry[side] && (
+          <CompilationCoverageBody coverage={entry[side]} labels={sideLabels} headingLevel={5} />
+        )
+      );
     if (entry.kind === "scope")
       return (
         entry[side] && (
           <div>
-            {scopeNames([entry[side].scopeId], labels)} · 工序名称暂不可读 ·{" "}
+            {scopeNames([entry[side].scopeId], sideLabels)} · 工序名称暂不可读 ·{" "}
             {entry[side].purposes
               .map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label)
               .join("、")}
@@ -528,10 +944,17 @@ export function CompilationDiffBody({
     return (
       source && (
         <div>
-          {source.kind === "user-supplement"
-            ? "补充说明"
-            : (labels.files?.[text(source.originalRef.reference)] ?? "资料名称暂不可读")}{" "}
-          · {source.kind === "user-supplement" ? source.content : "文件来源"}
+          <SourceLinks
+            sourceIds={[source.sourceId]}
+            labels={sideLabels}
+            sourceSegments={sideSourceSegments}
+            {...sourceLink}
+          />
+          {source.kind === "user-supplement" ? (
+            <p>{source.content}</p>
+          ) : (
+            <p>{SOURCE_KIND_LABELS[source.kind]}</p>
+          )}
           <TechnicalDetails
             items={[
               { label: "来源", value: source.sourceId },
@@ -547,31 +970,101 @@ export function CompilationDiffBody({
       )
     );
   };
-  return (
-    <section>
-      <h3>
-        {
-          { member: "规则", clause: "条款", source: "来源", scope: "范围", coverage: "覆盖" }[
-            entry.kind
-          ]
-        }{" "}
-        · {{ added: "新增", removed: "移除", changed: "修改" }[entry.change]}
-      </h3>
-      <TechnicalDetails items={[{ label: "差异对象", value: entry.key }]} />
-      {entry.before && (
-        <div aria-label="修改前">
-          <h4>修改前</h4>
-          {version("before")}
-        </div>
+  const side = (sideName: DiffSide) => (
+    <section className="rule-compilation-diff__side" aria-label={title(sideName)}>
+      <h4>{title(sideName)}</h4>
+      {entry.kind === "member" ? (
+        <>
+          <dl className="rule-compilation-diff__fields">
+            {fields.length ? (
+              fields.map((field) => (
+                <div key={field.label}>
+                  <dt>{field.label}</dt>
+                  <dd>{field[sideName] ?? "未设置"}</dd>
+                </div>
+              ))
+            ) : (
+              <div>
+                <dt>变化</dt>
+                <dd>无字段级变化</dd>
+              </div>
+            )}
+          </dl>
+          <details className="rule-compilation-diff__full">
+            <summary>
+              {entry.change === "changed" ? `展开${title(sideName)}完整内容` : "展开完整内容"}
+            </summary>
+            {version(sideName)}
+          </details>
+        </>
+      ) : (
+        version(sideName)
       )}
-      {entry.after && (
-        <div aria-label="修改后">
-          <h4>修改后</h4>
-          {version("after")}
-        </div>
-      )}
-      {entry.reason && <p>{entry.reason}</p>}
     </section>
+  );
+  return (
+    <section className="rule-compilation-diff">
+      <header className="rule-compilation-card__header">
+        <h3>
+          {
+            { member: "规则", clause: "条款", source: "来源", scope: "范围", coverage: "覆盖" }[
+              entry.kind
+            ]
+          }{" "}
+          · {{ added: "新增", removed: "移除", changed: "修改" }[entry.change]}
+        </h3>
+        <TechnicalDetails items={[{ label: "差异对象", value: entry.key }]} />
+      </header>
+      <div
+        className={`rule-compilation-diff__sides${entry.before && entry.after ? "" : " rule-compilation-diff__sides--single"}`}
+      >
+        {entry.before && side("before")}
+        {entry.after && side("after")}
+      </div>
+      {entry.reason && (
+        <div className="rule-compilation-diff__reason">
+          <strong>变更理由</strong>
+          <p>{entry.reason}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type CompilationEmptySection =
+  | "header"
+  | "members"
+  | "clauses"
+  | "sources"
+  | "issues"
+  | "scopes"
+  | "configuration"
+  | "findings"
+  | "changes"
+  | "coverage"
+  | "diff"
+  | "impacts";
+
+const COMPILATION_EMPTY_MESSAGES: Record<CompilationEmptySection, string> = {
+  header: "本稿未返回抬头信息。",
+  members: "本稿未生成工程规则。",
+  clauses: "本稿未提取到条款。",
+  sources: "本稿未冻结来源。",
+  issues: "本稿未登记缺项或待解决问题。",
+  scopes: "本稿未返回发布范围。",
+  configuration: "本稿未引用配置版本。",
+  findings: "本稿未返回校验发现。",
+  changes: "本稿未记录条款变更。",
+  coverage: "本稿未登记条款覆盖结果。",
+  diff: "本稿没有可显示的服务端差异。",
+  impacts: "当前没有待处理的来源影响。",
+};
+
+export function CompilationDraftEmptyState({ section }: { section: CompilationEmptySection }) {
+  return (
+    <p className="rule-compilation-empty" role="status" data-empty-section={section}>
+      {COMPILATION_EMPTY_MESSAGES[section]}
+    </p>
   );
 }
 
@@ -610,6 +1103,12 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const [reason, setReason] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
   const [publishArtifacts, setPublishArtifacts] = useState<string[]>([]);
+  const [sourceEvidence, setSourceEvidence] = useState<{
+    draftKey: string;
+    sourceId: string;
+    segmentIds: readonly string[];
+    exactSegmentId?: string;
+  }>();
   const sessionId = params.get("session") ?? undefined;
   const draft = params.get("draft"),
     draftVersion = params.get("draftVersion");
@@ -656,6 +1155,28 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
     [draft, draftVersion, revision?.reference.entityId, revision?.reference.versionId],
   );
   const target = draftRef && sessionId ? { sessionId, draftRef } : undefined;
+  const draftKey = `${sessionId ?? ""}/${draftRef?.entityId ?? ""}/${draftRef?.versionId ?? ""}`;
+  const activeSourceEvidence =
+    sourceEvidence && sourceEvidence.draftKey === draftKey && sourceEvidence.sourceId === sourceId
+      ? sourceEvidence
+      : undefined;
+  const activeSourceSegments = activeSourceEvidence?.segmentIds ?? [];
+  const openSource: OpenSource = (sourceId, segmentIds = [], evidence) => {
+    setSourceEvidence({
+      draftKey,
+      sourceId,
+      segmentIds,
+      ...(evidence?.kind === "file" ? { exactSegmentId: evidence.locator.sourceSegmentId } : {}),
+    });
+    const location = evidence?.kind === "file" ? evidence.locator.location : undefined;
+    update({
+      source: sourceId,
+      sourceCursor: undefined,
+      table: location?.kind === "table" ? location.table : undefined,
+      row:
+        location?.kind === "table" ? String(Math.max(0, location.rowRange.start - 1)) : undefined,
+    });
+  };
   const header = useSystemRead(
     (signal) =>
       target
@@ -806,6 +1327,13 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       ) ?? [],
     ),
   };
+  const sourceSegments: Record<string, readonly string[]> = Object.fromEntries(
+    (sourceData?.items ?? []).flatMap((source) =>
+      source.kind === "user-supplement"
+        ? []
+        : [[source.sourceId, evidenceSegments(source.evidence)] as const],
+    ),
+  );
   const source = useSystemRead(
     (signal) =>
       target && sourceId
@@ -815,6 +1343,9 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
               kind: "read-source",
               ...target,
               sourceId,
+              ...(activeSourceEvidence?.exactSegmentId
+                ? { segmentId: activeSourceEvidence.exactSegmentId }
+                : {}),
               limit: 50,
               ...(params.get("sourceCursor") ? { cursor: params.get("sourceCursor")! } : {}),
               ...(params.get("table")
@@ -834,11 +1365,25 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       draftRef?.versionId,
       sourceId,
       params.get("sourceCursor"),
+      activeSourceEvidence?.exactSegmentId,
       params.get("table"),
       params.get("row"),
       tick,
     ],
   );
+  const sourceContent = useRef<HTMLDivElement>(null);
+  const sourceResult = source.state.kind === "ready" ? source.state.value : undefined;
+  const highlightedSegment =
+    sourceResult?.kind === "source"
+      ? firstVisibleEvidenceSegment(activeSourceSegments, sourceResult.blocks)
+      : undefined;
+  useEffect(() => {
+    if (highlightedSegment) {
+      sourceContent.current
+        ?.querySelector('[data-highlighted="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [sourceId, highlightedSegment]);
   const preparation = useSystemRead(
     async (signal) => {
       if (!prepareMode) return undefined;
@@ -917,6 +1462,9 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
     setPanel(chat && sessionId ? { key: `${projectId}/${sessionId}`, content: chat } : undefined);
     return () => setPanel(undefined);
   }, [setPanel, projectId, sessionId, chat]);
+  useEffect(() => {
+    setSourceEvidence(undefined);
+  }, [sessionId, draftRef?.entityId, draftRef?.versionId]);
   const openTask = tasks.openTask;
   useEffect(() => {
     if (session?.agentTaskRef) openTask(session.agentTaskRef);
@@ -989,6 +1537,11 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
           ? body.state.value.nextCursor
           : undefined
       : undefined;
+  const sessions =
+    list.state.kind === "ready" && list.state.value?.kind === "sessions"
+      ? list.state.value
+      : undefined;
+  const singleSession = sessions?.items.length === 1 && !sessions.nextCursor && !listCursor;
   return (
     <div className="rule-compilation page">
       <header className="page-header">
@@ -1021,48 +1574,58 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
           <a href={projectPath("/projects/documents")}>返回工程资料</a>
         </section>
       )}
-      <div className="rule-compilation-layout">
-        <aside>
-          <SystemReadView title="编制会话" state={list.state} onRetry={list.reload}>
-            {(value) =>
-              value.kind === "sessions" && (
-                <>
-                  <ul>
-                    {value.items.map((item) => (
-                      <li key={item.sessionId}>
-                        <Button
-                          type={item.sessionId === sessionId ? "primary" : "text"}
-                          onClick={() =>
-                            update({
-                              session: item.sessionId,
-                              draft: undefined,
-                              draftVersion: undefined,
-                              cursor: undefined,
-                              source: undefined,
-                            })
-                          }
-                        >
-                          {sessionLabel(item)}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  {!value.items.length && <Empty description="暂无编制会话" />}
-                  <Button disabled={!listCursor} onClick={() => update({ listCursor: undefined })}>
-                    回到开头
-                  </Button>
-                  <Button
-                    disabled={!value.nextCursor}
-                    onClick={() => update({ listCursor: value.nextCursor })}
-                  >
-                    下一批会话
-                  </Button>
-                </>
-              )
-            }
-          </SystemReadView>
-        </aside>
-        <main>
+      <div
+        className={`rule-compilation-layout${singleSession ? " rule-compilation-layout--single" : ""}`}
+      >
+        {!singleSession && (
+          <aside>
+            <SystemReadView title="编制会话" state={list.state} onRetry={list.reload}>
+              {(value) =>
+                value.kind === "sessions" && (
+                  <>
+                    <ul>
+                      {value.items.map((item) => (
+                        <li key={item.sessionId}>
+                          <Button
+                            type={item.sessionId === sessionId ? "primary" : "text"}
+                            onClick={() =>
+                              update({
+                                session: item.sessionId,
+                                draft: undefined,
+                                draftVersion: undefined,
+                                cursor: undefined,
+                                source: undefined,
+                                sourceCursor: undefined,
+                                table: undefined,
+                                row: undefined,
+                              })
+                            }
+                          >
+                            {sessionLabel(item)}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                    {!value.items.length && <Empty description="暂无编制会话" />}
+                    <Button
+                      disabled={!listCursor}
+                      onClick={() => update({ listCursor: undefined })}
+                    >
+                      回到开头
+                    </Button>
+                    <Button
+                      disabled={!value.nextCursor}
+                      onClick={() => update({ listCursor: value.nextCursor })}
+                    >
+                      下一批会话
+                    </Button>
+                  </>
+                )
+              }
+            </SystemReadView>
+          </aside>
+        )}
+        <main className="rule-compilation-main">
           <SystemReadView title="编制会话" state={sessionRead.state} onRetry={sessionRead.reload}>
             {() =>
               !session ? (
@@ -1072,9 +1635,21 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   <p>
                     {sessionLabel(session.session)}
                     {revision && (
-                      <Tag>{revision.status === "ready" ? "草稿可审阅" : "编制失败"}</Tag>
+                      <Tag>
+                        {revision.status !== "ready"
+                          ? "编制失败"
+                          : revision.readyScopeIds?.length === 0
+                            ? "草稿已生成 · 发布受阻"
+                            : "草稿已生成"}
+                      </Tag>
                     )}
                   </p>
+                  {headerData && (
+                    <p className="rule-compilation-counts">
+                      规则 {headerData.counts.members} · 条款 {headerData.counts.clauses} · 来源{" "}
+                      {headerData.counts.sources} · 缺项 {headerData.counts.issues}
+                    </p>
+                  )}
                   {draftRef && (
                     <p>
                       正在查看草稿
@@ -1099,6 +1674,10 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                             draft: revision.reference.entityId,
                             draftVersion: revision.reference.versionId,
                             cursor: undefined,
+                            source: undefined,
+                            sourceCursor: undefined,
+                            table: undefined,
+                            row: undefined,
                           })
                         }
                       >
@@ -1107,6 +1686,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       <Button
                         disabled={
                           revision.status !== "ready" ||
+                          revision.readyScopeIds?.length === 0 ||
                           !draftRef ||
                           text(draftRef) !== text(revision.reference)
                         }
@@ -1119,6 +1699,14 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       >
                         确认发布
                       </Button>
+                      {revision.readyScopeIds?.length === 0 && (
+                        <Button
+                          type="link"
+                          onClick={() => update({ section: "findings", cursor: undefined })}
+                        >
+                          查看阻断原因
+                        </Button>
+                      )}
                     </Space>
                   )}
                   {session.workflowRunRef && (
@@ -1164,36 +1752,35 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             {(value) =>
               !value ? (
                 <p>尚无草稿。</p>
+              ) : value.kind === "draft" &&
+                value.data.section !== "header" &&
+                value.data.items.length === 0 ? (
+                <CompilationDraftEmptyState section={value.data.section} />
               ) : value.kind === "draft" ? (
                 value.data.section === "members" ? (
                   value.data.items.map((member) => (
-                    <RuleMemberBody key={member.ruleId} member={member} labels={labels} />
+                    <RuleMemberBody
+                      key={member.ruleId}
+                      member={member}
+                      labels={labels}
+                      sourceSegments={sourceSegments}
+                      onOpenSource={openSource}
+                    />
                   ))
                 ) : value.data.section === "clauses" ? (
                   value.data.items.map((clause) => (
-                    <section key={clause.clauseId}>
-                      <h3>{clause.chapter}</h3>
-                      <p>{clause.requirement}</p>
-                      <Tag>{clause.mandatory ? "强制" : "一般"}</Tag>
-                      <Button
-                        onClick={() => update({ source: clause.sourceId, sourceCursor: undefined })}
-                      >
-                        查看来源
-                      </Button>
-                    </section>
+                    <RuleClauseBody
+                      key={clause.clauseId}
+                      clause={clause}
+                      labels={labels}
+                      onOpenSource={openSource}
+                    />
                   ))
                 ) : value.data.section === "sources" ? (
                   value.data.items.map((item) => (
                     <section key={item.sourceId}>
                       <Button
-                        onClick={() =>
-                          update({
-                            source: item.sourceId,
-                            sourceCursor: undefined,
-                            table: undefined,
-                            row: undefined,
-                          })
-                        }
+                        onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
                       >
                         {sourceNames([item.sourceId], labels)}
                       </Button>
@@ -1219,9 +1806,20 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   ))
                 ) : value.data.section === "issues" ? (
                   value.data.items.map((issue) => (
-                    <p key={issue.issueId}>
-                      {issue.description} · {issue.status}
-                    </p>
+                    <section className="rule-compilation-issue" key={issue.issueId}>
+                      <div className="rule-compilation-card__header">
+                        <strong>{ISSUE_REASON_LABELS[issue.reason]}</strong>
+                        <Tag>{ISSUE_STATUS_LABELS[issue.status]}</Tag>
+                      </div>
+                      <p>{issue.description}</p>
+                      {issue.resolution && <p>处理结果 {issue.resolution}</p>}
+                      <TechnicalDetails
+                        items={[
+                          { label: "缺项", value: issue.issueId },
+                          { label: "范围", value: issue.scopeIds.join("、") },
+                        ]}
+                      />
+                    </section>
                   ))
                 ) : value.data.section === "scopes" ? (
                   value.data.items.map((scope) => (
@@ -1246,9 +1844,13 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   ))
                 ) : value.data.section === "findings" ? (
                   value.data.items.map((finding, index) => (
-                    <p key={index}>
-                      {finding.code} · {scopeNames(finding.scopeIds, labels)}
-                    </p>
+                    <section key={index}>
+                      <p>
+                        {compilationFindingLabels[finding.code] ?? finding.code} ·{" "}
+                        {scopeNames(finding.scopeIds, labels)}
+                      </p>
+                      <TechnicalDetails items={[{ label: "校验位置", value: finding.path }]} />
+                    </section>
                   ))
                 ) : value.data.section === "configuration" ? (
                   value.data.items.map((ref) => (
@@ -1265,25 +1867,33 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     </section>
                   ))
                 ) : null
+              ) : value.kind === "coverage" && value.items.length === 0 ? (
+                <CompilationDraftEmptyState section="coverage" />
               ) : value.kind === "coverage" ? (
                 value.items.map((item) => (
                   <div key={item.coverageId}>
                     <CompilationCoverageBody coverage={item} labels={labels} />
                     <Button
-                      onClick={() => update({ source: item.sourceId, sourceCursor: undefined })}
+                      onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
                     >
                       来源
                     </Button>
                   </div>
                 ))
+              ) : value.kind === "diff" && value.items.length === 0 ? (
+                <CompilationDraftEmptyState section="diff" />
               ) : value.kind === "diff" ? (
                 value.items.map((item) => (
                   <CompilationDiffBody
                     key={`${item.kind}/${item.key}`}
                     entry={item}
                     labels={labels}
+                    sourceSegments={sourceSegments}
+                    onOpenSource={openSource}
                   />
                 ))
+              ) : value.kind === "impacts" && value.items.length === 0 ? (
+                <CompilationDraftEmptyState section="impacts" />
               ) : value.kind === "impacts" ? (
                 value.items.map((item) => (
                   <section key={item.reference.entityId}>
@@ -1331,24 +1941,32 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         open={!!sourceId}
         footer={null}
         width={960}
-        onCancel={() =>
-          update({ source: undefined, sourceCursor: undefined, table: undefined, row: undefined })
-        }
+        onCancel={() => {
+          setSourceEvidence(undefined);
+          update({ source: undefined, sourceCursor: undefined, table: undefined, row: undefined });
+        }}
       >
         <SystemReadView title="来源正文" state={source.state} onRetry={source.reload}>
-          {(value) =>
-            value?.kind === "source" && (
+          {(value) => {
+            if (value?.kind !== "source") return null;
+            return (
               <>
                 {value.content && <p>{value.content}</p>}
-                <SourceDocumentContent
-                  blocks={value.blocks}
-                  onMoreTable={(table, row) =>
-                    update({ table, row: String(row), sourceCursor: undefined })
-                  }
-                />
+                <div ref={sourceContent}>
+                  <SourceDocumentContent
+                    blocks={value.blocks}
+                    {...(highlightedSegment ? { highlightSegmentId: highlightedSegment } : {})}
+                    onMoreTable={(table, row) =>
+                      update({ table, row: String(row), sourceCursor: undefined })
+                    }
+                  />
+                </div>
                 <Button
-                  disabled={!params.get("sourceCursor")}
-                  onClick={() => update({ sourceCursor: undefined })}
+                  disabled={!params.get("sourceCursor") && !activeSourceEvidence?.exactSegmentId}
+                  onClick={() => {
+                    setSourceEvidence(undefined);
+                    update({ sourceCursor: undefined, table: undefined, row: undefined });
+                  }}
                 >
                   回到开头
                 </Button>
@@ -1359,8 +1977,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   下一页来源
                 </Button>
               </>
-            )
-          }
+            );
+          }}
         </SystemReadView>
       </Modal>
       <Modal
@@ -1608,6 +2226,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   options={value.data.items.map((scope) => ({
                     value: scope.scopeId,
                     label: `${scopeNames([scope.scopeId], labels)} · 工序名称暂不可读`,
+                    disabled: revision?.readyScopeIds?.includes(scope.scopeId) === false,
                   }))}
                 />
                 <Button
@@ -1653,6 +2272,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             header.state.kind === "ready" &&
             header.state.value?.kind === "draft" &&
             publishScopes.length &&
+            publishScopes.every((id) => revision.readyScopeIds?.includes(id) !== false) &&
             publishArtifacts.includes(text(revision.draftArtifactRef.reference))
               ? { kind: "allowed" }
               : { kind: "blocked", reasons: [{ code: "publication-selection-required" }] }

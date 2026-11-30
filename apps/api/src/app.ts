@@ -1419,7 +1419,9 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
     else
       app.post(
         entry.path,
-        entry.kind === "source-file-upload" || entry.kind === "source-import-command"
+        entry.kind === "source-file-upload" ||
+          entry.kind === "source-import-command" ||
+          entry.kind === "material-import-command"
           ? { bodyLimit: SOURCE_FILE_HTTP_MAX_BYTES_V1 }
           : {},
         handler,

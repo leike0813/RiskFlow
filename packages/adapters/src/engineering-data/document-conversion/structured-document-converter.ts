@@ -1838,6 +1838,7 @@ export class MaterialDocumentConversionAdapterV1 {
       access: MaterialAuthorizationPortV1;
       transactions: TransactionUnitV1;
       documentServiceParser?: MaterialDocumentServiceParserV1;
+      parseTimeoutMs?: number;
       resourcePolicy?: DocumentConversionResourcePolicyV1;
       now?: () => Date;
     },
@@ -1985,6 +1986,7 @@ export class MaterialDocumentConversionAdapterV1 {
         mediaType: original.mediaType,
         fileName: original.fileName ?? original.materialId,
         resourcePolicy: policy,
+        timeoutMs: this.options.parseTimeoutMs,
         ...(this.options.documentServiceParser
           ? { documentServiceParser: this.options.documentServiceParser }
           : {}),

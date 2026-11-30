@@ -11,11 +11,13 @@ import {
 } from "@riskflow/contracts/project-rules";
 import {
   CompilationCoverageBody,
+  CompilationDraftEmptyState,
   CompilationDiffBody,
   RuleMemberBody,
   compilationConfirmAction,
   compilationPlan,
   compilationScopeSelection,
+  firstVisibleEvidenceSegment,
 } from "../src/pages/ProjectRuleCompilationPage";
 import { prepareRuleCompilation, sendRuleCompilation } from "../src/api/projectRules";
 import { createConfirmationController } from "../src/shared/confirmation";
@@ -184,6 +186,18 @@ describe("工程规则编制工作区", () => {
     ).toThrow();
   });
 
+  it("确认只接受当前草稿的就绪范围", () => {
+    const current = structuredClone(session);
+    current.latestRevision!.readyScopeIds = ["A"];
+    const selected = [artifactKey("draft-body")];
+    expect(() =>
+      compilationConfirmAction(current, header, ["B"], [scope("B")], selected),
+    ).toThrow();
+    expect(
+      compilationConfirmAction(current, header, ["A"], [scope("A")], selected).availableScopes,
+    ).toEqual([scope("A")]);
+  });
+
   it("逐页选择和取消范围只改变该页，发布保留其它页的精确空间", () => {
     const first = compilationScopeSelection([], [scope("A")], ["A"]);
     const both = compilationScopeSelection(first, [scope("B")], ["B"]);
@@ -337,6 +351,67 @@ describe("工程规则编制工作区", () => {
       expect(html).toContain(value);
   });
 
+  it("规则卡片按要求、适用、输入和所需证据呈现，并直接打开来源", () => {
+    const member = ProjectRuleDraftMemberV1Schema.parse({
+      ruleId: "support-check",
+      versionId: "2",
+      name: "支护变形",
+      scopeIds: ["A"],
+      purpose: "identification-constraint",
+      applicability: {
+        constructionMethod: ["shield"],
+        stratumCondition: ["soft"],
+        engineeringStage: ["excavation"],
+      },
+      inputs: [
+        {
+          inputId: "X",
+          meaning: "当次位移",
+          dataType: "number",
+          unit: "mm",
+          target: "point-A",
+          allowedSourceKinds: ["file"],
+        },
+      ],
+      sourceIds: ["standard-1"],
+      exceptionRuleRefs: [],
+      requirement: "核对实测位移",
+      requiredEvidence: ["位移监测记录"],
+    });
+    const html = renderInProject(
+      <RuleMemberBody
+        member={member}
+        labels={{ scopes: { A: "东侧区段" }, sources: { "standard-1": "位移监测规范.pdf" } }}
+        onOpenSource={() => undefined}
+      />,
+    );
+    for (const value of [
+      "规则要求",
+      "适用范围",
+      "输入",
+      "所需证据",
+      "东侧区段",
+      "位移监测规范.pdf",
+      "查看来源：位移监测规范.pdf",
+    ])
+      expect(html).toContain(value);
+  });
+
+  it("规则、覆盖和缺项的空态如实可见", () => {
+    for (const section of ["members", "coverage", "issues"] as const) {
+      const html = renderToStaticMarkup(<CompilationDraftEmptyState section={section} />);
+      expect(html).toContain('role="status"');
+      expect(html).toContain(`data-empty-section="${section}"`);
+    }
+  });
+
+  it("证据段只在当前页已有段落上定位", () => {
+    expect(firstVisibleEvidenceSegment(["seg-2", "seg-1"], [{ sourceSegmentId: "seg-1" }])).toBe(
+      "seg-1",
+    );
+    expect(firstVisibleEvidenceSegment(["seg-2"], [{ sourceSegmentId: "seg-1" }])).toBeUndefined();
+  });
+
   it("正式评分链接固定发布版本并保留当前工程", () => {
     const member = ProjectRuleDraftMemberV1Schema.parse({
       ruleId: "score",
@@ -395,5 +470,76 @@ describe("工程规则编制工作区", () => {
     );
     for (const value of ["原取值口径", "修订取值口径", "补充观测时点"])
       expect(diff).toContain(value);
+  });
+
+  it("成员差异只强调变化的业务字段并保留前后两侧", () => {
+    const member = (requirement: string) =>
+      ProjectRuleDraftMemberV1Schema.parse({
+        ruleId: "support-check",
+        versionId: "2",
+        name: "支护变形",
+        scopeIds: ["A"],
+        purpose: "identification-constraint",
+        applicability: {
+          constructionMethod: ["shield"],
+          stratumCondition: ["soft"],
+          engineeringStage: ["excavation"],
+        },
+        inputs: [],
+        sourceIds: ["standard-1"],
+        exceptionRuleRefs: [],
+        requirement,
+        requiredEvidence: ["位移监测记录"],
+      });
+    const html = renderInProject(
+      <CompilationDiffBody
+        entry={{
+          kind: "member",
+          key: "support-check",
+          change: "changed",
+          before: member("原要求文本"),
+          after: member("修订要求文本"),
+          reason: "补充同测点比较口径",
+        }}
+      />,
+    );
+    for (const value of [
+      "修改前",
+      "修改后",
+      "规则要求",
+      "原要求文本",
+      "修订要求文本",
+      "变更理由",
+      "补充同测点比较口径",
+    ])
+      expect(html).toContain(value);
+  });
+
+  it("移除的历史差异不借用当前稿来源名称", () => {
+    const before = ProjectRuleDraftMemberV1Schema.parse({
+      ruleId: "legacy-check",
+      versionId: "1",
+      name: "历史规则",
+      scopeIds: ["A"],
+      purpose: "identification-constraint",
+      applicability: {
+        constructionMethod: ["shield"],
+        stratumCondition: ["soft"],
+        engineeringStage: ["excavation"],
+      },
+      inputs: [],
+      sourceIds: ["legacy-source"],
+      exceptionRuleRefs: [],
+      requirement: "历史要求",
+      requiredEvidence: [],
+    });
+    const html = renderInProject(
+      <CompilationDiffBody
+        entry={{ kind: "member", key: "legacy-check", change: "removed", before }}
+        labels={{ sources: { "legacy-source": "当前稿资料名称.pdf" } }}
+      />,
+    );
+    expect(html).toContain("移除前内容");
+    expect(html).not.toContain("当前稿资料名称.pdf");
   });
 });

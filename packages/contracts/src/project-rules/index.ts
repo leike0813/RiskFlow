@@ -741,6 +741,7 @@ export const RuleCompilationRevisionV1Schema = z.strictObject({
   workflowRunRef: WorkflowRunRefV1Schema,
   validationRef: ContentArtifactRefV1Schema,
   status: z.enum(["ready", "failed"]),
+  readyScopeIds: z.array(IdentifierSchema).max(10000).optional(),
   requestedAt: IsoDateTimeSchema,
   completedAt: IsoDateTimeSchema,
   recordedAt: IsoDateTimeSchema,
@@ -886,6 +887,7 @@ export const RuleCompilationReadActionV1Schema = z.discriminatedUnion("kind", [
     sourceId: IdentifierSchema,
     offset: z.number().int().nonnegative(),
     limit: z.number().int().min(1).max(50),
+    searchText: z.string().trim().min(1).max(200).optional(),
   }),
 ]);
 export type RuleCompilationReadActionV1 = z.infer<typeof RuleCompilationReadActionV1Schema>;
@@ -1005,6 +1007,7 @@ export const RuleCompilationQueryV1Schema = z.discriminatedUnion("kind", [
     kind: z.literal("read-source"),
     ...compilationDraft,
     sourceId: IdentifierSchema,
+    segmentId: IdentifierSchema.optional(),
     tableId: IdentifierSchema.optional(),
     rowOffset: z.number().int().nonnegative().optional(),
     ...compilationPage,

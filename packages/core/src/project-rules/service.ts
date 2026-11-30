@@ -463,6 +463,7 @@ export const prepareProjectRuleDocument = async (input: {
   readonly scoring: ProjectRuleScoringMemberReaderV1;
   readonly scoringCandidates?: ReadonlyMap<string, StructuredScoringRule>;
   readonly methods?: readonly RuleEvaluationMethodRegistration[];
+  readonly requireExecutableConstraints?: boolean;
 }) => {
   const document = (
     input.scoringCandidates ? ProjectRuleDraftDocumentV1Schema : ProjectRuleSetDocumentV1Schema
@@ -503,6 +504,7 @@ export const prepareProjectRuleDocument = async (input: {
     scoringRules,
     ...(input.scoringCandidates ? { scoringCandidates: input.scoringCandidates } : {}),
     ...(input.methods ? { methods: input.methods } : {}),
+    ...(input.requireExecutableConstraints ? { requireExecutableConstraints: true } : {}),
   });
   const readiness = publicationReadiness({ ...input, scoringRules }, validation);
   return { document, scoringRules, validation, readiness };

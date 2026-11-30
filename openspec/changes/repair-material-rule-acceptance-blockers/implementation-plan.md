@@ -22,6 +22,8 @@
 | IP-08 | main.tsx AppRoot；App；session API；原认证修订guard | 账号切换和过期安全返回复现/修复 | 不延长TTL、不保存凭据或旧确认 |
 | IP-09 | 既有Vitest/Playwright；原D-19人工验收 | 聚焦回归后可见Chrome逐项复验 | headless/替身不替代真实终态 |
 
+2026-11-25 A08 复验修订固定基线 `7c061987a0fa6a269426275d85b0460bfd8d8474`。D-14、RAB-U-S08 沿 IP-03 修改 `apps/web/src/pages/ProjectRuleCompilationPage.{tsx,css}` 的 `CompilationWorkspace`、`RuleMemberBody`、`CompilationDiffBody`，复用 `SourceDocumentContent`。扩展 `apps/web/test/project-rule-compilation.test.tsx` 及 `apps/web/test/browser/engineering-workspace.spec.ts` 既有编制用例。IP-09 将四份真实上传的合成原件、人工核验表、回执及备份保存在持久实例，并更新原验收记录。验证沿任务 2.3 和 7.3。
+
 ## 3. 代码变更映射
 
 | IP-ID | Task | Requirement/Scenario | 文件与符号 | 精确变化 | 不得改变 |
@@ -92,3 +94,18 @@
 ## 10. IP-03 已批准的编制名称补案
 
 2026-11-17用户在具体补案确认后回复“继续”，按 design D-13 与[编制页面业务名称补案 A](../../../artifacts/repair-material-rule-acceptance-blockers/compilation-display-labels-supplement.md)施工。该补案列明的 contracts、adapter、部署组合、Web 页面及原测试文件加入 IP-03 允许集；仅 sources 读取结果增加 sourceLabels，按当前页精确来源及当前资格投影原始文件名。补案的字段/范围与验证覆盖 RAB-U-S07，覆盖原文/反馈/取消回归，不扩大写权限或发布范围。完成前任务2.2重新保持待办，任务7.2仍须真实界面及用户核验。
+
+## 11. IP-10 已批准的编制质量修订
+
+基线 `7c061987a0fa6a269426275d85b0460bfd8d8474` 加已保留的 D-14 工作区。D-15 对应 RAB-PR-S01 至 S03、RAB-U-S09。
+
+| Requirement / Scenario | 文件与符号 | 实施与证据 |
+| --- | --- | --- |
+| RAB-PR-S01 | `apps/worker/src/project-rules/runtime.ts` 的 `render`，`composition.ts` 来源读取，`scripts/deployment/composition/project-rules.mjs`，`packages/adapters/src/materials/material-reader.ts`，`packages/contracts/src/{common,project-rules}/index.ts` | 新版引用选择新版提示；同一来源工具支持有界正文检索及真实段定位；复用材料工件受权读取及精确定位。 |
+| RAB-PR-S02/S03 | `apps/worker/src/project-rules/composition.ts` 的 `prepareCandidate`、`validate` 和 finalize，`packages/core/src/project-rules/validation.ts`，`packages/contracts/src/project-rules/index.ts`，`packages/adapters/src/project-rules/postgres-project-rule-store.ts` | 在新任务收口时验证可执行成员及证据，复用 `prepareProjectRuleDocument` 就绪结果生成反馈及缺项；持久化现有校验、可用范围及原工件引用。发布继续走原治理事务。 |
+| RAB-U-S09 | `apps/web/src/pages/ProjectRuleCompilationPage.tsx` 的 `CompilationWorkspace`、`compilationConfirmAction` | 使用当前草稿精确就绪范围显示状态并限制确认，校验页查看阻断原因。 |
+| RAB-PR-S01 | `apps/api/src/app.ts` 公共文件导入路由 | 公共规范原件 HTTP 上传复用已有文件请求体上限，实机比对官方原件与下载字节。 |
+| RAB-PR-S01 | `packages/adapters/src/deployment/schema.ts`、`scripts/deployment/composition/materials.mjs`、`packages/adapters/src/engineering-data/document-conversion/{schema,parsers,structured-document-converter}.ts` | 公共材料适配器沿解析请求传递受控截止时间，生产复验长规范原件；其他入口保留原截止时间。 |
+| RAB-PR-S01 | `scripts/deployment/start.mjs` 的 `materialDecisionsForManifests`、`scripts/deployment/entrypoints.test.mjs` | 与现有工件授权检查一致复用已验证维护决定，避免多轮解析把同一资料的响应误作多份独立读取授权。真实长规范解析保留全部原始响应的关联。 |
+
+聚焦回归沿 `apps/worker/test/project-rules/runtime.test.ts`、`packages/core/test/project-rules.test.ts`、`apps/web/test/project-rule-compilation.test.tsx`、`packages/adapters/test/{materials/postgres-material-store,project-rules/postgres-project-rule-store}.test.ts`、`scripts/deployment/material-domain.test.mjs`。使用 `pnpm build`、`openspec validate repair-material-rule-acceptance-blockers --strict --no-interactive` 和 `git diff --check` 验证。生产复验在原持久实例，独立准备新策略工件和复验数据，通过原发布/采用、来源冻结、任务及可见浏览器写读接口，保留原验收记录和备份。

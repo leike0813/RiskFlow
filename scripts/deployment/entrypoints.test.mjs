@@ -1143,6 +1143,51 @@ describe("本地工件的当前权限复验", () => {
     });
     expect(called).toBe(false);
   });
+  it("公共资料质量工件可用一份维护决定关联同资料的全部解析响应", async () => {
+    const context = { ...authorization, grantedCapabilities: ["material-library.maintain"] };
+    const ownerScope = { kind: "system" };
+    const materialIds = ["standard-original"];
+    const parentArtifactRefs = Array.from({ length: 257 }, (_, index) => ({
+      kind: "diagnostic-artifact",
+      reference: { ...open.artifactRef.reference, entityId: `mineru-response-${index}` },
+    }));
+    const store = createDeploymentAuthorizedArtifactStoreV1({
+      access: {
+        verifyMaterialAccessDecision: async () => true,
+      },
+      store: {
+        readManifest: async (_, artifactRef) => ({
+          ...manifest,
+          artifactRef,
+          access: {
+            ...manifest.access,
+            materialAccessRequirements: [{ ownerScope, materialIds, artifactRefs: [artifactRef] }],
+          },
+        }),
+        put: async (command) => command.parentArtifactRefs,
+      },
+    });
+    await expect(
+      store.put(
+        {
+          ...put,
+          authorization: context,
+          requiredCapability: "material-library.maintain",
+          parentArtifactRefs,
+          materialAccessDecisions: [
+            {
+              schemaVersion: "1",
+              context,
+              ownerScope,
+              materialIds,
+              capability: "material-library.maintain",
+            },
+          ],
+        },
+        [],
+      ),
+    ).resolves.toEqual(expect.arrayContaining(parentArtifactRefs));
+  });
   it("put/open 使用复验的持久上下文，保留命令身份与流句柄", async () => {
     const verified = structuredClone(authorization);
     const seen = [];

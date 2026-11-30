@@ -1515,7 +1515,13 @@ export class PostgresProjectRuleStoreV1 {
     ): Promise<string | undefined>;
     readSource(
       source: Exclude<ProjectRuleSourceV1, { kind: "user-supplement" }>,
-      options: { offset: number; limit: number; tableId?: string; rowOffset?: number },
+      options: {
+        offset: number;
+        limit: number;
+        segmentId?: string;
+        tableId?: string;
+        rowOffset?: number;
+      },
     ): Promise<{
       blocks: import("@riskflow/contracts/engineering-workspace").SourceDocumentBlockV1[];
       nextOffset?: number;
@@ -1726,6 +1732,7 @@ export class PostgresProjectRuleStoreV1 {
       const sourcePage = await input.readSource(source, {
         offset,
         limit: query.limit,
+        ...(query.segmentId ? { segmentId: query.segmentId } : {}),
         ...(query.tableId ? { tableId: query.tableId } : {}),
         ...(query.rowOffset === undefined ? {} : { rowOffset: query.rowOffset }),
       });
@@ -2218,6 +2225,11 @@ export class PostgresProjectRuleStoreV1 {
       !isDeepStrictEqual(action.inputManifestRef, revision.inputManifestRef)
     )
       this.#fail("BUSINESS_BLOCKED", command.commandId, "draft-not-ready");
+    if (
+      revision.readyScopeIds &&
+      action.availableScopes.some((scope) => !revision.readyScopeIds!.includes(scope.scopeId))
+    )
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
     const read = (ref: ContentArtifactRefV1, purpose: string) =>
       this.#readArtifact(ref, authorization, command.commandId, purpose);
     const draft = ProjectRuleDraftDocumentV1Schema.parse(

@@ -173,6 +173,7 @@ export interface ParseMaterialDocumentInputV1 {
   readonly mediaType: string;
   readonly fileName: string;
   readonly resourcePolicy?: DocumentConversionResourcePolicyV1 | undefined;
+  readonly timeoutMs?: number | undefined;
   readonly documentServiceParser?:
     DraftDocumentServiceParserV1 | MaterialDocumentServiceParserV1 | undefined;
   readonly signal?: AbortSignal | undefined;

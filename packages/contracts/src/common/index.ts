@@ -141,6 +141,7 @@ export const FileEvidenceReferenceV2Schema = z.strictObject({
     location: MaterialEvidenceLocationV1Schema,
   }),
 });
+export type FileEvidenceReferenceV2 = z.infer<typeof FileEvidenceReferenceV2Schema>;
 export const ManualEvidenceReferenceV2Schema = z.strictObject({
   kind: z.literal("manual"),
   deliveryRef: MonitoringDeliveryRefV1Schema,

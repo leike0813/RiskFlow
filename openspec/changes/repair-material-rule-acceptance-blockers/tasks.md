@@ -7,6 +7,8 @@
 - [x] 2.1 实施 IP-02：修复采用范围、列表、详情、确认摘要的业务名称及技术信息分层；`pnpm exec vitest run apps/web/test/document-workspace.test.tsx`，验证当前/历史标签、分页、拒权及原引用保持。
 - [x] 2.2 实施 IP-03：闭合缺路由/隐匿404/缺工序配置/空会话的状态，修复编制窗口布局与可操作性，并按D-13补齐编制业务名称；`pnpm exec vitest run apps/web/test/api-client-openapi.test.ts apps/web/test/project-rule-compilation.test.tsx apps/web/test/ssr-shells.test.tsx scripts/deployment/material-domain.test.mjs` 及名称补案原契约/存储测试，验证取消/缺项无写及原编制回归。
 
+- [x] 2.3 实施 IP-03/D-14：规则正文、精确来源、覆盖缺项和冻结基线差异的审阅；`pnpm exec vitest run apps/web/test/project-rule-compilation.test.tsx` 20 项通过，`pnpm test:browser apps/web/test/browser/engineering-workspace.spec.ts -g '工程规则编制读取精确来源' --retries=0` 1 项通过。桌面 Chrome 核对原文高亮、Escape 关闭、100% 双列和原生 200% 单列，保留截图及视口读回。
+
 ## 3. 基础实例接续业务
 
 - [x] 3.1 实施 IP-04：完成可审阅的部署接续记录、实际工程绑定/服务/策略及基础包准备清单，说明原治理HTTP及真实复核发布顺序；`pnpm exec vitest run scripts/deployment/composition.test.mjs scripts/deployment/material-domain.test.mjs scripts/deployment/basic-read-ports.test.mjs`。现场输入与批准不足保持待办，不能只以文档完成记此项通过。
@@ -29,3 +31,11 @@
 
 - [ ] 7.1 实施 IP-09：运行 `pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/engineering-workspace.spec.ts apps/web/test/browser/read-only.spec.ts`，覆盖采用/预览/身份/编制及会话；三桌面尺寸、100%/200%原生缩放记录实际结果，失败trace保留。
 - [ ] 7.2 实施 IP-09：用户当前可见Chrome逐项复验RAB-01～10和A08真实来源冻结/编制/反馈，同一步结束按D-19等用户核验；最终运行 `NODE_OPTIONS=--max-old-space-size=16384 pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm deps:check`、`openspec validate repair-material-rule-acceptance-blockers --strict --no-interactive` 与 `git diff --check`，记录原有失败及本次限制，不提前创建verification、归档或勾父任务。
+- [ ] 7.3 实施 IP-09/D-14：核对四份合成工程原件与成功解析，在持久实例沿真实模型编制首稿和反馈修订。逐条核对工程条件、量值边界、适用范围、原文追溯和缺项，留存实机读回、截图及持久备份，等待用户核验。
+
+## 8. 工程规则编制质量复验
+
+- [x] 8.1 实施 IP-10/D-15，验证版本提示、精确证据、逐范围覆盖、可执行判定和审阅就绪。施工图 §11 的聚焦测试、浏览器回归和生产构建通过。
+- [x] 8.2 在持久实例冻结已采用的 GB 55033-2022 与五份拟真工程原件，真实 MiniMax 生成首稿和两次反馈修订。以正式选取器及求值器完成 13 个只读回放，核对条款与原文定位、缺项、跨区段和边界，保存持久备份和可见浏览器证据。用户于 2026-11-30 完成 A08-R3 草稿核验，认为规则较前一版有明显进步，希望进一步优化。
+
+任务 7.3 的原样本复验保留两处语义不符合。任务 8.2 的正式规范、B01 草稿及用户核验结论见[复验记录](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md#a08-正式规范与工程规则编制复验2026-11-25)。A09 待发布授权。

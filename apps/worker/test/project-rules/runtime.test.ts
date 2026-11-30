@@ -646,6 +646,7 @@ const makeCompilationCandidate = (input: {
 const createProjectRuleCompositionWorld = async (
   options: {
     readonly reportedIndicatorIds?: readonly string[];
+    readonly engineeringPrompt?: boolean;
     readonly failFirstFinalizeRunState?: boolean;
     readonly publicationBase?: RuleCompilationManifestV1["publicationBase"];
     readonly baseDraft?: {
@@ -662,6 +663,12 @@ const createProjectRuleCompositionWorld = async (
 ) => {
   const projectId = "project-rule-composition";
   const actorId = "actor-rule-compiler";
+  const compilationBudget = options.engineeringPrompt
+    ? {
+        ...budgetPolicy,
+        promptTemplateRef: versionRef("project-rule-compilation-prompt", "engineering-rules-v2"),
+      }
+    : budgetPolicy;
   const sessionId = "rule-session-1";
   const expectedRevision = 4;
   const userRequest = "请按冻结的指标配置补齐盾构掘进评分规则";
@@ -995,7 +1002,7 @@ const createProjectRuleCompositionWorld = async (
       validationPolicyRef,
       catalogToolRef,
       sourceToolRef,
-      budgetPolicy,
+      budgetPolicy: compilationBudget,
     },
     tasks: {
       async startTask(taskCommand) {
@@ -1053,7 +1060,7 @@ const createProjectRuleCompositionWorld = async (
             latestCandidateVersion: 0,
             updatedAt: NOW,
           }),
-          budgetPolicy,
+          budgetPolicy: compilationBudget,
           budgetLedger: AgentBudgetLedgerSchema.parse({
             schemaVersion: "1",
             reserved: emptyAgentBudgetUsage(),
@@ -1089,6 +1096,7 @@ const createProjectRuleCompositionWorld = async (
     readSource: async () => {
       throw new TypeError("synthetic source read is not used");
     },
+    readMissingEvidence: async () => [],
     now: () => NOW,
   });
 
@@ -1220,6 +1228,61 @@ describe("project-rule-compilation composition", () => {
     if (!revision) throw new TypeError("expected a recorded project-rule revision");
     return revision;
   };
+
+  it("新版任务将漏掉的条款去向退回修正，并保存明确待补证的草稿", async () => {
+    const world = await createProjectRuleCompositionWorld({ engineeringPrompt: true });
+    const candidate = world.candidate();
+    const withoutCoverage = candidate.increments.filter(
+      (item) => item.operation !== "record-coverage",
+    );
+    await world.composition.start(world.command);
+    const validation = await world.composition.definition.validateCandidate(
+      { ...candidate, increments: withoutCoverage },
+      world.task(),
+    );
+    expect(validation).toMatchObject({
+      disposition: "rejected",
+      rejectionClass: "repairable",
+      items: [expect.objectContaining({ reasonCode: "clause-coverage-missing" })],
+    });
+
+    const pending = RuleCompilationCandidateV1Schema.parse({
+      ...candidate,
+      increments: [
+        withoutCoverage[0],
+        {
+          operation: "raise-issue",
+          issue: {
+            issueId: "missing-project-threshold",
+            scopeIds: ["scope-A"],
+            reason: "missing-input",
+            status: "open",
+            description: "须补项目会签的判定限值。",
+          },
+        },
+        {
+          operation: "record-coverage",
+          coverage: {
+            coverageId: "coverage-A",
+            clauseId: "clause-A",
+            sourceId: world.source.sourceId,
+            clause: "施工监测指标",
+            scopeIds: ["scope-A"],
+            status: "needs-input",
+            issueIds: ["missing-project-threshold"],
+          },
+        },
+      ],
+    });
+    const revision = await completeCompilation(world, pending);
+    expect(revision).toMatchObject({ status: "ready", readyScopeIds: [] });
+    expect(world.readArtifact(revision.validationRef).value).toMatchObject({
+      valid: true,
+      findings: expect.arrayContaining([
+        expect.objectContaining({ code: "needs-input", scopeIds: ["scope-A"] }),
+      ]),
+    });
+  });
 
   it("失败任务留下不可批准的修订且不启动新任务", async () => {
     const world = await createProjectRuleCompositionWorld();

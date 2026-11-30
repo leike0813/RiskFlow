@@ -2144,10 +2144,13 @@ export const createDeploymentProjectRulesV1 = ({
                 originalRef: source.originalRef,
                 parseResultRef: source.parseResultRef,
               });
-              const blocks = mapStructuredDocumentContentBlocks(document, {
+              const located = mapStructuredDocumentContentBlocks(document, {
                 ...(options.tableId ? { tableId: options.tableId } : {}),
                 ...(options.rowOffset === undefined ? {} : { rowOffset: options.rowOffset }),
               });
+              const blocks = options.segmentId
+                ? located.filter((block) => block.sourceSegmentId === options.segmentId)
+                : located;
               if (options.tableId && !blocks.length)
                 throw ModuleErrorV1Schema.parse({
                   code: "BUSINESS_BLOCKED",
@@ -2316,18 +2319,55 @@ export const createDeploymentProjectRulesV1 = ({
         throw new TypeError("PROJECT_RULE_INDICATORS_MISMATCH");
       return result;
     },
-    readSource: async ({ source, offset, limit, task }) => {
-      const { document } = await materialArtifacts.readParsedDocument({
+    readSource: async ({ source, offset, limit, searchText, showEvidence, task }) => {
+      const request = {
         principal: { actorId: task.envelope.actorId },
         invocationId: `${task.envelope.commandId}:source:${source.sourceId}:${offset}`,
         originalRef: source.originalRef,
         parseResultRef: source.parseResultRef,
-      });
+      };
+      if (showEvidence)
+        return {
+          sourceId: source.sourceId,
+          ...(await materialArtifacts.readCompilationSourcePage(
+            request,
+            offset,
+            limit,
+            searchText,
+          )),
+        };
+      const { document } = await materialArtifacts.readParsedDocument(request);
       return {
         sourceId: source.sourceId,
         blocks: document.textBlocks.slice(offset, offset + limit),
         ...(offset + limit < document.textBlocks.length ? { nextOffset: offset + limit } : {}),
       };
+    },
+    readMissingEvidence: async ({ sources, evidence, task }) => {
+      const versionKey = ({ originalRef, parseResultRef }) =>
+        canonicalJson([originalRef, parseResultRef]);
+      const allowed = new Set(
+        sources.filter((source) => source.kind !== "user-supplement").map(versionKey),
+      );
+      const missing = [];
+      for (const [key, refs] of Map.groupBy(evidence, versionKey)) {
+        if (!allowed.has(key)) missing.push(...refs);
+        else {
+          const [{ originalRef, parseResultRef }] = refs;
+          missing.push(
+            ...(await materialArtifacts.readMissingCompilationEvidence(
+              {
+                principal: { actorId: task.envelope.actorId },
+                invocationId: `${task.envelope.commandId}:candidate-evidence:${parseResultRef.reference.entityId}`,
+                originalRef,
+                parseResultRef,
+              },
+              refs,
+            )),
+          );
+        }
+      }
+      return missing;
     },
   });
   registry.register(composition.definition);

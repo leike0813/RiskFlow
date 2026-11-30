@@ -1387,6 +1387,27 @@ describe.sequential("公共资料登记与事务", () => {
         evidence,
       };
       expect((await artifacts.readFileEvidence(evidenceRead)).blocks.length).toBeGreaterThan(0);
+      const parseRequest = {
+        principal: { sessionToken },
+        invocationId: `${id}:compilation-page`,
+        originalRef,
+        parseResultRef: result.parseResultRef,
+      };
+      const sourcePage = await artifacts.readCompilationSourcePage(parseRequest, 0, 5, "P01");
+      expect(sourcePage.blocks).toHaveLength(1);
+      const row = sourcePage.blocks[0]?.evidence;
+      if (row?.locator.location.kind !== "table") throw new Error("table row evidence expected");
+      expect(row.locator.location.rowRange).toEqual({ start: 2, end: 2 });
+      const forged = {
+        ...row,
+        locator: {
+          ...row.locator,
+          location: { ...row.locator.location, rowRange: { start: 3, end: 3 } },
+        },
+      };
+      expect(await artifacts.readMissingCompilationEvidence(parseRequest, [row, forged])).toEqual([
+        forged,
+      ]);
       for (const locator of [
         { ...evidence.locator, sourceSegmentId: "missing-segment" },
         {

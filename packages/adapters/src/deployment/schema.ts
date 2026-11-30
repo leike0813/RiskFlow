@@ -299,6 +299,7 @@ export const DeploymentConfigV1Schema = z
       qualityPolicyRef: VersionReferenceSchema,
       converterDeploymentRef: VersionReferenceSchema,
       mineru: MineruConfigV1Schema.nullable(),
+      materialParseTimeoutMs: positiveSafeInteger.max(1_800_000).optional(),
     }),
     transport: z.strictObject({
       artifactEndpointRef: IdentifierSchema,

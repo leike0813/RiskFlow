@@ -61,6 +61,7 @@ export const createDeploymentMaterialsV1 = ({ foundation, secrets, now }) => {
         access,
         transactions: transactionUnit,
         resourcePolicy: config.resourcePolicy,
+        parseTimeoutMs: config.materialParseTimeoutMs,
         ...(config.mineru
           ? {
               documentServiceParser: createMineruDocumentParser({

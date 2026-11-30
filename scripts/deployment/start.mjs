@@ -1585,9 +1585,10 @@ const materialDecisionsForManifests = async (request, access, manifests) => {
         (decision) =>
           isDeepStrictEqual(decision.ownerScope, requirement.ownerScope) &&
           requirement.materialIds.every((id) => decision.materialIds.includes(id)) &&
-          requirement.artifactRefs.every((ref) =>
-            decision.artifactRefs.some((actual) => isDeepStrictEqual(actual, ref)),
-          ),
+          (decision.capability === "material-library.maintain" ||
+            requirement.artifactRefs.every((ref) =>
+              decision.artifactRefs.some((actual) => isDeepStrictEqual(actual, ref)),
+            )),
       )
     )
       continue;

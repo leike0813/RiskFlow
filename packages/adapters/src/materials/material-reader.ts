@@ -25,6 +25,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   FileEvidenceReferenceV2Schema,
   MaterialParseResultRefV1Schema,
+  type FileEvidenceReferenceV2,
 } from "@riskflow/contracts/common";
 import {
   MaterialDocumentQueryV1Schema,
@@ -78,6 +79,31 @@ const blockFileEvidence = (
               },
     },
   });
+};
+
+const rowKey = (sourceSegmentId: string, row: number) => JSON.stringify([sourceSegmentId, row]);
+
+const evidenceBlocks = (
+  requested: FileEvidenceReferenceV2["locator"]["location"],
+  registered: SourceSegmentLocatorV1 | undefined,
+  blocks: readonly MaterialTextBlockV2[],
+) => {
+  if (isDeepStrictEqual(requested, registered)) return blocks;
+  if (
+    requested.kind === "table" &&
+    registered?.kind === "table" &&
+    requested.sheet === registered.sheet &&
+    requested.table === registered.table &&
+    requested.rowRange.start === requested.rowRange.end &&
+    requested.rowRange.start >= registered.rowRange.start &&
+    requested.rowRange.end <= registered.rowRange.end &&
+    isDeepStrictEqual(requested.columnRange, registered.columnRange)
+  )
+    return blocks.filter(
+      (block) =>
+        block.coordinate?.kind === "cell" && block.coordinate.row === requested.rowRange.start,
+    );
+  return [];
 };
 
 export class MaterialArtifactReaderV1 {
@@ -188,16 +214,7 @@ export class MaterialArtifactReaderV1 {
     const block = document.textBlocks.find((item) => item.text.trim() && item.sourceSegmentId);
     const parse = material.parseResult;
     if (!block || parse?.status !== "succeeded") throw new MaterialError("BUSINESS_BLOCKED");
-    const locator =
-      document.schemaVersion === "2"
-        ? document.sourceSegments.find(
-            (segment) => segment.sourceSegmentId === block.sourceSegmentId,
-          )?.locator
-        : await this.readLegacySegmentLocator(
-            material.original.ownerScope,
-            parse.parseResultRef,
-            block.sourceSegmentId,
-          );
+    const locator = await this.#segmentLocator(material, document)(block.sourceSegmentId);
     if (!locator) throw new MaterialError("BUSINESS_BLOCKED");
     return {
       material,
@@ -208,6 +225,130 @@ export class MaterialArtifactReaderV1 {
         locator: { sourceSegmentId: block.sourceSegmentId, location: locator },
       }),
     };
+  }
+
+  async readCompilationSourcePage(
+    request: MaterialReadRequestV1,
+    offset: number,
+    limit: number,
+    searchText?: string,
+  ) {
+    const { material, document } = await this.readParsedDocument(request);
+    const rows = new Map<string, Map<number, string>>();
+    const headers = new Map<string, Map<number, string>>();
+    for (const block of document.textBlocks) {
+      const cell = block.coordinate;
+      if (cell?.kind !== "cell") continue;
+      const id = rowKey(block.sourceSegmentId, cell.row);
+      const columns = rows.get(id) ?? new Map<number, string>();
+      const previous = columns.get(cell.column);
+      columns.set(cell.column, previous === undefined ? block.text : `${previous} ${block.text}`);
+      rows.set(id, columns);
+      if (cell.row === 1) headers.set(block.sourceSegmentId, columns);
+    }
+    const listed = new Set<string>();
+    const blocks = [];
+    for (const block of document.textBlocks) {
+      const cell = block.coordinate;
+      let text = block.text;
+      if (cell?.kind === "cell") {
+        const id = rowKey(block.sourceSegmentId, cell.row);
+        if (listed.has(id)) continue;
+        listed.add(id);
+        const columns = headers.get(block.sourceSegmentId);
+        text = [...rows.get(id)!]
+          .map(([column, value]) =>
+            cell.row === 1 ? value : `${columns?.get(column) ?? column}：${value}`,
+          )
+          .join(" | ");
+      }
+      blocks.push({
+        text,
+        headingPath: block.headingPath,
+        sourceSegmentId: block.sourceSegmentId,
+        ...(cell?.kind === "cell" ? { row: cell.row } : {}),
+      });
+    }
+    const searchable = (value: string) => value.normalize("NFKC").replace(/\s+/gu, "");
+    const term = searchText ? searchable(searchText) : "";
+    const matching = blocks.flatMap((block, sourceOffset) =>
+      !term || searchable(block.text).includes(term) ? [{ block, sourceOffset }] : [],
+    );
+    const locate = this.#segmentLocator(material, document);
+    const page = await Promise.all(
+      matching.slice(offset, offset + limit).map(async ({ block, sourceOffset }) => {
+        const registered = await locate(block.sourceSegmentId);
+        const location =
+          registered?.kind === "table" && block.row !== undefined
+            ? { ...registered, rowRange: { start: block.row, end: block.row } }
+            : registered;
+        return {
+          ...block,
+          sourceOffset,
+          ...(location
+            ? {
+                evidence: FileEvidenceReferenceV2Schema.parse({
+                  kind: "file",
+                  originalRef: material.original.originalRef,
+                  parseResultRef: material.parseResult.parseResultRef,
+                  locator: { sourceSegmentId: block.sourceSegmentId, location },
+                }),
+              }
+            : {}),
+        };
+      }),
+    );
+    return {
+      fileName: material.original.fileName,
+      blocks: page,
+      ...(offset + limit < matching.length ? { nextOffset: offset + limit } : {}),
+    };
+  }
+
+  #segmentLocator(
+    material: Awaited<ReturnType<MaterialArtifactReaderV1["readParsedDocument"]>>["material"],
+    document: Awaited<ReturnType<MaterialArtifactReaderV1["readParsedDocument"]>>["document"],
+  ) {
+    if (document.schemaVersion === "2") {
+      const locators = new Map<string, SourceSegmentLocatorV1>(
+        document.sourceSegments.map((segment) => [segment.sourceSegmentId, segment.locator]),
+      );
+      return async (id: string) => locators.get(id);
+    }
+    return (id: string) =>
+      this.readLegacySegmentLocator(
+        material.original.ownerScope,
+        material.parseResult.parseResultRef,
+        id,
+      );
+  }
+
+  async readMissingCompilationEvidence(
+    request: MaterialReadRequestV1,
+    evidence: readonly FileEvidenceReferenceV2[],
+  ) {
+    const { material, document } = await this.readParsedDocument(request);
+    const blocks = new Map<string, MaterialTextBlockV2[]>();
+    for (const block of document.textBlocks) {
+      const group = blocks.get(block.sourceSegmentId);
+      if (group) group.push(block);
+      else blocks.set(block.sourceSegmentId, [block]);
+    }
+    const locate = this.#segmentLocator(material, document);
+    const missing: FileEvidenceReferenceV2[] = [];
+    const locators = new Map<string, SourceSegmentLocatorV1 | undefined>();
+    for (const ref of evidence) {
+      const id = ref.locator.sourceSegmentId;
+      const sourceBlocks = blocks.get(id);
+      if (sourceBlocks && !locators.has(id)) locators.set(id, await locate(id));
+      if (
+        !isDeepStrictEqual(ref.originalRef, material.original.originalRef) ||
+        !isDeepStrictEqual(ref.parseResultRef, material.parseResult.parseResultRef) ||
+        !evidenceBlocks(ref.locator.location, locators.get(id), sourceBlocks ?? []).length
+      )
+        missing.push(ref);
+    }
+    return missing;
   }
 
   async readFileEvidence(input: {
@@ -222,21 +363,15 @@ export class MaterialArtifactReaderV1 {
       originalRef: evidence.originalRef,
       parseResultRef: evidence.parseResultRef,
     });
-    const blocks = document.textBlocks.filter(
+    const segmentBlocks = document.textBlocks.filter(
       (block) => block.sourceSegmentId === evidence.locator.sourceSegmentId,
     );
-    const locator =
-      document.schemaVersion === "2"
-        ? document.sourceSegments.find(
-            (segment) => segment.sourceSegmentId === evidence.locator.sourceSegmentId,
-          )?.locator
-        : await this.readLegacySegmentLocator(
-            material.original.ownerScope,
-            evidence.parseResultRef,
-            evidence.locator.sourceSegmentId,
-          );
-    if (!locator || !isDeepStrictEqual(locator, evidence.locator.location) || !blocks.length)
-      throw new MaterialError("BUSINESS_BLOCKED");
+    const locator = await this.#segmentLocator(
+      material,
+      document,
+    )(evidence.locator.sourceSegmentId);
+    const blocks = evidenceBlocks(evidence.locator.location, locator, segmentBlocks);
+    if (!blocks.length) throw new MaterialError("BUSINESS_BLOCKED");
     return { material, evidence, blocks };
   }
 }

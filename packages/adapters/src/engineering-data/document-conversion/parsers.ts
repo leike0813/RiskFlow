@@ -1601,7 +1601,7 @@ export const parseMaterialDocument = async (
     mediaType: normalized.mediaType,
     fileName: input.fileName,
     bytes: input.bytes,
-    deadlineAt: new Date(Date.now() + PARSE_DEADLINE_MS).toISOString(),
+    deadlineAt: new Date(Date.now() + (input.timeoutMs ?? PARSE_DEADLINE_MS)).toISOString(),
     resourcePolicy: normalized.policy,
     signal: input.signal,
     persistRawResponse: input.persistRawResponse,

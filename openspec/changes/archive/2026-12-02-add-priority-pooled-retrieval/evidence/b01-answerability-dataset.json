@@ -1,0 +1,384 @@
+{
+  "schemaVersion": "2",
+  "ownerScope": {
+    "kind": "project",
+    "projectId": "project-c1b10cf49f20"
+  },
+  "datasetRef": {
+    "entityId": "b01-a10-project-retrieval-dataset",
+    "versionId": "b01-a10-answerability-2"
+  },
+  "sources": [
+    {
+      "kind": "knowledge",
+      "ownerScope": {
+        "kind": "project",
+        "projectId": "project-c1b10cf49f20"
+      },
+      "evidenceBaseReleaseRef": {
+        "kind": "retrieval-evidence-base-release",
+        "reference": {
+          "entityId": "knowledge-release-3556ee78-13f9-46a2-ac01-ab109c262330",
+          "versionId": "1"
+        }
+      },
+      "memberReleaseRefs": {
+        "riskMechanismRef": {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+            "versionId": "1"
+          }
+        },
+        "standardLibraryRef": {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-439a2d4e-058a-4e6d-a4d5-8ef8f51fa816",
+            "versionId": "1"
+          }
+        },
+        "caseLibraryRef": {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-89417555-1aed-41b7-aef9-3fbbc1da8af5",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  ],
+  "syntheticSample": true,
+  "sampleNotice": "合成样本、待甲方复核",
+  "queries": [
+    {
+      "queryId": "query-mechanism-01-face-stability",
+      "queryText": "变径扩挖过程中开挖面控制压力低于地层自稳能力，土体抗剪不足导致局部塌方并伴随地表塌陷，应识别哪类风险机理？",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-01"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-mechanism-02-support-failure",
+      "queryText": "扩挖段支护时机与刚度不匹配，管片拼装偏差累积后侵限，如何判断支护结构失效风险？ 并找出可作为类比佐证的案例。",
+      "referenceRequired": true,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-02"
+          },
+          "grade": 3,
+          "required": true
+        },
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-89417555-1aed-41b7-aef9-3fbbc1da8af5",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-02"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-mechanism-03-water-inrush",
+      "queryText": "承压水沿盾尾密封或开挖面薄弱带突破并携砂涌入舱内，识别渗流突涌机理及其适用工序。",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-03"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-mechanism-04-over-excavation-settlement",
+      "queryText": "扩挖量超出设计控制值，地表累计沉降与变化速率同步增大，对应哪条过挖与地表沉降机理？ 并找出可作为类比佐证的案例。",
+      "referenceRequired": true,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-04"
+          },
+          "grade": 3,
+          "required": true
+        },
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-89417555-1aed-41b7-aef9-3fbbc1da8af5",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-04"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-mechanism-05-equipment-failure",
+      "queryText": "变径驱动或制动回路异常，装备在坡道段失去动力或制停能力，应识别何种施工装备故障机理？",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-05"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-mechanism-06-assembly-connection",
+      "queryText": "狭小空间内拼装构件错位、连接件未紧固导致接缝承载能力不足，识别装配连接失效机理。 并找出可作为类比佐证的案例。",
+      "referenceRequired": true,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-a0f23614-e9f3-4ab2-8699-2f26721a39d7",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-06"
+          },
+          "grade": 3,
+          "required": true
+        },
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-89417555-1aed-41b7-aef9-3fbbc1da8af5",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-06"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-standard-01-risk-grading",
+      "queryText": "地下工程风险划分为几个等级？应查哪些条款定位风险分级依据和风险接受准则？",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-439a2d4e-058a-4e6d-a4d5-8ef8f51fa816",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-01-risk-management"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-standard-02-monitoring-selection",
+      "queryText": "常规盾构隧道施工中，应到哪些条款查找管片及周围岩土的监测项目，以及竖向位移、净空收敛和地表沉降控制值？",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-439a2d4e-058a-4e6d-a4d5-8ef8f51fa816",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-02-monitoring"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-standard-03-warning-reporting",
+      "queryText": "施工监测达到预警标准，或者实测变形超过允许变形的一定比例时，应启动什么报送行动，比例条件是什么？",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-439a2d4e-058a-4e6d-a4d5-8ef8f51fa816",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-03-shield-construction"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "queryId": "query-standard-04-historical-air-pressure",
+      "queryText": "历史上，已废止的气压作业条款曾要求如何确定开挖仓的工作气压？仅查询历史技术内容。",
+      "referenceRequired": false,
+      "relevance": [
+        {
+          "source": {
+            "kind": "knowledge-entry",
+            "ownerScope": {
+              "kind": "project",
+              "projectId": "project-c1b10cf49f20"
+            },
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-439a2d4e-058a-4e6d-a4d5-8ef8f51fa816",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-03-shield-construction"
+          },
+          "grade": 3,
+          "required": true
+        }
+      ]
+    }
+  ]
+}

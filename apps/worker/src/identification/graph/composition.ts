@@ -63,6 +63,7 @@ export type IdentificationGraphRequestAuthorizationPortV1 = Parameters<
 export type IdentificationGraphReviewDecisionReaderV1 = ContextReviewDecisionReaderV1;
 
 export interface IdentificationGraphCompositionOptionsV1 {
+  readonly freezeWorkflow?: import("./runtime.js").IdentificationGraphRuntimeOptionsV1["freezeWorkflow"];
   readonly governedInput?: IdentificationGraphPortsV1["governedInput"];
   readonly governedRules?: IdentificationGraphPortsV1["governedRules"];
   readonly ruleFacts?: IdentificationGraphPortsV1["ruleFacts"];
@@ -213,6 +214,7 @@ export const createIdentificationGraphComposition = (
     ports,
     graph,
     authorization: options.runtimeAuthorization,
+    ...(options.freezeWorkflow ? { freezeWorkflow: options.freezeWorkflow } : {}),
     now,
   });
   const consumerName = options.recoveryConsumerName ?? DEFAULT_RECOVERY_CONSUMER_NAME_V1;

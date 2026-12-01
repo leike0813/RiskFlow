@@ -33,6 +33,10 @@ import {
   CLEANING_TEST_TIMESTAMP,
 } from "../../packages/adapters/test/engineering-data/cleaning/fixture.ts";
 import { createDeploymentMaterialsV1 } from "./composition/materials.mjs";
+import {
+  MaterialArtifactReaderV1,
+  MaterialRetrievalSourceReaderV2,
+} from "../../packages/adapters/dist/materials/material-reader.js";
 import { MaterialReaderV1, MaterialError } from "../../packages/core/dist/materials/index.js";
 import { AccessServiceError } from "../../packages/core/dist/access/index.js";
 import { importMaterialPackageV1 } from "./import-material-package.mjs";
@@ -85,6 +89,78 @@ import { StartWorkflowRunCommandV1Schema } from "../../packages/contracts/dist/p
 import { DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1 } from "../../packages/adapters/dist/engineering-data/document-conversion/index.js";
 
 const ref = (entityId, versionId = "1") => ({ entityId, versionId });
+
+it("公共原文索引按资料段分辨同页表格的相同坐标", async () => {
+  const publication = {
+    status: "published",
+    materialId: "indexed-standard",
+    publicationRef: { kind: "knowledge-release", reference: ref("published-standard") },
+    originalRef: { kind: "material-original", reference: ref("original") },
+    parseResultRef: { kind: "material-parse-result", reference: ref("parse") },
+  };
+  const tables = [
+    { id: "table-a", header: "支护参数", value: "甲" },
+    { id: "table-b", header: "监测指标", value: "乙" },
+  ];
+  const cells = tables.flatMap((table) =>
+    [table.header, table.value].map((text, index) => ({
+      tableId: table.id,
+      row: index + 1,
+      text,
+    })),
+  );
+  const document = {
+    schemaVersion: "2",
+    sourceSegments: tables.map(({ id }) => ({
+      sourceSegmentId: id,
+      locator: { kind: "table", sheet: "pdf", table: id },
+    })),
+    tableFields: cells.map(({ tableId, row, text }) => ({
+      tableId,
+      sheet: "pdf",
+      row,
+      column: 1,
+      value: text,
+    })),
+    textBlocks: cells.map(({ tableId, row, text }) => ({
+      blockId: `${tableId}-${row}`,
+      sourceSegmentId: tableId,
+      headingPath: [],
+      text,
+      coordinate: { kind: "cell", sheet: "pdf", row, column: 1, rowSpan: 1, columnSpan: 1 },
+    })),
+  };
+  const artifacts = {
+    segmentLocator: MaterialArtifactReaderV1.prototype.segmentLocator,
+    async readParsedDocument() {
+      return {
+        document,
+        material: {
+          original: { ownerScope: { kind: "system" } },
+          parseResult: {},
+          access: { context: {} },
+        },
+      };
+    },
+  };
+  const reader = new MaterialRetrievalSourceReaderV2(
+    { readPublication: async () => publication },
+    artifacts,
+  );
+  const { members } = await reader.readExact({
+    publicationRef: publication.publicationRef,
+    principal: { actorId: "reader" },
+    invocationId: "two-public-tables",
+    policy: { memberLimit: 100, memberByteLimit: 8192 },
+  });
+  for (const { id, header } of tables) {
+    const member = members.find(({ source }) => source.blockId === `${id}-2`);
+    expect(member.text).toContain(header);
+    expect(member.text).not.toContain(tables.find((table) => table.id !== id).header);
+    expect(member.source.evidence.locator.location.table).toBe(id);
+    expect(member.source.contextEvidence.map((item) => item.locator.location.table)).toEqual([id]);
+  }
+});
 const identificationGraphVersion = ref("synthetic-governed-identification-graph");
 const riskFlowGraphVersion = ref("synthetic-governed-risk-flow-graph");
 
@@ -3576,7 +3652,7 @@ describe("工程规则正式部署组合", () => {
       nextTask,
       registry.get("project-rule-compilation"),
     );
-    expect(rendered.initialContext).toEqual([history]);
+    expect(rendered.initialContext).toBeUndefined();
     expect(await tasks.getTask(waits[0].agentTaskRef)).toEqual(failedTask);
     const httpLogin = await f.materialAccess.login({
       kind: "login",

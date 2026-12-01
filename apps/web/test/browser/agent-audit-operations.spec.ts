@@ -1318,6 +1318,30 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
   await expect(administratorRow.getByRole("button", { name: /授予维护|撤销授予/ })).toHaveCount(0);
 });
 
+test("系统管理员在工作流管理确认发布提示词并恢复默认", async ({ page }) => {
+  await loginAdministrator(page, "/ops/access");
+  await gotoSpa(page, "/ops/workflows");
+  await expect((await openUserMenu(page)).getByRole("link", { name: "工作流管理" })).toBeVisible();
+  await page.getByRole("button", { name: /资料清洗/ }).click();
+  const prompt = page.getByRole("textbox", { name: /提示词/ });
+  const original = await prompt.inputValue();
+  const revised = original + "\n逐条复核证据定位。";
+  await prompt.fill(revised);
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^确\s*认$/ })
+    .click();
+  await expect(page.getByRole("status").filter({ hasText: "已发布" })).toBeVisible();
+  await expect(prompt).toHaveValue(revised);
+  await page.getByRole("button", { name: "恢复默认", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^确\s*认$/ })
+    .click();
+  await expect(prompt).toHaveValue(original);
+});
+
 test("非系统管理员在系统管理面按无权与不存在同形收口", async ({ page }) => {
   await loginOperator(page, "/ops/access");
 
@@ -1350,4 +1374,11 @@ test("非系统管理员在系统管理面按无权与不存在同形收口", as
     payload: { kind: "health" },
   });
   expect(health.status).toBe(404);
+  const workflows = await apiRequest(page, "POST", "/api/v1/operations/workflows/queries", {
+    kind: "list",
+  });
+  expect(workflows.status).toBe(404);
+  await page.goto(`${server.origin}/ops/workflows`);
+  await expect(page.getByRole("heading", { name: "无权访问" })).toBeVisible();
+  await expect((await openUserMenu(page)).getByRole("link", { name: "工作流管理" })).toHaveCount(0);
 });

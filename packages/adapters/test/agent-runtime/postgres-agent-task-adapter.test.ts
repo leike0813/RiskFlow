@@ -2827,6 +2827,66 @@ describe("postgres agent runtime adapter V2 execution", () => {
 
   const guardState = { interactions: [] };
 
+  it("keeps legacy and versioned queued tasks on their frozen budgets after publication", async () => {
+    const oldTask = await startTask("v2-before-workflow-governance");
+    let releaseVersion = "1";
+    const governed = new PostgresAgentTaskAdapter({
+      db: fixture.runtime.db,
+      registry,
+      transactionUnit: fixture.transactionUnit,
+      artifactStore: fixture.store,
+      referenceGuard: fixture.registry,
+      resolveWorkflowRelease: async () => ({
+        releaseRef: ref("data-cleaning", releaseVersion),
+        workflowId: "data-cleaning",
+        codeVersion: "1",
+        action: "publish",
+        configuration: {
+          prompts: { system: "合成资料清洗指令" },
+          parameters: { maxTurns: 1, maxWeightedTokens: releaseVersion === "1" ? 800 : 600 },
+        },
+      }),
+    });
+    const startGoverned = async (commandId: string) => {
+      const result = await governed.startTask({
+        ...startCommand,
+        commandId,
+        idempotencyKey: commandId,
+        payload: { ...startCommand.payload, budgetPolicyRef: v2Policy.policyRef },
+      });
+      if (result.kind !== "succeeded") throw new Error(commandId);
+      return result.result.agentTaskRef;
+    };
+    const first = await startGoverned("v2-workflow-before-publication");
+    releaseVersion = "2";
+    expect(await startGoverned("v2-before-workflow-governance")).toEqual(oldTask);
+    expect(await startGoverned("v2-workflow-before-publication")).toEqual(first);
+    const second = await startGoverned("v2-workflow-after-publication");
+    const expected = new Map([
+      [oldTask.reference.entityId, { version: undefined, maxTurns: 2, maxWeightedTokens: 1000 }],
+      [first.reference.entityId, { version: "1", maxTurns: 1, maxWeightedTokens: 800 }],
+      [second.reference.entityId, { version: "2", maxTurns: 1, maxWeightedTokens: 600 }],
+    ]);
+    for (let count = 0; count < 3; count++) {
+      const now = new Date().toISOString();
+      const claim = await governed.claim({
+        workerId: "workflow-publication-worker",
+        leaseDurationMs: 60_000,
+        now,
+      });
+      if (!claim) throw new Error("Expected a queued workflow task");
+      const taskRef = claim.task.envelope.agentTaskRef;
+      const frozen = expected.get(taskRef.reference.entityId);
+      expect(claim.task.envelope.workflowReleaseRef?.versionId).toBe(frozen?.version);
+      expect(claim.task.budgetPolicy).toMatchObject({
+        maxTurns: frozen?.maxTurns,
+        maxWeightedTokens: frozen?.maxWeightedTokens,
+      });
+      expect(expected.delete(taskRef.reference.entityId)).toBe(true);
+      await closeTask(taskRef, claim, now);
+    }
+  });
+
   /**
    * 领域复核等待：旧 C07 复核任务与新 input-required 补充等待共用同一条租约事务，
    * 审计写失败时等待状态、租约释放、部分结果与用量必须一起回滚。

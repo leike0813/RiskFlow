@@ -1028,6 +1028,15 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
 
   it("按精确空间冻结适用性和不同目标，核查缺项保持逐context状态", async () => {
     const f = governedInputFixture();
+    const accessScopes = f.scopes.map(({ kind, reference: scope }) => ({
+      kind,
+      reference: { ...scope, versionId: `access-${scope.versionId}` },
+    }));
+    const authorize = f.options.authorize;
+    f.options.authorize = async (request) => ({
+      ...(await authorize(request)),
+      spatialScopeRefs: accessScopes,
+    });
     const result = await createDeploymentGovernedIdentificationInputV2(f.options).prepare(f.input);
     expect(result.kind).toBe("prepared");
     expect(result.context.projectRuleSnapshot).toMatchObject({
@@ -1065,6 +1074,9 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
       [reference("workface", "1")],
       [reference("support", "1")],
     ]);
+    expect(f.manifests.map(({ command }) => command.additionalSpatialScopeRefs)).toEqual(
+      accessScopes.map((scope) => [scope]),
+    );
     expect(
       f.manifests.every(
         ({ command }) => command.parentArtifactRefs[0].reference.entityId === "rules",

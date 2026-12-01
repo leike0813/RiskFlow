@@ -54,6 +54,7 @@ export const createDeploymentSourceIngestionV1 = ({
       authorization: access,
       artifactStore,
       referenceGuard: foundation.referenceGuard,
+      resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease,
     });
   const sourceIngestion = new SourceIngestionServiceV1({
     db: foundation.runtime.db,

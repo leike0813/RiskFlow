@@ -61,7 +61,9 @@ import {
 } from "@riskflow/contracts/project-rules";
 import {
   ProjectRuleCompilationInputSnapshotV1Schema,
+  ProjectRuleCompilationInputSnapshotV2Schema,
   type ProjectRuleCompilationInputSnapshotV1,
+  type ProjectRuleCompilationInputSnapshotV2,
 } from "@riskflow/contracts/workflows";
 import {
   AgentBudgetLedgerSchema,
@@ -282,6 +284,63 @@ const frozenInput: ProjectRuleCompilationInputSnapshotV1 =
     createdAt: EPOCH,
   });
 
+const frozenProjectRevisionRef = {
+  kind: "project-revision" as const,
+  reference: versionRef("project-revision:project-1", "7"),
+};
+const v2FrozenInput: ProjectRuleCompilationInputSnapshotV2 =
+  ProjectRuleCompilationInputSnapshotV2Schema.parse({
+    schemaVersion: "2",
+    workflowRunRef: parentRunRef,
+    compilationSessionRef: {
+      kind: "rule-compilation-session",
+      reference: versionRef("session-1", "4"),
+    },
+    projectRevisionRef: frozenProjectRevisionRef,
+    inputManifestRef: artifactRef("manifest-1"),
+    previousTaskRef: {
+      ...taskRef,
+      reference: versionRef("agent-task:project-1:compile-0"),
+    },
+    applicabilitySnapshots: [
+      {
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: versionRef("spatial-scope-A"),
+        },
+        projectRevisionRef: frozenProjectRevisionRef,
+        snapshotRef: {
+          kind: "applicability-metadata-snapshot",
+          reference: versionRef("applicability-snapshot", "2"),
+        },
+        applicabilityMetadata: {
+          constructionMethod: "variable-diameter-shield",
+          stratumCondition: "soft-soil",
+          engineeringStage: "shield-expansion",
+        },
+      },
+      {
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: versionRef("spatial-scope-B"),
+        },
+        projectRevisionRef: frozenProjectRevisionRef,
+        snapshotRef: {
+          kind: "applicability-metadata-snapshot",
+          reference: versionRef("applicability-snapshot", "3"),
+        },
+        applicabilityMetadata: {
+          constructionMethod: "variable-diameter-shield",
+          stratumCondition: "hard-soil",
+          engineeringStage: "shield-expansion",
+        },
+      },
+    ],
+    feedbackRefs: [artifactRef("feedback-1"), artifactRef("feedback-2")],
+    createdBy: "actor-1",
+    createdAt: EPOCH,
+  });
+
 const catalogInput = {
   kind: "read-rule-compilation-catalog" as const,
   cursor: "source-1",
@@ -350,6 +409,49 @@ describe("project-rule-compilation C08 model step", () => {
     expect(loadPreviousContext).toHaveBeenCalledWith(task, frozenInput);
     expect(request.initialContext).toEqual(history);
     expect(JSON.parse(request.messages[1]!.content).inputSnapshot).toEqual(frozenInput);
+  });
+  it("新冻结输入逐范围携带适用性原值且不继承前序 transcript", async () => {
+    const loadPreviousContext = vi.fn(async () => [
+      {
+        sequence: 1,
+        turnNumber: 1,
+        loopNumber: 1,
+        required: false,
+        message: { role: "assistant" as const, content: "前序 transcript" },
+      },
+    ]);
+    const task = makeTask();
+    const request = await makeStep({
+      loadPreviousContext,
+      loadFrozenInput: async () => v2FrozenInput,
+    }).renderModelStep(task, definition);
+
+    expect(loadPreviousContext).not.toHaveBeenCalled();
+    expect(request.initialContext).toBeUndefined();
+    const payload = JSON.parse(request.messages[1]!.content) as {
+      inputSnapshot: ProjectRuleCompilationInputSnapshotV2;
+    };
+    expect(payload.inputSnapshot.schemaVersion).toBe("2");
+    expect(
+      payload.inputSnapshot.applicabilitySnapshots.map((item) => ({
+        scope: item.spatialScopeRef.reference.entityId,
+        snapshotVersion: item.snapshotRef.reference.versionId,
+        stratum: item.applicabilityMetadata.stratumCondition,
+      })),
+    ).toEqual([
+      { scope: "spatial-scope-A", snapshotVersion: "2", stratum: "soft-soil" },
+      { scope: "spatial-scope-B", snapshotVersion: "3", stratum: "hard-soil" },
+    ]);
+
+    const withoutPreviousReader = createProjectRuleCompilationModelStep({
+      catalogToolRef,
+      sourceToolRef,
+      loadFrozenInput: async () => v2FrozenInput,
+      readObservation: async () => undefined,
+      persistArtifact: async ({ purposeCode }) => artifactRef(purposeCode),
+    });
+    const rendered = await withoutPreviousReader.renderModelStep(task, definition);
+    expect(rendered.initialContext).toBeUndefined();
   });
   it("renders every completed catalog/source observation and all frozen references", async () => {
     const task = makeTask();
@@ -731,6 +833,18 @@ const createProjectRuleCompositionWorld = async (
   const manifest = RuleCompilationManifestV1Schema.parse({
     projectRevisionRef,
     applicabilitySnapshotRef,
+    applicabilitySnapshots: [
+      {
+        spatialScopeRef,
+        projectRevisionRef,
+        snapshotRef: applicabilitySnapshotRef,
+        applicabilityMetadata: {
+          constructionMethod: "variable-diameter-shield",
+          stratumCondition: "soft-soil",
+          engineeringStage: "shield-expansion",
+        },
+      },
+    ],
     ...(options.publicationBase ? { publicationBase: options.publicationBase } : {}),
     scoringConfiguration,
     scopes: [
@@ -1404,6 +1518,21 @@ describe("project-rule-compilation composition", () => {
       userRequest: world.userRequest,
       feedbackRefs: world.feedbackRefs,
       workflowRunRef: runRef,
+    });
+    expect(frozen).toMatchObject({
+      schemaVersion: "2",
+      applicabilitySnapshots: [
+        {
+          spatialScopeRef: world.manifest.selection.spatialScopeRefs[0],
+          projectRevisionRef: world.manifest.projectRevisionRef,
+          snapshotRef: world.manifest.applicabilitySnapshotRef,
+          applicabilityMetadata: {
+            constructionMethod: "variable-diameter-shield",
+            stratumCondition: "soft-soil",
+            engineeringStage: "shield-expansion",
+          },
+        },
+      ],
     });
     const feedbackResult = await world.composition.definition.tools[0]!.execute(
       { kind: "read-rule-compilation-catalog", section: "feedback", limit: 10 },

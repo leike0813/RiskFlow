@@ -112,7 +112,10 @@ export interface AssessmentRunOutcomeV1 {
   readonly errorRef?: NonNullable<WorkflowGraphRunStateV1["lastErrorRef"]>;
 }
 
+import type { WorkflowBindingWriterV1 } from "../workflows/index.js";
+
 export interface AssessmentGraphRuntimeOptionsV1 {
+  readonly freezeWorkflow?: WorkflowBindingWriterV1;
   readonly ports: AssessmentGraphPortsV1;
   readonly graph: AssessmentGraphRunnerV1;
   readonly authorization: AssessmentGraphAuthorizationPortV1;
@@ -500,26 +503,34 @@ export const createAssessmentGraphRuntime = (
           runId: command.runRef.reference.entityId,
           threadId: command.threadId,
         },
-        async () => ({
-          resultRef: command.runRef,
-          audit: {
-            auditEntryId,
-            projectId: command.projectId,
-            action: "assessment-graph.start",
-            targetRef: command.runRef,
-            actorRef: command.actorId,
-            authorizationContextRef: authorized.authorizationContextRef,
-            occurredAt: command.issuedAt,
-            recordedAt: command.issuedAt,
-            version: command.runRef.reference,
-            commandId: command.commandId,
-            idempotencyKey: command.idempotencyKey,
-            runId: command.runRef.reference.entityId,
-            threadId: command.threadId,
-            reasonRef: run.parentRunRef,
-          },
-          events: [],
-        }),
+        async (context) => {
+          await options.freezeWorkflow?.(
+            command.projectId,
+            command.runRef.reference.entityId,
+            run.parentRunRef?.reference.entityId,
+            context,
+          );
+          return {
+            resultRef: command.runRef,
+            audit: {
+              auditEntryId,
+              projectId: command.projectId,
+              action: "assessment-graph.start",
+              targetRef: command.runRef,
+              actorRef: command.actorId,
+              authorizationContextRef: authorized.authorizationContextRef,
+              occurredAt: command.issuedAt,
+              recordedAt: command.issuedAt,
+              version: command.runRef.reference,
+              commandId: command.commandId,
+              idempotencyKey: command.idempotencyKey,
+              runId: command.runRef.reference.entityId,
+              threadId: command.threadId,
+              reasonRef: run.parentRunRef,
+            },
+            events: [],
+          };
+        },
       );
     } catch (error) {
       const conflict =

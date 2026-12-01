@@ -205,6 +205,8 @@ export interface RiskFlowCancelCommandV1 {
   readonly reasonCode: string;
 }
 
+import type { WorkflowBindingWriterV1 } from "../workflows/index.js";
+
 export interface RiskFlowGraphRuntimeOptionsV1 {
   readonly ports: RiskFlowGraphPortsV1;
   readonly graph: RiskFlowGraphRunnerV1;
@@ -215,6 +217,7 @@ export interface RiskFlowGraphRuntimeOptionsV1 {
    */
   readonly humanDecisionProof: HumanDecisionProofPortV1;
   readonly projectRuleCompilation?: WorkflowPortV1;
+  readonly freezeWorkflow?: WorkflowBindingWriterV1;
   readonly identificationPreparation?: {
     read(input: {
       readonly projectId: string;
@@ -541,6 +544,21 @@ const assertResumeReferences = (input: {
       return;
     }
     case "inputs-ready": {
+      if (input.cause.knowledgePreparationTaskRef !== undefined) {
+        const waiting = input.cursor.lastWaitingRef;
+        if (
+          input.cursor.stage !== "identification" ||
+          input.cursor.status !== "waiting" ||
+          input.cursor.identificationRunRef === undefined ||
+          waiting?.kind !== "knowledge-preparation" ||
+          !sameReference(
+            waiting.knowledgePreparationTaskRef,
+            input.cause.knowledgePreparationTaskRef,
+          )
+        )
+          blocked("waiting-reference-mismatch");
+        return;
+      }
       const expected = identificationPreparationWaitingFor({ runRef: input.runRef });
       const matched = input.rows.some(
         (row) =>
@@ -1104,6 +1122,10 @@ export const createRiskFlowGraphRuntime = (
       command.resumeCause.kind === "inputs-ready"
         ? command.resumeCause.identificationPreparationSnapshotRef
         : undefined;
+    const knowledgePreparationTaskRef =
+      command.resumeCause.kind === "inputs-ready"
+        ? command.resumeCause.knowledgePreparationTaskRef
+        : undefined;
     const primaryRiskRef = frozenRefs.find(
       (ref) => ref.kind === "standardized-risk-record" || ref.kind === "external-risk-event",
     );
@@ -1134,6 +1156,14 @@ export const createRiskFlowGraphRuntime = (
           ? {}
           : { identificationPreparationSnapshotRef: preparation }
         : { identificationPreparationSnapshotRef: resumePreparation }),
+      ...(knowledgePreparationTaskRef === undefined
+        ? {}
+        : {
+            identificationResumeCause: {
+              kind: "knowledge-ready" as const,
+              knowledgePreparationTaskRef,
+            },
+          }),
       ...(command.resumeCause.kind === "project-rule-checks-ready" ||
       command.resumeCause.kind === "rule-facts-available"
         ? { identificationResumeCause: command.resumeCause }
@@ -1689,23 +1719,31 @@ export const createRiskFlowGraphRuntime = (
           runId: input.runRef.reference.entityId,
           threadId: input.threadId,
         },
-        async () => ({
-          resultRef: input.runRef,
-          audit: {
-            auditEntryId,
-            projectId: command.projectId,
-            action: "workflow.start-run-bound",
-            targetRef: input.runRef,
-            actorRef: command.actorId,
-            authorizationContextRef: command.authorization.authorizationContextRef,
-            occurredAt: input.occurredAt,
-            recordedAt: input.occurredAt,
-            version: input.runRef.reference,
-            commandId: command.commandId,
-            idempotencyKey: command.idempotencyKey,
-          },
-          events: [],
-        }),
+        async (context) => {
+          await options.freezeWorkflow?.(
+            command.projectId,
+            input.runRef.reference.entityId,
+            undefined,
+            context,
+          );
+          return {
+            resultRef: input.runRef,
+            audit: {
+              auditEntryId,
+              projectId: command.projectId,
+              action: "workflow.start-run-bound",
+              targetRef: input.runRef,
+              actorRef: command.actorId,
+              authorizationContextRef: command.authorization.authorizationContextRef,
+              occurredAt: input.occurredAt,
+              recordedAt: input.occurredAt,
+              version: input.runRef.reference,
+              commandId: command.commandId,
+              idempotencyKey: command.idempotencyKey,
+            },
+            events: [],
+          };
+        },
       );
       return receipt.resultRef.kind === "workflow-run" &&
         receipt.resultRef.reference.entityId === input.runRef.reference.entityId &&

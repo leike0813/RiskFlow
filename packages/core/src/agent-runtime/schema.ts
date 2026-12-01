@@ -122,6 +122,7 @@ export const AgentTaskEnvelopeV1Schema = z
     promptTemplateRef: VersionReferenceSchema,
     toolPolicyRef: VersionReferenceSchema,
     budgetPolicyRef: VersionReferenceSchema,
+    workflowReleaseRef: VersionReferenceSchema.optional(),
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
     authorization: AuthorizationContextV1Schema,

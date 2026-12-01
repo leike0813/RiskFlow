@@ -1,7 +1,10 @@
 import { z } from "zod";
+
+export * from "./governance.js";
 import {
   PersistedProjectRuleRuntimeSnapshotSchema,
   ProjectRuleRuntimeSnapshotV2Schema,
+  RuleCompilationApplicabilitySnapshotV1Schema,
   RuleCompilationSessionRefV1Schema,
 } from "../project-rules/index.js";
 
@@ -106,6 +109,36 @@ export const ProjectRuleCompilationInputSnapshotV1Schema = z.strictObject({
 });
 export type ProjectRuleCompilationInputSnapshotV1 = z.infer<
   typeof ProjectRuleCompilationInputSnapshotV1Schema
+>;
+
+/**
+ * 新任务冻结输入：逐空间范围携带精确适用性原值。
+ * previousTaskRef 只保留审计引用，不用来继承前序 transcript。
+ */
+export const ProjectRuleCompilationInputSnapshotV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
+  workflowRunRef: WorkflowRunRefV1Schema,
+  compilationSessionRef: RuleCompilationSessionRefV1Schema,
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+  inputManifestRef: ContentArtifactRefV1Schema,
+  baseDraftRef: ContentArtifactRefV1Schema.optional(),
+  previousTaskRef: AgentTaskRefV1Schema.optional(),
+  applicabilitySnapshots: z.array(RuleCompilationApplicabilitySnapshotV1Schema).min(1).max(128),
+  feedbackRefs: z.array(ContentArtifactRefV1Schema).max(10000),
+  userRequest: z.string().trim().min(1).max(32000).optional(),
+  createdBy: IdentifierSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type ProjectRuleCompilationInputSnapshotV2 = z.infer<
+  typeof ProjectRuleCompilationInputSnapshotV2Schema
+>;
+
+export const ProjectRuleCompilationInputSnapshotSchema = z.discriminatedUnion("schemaVersion", [
+  ProjectRuleCompilationInputSnapshotV1Schema,
+  ProjectRuleCompilationInputSnapshotV2Schema,
+]);
+export type ProjectRuleCompilationInputSnapshot = z.infer<
+  typeof ProjectRuleCompilationInputSnapshotSchema
 >;
 
 export const IdentificationPreparationSnapshotV1Schema = z

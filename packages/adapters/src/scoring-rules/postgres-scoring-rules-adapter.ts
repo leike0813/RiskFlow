@@ -45,7 +45,7 @@ import {
   RuleClauseInventoryV1Schema,
   RuleCompilationManifestV1Schema,
 } from "@riskflow/contracts/project-rules";
-import { ProjectRuleCompilationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
+import { ProjectRuleCompilationInputSnapshotSchema } from "@riskflow/contracts/workflows";
 import { IdentifierSchema, IsoDateTimeSchema } from "@riskflow/contracts/common";
 
 import {
@@ -1379,7 +1379,7 @@ export class PostgresScoringRulesAdapter
             "scoring-rule-source-unavailable",
             asContractReference(provenance.agentTaskRef),
           );
-        const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+        const frozen = ProjectRuleCompilationInputSnapshotSchema.parse(
           await this.#readJson(ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef), {
             projectId: command.projectId,
             actorId: authorization.actorId,

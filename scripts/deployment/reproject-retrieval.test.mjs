@@ -71,6 +71,29 @@ it("reads the exact registered publication rather than accepting supplied event 
   expect(await readReprojectionEventV1(db(row), job)).toEqual(event);
 });
 
+it("reads a retained public index event under its system owner", async () => {
+  const publicationRef = release("published-material");
+  const publicEvent = {
+    ...event,
+    projectId: "riskflow-system",
+    eventType: "materials.material-index-requested.v1",
+    aggregateRef: publicationRef,
+    payload: { publicationRef },
+  };
+  const stored = {
+    ...row,
+    project_id: publicEvent.projectId,
+    event_json: publicEvent,
+    payload_sha256: sha256CanonicalJson(publicEvent),
+  };
+  await expect(
+    readReprojectionEventV1(db(stored), { ...job, projectId: publicEvent.projectId }),
+  ).resolves.toEqual(publicEvent);
+  await expect(
+    readReprojectionEventV1(db({ ...stored, project_id: job.projectId }), job),
+  ).rejects.toMatchObject({ code: "REPROJECTION_EVENT_MISMATCH" });
+});
+
 it.each([
   [undefined, "REPROJECTION_EVENT_NOT_FOUND"],
   [{ ...row, project_id: "other-project" }, "REPROJECTION_EVENT_NOT_FOUND"],

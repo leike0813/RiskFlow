@@ -718,8 +718,40 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       }
       expect(await harness.rows(run, "input-snapshot")).toHaveLength(0);
       expect(await harness.rows(run, "work-plan")).toHaveLength(0);
+      const waiting = outcome.state.waitingRef;
+      if (waiting?.kind !== "knowledge-preparation") throw new Error("missing knowledge wait");
+      const resume = (
+        commandId: string,
+        versionId: string,
+        ref = waiting.knowledgePreparationTaskRef,
+      ) =>
+        harness.runtime.resume(
+          harness.resumeCommand(run, {
+            commandId,
+            idempotencyKey: commandId,
+            expectedRunVersionId: versionId,
+            resumeCause: { kind: "knowledge-ready", knowledgePreparationTaskRef: ref },
+          }),
+        );
+      await expect(
+        resume("wrong-knowledge-version", cursor.runVersionId, {
+          ...waiting.knowledgePreparationTaskRef,
+          reference: { ...waiting.knowledgePreparationTaskRef.reference, versionId: "wrong" },
+        }),
+      ).rejects.toMatchObject({ error: { code: "UPSTREAM_WAITING" } });
+      const unchanged = await resume("same-knowledge-wait", cursor.runVersionId);
+      expect(unchanged.runVersionId).toBe(cursor.runVersionId);
+      expect(await harness.rows(run, "waiting")).toHaveLength(1);
+
+      world.policyReady = true;
+      world.basis = "waiting";
+      const next = await resume("new-knowledge-wait", cursor.runVersionId);
+      expect(next.state.status).toBe("waiting");
+      expect(next.runVersionId).not.toBe(cursor.runVersionId);
+      expect(await harness.rows(run, "waiting")).toHaveLength(2);
     } finally {
       world.policyReady = true;
+      world.basis = "succeeded";
     }
   });
 

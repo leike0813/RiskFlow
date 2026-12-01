@@ -12,6 +12,7 @@ import {
 } from "../../packages/contracts/dist/ports/index.js";
 import { sha256CanonicalJson } from "../../packages/core/dist/persistence/index.js";
 import { createPostgresRuntime } from "../../packages/adapters/dist/postgres/index.js";
+import { SYSTEM_NAMESPACE } from "../../packages/adapters/dist/postgres/transaction-unit.js";
 import { createDeploymentSecretFileLoaderV1 } from "../../packages/adapters/dist/deployment/index.js";
 import {
   loadDeploymentFoundationInputV1,
@@ -50,7 +51,10 @@ export const readReprojectionEventV1 = async (db, job) => {
     throw new RetrievalReprojectionError("REPROJECTION_EVENT_NOT_FOUND");
   const event = DomainEventV1Schema.parse(row.event_json);
   if (
-    event.eventType !== "knowledge.identification-basis-published.v1" ||
+    event.eventType !==
+      (job.projectId === SYSTEM_NAMESPACE
+        ? "materials.material-index-requested.v1"
+        : "knowledge.identification-basis-published.v1") ||
     event.eventId !== job.sourceEventId ||
     event.projectId !== job.projectId ||
     sha256CanonicalJson(event) !== row.payload_sha256
@@ -66,13 +70,17 @@ export const reprojectRetrievalV1 = async (rawJob) => {
     configFile: job.configFile,
     manifestFile: job.manifestFile,
   });
-  const expected = input.policies.resolveProject(job.projectId).policies["hybrid-retrieval"]
-    .policyRef;
+  const system = job.projectId === SYSTEM_NAMESPACE;
+  const expected = system
+    ? input.policies.publicRetrieval?.policy.policyRef
+    : input.policies.resolveProject(job.projectId).policies["hybrid-retrieval"].policyRef;
   if (
-    expected.entityId !== job.policyRef.entityId ||
+    expected?.entityId !== job.policyRef.entityId ||
     expected.versionId !== job.policyRef.versionId
   )
     throw new RetrievalReprojectionError("REPROJECTION_POLICY_MISMATCH");
+  if (system && (job.requestedSpatialScopeRefs.length || job.requestedSourceVersionRefs.length))
+    throw new RetrievalReprojectionError("REPROJECTION_SYSTEM_SCOPE_MISMATCH");
   const events = createPostgresRuntime(
     deploymentConnectionV1(input.config, input.secrets, "worker"),
   );
@@ -92,86 +100,108 @@ export const reprojectRetrievalV1 = async (rawJob) => {
       loginName: job.loginName,
       password,
     });
-    const decision = await access.authorize({
-      invocationId: job.operationId,
-      projectId: job.projectId,
-      branch: "knowledge-modeling.hybrid-evidence",
-      requestedSpatialScopeRefs: job.requestedSpatialScopeRefs,
-      requestedSourceVersionRefs: job.requestedSourceVersionRefs,
-      invocation: { kind: "human-session", sessionToken: session.sessionToken },
-    });
-    if (decision.redacted)
-      throw new RetrievalReprojectionError("REPROJECTION_AUTHORIZATION_DENIED");
-    const authorization = decision.context;
+    const publicationRef =
+      event.eventType === "materials.material-index-requested.v1"
+        ? event.payload.publicationRef
+        : undefined;
+    const targetRef = publicationRef ?? event.payload.retrievalEvidenceBaseReleaseRef;
+    let authorization;
+    if (publicationRef) {
+      const publication = await host.materials.publications.readPublication(publicationRef);
+      if (publication?.status !== "published")
+        throw new RetrievalReprojectionError("REPROJECTION_PUBLICATION_UNAVAILABLE");
+      const decision = await access.authorizeMaterialBusinessAction({
+        principal: { sessionToken: session.sessionToken },
+        ownerScope: { kind: "system" },
+        capability: "material-library.maintain",
+        materialIds: [publication.materialId],
+        invocationId: job.operationId,
+      });
+      authorization = decision.context;
+    } else {
+      const decision = await access.authorize({
+        invocationId: job.operationId,
+        projectId: job.projectId,
+        branch: "knowledge-modeling.hybrid-evidence",
+        requestedSpatialScopeRefs: job.requestedSpatialScopeRefs,
+        requestedSourceVersionRefs: job.requestedSourceVersionRefs,
+        invocation: { kind: "human-session", sessionToken: session.sessionToken },
+      });
+      if (decision.redacted)
+        throw new RetrievalReprojectionError("REPROJECTION_AUTHORIZATION_DENIED");
+      authorization = decision.context;
+    }
     const issuedAt = new Date().toISOString();
-    const receipt = await host.foundation.authorizationScope.run(
-      {
-        authorization,
-        causalCommandRef: {
-          kind: "command",
+    const execute = () =>
+      host.foundation.transactionUnit.execute(
+        {
+          projectId: job.projectId,
+          commandKind: "retrieval.reproject",
           commandId: job.operationId,
+          idempotencyKey: job.operationId,
+          actorRef: authorization.actorId,
           authorizationContextRef: authorization.authorizationContextRef,
+          issuedAt,
+          payload: {
+            sourceEventId: event.eventId,
+            eventDigest: sha256CanonicalJson(event),
+            policyRef: job.policyRef,
+          },
         },
-      },
-      () =>
-        host.foundation.transactionUnit.execute(
-          {
-            projectId: job.projectId,
-            commandKind: "retrieval.reproject",
-            commandId: job.operationId,
-            idempotencyKey: job.operationId,
-            actorRef: authorization.actorId,
-            authorizationContextRef: authorization.authorizationContextRef,
-            issuedAt,
-            payload: {
-              sourceEventId: event.eventId,
-              eventDigest: sha256CanonicalJson(event),
+        async (context) => {
+          const outcome =
+            await host.identification.compositions.retrieval.projectionHandler.reprojectGeneration({
+              event,
+              authorization,
               policyRef: job.policyRef,
+              // C04 响应在事务回滚后仍保留；重试使用新调用身份，成功命令由 C03 重放。
+              operationId: `${job.operationId}:${randomUUID()}`,
+              context,
+            });
+          if (outcome.kind !== "projected") {
+            rejection = new RetrievalReprojectionError(
+              outcome.kind === "rejected"
+                ? outcome.failure.detailCode
+                : "REPROJECTION_EVENT_INVALID",
+            );
+            throw rejection;
+          }
+          return {
+            resultRef: outcome.consumer.resultRef,
+            audit: {
+              auditEntryId: `retrieval-reprojection:${job.operationId}`,
+              projectId: job.projectId,
+              action: "retrieval.reproject",
+              targetRef,
+              actorRef: authorization.actorId,
+              authorizationContextRef: authorization.authorizationContextRef,
+              occurredAt: issuedAt,
+              recordedAt: new Date().toISOString(),
+              version: job.policyRef,
+              reasonRef: {
+                kind: "domain-event",
+                eventId: event.eventId,
+                eventVersion: event.eventVersion,
+              },
+            },
+            events: [],
+          };
+        },
+      );
+    const scope = host.foundation.authorizationScope;
+    const receipt = publicationRef
+      ? await scope.runEvent(event, execute)
+      : await scope.run(
+          {
+            authorization,
+            causalCommandRef: {
+              kind: "command",
+              commandId: job.operationId,
+              authorizationContextRef: authorization.authorizationContextRef,
             },
           },
-          async (context) => {
-            const outcome =
-              await host.identification.compositions.retrieval.projectionHandler.reprojectGeneration(
-                {
-                  event,
-                  authorization,
-                  policyRef: job.policyRef,
-                  // C04 响应在事务回滚后仍保留；重试使用新调用身份，成功命令由 C03 重放。
-                  operationId: `${job.operationId}:${randomUUID()}`,
-                  context,
-                },
-              );
-            if (outcome.kind !== "projected") {
-              rejection = new RetrievalReprojectionError(
-                outcome.kind === "rejected"
-                  ? outcome.failure.detailCode
-                  : "REPROJECTION_EVENT_INVALID",
-              );
-              throw rejection;
-            }
-            return {
-              resultRef: outcome.consumer.resultRef,
-              audit: {
-                auditEntryId: `retrieval-reprojection:${job.operationId}`,
-                projectId: job.projectId,
-                action: "retrieval.reproject",
-                targetRef: event.payload.retrievalEvidenceBaseReleaseRef,
-                actorRef: authorization.actorId,
-                authorizationContextRef: authorization.authorizationContextRef,
-                occurredAt: issuedAt,
-                recordedAt: new Date().toISOString(),
-                version: job.policyRef,
-                reasonRef: {
-                  kind: "domain-event",
-                  eventId: event.eventId,
-                  eventVersion: event.eventVersion,
-                },
-              },
-              events: [],
-            };
-          },
-        ),
-    );
+          execute,
+        );
     return {
       status: "REPROJECTED",
       operationId: job.operationId,

@@ -29,6 +29,7 @@ import {
 } from "./runtime.js";
 
 export interface AssessmentGraphCompositionOptionsV1 {
+  readonly freezeWorkflow?: import("./runtime.js").AssessmentGraphRuntimeOptionsV1["freezeWorkflow"];
   readonly scoringAgent?: AssessmentGraphPortsV1["scoringAgent"];
   /** 传 `runtime.db` 即可（`Kysely<PostgresDatabase & WorkflowGraphDatabaseV1>`）。 */
   readonly db: unknown;
@@ -152,6 +153,7 @@ export const createAssessmentGraphComposition = (
     ports,
     graph,
     authorization: options.runtimeAuthorization,
+    ...(options.freezeWorkflow ? { freezeWorkflow: options.freezeWorkflow } : {}),
     now,
   });
 

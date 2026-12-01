@@ -83,7 +83,7 @@ import {
   type WorkflowGraphRegistrationStoreV1,
 } from "@riskflow/core/workflow";
 import type { AgentTaskStoreV1 } from "@riskflow/core/agent-runtime";
-import { ProjectRuleCompilationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
+import { ProjectRuleCompilationInputSnapshotSchema } from "@riskflow/contracts/workflows";
 import { StructuredScoringRuleDocumentV1Schema } from "@riskflow/core/scoring-rules";
 import {
   prepareProjectRuleDocument,
@@ -2818,7 +2818,7 @@ export class PostgresProjectRuleStoreV1 {
       )
     )
       this.#fail("BUSINESS_BLOCKED", input.commandId, "compilation-run-task-unavailable");
-    const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+    const frozen = ProjectRuleCompilationInputSnapshotSchema.parse(
       await this.#readArtifact(
         ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef),
         authorization,

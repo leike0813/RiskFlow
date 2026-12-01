@@ -1,0 +1,126 @@
+import { createPostgresWorkflowGovernance } from "../../../packages/adapters/dist/postgres/index.js";
+import { workflowPackageDescriptorsV1 } from "../../../apps/worker/dist/index.js";
+
+const min = (left, right) => (left === undefined ? right : Math.min(left, right));
+
+const limitsFor = (config, policies) => {
+  const limits = {};
+  if (!policies) return limits;
+  const projectIds = new Set([
+    ...config.projectBindings.map(({ projectId }) => projectId),
+    ...config.governancePreparationBindings.map(({ projectId }) => projectId),
+  ]);
+  const apply = (taskType, budget) => {
+    if (budget?.schemaVersion !== "2") return;
+    const current = limits[taskType] ?? {};
+    limits[taskType] = {
+      maxTurns: min(current.maxTurns, budget.maxTurns),
+      maxWeightedTokens: min(current.maxWeightedTokens, budget.maxWeightedTokens),
+    };
+  };
+  for (const projectId of projectIds) {
+    const { policies: bound } = policies.resolveProject(projectId);
+    apply("data-cleaning", bound.cleaning?.agent);
+    apply("knowledge-authoring", bound["knowledge-validation"]?.agent);
+    apply("retrieval-review", bound["retrieval-review"]?.budgetPolicy ?? bound["retrieval-review"]);
+    for (const [taskType, policyType] of [
+      ["response-recommendation", "response-agent"],
+      ["assessment-scoring", "assessment-scoring"],
+      ["calibration-suggestion", "calibration"],
+      ["project-rule-compilation", "project-rule-compilation"],
+      ["rule-fact-extraction", "rule-fact-extraction"],
+    ])
+      apply(taskType, bound[policyType]?.budgetPolicy);
+    const retrieval = bound["hybrid-retrieval"];
+    if (retrieval)
+      limits.identification = {
+        topK: min(
+          limits.identification?.topK,
+          Math.min(
+            retrieval.densePrefetchLimit,
+            retrieval.bm25PrefetchLimit,
+            retrieval.memberLimit,
+          ),
+        ),
+      };
+  }
+  for (const binding of config.sourceIngestionBindings) {
+    const source = policies.reader.resolve({
+      projectId: binding.projectId,
+      policyRef: binding.policyRef,
+      policyType: "source-ingestion",
+    });
+    apply("source-ingestion", source.budgetPolicy);
+  }
+  return limits;
+};
+
+const derivedPolicyPrefix = "workflow-top-k-";
+
+export function createDeploymentWorkflowGovernanceV1(foundation, policies, finalMigrationVersion) {
+  if (Number(finalMigrationVersion) < 75) return undefined;
+  const store = createPostgresWorkflowGovernance({
+    db: foundation.runtime.db,
+    transactionUnit: foundation.transactionUnit,
+    access: foundation.access,
+    descriptors: workflowPackageDescriptorsV1(limitsFor(foundation.config, policies)),
+  });
+  async function readRunRelease(projectId, runId, workflowId) {
+    const ref = (await store.readBinding(projectId, runId))?.[workflowId];
+    if (!ref) return undefined;
+    const release = await store.exact(ref);
+    if (!release) throw new TypeError("FROZEN_WORKFLOW_RELEASE_UNAVAILABLE");
+    return release;
+  }
+  const prompt = (release) =>
+    release && release.action !== "default" ? release.configuration.prompts.system : undefined;
+  return {
+    ...store,
+    async resolveTaskRelease({ projectId, payload }) {
+      const runId = payload.parentRunRef.reference.entityId;
+      const existing = await readRunRelease(projectId, runId, payload.taskType);
+      if (existing) return existing;
+      if (await store.isRegisteredGraphRun(projectId, runId)) return undefined;
+      const ref = (await store.freeze(projectId, runId))?.[payload.taskType];
+      const release = ref && (await store.exact(ref));
+      if (!release) throw new TypeError("FROZEN_WORKFLOW_RELEASE_UNAVAILABLE");
+      return release;
+    },
+    async readTaskPrompt(task) {
+      const release = await store.exact(task.envelope.workflowReleaseRef);
+      if (release?.workflowId !== task.envelope.taskType)
+        throw new TypeError("FROZEN_WORKFLOW_RELEASE_UNAVAILABLE");
+      return prompt(release);
+    },
+    async readCandidatePrompt(projectId, runId) {
+      return prompt(await readRunRelease(projectId, runId, "risk-candidate-generation"));
+    },
+    async activeRetrievalPolicy(projectId, runId, base) {
+      const release = await readRunRelease(projectId, runId, "identification");
+      return release ? deriveRetrievalPolicy(base, release) : base;
+    },
+    async exactRetrievalPolicy(ref, base) {
+      if (!ref || ref.entityId !== base.policyRef.entityId) return undefined;
+      if (ref.versionId === base.policyRef.versionId) return base;
+      if (!ref.versionId.startsWith(derivedPolicyPrefix)) return undefined;
+      const release = await store.exact({
+        entityId: "identification",
+        versionId: ref.versionId.slice(derivedPolicyPrefix.length),
+      });
+      const derived = release && deriveRetrievalPolicy(base, release);
+      return derived?.policyRef.versionId === ref.versionId ? derived : undefined;
+    },
+  };
+}
+
+function deriveRetrievalPolicy(base, release) {
+  const { topK } = release.configuration.parameters;
+  if (topK === undefined) return base;
+  if (topK > Math.min(base.densePrefetchLimit, base.bm25PrefetchLimit, base.memberLimit))
+    throw new TypeError("FROZEN_RETRIEVAL_LIMIT_INCOMPATIBLE");
+  return {
+    ...base,
+    topK,
+    policyRef: { ...base.policyRef, versionId: derivedPolicyPrefix + release.releaseRef.versionId },
+  };
+}

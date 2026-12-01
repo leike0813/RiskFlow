@@ -241,6 +241,16 @@ export type WorkspaceVisibilityV1 = (
 ) => RawBuilder<boolean>;
 
 export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
+  authorizeWorkflowAdministration(
+    caller: { readonly sessionToken: string; readonly invocationId: string },
+    context?: TransactionContextV1,
+  ): Promise<
+    | {
+        readonly actorId: string;
+        readonly authorizationContextRef: AuthorizationContextRefV1;
+      }
+    | undefined
+  >;
   authorizeMaterialBusinessAction(
     input: MaterialBusinessActionAuthorizationInputV1,
   ): Promise<MaterialAccessDecisionV1>;
@@ -5154,6 +5164,34 @@ export const createPostgresLocalIdentityAccess = (
 
   return {
     systemAdministration,
+    async authorizeWorkflowAdministration(caller, context) {
+      const stage = "administration.workflow-package";
+      const authorize = async (tx: AccessDb) => {
+        const identity = await currentAdministrationIdentity(tx, caller.sessionToken, stage, true);
+        return {
+          actorId: identity.account.account_id,
+          authorizationContextRef: await administrationContextRef(
+            tx,
+            identity.account,
+            caller.invocationId,
+            nowDate(clock),
+          ),
+        };
+      };
+      try {
+        return context === undefined
+          ? await db.transaction().execute((tx) => authorize(tx as unknown as AccessDb))
+          : await authorize(asAccessTransaction(context));
+      } catch (error) {
+        const accessError = asAccessError(error, stage, clock);
+        if (
+          accessError.details.code === "AUTHORIZATION_DENIED" ||
+          accessError.details.code === "PASSWORD_CHANGE_REQUIRED"
+        )
+          return undefined;
+        throw accessError;
+      }
+    },
     async authorizeSourceImportWork(input) {
       return db.transaction().execute(async (transaction) => {
         const tx = transaction as unknown as AccessDb;

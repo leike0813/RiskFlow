@@ -186,18 +186,7 @@ const STAGE_PLAN_V1: Readonly<Record<AssessmentGraphEntryModeV1, readonly Assess
 /** 等待节点名：唯一 `interrupt()` 位置，保证恢复时先回到同一阶段重放。 */
 const WAIT_NODE_V1 = "wait" as const;
 
-const NODE_FOR_STAGE_V1 = {
-  A0: "A0",
-  A1: "A1",
-  A2: "A2",
-  A3: "A3",
-  A4: "A4",
-  A5: "A5",
-  A6: "A6",
-  A7: "A7",
-  A8: "A8",
-  A9: "A9",
-} as const satisfies Readonly<Record<AssessmentStageV1, string>>;
+import { graphDefinition, NODE_FOR_STAGE_V1 } from "../workflows/assessment/graph-definition.js";
 
 type NodeNameV1 = (typeof NODE_FOR_STAGE_V1)[AssessmentStageV1] | typeof WAIT_NODE_V1 | typeof END;
 
@@ -4627,14 +4616,8 @@ export const createAssessmentGraph = (options: {
     }
     return stateAsUpdate(parseAssessmentGraphState({ ...rest, status: "running" }, now));
   });
-  graph.addEdge(START, NODE_FOR_STAGE_V1.A0);
-  const routes: Record<string, NodeNameV1> = {
-    [END]: END,
-    [WAIT_NODE_V1]: WAIT_NODE_V1,
-  };
-  for (const stage of FULL_STAGE_SEQUENCE_V1) {
-    routes[NODE_FOR_STAGE_V1[stage]] = NODE_FOR_STAGE_V1[stage];
-  }
+  graph.addEdge(START, graphDefinition.entry);
+  const routes = graphDefinition.routes;
   const router = (channels: GraphChannelsV1): NodeNameV1 => {
     if (channels.status === "waiting") return WAIT_NODE_V1;
     if (channels.status === "running" || channels.status === "pending") {

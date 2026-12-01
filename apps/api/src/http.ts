@@ -1,6 +1,13 @@
 import { Buffer } from "node:buffer";
 
 import { z, type ZodType } from "zod";
+import {
+  WorkflowManagementCommandResultV1Schema,
+  WorkflowManagementCommandV1Schema,
+  WorkflowManagementQueryResultV1Schema,
+  WorkflowManagementQueryV1Schema,
+  type WorkflowManagementPortV1,
+} from "@riskflow/contracts/workflows";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
 import {
   MaterialError,
@@ -640,6 +647,7 @@ export interface ApiPortsV1 {
    * 不构造管理授权上下文，管理身份证明全部在所属适配器内完成（design D-10）。
    */
   readonly systemAdministration?: SystemAdministrationPortV1;
+  readonly workflowManagement?: WorkflowManagementPortV1;
   /**
    * C35 应用输出接缝：健康与模型版本读取。整体未注入时 `/api/v1/operations/queries`
    * 不激活（design D-11），避免以内部探测冒充事实。
@@ -1979,6 +1987,8 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "workflow-management-query"
+  | "workflow-management-command"
   | "rule-compilation-command"
   | "rule-compilation-query"
   | "material-import-command"
@@ -2312,6 +2322,26 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     activationPortKeys: ["systemAdministration", "systemOperationsRead"] as const,
   }),
   // CH-2 独立入口能力读面（design D-07）：只有路径上的工程，没有 body/query 参数；
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/operations/workflows/queries",
+    kind: "workflow-management-query" as const,
+    requestSchema: WorkflowManagementQueryV1Schema,
+    resultSchema: WorkflowManagementQueryResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["systemAdministration", "workflowManagement"] as const,
+  }),
+  Object.freeze({
+    method: "POST" as const,
+    path: "/api/v1/operations/workflows/commands",
+    kind: "workflow-management-command" as const,
+    requestSchema: WorkflowManagementCommandV1Schema,
+    resultSchema: WorkflowManagementCommandResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["systemAdministration", "workflowManagement"] as const,
+  }),
   // 未注入真实 port 时该路由与对应 OpenAPI 操作都不注册。
   Object.freeze({
     method: "GET" as const,

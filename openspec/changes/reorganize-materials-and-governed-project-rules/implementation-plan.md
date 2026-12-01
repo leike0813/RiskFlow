@@ -380,6 +380,10 @@ IP-10/IP-15 的 C21/C22 具体字段按用户已批准的 `../../../artifacts/re
 
 ## 8. 验收 Agent 授权与限定审计
 
+B01 实机补验沿 IP-10/IP-12/IP-14。由 `packages/core/src/identification/graph/ports.ts` 和 Worker 的 `risk-flow/runtime.ts`、`identification/graph/{graph,runtime}.ts` 传递和复验既有 `knowledge-ready`，按原 I1 运行登记真实等待变化。由部署 `composition/identification.mjs` 保存规则清单的业务空间修订及对应的 C04 访问范围。已有 `reproject-retrieval.mjs` 在共享检索启用时由 `apps/worker/src/retrieval/projection-handler.ts` 调用 V2 处理，保留原事件和 V1 消费回执。部署 `start.mjs` 和 `composition/api-ports.mjs` 仅为实际工程绑定装配报告策略，公共检索命名空间不需要工程报告策略。核对现有识别和父流程、部署组合、API 端口、检索投影和重建测试，并在实机验收记录中登记续办与质量结果。
+
 实现后读取apply返回的全部contextFiles，按IP和任务证据核验最终检查点；Finalizer可以在上述文件范围内修普通实现缺陷、补相应回归，再生成verification。不得把未执行的真实服务/浏览器/人工核验记为PASS。
+
+沿 IP-05/IP-10/IP-12/IP-14，在 `packages/adapters/src/materials/material-reader.ts` 复用原资料段定位，按表格身份读取单元格和表头，保持精确证据回读。在 `scripts/deployment/reproject-retrieval.mjs` 与 `apps/worker/src/retrieval/projection-handler.ts` 复用原显式运维事务，支持按精确公共事件重建公共原文代际。对应现有部署资料、重建和 Worker 投影测试。澄湾案例重排使用原候选的离线对照，正式 B01 六题策略阈值不变。
 
 风险标签为permissions、transactions、migration、version-state。一次限定审计集中检查：公共维护不等工程特权；同Hash无权限泄露；历史解析绑定；批次确认原子性；来源撤回和任务恢复；统一观测无伪文件。Auditor在同一活动任务内修范围内缺陷并回归，不重复派Finalizer或第二轮审计。未经用户授权不形成Git检查点、归档或部署。

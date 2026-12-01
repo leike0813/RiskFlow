@@ -314,6 +314,7 @@ export const UserConfirmationRefV1Schema = versionedRef("user-confirmation");
 export type UserConfirmationRefV1 = z.infer<typeof UserConfirmationRefV1Schema>;
 
 export const WorkflowRunRefV1Schema = versionedRef("workflow-run");
+export const WorkflowPackageReleaseRefV1Schema = versionedRef("workflow-package-release");
 const projectRuleExecutionOriginV1 = {
   runRef: WorkflowRunRefV1Schema,
   inputSnapshotRef: z.discriminatedUnion("kind", [
@@ -567,6 +568,7 @@ export const AssessmentSourceFieldFactsV1Schema = z
   });
 
 export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
+  WorkflowPackageReleaseRefV1Schema,
   MaterialItemRefV1Schema,
   MaterialAdoptionRefV1Schema,
   MaterialOriginalRefV1Schema,

@@ -95,9 +95,11 @@ import {
   bootstrapPostgresFoundation,
   createPostgresOutbox,
   createPostgresTransactionUnit,
+  createPostgresWorkflowGovernance,
   runPostgresMigrations,
   setupPostgresCheckpointer,
 } from "../../../../packages/adapters/dist/postgres/index.js";
+import { workflowPackageDescriptorsV1 } from "../../../worker/dist/index.js";
 import { createPostgresRuntime } from "../../../../packages/adapters/dist/postgres/pool.js";
 import { PostgresRetrievalAdapter } from "../../../../packages/adapters/dist/retrieval/index.js";
 import { createPostgresRiskAssessmentEngine } from "../../../../packages/adapters/dist/risk-assessment/engine/index.js";
@@ -6818,6 +6820,12 @@ export const startBusinessBrowserServer = async ({
     const api = buildApi({
       access,
       ports: {
+        workflowManagement: createPostgresWorkflowGovernance({
+          db: appRuntime.db,
+          transactionUnit,
+          access,
+          descriptors: workflowPackageDescriptorsV1({ "data-cleaning": { maxTurns: 4 } }),
+        }).management,
         ruleFactReview,
         ruleCompilation: projectRules.http,
         sourceProcessing: new SourceProcessingServiceV1({

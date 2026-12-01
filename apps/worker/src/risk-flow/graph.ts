@@ -93,12 +93,7 @@ export const RISK_FLOW_GRAPH_RUN_CONFIG_KEY_V1 = "riskflowRiskFlowGraphRunV1" as
 /** 阶段顺序：只按此顺序推进，恢复对账只允许“业务领先恰好一格”（design D-08）。 */
 const STAGE_SEQUENCE_V1 = ["preparing", "identification", "assessment", "result-summary"] as const;
 
-const NODE_FOR_STAGE_V1 = {
-  preparing: "prepare",
-  identification: "identification",
-  assessment: "assessment",
-  "result-summary": "summarize",
-} as const;
+import { graphDefinition, NODE_FOR_STAGE_V1 } from "../workflows/risk-flow/graph-definition.js";
 
 /** 等待节点名：唯一 `interrupt()` 位置，恢复时先回到同一阶段重放（design D-08）。 */
 const WAIT_NODE_V1 = "wait" as const;
@@ -250,7 +245,10 @@ export type RiskFlowResumeValueV1 =
   | { readonly kind: "review-resolved"; readonly reviewDecisionRef: ReviewDecisionRefV1 }
   | {
       readonly kind: "inputs-ready";
-      readonly knowledgePreparationTaskRef?: ContractReferenceV1;
+      readonly knowledgePreparationTaskRef?: Extract<
+        WaitingRefV1,
+        { kind: "knowledge-preparation" }
+      >["knowledgePreparationTaskRef"];
       readonly identificationPreparationSnapshotRef?: IdentificationPreparationSnapshotRefV1;
     }
   | {
@@ -2746,11 +2744,8 @@ export const createRiskFlowGraph = (options: {
       parseRiskFlowGraphState({ ...state, status: "running", waitingRefs: [] }, occurredAt),
     );
   });
-  graph.addEdge(START, NODE_FOR_STAGE_V1.preparing);
-  const routes: Record<string, NodeNameV1> = { [END]: END, [WAIT_NODE_V1]: WAIT_NODE_V1 };
-  for (const stage of STAGE_SEQUENCE_V1) {
-    routes[NODE_FOR_STAGE_V1[stage]] = NODE_FOR_STAGE_V1[stage];
-  }
+  graph.addEdge(START, graphDefinition.entry);
+  const routes = graphDefinition.routes;
   const router = (channels: GraphChannelsV1): NodeNameV1 => {
     if (channels.status === "waiting") return WAIT_NODE_V1;
     if (channels.status === "running" || channels.status === "pending") {

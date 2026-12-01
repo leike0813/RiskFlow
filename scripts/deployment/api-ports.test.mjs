@@ -120,8 +120,8 @@ const providers = (overrides = {}) => {
     workflowBodies: stub(["readBody"]),
     riskRecordTrace: stub(["readBatch"]),
     runEvents: stub(["subscribe", "subscribeWithSourceAuthorization"]),
+    reportProjectIds: ["project-a"],
     projectPolicies: {
-      reader: { listProjectIds: () => ["project-a"] },
       resolveProject: () => ({
         binding: { projectId: "project-a", policyRefs: { "report-export": reportPolicyRef } },
         policies: { "report-export": reportPolicy },

@@ -32,6 +32,7 @@ import {
   StartWorkflowRunResultV1Schema,
 } from "../ports/index.js";
 import {
+  ApplicabilityMetadataSchema,
   ApplicabilityConditionsSchema,
   ScalarValueSchema,
   StructuredScoringRuleSchema,
@@ -671,9 +672,25 @@ export const ProjectRuleReadinessResultV1Schema = z.strictObject({
 });
 export type ProjectRuleReadinessResultV1 = z.infer<typeof ProjectRuleReadinessResultV1Schema>;
 
+/** 新会话逐空间范围冻结的原始适用性依据；旧清单无此字段时不得用单范围值外推。 */
+export const RuleCompilationApplicabilitySnapshotV1Schema = z.strictObject({
+  spatialScopeRef: SpatialScopeRefV1Schema,
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+  snapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+  applicabilityMetadata: ApplicabilityMetadataSchema,
+});
+export type RuleCompilationApplicabilitySnapshotV1 = z.infer<
+  typeof RuleCompilationApplicabilitySnapshotV1Schema
+>;
+
 export const RuleCompilationManifestV1Schema = z.strictObject({
   projectRevisionRef: ProjectRevisionRefV1Schema,
   applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+  applicabilitySnapshots: z
+    .array(RuleCompilationApplicabilitySnapshotV1Schema)
+    .min(1)
+    .max(128)
+    .optional(),
   publicationBase: z
     .strictObject({
       projectRuleReleaseRef: KnowledgeReleaseRefV1Schema.optional(),

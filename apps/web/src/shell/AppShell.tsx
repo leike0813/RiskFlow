@@ -115,7 +115,7 @@ const routeTitle = (route: WebRouteResolutionV1): string =>
       : "页面不可用";
 
 /**
- * CH-9 D-10：系统管理的五条既有管理地址。
+ * 系统管理地址。
  *
  * 全部来自已登记的业务路由（辅助入口，不占一级导航）。
  * 入口只对当前服务端确认的系统管理员呈现，且不依赖工程上下文。
@@ -127,6 +127,7 @@ const ADMINISTRATOR_MENU_V1: readonly Readonly<{ routeId: string; label: string 
     Object.freeze({ routeId: "business.ops.health", label: "系统健康" }),
     Object.freeze({ routeId: "business.ops.model.versions", label: "模型版本" }),
     Object.freeze({ routeId: "business.ops.backup", label: "备份" }),
+    Object.freeze({ routeId: "business.ops.workflows", label: "工作流管理" }),
   ]);
 
 const navigateClick = (

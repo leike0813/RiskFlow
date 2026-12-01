@@ -29,6 +29,7 @@ export interface RiskCandidateFinalizationCompositionOptionsV1 {
   /** PostgreSQL 事实存储：C22 两张自有表与正式标准化记录表。 */
   readonly db: unknown;
   readonly transactionUnit: TransactionUnitV1;
+  readonly readWorkflowPrompt?: import("./runtime.js").RiskCandidateModelRuntimeOptionsV1["readWorkflowPrompt"];
   readonly artifactStore: ArtifactStoreV1;
   /** C10 网关子集：结构化补全与嵌入；不注册 C08 任务类型。 */
   readonly modelGateway: Pick<ModelGatewayPortV1, "completeStructured" | "embed">;
@@ -97,6 +98,7 @@ export const createRiskCandidateFinalizationComposition = (
   const modelRuntime = createRiskCandidateModelRuntime({
     gateway: options.modelGateway,
     artifactStore: options.artifactStore,
+    ...(options.readWorkflowPrompt ? { readWorkflowPrompt: options.readWorkflowPrompt } : {}),
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   const service = new RiskCandidateFinalizationService({

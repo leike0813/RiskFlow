@@ -55,6 +55,7 @@ import * as monitoringDeliveryMigration from "../../src/postgres/migrations/engi
 import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000072_project_rule_source_impacts.js";
 import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 import * as materialQueryBoundsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.js";
+import * as workflowGovernanceMigration from "../../src/postgres/migrations/platform/standardize-and-govern-workflows/000075_workflow_governance.js";
 
 export interface AuthPostgresFixture extends PostgresTestFixture {
   runMigrations(): Promise<void>;
@@ -108,6 +109,10 @@ export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> =
         [
           "knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.ts",
           materialQueryBoundsMigration,
+        ],
+        [
+          "platform/standardize-and-govern-workflows/000075_workflow_governance.ts",
+          workflowGovernanceMigration,
         ],
       ] as const
     ).map(([path, module]): [string, unknown] => [

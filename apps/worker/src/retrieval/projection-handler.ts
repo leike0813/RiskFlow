@@ -433,6 +433,13 @@ export class VersionedHybridRetrievalProjectionHandler {
   }): Promise<HybridRetrievalProjectionOutcomeV1> {
     const event = DomainEventV1Schema.parse(input.event);
     if (
+      event.eventType === MATERIAL_RETRIEVAL_PROJECTION_EVENT_TYPE_V1 &&
+      this.#options.shared !== undefined &&
+      event.projectId === input.authorization.projectId &&
+      input.authorization.grantedCapabilities.includes("material-library.maintain")
+    )
+      return this.#projectPublishedMaterial(event, input.context, input);
+    if (
       event.eventType !== HYBRID_RETRIEVAL_PROJECTION_EVENT_TYPE_V1 ||
       event.projectId !== input.authorization.projectId ||
       !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
@@ -446,7 +453,9 @@ export class VersionedHybridRetrievalProjectionHandler {
         }),
       };
     }
-    return this.#project(event, input.context, undefined, input);
+    return this.#options.shared === undefined
+      ? this.#project(event, input.context, undefined, input)
+      : this.#projectKnowledgeV2(event, input.context, input);
   }
 
   #failure(
@@ -1399,6 +1408,7 @@ export class VersionedHybridRetrievalProjectionHandler {
   async #projectSharedV2(input: {
     readonly projectId: string;
     readonly eventId: string;
+    readonly operationId?: string;
     readonly targetRef: ContractReferenceV1;
     readonly authorization: AuthorizationContextV1;
     readonly policy: HybridRetrievalPolicyV1;
@@ -1499,7 +1509,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       const embedded = await this.#embedProjectionMembers({
         projectId: input.authorization.projectId,
         eventId: input.eventId,
-        runKey: input.eventId,
+        runKey: input.operationId ?? input.eventId,
         generationRef: input.generationRef,
         authorization: input.authorization,
         requiredCapability: input.requiredCapability,
@@ -1614,6 +1624,11 @@ export class VersionedHybridRetrievalProjectionHandler {
   async #projectKnowledgeV2(
     event: ProjectionEvent,
     context?: TransactionContextV1,
+    reprojection?: {
+      readonly authorization: AuthorizationContextV1;
+      readonly policyRef: VersionReference;
+      readonly operationId: string;
+    },
   ): Promise<HybridRetrievalProjectionOutcomeV1> {
     const shared = this.#options.shared;
     if (shared === undefined) throw new TypeError("shared retrieval is not configured");
@@ -1626,7 +1641,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       kind: "rejected",
       failure: this.#failure({ projectId: event.projectId, eventId: event.eventId }, input),
     });
-    const resolved = await this.#resolveKnowledgeSources(event);
+    const resolved = await this.#resolveKnowledgeSources(event, reprojection);
     if (resolved.kind === "rejected") return { kind: "rejected", failure: resolved.failure };
     const { authorization, policy, memberSlots, reads } = resolved;
     const members = memberSourcesFromReads(reads).flatMap((source) =>
@@ -1673,6 +1688,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     return this.#projectSharedV2({
       projectId: event.projectId,
       eventId: event.eventId,
+      ...(reprojection === undefined ? {} : { operationId: reprojection.operationId }),
       targetRef: event.payload.retrievalEvidenceBaseReleaseRef,
       authorization,
       policy,
@@ -1691,6 +1707,11 @@ export class VersionedHybridRetrievalProjectionHandler {
   async #projectPublishedMaterial(
     event: PublishedMaterialIndexEventV1,
     context: TransactionContextV1,
+    reprojection?: {
+      readonly authorization: AuthorizationContextV1;
+      readonly policyRef: VersionReference;
+      readonly operationId: string;
+    },
   ): Promise<HybridRetrievalProjectionOutcomeV1> {
     const shared = this.#options.shared;
     if (shared === undefined) throw new TypeError("shared retrieval is not configured");
@@ -1766,13 +1787,19 @@ export class VersionedHybridRetrievalProjectionHandler {
         detailCode: "material-retrieval-policy-not-published",
       });
     const policy = HybridRetrievalPolicyV1Schema.parse(resolvedPolicy);
+    if (reprojection && !sameReference(policy.policyRef, reprojection.policyRef))
+      return reject({
+        stage: "source-read",
+        code: "POLICY_INCOMPATIBLE",
+        detailCode: "reprojection-policy-mismatch",
+      });
 
     let read;
     try {
       read = await shared.materials.readExact({
         publicationRef,
-        principal: { actorId: authorization.actorId },
-        invocationId: `materials-publication-retrieval-projection-${eventId}`,
+        principal: { actorId: reprojection?.authorization.actorId ?? authorization.actorId },
+        invocationId: `materials-publication-retrieval-projection-${reprojection?.operationId ?? eventId}`,
         policy: {
           memberLimit: policy.memberLimit,
           memberByteLimit: policy.memberByteLimit,
@@ -1842,6 +1869,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     return this.#projectSharedV2({
       projectId,
       eventId,
+      ...(reprojection === undefined ? {} : { operationId: reprojection.operationId }),
       targetRef: publicationRef,
       authorization: read.authorization,
       policy,

@@ -34,12 +34,7 @@ import type {
 } from "../../agent-runtime/runner.js";
 
 /** 模型步只看到固定指令与冻结准备的最小定位清单；正文只经受权观察 reader 进入消息。 */
-const DATA_CLEANING_MODEL_INSTRUCTION =
-  "Choose the next bounded data-cleaning action from the frozen preparation listing; read slices only through the frozen domain tools. " +
-  "Frozen documents are numbered by sourceOption in the listing; select a document by that number and never restate version identifiers, offsets or artifact paths. " +
-  "Locate segments either from the full listing (segmentIdPrefix plus a segmentIdSuffixesByKind suffix) or, when a preparation catalog tool is registered, by asking that tool for the next unlisted page of the selected document. " +
-  "The host derives each page offset and the progress shown in completedReads; each document read must contain only segment IDs belonging to the selected sourceOption. " +
-  "Only exclude references the listed constraints still allow, and use the remaining cumulative budget to decide whether to read another slice or submit a cleaning candidate.";
+import { defaultPrompt as DATA_CLEANING_MODEL_INSTRUCTION } from "../../workflows/data-cleaning/prompt.js";
 
 /** 单次调用的输出上界；累计输出额度仍由任务台账约束，避免每次预留整份累计额度。 */
 const DATA_CLEANING_MODEL_STEP_MAX_OUTPUT_TOKENS = 8_192;

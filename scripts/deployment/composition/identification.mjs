@@ -18,6 +18,7 @@ import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/
 import {
   ArtifactStoreError,
   ArtifactPutCommandV1Schema,
+  makeArtifactError,
 } from "../../../packages/core/dist/artifacts/index.js";
 import {
   canonicalJson,
@@ -649,6 +650,11 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
       },
       persistRequiredManifest: async (manifest) => {
         const commandId = `rule-required:${sha256CanonicalJson([input.requestId, manifest])}`;
+        const accessScope = ruleAuthorization.spatialScopeRefs.find(
+          (ref) => ref.reference.entityId === manifest.context.spatialScopeRef.reference.entityId,
+        );
+        if (!accessScope)
+          throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "rule-required-manifest");
         const result = await artifactStore.put(
           ArtifactPutCommandV1Schema.parse({
             schemaVersion: "1",
@@ -665,7 +671,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
             mediaType: "application/json",
             parentArtifactRefs: [manifest.documentRef],
             evidenceReferences: [],
-            additionalSpatialScopeRefs: [manifest.context.spatialScopeRef],
+            additionalSpatialScopeRefs: [accessScope],
             additionalSourceAccessGrantRefs: [],
           }),
           (async function* () {
@@ -768,9 +774,11 @@ const policyResolverFor = (projects, policyType) => ({
   },
 });
 
-const policyReaderFor = (projects, policyType) => ({
+const policyReaderFor = (projects, policyType, workflowGovernance) => ({
   resolveExact: async (input) => {
     const project = projects.get(input.projectId);
+    if (project && workflowGovernance && policyType === "hybrid-retrieval")
+      return workflowGovernance.exactRetrievalPolicy(input.policyRef, project.policies[policyType]);
     return project !== undefined && sameRef(input.policyRef, project.binding.policyRefs[policyType])
       ? project.policies[policyType]
       : undefined;
@@ -786,12 +794,19 @@ const identificationPolicySetProvider = (projects) => ({
   },
 });
 
-const graphPolicyProvider = (projects) => ({
+const graphPolicyProvider = (projects, workflowGovernance) => ({
   resolveExact: async (input) => {
     const project = projects.get(input.projectId);
     if (project === undefined || input.authorization?.projectId !== input.projectId)
       return undefined;
-    return project.policies["identification-graph"];
+    const base = project.policies["identification-graph"];
+    if (!input.runRef || !workflowGovernance) return base;
+    const retrieval = await workflowGovernance.activeRetrievalPolicy(
+      input.projectId,
+      input.runRef.reference.entityId,
+      project.policies["hybrid-retrieval"],
+    );
+    return { ...base, retrievalPolicyRef: retrieval.policyRef };
   },
 });
 
@@ -1369,7 +1384,7 @@ export const createDeploymentIdentificationV1 = (options) => {
     inputReader: contextInput.port,
     authorization: identificationContextAuthorization,
     knowledgeReader: knowledge.adapter,
-    hybridPolicy: policyReaderFor(projects, "hybrid-retrieval"),
+    hybridPolicy: policyReaderFor(projects, "hybrid-retrieval", foundation.workflowGovernance),
     hybridStore: retrievalStoreReader,
     retrievalService: retrieval.retrievalDelegate,
     taskReader: cleaning.agentTaskAdapter,
@@ -1382,6 +1397,18 @@ export const createDeploymentIdentificationV1 = (options) => {
     transactionUnit,
     artifactStore,
     modelGateway,
+    readWorkflowPrompt:
+      foundation.workflowGovernance &&
+      (async (input) => {
+        const task = await cleaning.agentTaskAdapter.getTask(input.modelContext.reviewTaskRef);
+        return (
+          task &&
+          foundation.workflowGovernance.readCandidatePrompt(
+            input.projectId,
+            task.envelope.parentRunRef.reference.entityId,
+          )
+        );
+      }),
     review: { requestReview: review.port.requestReview.bind(review.port) },
     modelContextReader: context.modelContextReader,
     workPlanReader: workPlan.port,
@@ -1418,7 +1445,11 @@ export const createDeploymentIdentificationV1 = (options) => {
       frozenFacts: retrieval.sharedFacts,
       artifactStore,
       authorize: graphAuthorization.authorizeDownstream,
-      readRetrievalPolicy: policyReaderFor(projects, "hybrid-retrieval").resolveExact,
+      readRetrievalPolicy: policyReaderFor(
+        projects,
+        "hybrid-retrieval",
+        foundation.workflowGovernance,
+      ).resolveExact,
     }),
     db,
     transactionUnit,
@@ -1428,7 +1459,8 @@ export const createDeploymentIdentificationV1 = (options) => {
     authorizeDownstream: graphAuthorization.authorizeDownstream,
     issueReadContext: graphAuthorization.issueReadContext,
     checkpointer,
-    policyProvider: graphPolicyProvider(projects),
+    policyProvider: graphPolicyProvider(projects, foundation.workflowGovernance),
+    freezeWorkflow: foundation.workflowGovernance?.freeze,
     reviewPolicy: async () => commonPolicies["retrieval-review"],
     basisResolver: knowledge.adapter,
     preparationReader,

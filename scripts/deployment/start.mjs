@@ -49,7 +49,12 @@ import {
   CheckpointRuntimeContextV1Schema,
   ConsumerResultV1Schema,
 } from "../../packages/core/dist/persistence/index.js";
-import { withDataCleaningModelStep } from "../../apps/worker/dist/index.js";
+import {
+  registerWorkflowModelStepsV1,
+  WorkflowHostV1,
+  withDataCleaningModelStep,
+} from "../../apps/worker/dist/index.js";
+import { createDeploymentWorkflowGovernanceV1 } from "./composition/workflows.mjs";
 import {
   createAgentRuntimeRunner,
   KnowledgeAuthoringRunner,
@@ -2075,6 +2080,7 @@ export const createDeploymentFoundationV1 = async ({
   secrets,
   role,
   finalMigrationVersion,
+  policies,
   downstreamAuthorizationPolicy,
   dataCleaningStore,
   validateCheckpointState,
@@ -2219,7 +2225,7 @@ export const createDeploymentFoundationV1 = async ({
             }),
           }),
     });
-    return {
+    const foundation = {
       config,
       runtime,
       checkpointer,
@@ -2240,6 +2246,12 @@ export const createDeploymentFoundationV1 = async ({
       assertMigration: (finalVersion) => assertCompatibleMigrationVersion(runtime.db, finalVersion),
       close,
     };
+    foundation.workflowGovernance = createDeploymentWorkflowGovernanceV1(
+      foundation,
+      policies,
+      finalMigrationVersion,
+    );
+    return foundation;
   } catch (error) {
     await close().catch(() => undefined);
     throw error;
@@ -2257,6 +2269,7 @@ export const createDeploymentGraphsV1 = async (input) => {
   const taskAuthority = new SingleBindingV1("C06→C08 task authority");
   const foundation = await createDeploymentFoundationV1({
     ...input,
+    policies,
     downstreamAuthorizationPolicy: policies.downstreamAuthorization,
     registeredTaskReader: (...args) => taskAuthority.useMethod("getTask", ...args),
     validateCheckpointState: (...args) => checkpoint.use(...args),
@@ -2308,6 +2321,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       artifactStore,
       referenceGuard: foundation.referenceGuard,
       ruleFactReviews: review,
+      resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease,
     });
     taskAuthority.bind(tasks);
     const workflowAdapter = createPostgresWorkflowAdapter({
@@ -2519,14 +2533,13 @@ export const createDeploymentGraphsV1 = async (input) => {
       ...(projectRules.ready ? { "project-rule-compilation": projectRules.modelStep } : {}),
       ...(ruleFacts.ready ? { "rule-fact-extraction": ruleFacts } : {}),
     };
+    const registeredWorkflowSteps = registerWorkflowModelStepsV1(innerSteps);
     const innerModelStep = Object.fromEntries(
       ["renderModelStep", "interpretModelStep"].map((method) => [
         method,
         (...args) => {
           const task = method === "renderModelStep" ? args[0] : args[1];
-          const step = innerSteps[task.envelope.agentTaskRef.taskType];
-          if (step === undefined) throw new TypeError("DEPLOYMENT_MODEL_STEP_TASK_UNSUPPORTED");
-          return authorizationScope.runTask(task, () => step[method](...args));
+          return authorizationScope.runTask(task, () => registeredWorkflowSteps[method](...args));
         },
       ]),
     );
@@ -2653,13 +2666,24 @@ export const createDeploymentGraphsV1 = async (input) => {
         humanFor(query.projectId).routeDecisions.readRouteDecisionRefsForRecommendations(query),
     };
     routeDecisions.bind(humanDecisionFeedback);
+    const workflowHost = new WorkflowHostV1();
+    workflowHost.register({
+      id: "identification",
+      entry: identification.compositions.graph.runtime,
+    });
+    workflowHost.register({ id: "assessment", entry: assessment.compositions.graph.runtime });
+    if (projectRules.ready)
+      workflowHost.register({ id: "rule-compilation", entry: projectRules.workflowPort });
     const riskFlow = createDeploymentRiskFlowV1({
-      ...(projectRules.ready ? { projectRuleCompilation: projectRules.workflowPort } : {}),
+      ...(projectRules.ready
+        ? { projectRuleCompilation: workflowHost.graph("rule-compilation") }
+        : {}),
       foundation,
+      workflowGovernance: foundation.workflowGovernance,
       checkpointer: foundation.checkpointer,
       resolveDeploymentPolicies: policies,
-      identificationRuntime: identification.compositions.graph.runtime,
-      assessmentRuntime: assessment.compositions.graph.runtime,
+      identificationRuntime: workflowHost.graph("identification"),
+      assessmentRuntime: workflowHost.graph("assessment"),
       riskSpatialPairing: createDeploymentRiskSpatialPairingV1({
         riskInputFacts: foundation.riskInputFacts,
         authorizeDownstream,
@@ -2686,9 +2710,10 @@ export const createDeploymentGraphsV1 = async (input) => {
         },
       },
     });
+    workflowHost.register({ id: "risk-flow", entry: riskFlow.api.workflow });
     for (const human of humans.values())
       human.bindC30({
-        workflow: riskFlow.api.workflow,
+        workflow: workflowHost.graph("risk-flow"),
         bindingProof: workflowAdapter.bindingProof,
         runCompletionProof: workflowAdapter.runCompletionProof,
       });
@@ -2703,6 +2728,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       tasks,
       review,
       workflowAdapter,
+      workflowHost,
       consumer,
       modelGateway,
       identification,
@@ -2848,6 +2874,7 @@ export const createDeploymentAgentRunnerV1 = (host) => {
   const runner = createAgentRuntimeRunner({
     store: tasks,
     registry,
+    readWorkflowPrompt: foundation.workflowGovernance?.readTaskPrompt,
     workerId: foundation.config.instanceId,
     leaseDurationMs: foundation.config.worker.leaseTimeoutMs,
     maxConcurrentTasks: foundation.config.worker.maxConcurrency,
@@ -3059,6 +3086,7 @@ export const createDeploymentWorkerV1 = async (input) => {
         ? createAgentRuntimeRunner({
             store: taskStore,
             registry: sourceIngestionRuntime.registry,
+            readWorkflowPrompt: foundation.workflowGovernance?.readTaskPrompt,
             workerId: input.config.instanceId,
             leaseDurationMs: input.config.worker.leaseTimeoutMs,
             maxConcurrentTasks: input.config.worker.maxConcurrency,
@@ -3703,7 +3731,7 @@ export const createDeploymentApiV1 = async (input) => {
             ruleStore: host.projectRules.store,
             authorize: authorizationScope.authorizeDownstream,
           }),
-          workflow: host.riskFlow.api.workflow,
+          workflow: host.workflowHost.graph("risk-flow"),
           humanDecisionFeedback: host.humanDecisionFeedback,
           reviewAudit: host.review,
           ruleFactSources: (context, manifest) => {
@@ -3744,6 +3772,7 @@ export const createDeploymentApiV1 = async (input) => {
             authorization: access,
           }),
           runEvents: foundation.runEvents,
+          reportProjectIds: config.projectBindings.map(({ projectId }) => projectId),
           projectPolicies: host.policies,
           retrievalRelationshipResults: identification.compositions.context.adapter,
           hybridResultReader: createPostgresOfficialHybridResultReader({
@@ -3774,6 +3803,9 @@ export const createDeploymentApiV1 = async (input) => {
       ...basePorts,
       ...preparation?.ports(basePorts),
       ...documentWorkspace,
+      ...(foundation.workflowGovernance
+        ? { workflowManagement: foundation.workflowGovernance.management }
+        : {}),
       materialCatalog: materials.catalogReader,
       materialCommands: materials.commands,
       materialAdoptions: materials.adoptions,

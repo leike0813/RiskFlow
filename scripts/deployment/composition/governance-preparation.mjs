@@ -27,6 +27,7 @@ export const createDeploymentGovernanceCompositionV1 = ({
     foundation;
   const db = foundation.runtime.db;
   const cleaning = createPostgresDataCleaningComposition({
+    agentTask: { resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease },
     store: {
       db,
       transactionUnit,
@@ -40,6 +41,7 @@ export const createDeploymentGovernanceCompositionV1 = ({
     registry,
   });
   const knowledge = createPostgresIdentificationKnowledgeComposition({
+    agentTask: { resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease },
     db,
     transactionUnit,
     access,
@@ -125,6 +127,7 @@ export const createDeploymentGovernancePreparationV1 = ({
     artifactStore: foundation.artifactStore,
     authorization: foundation.access,
     referenceGuard: foundation.referenceGuard,
+    resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease,
     registry,
     claimScope: [
       { taskType: "data-cleaning", projectIds: cleaningProjects },

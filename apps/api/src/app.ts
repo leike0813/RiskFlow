@@ -4,6 +4,12 @@ import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  WorkflowManagementCommandResultV1Schema,
+  WorkflowManagementCommandV1Schema,
+  WorkflowManagementQueryResultV1Schema,
+  WorkflowManagementQueryV1Schema,
+} from "@riskflow/contracts/workflows";
+import {
   MaterialCatalogQueryV1Schema,
   MaterialCatalogPageV1Schema,
   MaterialCommandV1Schema,
@@ -1123,6 +1129,40 @@ const runSystem = async (input: {
           mapHttpError({ error: result.error, requestId: input.requestId, now: input.now }),
         );
       return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
+    }
+    if (
+      input.entry.kind === "workflow-management-query" ||
+      input.entry.kind === "workflow-management-command"
+    ) {
+      const management = input.ports.workflowManagement;
+      const session = await input.options.access.readSession(
+        buildReadSessionCommand(token as string),
+      );
+      if (
+        !management ||
+        session.passwordChangeRequired ||
+        !(await currentSystemAdministrator({
+          administration,
+          sessionToken: token as string,
+          queryId: input.requestId,
+          now: input.now,
+        }))
+      )
+        throw new HttpTransportError(notFound(input.requestId, input.now));
+      const result =
+        input.entry.kind === "workflow-management-query"
+          ? await management.read(WorkflowManagementQueryV1Schema.parse(input.request.body))
+          : await management.execute(WorkflowManagementCommandV1Schema.parse(input.request.body), {
+              sessionToken: token as string,
+              invocationId: input.requestId,
+              issuedAt: asIso(input.now),
+            });
+      if (!result) throw new HttpTransportError(notFound(input.requestId, input.now));
+      const schema =
+        input.entry.kind === "workflow-management-query"
+          ? WorkflowManagementQueryResultV1Schema
+          : WorkflowManagementCommandResultV1Schema;
+      return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(schema.parse(result));
     }
     const operations = input.ports.systemOperationsRead;
     if (operations === undefined)

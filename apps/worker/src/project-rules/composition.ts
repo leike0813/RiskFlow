@@ -23,14 +23,17 @@ import {
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import {
-  ProjectRuleCompilationInputSnapshotV1Schema,
-  type ProjectRuleCompilationInputSnapshotV1,
+  ProjectRuleCompilationInputSnapshotSchema,
+  ProjectRuleCompilationInputSnapshotV2Schema,
+  type ProjectRuleCompilationInputSnapshot,
 } from "@riskflow/contracts/workflows";
 import {
+  RuleCompilationApplicabilitySnapshotV1Schema,
   ProjectRuleDraftDocumentV1Schema,
   ProjectRuleScoringCandidateV1Schema,
   RuleClauseInventoryV1Schema,
   RuleCompilationCandidateV1Schema,
+  type RuleCompilationApplicabilitySnapshotV1,
   type ProjectRuleDraftDocumentV1,
   type ProjectRuleScoringCandidateV1,
   type ProjectRuleValidationFindingV1,
@@ -63,11 +66,13 @@ import {
 } from "@riskflow/core/workflow";
 import {
   CHECKPOINT_RUNTIME_CONTEXT_KEY_V1,
+  canonicalJson,
   sha256CanonicalJson,
   type TransactionUnitV1,
 } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import type { PostgresProjectRuleStoreV1 } from "@riskflow/adapters/project-rules";
+import type { WorkflowBindingWriterV1 } from "../workflows/index.js";
 import { createProjectRuleCompilationGraph } from "./graph.js";
 import { usesEngineeringRulePrompt } from "./runtime.js";
 import {
@@ -98,6 +103,7 @@ export const createProjectRuleCompilationComposition = (options: {
   registrationStore: WorkflowGraphRegistrationStoreV1;
   bodies: WorkflowGraphBodyPortV1;
   transactionUnit: TransactionUnitV1;
+  freezeWorkflow?: WorkflowBindingWriterV1;
   scoring: ProjectRuleScoringMemberReaderV1;
   readScoringConfiguration(task: AgentTaskSnapshotV1): Promise<{
     indicatorIds: readonly string[];
@@ -119,6 +125,14 @@ export const createProjectRuleCompilationComposition = (options: {
     parent: AuthorizationContextV1;
     runRef: WorkflowRunRefV1;
   }): Promise<AuthorizationContextV1>;
+  readHistoricalApplicabilitySnapshot?(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV1;
+    projectRevisionRef: RuleCompilationManifestV1["projectRevisionRef"];
+    spatialScopeRef: RuleCompilationManifestV1["selection"]["spatialScopeRefs"][number];
+    snapshotRef: RuleCompilationManifestV1["applicabilitySnapshotRef"];
+  }): Promise<RuleCompilationApplicabilitySnapshotV1 | undefined>;
   readJson(input: {
     ref: ContentArtifactRefV1;
     task?: AgentTaskSnapshotV1;
@@ -144,6 +158,11 @@ export const createProjectRuleCompilationComposition = (options: {
     showEvidence: boolean;
     task: AgentTaskSnapshotV1;
   }): Promise<unknown>;
+  readRevisionEvidence?(input: {
+    evidence: FileEvidenceReferenceV2;
+    task: AgentTaskSnapshotV1;
+    index: number;
+  }): Promise<unknown>;
   readMissingEvidence(input: {
     sources: RuleCompilationManifestV1["sources"];
     evidence: readonly FileEvidenceReferenceV2[];
@@ -166,6 +185,73 @@ export const createProjectRuleCompilationComposition = (options: {
       parent: run.command.authorization,
       runRef: run.runRef,
     });
+  const distinctScopes = (refs: RuleCompilationManifestV1["selection"]["spatialScopeRefs"]) => [
+    ...new Map(refs.map((ref) => [canonicalJson(ref), ref])).values(),
+  ];
+  const applicabilityBlocked = (command: CompilationCommand) =>
+    ModuleErrorV1Schema.parse({
+      code: "BUSINESS_BLOCKED",
+      category: "business-blocked",
+      retryable: false,
+      blockerKind: "applicability-unavailable",
+      blockerRef: {
+        kind: "rule-compilation-session",
+        reference: command.payload.compilationSessionRef.reference,
+      },
+      causalRunId: command.commandId,
+      stageCode: "project-rule.prepare",
+      occurredAt: now(),
+    });
+  const resolveApplicabilitySnapshots = async (
+    manifest: RuleCompilationManifestV1,
+    command: CompilationCommand,
+    requestId: string,
+    run: RunContext,
+  ): Promise<RuleCompilationApplicabilitySnapshotV1[]> => {
+    const scopes = distinctScopes(manifest.selection.spatialScopeRefs);
+    if (manifest.applicabilitySnapshots) {
+      const parsed = RuleCompilationApplicabilitySnapshotV1Schema.array().safeParse(
+        manifest.applicabilitySnapshots,
+      );
+      if (!parsed.success) throw applicabilityBlocked(command);
+      const snapshots = parsed.data;
+      if (
+        snapshots.length !== scopes.length ||
+        new Set(snapshots.map((item) => canonicalJson(item.snapshotRef))).size !==
+          snapshots.length ||
+        snapshots.some(
+          (item, index) =>
+            !isDeepStrictEqual(item.spatialScopeRef, scopes[index]) ||
+            !isDeepStrictEqual(item.projectRevisionRef, manifest.projectRevisionRef),
+        ) ||
+        !isDeepStrictEqual(snapshots[0]?.snapshotRef, manifest.applicabilitySnapshotRef)
+      )
+        throw applicabilityBlocked(command);
+      return snapshots;
+    }
+    if (scopes.length !== 1) throw applicabilityBlocked(command);
+    const historicalRequest = `${requestId}:applicability`;
+    const historical = await options.readHistoricalApplicabilitySnapshot?.({
+      projectId: command.projectId,
+      requestId: historicalRequest,
+      authorization: await authorize(run, historicalRequest, "engineering-data.context-read"),
+      projectRevisionRef: manifest.projectRevisionRef,
+      spatialScopeRef: scopes[0]!,
+      snapshotRef: manifest.applicabilitySnapshotRef,
+    });
+    const parsed = historical
+      ? RuleCompilationApplicabilitySnapshotV1Schema.array().safeParse([historical])
+      : undefined;
+    if (
+      !parsed ||
+      !parsed.success ||
+      !isDeepStrictEqual(parsed.data[0]?.spatialScopeRef, scopes[0]) ||
+      !isDeepStrictEqual(parsed.data[0]?.projectRevisionRef, manifest.projectRevisionRef) ||
+      !isDeepStrictEqual(parsed.data[0]?.snapshotRef, manifest.applicabilitySnapshotRef)
+    )
+      throw applicabilityBlocked(command);
+    return parsed.data;
+  };
   const loadTask = async (task: AgentTaskSnapshotV1) => {
     const requestId = `${task.envelope.commandId}:compilation-input`;
     const authorization = await options.authorize({
@@ -185,7 +271,7 @@ export const createProjectRuleCompilationComposition = (options: {
         authorization,
         purposeCode,
       });
-    const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+    const frozen = ProjectRuleCompilationInputSnapshotSchema.parse(
       await read(
         ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef),
         "knowledge-modeling.project-rule-input-snapshot",
@@ -209,6 +295,24 @@ export const createProjectRuleCompilationComposition = (options: {
     )
       throw new TypeError("RULE_COMPILATION_INPUT_STALE");
     const manifest = preparation.manifest;
+    const scopes = distinctScopes(manifest.selection.spatialScopeRefs);
+    if (
+      frozen.schemaVersion === "2" &&
+      (!isDeepStrictEqual(frozen.projectRevisionRef, manifest.projectRevisionRef) ||
+        frozen.applicabilitySnapshots.length !== scopes.length ||
+        new Set(frozen.applicabilitySnapshots.map((item) => canonicalJson(item.snapshotRef)))
+          .size !== frozen.applicabilitySnapshots.length ||
+        frozen.applicabilitySnapshots.some(
+          (item, index) =>
+            !isDeepStrictEqual(item.spatialScopeRef, scopes[index]) ||
+            !isDeepStrictEqual(item.projectRevisionRef, manifest.projectRevisionRef),
+        ) ||
+        !isDeepStrictEqual(
+          frozen.applicabilitySnapshots[0]?.snapshotRef,
+          manifest.applicabilitySnapshotRef,
+        ))
+    )
+      throw new TypeError("RULE_COMPILATION_INPUT_MISMATCH");
     const scoringDocuments = new Map<
       string,
       Promise<ReturnType<typeof StructuredScoringRuleDocumentV1Schema.parse>>
@@ -535,7 +639,8 @@ export const createProjectRuleCompilationComposition = (options: {
                   offset: action.offset,
                   limit: action.limit,
                   ...(action.searchText ? { searchText: action.searchText } : {}),
-                  showEvidence: usesEngineeringRulePrompt(context.task),
+                  showEvidence:
+                    loaded.frozen.schemaVersion === "2" || usesEngineeringRulePrompt(context.task),
                   task: context.task,
                 });
         }
@@ -780,6 +885,8 @@ export const createProjectRuleCompilationComposition = (options: {
           },
           context,
         );
+        if (!previous)
+          await options.freezeWorkflow?.(command.projectId, row.runId, undefined, context);
         const registered = await options.registrationStore.registerRow(
           { row, occurredAt: recordedAt },
           context,
@@ -859,6 +966,10 @@ export const createProjectRuleCompilationComposition = (options: {
           preparation.session.inputManifestRef,
           command.payload.inputManifestRef,
         ) ||
+        !isDeepStrictEqual(
+          preparation.manifest.projectRevisionRef,
+          command.payload.projectRevisionRef,
+        ) ||
         !isDeepStrictEqual(preparation.feedbackRefs, command.payload.feedbackRefs) ||
         !isDeepStrictEqual(
           preparation.baseRevision?.draftArtifactRef,
@@ -871,6 +982,12 @@ export const createProjectRuleCompilationComposition = (options: {
           ))
       )
         throw new TypeError("RULE_COMPILATION_INPUT_MISMATCH");
+      const applicabilitySnapshots = await resolveApplicabilitySnapshots(
+        preparation.manifest,
+        command,
+        requestId,
+        run,
+      );
       const entryArtifactRef = await options.putJson({
         value: command,
         projectId: command.projectId,
@@ -881,12 +998,13 @@ export const createProjectRuleCompilationComposition = (options: {
         parentArtifactRefs: [command.payload.inputManifestRef],
       });
       await recordState(run, "prepare", "running", undefined, undefined, entryArtifactRef);
-      const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse({
-        schemaVersion: "1",
+      const frozen = ProjectRuleCompilationInputSnapshotV2Schema.parse({
+        schemaVersion: "2",
         workflowRunRef: run.runRef,
         compilationSessionRef: command.payload.compilationSessionRef,
         projectRevisionRef: command.payload.projectRevisionRef,
         inputManifestRef: command.payload.inputManifestRef,
+        applicabilitySnapshots,
         feedbackRefs: preparation.feedbackRefs,
         ...(command.payload.baseDraftRef ? { baseDraftRef: command.payload.baseDraftRef } : {}),
         ...(preparation.previousRevision
@@ -1553,7 +1671,82 @@ export const createProjectRuleCompilationComposition = (options: {
     graph,
     loadFrozenInput: async (
       task: AgentTaskSnapshotV1,
-    ): Promise<ProjectRuleCompilationInputSnapshotV1> => (await loadTask(task)).frozen,
+    ): Promise<ProjectRuleCompilationInputSnapshot> => (await loadTask(task)).frozen,
+    loadModelContext: async (task: AgentTaskSnapshotV1) => {
+      const loaded = await loadTask(task);
+      if (!loaded.base || loaded.frozen.schemaVersion === "1") return { frozen: loaded.frozen };
+      const takeWithin = <T>(items: readonly T[], maxBytes: number) => {
+        let remaining = maxBytes;
+        const retained: T[] = [];
+        for (const item of items) {
+          remaining -= Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
+          if (remaining < 0) break;
+          retained.push(item);
+        }
+        return retained;
+      };
+      const { document, inventory } = loaded.base;
+      const sources = takeWithin(
+        loaded.manifest.sources.map(({ sourceId, kind }) => ({
+          sourceId,
+          kind,
+        })),
+        8192,
+      );
+      const feedback = await Promise.all(
+        loaded.frozen.feedbackRefs.slice(0, 8).map((ref) =>
+          options.readJson({
+            ref,
+            task,
+            projectId: task.envelope.projectId,
+            requestId: loaded.requestId,
+            authorization: loaded.authorization,
+            purposeCode: "knowledge-modeling.project-rule-feedback",
+          }),
+        ),
+      );
+      const clauses = takeWithin(inventory.clauses, 12288);
+      const members = takeWithin(document.members, 20480);
+      const evidenceRefs = new Map<string, FileEvidenceReferenceV2>();
+      for (const clause of clauses) {
+        for (const evidence of clause.evidence) {
+          if (evidence.kind !== "file") continue;
+          if (
+            !loaded.manifest.sources.some(
+              (source) =>
+                source.kind !== "user-supplement" &&
+                isDeepStrictEqual(source.originalRef, evidence.originalRef) &&
+                isDeepStrictEqual(source.parseResultRef, evidence.parseResultRef),
+            )
+          )
+            continue;
+          evidenceRefs.set(canonicalJson(evidence), evidence);
+          if (evidenceRefs.size >= 8) break;
+        }
+        if (evidenceRefs.size >= 8) break;
+      }
+      const evidence = [];
+      if (options.readRevisionEvidence) {
+        for (const ref of evidenceRefs.values()) {
+          evidence.push(
+            await options.readRevisionEvidence({ evidence: ref, task, index: evidence.length }),
+          );
+        }
+      }
+      return {
+        frozen: loaded.frozen,
+        revisionContext: {
+          sources,
+          scopes: loaded.manifest.scopes,
+          members,
+          clauses,
+          coverage: takeWithin(document.coverage, 6144),
+          issues: takeWithin(document.issues, 4096),
+          feedback: takeWithin(feedback, 8192),
+          evidence: takeWithin(evidence, 16384),
+        },
+      };
+    },
     start,
     resume: async (command: CompilationCommand) => {
       const run = identityFor(command);

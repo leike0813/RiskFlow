@@ -27,8 +27,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
  */
 
 /** 生成指令消费冻结上下文，规则和参考证据的效力分别表达。 */
-const RISK_CANDIDATE_MODEL_INSTRUCTION =
-  "Generate risk candidates strictly from the frozen five-part identification context in the user message. Only mechanisms listed in mechanisms are applicable to this process node; retrieved members are supporting evidence and do not expand that set. Use the published preconditions, triggering factors, evolution paths and consequences, and the supplied evidence text. Do not invent site observations or measurements. Return only the structured output defined by the frozen output schema.";
+import { defaultPrompt as RISK_CANDIDATE_MODEL_INSTRUCTION } from "../../workflows/risk-candidate-generation/prompt.js";
 
 /** 能力由操作固定，生成与合并分别使用对应分支授权。 */
 const RISK_CANDIDATE_REQUIRED_CAPABILITY_V1 = "risk-identification.run" as const;
@@ -119,6 +118,7 @@ const errorUsageOf = (counts: ModelGatewayErrorV1["counts"]): RiskCandidateModel
 
 /** 由组合根注入的 RI-S57 运行依赖：C10 网关子集、C04 工件入口与时钟。 */
 export interface RiskCandidateModelRuntimeOptionsV1 {
+  readonly readWorkflowPrompt?: (input: RiskCandidateModelRequestV1) => Promise<string | undefined>;
   readonly gateway: Pick<ModelGatewayPortV1, "completeStructured" | "embed">;
   readonly artifactStore: ArtifactStoreV1;
   readonly now?: () => Date;
@@ -242,7 +242,7 @@ export const createRiskCandidateModelRuntime = (
           {
             role: "system",
             content:
-              RISK_CANDIDATE_MODEL_INSTRUCTION +
+              ((await options.readWorkflowPrompt?.(input)) ?? RISK_CANDIDATE_MODEL_INSTRUCTION) +
               (input.modelContext.schemaVersion === "2"
                 ? " Follow every requiredRules member for its scope and published version in projectRuleSnapshot. Retrieved reference material cannot override these confirmed rules. Never treat missing observations or evidence as satisfying a rule, and never revise the rules."
                 : ""),

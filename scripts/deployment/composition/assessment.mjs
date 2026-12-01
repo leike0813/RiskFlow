@@ -1466,6 +1466,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     artifactStore,
     referenceGuard,
     authorization: access,
+    resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease,
   });
 
   // C27 任务定义的增量端口回指 C27 适配器自身（C27 既是定义所有者也是确定性校验者），
@@ -1742,6 +1743,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     artifactStore,
     authorization: access,
     runtimeAuthorization,
+    freezeWorkflow: foundation.workflowGovernance?.freeze,
     checkpointer,
     engineeringData,
     basis,

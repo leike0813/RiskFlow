@@ -4772,13 +4772,25 @@ describe("部署基础输入装配", () => {
       });
       const revisionRef = submitted.json().result.knowledgeRevisionRef;
       const blockedPreparation = await host.ports.knowledgeModeling.govern({
-        kind: "deactivate-release", projectId: "first-project", commandId: "preparation-disabled-operation", issuedAt: new Date().toISOString(),
+        kind: "deactivate-release",
+        projectId: "first-project",
+        commandId: "preparation-disabled-operation",
+        issuedAt: new Date().toISOString(),
       });
-      expect(blockedPreparation).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      expect(blockedPreparation).toMatchObject({
+        kind: "failed",
+        error: { code: "BUSINESS_BLOCKED" },
+      });
       const wrongProjectPreparation = await host.ports.knowledgeModeling.govern({
-        kind: "submit-revision", projectId: "another-project", commandId: "preparation-wrong-project", issuedAt: new Date().toISOString(),
+        kind: "submit-revision",
+        projectId: "another-project",
+        commandId: "preparation-wrong-project",
+        issuedAt: new Date().toISOString(),
       });
-      expect(wrongProjectPreparation).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      expect(wrongProjectPreparation).toMatchObject({
+        kind: "failed",
+        error: { code: "BUSINESS_BLOCKED" },
+      });
       const requested = await govern("preparation-review", "knowledge-modeling.request-review", {
         revisionRef,
         reviewPolicyRef: ref("preparation-review-policy"),
@@ -5492,7 +5504,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000074");
+    expect(input.finalMigrationVersion).toBe("000075");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

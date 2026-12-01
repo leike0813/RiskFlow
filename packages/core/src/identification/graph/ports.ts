@@ -10,6 +10,7 @@ import type {
   ContentArtifactRefV1,
   IdentificationInputSnapshotRefV1,
   ProjectRuleRuntimeCheckSelectionV1,
+  ResumeCauseV1,
 } from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
@@ -116,6 +117,7 @@ export interface IdentificationGovernedInputProviderV2 {
 export interface IdentificationGraphPolicySetProviderV1 {
   resolveExact(input: {
     readonly projectId: string;
+    readonly runRef?: WorkflowRunRefV1;
     readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
@@ -243,6 +245,7 @@ export interface IdentificationGraphResumeCommandV1 {
 }
 
 export type IdentificationGraphResumeCauseV1 =
+  | Extract<ResumeCauseV1, { readonly kind: "knowledge-ready" }>
   | {
       readonly kind: "rule-facts-available";
       readonly agentTaskRef: AgentTaskRefV1;

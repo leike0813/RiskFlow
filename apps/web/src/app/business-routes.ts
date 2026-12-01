@@ -609,6 +609,16 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     requiredViewCapability: null,
     load: () => import("../pages/ops/BackupPage.js"),
   },
+  {
+    routeId: "business.ops.workflows",
+    path: "/ops/workflows",
+    title: "工作流管理",
+    section: null,
+    regions: [{ key: "main", kind: "governance" }],
+    contextRequirement: "none",
+    requiredViewCapability: null,
+    load: () => import("../pages/ops/WorkflowManagementPage.js"),
+  },
 ]);
 
 /** 已登记的业务路由路径；用于验收核对深链覆盖。 */

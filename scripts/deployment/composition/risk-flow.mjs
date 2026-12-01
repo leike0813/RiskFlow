@@ -384,6 +384,7 @@ export const createDeploymentRiskFlowV1 = (options) => {
       artifactStore,
       authorization,
       runtimeAuthorization,
+      freezeWorkflow: options.workflowGovernance?.freeze,
       humanDecisionProof,
       identificationPreparation,
       ...(options.projectRuleCompilation

@@ -129,7 +129,10 @@ const runFailure = (input: {
   );
 };
 
+import type { WorkflowBindingWriterV1 } from "../../workflows/index.js";
+
 export interface IdentificationGraphRuntimeOptionsV1 {
+  readonly freezeWorkflow?: WorkflowBindingWriterV1;
   readonly ports: IdentificationGraphPortsV1;
   readonly graph: IdentificationGraphRunnerV1;
   readonly authorization: IdentificationGraphAuthorizationPortV1;
@@ -210,6 +213,7 @@ const recordCommandReceipt = async (input: {
   readonly runId: string | undefined;
   readonly threadId: string | undefined;
   readonly parentRunRef?: WorkflowRunRefV1;
+  readonly freezeWorkflow?: WorkflowBindingWriterV1;
   readonly stage: IdentificationGraphStateV1["stage"];
 }): Promise<boolean> => {
   try {
@@ -226,29 +230,38 @@ const recordCommandReceipt = async (input: {
         ...(input.runId === undefined ? {} : { runId: input.runId }),
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
       },
-      async () => ({
-        resultRef: input.resultRef,
-        audit: {
-          auditEntryId: `${input.commandId}:audit`,
-          projectId: input.projectId,
-          action: input.commandKind,
-          targetRef: input.resultRef,
-          actorRef: input.actorId,
-          authorizationContextRef: input.authorization.authorizationContextRef,
-          occurredAt: input.issuedAt,
-          recordedAt: input.issuedAt,
-          version: {
-            entityId: input.resultRef.reference.entityId,
-            versionId: input.resultRef.reference.versionId,
+      async (context) => {
+        if (input.runId !== undefined)
+          await input.freezeWorkflow?.(
+            input.projectId,
+            input.runId,
+            input.parentRunRef?.reference.entityId,
+            context,
+          );
+        return {
+          resultRef: input.resultRef,
+          audit: {
+            auditEntryId: `${input.commandId}:audit`,
+            projectId: input.projectId,
+            action: input.commandKind,
+            targetRef: input.resultRef,
+            actorRef: input.actorId,
+            authorizationContextRef: input.authorization.authorizationContextRef,
+            occurredAt: input.issuedAt,
+            recordedAt: input.issuedAt,
+            version: {
+              entityId: input.resultRef.reference.entityId,
+              versionId: input.resultRef.reference.versionId,
+            },
+            commandId: input.commandId,
+            idempotencyKey: input.idempotencyKey,
+            ...(input.runId === undefined ? {} : { runId: input.runId }),
+            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+            ...(input.parentRunRef === undefined ? {} : { reasonRef: input.parentRunRef }),
           },
-          commandId: input.commandId,
-          idempotencyKey: input.idempotencyKey,
-          ...(input.runId === undefined ? {} : { runId: input.runId }),
-          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-          ...(input.parentRunRef === undefined ? {} : { reasonRef: input.parentRunRef }),
-        },
-        events: [],
-      }),
+          events: [],
+        };
+      },
     );
     return receipt.replayed;
   } catch (error: unknown) {
@@ -887,6 +900,7 @@ export const createIdentificationGraphRuntime = (
         runId: runIdentity.runRef.reference.entityId,
         threadId: runIdentity.threadId,
         parentRunRef: run.parentRiskFlowRunRef,
+        ...(options.freezeWorkflow ? { freezeWorkflow: options.freezeWorkflow } : {}),
         stage: "I0",
       });
       const existing = await readCursor({ ports, run: frozenRun });
@@ -1110,6 +1124,9 @@ export const createIdentificationGraphRuntime = (
           runRef: command.runRef,
           expectedRunVersionId: command.expectedRunVersionId,
           resumeKind: command.resumeCause.kind,
+          ...(command.resumeCause.kind === "knowledge-ready"
+            ? { knowledgePreparationTaskRef: command.resumeCause.knowledgePreparationTaskRef }
+            : {}),
           ...(command.resumeCause.kind === "agent-task-completed" ||
           command.resumeCause.kind === "agent-task-failed"
             ? { agentTaskRef: command.resumeCause.agentTaskRef }
@@ -1309,6 +1326,8 @@ export const createIdentificationGraphRuntime = (
         (command.resumeCause.kind === "rule-facts-available" &&
           waiting.kind !== "rule-fact-extraction-agent") ||
         (command.resumeCause.kind === "review-resolved" && waiting.kind !== "human-review") ||
+        (command.resumeCause.kind === "knowledge-ready" &&
+          (expected.stage !== "I1" || waiting.kind !== "knowledge-preparation")) ||
         (command.resumeCause.kind === "project-rule-checks-ready" &&
           waiting.kind !== "project-rule-check")
       ) {
@@ -1319,6 +1338,23 @@ export const createIdentificationGraphRuntime = (
           detailCode: "waiting-reference-kind-mismatch",
           occurredAt: options.now().toISOString(),
         });
+      } else if (command.resumeCause.kind === "knowledge-ready") {
+        const registered = toWaitingRef({ waiting });
+        if (
+          registered.kind !== "knowledge-preparation" ||
+          !isDeepStrictEqual(
+            registered.knowledgePreparationTaskRef,
+            command.resumeCause.knowledgePreparationTaskRef,
+          )
+        ) {
+          throw runFailure({
+            stage: expected.stage,
+            code: "BUSINESS_BLOCKED",
+            retryable: false,
+            detailCode: "waiting-reference-version-mismatch",
+            occurredAt: options.now().toISOString(),
+          });
+        }
       } else if (
         (command.resumeCause.kind === "agent-task-completed" ||
           command.resumeCause.kind === "agent-task-failed" ||

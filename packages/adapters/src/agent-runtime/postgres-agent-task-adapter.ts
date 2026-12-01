@@ -19,6 +19,7 @@ import {
   AgentTaskStateV1Schema,
   AgentBudgetUsageV1Schema,
   AgentTaskDefinitionRegistry,
+  agentTaskRefFor,
   AgentRuntimeError,
   AgentStructuredErrorV1Schema,
   AgentCandidateVersionV1Schema,
@@ -649,6 +650,9 @@ export interface PostgresAgentTaskAdapterOptions {
   readonly modelGateway?: ModelGatewayPortV1;
   readonly now?: () => string;
   readonly ruleFactReviews?: Pick<PostgresReviewAuditAdapter, "readRuleFactDecision">;
+  readonly resolveWorkflowRelease?: (
+    command: StartAgentTaskCommandV1,
+  ) => Promise<import("@riskflow/contracts/workflows").WorkflowReleaseV1 | undefined>;
   /**
    * 部署级领取范围：只领取这些 taskType + projectId 组合。
    * 未设置表示不按工程收窄（与既有行为一致）；空数组表示不领取任何任务。
@@ -678,6 +682,7 @@ export class PostgresAgentTaskAdapter
   readonly #referenceGuard: ArtifactReferenceGuardV1;
   readonly #now: () => string;
   readonly #ruleFactReviews?: PostgresAgentTaskAdapterOptions["ruleFactReviews"];
+  readonly #resolveWorkflowRelease?: PostgresAgentTaskAdapterOptions["resolveWorkflowRelease"];
   readonly #claimScope?: PostgresAgentTaskAdapterOptions["claimScope"];
   readonly artifactStore?: ArtifactStoreV1;
   readonly modelGateway?: ModelGatewayPortV1;
@@ -693,6 +698,8 @@ export class PostgresAgentTaskAdapter
     if (options.artifactStore !== undefined) this.artifactStore = options.artifactStore;
     if (options.modelGateway !== undefined) this.modelGateway = options.modelGateway;
     if (options.ruleFactReviews !== undefined) this.#ruleFactReviews = options.ruleFactReviews;
+    if (options.resolveWorkflowRelease !== undefined)
+      this.#resolveWorkflowRelease = options.resolveWorkflowRelease;
     if (options.claimScope !== undefined) this.#claimScope = options.claimScope;
   }
 
@@ -2020,8 +2027,42 @@ export class PostgresAgentTaskAdapter
         this.#registry.get(valid.payload.taskType),
         this.#now(),
       );
-      await this.createTask(prepared);
-      return { kind: "succeeded" as const, result: { agentTaskRef: prepared.taskRef } };
+      const existing = this.#resolveWorkflowRelease
+        ? await this.#selectTaskById(taskId(agentTaskRefFor(valid)))
+        : undefined;
+      const release = !existing && (await this.#resolveWorkflowRelease?.(valid));
+      if (release && release.workflowId !== valid.payload.taskType)
+        throw new TypeError("AGENT_WORKFLOW_RELEASE_MISMATCH");
+      const old = existing ? rowSnapshot(existing) : undefined;
+      const releaseRef =
+        old?.envelope.workflowReleaseRef ?? (release ? release.releaseRef : undefined);
+      const policy = prepared.budgetPolicy;
+      const parameters = release ? release.configuration.parameters : undefined;
+      if (
+        policy.schemaVersion === "2" &&
+        ((parameters?.maxTurns ?? policy.maxTurns) > policy.maxTurns ||
+          (parameters?.maxWeightedTokens ?? policy.maxWeightedTokens) > policy.maxWeightedTokens)
+      )
+        throw new TypeError("AGENT_WORKFLOW_BUDGET_LIMIT");
+      const snapshot = await this.createTask({
+        ...prepared,
+        envelope: releaseRef
+          ? { ...prepared.envelope, workflowReleaseRef: releaseRef }
+          : prepared.envelope,
+        budgetPolicy:
+          old?.budgetPolicy ??
+          (policy.schemaVersion === "2"
+            ? {
+                ...policy,
+                maxTurns: parameters?.maxTurns ?? policy.maxTurns,
+                maxWeightedTokens: parameters?.maxWeightedTokens ?? policy.maxWeightedTokens,
+              }
+            : policy),
+      });
+      return {
+        kind: "succeeded" as const,
+        result: { agentTaskRef: snapshot.envelope.agentTaskRef },
+      };
     } catch (error) {
       return { kind: "failed" as const, error: this.#moduleError(error, command.projectId) };
     }

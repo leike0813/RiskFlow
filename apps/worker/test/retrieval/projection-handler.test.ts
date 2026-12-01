@@ -1612,6 +1612,40 @@ describe("versioned hybrid retrieval projection handler", () => {
 });
 
 describe("published material retrieval projection V2", () => {
+  it("reprojects a public material after a settled failure and preserves the original receipt", async () => {
+    const state = buildMaterialHandler();
+    const event = materialEventFor();
+    state.materials.failure = new TypeError("synthetic invalid table context");
+    expect(await state.handler.handle(event)).toMatchObject({
+      kind: "rejected",
+      failure: { code: "SOURCE_FACT_DRIFT", retryable: false },
+    });
+    const receipts = structuredClone(state.consumer.receipts);
+    state.materials.failure = undefined;
+    const request = {
+      event,
+      policyRef: retrievalPolicy.policyRef,
+      authorization: materialAuthorization,
+      operationId: "public-reproject",
+      context: {} as TransactionContextV1,
+    };
+    expect(await state.handler.reprojectGeneration(request)).toMatchObject({
+      kind: "rejected",
+      failure: { code: "AUTHORIZATION_DENIED" },
+    });
+    expect(
+      await state.handler.reprojectGeneration({
+        ...request,
+        authorization: {
+          ...materialAuthorization,
+          grantedCapabilities: ["material-library.maintain"],
+        },
+      }),
+    ).toMatchObject({ kind: "projected" });
+    expect(state.consumer.receipts).toEqual(receipts);
+    expect(state.sharedStore.activations).toHaveLength(1);
+  });
+
   it("uses the same collection for exact project knowledge and public originals", async () => {
     const state = buildMaterialHandler({ sourceFacts: buildHandler({}).sourceFacts });
     expect((await state.handler.handle(materialEventFor())).kind).toBe("projected");

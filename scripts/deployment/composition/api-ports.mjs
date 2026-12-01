@@ -213,9 +213,6 @@ const missingProviders = (options) => {
     for (const method of methods ?? []) {
       if (typeof value[method] !== "function") missing.push(`${name}.${method}`);
     }
-    if (name === "projectPolicies" && typeof value.reader?.listProjectIds !== "function") {
-      missing.push("projectPolicies.reader.listProjectIds");
-    }
     if (name === "readManifest" && typeof value !== "function") {
       missing.push("readManifest");
     }
@@ -264,7 +261,7 @@ const warningResponseFor = ({
 
 /** 生产 C30/C35/C36 只读 provider；所有正文、策略与授权均来自实际宿主接缝。 */
 export const createDeploymentApiReadProvidersV1 = (options) => {
-  const projectIds = options.projectPolicies.reader.listProjectIds();
+  const projectIds = options.reportProjectIds;
   if (
     !Array.isArray(projectIds) ||
     projectIds.length === 0 ||

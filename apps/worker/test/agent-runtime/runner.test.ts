@@ -325,8 +325,19 @@ describe("agent runtime worker", () => {
       maxConcurrentActions: 1,
       maxWallClockMs: 60000,
     };
+    const release =
+      scenario === "domain-review-revision"
+        ? { entityId: taskRef.taskType, versionId: "1" }
+        : undefined;
+    const originalPrompt = "frozen workflow instructions";
+    const releases = new Map([["1", originalPrompt]]);
+    const readWorkflowPrompt = vi.fn(async (snapshot: AgentTaskSnapshotV1) =>
+      releases.get(snapshot.envelope.workflowReleaseRef?.versionId ?? ""),
+    );
+    const modelInputs: unknown[] = [];
     let current: AgentTaskSnapshotV1 = {
       ...structuredClone(task),
+      ...(release ? { envelope: { ...task.envelope, workflowReleaseRef: release } } : {}),
       budgetPolicy: policy,
       budgetLedger: initialAgentBudgetLedger(policy, "2030-01-01T00:00:00.000Z"),
     };
@@ -587,7 +598,7 @@ describe("agent runtime worker", () => {
     } as unknown as ModelGatewayPortV1;
     const render = vi.fn(() => ({
       messages: [
-        ...(scenario.startsWith("inherited")
+        ...(release || scenario.startsWith("inherited")
           ? [{ role: "system" as const, content: "stable task instruction" }]
           : []),
         { role: "user" as const, content: "frozen business task" },
@@ -619,6 +630,7 @@ describe("agent runtime worker", () => {
       leaseDurationMs: 30000,
       maxConcurrentTasks: 1,
       modelGateway: gateway,
+      readWorkflowPrompt,
       resolveHarnessPolicy: () => harness,
       modelContextLimits: () => ({
         maxInputTokens: 65536,
@@ -638,7 +650,8 @@ describe("agent runtime worker", () => {
               candidatePayload: { operation: "candidate" },
               increment: { operation: "candidate" },
             },
-      persistArtifact: async ({ actionId: id, value }) => {
+      persistArtifact: async ({ actionId: id, purposeCode, value }) => {
+        if (purposeCode === "agent-model-input") modelInputs.push(value);
         records.set(id, value);
         return { ...artifact, reference: { ...artifact.reference, entityId: id } };
       },
@@ -661,6 +674,7 @@ describe("agent runtime worker", () => {
       expect(current.state.status).toBe("waiting-user-confirmation");
       expect(store.calls).not.toContain("complete-task");
       const usedBeforeReview = structuredClone(current.budgetLedger);
+      if (release) releases.set("2", "new workflow instructions");
       const resume = async () => {
         current = { ...current, state: { ...current.state, status: "running" } };
         await runner.runOnce();
@@ -686,6 +700,12 @@ describe("agent runtime worker", () => {
           .messages;
         expect(JSON.stringify(messages)).toContain("frozen business task");
         expect(JSON.stringify(messages)).toContain("human-revision");
+        expect(JSON.stringify(messages)).toContain(originalPrompt);
+        expect(modelInputs).toHaveLength(2);
+        for (const input of modelInputs)
+          expect(input).toMatchObject({ workflowReleaseRef: release });
+        for (const [snapshot] of readWorkflowPrompt.mock.calls)
+          expect(snapshot.envelope.workflowReleaseRef).toEqual(release);
       }
       return;
     }

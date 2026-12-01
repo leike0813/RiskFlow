@@ -94,14 +94,18 @@ const evidenceBlocks = (
     registered?.kind === "table" &&
     requested.sheet === registered.sheet &&
     requested.table === registered.table &&
-    requested.rowRange.start === requested.rowRange.end &&
     requested.rowRange.start >= registered.rowRange.start &&
     requested.rowRange.end <= registered.rowRange.end &&
-    isDeepStrictEqual(requested.columnRange, registered.columnRange)
+    requested.columnRange.start >= registered.columnRange.start &&
+    requested.columnRange.end <= registered.columnRange.end
   )
     return blocks.filter(
       (block) =>
-        block.coordinate?.kind === "cell" && block.coordinate.row === requested.rowRange.start,
+        block.coordinate?.kind === "cell" &&
+        block.coordinate.row >= requested.rowRange.start &&
+        block.coordinate.row <= requested.rowRange.end &&
+        block.coordinate.column >= requested.columnRange.start &&
+        block.coordinate.column <= requested.columnRange.end,
     );
   return [];
 };
@@ -214,7 +218,7 @@ export class MaterialArtifactReaderV1 {
     const block = document.textBlocks.find((item) => item.text.trim() && item.sourceSegmentId);
     const parse = material.parseResult;
     if (!block || parse?.status !== "succeeded") throw new MaterialError("BUSINESS_BLOCKED");
-    const locator = await this.#segmentLocator(material, document)(block.sourceSegmentId);
+    const locator = await this.segmentLocator(material, document)(block.sourceSegmentId);
     if (!locator) throw new MaterialError("BUSINESS_BLOCKED");
     return {
       material,
@@ -274,7 +278,7 @@ export class MaterialArtifactReaderV1 {
     const matching = blocks.flatMap((block, sourceOffset) =>
       !term || searchable(block.text).includes(term) ? [{ block, sourceOffset }] : [],
     );
-    const locate = this.#segmentLocator(material, document);
+    const locate = this.segmentLocator(material, document);
     const page = await Promise.all(
       matching.slice(offset, offset + limit).map(async ({ block, sourceOffset }) => {
         const registered = await locate(block.sourceSegmentId);
@@ -305,7 +309,7 @@ export class MaterialArtifactReaderV1 {
     };
   }
 
-  #segmentLocator(
+  segmentLocator(
     material: Awaited<ReturnType<MaterialArtifactReaderV1["readParsedDocument"]>>["material"],
     document: Awaited<ReturnType<MaterialArtifactReaderV1["readParsedDocument"]>>["document"],
   ) {
@@ -334,7 +338,7 @@ export class MaterialArtifactReaderV1 {
       if (group) group.push(block);
       else blocks.set(block.sourceSegmentId, [block]);
     }
-    const locate = this.#segmentLocator(material, document);
+    const locate = this.segmentLocator(material, document);
     const missing: FileEvidenceReferenceV2[] = [];
     const locators = new Map<string, SourceSegmentLocatorV1 | undefined>();
     for (const ref of evidence) {
@@ -366,10 +370,7 @@ export class MaterialArtifactReaderV1 {
     const segmentBlocks = document.textBlocks.filter(
       (block) => block.sourceSegmentId === evidence.locator.sourceSegmentId,
     );
-    const locator = await this.#segmentLocator(
-      material,
-      document,
-    )(evidence.locator.sourceSegmentId);
+    const locator = await this.segmentLocator(material, document)(evidence.locator.sourceSegmentId);
     const blocks = evidenceBlocks(evidence.locator.location, locator, segmentBlocks);
     if (!blocks.length) throw new MaterialError("BUSINESS_BLOCKED");
     return { material, evidence, blocks };
@@ -517,16 +518,15 @@ export class MaterialRetrievalSourceReaderV2 implements PublishedMaterialRetriev
       originalRef: publication.originalRef,
       parseResultRef: publication.parseResultRef,
     };
-    const gridKey = (sheet: string, row: number, column: number) =>
-      JSON.stringify([sheet, row, column]);
+    const gridKey = (sheet: string, tableId: string, row: number, column: number) =>
+      JSON.stringify([sheet, tableId, row, column]);
     const fields = new Map<string, TableFieldV1>();
     const firstRows = new Map<string, number>();
     const firstRowFields = new Map<string, TableFieldV1[]>();
     const tableKey = (field: TableFieldV1) => JSON.stringify([field.sheet, field.tableId]);
     for (const field of document.tableFields ?? []) {
-      const key = gridKey(field.sheet, field.row, field.column);
-      if (fields.has(key) && fields.get(key)!.tableId !== field.tableId)
-        throw new TypeError("MATERIAL_TABLE_COORDINATE_AMBIGUOUS");
+      const key = gridKey(field.sheet, field.tableId, field.row, field.column);
+      if (fields.has(key)) throw new TypeError("MATERIAL_TABLE_COORDINATE_AMBIGUOUS");
       fields.set(key, field);
       const table = tableKey(field);
       const first = firstRows.get(table);
@@ -536,23 +536,30 @@ export class MaterialRetrievalSourceReaderV2 implements PublishedMaterialRetriev
       } else if (field.row === first) firstRowFields.get(table)!.push(field);
     }
     const cells = new Map<string, MaterialTextBlockV2>();
+    const fieldsByBlock = new Map<string, TableFieldV1>();
+    const locate = this.artifacts.segmentLocator(material, document);
+    const locators = new Map<string, SourceSegmentLocatorV1 | undefined>();
     for (const block of document.textBlocks)
       if (block.coordinate?.kind === "cell") {
         const coordinate = block.coordinate;
-        const key = gridKey(coordinate.sheet, coordinate.row, coordinate.column);
+        const segmentId = block.sourceSegmentId;
+        if (!locators.has(segmentId)) locators.set(segmentId, await locate(segmentId));
+        const locator = locators.get(segmentId);
+        if (locator?.kind !== "table" || locator.sheet !== coordinate.sheet)
+          throw new TypeError("MATERIAL_TABLE_SOURCE_MISSING");
+        const key = gridKey(coordinate.sheet, locator.table, coordinate.row, coordinate.column);
+        const field = fields.get(key);
+        if (!field) throw new TypeError("MATERIAL_TABLE_SOURCE_MISSING");
+        fieldsByBlock.set(block.blockId, field);
         if (!cells.has(key)) cells.set(key, block);
       }
-    const evidenceFor = (block: MaterialTextBlockV2) => {
-      const coordinate = block.coordinate;
-      return blockFileEvidence(
+    const evidenceFor = (block: MaterialTextBlockV2) =>
+      blockFileEvidence(
         block,
         source.originalRef,
         source.parseResultRef,
-        coordinate?.kind === "cell"
-          ? fields.get(gridKey(coordinate.sheet, coordinate.row, coordinate.column))
-          : undefined,
+        fieldsByBlock.get(block.blockId),
       );
-    };
     const members: { source: RetrievalMemberSourceV2; text: string }[] = [];
     for (const block of document.textBlocks) {
       if (!block.text.trim()) continue;
@@ -560,14 +567,15 @@ export class MaterialRetrievalSourceReaderV2 implements PublishedMaterialRetriev
       const labels: string[] = [];
       if (block.coordinate?.kind === "cell") {
         const coordinate = block.coordinate;
-        const field = fields.get(gridKey(coordinate.sheet, coordinate.row, coordinate.column));
-        if (!field) throw new TypeError("MATERIAL_TABLE_SOURCE_MISSING");
+        const field = fieldsByBlock.get(block.blockId)!;
         for (const header of firstRowFields.get(tableKey(field)) ?? []) {
           const start = header.mergedRange?.startColumn ?? header.column;
           const end = header.mergedRange?.endColumn ?? header.column;
           if (header.row === coordinate.row || coordinate.column < start || coordinate.column > end)
             continue;
-          const context = cells.get(gridKey(header.sheet, header.row, header.column));
+          const context = cells.get(
+            gridKey(header.sheet, header.tableId, header.row, header.column),
+          );
           if (context) {
             contexts.push(context);
             labels.push(String(header.value ?? ""));

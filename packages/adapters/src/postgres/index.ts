@@ -31,6 +31,7 @@ export {
   createPostgresRuntime,
 };
 export type { PostgresCheckpointer };
+export { createPostgresWorkflowGovernance } from "./workflow-governance.js";
 export type {
   CheckpointStateValidatorV1,
   CheckpointStateValidationContextV1,

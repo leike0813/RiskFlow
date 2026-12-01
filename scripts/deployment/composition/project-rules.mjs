@@ -14,7 +14,7 @@ import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
 } from "../../../packages/core/dist/artifacts/index.js";
-import { ProjectRuleCompilationInputSnapshotV1Schema } from "../../../packages/contracts/dist/workflows/index.js";
+import { ProjectRuleCompilationInputSnapshotSchema } from "../../../packages/contracts/dist/workflows/index.js";
 import {
   StartAgentTaskCommandV1Schema,
   ModuleErrorV1Schema,
@@ -59,6 +59,55 @@ const readJsonHandle = async (handle) => {
   }
   await handle.completed;
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+};
+
+/**
+ * 历史清单没有逐范围快照时，只按原工程修订、空间范围和快照引用读取已登记
+ * 适用性目录；不读取当前修订，也不接受其他范围的首个快照代替。
+ */
+const readExactApplicabilitySnapshotV1 = async ({
+  contextSource,
+  projectId,
+  requestId,
+  authorization,
+  projectRevisionRef,
+  spatialScopeRef,
+  snapshotRef,
+}) => {
+  if (typeof contextSource?.readAssessmentEntryContext !== "function") return undefined;
+  let cursor;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await contextSource.readAssessmentEntryContext({
+      queryId: `${requestId}:${page}`,
+      projectId,
+      actorId: authorization.actorId,
+      requestedAt: authorization.decidedAt,
+      authorization,
+      kind: "read-assessment-entry-context",
+      payload: {
+        operation: "applicability-catalog",
+        projectRevisionRef,
+        spatialScopeRef,
+        pageSize: 50,
+        ...(cursor ? { cursor } : {}),
+      },
+    });
+    if (result.kind !== "succeeded" || result.result.kind !== "applicability-catalog")
+      return undefined;
+    const match = result.result.items.find((item) =>
+      isDeepStrictEqual(item.snapshotRef, snapshotRef),
+    );
+    if (match)
+      return {
+        spatialScopeRef,
+        projectRevisionRef,
+        snapshotRef: match.snapshotRef,
+        applicabilityMetadata: match.metadata,
+      };
+    cursor = result.result.nextCursor;
+    if (!cursor) return undefined;
+  }
+  return undefined;
 };
 
 const resolveRuleFactEvidence = async (projectId, item, materialStore) => {
@@ -1373,23 +1422,44 @@ export const createDeploymentProjectRulesV1 = ({
       releaseRef: indicator.releaseRef.reference,
     });
     const indicatorDocument = IndicatorSystemDocumentV1Schema.parse(registered?.body);
-    const snapshot = await foundation.contextSource.freezeApplicabilitySnapshot({
-      commandId: `${command.commandId}:selection-applicability`,
-      idempotencyKey: `${command.idempotencyKey}:selection-applicability`,
-      projectId,
-      actorId,
-      issuedAt: command.issuedAt,
-      authorization: await current(
-        `${command.commandId}:selection-applicability`,
-        "engineering-data.context-read",
-        scopes,
-      ),
-      projectRevisionRef: project.projectRevisionRef,
-      spatialScopeRef: scopes[0],
-      formedAt: command.issuedAt,
-    });
-    if (snapshot.kind !== "succeeded") throw snapshot.error;
-    if (snapshot.result.kind !== "applicability-snapshot") block("applicability-unavailable");
+    const applicabilitySnapshots = [];
+    for (const [index, spatialScopeRef] of scopes.entries()) {
+      const applicabilityRequest = `${command.commandId}:selection-applicability:${index}`;
+      const snapshot = await foundation.contextSource.freezeApplicabilitySnapshot({
+        commandId: applicabilityRequest,
+        idempotencyKey: `${command.idempotencyKey}:selection-applicability:${index}`,
+        projectId,
+        actorId,
+        issuedAt: command.issuedAt,
+        authorization: await current(applicabilityRequest, "engineering-data.context-read", [
+          spatialScopeRef,
+        ]),
+        projectRevisionRef: project.projectRevisionRef,
+        spatialScopeRef,
+        formedAt: command.issuedAt,
+      });
+      if (snapshot.kind !== "succeeded") throw snapshot.error;
+      if (
+        snapshot.result.kind !== "applicability-snapshot" ||
+        !isDeepStrictEqual(
+          snapshot.result.snapshot.projectRevisionRef,
+          project.projectRevisionRef,
+        ) ||
+        !isDeepStrictEqual(snapshot.result.snapshot.spatialScopeRef, spatialScopeRef)
+      )
+        block("applicability-unavailable");
+      applicabilitySnapshots.push({
+        spatialScopeRef,
+        projectRevisionRef: project.projectRevisionRef,
+        snapshotRef: snapshot.result.snapshot.snapshotRef,
+        applicabilityMetadata: snapshot.result.snapshot.applicabilityMetadata,
+      });
+    }
+    if (
+      new Set(applicabilitySnapshots.map((item) => canonicalJson(item.snapshotRef))).size !==
+      applicabilitySnapshots.length
+    )
+      block("applicability-unavailable");
     const catalogRevision = await materialStore.readCatalogRevision(projectId);
     const sources = [];
     const addFile = async (kind, sourceId, originalRef, parseResultRef, fields) => {
@@ -1521,7 +1591,8 @@ export const createDeploymentProjectRulesV1 = ({
     ]);
     return RuleCompilationManifestV1Schema.parse({
       projectRevisionRef: project.projectRevisionRef,
-      applicabilitySnapshotRef: snapshot.result.snapshot.snapshotRef,
+      applicabilitySnapshotRef: applicabilitySnapshots[0].snapshotRef,
+      applicabilitySnapshots,
       scopes: selection.scopes,
       selection: {
         spatialScopeRefs: scopes,
@@ -1788,6 +1859,64 @@ export const createDeploymentProjectRulesV1 = ({
                           .map((ref) => [canonicalJson(ref), ref]),
                       ).values(),
                     ];
+                    const blockApplicabilityUnavailable = () => {
+                      throw ModuleErrorV1Schema.parse({
+                        code: "BUSINESS_BLOCKED",
+                        category: "business-blocked",
+                        retryable: false,
+                        stageCode: "project-rule.http",
+                        occurredAt: now().toISOString(),
+                        causalRunId: command.commandId,
+                        blockerKind: "applicability-unavailable",
+                        blockerRef: {
+                          kind: "rule-compilation-session",
+                          reference: {
+                            entityId: action.sessionId,
+                            versionId: String(action.expectedRevision),
+                          },
+                        },
+                      });
+                    };
+                    let applicabilitySnapshots = preparation.manifest.applicabilitySnapshots;
+                    if (applicabilitySnapshots) {
+                      if (
+                        applicabilitySnapshots.length !== scopes.length ||
+                        new Set(
+                          applicabilitySnapshots.map((item) => canonicalJson(item.snapshotRef)),
+                        ).size !== applicabilitySnapshots.length ||
+                        applicabilitySnapshots.some(
+                          (item, index) =>
+                            !isDeepStrictEqual(item.spatialScopeRef, scopes[index]) ||
+                            !isDeepStrictEqual(
+                              item.projectRevisionRef,
+                              preparation.manifest.projectRevisionRef,
+                            ),
+                        ) ||
+                        !isDeepStrictEqual(
+                          applicabilitySnapshots[0].snapshotRef,
+                          preparation.manifest.applicabilitySnapshotRef,
+                        )
+                      )
+                        blockApplicabilityUnavailable();
+                    } else {
+                      if (scopes.length !== 1) blockApplicabilityUnavailable();
+                      const historyRequest = `${command.commandId}:applicability-history`;
+                      const historical = await readExactApplicabilitySnapshotV1({
+                        contextSource: foundation.contextSource,
+                        projectId,
+                        requestId: historyRequest,
+                        authorization: await current(
+                          historyRequest,
+                          "engineering-data.context-read",
+                          scopes,
+                        ),
+                        projectRevisionRef: preparation.manifest.projectRevisionRef,
+                        spatialScopeRef: scopes[0],
+                        snapshotRef: preparation.manifest.applicabilitySnapshotRef,
+                      });
+                      if (!historical) blockApplicabilityUnavailable();
+                      applicabilitySnapshots = [historical];
+                    }
                     const parentArtifactRefs = [
                       preparation.session.inputManifestRef,
                       ...(preparation.baseRevision
@@ -2236,9 +2365,27 @@ export const createDeploymentProjectRulesV1 = ({
     registrationStore: workflowAdapter.registrationStore,
     bodies: workflowAdapter.bodies,
     transactionUnit,
+    freezeWorkflow: foundation.workflowGovernance?.freeze,
     tasks,
     scoring,
     authorize,
+    readHistoricalApplicabilitySnapshot: ({
+      projectId: snapshotProjectId,
+      requestId,
+      authorization,
+      projectRevisionRef,
+      spatialScopeRef,
+      snapshotRef,
+    }) =>
+      readExactApplicabilitySnapshotV1({
+        contextSource: foundation.contextSource,
+        projectId: snapshotProjectId,
+        requestId,
+        authorization,
+        projectRevisionRef,
+        spatialScopeRef,
+        snapshotRef,
+      }),
     readJson,
     putJson,
     definition: {
@@ -2257,7 +2404,7 @@ export const createDeploymentProjectRulesV1 = ({
         requestId,
         branch: "knowledge-modeling.assessment-basis",
       });
-      const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+      const frozen = ProjectRuleCompilationInputSnapshotSchema.parse(
         await readJson({
           ref: task.envelope.frozenInputRef,
           projectId: task.envelope.projectId,
@@ -2343,6 +2490,20 @@ export const createDeploymentProjectRulesV1 = ({
         ...(offset + limit < document.textBlocks.length ? { nextOffset: offset + limit } : {}),
       };
     },
+    readRevisionEvidence: async ({ evidence, task, index }) => {
+      const result = await materialArtifacts.readFileEvidence({
+        principal: { actorId: task.envelope.actorId },
+        invocationId: `${task.envelope.commandId}:revision-evidence:${index}`,
+        evidence,
+      });
+      return {
+        evidence: result.evidence,
+        fileName: result.material.original.fileName,
+        text: result.blocks
+          .map(({ text }) => text)
+          .join(result.evidence.locator.location.kind === "table" ? " | " : "\n"),
+      };
+    },
     readMissingEvidence: async ({ sources, evidence, task }) => {
       const versionKey = ({ originalRef, parseResultRef }) =>
         canonicalJson([originalRef, parseResultRef]);
@@ -2375,6 +2536,7 @@ export const createDeploymentProjectRulesV1 = ({
     catalogToolRef: selected.catalogToolRef,
     sourceToolRef: selected.sourceToolRef,
     loadFrozenInput: composition.loadFrozenInput,
+    loadModelContext: composition.loadModelContext,
     loadPreviousContext: async (task, input) => {
       const previous = await tasks.getTask(input.previousTaskRef);
       if (
@@ -2400,7 +2562,7 @@ export const createDeploymentProjectRulesV1 = ({
           authorization,
           purposeCode,
         });
-      const frozen = ProjectRuleCompilationInputSnapshotV1Schema.parse(
+      const frozen = ProjectRuleCompilationInputSnapshotSchema.parse(
         await read(
           previous.envelope.frozenInputRef,
           "knowledge-modeling.project-rule-input-snapshot",

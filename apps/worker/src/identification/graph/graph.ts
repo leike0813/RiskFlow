@@ -134,18 +134,10 @@ const WAIT_NODE_V1 = "wait" as const;
 /** 工作计划形成前的阶段（D-15）：其阶段结果不引用冻结工作计划，I2 起必须携带。 */
 const STAGES_BEFORE_WORK_PLAN_V1: readonly IdentificationStageV1[] = ["I0", "I1"];
 
-const NODE_FOR_STAGE_V1 = {
-  I0: "I0",
-  I1: "I1",
-  I2: "I2",
-  I3: "I3",
-  I4: "I4",
-  I5: "I5",
-  I6: "I6",
-  I7: "I7",
-  I8: "I8",
-  I9: "I9",
-} as const satisfies Readonly<Record<IdentificationStageV1, string>>;
+import {
+  graphDefinition,
+  NODE_FOR_STAGE_V1,
+} from "../../workflows/identification/graph-definition.js";
 
 type NodeNameV1 =
   (typeof NODE_FOR_STAGE_V1)[IdentificationStageV1] | typeof WAIT_NODE_V1 | typeof END;
@@ -153,6 +145,7 @@ type NodeNameV1 =
 /** 恢复值：只携带稳定引用，不携带自由正文（`wait` 节点消费）。 */
 export interface IdentificationGraphResumeValueV1 {
   readonly kind:
+    | "knowledge-ready"
     | "agent-task-completed"
     | "agent-task-failed"
     | "review-resolved"
@@ -321,6 +314,7 @@ export interface IdentificationGraphPortsV1 {
   readonly policyProvider: {
     resolveExact(input: {
       readonly projectId: string;
+      readonly runRef?: WorkflowRunRefV1;
       readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
       readonly requiredAt: string;
       readonly asOfRecordedAt: string;
@@ -1199,7 +1193,17 @@ const waitFor = async (input: {
   const { ports, run, state, stage, cursor, waiting } = input;
   const occurredAt = ports.now().toISOString();
   const waitingRef = input.waitingRef ?? toWaitingRef({ waiting });
-  const suffix = `${input.suffix}:waiting`;
+  const priorKnowledgeWait =
+    stage === "I1" && cursor?.lastWaitingRef?.kind === "knowledge-preparation" ? cursor : undefined;
+  if (priorKnowledgeWait && isDeepStrictEqual(priorKnowledgeWait.lastWaitingRef, waiting)) {
+    return parseIdentificationGraphState(
+      { ...state, stage, status: "waiting", waitingRef },
+      occurredAt,
+    );
+  }
+  const suffix = priorKnowledgeWait
+    ? `${input.suffix}:waiting:${priorKnowledgeWait.runVersionId}`
+    : `${input.suffix}:waiting`;
   const waitingArtifactId = artifactIdFor("waiting", run.runRef.reference.entityId, suffix);
   const runStateArtifactId = artifactIdFor("run-state", run.runRef.reference.entityId, suffix);
   const cursorState = cursorBody({
@@ -1316,6 +1320,7 @@ export const readFrozenPolicyForRun = async (input: {
   }
   const policySet = await ports.policyProvider.resolveExact({
     projectId: run.projectId,
+    runRef: run.runRef,
     preparationSnapshotRef: snapshot.preparationSnapshotRef,
     requiredAt: run.validAt,
     asOfRecordedAt: run.issuedAt,
@@ -1331,7 +1336,10 @@ export const readFrozenPolicyForRun = async (input: {
       }),
     );
   }
-  return IdentificationGraphPolicySetV1Schema.parse(policySet);
+  const parsed = IdentificationGraphPolicySetV1Schema.parse(policySet);
+  if (!sameVersionReference(parsed.retrievalPolicyRef, snapshot.retrievalPolicyRef))
+    fail(contractInvalid({ stage, detailCode: "frozen-retrieval-policy-mismatch", occurredAt }));
+  return parsed;
 };
 
 /** C21 审阅策略正文的精确引用：用于派生稳定 Agent 任务身份，不内建默认值。 */
@@ -1470,6 +1478,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
   const cursor = await readStageCursor({ ports, run });
   const policySet = await ports.policyProvider.resolveExact({
     projectId: run.projectId,
+    runRef: run.runRef,
     preparationSnapshotRef: run.preparationSnapshotRef,
     requiredAt: run.validAt,
     asOfRecordedAt: run.issuedAt,
@@ -1563,6 +1572,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
   }
   const resolvedPolicySet = await ports.policyProvider.resolveExact({
     projectId: run.projectId,
+    runRef: run.runRef,
     preparationSnapshotRef: run.preparationSnapshotRef,
     requiredAt: run.validAt,
     asOfRecordedAt: run.issuedAt,
@@ -3312,6 +3322,7 @@ const retryBudget = async (
     if (state.inputSnapshotRef === undefined) {
       const policy = await ports.policyProvider.resolveExact({
         projectId: run.projectId,
+        runRef: run.runRef,
         preparationSnapshotRef: run.preparationSnapshotRef,
         requiredAt: run.validAt,
         asOfRecordedAt: run.issuedAt,
@@ -3598,14 +3609,8 @@ export const createIdentificationGraph = (options: {
       ),
     );
   });
-  graph.addEdge(START, NODE_FOR_STAGE_V1.I0);
-  const routes: Record<string, NodeNameV1> = {
-    [END]: END,
-    [WAIT_NODE_V1]: WAIT_NODE_V1,
-  };
-  for (const stage of STAGE_SEQUENCE_V1) {
-    routes[NODE_FOR_STAGE_V1[stage]] = NODE_FOR_STAGE_V1[stage];
-  }
+  graph.addEdge(START, graphDefinition.entry);
+  const routes = graphDefinition.routes;
   const router = (channels: GraphChannelsV1): NodeNameV1 => {
     if (channels.status === "waiting") return WAIT_NODE_V1;
     if (channels.status === "running" || channels.status === "pending") {

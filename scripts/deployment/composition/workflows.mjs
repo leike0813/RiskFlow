@@ -1,5 +1,8 @@
 import { createPostgresWorkflowGovernance } from "../../../packages/adapters/dist/postgres/index.js";
-import { workflowPackageDescriptorsV1 } from "../../../apps/worker/dist/index.js";
+import {
+  previousWorkflowDefaults,
+  workflowPackageDescriptorsV1,
+} from "../../../apps/worker/dist/index.js";
 
 const min = (left, right) => (left === undefined ? right : Math.min(left, right));
 
@@ -64,6 +67,7 @@ export function createDeploymentWorkflowGovernanceV1(foundation, policies, final
     transactionUnit: foundation.transactionUnit,
     access: foundation.access,
     descriptors: workflowPackageDescriptorsV1(limitsFor(foundation.config, policies)),
+    previousDefaults: previousWorkflowDefaults,
   });
   async function readRunRelease(projectId, runId, workflowId) {
     const ref = (await store.readBinding(projectId, runId))?.[workflowId];
@@ -72,8 +76,6 @@ export function createDeploymentWorkflowGovernanceV1(foundation, policies, final
     if (!release) throw new TypeError("FROZEN_WORKFLOW_RELEASE_UNAVAILABLE");
     return release;
   }
-  const prompt = (release) =>
-    release && release.action !== "default" ? release.configuration.prompts.system : undefined;
   return {
     ...store,
     async resolveTaskRelease({ projectId, payload }) {
@@ -90,10 +92,14 @@ export function createDeploymentWorkflowGovernanceV1(foundation, policies, final
       const release = await store.exact(task.envelope.workflowReleaseRef);
       if (release?.workflowId !== task.envelope.taskType)
         throw new TypeError("FROZEN_WORKFLOW_RELEASE_UNAVAILABLE");
-      return prompt(release);
+      // 初代默认沿任务原渲染器保留完整系统消息，后续版本读取冻结正文。
+      return release.action === "default" && release.codeVersion === "1"
+        ? undefined
+        : release.configuration.prompts.system;
     },
     async readCandidatePrompt(projectId, runId) {
-      return prompt(await readRunRelease(projectId, runId, "risk-candidate-generation"));
+      const release = await readRunRelease(projectId, runId, "risk-candidate-generation");
+      return release?.configuration.prompts.system;
     },
     async activeRetrievalPolicy(projectId, runId, base) {
       const release = await readRunRelease(projectId, runId, "identification");

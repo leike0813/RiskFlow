@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  previousWorkflowDefaults,
+  workflowPackageDescriptorsV1,
+} from "../../../../apps/worker/dist/index.js";
 import { createDeploymentWorkflowGovernanceV1 } from "../../../../scripts/deployment/composition/workflows.mjs";
 import {
   bootstrapInitialSystemAdministrator,
@@ -165,6 +169,19 @@ describe("workflow package governance", () => {
         memberLimit: 6,
       };
       const projectId = "project-retrieval";
+      const oldPackages = workflowPackageDescriptorsV1().flatMap((descriptor) => {
+        const original = previousWorkflowDefaults[descriptor.id]?.[0];
+        return original
+          ? [{ ...descriptor, codeVersion: "1", defaultConfiguration: original }]
+          : [];
+      });
+      const oldStore = createPostgresWorkflowGovernance({
+        db: runtime.db,
+        transactionUnit: createPostgresTransactionUnit(runtime),
+        access,
+        descriptors: oldPackages,
+      });
+      const oldRun = await oldStore.freeze(projectId, "before-deployment");
       const deployment = createDeploymentWorkflowGovernanceV1(
         {
           runtime,
@@ -191,6 +208,39 @@ describe("workflow package governance", () => {
         ).toBe(text);
       }
       const beforeRetrieval = await deployment.freeze(projectId, "before-top-k");
+      expect(await deployment.freeze(projectId, "resumed-child", "before-deployment")).toEqual(
+        oldRun,
+      );
+      for (const id of ["retrieval-review", "risk-candidate-generation"] as const) {
+        const oldRef = oldRun![id]!;
+        const newRef = beforeRetrieval[id];
+        expect(newRef).not.toEqual(oldRef);
+        const original = await oldStore.exact(oldRef);
+        expect(await deployment.exact(oldRef)).toEqual(original);
+        const latest = await deployment.exact(newRef);
+        expect(latest.configuration.prompts.system).not.toEqual(
+          original!.configuration.prompts.system,
+        );
+        if (id === "retrieval-review") {
+          expect(
+            await deployment.readTaskPrompt({
+              envelope: { taskType: id, workflowReleaseRef: newRef },
+            }),
+          ).toBe(latest.configuration.prompts.system);
+          expect(
+            await deployment.readTaskPrompt({
+              envelope: { taskType: id, workflowReleaseRef: oldRef },
+            }),
+          ).toBeUndefined();
+        } else {
+          expect(await deployment.readCandidatePrompt(projectId, "resumed-child")).toBe(
+            original!.configuration.prompts.system,
+          );
+          expect(await deployment.readCandidatePrompt(projectId, "before-top-k")).toBe(
+            latest.configuration.prompts.system,
+          );
+        }
+      }
       const retrievalCommand = {
         kind: "publish" as const,
         workflowId: "identification" as const,

@@ -29,7 +29,7 @@ import type {
 } from "../../agent-runtime/runner.js";
 
 /** 模型步只看到固定指令、策略边界、冻结候选集引用与受权加载的候选/观察正文。 */
-import { defaultPrompt as RETRIEVAL_REVIEW_MODEL_INSTRUCTION } from "../../workflows/retrieval-review/prompt.js";
+import { defaultPromptV1 as RETRIEVAL_REVIEW_MODEL_INSTRUCTION } from "../../workflows/retrieval-review/prompt.js";
 
 const CANDIDATE_PURPOSE_CODE = "agent-candidate";
 const CANDIDATE_INCREMENT_PURPOSE_CODE = "agent-increment";

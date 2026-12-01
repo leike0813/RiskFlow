@@ -2,6 +2,7 @@ import {
   WorkflowPackageDescriptorV1Schema,
   WorkflowPackageIdV1Schema,
   type WorkflowPackageDescriptorV1,
+  type WorkflowPackageConfigurationV1,
   type WorkflowPackageIdV1,
 } from "@riskflow/contracts/workflows";
 import type { AgentTaskTypeV1, WorkflowPortV1 } from "@riskflow/contracts/ports";
@@ -19,8 +20,14 @@ import { defaultPrompt as cleaningPrompt } from "./data-cleaning/prompt.js";
 import { defaultPrompt as authoringPrompt } from "./knowledge-authoring/prompt.js";
 import { defaultPrompt as rulePrompt } from "./project-rule-compilation/prompt.js";
 import { defaultPrompt as responsePrompt } from "./response-recommendation/prompt.js";
-import { defaultPrompt as retrievalPrompt } from "./retrieval-review/prompt.js";
-import { defaultPrompt as candidatePrompt } from "./risk-candidate-generation/prompt.js";
+import {
+  defaultPrompt as retrievalPrompt,
+  defaultPromptV1 as retrievalPromptV1,
+} from "./retrieval-review/prompt.js";
+import {
+  defaultPrompt as candidatePrompt,
+  defaultPromptV1 as candidatePromptV1,
+} from "./risk-candidate-generation/prompt.js";
 import { defaultPrompt as ruleFactPrompt } from "./rule-fact-extraction/prompt.js";
 import { defaultPrompt as sourcePrompt } from "./source-ingestion/prompt.js";
 
@@ -65,6 +72,13 @@ const boundedEdges = [
 const candidateStages = boundedStages.filter((stage) => stage.id !== "tool");
 
 type ParameterLimits = WorkflowPackageDescriptorV1["parameterLimits"];
+// 按发布顺序追加，数组首项对应已冻结的 default-1。
+export const previousWorkflowDefaults: Partial<
+  Record<WorkflowPackageIdV1, readonly WorkflowPackageConfigurationV1[]>
+> = {
+  "retrieval-review": [{ prompts: { system: retrievalPromptV1 }, parameters: {} }],
+  "risk-candidate-generation": [{ prompts: { system: candidatePromptV1 }, parameters: {} }],
+};
 export const workflowPackageDescriptorsV1 = (
   limits: Partial<Record<WorkflowPackageIdV1, ParameterLimits>> = {},
 ): readonly WorkflowPackageDescriptorV1[] => {
@@ -94,13 +108,14 @@ export const workflowPackageDescriptorsV1 = (
       };
     }),
   ];
-  return raw.map((descriptor) =>
-    WorkflowPackageDescriptorV1Schema.parse({
+  return raw.map((descriptor) => {
+    const id = WorkflowPackageIdV1Schema.parse(descriptor.id);
+    return WorkflowPackageDescriptorV1Schema.parse({
       ...descriptor,
-      codeVersion: "1",
-      parameterLimits: limits[WorkflowPackageIdV1Schema.parse(descriptor.id)] ?? {},
-    }),
-  );
+      codeVersion: String((previousWorkflowDefaults[id]?.length ?? 0) + 1),
+      parameterLimits: limits[id] ?? {},
+    });
+  });
 };
 
 export const defaultWorkflowPromptV1 = (id: keyof typeof modelPackages): string =>

@@ -50,6 +50,9 @@ export const createPostgresWorkflowGovernance = (options: {
   transactionUnit: TransactionUnitV1;
   access: Pick<PostgresLocalIdentityAccess, "authorizeWorkflowAdministration">;
   descriptors: readonly WorkflowPackageDescriptorV1[];
+  previousDefaults?: Partial<
+    Record<WorkflowPackageIdV1, readonly WorkflowReleaseV1["configuration"][]>
+  >;
 }) => {
   const { db, transactionUnit } = options;
   const descriptors = new Map(
@@ -69,6 +72,12 @@ export const createPostgresWorkflowGovernance = (options: {
     const descriptor = descriptors.get(ref.entityId as WorkflowPackageIdV1);
     if (!descriptor) return undefined;
     if (sameRef(defaultRelease(descriptor).releaseRef, ref)) return defaultRelease(descriptor);
+    const previous = options.previousDefaults?.[descriptor.id] ?? [];
+    for (const [index, configuration] of previous.entries()) {
+      const codeVersion = String(index + 1);
+      if (ref.versionId === `default-${codeVersion}`)
+        return defaultRelease({ ...descriptor, codeVersion, defaultConfiguration: configuration });
+    }
     const revision = Number(ref.versionId);
     if (
       !Number.isInteger(revision) ||

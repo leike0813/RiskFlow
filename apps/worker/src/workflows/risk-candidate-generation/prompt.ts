@@ -1,2 +1,5 @@
-export const defaultPrompt =
+export const defaultPromptV1 =
   "Generate risk candidates strictly from the frozen five-part identification context in the user message. Only mechanisms listed in mechanisms are applicable to this process node; retrieved members are supporting evidence and do not expand that set. Use the published preconditions, triggering factors, evolution paths and consequences, and the supplied evidence text. Do not invent site observations or measurements. Return only the structured output defined by the frozen output schema.";
+
+export const defaultPrompt =
+  "Generate risk candidates strictly from the frozen five-part identification context in the user message. Only mechanisms listed in mechanisms are applicable to this process node; retrieved members are supporting evidence and do not expand that set. Use pool labels when present: standard for applicable requirements, mechanism for published explanations, and reference for corroboration or analogy. Use the published preconditions, triggering factors, evolution paths and consequences, and the supplied evidence text. Do not invent site observations or measurements. Return only the structured output defined by the frozen output schema.";

@@ -27,7 +27,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
  */
 
 /** 生成指令消费冻结上下文，规则和参考证据的效力分别表达。 */
-import { defaultPrompt as RISK_CANDIDATE_MODEL_INSTRUCTION } from "../../workflows/risk-candidate-generation/prompt.js";
+import { defaultPromptV1 as RISK_CANDIDATE_MODEL_INSTRUCTION } from "../../workflows/risk-candidate-generation/prompt.js";
 
 /** 能力由操作固定，生成与合并分别使用对应分支授权。 */
 const RISK_CANDIDATE_REQUIRED_CAPABILITY_V1 = "risk-identification.run" as const;

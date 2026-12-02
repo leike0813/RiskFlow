@@ -7,6 +7,7 @@ import {
   PersistedEvidenceReferenceSchema,
   OwnerScopeV2Schema,
   FileEvidenceReferenceV2Schema,
+  EvidenceReferenceV2Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -4673,6 +4674,14 @@ export const KnowledgeGovernanceReadPayloadV1Schema = z.discriminatedUnion("oper
     knowledgeReleaseRef: KnowledgeReleaseRefV1Schema,
   }),
   z.strictObject({
+    operation: z.literal("read-shareable-definition-release"),
+    knowledgeReleaseRef: KnowledgeReleaseRefV1Schema,
+  }),
+  z.strictObject({
+    operation: z.literal("read-project-rule-set-release"),
+    knowledgeReleaseRef: KnowledgeReleaseRefV1Schema,
+  }),
+  z.strictObject({
     operation: z.literal("current-release-set"),
     requiredDefinitionTypes: z.array(KnowledgeDefinitionTypeV1Schema).max(32).optional(),
   }),
@@ -4714,6 +4723,25 @@ export const KnowledgeGovernanceReadSuccessV1Schema = z.discriminatedUnion("kind
     deactivatedAt: IsoDateTimeSchema.optional(),
     evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
     body: KnowledgeGovernanceReadBodyV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("read-shareable-definition-release"),
+    releaseRef: KnowledgeReleaseRefV1Schema,
+    definitionRef: KnowledgeDefinitionRefV1Schema,
+    definitionType: KnowledgeDefinitionTypeV1Schema.exclude([
+      "project-rule-set",
+      "material-publication",
+    ]),
+    candidateArtifactRef: ContentArtifactRefV1Schema,
+    candidateEvidenceReferences: z.array(EvidenceReferenceV2Schema).max(128),
+  }),
+  z.strictObject({
+    kind: z.literal("read-project-rule-set-release"),
+    releaseRef: KnowledgeReleaseRefV1Schema,
+    definitionRef: KnowledgeDefinitionRefV1Schema,
+    definitionType: z.literal("project-rule-set"),
+    candidateArtifactRef: ContentArtifactRefV1Schema,
+    candidateEvidenceReferences: z.array(EvidenceReferenceV2Schema).max(128),
   }),
   z.strictObject({
     kind: z.literal("current-release-set"),
@@ -4789,6 +4817,16 @@ export const RetrievalMemberSourceV2Schema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type RetrievalMemberSourceV2 = z.infer<typeof RetrievalMemberSourceV2Schema>;
+
+export const RetrievalPriorityPoolV1Schema = z.enum(["standard", "mechanism", "reference"]);
+export type RetrievalPriorityPoolV1 = z.infer<typeof RetrievalPriorityPoolV1Schema>;
+export const RetrievalPoolSummaryV1Schema = z.strictObject({
+  pool: RetrievalPriorityPoolV1Schema,
+  status: z.enum(["not-requested", "no-eligible-source", "no-hit", "matched"]),
+  denseCount: z.number().int().nonnegative(),
+  bm25Count: z.number().int().nonnegative(),
+});
+
 export const RetrievalReadHitV2Schema = RetrievalReadHitV1Schema.omit({
   sourceKind: true,
   sourceReleaseRef: true,
@@ -4797,6 +4835,8 @@ export const RetrievalReadHitV2Schema = RetrievalReadHitV1Schema.omit({
 }).extend({
   generationRef: RetrievalReadHybridSuccessV1Schema.shape.generationRef,
   source: RetrievalMemberSourceV2Schema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  poolRank: z.number().int().positive().optional(),
 });
 export const RetrievalReadHybridSuccessV2Schema = RetrievalReadHybridSuccessV1Schema.omit({
   generationRef: true,
@@ -4805,6 +4845,7 @@ export const RetrievalReadHybridSuccessV2Schema = RetrievalReadHybridSuccessV1Sc
   generationRefs: z.array(RetrievalReadHybridSuccessV1Schema.shape.generationRef).min(1),
   visibleMembersRef: ContentArtifactRefV1Schema,
   hits: z.array(RetrievalReadHitV2Schema).max(100),
+  pools: z.array(RetrievalPoolSummaryV1Schema).length(3).optional(),
 });
 
 export const RetrievalReadContextNodeV1Schema = z.strictObject({

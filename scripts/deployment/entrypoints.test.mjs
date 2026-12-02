@@ -1465,21 +1465,69 @@ describe("模型宿主的当前权限复验", () => {
       retryable: true,
     });
   });
-  it("模型复验保留输入资料限制而不要求重复逐段证据", async () => {
+  it.each([
+    ["completeStructured", true],
+    ["completeStructured", false],
+    ["embed", true],
+    ["embed", false],
+  ])("风险候选 %s 按父工件和原输入复验来源（允许=%s）", async (method, allowed) => {
     const sourceAccessGrantRefs = [{ kind: "source-access-grant", reference: ref("model-source") }];
-    const request = structuredRequest();
-    request.authorization = { ...request.authorization, sourceAccessGrantRefs };
-    const result = {};
+    const contextGrant = { kind: "source-access-grant", reference: ref("review-source") };
+    const request = structuredClone(requests[method]);
+    if (method === "embed") request.requiredCapability = "risk-identification.finalize";
+    request.authorization = {
+      ...request.authorization,
+      grantedCapabilities: [request.requiredCapability],
+      sourceAccessGrantRefs,
+    };
+    const parent = {
+      kind: "content-artifact",
+      reference: { entityId: "model-context", versionId: `sha256:${"c".repeat(64)}` },
+    };
+    const secondParent = {
+      ...parent,
+      reference: { ...parent.reference, entityId: "second-context" },
+    };
+    const secondGrant = { kind: "source-access-grant", reference: ref("second-source") };
+    request.parentArtifactRefs = [parent, secondParent];
+    const invoke = vi.fn(async (input) => input.authorization.sourceAccessGrantRefs);
     const gateway = createDeploymentAuthorizedModelGatewayV1({
+      readArtifactManifest: async (projectId, artifactRef) => {
+        expect(projectId).toBe(request.projectId);
+        return {
+          access: {
+            projectId,
+            sourceAccessGrantRefs:
+              artifactRef.reference.entityId === parent.reference.entityId
+                ? [contextGrant]
+                : [contextGrant, secondGrant],
+          },
+        };
+      },
       access: {
         verifyDeploymentContext: async (input) => {
-          expect(input.requestedSourceAccessGrantRefs).toEqual(sourceAccessGrantRefs);
-          return { context: request.authorization };
+          expect(input.requestedSourceAccessGrantRefs).toEqual([
+            ...sourceAccessGrantRefs,
+            contextGrant,
+            secondGrant,
+          ]);
+          expect(input.requestedSpatialScopeRefs).toEqual(request.authorization.spatialScopeRefs);
+          return {
+            redacted: !allowed,
+            context: {
+              ...request.authorization,
+              sourceAccessGrantRefs: input.requestedSourceAccessGrantRefs,
+            },
+          };
         },
       },
-      gateway: { completeStructured: async () => result },
+      gateway: { [method]: invoke },
     });
-    expect(await gateway.completeStructured(request, {})).toBe(result);
+    const result = gateway[method](request);
+    if (allowed)
+      await expect(result).resolves.toEqual([...sourceAccessGrantRefs, contextGrant, secondGrant]);
+    else await expect(result).rejects.toMatchObject({ code: "MODEL_AUTHORIZATION_DENIED" });
+    expect(invoke).toHaveBeenCalledTimes(allowed ? 1 : 0);
   });
   it("流在复验后创建并保留增量与终态", async () => {
     const verified = structuredClone(testRequestBase.authorization);

@@ -1273,8 +1273,14 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
     [baselineFile]: "monitoring-baseline",
   });
 
+  const availableAt = "2026-01-01T00:00:07.000Z";
+  await page.getByRole("textbox", { name: "来源可用时间", exact: true }).fill(availableAt);
   await page.getByRole("button", { name: "保存核对方案", exact: true }).click();
   await expect(page.getByText("校验通过", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "来源可用时间", exact: true })).toHaveValue(
+    availableAt,
+  );
   await page.getByRole("button", { name: "确认资料整理结果", exact: true }).click();
   const reviewDialog = confirmationDialog(page);
   await expect(reviewDialog).toContainText(readingsFile);
@@ -1296,7 +1302,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
     has: page.getByRole("button", { name: "编辑设置", exact: true }),
   });
   await expect(groupRow).toContainText("GS-01");
-  await groupRow.getByRole("button", { name: "编辑设置", exact: true }).click();
+  await groupRow.getByRole("button", { name: "编辑设置", exact: true }).press("Enter");
   const editor = page.getByRole("dialog", { name: "测点设置", exact: true });
   const seriesId = `browser-monitor-${runId}`;
   for (const [label, value] of [
@@ -1798,6 +1804,13 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
   await login(page, server.viewerLogin, `/overview?project=${server.projectId}`);
   expect((await page.request.get(`${server.origin}${base}?kind=metadata`)).status()).toBe(404);
   expect((await page.request.get(`${server.origin}${base}?kind=original`)).status()).toBe(404);
+  const maintenance = page.waitForResponse((response) =>
+    response.url().includes("/material-library/source-imports?kind=list"),
+  );
+  await page.goto(`${server.origin}/materials?project=${server.projectId}`);
+  expect((await maintenance).status()).toBe(404);
+  await expect(page.getByRole("button", { name: "导入文件", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "导入记录", exact: true })).toHaveCount(0);
 });
 
 test("工程规则编制读取精确来源、覆盖与差异，停靠区意见续编且取消发布零写", async ({ page }) => {

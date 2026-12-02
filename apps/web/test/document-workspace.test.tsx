@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { SourceImportItemV1 } from "@riskflow/contracts/engineering-workspace";
 
 import { C09HttpError } from "../src/api/http.js";
+import { CommandConfirmationDialog } from "../src/shared/CommandConfirmationDialog.js";
+import type { ConfirmationStateV1 } from "../src/shared/confirmation.js";
 import { readSourceIngestionOriginal } from "../src/api/sourceIngestion";
 import {
   documentWorkspaceParams,
@@ -64,6 +66,49 @@ const originalPage = (value: {
   );
 
 describe("工程资料工作区局部交互", () => {
+  it("共享摘要确认明示完整拟共享正文，取消时不提交命令", () => {
+    const sharedText = "脱敏后的工程规则摘要全文\n第二段正文";
+    const state: ConfirmationStateV1<{ kind: "share-derived" }> = {
+      kind: "reviewing",
+      plan: {
+        confirmationId: "confirm-share-summary",
+        operationId: "materials.command",
+        scope: {
+          kind: "project",
+          projectId: "project-1",
+          contextRevision: 1,
+          sessionRef: { entityId: "session-1", versionId: "v1" },
+        },
+        targets: [
+          { kind: "content-artifact", reference: { entityId: "candidate-1", versionId: "v1" } },
+        ],
+        inputVersions: [{ entityId: "release-1", versionId: "v1" }],
+        expectedFacts: [`拟共享全文：\n${sharedText}`],
+        externalEffects: ["登记独立公共资料草稿"],
+        impact: "standard",
+        commandId: "command-share-summary",
+        idempotencyKey: "share-summary-key",
+        request: { kind: "share-derived" },
+      },
+      acknowledged: false,
+    };
+    const submit = vi.fn();
+    const html = renderToStaticMarkup(
+      <CommandConfirmationDialog
+        state={state}
+        availability={{ kind: "allowed" }}
+        requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+        onConfirm={submit}
+        onCancel={() => undefined}
+      />,
+    );
+
+    expect(html).toContain("脱敏后的工程规则摘要全文");
+    expect(html).toContain("第二段正文");
+    expect(html).toContain("登记独立公共资料草稿");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("打开导入确认时冻结批次和项目标识，未提交不发出写入", () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     const files = [new File(["abc"], "a.txt")];

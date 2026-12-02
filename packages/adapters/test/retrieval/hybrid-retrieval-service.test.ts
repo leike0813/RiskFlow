@@ -855,7 +855,7 @@ const createHarness = (): HarnessV1 => {
 };
 
 /** 合成端口夹具只验证V2服务收口；真实共享索引另由Qdrant/PG回归验证。 */
-const createSharedHarness = () => {
+const createSharedHarness = (priority = false) => {
   const legacy = createHarness();
   const roots = [
     {
@@ -882,6 +882,17 @@ const createSharedHarness = () => {
       memberReleaseRefs: generation.identity.memberReleaseRefs,
     },
   ];
+  if (priority) {
+    const original = roots[0]!;
+    if (original.kind !== "published-material") throw new Error("Missing public standard");
+    roots.push({
+      ...original,
+      publicationRef: {
+        ...original.publicationRef,
+        reference: { ...original.publicationRef.reference, versionId: "2" },
+      },
+    });
+  }
   const normalized = roots.map((source) => {
     const root = source;
     const result = normalizeRetrievalMembersV2({
@@ -954,7 +965,7 @@ const createSharedHarness = () => {
       manifestSha256: manifest.membersSha256,
     }),
   );
-  const facts = {
+  const facts: Awaited<ReturnType<SharedRetrievalFactReaderV2["readFrozenMembers"]>> = {
     manifests,
     members: manifests.flatMap((manifest, index) =>
       manifest.members.map((member) => ({
@@ -965,12 +976,46 @@ const createSharedHarness = () => {
     ),
     materialAccessDecisions: [],
     parentArtifactRefs: [],
+    ...(priority
+      ? {
+          priorityBasis: {
+            adoptions: [
+              {
+                adoptionRef: { entityId: "adoption", versionId: "1" },
+                publicationRef: {
+                  kind: "knowledge-release",
+                  reference: { entityId: "public-release", versionId: "1" },
+                },
+                spatialScopeIds: ["work-area"],
+              },
+            ],
+            scopes: [
+              {
+                spatialScopeId: "work-area",
+                applicability: {
+                  constructionMethod: "shield",
+                  stratumCondition: "sand",
+                  engineeringStage: "construction",
+                },
+              },
+            ],
+            mechanisms: [{ entryId: "private-mechanism", nodeIds: ["node"] }],
+            standards: [],
+          },
+        }
+      : {}),
   };
   const { evidenceBaseReleaseRef: _legacyRoot, ...base } = makeFrozenInput();
   void _legacyRoot;
   const frozen = HybridRetrievalQueryInputV2Schema.parse({
     ...base,
     schemaVersion: "2",
+    ...(priority
+      ? {
+          policy: { ...base.policy, rankingMode: "priority-pools" },
+          workScope: { nodeId: "node", spatialScopeIds: ["work-area"] },
+        }
+      : {}),
     generationRefs: generations.map((item) => item.generationRef),
     visibleMembersRef: {
       kind: "content-artifact",
@@ -1016,6 +1061,8 @@ const createSharedHarness = () => {
     status: "active",
     revoked: false,
     revokeBeforeResult: false,
+    crossPool: false,
+    omitStandard: false,
     reads: 0,
     existing: undefined as StoredQueryResultV1 | undefined,
     queries: [] as RetrievalHybridQueryV2[],
@@ -1046,6 +1093,34 @@ const createSharedHarness = () => {
     deleteSharedGenerationPoints: unused,
     queryHybrid: async (query) => {
       state.queries.push(query);
+      if (priority && !state.crossPool) {
+        const ids = new Set(query.filter.visiblePointIds);
+        const hits = state.result.fused.filter((hit) => ids.has(hit.pointId));
+        const isStandard = ids.has(facts.members[0]!.pointId);
+        const denseRoute =
+          state.omitStandard && isStandard
+            ? []
+            : state.result.denseRoute
+                .filter((hit) => ids.has(hit.pointId))
+                .map((hit) => ({ ...hit, rank: 1 }));
+        const bm25Route = isStandard
+          ? []
+          : state.result.bm25Route
+              .filter((hit) => ids.has(hit.pointId))
+              .map((hit) => ({ ...hit, rank: 1 }));
+        return {
+          ...state.result,
+          denseRoute,
+          bm25Route,
+          fused: denseRoute.length
+            ? hits.map((hit) => ({
+                ...hit,
+                rank: 1,
+                score: (bm25Route.length ? 2 : 1) / (policy.rrf.k + 1),
+              }))
+            : [],
+        };
+      }
       return state.result;
     },
   };
@@ -1072,6 +1147,91 @@ const createSharedHarness = () => {
 };
 
 describe("共享公共原文与工程成员的查询服务", () => {
+  it.each([
+    { requestedPool: undefined, pools: ["standard", "mechanism"], unrequested: "reference" },
+    { requestedPool: "reference" as const, pools: ["reference"], unrequested: "standard" },
+  ])("独立额度查询只执行所需的池 $pools", async ({ requestedPool, pools, unrequested }) => {
+    const h = createSharedHarness(true);
+    h.state.frozen = {
+      ...h.state.frozen,
+      policy: {
+        ...h.state.frozen.policy,
+        topK: 1,
+        poolLimits: { standard: 1, mechanism: 1, reference: 1 },
+      },
+      ...(requestedPool ? { requestedPool } : {}),
+    };
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("succeeded");
+    const payload = HybridRetrievalResultPayloadV2Schema.parse(
+      JSON.parse(h.artifacts.puts[0]!.bytes.toString("utf8")),
+    );
+    expect(h.state.queries).toHaveLength(pools.length);
+    expect(payload.hits.map((hit) => [hit.pool, hit.poolRank])).toEqual(
+      pools.map((pool) => [pool, 1]),
+    );
+    expect(payload.pools).toContainEqual({
+      pool: unrequested,
+      status: "not-requested",
+      denseCount: 0,
+      bm25Count: 0,
+    });
+  });
+
+  it("采用旧版先于机理与得分更高的未采用新版，并记录池内空路", async () => {
+    const h = createSharedHarness(true);
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("succeeded");
+    const payload = HybridRetrievalResultPayloadV2Schema.parse(
+      JSON.parse(h.artifacts.puts[0]!.bytes.toString("utf8")),
+    );
+    expect(
+      payload.hits.map((hit) => [
+        hit.pool,
+        hit.source.kind === "material-text"
+          ? hit.source.publicationRef.reference.versionId
+          : hit.source.kind,
+      ]),
+    ).toEqual([
+      ["standard", "1"],
+      ["mechanism", "knowledge-entry"],
+      ["reference", "2"],
+    ]);
+    expect(payload.hits[0]!.fusionScore).toBeLessThan(payload.hits[2]!.fusionScore);
+    expect(payload.pools?.[0]).toMatchObject({ pool: "standard", status: "matched", bm25Count: 0 });
+    expect(h.state.queries.map((query) => query.filter.visiblePointIds)).toEqual(
+      h.state.facts.members.map((member) => [member.pointId]),
+    );
+  });
+
+  it.each([
+    { name: "有适用来源但零命中", status: "no-hit" },
+    { name: "工作项没有适用来源", status: "no-eligible-source" },
+  ])("区分 $name", async ({ status }) => {
+    const h = createSharedHarness(true);
+    if (status === "no-hit") h.state.omitStandard = true;
+    else
+      h.state.frozen = {
+        ...h.state.frozen,
+        workScope: { nodeId: "node", spatialScopeIds: ["other-area"] },
+      };
+    expect((await h.service.retrieve(makeQuery())).kind).toBe("succeeded");
+    const payload = HybridRetrievalResultPayloadV2Schema.parse(
+      JSON.parse(h.artifacts.puts[0]!.bytes.toString("utf8")),
+    );
+    expect(payload.pools?.[0]).toMatchObject({ pool: "standard", status });
+    expect(payload.hits.some((hit) => hit.pool === "standard")).toBe(false);
+  });
+
+  it("拒绝跨池命中，也会在结果提交前复查撤权", async () => {
+    const cross = createSharedHarness(true);
+    cross.state.crossPool = true;
+    expect((await cross.service.retrieve(makeQuery())).kind).toBe("failed");
+    expect(cross.state.registrations).toHaveLength(0);
+    const revoked = createSharedHarness(true);
+    revoked.state.revokeBeforeResult = true;
+    expect((await revoked.service.retrieve(makeQuery())).kind).toBe("failed");
+    expect(revoked.state.registrations).toHaveLength(0);
+  });
+
   it("同一查询混合公共原文与工程成员，冻结旧代际保持可读", async () => {
     const h = createSharedHarness();
     h.state.status = "superseded";

@@ -17,6 +17,7 @@ import {
 } from "./client";
 
 import {
+  ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
@@ -41,8 +42,10 @@ import {
 } from "@riskflow/contracts/records";
 import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
 import {
+  EvidenceReferenceV2Schema,
   ScoringRuleEvidenceLocatorV1Schema,
   type EvidenceReference,
+  type EvidenceReferenceV2,
   type ScoringRuleEvidenceLocatorV1,
 } from "@riskflow/contracts/common";
 import {
@@ -1624,6 +1627,13 @@ export interface GovernanceReleaseView {
   readonly body: GovernanceBodyView;
 }
 
+export interface ShareableReleaseView {
+  readonly releaseRef: KindRef;
+  readonly definitionType: string;
+  readonly candidateArtifactRef: ContentArtifactRefV1;
+  readonly candidateEvidenceReferences: EvidenceReferenceV2[];
+}
+
 export const readKnowledgeRevision = async (
   projectId: string,
   knowledgeRevisionRef: KindRef,
@@ -1673,6 +1683,58 @@ export const readKnowledgeRelease = async (
       : { deactivatedAt: asString(result.deactivatedAt) }),
     evidenceReferences: asEvidenceList(result.evidenceReferences),
     body: asGovernanceBody(result.body),
+  };
+};
+
+export const readShareableKnowledgeRelease = async (
+  projectId: string,
+  knowledgeReleaseRef: KindRef,
+  signal?: AbortSignal,
+): Promise<ShareableReleaseView> => {
+  const result = asRecord(
+    await submitQuery({
+      projectId,
+      branch: "knowledge-modeling.governance-read",
+      payload: { operation: "read-shareable-definition-release", knowledgeReleaseRef },
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (result.kind !== "read-shareable-definition-release") throw drift();
+  return {
+    releaseRef: asKindRef(result.releaseRef),
+    definitionType: asString(result.definitionType),
+    candidateArtifactRef: ContentArtifactRefV1Schema.parse(result.candidateArtifactRef),
+    candidateEvidenceReferences: asArray(result.candidateEvidenceReferences).map((item) =>
+      EvidenceReferenceV2Schema.parse(item),
+    ),
+  };
+};
+
+export const readPublishedProjectRuleSet = async (
+  projectId: string,
+  knowledgeReleaseRef: KindRef,
+  signal?: AbortSignal,
+): Promise<ShareableReleaseView> => {
+  const result = asRecord(
+    await submitQuery({
+      projectId,
+      branch: "knowledge-modeling.governance-read",
+      payload: { operation: "read-project-rule-set-release", knowledgeReleaseRef },
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (
+    result.kind !== "read-project-rule-set-release" ||
+    result.definitionType !== "project-rule-set"
+  )
+    throw drift();
+  return {
+    releaseRef: asKindRef(result.releaseRef),
+    definitionType: "project-rule-set",
+    candidateArtifactRef: ContentArtifactRefV1Schema.parse(result.candidateArtifactRef),
+    candidateEvidenceReferences: asArray(result.candidateEvidenceReferences).map((item) =>
+      EvidenceReferenceV2Schema.parse(item),
+    ),
   };
 };
 

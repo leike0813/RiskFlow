@@ -123,6 +123,6 @@
     }
   ],
   "configTemplateRefs": ["config-primary-2030-01"],
-  "finalMigrationVersion": "000074",
+  "finalMigrationVersion": "000075",
   "operationsManualRef": "manual-operations-2030-01"
 }

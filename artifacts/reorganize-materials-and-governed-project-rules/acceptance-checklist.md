@@ -1,10 +1,114 @@
 # 公共资料与工程规则逐步验收记录
 
-依据本 change 的 D-19、IP-14 和任务 14.2。重跑进度见[原库丢失后重新验收](#原库丢失后重新验收2026-11-19)。本轮 A01～A07 已完成用户核验，A06 的 PDF 正式解析、A07 的实际下游规则影响仍待补验。**A08 用户核验不通过，A09 尚未执行。** 下方首轮表格及补充记录保留原实例的结果。自动化回归和人工核验分别取证。
+**B01 合成评估场景已验证 A1。** 在另建的 `a1-synthetic-j3KJSq/` 副本中，经正式工程工作区登记 B01 区段修订 3（刀盘扩径）和修订 4（盾体扩径）。两份适用性快照均使用用户确认的「原位变径盾构、粉质黏土」。分别为已入库的三条风险冻结评估准备并解析适用依据，三次准备和三次依据解析均返回 HTTP 200。带预建准备快照的启动入口三次在 A0 拒权；使用工作流自身冻结准备的入口时，三次均越过 A1，在 A2 以 `project-rules-not-ready` 终止。
+
+A2 按准备快照的精确区段修订读取工程规则。现有工程规则修订 12 的五个发布范围均绑定区段修订 2，修订 3 与 4 没有对应的已发布范围。当前两个场景尚无 P/C、评估记录和预警。证据在该副本的两份 `*-snapshot.json`、三份 `*-basis.json` 及 `assessment-errors.json`。原识别父运行仍保留 A1 等待。
+
+**独立 B01 父运行 `409bd74725fc2c0393dbcf205bf68bf9` 已完成识别并创建三个评估子运行。** I6/I7 将七条候选送入六个复核组。用户确认后，六次 C07 决定均返回 HTTP 200。刀盘扩径的掌子面塌方、携砂涌水，以及盾体扩径的携砂涌水按潜在风险获准。两组沉降超限及接缝承载与支护刚度合并组被拒绝。父运行接纳决定后返回 HTTP 202，识别子运行完成 I9，正式记录三条，拒绝三组，待审零组。
+
+评估 A1 正在等待适用评分依据，尚无评估记录或预警。B01 的冻结适用性为 `variable-diameter-shield / synthetic-soft-clay / preparation`。发布 `knowledge-release-58134308-2966-44ff-9664-dbd4072707c4` 中的掌子面压力、沉降和地层等级三条评分规则均要求中文工法、地层及工序取值；三条均不匹配。按原准备快照和业务时刻单独调用评估依据接口返回 HTTP 422，阻断对象为 `scoring-rule:applicable-set`。见 `i6-batch-FNptIy/` 下的 `review-detail-*.json`、`decision-*.json`、`resume-41751b57.json`、`26-*-{child,parent}.json`、`a1-basis.json` 和 `a1-published-applicability.json`。
+
+**I6 来源授权修复及冻结输入复验。** 独立 B01 库以原发起人、区段及原始单项来源，向正式合并接口提交上一批刀盘扩径及盾体扩径的两份 I5 校验集。返回 HTTP 200，计划版本 `8ed3638d1f8da4277778e516f675dcd86cc97ab082af7829c49d81dcd8dc73bf` 将七条候选分成四组（2、1、3、1 条）。回执位于 `scoped-batch-6ecsy6/i6-frozen-merge-{input,result}.json`。部署网关直接回归在修复前两个嵌入用例失败；修复后部署入口测试 112 项通过，覆盖父工件来源去重、允许与拒权。旧父运行保留 I6 失败终态。
+
+**独立批次 `0ef01084ade222a1b8464bb6ae0ba5f2` 已到 I6。** 使用修订 12 和 B01 检索清单，十项规则事实获接纳，六条人工核查登记成功。四项检索审阅完成。扩径准备、变径空间扩挖在 I5 用尽生成预算；刀盘扩径与盾体扩径分别登记了通过校验的候选集；缩径转换的补搜锚点越出冻结候选集，被工具策略拒绝。
+
+接纳第五项失败通知时，子运行进入 I6 合并，随后以 `AUTHORIZATION_DENIED` 终止，父运行返回 HTTP 500。两份校验候选集的空间均与合并调用一致，各需四项工程来源授权，调用仅带一项；合并嵌入调用已取得三份公共资料的读取决定。正式风险、评估、预警均为零。回执保存在独立实例 `scoped-batch-6ecsy6/` 下的 `item-first.log`、`items-rest.log`、`stages.ndjson`、`i6-parent-access.ndjson` 和 `26-*-{child,parent}.json`。
+
+**12 月 2 日，独立 B01 库发布工程规则修订 12 并验证检索投影范围。** 修订 12 的发布回执为 `positive-rules-publication.json`。父运行 `437df004801700c294c7b820fb48b82d` 接纳十项规则事实并登记六项核查。五项检索审阅均在首次模型调用前因空间授权不足失败。逐项接纳失败通知后，识别子运行到 I9，正式风险和评估数均为零。见该实例 `batch-nkaCjG/advance-items.log` 及最终父子运行回执。
+
+投影时误用了工程根范围，审阅候选从工程索引清单继承了根范围，而五项任务的空间授权仅为 B01。原代际按 B01 重投返回 `generation-identity-drift`。经 C07 复核和用户确认，以相同机理、标准库、案例库发布新检索证据基础 `knowledge-release-fad2f974-6cac-4405-9024-9d0e12faac73`。首次按 B01 投影成功，登记的清单有 15 个成员，空间仅含 B01。对应证据为 `positive-scope-lineage.json`、`b01-index-result.json`、`b01-scoped-retrieval-evidence-base-release.json`、`b01-scoped-result.json` 和新批次的 `registered-manifest.json`。
+
+**12 月 2 日，I3 工作项缺依据修复及独立正向案例。** 缺受力依赖的双工作项回归在修复前终止整个识别运行。修复后，I3 阶段结果保留该项的审阅任务、正式检索结果、缺项原因和阻断依据，另一项完成入库。识别上下文和识别图两份测试全部通过（83 项）。原缺签案例继续作为等待分支证据。
+
+独立实例 `repair-self-check-J3RtB3/fact-version/d20-positive-wXKW7c/` 登记并解析了 B01 三条受力关系及盾体扩径的模拟签认。首次将工程根和 B01 资料一并按 B01 请求清洗时，Worker 首次行动被拒权。分别核对资料范围后，工程根和 B01 的两份知识来源完成清洗，冻结准备快照 `identification-preparation-99dca6580533e291f05c5edada96a08ae9d8dc41`。按用户决定发布工序模型、风险机理与检索证据基础，三份正式回执分别为 `positive-model-release.json`、`positive-risk-mechanism-release.json`、`positive-retrieval-evidence-base-release.json`。新检索依据已在独立 Qdrant 完成投影。
+
+新父运行 `437df004801700c294c7b820fb48b82d` 在 I1 返回 `source-revision-required`。B01 工程资料目录由修订 26 增至 27，工程规则输入须纳入新增样本。沿当前发布提交清单后，规则编制 Worker 完成修订 12，五个范围均就绪，包含九条规则、十份来源。候选逐项对照保存在 `positive-rule-comparison-*.json`。此时该父运行尚无正式风险、评估或预警结果。
+
+**合成父运行已通过刀盘扩径 I4/I5，等待盾体扩径核查。** 修复 I4 工程来源复验后，副本和原运行都消费了各自的正式审阅结果。原运行刀盘扩径的候选生成调用模型 1 次，生成 4 条候选，4 条均通过确定性校验，修正轮数为 0。其他工作项尚待收口，正式风险记录及评估子运行计数均为 0。
+
+原运行的缩径转换审阅调用模型 1 次、工具 1 次，由于补搜锚点不属于冻结候选而返回 `AGENT_TOOL_NOT_ALLOWED`。同输入的另一个副本审阅成功，后续上下文装配因缺受力依赖关系而终止，见 `review-d15-k5mv8D/d19-EDH3d5/`。先在独立库核对失败通知，再向原合成父运行提交同一终态通知，返回 HTTP 202。五项实际覆盖为刀盘扩径完成，扩径准备、变径空间扩挖及缩径转换失败，盾体扩径待核查。见实例 `repair-self-check-J3RtB3/fact-version/indexed-case-Aoun1I/30-*-{resume,task}.json` 和 `31-*-{resume,child,parent}.json`。刀盘扩径校验集工件的版本为 `sha256:9261e90384f654cb8f962743fb033551f4b7ceb37f8644000e802fc64a09f92a`。
+
+本轮回归通过 270 项，含 C08 数据库 30 项、C04 工件 34 项、规则事实 3 项、模型步骤与资料契约 27 项、部署入口 110 项，以及识别图与父工作流 66 项。最后两份工作流测试涵盖风险入库、评估、预警、处置与反馈，使用独立测试夹具。
+
+**刀盘扩径检索审阅完成。** C08 按工件清单的三份公共资料复验，通过首条模型行动登记。首次副本在模型请求发送前遇到 `schema.convert`，使用文档证据的等类型归一化后，新副本和原合成父运行 `5dc41add737c4e2075eff9768ddfb4da` 各以 1 次模型调用、0 次工具调用、1 版候选和 2 个对象完成审阅。原合成父运行的第二项失败通知返回 202，随后刀盘扩径任务登记正式检索结果 `300444eb-59bd-4c88-b22f-01c278c0c825`。任务计量为 8246 个输入 token、834 个输出 token。
+
+以原合成父运行的已完成任务另建副本续办，识别子运行 I3 完成，I4 模型预检返回 `AUTHORIZATION_DENIED / artifact.authorization`。模型上下文工件要求 6 个工程来源授权，调用携带 1 个，3 份公共资料的读取决定均存在。合成父运行保留已完成的审阅任务，以便修复后续办。现役 B01 仍待补事实。本次证据在 `repair-self-check-J3RtB3/fact-version/` 的 `indexed-case-Aoun1I/30-*-{resume,task}.json`、`review-d15-k5mv8D/d17-YOxP8x/schema-conversion.json`、`review-d15-k5mv8D/d18-NKdfN2/27-*-{task,child}.json` 和 `review-d15-k5mv8D/i4-uz3iB2/i4-trace.json`。
+
+**12 月 2 日，B01 区段节点复验通过。** 从刀盘扩径待执行任务复制独立数据库和工件目录。Worker 通过冻结模型版本与节点归属核查，写入首条模型行动意图。C08 随后在登记该意图时返回 `AGENT_TOOL_FAILURE / worker.step`，模型、工具及候选计数均为 0。同一待执行快照的两个诊断副本定位到 `reserveAction → assertUsable → ARTIFACT_ACCESS_DENIED`。任务和意图工件的工程、区段与 6 个来源授权相符。意图从父工件继承了 3 份公共资料的读取要求，C08 登记引用时传入的资料读取决定为空。合成父运行仍等待原变径空间扩挖任务的失败通知，现役 B01 保留待补。
+
+本轮部署装配 33 项、C17 精确发布与撤权回归 1 项、同库核查补录与续办回归 1 项通过。同库夹具已接入正式检索审阅授权端口。实例目录 `repair-self-check-J3RtB3/fact-version/review-d15-k5mv8D/` 下，`d16-JxMKbN/27-*-task.json` 和 `material-comparison.json` 保存任务回执与授权对照；`d16-trace-H06Vy8/d16-errors.json` 与 `d16-budget-w92g1V/d16-errors.json` 分别保存行动登记和工件引用拒绝的调用栈。
+
+**当前验收口径。** 软件发布前优先验证功能。案例可使用明确标注、输入与预期结果可复现的合成样本；按实际运行回执核对事实复核与续办、识别结果、评估计算、预警和处置反馈。案例数值与现场实测是否一致留待工程应用验证。B01 原运行按此前决定保留待补，独立案例使用自己的运行和结果引用。旧库恢复及迁移重放延至发布准备阶段。
+
+**检索审阅来源授权已验证。** 独立父运行 `5dc41add737c4e2075eff9768ddfb4da` 通过正式失败通知记录首个工作项失败，返回 HTTP 202，进入变径空间扩挖审阅。新任务和候选工件均登记 6 个来源授权，逐项比较缺失数为 0；首个任务仍为 1/6。新任务成功读取候选，随后在 `worker.retrieval-review.authorization` 被拒绝，模型和工具调用均为 0。回执在 `repair-self-check-J3RtB3/fact-version/indexed-case-Aoun1I/27-*-{resume,task,child,parent}.json`，同目录 `27-sources-4QOUdm.json` 保存任务和工件的逐项授权对照。
+
+以独立库保存下一工作项刀盘扩径的待执行状态并复跑 Worker，得到相同拒绝。追踪显示精确工作项读取成功；检索输入重新应用已接纳的人工核查补充时，目标校验读取已发布工序模型的 C04 工件。该工件登记在 B01 的直属父范围（工程根），C06 在空间覆盖检查拒绝。当前合成父运行保留在 I3，未产生已接纳风险或评估子运行。诊断文件为同级 `review-d15-k5mv8D/scope-trace-xzZr3k/28-1796192815218-trace.json`。
+
+**12 月 2 日合成运行的工序就绪与检索复验。** 父运行 `50cb0702ee7bcc45ad2919374cf8482d` 续办后，在正式工作项判定端口逐项读回，扩径准备、变径空间扩挖、刀盘扩径、缩径转换的人工核查与事实均满足。盾体扩径事实满足，人工核查因缺签认未满足。扩径准备随后进入 I3 检索，基线查询的规范池零命中、机理池无适用来源、参考池未请求。V2 审阅准备对空候选抛出 `RETRIEVAL_CANDIDATE_SET_EMPTY`，父运行返回 HTTP 500，进入终态。
+
+该副本的 PostgreSQL 冻结了 672 个可见索引点，Qdrant 起初只有 15 个点，与这些冻结点重合 0 个。按点 ID 和冻结代际，从同工程的隔离索引补齐 672 个点，逐批读回载荷。保留原查询工件，重放扩径准备仍读到已登记的空结果。在诊断库对尚无基线结果的变径空间扩挖、刀盘扩径、缩径转换调用正式审阅准备入口，分别登记了含 2 条规范依据的候选集。这是审阅输入，尚待 Worker 和后续识别验证。证据在 `repair-self-check-J3RtB3/fact-version/same-case-monitor-unit-format-20261202T0408341Z-LT0V7H/` 的 `18-*-resume.json`、`20-*-gates.json`、`21-*-probe.json`、`22-*-indexed.json` 与 `23-*-probe.json`。
+
+**同案例在索引齐备后重新发起。** 独立父运行 `5dc41add737c4e2075eff9768ddfb4da` 绑定原清洗快照，规则事实 Worker 使用 2/4 turn，经正式修订、复核和接纳登记十项事实。六条核查均登记成功，盾体扩径仍记为未满足。续办返回 HTTP 202，扩径准备生成两条规范候选，首次进入 `retrieval-review` 任务。Worker 首次行动在 `deployment-context` 报 `AGENT_AUTHORIZATION_DENIED`，任务不可重试。任务冻结 1 个来源授权，候选工件清单要求 6 个，其中 5 个在任务冻结范围外；同一行动有拒绝审计。模型与工具调用计数均为 0，已接纳风险和评估子运行均为 0。父运行停在等待此审阅任务。实机回执在 `repair-self-check-J3RtB3/fact-version/indexed-case-Aoun1I/` 的 `11-*-accept.json`、`12-*-resume.json`、`26-*-task.json`、`26-*-child.json`。工序就绪定向回归和修复 change 的严格校验通过。
+
+12 月 2 日在独立合成环境复跑。识别运行及父工作流验收两文件共 66 项通过，覆盖等待恢复、结果追溯、预警触发与无触发、幂等重放等行为。浏览器分别验证修订批准、退回、部分事实补充三条路径，检查原任务和累计预算；另一用例从评估形成预警，完成采纳、执行和反馈，校准批准后形成未发布草案。首次事实复核在测试宿主报 `AGENT_TOOL_FAILURE`，补接正式工件清单读取器后三条复核用例均通过。这些分段用例使用合成输入及部分领域端口替身，B01 同一现役运行的全链仍待验证。日志位于实例 `functional-synthetic-wD5SiS/{graph,browser,fact-browser}.log`。
+
+**12 月 2 日规则事实候选已通过副本验证。** 真实 Worker 使用原 MiniMax 模型和每任务 4 turn 的预算。第一次复验发现打开来源时复制完整引用也会产生非法 JSON。按目录观察编号和页内位置读取后，Worker 登记了 4 版可解析候选；七个布尔值多带单位，均被领域校验拒绝。候选格式按数值与非数值区分单位后，新父运行 `50cb0702ee7bcc45ad2919374cf8482d` 的第 1 版成功登记，10 项来源均还原为精确文件证据，全部进入 C07 复核。见 `repair-self-check-J3RtB3/fact-version/same-case-monitor-unit-format-20261202T0408341Z-LT0V7H/` 的任务、行动、候选和事实回执。
+
+同一合成父运行随后完成事实接纳。复核人将读数对应至 B01-DB-01 和 B01-D01，读回全部 10 项修订后批准；Worker 完成任务，累计使用 1/4 turn。父运行接纳事实集后返回 HTTP 202，转入 I3 的 `project-rule-check` 等待。五道工序的冻结清单共要求 6 条人工核查，已有核查引用为 0。副本通过正式 HTTP 入口提交首条扩径准备核查，返回 404。按当前时刻再次请求并记录服务端拒绝原因，确认入口按 `engineering-data.register-source-delivery` 授权，登记服务按 `knowledge-modeling.submit-revision` 复验，因 `AUTHORIZATION_DENIED` 在证据核验前终止。本次登记成功 0 条，识别结果 0 条，评估子运行 0 个。四工序现场台账中盾体扩径一行仍为待签认。上述目录的 `11-*-decision.json`、`11-*-accept.json`、`11-1796185263474-*.json`、`12-*-PRECHECK-result.json` 和 `13-*-diagnosis.json` 分别保存决定、接纳、读回及拒绝证据。
+
+**同一合成运行已接纳核查补充。** 用户确认沿用工程知识治理资格后，读者提交首条核查返回 404，工程治理人员提交六条均返回 200，分别生成核查引用和审计记录。五条结果为满足，盾体扩径因缺项目签认为未满足。首次续办返回 503，原因是补充正文中的业务区段修订被用于 C04 工件的访问范围。复用必需清单的访问修订映射后，原运行以同一组六条引用重试，返回 202。按识别子运行的最新登记读回，I3 同时持有六成员补充工件与原十项事实集。工作计划仍有五个待办，已接纳风险和评估子运行均为零。
+
+六条人工核查规则共声明八个检查项，均未配置自动取值绑定，冻结事实清单中没有对应的需求。I3 的事实就绪判断却对全部规则声明逐项要求机器事实，因此四个核查满足的工序仍在等待。该判断与盾体扩径的实际缺签分别记录。实机证据见同目录 `14-reader-1796187144479.json`、`12-1796187146830-*-result.json`、`16-1796187280264-traces.json`、`16-1796187384620-resume.json`、`17-1796187558861-registered.json`。
+
+本次部署回归覆盖 `material-domain.test.mjs`、`composition.test.mjs`、`assessment-composition.test.mjs`，合计 97 项通过。登记用例通过 HTTP 提交同一载荷，复验无权者零写入与有权者的核查回执。夹具沿用正式宿主的 C06 授权上下文和 C04 工件读取器。
+
+**此前的单案例基线。** 在独立库 `riskflow_version_j3rtb3` 和独立工件目录中，通过正式 API 与 Worker 使用原模型和每任务 4 turn 预算。对副本继承的运行接纳部分结果，返回 HTTP 202，I3 仍在等待。提交指定测点、时段和值的合成补充后，恢复命令返回 HTTP 200，Worker 读回 `AGENT_BUDGET_EXHAUSTED / turn-limit`。
+
+随后独立启动两次 `identify-and-assess`。五份来源的运行 `862af428c93ae759e9acd53484a45f26` 生成 5 个工作项。Worker 读取了《项目关键节点清单》正文，其他工具动作是读取要求或列来源。首版的 10 项均为缺项，父运行的评估子运行列表为空。另一次只选合成监测台账，沿清洗入口冻结新快照后启动识别。运行 `ef1f288d89256d1b1653970f4605d8c4` 的事实任务读到台账，累计调用工具 11 次，用完 4 个 turn，登记候选数为 0。末次错误为 `AGENT_VALIDATION_REJECTED / chat.output-schema`。取三次候选响应的输出字段复核，模型均返回 `stop`，三个输出均无法解析为 JSON。这两次运行尚无可供后续评估、预警和反馈核对的已接纳风险记录。回执、审计及可重跑的 `verify.mjs` 位于实例 `repair-self-check-J3RtB3/fact-version/single-case-e548S4/`。
+
+依据本 change 的 D-19、IP-14 和任务 14.2。**12 月 2 日，B01 现役原识别运行已越过 I1、I2。** 原运行在 I3 等待规则事实补充。5 个工作项均可读，首版事实候选的 10 项要求均标为缺项。原工程规则有两批发布，另已登记一份独立公共参考草稿。此前的问题与复现步骤见[本轮自查记录](self-check-2026-12-02.md)。11 月 19 日以后历次用户核验见[原库丢失后重新验收](#原库丢失后重新验收2026-11-19)。
+
+**现役 A10 工具与候选。** 运行时在模型请求中给出已登记候选的下一版。新副本在 4 个 turn 内登记候选 1 并等待人工补充。现役 API 和 Worker 加载同一策略后沿原事件重建检索，保留 `source-ingestion-policy@v4`。原父运行 `2511363697d34830b66ffd2266bd8796` 续办返回 HTTP 202。现役规则事实 Worker 使用 3/4 turn，登记第 1 版候选，状态为 `waiting-user-confirmation`。正式规则事实查询返回 10 条缺项，涉及累计位移、基线、观测签认、速率、建筑物位移与复核。尚未产出本次运行的风险记录或评估。见实例 `repair-self-check-J3RtB3/live-facts/{activation.log,reprojection.json,resume.json,child-after.json,workflow-facts.json,review-read.json}`。
+
+对候选逐项查询冻结来源，10 项各返回 5 个来源，去重后的 5 份正文均通过正式复核接口读回。地表台账列有 11 月 25～26 日多测点，签认台账含已签认与待签认记录。模型候选中的缺项说明仅作为待核记录。现役数据按原任务、测点、时段和证据补核，A01 序列另行办理。见 `live-facts/review-sources.json` 和 `review-source-bodies.json`。
+
+**工程摘要草稿。** 维护者在 B01 工程资料页选择最近一批已发布规则，读取 9 条原证据。第一次取消产生 0 个写命令，随后单次确认收到 HTTP 200，登记公共参考原件 `shared-material:4823f1856fc7aa2c26a283c74177f5b5fc95de54`，审计尾标为 `:ready`。原件正文逐字等于用户确认的文本，技术解析已成功。见实例 `repair-self-check-J3RtB3/share-draft-1796172448239.json` 和 `share-draft-readback.json`。
+
+12 月 2 日用户确认保留公共参考草稿，暂不发布，并要求 B01 原运行保留在 I3 待补事实。该运行的后续识别、评估与预警等待负责人提供适用的测点、时段和签认依据。其他功能验收可独立推进。
+
+**A15 已登记首条文件序列。** 12 月 2 日在现役 Chrome 核对 A01 区段 K0+040 的 A01-DB-01。整理修订 4 保存并通过校验，修订 5 确认。选择“已是累计值”后，预览和落库读回均显示 11 月 22～24 日每天北京时间 08:00 的 +5.8、+6.0、−6.4 mm，原值对应 CSV 第 2～4 行第 17 列。三条样本的来源均保留 12480.0 mm 基线，可用时间均为北京时间 11 月 25 日 13:46:51.018。第二条样本保留人工复核阈值备注；缺基线的 A01-DB-02、缺签认的 A01-DB-03 和属于 A02 的观测均留在本批之外。
+
+现役序列为 `A01-DB-01-cumulative-displacement@1`，文件交付任务 `3878b367-aeef-4593-89da-388df213be03` 返回一个成功测点、一个批次。复核、交付和样本读回见实例 `repair-self-check-J3RtB3/ingestion/{a01-live-review-1796174830877,a01-live-delivery-1796174892388,a01-live-samples-1796175094478}.json`。手工和接口交付的隔离 Chromium 两例通过，PostgreSQL 直接回归覆盖幂等、冲突及逐序列部分失败；这两种接入尚无现役业务样本。见 `live-facts/{monitor-browser,monitor-pg,monitor-approved-targeted,monitor-confirmed-browser}.log`。
+
+最终 Web 构建在现役按精确序列版本重开并读回同一批次。隔离浏览器另行验证编辑后的方案刷新可读、资料确认、换算交付及快照冻结。类型检查、lint、依赖和两份 OpenSpec 严格校验通过。全仓格式检查列出 4 个原有文件，路径见 `live-facts/final-gates.log`。
+
+**恢复副本。** 在 `riskflow_selfcheck_recovery` 以正式迁移 CLI 的报告模式读到 000061，目标 000075，有 14 个待执行迁移，应用数为 0。旧库读回 60 个资料版本、6 条风险、13 条评估和 43,709 条审计，抽样历史评估保有 P=3.6、C=2、level-3 以及风险、输入、决定和审计引用。管理员缺 2 个来源授权，现有操作员缺 58 个；逐账号复验未取得覆盖全部来源的恢复级凭据。B02/B03 的升级和幂等重放仍待验。见同级验收目录 `self-check-20261202-oQGE8w/isolation-recovery-20261202-oqge8w/evidence/{official-report-before-upgrade,historical-readback,source-access-difference,c06-operator-full-range-proof}.json`。
+
+下方首轮表格记录 11 月 14 日起原实例的结果。当时 A01～A07 已完成用户核验，A06 的 PDF 正式解析和 A07 的实际下游规则影响待补验，A08 用户核验不通过，A09 尚未执行。
+
+**12 月 2 日修复复演。** 从现役库和 C04 复制的隔离副本保留了原运行及其等待版本。在分池候选策略下，18 项门通过，双索引对账为 1、授权泄露为 0。原六题按历史分池策略复跑，向量、BM25、融合 Recall@5 分别为 0.708、0.597、0.708，融合 nDCG@5 为 0.544，四项均低于原门槛。按原命令续办后，识别子运行完成 I1、I2，生成 5 个工作项；I3 读回工作计划时以 `work-plan-missing` 终止，父运行响应 HTTP 500。工作计划已登记，工件上的授权区段修订与正文中的业务区段修订采用不同标识。现场原运行保留在 I1。证据位于本实例 `repair-self-check-J3RtB3/{six-priority,pooled}/`，含质量报告、发布回执和子运行读回。
+
+同一隔离运行在 I2 派发了规则事实提取任务。Worker 消耗 1 个 turn，首次工具请求为读取第 0 页需求。在 C04 复验上下文时，该行动的安全审计记录 `AUTHORIZATION_DENIED`，任务终态为 `AGENT_AUTHORIZATION_DENIED`。同一行动的治理读上下文有 1 个区段、0 个资料授权引用；规则集和必需规则清单工件分别登记了 1 个和 6 个资料授权引用。诊断、审计及授权读回见 `pooled/{rule-facts,rule-fact-audit,rule-fact-auth-readback}.json`。此任务没有产出可接纳的事实。
+
+**原运行在页面和观察器中均显示知识等待。** Chrome 详情显示“等待中”“等待知识准备”，工作项数仍为 0。正式观察器查询一次，记录 `BLOCKED`、`KNOWLEDGE_PREPARATION_REQUIRED` 和原准备任务的精确引用。系统管理员打开健康页，API、PostgreSQL、工件存储和模型网关四行分别显示可用。见实例 `repair-self-check-J3RtB3/live-{wait,health}.{json,png}` 和 `observation-1796168478410/functional.md`。
+
+**I3 经批准修复后再次隔离续办。** 重建独立 PostgreSQL 库、C04 目录及 Qdrant 服务，原父运行、输入快照和精确知识等待引用随备份恢复。原事件通过 18 项分池门，I3 工作计划按同一区段身份读取、保留冻结业务修订。原父运行返回 HTTP 202，子运行在 I3 显示 5 项覆盖，并指明等待规则事实提取任务。适配器 19 项回归通过。见实例 `repair-self-check-J3RtB3/i3-approved/{reprojection,resume,run-read}.json` 和 `adapter-suite.log`。旧副本的任务冻结 5 个资料授权，5 份必需规则清单各登记 6 个；现役原运行保留知识等待，等待 Worker 的授权路径验证。
+
+**A10 规则事实工具在新副本读到冻结规则。** 由同一备份恢复的 `riskflow_facts_j3rtb3` 以原事件重建检索并续办原运行。I3 等待事实任务，5 个工作项可读。C06 为新任务核准 6 个来源授权。Worker 完成 12 次领域工具调用，随后在 4 个 turn 内未登记候选，末次模型输出被 `candidate-version-mismatch` 拒绝，任务状态为 `retryable-failure`。现役任务尚未派发。见实例 `repair-self-check-J3RtB3/fact-worker/{reprojection,resume,run-read,worker-result}.json`。
+
+**A06 自托管 PDF 已解析。** 维护者对原 590 字节 PDF 重试一次，本地 MinerU 成功返回 1 个正文块和 1 个资料段。原件 SHA-256 为 `c89d52a71faa9356059996ac022b407c3f7eb9ceeda01716561e2a9791e2c931`。只读重开正文并排页及解析历史，后者列出两次失败和本次成功。官网对同一文件的两次历史请求均在 120 秒截止时仍为 `pending`，结果为 `MINERU_TIMEOUT`。本地成功回执和截图见同级验收目录 `self-check-20261202-plan07-tGdA0i/{plan07-readback.json,13-side-by-side.png,14-parse-history-after.png}`。
+
+**公共资料入口和权限复验。** 维护者与普通读者均从带工程参数和无工程参数的导航进入公共目录；普通读者可读已发布的指定参考。查询一条导入记录、读取同一工程私有原件，普通读者均收到 404，维护者均收到 200。首批页面仍向读者显示“导入文件”。补上维护资格判断后，现役 Chrome 复验确认仅维护者可见导入按钮和导入记录，读者仍可打开已发布参考。指定账号发布与拒绝读取的浏览器回归通过。见 `repair-self-check-J3RtB3/public-{maintainer,reader}-{default,project}.png`、`public-authority-1796168812699.json`、`live-controls-{maintainer,reader}.json` 和 `public-regression.log`。
+
+**B01 区段和发布范围。** 现役 Chrome 读到一个当前区段，展开历史后有两行。历史链接打开业务修订 1，当前表单选中修订 2。修订 10 的发布窗口列出五个范围，其选项值与原发布记录的五个范围逐项一致，标签分别显示扩径准备、变径空间扩挖、刀盘扩径、盾体扩径和缩径转换的冻结节点。原草稿未登记工序模型发布引用，此处按冻结节点辨认。取消窗口产生 0 个写命令，操作前后 B01 的工程规则发布均为 2 批。见实例 `repair-self-check-J3RtB3/live-scope-1796170981559.json`、`live-rule-scope-preview-1796170981564.json` 和 `scope-release-{before,after}.txt`。
 
 每一步操作完成后，记录页面、动作和实际结果，向用户汇报并等待核验，再进入下一步。不得后台预填工程、规则或业务结果；取消、失败、缺配置和等待均按实际终态记录。
 
+**A15 首次整理记录（文件交付前）。** 12 月 2 日，验收 API、Worker 同时启用该工程的 `source-ingestion-policy@v4`，并继续使用现役检索策略。维护者在 Chrome 对原 `04-地表沉降监测原始记录.csv` 发起新整理。工作区 `source-ingestion-fb5921b9-fbc0-4f27-aa87-903df3cd0f82` 的 Agent 已完成，页面可读各列、原行及复核意见。旧工作区 `source-ingestion-fb4d9002-658a-4fe9-93ef-c8dc7a3b873a` 仍保留缺配置状态。A01-DB-02 缺基线，A01-DB-03 缺复测签认；A01-DB-01 同一基线的三行可供负责人确认时区和指标。尚未形成序列或交付回执。见实例 `repair-self-check-J3RtB3/ingestion/live-review.{json,png}`。
+
 ## 本次环境
+
+12 月 2 日修复回归中，资料迁移文件 7 项和工程规则存储文件 15 项通过。发布审计故障用例独立启动 PostgreSQL 并通过，证明成功前的决定、发布、审计和回执一同回滚，原命令重试成功。迁移拒绝旧格式时，CLI 在独立副本上返回 `MATERIAL_UPGRADE_BACKUP_LEGACY_FORMAT`。这轮回归对应自查 13、14；旧库升级取证另记。
 
 | 项目                                  | 实际记录 |
 | ------------------------------------- | -------- |

@@ -433,6 +433,7 @@ export const IdentificationStageResultV1Schema = z.discriminatedUnion("stage", [
     retrievalArtifactSetRefs: z.array(RetrievalArtifactSetRefV1Schema),
     agentTaskRefs: z.array(AgentTaskRefV1Schema),
     failedWorkItemRefs: z.array(IdentificationWorkItemRefV1Schema),
+    failure: ModuleErrorV1Schema.optional(),
   }),
   IdentificationI4StageResultV1Schema,
   z

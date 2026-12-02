@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Card } from "../components/Card";
@@ -10,6 +11,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
+  currentSpatialRevisionByScope,
   listEngineeringWorkspaceProjectRevisions,
   listEngineeringWorkspaceSpatialRevisions,
   listWorkspaceMemberships,
@@ -118,6 +120,7 @@ export default function ProjectOverviewPage() {
   const [searchParams] = useSearchParams();
   const projectId = selector.projectId;
   const historicalRevisionId = selector.revisionId;
+  const [showSpatialHistory, setShowSpatialHistory] = useState(false);
 
   const projectRevisionRef =
     projectId !== null && historicalRevisionId !== null
@@ -248,6 +251,13 @@ export default function ProjectOverviewPage() {
   ];
   const spatialColumns: DataTableColumn[] = [
     { key: "name", title: "空间区段", render: (row) => String(row.name) },
+    { key: "worksite", title: "工点", render: (row) => String(row.worksite) },
+    {
+      key: "revision",
+      title: "业务修订",
+      render: (row) => <Link to={String(row.href)}>修订 {String(row.revision)}</Link>,
+    },
+    { key: "period", title: "生效期间", render: (row) => String(row.period) },
     { key: "parent", title: "上级区段", width: 150, render: (row) => String(row.parent) },
     {
       key: "chainage",
@@ -404,7 +414,16 @@ export default function ProjectOverviewPage() {
                     ? null
                     : ` ${settledRevisionRef.reference.versionId}`}
                 </div>
-                <p className="pjov-guide">区段工序归属未登记。</p>
+                {historicalRevisionId === null && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={showSpatialHistory}
+                      onChange={(event) => setShowSpatialHistory(event.target.checked)}
+                    />
+                    显示历史区段修订
+                  </label>
+                )}
                 <PageStateView
                   state={spatial.state}
                   title="空间业务修订"
@@ -412,6 +431,12 @@ export default function ProjectOverviewPage() {
                   onRetry={spatial.retry}
                 >
                   {(items) => {
+                    const visible =
+                      historicalRevisionId !== null || showSpatialHistory
+                        ? items
+                        : [...currentSpatialRevisionByScope(items).values()].filter(
+                            (item) => item.status === "active",
+                          );
                     const pageNames = new Map(
                       items.map((item) => [
                         `${item.spatialScopeRef.reference.entityId}@${item.spatialScopeRef.reference.versionId}`,
@@ -421,8 +446,17 @@ export default function ProjectOverviewPage() {
                     return (
                       <DataTable
                         columns={spatialColumns}
-                        rows={items.map((revision) => ({
+                        rows={visible.map((revision) => ({
                           name: revision.name,
+                          worksite: revision.worksiteLocation,
+                          revision: revision.spatialScopeRef.reference.versionId,
+                          href: `/projects/spatial-scopes?${new URLSearchParams({
+                            project: revision.projectRevisionRef.reference.entityId,
+                            revision: `${revision.projectRevisionRef.reference.entityId}@${revision.projectRevisionRef.reference.versionId}`,
+                            scope: revision.spatialScopeRef.reference.entityId,
+                            scopeVersion: revision.spatialScopeRef.reference.versionId,
+                          })}`,
+                          period: `${new Date(revision.effectivePeriod.validFrom).toLocaleString("zh-CN")} 至 ${revision.effectivePeriod.validTo ? new Date(revision.effectivePeriod.validTo).toLocaleString("zh-CN") : "持续"}`,
                           parent:
                             revision.parentScopeRef === undefined
                               ? "—"

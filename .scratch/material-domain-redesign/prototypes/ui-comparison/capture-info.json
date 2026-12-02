@@ -1,0 +1,22 @@
+{
+  "capturedAt": "2026-11-08T10:55:42.666Z",
+  "origin": "https://localhost:19744",
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "screens": {
+    "documents": {
+      "url": "https://localhost:19744/projects/documents/s_3370eddc31424ba66b47a63d98fa1252?version=1&view=original&project=project-470879dcf959",
+      "title": "资料详情"
+    },
+    "library": {
+      "url": "https://localhost:19744/knowledge/standards?project=project-470879dcf959",
+      "title": "规范标准库"
+    },
+    "rules": {
+      "url": "https://localhost:19744/knowledge/rules?project=project-470879dcf959",
+      "title": "评分规则"
+    }
+  }
+}

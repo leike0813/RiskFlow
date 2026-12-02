@@ -3216,6 +3216,114 @@ describe("postgres agent runtime adapter V2 execution", () => {
     },
   );
 
+  it("行动登记前复验工件资料权限，撤权时回滚预算", async () => {
+    const taskRef = await startTask("v2-material-reserve");
+    const claim = await claimTask("worker-material-reserve", "2030-01-01T14:00:01.000Z");
+    expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
+    const materialAuthorization = {
+      ...authorization,
+      grantedCapabilities: ["agent-task.start", "material-library.read"] as const,
+    };
+    const materialDecision = {
+      schemaVersion: "1" as const,
+      context: materialAuthorization,
+      capability: "material-library.read" as const,
+      ownerScope: { kind: "project" as const, projectId: authorization.projectId },
+      materialIds: ["material-reserve-test"],
+      artifactRefs: [],
+    };
+    const intent = await fixture.store.put(
+      ArtifactPutCommandV1Schema.parse({
+        schemaVersion: "1",
+        commandId: "put-v2-material-reserve-intent",
+        idempotencyKey: "put-v2-material-reserve-intent",
+        projectId: authorization.projectId,
+        actorId: authorization.actorId,
+        issuedAt: ARTIFACT_TEST_TIMESTAMP,
+        authorization: materialAuthorization,
+        requiredCapability: "agent-task.start",
+        materialAccessDecisions: [materialDecision],
+        artifactId: "v2-material-reserve-intent",
+        artifactKind: "diagnostic",
+        purposeCode: "agent-action-intent",
+        mediaType: "application/json",
+        parentArtifactRefs: [],
+        evidenceReferences: [],
+        additionalSpatialScopeRefs: [],
+        additionalSourceAccessGrantRefs: [],
+      }),
+      (async function* () {
+        yield new TextEncoder().encode("{}");
+      })(),
+    );
+    expect(intent.manifest.access.materialAccessRequirements).toEqual([
+      {
+        ownerScope: materialDecision.ownerScope,
+        materialIds: materialDecision.materialIds,
+        artifactRefs: [intent.artifactRef],
+      },
+    ]);
+    const authorizedMaterialDecision = {
+      ...materialDecision,
+      artifactRefs: [intent.artifactRef],
+    };
+    const authorizeMaterialBusinessAction = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new AccessServiceError({
+          code: "AUTHORIZATION_DENIED",
+          stage: "authorize.material-business-action",
+          occurredAt: ARTIFACT_TEST_TIMESTAMP,
+          diagnosticRef: { kind: "diagnostic-artifact", reference: ref("revoked-material") },
+          contextRefs: [],
+          retryable: false,
+          requiredCapability: "material-library.read",
+          authorizationPolicyRef: authorization.authorizationPolicyRef,
+        }),
+      )
+      .mockResolvedValue(authorizedMaterialDecision);
+    const guardedAdapter = new PostgresAgentTaskAdapter({
+      db: fixture.runtime.db,
+      registry,
+      transactionUnit: fixture.transactionUnit,
+      artifactStore: fixture.store,
+      referenceGuard: fixture.registry,
+      authorization: { authorizeMaterialBusinessAction } as unknown as PostgresLocalIdentityAccess,
+    });
+    const reserve = () =>
+      guardedAdapter.reserveAction({
+        taskRef,
+        workerId: claim.workerId,
+        leaseToken: claim.leaseToken,
+        actionId: "v2-material-reserve-action",
+        sequence: 1,
+        idempotencyKey: "v2-material-reserve-action-key",
+        reservationId: "v2-material-reserve-reservation",
+        actionType: "model-invocation",
+        intentArtifactRef: intent.artifactRef,
+        amount: { inputTokens: 5, outputTokens: 2 },
+        now: "2030-01-01T14:00:02.000Z",
+      });
+
+    await expect(reserve()).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    expect(authorizeMaterialBusinessAction).toHaveBeenCalledWith({
+      principal: { actorId: claim.task.envelope.authorization.actorId },
+      ownerScope: materialDecision.ownerScope,
+      capability: "material-library.read",
+      materialIds: materialDecision.materialIds,
+      requestedArtifactRefs: [intent.artifactRef],
+      invocationId: claim.task.envelope.commandId,
+    });
+    expect(await guardedAdapter.findAction(taskRef, "v2-material-reserve-action")).toBeUndefined();
+    expect((await guardedAdapter.getTask(taskRef))?.budgetLedger).toEqual(claim.task.budgetLedger);
+
+    const reserved = await reserve();
+    expect(reserved.reservation.amount).toMatchObject({ inputTokens: 5, outputTokens: 2 });
+    expect(await guardedAdapter.findAction(taskRef, "v2-material-reserve-action")).toMatchObject({
+      status: "started",
+    });
+  });
+
   it("只把turn+1计入回合，同一turn的phase推进与重放不重复计数", async () => {
     const taskRef = await startTask("v2-turn-cursor");
     const workerId = "worker-v2-turn-cursor";

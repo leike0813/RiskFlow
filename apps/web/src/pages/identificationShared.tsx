@@ -45,7 +45,7 @@ export const STAGE_LABEL: Record<string, string> = {
 export const RUN_STATUS_LABEL: Record<string, string> = {
   pending: "待运行",
   running: "运行中",
-  waiting: "等待复核",
+  waiting: "等待中",
   "retryable-failure": "可重试失败",
   "terminal-failure": "终止失败",
   completed: "已完成",
@@ -55,7 +55,7 @@ export const RUN_STATUS_LABEL: Record<string, string> = {
 export const RUN_STATUS_TONE: Record<string, StatusTone> = {
   pending: "neutral",
   running: "running",
-  waiting: "review",
+  waiting: "neutral",
   "retryable-failure": "failed",
   "terminal-failure": "failed",
   completed: "success",

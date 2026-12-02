@@ -83,7 +83,9 @@ const context = {
   processNodeId: null,
 } as const;
 
-const availableCapabilities = WEB_NAVIGATION_V1.map((item) => item.requiredCapability);
+const availableCapabilities = WEB_NAVIGATION_V1.flatMap((item) =>
+  item.access.kind === "project-capability" ? [item.access.capability] : [],
+);
 
 /** 用户菜单里的五条既有管理地址（design D-10）。 */
 const ADMINISTRATOR_ROUTE_IDS_V1 = [
@@ -110,12 +112,18 @@ describe("C10 Web shell SSR 结构", () => {
           registry={BUSINESS_ROUTE_REGISTRY_V1}
           session={{ kind: "authenticated", metadata }}
           context={{ ...context, projectId: null }}
+          capabilities={[]}
           routeContent={() => <div data-public-material-page="true" />}
         />
       </MemoryRouter>,
     );
     expect(html).toContain('data-public-material-page="true"');
     expect(html).not.toContain('aria-label="开始使用"');
+    expect(html).toContain('href="/materials"');
+    expect(html).toContain('data-navigation="materials"');
+    expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(
+      WEB_NAVIGATION_V1.filter((item) => item.access.kind === "project-capability").length,
+    );
   });
   it("renders seven navigation entries and semantic landmarks only for authenticated users", () => {
     const authenticated = renderToStaticMarkup(

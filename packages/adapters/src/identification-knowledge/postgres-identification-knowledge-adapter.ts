@@ -45,6 +45,7 @@ import {
   KnowledgeAuthoringManifestV1Schema,
   KnowledgeAuthoringSegmentSliceRequestV1Schema,
   applyKnowledgeAuthoringIncrement,
+  IDENTIFICATION_KNOWLEDGE_CHECK_IDS_V1,
   createKnowledgeAuthoringTaskDefinition,
   IdentificationKnowledgePackageV1Schema,
   identificationBasisPublishedEvent,
@@ -83,6 +84,7 @@ import {
   ModuleErrorV1Schema,
   StartAgentTaskCommandV1Schema,
   ProcessModelReleaseRefV1Schema,
+  type ProcessModelReleaseRefV1,
   RetrievalEvidenceBaseReleaseRefV1Schema,
   RiskMechanismReleaseRefV1Schema,
   type AuthorizationContextV1,
@@ -1573,6 +1575,70 @@ export class PostgresIdentificationKnowledgeAdapter {
         sourceEntryId: row.entry_id,
         entry: row.entry_json as Readonly<Record<string, unknown>>,
       }));
+  }
+
+  /** 已冻结区段核查只读取指定发布的节点归属。 */
+  async hasPublishedProcessNode(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV1;
+    readonly spatialScopeRef: SpatialScopeRefV1;
+    readonly processModelReleaseRef: ProcessModelReleaseRefV1;
+    readonly nodeId: string;
+  }): Promise<boolean> {
+    const scope = input.authorization.spatialScopeRefs.find(
+      (ref) => ref.reference.entityId === input.spatialScopeRef.reference.entityId,
+    );
+    if (!scope) return false;
+    const verified = await this.#verifyAuthorization(
+      input.authorization,
+      input.projectId,
+      input.actorId,
+      input.invocationId,
+      "knowledge-modeling.identification-basis",
+      [scope],
+    );
+    if (
+      !verified.spatialScopeRefs.some((ref) => ref.reference.entityId === scope.reference.entityId)
+    )
+      return false;
+    const { reference } = ProcessModelReleaseRefV1Schema.parse(input.processModelReleaseRef);
+    const found = await this.#db
+      .selectFrom("business.identification_knowledge_release_bindings as release")
+      .innerJoin("business.identification_knowledge_revision_bindings as revision", (join) =>
+        join
+          .onRef("revision.project_id", "=", "release.project_id")
+          .onRef("revision.revision_id", "=", "release.revision_id")
+          .onRef("revision.revision_version_id", "=", "release.revision_version_id"),
+      )
+      .innerJoin("business.identification_knowledge_validations as validation", (join) =>
+        join
+          .onRef("validation.project_id", "=", "revision.project_id")
+          .onRef("validation.validation_id", "=", "revision.validation_id")
+          .onRef("validation.version_id", "=", "revision.validation_version_id"),
+      )
+      .select("release.release_id")
+      .where("release.project_id", "=", input.projectId)
+      .where("release.release_id", "=", reference.entityId)
+      .where("release.release_version_id", "=", reference.versionId)
+      .where("release.definition_type", "=", "process-model")
+      .where("revision.binding_kind", "=", "validated")
+      .where("validation.disposition", "=", "accepted")
+      .where(
+        "validation.decisions",
+        "@>",
+        jsonbValue([
+          {
+            checkId: IDENTIFICATION_KNOWLEDGE_CHECK_IDS_V1.processNode,
+            targetKind: "node",
+            targetId: input.nodeId,
+            disposition: "accepted",
+          },
+        ]),
+      )
+      .executeTakeFirst();
+    return found !== undefined;
   }
 
   async readExact(input: {
@@ -3744,6 +3810,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     actorId: string,
     invocationId: string,
     branch: ModuleBranchV1,
+    spatialScopeRefs: SpatialScopeRefV1[] = [],
   ): Promise<AuthorizationContextV1> {
     const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
     const assertBinding = (context: AuthorizationContextV1) => {
@@ -3763,7 +3830,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       invocationId,
       projectId,
       branch,
-      requestedSpatialScopeRefs: [],
+      requestedSpatialScopeRefs: spatialScopeRefs,
       requestedSourceVersionRefs: [],
       requestedAt: authorization.decidedAt,
     });

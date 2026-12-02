@@ -8,14 +8,19 @@ import { SectionTabs } from "../../components/SectionTabs";
 import { StatusTag } from "../../components/StatusTag";
 import { useEngineering, usePageQuery } from "../../api/engineering";
 import {
+  currentSpatialRevisionByScope,
+  listEngineeringWorkspaceSpatialRevisions,
   listWorkspaceSpatialScopes,
   prepareEngineeringWorkspaceRevision,
   readEngineeringWorkspaceContext,
   sendEngineeringWorkspaceRevision,
+  spatialRevisionBelongsToProjectRevision,
+  spatialRevisionSelectionLabel,
   type EngineeringWorkspaceContextView,
   type KindRefView,
   type PreparedEngineeringWorkspaceRevisionV1,
   type ProjectBusinessRevisionView,
+  type SpatialBusinessRevisionView,
   type WorkspaceSpatialScopeView,
 } from "../../api/engineeringWorkspace";
 import { clientError } from "../../api/client";
@@ -202,6 +207,34 @@ function ContextBody({
   const historicalSpatial = scopeId !== null && scopeVersionId !== null;
   const currentProject =
     projectRead.state.kind === "ready" ? projectRead.state.value.project : null;
+  const spatialRevisions = useWorkspaceDirectory<SpatialBusinessRevisionView>(
+    (id, signal, cursor) =>
+      currentProject
+        ? listEngineeringWorkspaceSpatialRevisions(
+            id,
+            currentProject.projectRevisionRef,
+            signal,
+            cursor ? { cursor } : {},
+          )
+        : Promise.resolve({ items: [] }),
+    [projectId, currentProject?.projectRevisionRef.reference.versionId],
+  );
+  const businessScopes = currentSpatialRevisionByScope(
+    spatialRevisions.state.kind === "ready" ? spatialRevisions.state.value : [],
+  );
+  const scopeLabel = (id: string) => {
+    const revision =
+      historicalSpatial && id === scopeId
+        ? spatialRevisions.state.kind === "ready"
+          ? spatialRevisions.state.value.find(
+              (item) =>
+                item.spatialScopeRef.reference.entityId === id &&
+                item.spatialScopeRef.reference.versionId === scopeVersionId,
+            )
+          : undefined
+        : businessScopes.get(id);
+    return revision ? spatialRevisionSelectionLabel(revision) : id;
+  };
   const projectReadFailed =
     projectRead.state.kind === "error" || projectRead.state.kind === "forbidden";
 
@@ -249,15 +282,30 @@ function ContextBody({
           <SpatialSection
             projectId={projectId}
             scopeId={effectiveScopeId}
-            scopeVersionId={historicalSpatial ? scopeVersionId : null}
+            scopeVersionId={
+              scopeVersionId ??
+              (historicalProject
+                ? (businessScopes.get(effectiveScopeId)?.spatialScopeRef.reference.versionId ??
+                  null)
+                : null)
+            }
             scopePinned={scopePinned}
             readOnly={historicalProject || historicalSpatial}
             projectCurrent={currentProject}
             scopes={scopes}
+            scopeLabel={scopeLabel}
+            pinnedProject={historicalProject}
             confirmationScope={confirmationScope}
             onScopeChange={setChosenScopeId}
           />
 
+          <WorkspacePageMore
+            nextCursor={spatialRevisions.nextCursor}
+            loading={spatialRevisions.loadingMore}
+            error={spatialRevisions.moreError}
+            label="加载更多区段业务修订"
+            onLoad={spatialRevisions.loadMore}
+          />
           <WorkspacePageMore
             nextCursor={scopes.nextCursor}
             loading={scopes.loadingMore}
@@ -552,6 +600,8 @@ function SpatialSection({
   readOnly,
   projectCurrent,
   scopes,
+  scopeLabel,
+  pinnedProject,
   confirmationScope,
   onScopeChange,
 }: {
@@ -562,6 +612,8 @@ function SpatialSection({
   readonly readOnly: boolean;
   readonly projectCurrent: ProjectBusinessRevisionView | null;
   readonly scopes: WorkspaceDirectoryV1<WorkspaceSpatialScopeView>;
+  readonly scopeLabel: (scopeId: string) => string;
+  readonly pinnedProject: boolean;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
   readonly onScopeChange: (scopeId: string) => void;
 }) {
@@ -593,7 +645,7 @@ function SpatialSection({
                 {scopes.state.kind === "ready" &&
                   scopes.state.value.map((item) => (
                     <option key={item.scopeRef.entityId} value={item.scopeRef.entityId}>
-                      {item.scopeRef.entityId}
+                      {scopeLabel(item.scopeRef.entityId)}
                     </option>
                   ))}
                 {(scopes.state.kind !== "ready" ||
@@ -610,6 +662,8 @@ function SpatialSection({
             readOnly={readOnly}
             projectCurrent={projectCurrent}
             scopes={scopes}
+            scopeLabel={scopeLabel}
+            pinnedProject={pinnedProject}
             confirmationScope={confirmationScope}
           />
         </>
@@ -625,6 +679,8 @@ function SpatialRevision({
   readOnly,
   projectCurrent,
   scopes,
+  scopeLabel,
+  pinnedProject,
   confirmationScope,
 }: {
   readonly projectId: string;
@@ -633,18 +689,42 @@ function SpatialRevision({
   readonly readOnly: boolean;
   readonly projectCurrent: ProjectBusinessRevisionView | null;
   readonly scopes: WorkspaceDirectoryV1<WorkspaceSpatialScopeView>;
+  readonly scopeLabel: (scopeId: string) => string;
+  readonly pinnedProject: boolean;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
 }) {
   const spatialRead = usePageQuery<EngineeringWorkspaceContextView>(
-    (id, signal) =>
-      readEngineeringWorkspaceContext(
+    async (id, signal) => {
+      if (pinnedProject && (!projectCurrent || scopeVersionId === null))
+        throw clientError("NOT_FOUND");
+      const result = await readEngineeringWorkspaceContext(
         id,
-        scopeVersionId === null
-          ? { scopeId }
-          : { spatialScopeRef: scopeRef(scopeId, scopeVersionId) },
+        {
+          ...(pinnedProject && projectCurrent
+            ? { projectRevisionRef: projectCurrent.projectRevisionRef }
+            : {}),
+          ...(scopeVersionId === null
+            ? { scopeId }
+            : { spatialScopeRef: scopeRef(scopeId, scopeVersionId) }),
+        },
         signal,
-      ),
-    [projectId, scopeId, scopeVersionId],
+      );
+      if (
+        pinnedProject &&
+        result.spatial &&
+        projectCurrent &&
+        !spatialRevisionBelongsToProjectRevision(result.spatial, projectCurrent.projectRevisionRef)
+      )
+        throw clientError("NOT_FOUND");
+      return result;
+    },
+    [
+      projectId,
+      scopeId,
+      scopeVersionId,
+      pinnedProject,
+      projectCurrent?.projectRevisionRef.reference.versionId,
+    ],
   );
   const current = spatialRead.state.kind === "ready" ? spatialRead.state.value.spatial : null;
 
@@ -931,7 +1011,7 @@ function SpatialRevision({
             <option value="">不设父范围</option>
             {parentOptions.map((item) => (
               <option key={item.scopeRef.entityId} value={item.scopeRef.entityId}>
-                {item.scopeRef.entityId}
+                {scopeLabel(item.scopeRef.entityId)}
               </option>
             ))}
             {parentScopeId !== "" && !parentOptionKnown ? (
@@ -1010,7 +1090,7 @@ function SpatialRevision({
           <p className="pjwf-note">该空间尚未建立业务修订；读取成功且无修订时按首修订追加。</p>
         ) : (
           <dl className="pjwf-facts">
-            <dt>当前区段业务版本</dt>
+            <dt>{readOnly ? "所选区段业务版本" : "当前区段业务版本"}</dt>
             <dd className="mono" data-fact="当前区段业务版本">
               {current.spatialScopeRef.reference.entityId}@
               {current.spatialScopeRef.reference.versionId}

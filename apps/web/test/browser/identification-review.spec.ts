@@ -152,10 +152,10 @@ test("识别域页面未登录跳转登录页，登录后回到原目标页", as
 test("识别运行列表呈现真实运行事实，行点击进入详情", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification"));
   await expect(page.getByText("识别任务", { exact: true }).first()).toBeVisible();
-  // 三条播种运行：完成 / 等待复核 / 可重试失败，触发原因缺省如实呈现「—」。
+  // 三条播种运行：完成 / 等待中 / 可重试失败，触发原因缺省如实呈现「—」。
   const completedRow = identificationRunRow(page, "已完成");
   await expect(completedRow).toBeVisible();
-  await expect(identificationRunRow(page, "等待复核")).toBeVisible();
+  await expect(identificationRunRow(page, "等待中")).toBeVisible();
   await expect(identificationRunRow(page, "可重试失败")).toBeVisible();
   await expect(page.getByRole("table").getByText("结果汇总", { exact: true })).toBeVisible();
   await expect(page.getByRole("table").getByText("结构修复与校验", { exact: true })).toBeVisible();
@@ -268,6 +268,48 @@ test("等待与失败运行详情如实呈现暂停与可重试失败", async ({
       /当前阶段未完成：检索与 Agent 审阅，错误码 RETRYABLE_INFRASTRUCTURE_FAILURE，可重试/,
     ),
   ).toBeVisible();
+});
+
+test("知识准备等待呈现责任类型与准备任务，不冒充检索索引结论", async ({ page }) => {
+  const preparationTaskRef = {
+    kind: "knowledge-preparation-task",
+    reference: { entityId: "knowledge-preparation-ui", versionId: "1" },
+  };
+  await page.route("**/queries/risk-identification.run-read", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    expect(body.result.kind).toBe("run-read");
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        result: {
+          ...body.result,
+          stage: "I1",
+          status: "waiting",
+          waitingRef: {
+            kind: "knowledge-preparation",
+            knowledgePreparationTaskRef: preparationTaskRef,
+          },
+          reviewTaskRefs: [],
+          pendingReviewGroupRefs: [],
+        },
+      },
+    });
+  });
+  await login(
+    page,
+    server.operatorLogin,
+    withProject(`/identification/runs/${encodeURIComponent(ids().waitingRunId)}`),
+  );
+  await expect(page.getByText("该识别任务暂停，等待知识准备")).toBeVisible();
+  const waitingCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "当前等待", exact: true }) });
+  const details = await openTechnicalDetails(waitingCard, "等待类型");
+  await expect(details).toContainText("knowledge-preparation");
+  await expect(details).toContainText("knowledge-preparation-ui@1");
+  await expect(page.getByText("检索索引未就绪")).toHaveCount(0);
 });
 
 test("风险记录列表支持工序节点与验收方式筛选，行点击进入详情", async ({ page }) => {
@@ -1052,6 +1094,44 @@ test("四态骨架：loading 与 error（重试恢复）在真实接缝下可观
   await page.unroute("**/queries/risk-identification.run-list");
   await errorState.getByRole("button", { name: "重试", exact: true }).click();
   await expect(identificationRunRow(page, "已完成")).toBeVisible();
+});
+
+test("识别监控自动刷新有界，耗尽后暂停并可手动刷新", async ({ page }) => {
+  const monitor = await server.createIdentificationMonitor();
+  const initial = monitor.runRef.reference;
+  const path = withProject(`/identification/runs/${encodeURIComponent(initial.entityId)}`);
+  await login(page, server.operatorLogin, withProject("/identification"));
+
+  // 登录后再安装可控时钟，并只让运行详情页挂载后的轮询受它控制。
+  await page.clock.install();
+  let runReads = 0;
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/queries/risk-identification.run-read")) return;
+    if (request.postDataJSON().payload.runId === initial.entityId) runReads += 1;
+  });
+  await gotoSpa(page, path);
+  const monitorCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "阶段推进", exact: true }) });
+  await expect(monitorCard).toBeVisible();
+  await expect.poll(() => runReads).toBeGreaterThan(0);
+
+  for (let refresh = 0; refresh < 6; refresh += 1) {
+    const before = runReads;
+    await page.clock.runFor(5_000);
+    await expect.poll(() => runReads).toBeGreaterThan(before);
+  }
+
+  await expect(page.getByText("自动刷新已暂停", { exact: true })).toBeVisible();
+  const refreshButton = monitorCard.getByRole("button", { name: "刷新", exact: true });
+  await expect(refreshButton).toBeVisible();
+  const pausedReads = runReads;
+  await page.clock.runFor(30_000);
+  await page.waitForTimeout(100);
+  expect(runReads).toBe(pausedReads);
+
+  await refreshButton.click();
+  await expect.poll(() => runReads).toBe(pausedReads + 1);
 });
 
 test("慢于刷新间隔的识别监控单在途推进，精确历史仍固定", async ({ page }) => {

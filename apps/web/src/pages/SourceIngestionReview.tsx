@@ -203,7 +203,49 @@ const updateTable = (
   tables: plan.tables.map((table, current) => (current === index ? change(table) : table)),
 });
 
-const withOptionalTableField = <K extends "timezone" | "dateOrder" | "unitSource">(
+const updateSourceIngestionBaselines = (
+  table: SourceIngestionTablePlanV1,
+  change: (
+    baselines: NonNullable<SourceIngestionTablePlanV1["baselines"]>,
+  ) => NonNullable<SourceIngestionTablePlanV1["baselines"]>,
+): SourceIngestionTablePlanV1 => ({ ...table, baselines: change(table.baselines ?? []) });
+
+export const updateSourceIngestionBaselineValue = (
+  table: SourceIngestionTablePlanV1,
+  baselineIndex: number,
+  valueIndex: number,
+  location: SourceIngestionLocationV1,
+): SourceIngestionTablePlanV1 =>
+  updateSourceIngestionBaselines(table, (baselines) =>
+    baselines.map((baseline, index) =>
+      index !== baselineIndex
+        ? baseline
+        : {
+            ...baseline,
+            values: baseline.values.map((value, current) =>
+              current === valueIndex ? location : value,
+            ),
+          },
+    ),
+  );
+
+export const removeSourceIngestionBaselineValue = (
+  table: SourceIngestionTablePlanV1,
+  baselineIndex: number,
+  valueIndex: number,
+): SourceIngestionTablePlanV1 =>
+  updateSourceIngestionBaselines(table, (baselines) =>
+    baselines.map((baseline, index) =>
+      index !== baselineIndex || baseline.values.length <= 1
+        ? baseline
+        : {
+            ...baseline,
+            values: baseline.values.filter((_, current) => current !== valueIndex),
+          },
+    ),
+  );
+
+const withOptionalTableField = <K extends "timezone" | "dateOrder" | "unitSource" | "availableAt">(
   table: SourceIngestionTablePlanV1,
   key: K,
   value: SourceIngestionTablePlanV1[K] | undefined,
@@ -223,6 +265,190 @@ const errorMessage = (error: unknown): string => {
   }
   return "操作失败，请重试。";
 };
+
+function BaselinePlanEditor({
+  table,
+  onChange,
+}: {
+  readonly table: SourceIngestionTablePlanV1;
+  readonly onChange: (table: SourceIngestionTablePlanV1) => void;
+}) {
+  const edit = (
+    index: number,
+    change: (
+      baseline: NonNullable<SourceIngestionTablePlanV1["baselines"]>[number],
+    ) => NonNullable<SourceIngestionTablePlanV1["baselines"]>[number],
+  ) =>
+    onChange(
+      updateSourceIngestionBaselines(table, (baselines) =>
+        baselines.map((baseline, current) => (current === index ? change(baseline) : baseline)),
+      ),
+    );
+  const cell = (row: number, column: number): SourceIngestionLocationV1 => ({
+    kind: "cell",
+    sourceKey: table.sourceKey,
+    tableId: table.tableId,
+    row,
+    column,
+  });
+  const add = () =>
+    onChange(
+      updateSourceIngestionBaselines(table, (baselines) => [
+        ...baselines,
+        {
+          pointId: "",
+          method: "single",
+          values: [cell(table.dataRows.start, 1)],
+          unitSource: cell(1, 1),
+          direction: "reading-minus-baseline",
+        },
+      ]),
+    );
+  return (
+    <section className="sir-baselines" aria-label="基线映射">
+      <div className="sir-field-heading">
+        <strong>基线映射</strong>
+        <Button size="small" onClick={add}>
+          添加基线
+        </Button>
+      </div>
+      {(table.baselines ?? []).map((baseline, index) => {
+        const unit = baseline.unitSource;
+        const setUnit = (row: number, column: number) =>
+          edit(index, (current) => ({ ...current, unitSource: cell(row, column) }));
+        return (
+          <div className="sir-baseline" key={index}>
+            <div className="sir-field-grid">
+              <label className="sir-field">
+                <span>测点编号</span>
+                <Input
+                  aria-label={`基线 ${index + 1} 测点编号`}
+                  value={baseline.pointId}
+                  onChange={(event) =>
+                    edit(index, (current) => ({ ...current, pointId: event.target.value }))
+                  }
+                />
+              </label>
+              <span className="sir-note">
+                {baseline.method === "single" ? "单值基线" : "多值平均基线"} ·{" "}
+                {baseline.values.length} 个基线位置
+              </span>
+              {baseline.values.map((value, valueIndex) => {
+                const setValue = (row: number, column: number) =>
+                  onChange(
+                    updateSourceIngestionBaselineValue(table, index, valueIndex, cell(row, column)),
+                  );
+                return (
+                  <div className="sir-field-grid" key={valueIndex}>
+                    <label className="sir-field">
+                      <span>基线值行</span>
+                      <InputNumber
+                        aria-label={`基线 ${index + 1} 值 ${valueIndex + 1} 行`}
+                        min={1}
+                        value={value.kind === "cell" ? value.row : null}
+                        onChange={(row) =>
+                          typeof row === "number" &&
+                          setValue(row, value.kind === "cell" ? value.column : 1)
+                        }
+                      />
+                    </label>
+                    <label className="sir-field">
+                      <span>基线值列</span>
+                      <InputNumber
+                        aria-label={`基线 ${index + 1} 值 ${valueIndex + 1} 列`}
+                        min={1}
+                        value={value.kind === "cell" ? value.column : null}
+                        onChange={(column) =>
+                          typeof column === "number" &&
+                          setValue(value.kind === "cell" ? value.row : 1, column)
+                        }
+                      />
+                    </label>
+                    <Button
+                      size="small"
+                      disabled={baseline.values.length <= 1}
+                      onClick={() =>
+                        onChange(removeSourceIngestionBaselineValue(table, index, valueIndex))
+                      }
+                    >
+                      移除此基线位置
+                    </Button>
+                  </div>
+                );
+              })}
+              {(
+                [
+                  [
+                    "单位行",
+                    unit.kind === "cell" ? unit.row : undefined,
+                    (row: number) => setUnit(row, unit.kind === "cell" ? unit.column : 1),
+                  ],
+                  [
+                    "单位列",
+                    unit.kind === "cell" ? unit.column : undefined,
+                    (column: number) => setUnit(unit.kind === "cell" ? unit.row : 1, column),
+                  ],
+                ] as const
+              ).map(([label, position, update]) => (
+                <label className="sir-field" key={label}>
+                  <span>基线{label}</span>
+                  <InputNumber
+                    aria-label={`基线 ${index + 1} ${label}`}
+                    min={1}
+                    value={position ?? null}
+                    onChange={(next) => typeof next === "number" && update(next)}
+                  />
+                </label>
+              ))}
+              {unit.kind === "cell" ? (
+                <CellRangeEditor
+                  label={`基线 ${index + 1} 单位`}
+                  range={unit.range}
+                  onChange={(range) =>
+                    edit(index, (current) => {
+                      const unitSource = { ...current.unitSource };
+                      if (unitSource.kind !== "cell") return current;
+                      if (range === undefined) delete unitSource.range;
+                      else unitSource.range = range;
+                      return { ...current, unitSource };
+                    })
+                  }
+                />
+              ) : null}
+              <label className="sir-field">
+                <span>差值方向</span>
+                <Select
+                  aria-label={`基线 ${index + 1} 差值方向`}
+                  value={baseline.direction}
+                  options={[
+                    { value: "baseline-minus-reading", label: "基准值减观测值" },
+                    { value: "reading-minus-baseline", label: "观测值减基准值" },
+                  ]}
+                  onChange={(direction: typeof baseline.direction) =>
+                    edit(index, (current) => ({ ...current, direction }))
+                  }
+                />
+              </label>
+              <Button
+                danger
+                size="small"
+                onClick={() =>
+                  onChange(
+                    updateSourceIngestionBaselines(table, (baselines) =>
+                      baselines.filter((_, current) => current !== index),
+                    ),
+                  )
+                }
+              >
+                移除基线
+              </Button>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
 
 function IssueList({
   issues,
@@ -254,6 +480,48 @@ function IssueList({
         </li>
       ))}
     </ul>
+  );
+}
+
+function CellRangeEditor({
+  label,
+  range,
+  onChange,
+}: {
+  readonly label: string;
+  readonly range: { readonly start: number; readonly end: number } | undefined;
+  readonly onChange: (value: { readonly start: number; readonly end: number } | undefined) => void;
+}) {
+  if (range === undefined)
+    return (
+      <Button size="small" onClick={() => onChange({ start: 0, end: 1 })}>
+        设置{label}文本范围
+      </Button>
+    );
+  return (
+    <div className="sir-field-grid">
+      <label className="sir-field">
+        <span>{label}文本起点</span>
+        <InputNumber
+          aria-label={`${label}文本起点`}
+          min={0}
+          value={range.start}
+          onChange={(start) => typeof start === "number" && onChange({ ...range, start })}
+        />
+      </label>
+      <label className="sir-field">
+        <span>{label}文本终点</span>
+        <InputNumber
+          aria-label={`${label}文本终点`}
+          min={1}
+          value={range.end}
+          onChange={(end) => typeof end === "number" && onChange({ ...range, end })}
+        />
+      </label>
+      <Button size="small" onClick={() => onChange(undefined)}>
+        清除{label}文本范围
+      </Button>
+    </div>
   );
 }
 
@@ -378,6 +646,16 @@ function LocationEditor({
                 }
               />
             </label>
+            <CellRangeEditor
+              label={label}
+              range={location.range}
+              onChange={(range) => {
+                const next = { ...location };
+                if (range === undefined) delete next.range;
+                else next.range = range;
+                onChange(next);
+              }}
+            />
           </>
         ) : (
           <>
@@ -815,9 +1093,10 @@ export function SourceIngestionReview({
   useEffect(() => {
     if (workspace === undefined) return;
     onRevisionChange?.(workspace.revision);
-    if (dirty || workspace.plan === undefined) return;
+    const savedPlan = workspace.review?.plan ?? workspace.plan;
+    if (dirty || savedPlan === undefined) return;
     setDraft({
-      plan: workspace.plan,
+      plan: savedPlan,
       decisions: workspace.review?.decisions ?? [],
       excludedPointIds: workspace.review?.excludedPointIds ?? [],
     });
@@ -825,7 +1104,7 @@ export function SourceIngestionReview({
     setPreviewOffset(undefined);
   }, [workspace?.workspaceId, workspace?.revision, workspace?.status]);
 
-  const plan = draft?.plan ?? workspace?.plan;
+  const plan = draft?.plan ?? workspace?.review?.plan ?? workspace?.plan;
   const decisions = draft?.decisions ?? workspace?.review?.decisions ?? [];
   const excludedPointIds = draft?.excludedPointIds ?? workspace?.review?.excludedPointIds ?? [];
   const currentDraft = plan === undefined ? undefined : { plan, decisions, excludedPointIds };
@@ -872,6 +1151,26 @@ export function SourceIngestionReview({
           ),
     [activeTable, sliceValue, sliceTable?.columnCount],
   );
+  const pointIdOptions = useMemo(() => {
+    if (activeTable === undefined || sliceValue === undefined) return [];
+    const pointIdColumns = new Set(
+      activeTable.columns
+        .filter((entry) => entry.semantic === "point-id")
+        .map((entry) => entry.column),
+    );
+    return [
+      ...new Set(
+        sliceValue.cells
+          .filter(
+            (cell) =>
+              !activeTable.headerRows.includes(cell.row) &&
+              pointIdColumns.has(cell.column) &&
+              cell.text.trim() !== "",
+          )
+          .map((cell) => cell.text.trim()),
+      ),
+    ];
+  }, [activeTable, sliceValue]);
   const previewValue = preview.state.kind === "ready" ? preview.state.value : undefined;
   const pending = plan === undefined ? 0 : pendingCorrectionCount(plan, decisions);
   const reviewReady = workspace?.review !== undefined && !dirty;
@@ -914,7 +1213,7 @@ export function SourceIngestionReview({
       );
       if (result.kind !== "workspace") throw new Error("SOURCE_INGESTION_WORKSPACE_REQUIRED");
       setDraft({
-        plan: result.workspace.plan ?? currentDraft.plan,
+        plan: result.workspace.review?.plan ?? currentDraft.plan,
         decisions: result.workspace.review?.decisions ?? currentDraft.decisions,
         excludedPointIds:
           result.workspace.review?.excludedPointIds ?? currentDraft.excludedPointIds,
@@ -1320,6 +1619,26 @@ export function SourceIngestionReview({
                                   }
                                 />
                               </label>
+                              <label className="sir-field">
+                                <span>来源可用时间（ISO 8601）</span>
+                                <Input
+                                  aria-label="来源可用时间"
+                                  placeholder="YYYY-MM-DDTHH:mm:ss.sssZ"
+                                  value={activeTable.availableAt ?? ""}
+                                  onChange={(event) =>
+                                    editTable(activeTableIndex, (table) =>
+                                      withOptionalTableField(
+                                        table,
+                                        "availableAt",
+                                        event.target.value || undefined,
+                                      ),
+                                    )
+                                  }
+                                />
+                                <small className="sir-note">
+                                  填写本批资料有凭据支持的可用时间；无可核对凭据时留空待核。
+                                </small>
+                              </label>
                             </div>
                             <LocationEditor
                               label="单位来源"
@@ -1332,6 +1651,30 @@ export function SourceIngestionReview({
                                 )
                               }
                             />
+                            <BaselinePlanEditor
+                              table={activeTable}
+                              onChange={(table) => editTable(activeTableIndex, () => table)}
+                            />
+                            <label className="sir-field">
+                              <span>明确排除测点</span>
+                              <Select<string[]>
+                                aria-label="明确排除测点"
+                                mode="multiple"
+                                value={[...excludedPointIds]}
+                                options={pointIdOptions.map((pointId) => ({
+                                  value: pointId,
+                                  label: pointId,
+                                }))}
+                                onChange={(selected) => {
+                                  if (currentDraft === undefined) return;
+                                  setDraft({ ...currentDraft, excludedPointIds: selected });
+                                  setDirty(true);
+                                }}
+                              />
+                              <small className="sir-note">
+                                排除仅影响观测生成；原始疑点、阻断状态和证据保持不变。
+                              </small>
+                            </label>
                             <div className="sir-columns" aria-label="来源列与语义">
                               {columns.length === 0 ? (
                                 <PageStateView

@@ -8,9 +8,11 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   MaterialParseResultRefV1Schema,
+  type EvidenceReferenceV2,
   type MaterialParseResultRefV1,
 } from "@riskflow/contracts/common";
 import { MaterialMetadataInputV1Schema } from "@riskflow/contracts/materials";
+import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import {
   SOURCE_IMPORT_LIMITS_V1,
   type SourceDocumentBlockV1,
@@ -38,6 +40,12 @@ import {
   sendSourceImport,
 } from "../api/documentWorkspace";
 import { readSourceIngestionWorkspace } from "../api/sourceIngestion";
+import {
+  readCurrentReleaseSet,
+  readPublishedProjectRuleSet,
+  readShareableKnowledgeRelease,
+} from "../api/operations";
+import { prepareMaterialCommand, readMaterialImports, sendMaterialCommand } from "../api/materials";
 import {
   SOURCE_FILE_ACCEPT_V1,
   sourceFileIssueV1,
@@ -101,6 +109,10 @@ export function readerPagesReducer(state: ReaderPagesV1, action: ReaderActionV1)
   }
   return state;
 }
+
+const releaseEvidence = (release: {
+  candidateEvidenceReferences: readonly EvidenceReferenceV2[];
+}) => [...release.candidateEvidenceReferences];
 
 export type PreparedImportV1 = Readonly<{
   commands: readonly SourceImportCommandV1[];
@@ -328,6 +340,12 @@ function Workspace() {
   const [metadata, setMetadata] = useState<SourceWorkspaceMetadataV1>({});
   const [dirty, setDirty] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareReleaseKey, setShareReleaseKey] = useState("");
+  const [shareName, setShareName] = useState("");
+  const [shareText, setShareText] = useState("");
+  const [shareVisibility, setShareVisibility] = useState<"shared" | "specified">("shared");
+  const [shareAccounts, setShareAccounts] = useState("");
   const [batchId, setBatchId] = useState<string>();
   const [recovery, setRecovery] = useState<
     Readonly<{
@@ -439,6 +457,33 @@ function Workspace() {
   const writable =
     base.state.kind === "ready" &&
     base.state.value.access.capabilities.includes("engineering-data.write");
+  const shareEligible = usePageQuery(async (id, signal) => {
+    const access = await C09_CLIENT_V1.readProjectAccessPresentation(id, signal);
+    if (!access.capabilities.includes("knowledge-modeling.govern")) return false;
+    await readMaterialImports({ kind: "list", limit: 1 }, signal);
+    return true;
+  }, []);
+  const published = usePageQuery(
+    async (id, signal) => (shareOpen ? readCurrentReleaseSet(id, signal) : []),
+    [shareOpen, revision],
+  );
+  const shareOptions = published.state.kind === "ready" ? published.state.value : [];
+  const selectedMember = shareOptions.find(
+    (release) =>
+      `${release.releaseRef.reference.entityId}@${release.releaseRef.reference.versionId}` ===
+      shareReleaseKey,
+  );
+  const selectedShare = usePageQuery(
+    async (id, signal) =>
+      selectedMember
+        ? selectedMember.definitionType === "project-rule-set"
+          ? readPublishedProjectRuleSet(id, selectedMember.releaseRef, signal)
+          : readShareableKnowledgeRelease(id, selectedMember.releaseRef, signal)
+        : undefined,
+    [shareReleaseKey, shareOpen],
+  );
+  const selectedShareValue =
+    selectedShare.state.kind === "ready" ? selectedShare.state.value : undefined;
   const library = usePageQuery(
     async (id, signal) =>
       readSourceDocument(
@@ -1362,6 +1407,9 @@ function Workspace() {
             <Button type="primary" onClick={() => fileInput.current?.click()}>
               导入文件
             </Button>
+          )}
+          {projectId && shareEligible.state.kind === "ready" && shareEligible.state.value && (
+            <Button onClick={() => setShareOpen(true)}>共享摘要</Button>
           )}
           <Button onClick={() => setMaximized((value) => !value)}>
             {maximized ? "退出最大化" : "最大化阅读"}
@@ -2349,6 +2397,138 @@ function Workspace() {
           }
         </PageStateView>
       </Drawer>
+
+      <Modal
+        title="共享工程摘要"
+        open={shareOpen}
+        onCancel={() => setShareOpen(false)}
+        footer={null}
+        destroyOnClose
+      >
+        <Space direction="vertical" style={{ width: "100%" }}>
+          <Select
+            aria-label="已发布成果"
+            placeholder="选择已发布成果"
+            {...(shareReleaseKey ? { value: shareReleaseKey } : {})}
+            onChange={setShareReleaseKey}
+            loading={published.state.kind === "loading"}
+            options={shareOptions
+              .filter((release) => release.definitionType !== "material-publication")
+              .map((release) => ({
+                value: `${release.releaseRef.reference.entityId}@${release.releaseRef.reference.versionId}`,
+                label: `${release.definitionType === "project-rule-set" ? "工程规则集" : release.definitionType === "applicable-rule-set" ? "适用规则集" : release.definitionType} · ${release.releaseRef.reference.entityId}`,
+              }))}
+          />
+          <Input
+            aria-label="摘要名称"
+            placeholder="摘要名称"
+            value={shareName}
+            onChange={(event) => setShareName(event.target.value)}
+          />
+          <Input.TextArea
+            aria-label="拟共享正文"
+            placeholder="填写拟公开的脱敏正文"
+            rows={6}
+            value={shareText}
+            onChange={(event) => setShareText(event.target.value)}
+          />
+          <Select
+            aria-label="共享范围"
+            value={shareVisibility}
+            onChange={setShareVisibility}
+            options={[
+              { value: "shared", label: "公共共享" },
+              { value: "specified", label: "指定账号" },
+            ]}
+          />
+          {shareVisibility === "specified" && (
+            <Input
+              aria-label="指定账号"
+              placeholder="账号 ID，以逗号分隔"
+              value={shareAccounts}
+              onChange={(event) => setShareAccounts(event.target.value)}
+            />
+          )}
+          {selectedShareValue && selectedMember && projectId && confirmationScope && (
+            <ConfirmButton
+              label="登记共享草稿"
+              availability={
+                shareText.trim() &&
+                shareName.trim() &&
+                selectedShareValue.candidateEvidenceReferences.length > 0 &&
+                (shareVisibility === "shared" ||
+                  shareAccounts.split(",").some((account) => account.trim()))
+                  ? { kind: "allowed" }
+                  : { kind: "blocked", reasons: [{ code: "input-required" }] }
+              }
+              requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+              scope={confirmationScope}
+              intentRevision={`${shareReleaseKey}:${shareName}:${shareText}:${shareVisibility}:${shareAccounts}`}
+              createPlan={() => {
+                const evidence = releaseEvidence(selectedShareValue);
+                const command = prepareMaterialCommand({
+                  kind: "share-derived",
+                  sourceProjectId: projectId,
+                  sharedText: shareText,
+                  artifactRef: ContentArtifactRefV1Schema.parse(
+                    selectedShareValue.candidateArtifactRef,
+                  ),
+                  evidence,
+                  name: shareName,
+                  visibility:
+                    shareVisibility === "shared"
+                      ? { kind: "library-shared" }
+                      : {
+                          kind: "specified",
+                          accountIds: [
+                            ...new Set(
+                              shareAccounts
+                                .split(",")
+                                .map((account) => account.trim())
+                                .filter(Boolean),
+                            ),
+                          ],
+                        },
+                });
+                return {
+                  confirmationId: `confirm-${command.commandId}`,
+                  operationId: "materials.command",
+                  scope: confirmationScope,
+                  targets: [selectedShareValue.candidateArtifactRef],
+                  inputVersions: [
+                    {
+                      entityId: selectedMember.releaseRef.reference.entityId,
+                      versionId: selectedMember.releaseRef.reference.versionId,
+                    },
+                  ],
+                  expectedFacts: [
+                    selectedMember.definitionType,
+                    selectedMember.releaseRef.reference.versionId,
+                    `拟共享全文：\n${shareText}`,
+                  ],
+                  summary: {
+                    action: "共享摘要",
+                    target: shareName,
+                    impact: `${shareVisibility === "shared" ? "公共共享" : "指定账号"}\n${shareText}`,
+                  },
+                  externalEffects: ["登记独立公共资料草稿"],
+                  impact: "standard",
+                  commandId: command.commandId,
+                  idempotencyKey: command.idempotencyKey,
+                  request: command,
+                };
+              }}
+              submit={async ({ request }) => {
+                const receipt = await sendMaterialCommand(request);
+                setShareOpen(false);
+                refresh();
+                return { kind: "reference", resultRef: receipt.resultRef };
+              }}
+              onClosed={() => {}}
+            />
+          )}
+        </Space>
+      </Modal>
 
       <Modal
         title="放弃未保存的信息？"

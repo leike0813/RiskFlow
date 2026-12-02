@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -559,6 +560,12 @@ export const AppShell = ({
   }, [mode]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const permissionFor = useMemo(
+    () =>
+      (item: (typeof WEB_NAVIGATION_V1)[number]): NavigationPermissionStateV1 =>
+        navigationPermission(item, capabilities, sessionAuthenticated === true),
+    [capabilities, sessionAuthenticated],
+  );
   const shortcutsRef = useRef<HTMLDialogElement | null>(null);
   const shortcutsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const navigationPrefix = useRef(0);
@@ -612,7 +619,7 @@ export const AppShell = ({
             ? WEB_NAVIGATION_V1[Number(event.key) - 1]
             : undefined;
         navigationPrefix.current = 0;
-        if (item !== undefined && navigationPermission(item, capabilities) !== "denied") {
+        if (item !== undefined && permissionFor(item) !== "denied") {
           event.preventDefault();
           onNavigate?.(item.routeId);
           return;
@@ -632,7 +639,7 @@ export const AppShell = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [capabilities, onNavigate]);
+  }, [onNavigate, permissionFor]);
   // 工程切换后旧结果不属于当前工程：面板收起，结果随卸载清空。
   useEffect(() => {
     setSearchOpen(false);
@@ -794,7 +801,7 @@ export const AppShell = ({
             <li key={item.id}>
               <NavigationItem
                 item={item}
-                permission={navigationPermission(item, capabilities)}
+                permission={permissionFor(item)}
                 active={activeSection === item.id}
                 registry={registry}
                 onNavigate={onNavigate}

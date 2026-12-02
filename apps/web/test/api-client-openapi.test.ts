@@ -5,6 +5,8 @@ import {
   prepareStartAssessment,
   readIdentificationRun,
   readKnowledgeRelease,
+  readShareableKnowledgeRelease,
+  readPublishedProjectRuleSet,
   readRetrievalResult,
   readRuleFactReview,
   prepareRuleFactRevision,
@@ -1297,6 +1299,62 @@ describe("治理评分来源解码", () => {
           },
         ],
       });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+
+  it("按精确发布读取共享候选及 V2 evidence，项目规则集走专用读取", async () => {
+    const reference = (entityId: string, versionId: string) => ({ entityId, versionId });
+    const kindReference = (kind: string, entityId: string, versionId: string) => ({
+      kind,
+      reference: reference(entityId, versionId),
+    });
+    const evidence = {
+      kind: "file",
+      originalRef: kindReference("material-original", "original-1", "v1"),
+      parseResultRef: kindReference("material-parse-result", "parse-1", "v1"),
+      locator: {
+        sourceSegmentId: "segment-1",
+        location: { kind: "document", headingPath: ["依据"] },
+      },
+    };
+    const candidateArtifactRef = kindReference("content-artifact", "candidate-1", "v1");
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as { payload: { operation: string } };
+      const projectRuleSet = body.payload.operation === "read-project-rule-set-release";
+      return new Response(
+        JSON.stringify({
+          kind: "succeeded",
+          result: {
+            kind: projectRuleSet
+              ? "read-project-rule-set-release"
+              : "read-shareable-definition-release",
+            releaseRef: kindReference("knowledge-release", "release-1", "v1"),
+            definitionRef: kindReference("knowledge-definition", "definition-1", "v1"),
+            definitionType: projectRuleSet ? "project-rule-set" : "structured-scoring-rule",
+            candidateArtifactRef,
+            candidateEvidenceReferences: [evidence],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      const ref = kindReference("knowledge-release", "release-1", "v1");
+      const general = await readShareableKnowledgeRelease("project-1", ref);
+      const rules = await readPublishedProjectRuleSet("project-1", ref);
+      expect(general.candidateArtifactRef).toEqual(candidateArtifactRef);
+      expect(general.candidateEvidenceReferences).toEqual([evidence]);
+      expect(rules.definitionType).toBe("project-rule-set");
+      expect(rules.candidateEvidenceReferences).toEqual([evidence]);
+      const requests = fetcher.mock.calls.map(
+        ([, init]) => JSON.parse(String(init?.body)) as { payload: { operation: string } },
+      );
+      expect(requests.map((request) => request.payload.operation)).toEqual([
+        "read-shareable-definition-release",
+        "read-project-rule-set-release",
+      ]);
     } finally {
       fetcher.mockRestore();
     }

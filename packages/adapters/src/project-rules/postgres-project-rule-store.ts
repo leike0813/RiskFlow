@@ -1861,6 +1861,9 @@ export class PostgresProjectRuleStoreV1 {
           projectId: document.projectId,
           projectRevisionRef: document.projectRevisionRef,
           applicabilitySnapshotRef: document.applicabilitySnapshotRef,
+          ...(manifest.processModelReleaseRef
+            ? { processModelReleaseRef: manifest.processModelReleaseRef }
+            : {}),
           clauseInventoryRef: document.clauseInventoryRef,
           counts: Object.fromEntries(
             Object.entries(sections).map(([key, values]) => [key, values.length]),

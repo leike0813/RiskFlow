@@ -16,6 +16,7 @@ import {
   createDeploymentGovernedIdentificationInputV2,
   createDeploymentGovernedRuleRuntimeV2,
   createDeploymentRuleTargetReaderV2,
+  createReviewInputAuthorizer,
 } from "./composition/identification.mjs";
 import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "../../packages/adapters/dist/identification-knowledge/index.js";
 import { PostgresReviewAuditAdapter } from "../../packages/adapters/dist/review-audit/index.js";
@@ -1343,9 +1344,16 @@ describe("工程规则正式部署组合", () => {
           ],
         },
         runtime: f.fixture.runtime,
-        access: f.materialAccess,
+        access: httpScope.access,
         transactionUnit,
-        artifactStore: f.fixture.artifactStore,
+        artifactStore: createDeploymentAuthorizedArtifactStoreV1({
+          access: httpScope.access,
+          store: {
+            put: f.fixture.artifactStore.put.bind(f.fixture.artifactStore),
+            open: f.fixture.artifactStore.open.bind(f.fixture.artifactStore),
+            readManifest: f.fixture.artifactRegistry.readManifest.bind(f.fixture.artifactRegistry),
+          },
+        }),
         referenceGuard,
         checkpointer,
         readArtifactManifest: f.fixture.artifactRegistry.readManifest.bind(
@@ -1636,6 +1644,10 @@ describe("工程规则正式部署组合", () => {
       action: {
         kind: "prepare-session",
         selection: {
+          processModelReleaseRef: {
+            kind: "process-model-release",
+            reference: process.reference,
+          },
           scopes: [
             {
               scopeId: "A",
@@ -1711,6 +1723,9 @@ describe("工程规则正式部署组合", () => {
     expect(preparedInput.manifest.scoringConfiguration.configurationSetRef).toEqual(
       f.manifest.scoringConfiguration.configurationSetRef,
     );
+    expect(preparedInput.manifest.processModelReleaseRef).toEqual(
+      selectionCommand.action.selection.processModelReleaseRef,
+    );
     // 工程事实和采用按范围自动收集，不冒充用户逐项点选。
     expect(preparedInput.manifest.selection.selectedMaterialIds).toEqual([]);
     expect(
@@ -1761,6 +1776,23 @@ describe("工程规则正式部署组合", () => {
         }),
       ),
     ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED", blockerKind: "process-node-unavailable" });
+    await expect(
+      executeSelection(
+        selectionVariant("selection-stale-process-model", {
+          ...selectionCommand.action.selection,
+          processModelReleaseRef: {
+            ...selectionCommand.action.selection.processModelReleaseRef,
+            reference: {
+              ...selectionCommand.action.selection.processModelReleaseRef.reference,
+              versionId: "stale-version",
+            },
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: "BUSINESS_BLOCKED",
+      blockerKind: "process-model-release-changed",
+    });
     const catalogRevision = await materials.store.readCatalogRevision(f.world.projectId);
     const changedCatalog = vi
       .spyOn(materials.store, "readCatalogRevision")
@@ -2142,6 +2174,18 @@ describe("工程规则正式部署组合", () => {
       db: f.fixture.runtime.db,
       transactionUnit: businessTransactions,
     });
+    const priorityPolicy = {
+      ...retrievalPolicy,
+      policyRef: ref("synthetic-governed-priority-policy"),
+      rankingMode: "priority-pools",
+    };
+    const frozenFacts = new RetrievalFrozenFactReaderV2({
+      generations: generationStore,
+      artifacts: sharedArtifacts,
+      materials: materials.retrievalSource,
+      knowledge: adapter,
+    });
+    const freezeVisible = vi.spyOn(frozenFacts, "freezeVisibleMembers");
     const readyRules = createDeploymentGovernedIdentificationInputV2({
       preparationReader: knowledge.preparationReader,
       knowledgeReader: adapter,
@@ -2149,14 +2193,10 @@ describe("工程规则正式部署组合", () => {
       ruleStore: host.composition.store,
       materials,
       artifactStore: sharedArtifacts,
-      frozenFacts: new RetrievalFrozenFactReaderV2({
-        generations: generationStore,
-        artifacts: sharedArtifacts,
-        materials: materials.retrievalSource,
-        knowledge: adapter,
-      }),
+      frozenFacts,
       authorize: ({ invocationId, branch }) => knowledge.authorizationFor(invocationId, branch),
-      readRetrievalPolicy: async () => retrievalPolicy,
+      readRetrievalPolicy: async ({ policyRef }) =>
+        policyRef.entityId === priorityPolicy.policyRef.entityId ? priorityPolicy : retrievalPolicy,
     });
     expect(
       await readyRules.prepare({
@@ -2176,6 +2216,7 @@ describe("工程规则正式部署组合", () => {
     qdrant ??= await startQdrantRetrievalFixture();
     const logRoot = await mkdtemp(join(tmpdir(), "riskflow-project-quality-"));
     const consumer = createPostgresIdempotentConsumer(f.fixture.postgres.worker);
+    let recordApi;
     try {
       const source = {
         kind: "knowledge",
@@ -2385,6 +2426,33 @@ describe("工程规则正式部署组合", () => {
           }),
         ),
       ).toBe("active");
+      const pooled = await readyRules.prepare({
+        projectId: f.world.projectId,
+        actorId: knowledge.world.readAuthorization.actorId,
+        requestId: "governed-I1-priority-pools-ready",
+        requestedAt: tick(),
+        preparationSnapshotRef,
+        processModelReleaseRef: { kind: "process-model-release", reference: process.reference },
+        retrievalEvidenceBaseReleaseRef: source.evidenceBaseReleaseRef,
+        policySet: { retrievalPolicyRef: priorityPolicy.policyRef },
+      });
+      expect(pooled, JSON.stringify(pooled)).toMatchObject({
+        kind: "prepared",
+        context: { retrievalVisibleMembersRef: { kind: "content-artifact" } },
+      });
+      expect(freezeVisible.mock.lastCall?.[0].priorityBasis).toMatchObject({
+        adoptions: expect.arrayContaining([
+          expect.objectContaining({
+            publicationRef: standardPublished.resultRef,
+            spatialScopeIds: [f.world.spatialScopeRef.reference.entityId],
+          }),
+        ]),
+        standards: expect.arrayContaining([
+          expect.objectContaining({
+            applicability: expect.any(Object),
+          }),
+        ]),
+      });
       const prepared = await readyRules.prepare({
         projectId: f.world.projectId,
         actorId: knowledge.world.readAuthorization.actorId,
@@ -2479,34 +2547,74 @@ describe("工程规则正式部署组合", () => {
           evidence: checkEvidence[0],
         }),
       ).resolves.toBeDefined();
+      const recordLogin = await f.materialAccess.login({
+        kind: "login",
+        loginAttemptId: "governed-record-check-uploader",
+        loginName: "c15-uploader",
+        password: "c15-uploader-password-changed",
+      });
+      const recordHeaders = {
+        origin: "https://ui.example",
+        cookie: `${HTTP_COOKIE_NAME_V1}=${recordLogin.sessionToken}`,
+      };
+      const recordPath = `/api/v1/projects/${f.world.projectId}/rule-compilation`;
+      recordApi = buildApi({
+        access: f.materialAccess,
+        publicOrigin: "https://ui.example",
+        ports: { ruleCompilation: host.composition.http },
+        now: () => new Date(clock),
+      });
+      const adminLogin = await f.materialAccess.login({
+        kind: "login",
+        loginAttemptId: "governed-record-check-admin",
+        loginName: "c15-admin",
+        password: "c15-admin-password-changed",
+      });
+      const adminHeaders = {
+        origin: "https://ui.example",
+        cookie: `${HTTP_COOKIE_NAME_V1}=${adminLogin.sessionToken}`,
+      };
+      const manualCheckCount = async () =>
+        (
+          await f.fixture.postgres.adminPool.query(
+            "SELECT count(*)::int AS count FROM business.project_rule_manual_checks WHERE project_id = $1",
+            [f.world.projectId],
+          )
+        ).rows[0].count;
+      const sendManualCheck = (headers, command) =>
+        recordApi.inject({ method: "POST", url: recordPath, headers, payload: command });
+      let checkedGovernanceDenial = false;
       const recordChecks = async (snapshot, requestId) => {
         const selections = [];
         for (const [index, binding] of snapshot.bindings.entries()) {
           const context = binding.contexts[0];
           const ruleRef = ref(`check:${binding.scopeId}`);
           const commandId = `${requestId}:check:${index}`;
-          const recording = host.composition.recordManualCheck({
-            projectId: f.world.projectId,
-            command: commandFor(commandId, {
-              kind: "record-manual-check",
-              check: {
-                schemaVersion: "2",
-                ruleSetReleaseRef: binding.releaseRef,
-                ruleRef,
-                targetRef: context.subject,
-                spatialScopeRef: context.spatialScopeRef,
-                observedAt: snapshot.observedAt,
-                result: "satisfied",
-                evidence: checkEvidence,
-              },
-            }),
-            authorization: await knowledge.authorizationFor(
-              commandId,
-              "knowledge-modeling.submit-revision",
-            ),
+          const command = commandFor(commandId, {
+            kind: "record-manual-check",
+            check: {
+              schemaVersion: "2",
+              ruleSetReleaseRef: binding.releaseRef,
+              ruleRef,
+              targetRef: context.subject,
+              spatialScopeRef: context.spatialScopeRef,
+              observedAt: snapshot.observedAt,
+              result: "satisfied",
+              evidence: checkEvidence,
+            },
           });
-          await expect(recording).resolves.toMatchObject({ replayed: false });
-          const recorded = await recording;
+          if (!checkedGovernanceDenial) {
+            const countBeforeDeniedCheck = await manualCheckCount();
+            const deniedCheck = await sendManualCheck(adminHeaders, command);
+            expect(deniedCheck.statusCode, deniedCheck.body).toBe(404);
+            expect(deniedCheck.json()).toMatchObject({ code: "NOT_FOUND", retryable: false });
+            expect(await manualCheckCount()).toBe(countBeforeDeniedCheck);
+            checkedGovernanceDenial = true;
+          }
+          const response = await sendManualCheck(recordHeaders, command);
+          expect(response.statusCode, response.body).toBe(200);
+          const recorded = response.json().receipt;
+          expect(recorded).toMatchObject({ replayed: false });
           selections.push({
             requiredManifestRef: context.requiredManifestRef,
             ruleRef,
@@ -2630,6 +2738,17 @@ describe("工程规则正式部署组合", () => {
         now: () => new Date(clock),
         shared: {
           facts,
+          authorizeReviewInputs: createReviewInputAuthorizer(
+            materialFoundation.readArtifactManifest,
+            async (request) =>
+              (
+                await f.materialAccess.authorizeBusinessAction({
+                  ...request,
+                  capability: "agent-task.start",
+                  requestedSourceVersionRefs: [],
+                })
+              ).context,
+          ),
           resolveRuleSnapshot: runtime.resolveRuleSnapshot,
           readRules: async ({ snapshot, nodeId, spatialScopeRefs, requestId }) =>
             host.composition.store.readRuntimeRules({
@@ -2829,6 +2948,9 @@ describe("工程规则正式部署组合", () => {
         },
       };
       const factSources = await createDeploymentIdentificationRuleFactSourcesV1({
+        readArtifactManifest: f.fixture.artifactRegistry.readManifest.bind(
+          f.fixture.artifactRegistry,
+        ),
         inputSnapshots: graph.adapter,
         preparationReader: knowledge.preparationReader,
         ruleStore: host.composition.store,
@@ -2925,7 +3047,12 @@ describe("工程规则正式部署组合", () => {
       });
       expect(factExtraction.ready).toBe(true);
       const factRuntime = createDeploymentIdentificationRuleFactsV1({
-        foundation: { artifactStore: f.fixture.artifactStore },
+        foundation: {
+          artifactStore: f.fixture.artifactStore,
+          readArtifactManifest: f.fixture.artifactRegistry.readManifest.bind(
+            f.fixture.artifactRegistry,
+          ),
+        },
         policies: { resolveProject: () => ({ policies: { "rule-fact-extraction": factPolicy } }) },
         ruleStore: host.composition.store,
         tasks: host.tasks,
@@ -3471,6 +3598,7 @@ describe("工程规则正式部署组合", () => {
       expect(await readPlan()).toEqual(plan);
     } finally {
       f.setCurrentTime(CLEANING_TEST_TIMESTAMP);
+      await recordApi?.close();
       await consumer.close();
       await rm(logRoot, { recursive: true, force: true });
     }

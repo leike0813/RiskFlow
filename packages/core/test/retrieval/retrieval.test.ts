@@ -1298,6 +1298,25 @@ describe("retrieval acceptance gates", () => {
     expect(report.gates.every((gate) => gate.passed)).toBe(true);
   });
 
+  it("按池验收时必需案例的遗漏不能被池内均分或旧全局指标掩盖", () => {
+    const metrics = measurements();
+    const report = evaluateRetrievalAcceptance({
+      policy: acceptancePolicy(),
+      measurements: { ...metrics, rrfRecallAt5: 0 },
+      poolMeasurements: (["standard", "mechanism", "reference"] as const).map((pool) => ({
+        pool,
+        topK: 2,
+        metrics,
+        requiredCoverage: pool === "reference" ? 0.9 : 1,
+        requiredQueryCount: 10,
+      })),
+    });
+    expect(report.overall).toBe("failed");
+    expect(report.gates.filter((gate) => !gate.passed)).toMatchObject([
+      { gateId: "required-evidence-coverage", pool: "reference", observed: 0.9 },
+    ]);
+  });
+
   it.each([
     ["dense-recall-at-5", "denseRecallAt5", 0.79],
     ["bm25-recall-at-5", "bm25RecallAt5", 0.79],

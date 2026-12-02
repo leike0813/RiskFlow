@@ -98,6 +98,7 @@ import {
   type PersistedModelContextPayload,
   type RelationshipContextPayloadV1,
   type PersistedRetrievalReviewCandidateSet,
+  type RetrievalResupplementIntentV1,
   type PersistedRetrievalReviewCandidate,
   type RetrievalReviewPolicyV1,
   type RetrievalReviewResupplementV1,
@@ -239,7 +240,10 @@ type RelationshipFailure =
 export class IdentificationContextError extends Error {
   readonly details: ModuleErrorV1;
 
-  constructor(details: ModuleErrorV1) {
+  constructor(
+    details: ModuleErrorV1,
+    readonly workItemRef?: AssembleModelContextInputV1["workItemRef"],
+  ) {
     super(details.code);
     this.name = "IdentificationContextError";
     this.details = details;
@@ -312,7 +316,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
   readonly #policy: RetrievalReviewPolicyV1;
   readonly #now: () => Date;
   /** 本次动作的冻结补搜文本；只在一次动作内有效，缺失即失败封闭，不盲重发。 */
-  readonly #resupplementTextByQueryId = new Map<string, string>();
+  readonly #resupplementsByQueryId = new Map<string, RetrievalResupplementIntentV1>();
 
   constructor(options: IdentificationContextServiceOptionsV1) {
     this.#options = options;
@@ -625,6 +629,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         const policy = await options.hybridPolicy.resolveExact({
           projectId: input.projectId,
           policyRef: snapshot.retrievalPolicyRef,
+          identificationPolicySetRef: snapshot.identificationPolicySetRef,
         });
         if (policy === undefined) {
           return {
@@ -633,10 +638,10 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
             detailCode: "retrieval-policy-missing",
           };
         }
-        const queryText = await this.#resolveFrozenQueryText({
-          queryId: input.queryId,
-          baselineQueryText: exact.read.workItem.frozenQueryText,
-        });
+        const supplement = this.#resupplementsByQueryId.get(input.queryId);
+        const queryText = isResupplementQueryId(input.queryId)
+          ? supplement?.queryText
+          : exact.read.workItem.frozenQueryText;
         if (queryText === undefined) {
           return {
             kind: "failed",
@@ -689,6 +694,17 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
               visibleMembersRef: snapshot.retrievalVisibleMembersRef,
               policy,
               queryText,
+              ...(supplement?.pool ? { requestedPool: supplement.pool } : {}),
+              ...(policy.rankingMode === "priority-pools"
+                ? {
+                    workScope: {
+                      nodeId: exact.read.workItem.nodeId,
+                      spatialScopeIds: exact.read.workItem.spatialScopeRefs.map(
+                        (ref) => ref.reference.entityId,
+                      ),
+                    },
+                  }
+                : {}),
               authorizationScopeDigest: sha256CanonicalJson(
                 visible.members.map((member) => member.pointId).sort(),
               ),
@@ -720,16 +736,6 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         };
       },
     };
-  }
-
-  /** 补搜 queryId 只由任务与动作身份派生；文本必须来自本次动作的冻结意图，缺失即失败封闭。 */
-  async #resolveFrozenQueryText(input: {
-    readonly queryId: string;
-    readonly baselineQueryText: string;
-  }): Promise<string | undefined> {
-    if (!isResupplementQueryId(input.queryId)) return input.baselineQueryText;
-    // 意图工件在补搜动作内先行耐久；未证明效果可从稳定 queryId 查回时不重发、不猜文本。
-    return this.#resupplementTextByQueryId.get(input.queryId);
   }
 
   // ------------------------------------------------------------ IP-02 关系检索
@@ -1531,6 +1537,23 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       origin: "baseline",
       payload: baseline.payload,
     });
+    const parentArtifactRefs =
+      baseline.payload.schemaVersion === "2"
+        ? [
+            baseline.resultArtifactRef,
+            ...(exact.read.projectRuleSupplementRef ? [exact.read.projectRuleSupplementRef] : []),
+            ...(exact.read.ruleFactSetRef ? [exact.read.ruleFactSetRef] : []),
+          ]
+        : [];
+    let taskAuthorization = input.authorization;
+    if (baseline.payload.schemaVersion === "2") {
+      if (!options.shared) throw new TypeError("SHARED_RETRIEVAL_NOT_CONFIGURED");
+      taskAuthorization = await options.shared.authorizeReviewInputs(
+        input.authorization,
+        parentArtifactRefs,
+        input.taskCommandId,
+      );
+    }
     const candidateSet = PersistedRetrievalReviewCandidateSetSchema.parse({
       schemaVersion: baseline.payload.schemaVersion,
       projectId: input.projectId,
@@ -1546,6 +1569,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         : {
             generationRefs: baseline.payload.generationRefs,
             visibleMembersRef: baseline.payload.visibleMembersRef,
+            ...(baseline.payload.poolLimits ? { poolLimits: baseline.payload.poolLimits } : {}),
+            ...(baseline.payload.pools ? { baselinePools: baseline.payload.pools } : {}),
             ...(exact.read.projectRuleSupplementRef
               ? { projectRuleSupplementRef: exact.read.projectRuleSupplementRef }
               : {}),
@@ -1557,8 +1582,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       candidateVersion: 1,
       resupplements: [],
       members,
-      frozenAuthorizationScopeDigest: authorizationScopeDigest(input.authorization),
-      frozenAuthorizationContextRef: input.authorization.authorizationContextRef,
+      frozenAuthorizationScopeDigest: authorizationScopeDigest(taskAuthorization),
+      frozenAuthorizationContextRef: taskAuthorization.authorizationContextRef,
       frozenAt: this.#now().toISOString(),
     });
     const artifactId = `retrieval-review-candidate-set-${input.taskRef.reference.entityId}`;
@@ -1568,19 +1593,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       actorId: input.actorId,
       issuedAt: input.requestedAt,
       purposeCode: CANDIDATE_SET_PURPOSE_CODE_V1,
-      authorization: input.authorization,
+      authorization: taskAuthorization,
       value: candidateSet,
-      parentArtifactRefs:
-        baseline.payload.schemaVersion === "2"
-          ? [
-              baseline.resultArtifactRef,
-              ...(exact.read.projectRuleSupplementRef ? [exact.read.projectRuleSupplementRef] : []),
-              ...(exact.read.ruleFactSetRef ? [exact.read.ruleFactSetRef] : []),
-            ]
-          : [],
+      parentArtifactRefs,
       commandId: `${artifactId}:v1`,
     });
-    return { candidateSetRef, candidateSet, baselineQueryResultRef };
+    return { candidateSetRef, candidateSet, baselineQueryResultRef, taskAuthorization };
   }
 
   async #runBaselineQuery(input: {
@@ -1784,9 +1802,26 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       });
       const members: PersistedRetrievalReviewCandidate[] = [...(input.existing ?? [])];
       const known = new Set(members.map((member) => member.memberRef.reference.entityId));
+      const referenceLimit = input.payload.poolLimits?.reference;
+      if (
+        input.payload.poolLimits &&
+        Object.values(input.payload.poolLimits).reduce((total, limit) => total + limit, 0) >
+          this.#policy.maxCandidateMembers
+      )
+        throw new TypeError("RETRIEVAL_POOL_LIMITS_EXCEED_REVIEW_BUDGET");
+      let references = members.filter(
+        (member) => "source" in member && member.pool === "reference",
+      ).length;
       for (const hit of input.payload.hits) {
         if (known.has(hit.memberRef.reference.entityId)) continue;
         if (members.length >= this.#policy.maxCandidateMembers) break;
+        if (
+          referenceLimit !== undefined &&
+          (hit.pool === "reference"
+            ? references >= referenceLimit
+            : members.length - references >= this.#policy.maxCandidateMembers - referenceLimit)
+        )
+          continue;
         const fact = facts.members.find((member) =>
           sameRef(member.memberRef.reference, hit.memberRef.reference),
         );
@@ -1809,6 +1844,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         members.push({
           memberRef: hit.memberRef,
           source: hit.source,
+          ...(hit.pool === undefined ? {} : { pool: hit.pool }),
+          ...(hit.poolRank === undefined ? {} : { poolRank: hit.poolRank }),
           generationRef: hit.generationRef,
           contentDigest: hit.contentDigest,
           evidence: [...evidence],
@@ -1818,6 +1855,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
           fusionScore: hit.fusionScore,
         });
         known.add(hit.memberRef.reference.entityId);
+        if (hit.pool === "reference") references++;
       }
       if (!members.length) throw new TypeError("RETRIEVAL_CANDIDATE_SET_EMPTY");
       return members;
@@ -1995,10 +2033,22 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       );
     }
     const members = candidateSet.members
-      .filter((member) =>
-        sameRef(member.originQueryResultRef.reference, action.queryResultRef.reference),
+      .filter(
+        (member) =>
+          sameRef(member.originQueryResultRef.reference, action.queryResultRef.reference) &&
+          (!action.pool || ("source" in member && member.pool === action.pool)),
       )
       .slice(0, action.maxMembers);
+    const pools = sameRef(
+      candidateSet.baselineQueryResultRef.reference,
+      action.queryResultRef.reference,
+    )
+      ? "baselinePools" in candidateSet
+        ? candidateSet.baselinePools
+        : undefined
+      : candidateSet.resupplements.find((item) =>
+          sameRef(item.queryResultRef.reference, action.queryResultRef.reference),
+        )?.pools;
     const artifactRef = await this.#putArtifact({
       artifactId: `${resupplementArtifactIdFor(
         task.envelope.agentTaskRef.reference.entityId,
@@ -2017,6 +2067,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         candidateSetRef: action.candidateSetRef,
         candidateVersion: candidateSet.candidateVersion,
         queryResultRef: action.queryResultRef,
+        ...(pools ? { pools } : {}),
         members,
         resupplements: candidateSet.resupplements,
       }),
@@ -2049,6 +2100,20 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     }
     const candidateSet = await this.#readCandidateSet(task, action.candidateSetRef);
     await this.#assertCurrentCandidateAuthorization(task, candidateSet);
+    if (
+      Boolean(action.pool) !== (candidateSet.schemaVersion === "2" && !!candidateSet.poolLimits)
+    ) {
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_INPUT_INVALID",
+          category: "input",
+          retryable: false,
+          stage: "worker.retrieval-review.tool.resupplement.pool",
+          taskRef: task.envelope.agentTaskRef,
+          actionId: context.actionId,
+        }),
+      );
+    }
     if (candidateSet.resupplements.length >= this.#policy.maxResupplements) {
       throw new AgentRuntimeError(
         makeAgentError({
@@ -2094,6 +2159,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       candidateSetRef: action.candidateSetRef,
       supplementIntentCode: action.supplementIntentCode,
       anchorEntryIds: action.anchorEntryIds,
+      ...(action.pool ? { pool: action.pool } : {}),
       queryText: resupplementQueryTextFor({
         frozenQueryText: candidateSet.frozenQueryText,
         supplementIntentCode: action.supplementIntentCode,
@@ -2112,10 +2178,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       commandId: `${artifactId}:put`,
     });
     const requestedAt = this.#now().toISOString();
-    this.#resupplementTextByQueryId.set(queryId, intent.queryText);
-    let result: KnowledgeRetrievalResultV1;
+    this.#resupplementsByQueryId.set(queryId, intent);
+    let official: OfficialHybridResultV1;
+    let members: readonly PersistedRetrievalReviewCandidate[];
     try {
-      result = await options.retrievalService.retrieve({
+      const result = await options.retrievalService.retrieve({
         queryId,
         projectId: task.envelope.projectId,
         actorId: task.envelope.actorId,
@@ -2135,35 +2202,41 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
           retrievalPolicyRef: candidateSet.retrievalPolicyRef,
         },
       } as KnowledgeRetrievalQueryV1);
+      if (result.kind !== "succeeded") {
+        // 未确认外部效果不盲重试：保留意图工件并交回 C08 终态收口。
+        return {
+          observationArtifactRef: intentArtifactRef,
+          effect: "uncertain",
+          usage: { supplementarySearches: 1 },
+        };
+      }
+      official = await this.readOfficialHybrid({
+        projectId: task.envelope.projectId,
+        actorId: task.envelope.actorId,
+        requestedAt,
+        queryId,
+        expectedQueryResultRef: result.result.knowledgeQueryResultRef,
+        authorization: task.envelope.authorization,
+      });
+      if (
+        action.pool &&
+        (official.payload.schemaVersion !== "2" || official.payload.requestedPool !== action.pool)
+      )
+        throw new TypeError("RETRIEVAL_RESUPPLEMENT_POOL_DRIFT");
+      members = await this.#freezeMembers({
+        projectId: task.envelope.projectId,
+        actorId: task.envelope.actorId,
+        requestedAt,
+        authorization: task.envelope.authorization,
+        originQueryResultRef: official.knowledgeQueryResultRef,
+        origin: "resupplement",
+        payload: official.payload,
+        existing: candidateSet.members,
+      });
     } finally {
-      this.#resupplementTextByQueryId.delete(queryId);
+      this.#resupplementsByQueryId.delete(queryId);
     }
-    if (result.kind !== "succeeded") {
-      // 未确认外部效果不盲重试：保留意图工件并交回 C08 终态收口。
-      return {
-        observationArtifactRef: intentArtifactRef,
-        effect: "uncertain",
-        usage: { supplementarySearches: 1 },
-      };
-    }
-    const official = await this.readOfficialHybrid({
-      projectId: task.envelope.projectId,
-      actorId: task.envelope.actorId,
-      requestedAt,
-      queryId,
-      expectedQueryResultRef: result.result.knowledgeQueryResultRef,
-      authorization: task.envelope.authorization,
-    });
-    const members = await this.#freezeMembers({
-      projectId: task.envelope.projectId,
-      actorId: task.envelope.actorId,
-      requestedAt,
-      authorization: task.envelope.authorization,
-      originQueryResultRef: official.knowledgeQueryResultRef,
-      origin: "resupplement",
-      payload: official.payload,
-      existing: candidateSet.members,
-    });
+    const pools = official.payload.schemaVersion === "2" ? official.payload.pools : undefined;
     const resupplement: RetrievalReviewResupplementV1 = {
       resupplementRef: {
         entityId: `retrieval-resupplement:${queryId}`,
@@ -2175,6 +2248,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       supplementIntentCode: action.supplementIntentCode,
       anchorEntryIds: action.anchorEntryIds,
       addedMemberCount: Math.max(0, members.length - candidateSet.members.length),
+      ...(action.pool ? { pool: action.pool } : {}),
+      ...(pools ? { pools } : {}),
     };
     const nextCandidateSet = PersistedRetrievalReviewCandidateSetSchema.parse({
       ...candidateSet,
@@ -2212,6 +2287,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         candidateSetRef: nextArtifactRef,
         candidateVersion: nextCandidateSet.candidateVersion,
         queryResultRef: official.knowledgeQueryResultRef,
+        ...(pools ? { pools } : {}),
         members: nextCandidateSet.members,
         resupplements: nextCandidateSet.resupplements,
       }),
@@ -2699,7 +2775,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         PersistedReviewedRetrievalMemberSchema.parse({
           memberRef: member.memberRef,
           ...("source" in member
-            ? { source: member.source, generationRef: member.generationRef }
+            ? {
+                source: member.source,
+                generationRef: member.generationRef,
+                ...(member.pool === undefined ? {} : { pool: member.pool }),
+                ...(member.poolRank === undefined ? {} : { poolRank: member.poolRank }),
+              }
             : {
                 sourceKind: member.sourceKind,
                 sourceReleaseRef: member.sourceReleaseRef,
@@ -3085,7 +3166,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     const forceDependencies = relationshipPayload.dependencyEdges.filter(
       (edge) => edge.relationType === "受力依赖关系",
     );
-    const incomplete = (blockerKind: string, blockerRef: ContractReferenceV1) =>
+    const incomplete = (
+      blockerKind: string,
+      blockerRef: ContractReferenceV1,
+      workItemRef?: AssembleModelContextInputV1["workItemRef"],
+    ) =>
       new IdentificationContextError(
         blocked({
           causalRunId: input.reviewTaskRef.reference.entityId,
@@ -3093,18 +3178,35 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
           blockerKind,
           blockerRef,
         }),
+        workItemRef,
       );
     if (forceDependencies.length === 0) {
-      throw incomplete("force-dependency-missing", relationshipRow.knowledgeQueryResultRef);
+      throw incomplete(
+        "force-dependency-missing",
+        relationshipRow.knowledgeQueryResultRef,
+        input.workItemRef,
+      );
     }
     if (relationshipPayload.currentNode.stateParameters.length === 0) {
-      throw incomplete("state-parameters-missing", relationshipRow.knowledgeQueryResultRef);
+      throw incomplete(
+        "state-parameters-missing",
+        relationshipRow.knowledgeQueryResultRef,
+        input.workItemRef,
+      );
     }
     if (relationshipPayload.mechanisms.length === 0) {
-      throw incomplete("mechanism-missing", relationshipRow.knowledgeQueryResultRef);
+      throw incomplete(
+        "mechanism-missing",
+        relationshipRow.knowledgeQueryResultRef,
+        input.workItemRef,
+      );
     }
     if (reviewedSet.selectedMembers.length === 0) {
-      throw incomplete("retrieval-evidence-missing", reviewedRow.retrievalArtifactSetRef);
+      throw incomplete(
+        "retrieval-evidence-missing",
+        reviewedRow.retrievalArtifactSetRef,
+        input.workItemRef,
+      );
     }
     const requestDigest = sha256CanonicalJson({
       workItemRef: input.workItemRef,
@@ -3166,6 +3268,8 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         retrievalEvidence.push({
           memberRef: member.memberRef,
           source: member.source,
+          ...(member.pool === undefined ? {} : { pool: member.pool }),
+          ...(member.poolRank === undefined ? {} : { poolRank: member.poolRank }),
           generationRef: member.generationRef,
           text: fact.text,
           evidence: member.evidence,
@@ -3358,6 +3462,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
 }
 
 export interface PrepareRetrievalReviewInputV1 {
+  readonly taskCommandId: string;
   readonly projectId: string;
   readonly actorId: string;
   readonly requestedAt: string;
@@ -3374,6 +3479,7 @@ export interface PrepareRetrievalReviewInputV1 {
 }
 
 export interface PrepareRetrievalReviewResultV1 {
+  readonly taskAuthorization: AuthorizationContextV1;
   readonly candidateSetRef: ArtifactRefV1;
   readonly candidateSet: PersistedRetrievalReviewCandidateSet;
   readonly baselineQueryResultRef: KnowledgeQueryResultRefV1;

@@ -268,6 +268,8 @@ export type MonitoringImportRequestV1 = z.infer<typeof MonitoringImportRequestV1
 
 export const MonitoringPreparedSeriesSetupV1Schema = MonitoringSeriesSetupV1Schema.omit({
   baseline: true,
+}).extend({
+  sourceValueKind: z.enum(["reading", "cumulative"]).optional(),
 });
 export type MonitoringPreparedSeriesSetupV1 = z.infer<typeof MonitoringPreparedSeriesSetupV1Schema>;
 export const MonitoringPreparedImportRequestV1Schema = z.strictObject({

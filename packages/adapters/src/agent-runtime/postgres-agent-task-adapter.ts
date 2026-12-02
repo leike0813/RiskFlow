@@ -97,6 +97,7 @@ import {
   isAuthorizationSubset,
   type LocalIdentityAccessV1,
   type MaterialAccessDecisionV1,
+  type MaterialAccessRequirementV1,
 } from "@riskflow/core/access";
 import {
   ArtifactRefV1Schema,
@@ -708,10 +709,11 @@ export class PostgresAgentTaskAdapter
     task: AgentTaskSnapshotV1,
     artifactRef: AgentTaskActionV1["intentArtifactRef"],
     purposeCode: string,
-    authorization: AgentTaskEnvelopeV1["authorization"] = task.envelope.authorization,
+    commandAuthorization?: AgentTaskEnvelopeV1["authorization"],
     requiredCapability?: AgentTaskEnvelopeV1["authorization"]["grantedCapabilities"][number],
     materialAccessDecisions?: readonly MaterialAccessDecisionV1[],
   ): Promise<void> {
+    const authorization = commandAuthorization ?? task.envelope.authorization;
     const capability = requiredCapability ?? authorization.grantedCapabilities[0];
     if (capability === undefined)
       throw new AgentRuntimeError(
@@ -722,17 +724,57 @@ export class PostgresAgentTaskAdapter
           taskRef: task.envelope.agentTaskRef,
         }),
       );
-    await this.#referenceGuard.assertUsable(context, {
-      schemaVersion: "1",
-      artifactRef: ArtifactRefV1Schema.parse(artifactRef),
-      projectId: task.envelope.projectId,
-      purposeCode,
-      requiredCapability: capability,
-      authorization,
-      ...(materialAccessDecisions === undefined || materialAccessDecisions.length === 0
-        ? {}
-        : { materialAccessDecisions: [...materialAccessDecisions] }),
-    });
+    await this.#referenceGuard.assertUsable(
+      context,
+      {
+        schemaVersion: "1",
+        artifactRef: ArtifactRefV1Schema.parse(artifactRef),
+        projectId: task.envelope.projectId,
+        purposeCode,
+        requiredCapability: capability,
+        authorization,
+        ...(materialAccessDecisions === undefined || materialAccessDecisions.length === 0
+          ? {}
+          : { materialAccessDecisions: [...materialAccessDecisions] }),
+      },
+      commandAuthorization
+        ? undefined
+        : (requirements) =>
+            this.#authorizeArtifactMaterials(
+              requirements,
+              authorization.actorId,
+              task.envelope.commandId,
+            ),
+    );
+  }
+
+  async #authorizeArtifactMaterials(
+    requirements: readonly MaterialAccessRequirementV1[],
+    actorId: string,
+    invocationId: string,
+  ): Promise<MaterialAccessDecisionV1[]> {
+    const decisions: MaterialAccessDecisionV1[] = [];
+    for (const requirement of requirements) {
+      if (!this.#authorization?.authorizeMaterialBusinessAction)
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_AUTHORIZATION_DENIED",
+            category: "authorization",
+            stage: "artifact.reference.material",
+          }),
+        );
+      decisions.push(
+        await this.#authorization.authorizeMaterialBusinessAction({
+          principal: { actorId },
+          ownerScope: requirement.ownerScope,
+          capability: "material-library.read",
+          materialIds: requirement.materialIds,
+          requestedArtifactRefs: requirement.artifactRefs,
+          invocationId,
+        }),
+      );
+    }
+    return decisions;
   }
 
   async #readJsonArtifact(
@@ -2171,13 +2213,18 @@ export class PostgresAgentTaskAdapter
     command: AtomicCommandV1,
     operation: (context: TransactionContextV1) => Promise<AtomicCommitV1>,
   ) {
-    let domainFailure: AgentRuntimeError | undefined;
+    let domainFailure: AgentRuntimeError | AccessServiceError | ArtifactStoreError | undefined;
     try {
       return await this.#transactionUnit.execute(command, async (context) => {
         try {
           return await operation(context);
         } catch (error) {
-          if (error instanceof AgentRuntimeError) domainFailure = error;
+          if (
+            error instanceof AgentRuntimeError ||
+            error instanceof AccessServiceError ||
+            error instanceof ArtifactStoreError
+          )
+            domainFailure = error;
           throw error;
         }
       });
@@ -2440,7 +2487,7 @@ export class PostgresAgentTaskAdapter
           ? valid.payload.resumeEvidenceRef
           : DiagnosticArtifactRefV1Schema.parse(evidence?.artifactRef);
       let evidenceAuthorization = valid.authorization;
-      const materialAccessDecisions: MaterialAccessDecisionV1[] = [];
+      let materialAccessDecisions: MaterialAccessDecisionV1[] = [];
       if (evidence) {
         const access = this.#authorization;
         if (access?.authorizeBusinessAction) {
@@ -2464,26 +2511,11 @@ export class PostgresAgentTaskAdapter
             );
           evidenceAuthorization = decision.context;
         }
-        for (const requirement of evidence.manifest.access.materialAccessRequirements ?? []) {
-          if (!access?.authorizeMaterialBusinessAction)
-            throw new AgentRuntimeError(
-              makeAgentError({
-                code: "AGENT_AUTHORIZATION_DENIED",
-                category: "authorization",
-                stage: "resume.rule-facts.material",
-              }),
-            );
-          materialAccessDecisions.push(
-            await access.authorizeMaterialBusinessAction({
-              principal: { actorId: valid.actorId },
-              ownerScope: requirement.ownerScope,
-              capability: "material-library.read",
-              materialIds: requirement.materialIds,
-              requestedArtifactRefs: requirement.artifactRefs,
-              invocationId: `${valid.commandId}:evidence`,
-            }),
-          );
-        }
+        materialAccessDecisions = await this.#authorizeArtifactMaterials(
+          evidence.manifest.access.materialAccessRequirements ?? [],
+          valid.actorId,
+          `${valid.commandId}:evidence`,
+        );
       }
       const atomic = commandFor({
         kind: "agent-task.resume-task",

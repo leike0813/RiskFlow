@@ -648,7 +648,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
     const transforms = new Map<string, MonitoringMeasurementTransformV1>();
     for (const group of groups.values()) {
       const baseline = baselines.get(group.pointId);
-      if (!baseline) continue;
+      if (!baseline || group.sourceValueKind === "cumulative") continue;
       transforms.set(group.pointId, {
         kind: "baseline-difference",
         baselineValue: baseline.value,
@@ -699,7 +699,12 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
             correctionIds: row.correctionIds,
             ...(baseline ? { baseline } : {}),
           },
-          evidenceReferences: this.#originEvidence(sources, row.origins),
+          evidenceReferences: this.#originEvidence(
+            sources,
+            baseline && group.sourceValueKind === "cumulative"
+              ? [...row.origins, ...baseline.origins]
+              : row.origins,
+          ),
         });
         if (Date.parse(sample.sampledAt) < Date.parse(group.validFrom))
           throw invalid("effective-period");

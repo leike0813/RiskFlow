@@ -378,7 +378,10 @@ describe("monitoring workspace action boundaries", () => {
   );
 });
 
-const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
+const preparedWorkspace = (
+  status: "queued" | "failed" = "queued",
+  sourceValueKind?: "cumulative",
+) => {
   const observation = ["sample-1", "SUP-01", at, 6199.2, "mm", "2030-01-02T00:00:00Z", "待复核"];
   const baseline = ["base-1", "SUP-01", at, 6200, "mm", "2030-01-02T00:00:00Z", "基准"];
   const mapped = table([observation, baseline]);
@@ -484,7 +487,7 @@ const preparedWorkspace = (status: "queued" | "failed" = "queued") => {
   };
   const preparedInput = {
     workspaceRef,
-    groups: [group],
+    groups: [{ ...group, ...(sourceValueKind && { sourceValueKind }) }],
     excludedPointIds: [],
   };
   const row = {
@@ -683,6 +686,32 @@ const syntheticFileEvidence = (reference: EvidenceReference): EvidenceReferenceV
 };
 
 describe("monitoring prepared import", () => {
+  it("keeps cumulative values and baseline evidence through preview and delivery", async () => {
+    const { service, options, preparedInput, prepared } = preparedWorkspace("queued", "cumulative");
+    const response = await service.read({
+      projectId: "project",
+      sessionToken: "token",
+      queryId: "cumulative-preview",
+      requestedAt: at,
+      payload: { kind: "preview-prepared", input: preparedInput },
+    });
+    expect(response.result).toMatchObject({ valid: true, rows: [{ canonicalValue: 6199.2 }] });
+    await service.runOnce();
+    const revision = options.monitoring.reviseSeries.mock.calls[0]![0];
+    expect(revision).not.toHaveProperty("measurementTransform");
+    const command = options.monitoring.registerDelivery.mock.calls[0]![0] as {
+      delivery: NormalizedMonitoringDeliveryV1;
+    };
+    const [sample] = command.delivery.observations;
+    expect(sample).toMatchObject({
+      value: 6199.2,
+      sourceProvenance: { baseline: prepared.baselines[0] },
+    });
+    expect(sample?.evidenceReferences.map((entry) => entry.locator.sourceSegmentId)).toEqual([
+      "source-chapter-row_2",
+      "source-chapter-row_3",
+    ]);
+  });
   it("previews the canonical measurement before committing the prepared import", async () => {
     const { service, preparedInput } = preparedWorkspace();
     const response = await service.read({

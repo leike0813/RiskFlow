@@ -6430,6 +6430,7 @@ export const startBusinessBrowserServer = async ({
     };
     const factSources = (authorize) =>
       createDeploymentIdentificationRuleFactSourcesV1({
+        readArtifactManifest: materialFoundation.readArtifactManifest,
         inputSnapshots: graphAdapter,
         preparationReader: new PostgresIdentificationPreparationKnowledgeReader({
           narrowRead: { preparationRead: cleaning.store, engineeringData: registry },

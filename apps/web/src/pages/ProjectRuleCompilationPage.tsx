@@ -15,13 +15,18 @@ import {
   type RuleClauseV1,
 } from "@riskflow/contracts/project-rules";
 import type { EvidenceReferenceV2, VersionReference } from "@riskflow/contracts/common";
-import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { ProcessModelReleaseRefV1 } from "@riskflow/contracts/ports";
 import { useEngineering, useProjectPath } from "../api/engineering";
 import {
+  currentSpatialRevisionByScope,
   readEngineeringWorkspaceContext,
   listEngineeringWorkspaceSpatialRevisions,
+  spatialRevisionSelectionLabel,
+  type SpatialBusinessRevisionView,
 } from "../api/engineeringWorkspace";
+import { useWorkspaceDirectory, WorkspacePageMore } from "./project/ProjectMembershipForm";
 import { readCurrentReleaseSet, readKnowledgeRelease } from "../api/operations";
+import type { GovernanceReleaseView } from "../api/operations";
 import {
   prepareRuleCompilation,
   readRuleCompilation,
@@ -47,6 +52,27 @@ type CompilationLabels = {
 };
 const scopeNames = (ids: readonly string[], labels: CompilationLabels) =>
   ids.map((id) => labels.scopes?.[id] ?? "范围名称暂不可读").join("、");
+const frozenScopeLabel = (scope: ProjectRuleScopeV1, labels: CompilationLabels) =>
+  labels.scopes?.[scope.scopeId] ??
+  `${scope.spatialScopeRefs.map((ref) => text(ref.reference)).join("、")} · ${scope.processNodeIds.join("、")}`;
+export const frozenProcessNodeLabel = (
+  nodeId: string,
+  processModelReleaseRef: ProcessModelReleaseRefV1 | undefined,
+  release: Pick<GovernanceReleaseView, "releaseRef" | "definitionType" | "body"> | undefined,
+) => {
+  if (
+    processModelReleaseRef &&
+    release?.definitionType === "process-model" &&
+    release.body.definitionType === "process-model" &&
+    text(release.releaseRef.reference) === text(processModelReleaseRef.reference)
+  ) {
+    const name = release.body.nodes.find((node) => node.nodeId === nodeId)?.processKind;
+    if (name) return name;
+  }
+  return processModelReleaseRef
+    ? `${nodeId}（工序模型 ${text(processModelReleaseRef.reference)}）`
+    : nodeId;
+};
 const sourceNames = (ids: readonly string[], labels: CompilationLabels) =>
   ids.map((id) => labels.sources?.[id] ?? "资料名称暂不可读").join("、");
 const INPUT_TYPE_LABELS: Record<string, string> = {
@@ -346,7 +372,7 @@ function expressionText(expression: RuleExpressionV1, inputs: Record<string, str
 function targetText(target: RuleRuntimeTargetV1): string {
   if (target.kind === "monitoring-point") return "测点名称暂不可读";
   if (target.kind === "risk-event") return "风险事件名称暂不可读";
-  const node = "工序名称暂不可读";
+  const node = `${target.nodeId}（工序模型 ${text(target.processModelReleaseRef.reference)}）`;
   return target.kind === "equipment"
     ? `${node} · ${target.equipment}`
     : target.kind === "structural-component"
@@ -923,7 +949,7 @@ export function CompilationDiffBody({
       return (
         entry[side] && (
           <div>
-            {scopeNames([entry[side].scopeId], sideLabels)} · 工序名称暂不可读 ·{" "}
+            {frozenScopeLabel(entry[side], sideLabels)} ·{" "}
             {entry[side].purposes
               .map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label)
               .join("、")}
@@ -1092,7 +1118,6 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const [tick, setTick] = useState(0);
   const [prepareMode, setPrepareMode] = useState<"new" | "revision">();
   const [scopeIds, setScopeIds] = useState<string[]>([]);
-  const [selectedSpatialScopes, setSelectedSpatialScopes] = useState<SpatialScopeRefV1[]>([]);
   const [nodeIds, setNodeIds] = useState<string[]>([]);
   const [purposes, setPurposes] = useState<ProjectRuleScopeV1["purposes"]>([
     "identification-constraint",
@@ -1251,16 +1276,26 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const scopeLabelsRead = useSystemRead(
     async (signal) => {
       if (!target || !headerData) return undefined;
-      const [scopes, spaces] = await Promise.all([
+      const [scopes, spaces, process] = await Promise.all([
         readRuleCompilation(
           projectId,
           { kind: "read-draft", ...target, section: "scopes", limit: 50 },
           signal,
         ),
         listEngineeringWorkspaceSpatialRevisions(projectId, headerData.projectRevisionRef, signal),
+        headerData.processModelReleaseRef
+          ? readKnowledgeRelease(
+              projectId,
+              {
+                kind: "knowledge-release",
+                reference: headerData.processModelReleaseRef.reference,
+              },
+              signal,
+            ).catch(() => undefined)
+          : Promise.resolve(undefined),
       ]);
       const names = Object.fromEntries(
-        spaces.items.map((space) => [space.spatialScopeRef.reference.entityId, space.name]),
+        spaces.items.map((space) => [text(space.spatialScopeRef.reference), space.name]),
       );
       return {
         draftRef: target.draftRef,
@@ -1269,9 +1304,13 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             ? Object.fromEntries(
                 scopes.data.items.map((scope) => [
                   scope.scopeId,
-                  scope.spatialScopeRefs
-                    .map((ref) => names[ref.reference.entityId] ?? "范围名称暂不可读")
-                    .join("、"),
+                  `${scope.spatialScopeRefs
+                    .map((ref) => names[text(ref.reference)] ?? text(ref.reference))
+                    .join("、")} · ${scope.processNodeIds
+                    .map((id) =>
+                      frozenProcessNodeLabel(id, headerData.processModelReleaseRef, process),
+                    )
+                    .join("、")}`,
                 ]),
               )
             : {},
@@ -1284,6 +1323,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       draftRef?.versionId,
       headerData?.projectRevisionRef.reference.entityId,
       headerData?.projectRevisionRef.reference.versionId,
+      headerData?.processModelReleaseRef?.reference.entityId,
+      headerData?.processModelReleaseRef?.reference.versionId,
       tick,
     ],
   );
@@ -1402,23 +1443,44 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       const processRef = releaseSet.find(
         (member) => member.definitionType === "process-model",
       )?.releaseRef;
-      const [scopes, process] = await Promise.all([
-        context.project
-          ? listEngineeringWorkspaceSpatialRevisions(
-              projectId,
-              context.project.projectRevisionRef,
-              signal,
-              { ...(params.get("scopeCursor") ? { cursor: params.get("scopeCursor")! } : {}) },
-            )
-          : Promise.resolve(undefined),
-        processRef
-          ? readKnowledgeRelease(projectId, processRef, signal)
-          : Promise.resolve(undefined),
-      ]);
-      return { context, scopes, process, references };
+      const process = processRef
+        ? await readKnowledgeRelease(projectId, processRef, signal)
+        : undefined;
+      return {
+        context,
+        process,
+        processModelReleaseRef: processRef
+          ? { kind: "process-model-release" as const, reference: processRef.reference }
+          : undefined,
+        references,
+      };
     },
-    [projectId, prepareMode, params.get("referenceCursor"), params.get("scopeCursor")],
+    [projectId, prepareMode, params.get("referenceCursor")],
   );
+  const preparingRevision =
+    preparation.state.kind === "ready"
+      ? preparation.state.value?.context.project?.projectRevisionRef
+      : undefined;
+  const spatialDirectory = useWorkspaceDirectory<SpatialBusinessRevisionView>(
+    (id, signal, cursor) =>
+      preparingRevision && prepareMode
+        ? listEngineeringWorkspaceSpatialRevisions(
+            id,
+            preparingRevision,
+            signal,
+            cursor ? { cursor } : {},
+          )
+        : Promise.resolve({ items: [] }),
+    [projectId, prepareMode, preparingRevision?.reference.versionId],
+  );
+  const currentSpaces = [
+    ...currentSpatialRevisionByScope(
+      spatialDirectory.state.kind === "ready" ? spatialDirectory.state.value : [],
+    ).values(),
+  ].filter((space) => space.status === "active");
+  const selectedSpatialScopes = currentSpaces
+    .filter((space) => scopeIds.includes(text(space.spatialScopeRef.reference)))
+    .map((space) => space.spatialScopeRef);
   const scopePage = useSystemRead(
     (signal) =>
       showConfirm && target
@@ -1505,7 +1567,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         ? {
             scopes: command.action.availableScopes.map(
               (scope) =>
-                `${scopeNames([scope.scopeId], labels)} · ${scope.purposes.map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label).join("、")}`,
+                `${frozenScopeLabel(scope, labels)} · ${scope.purposes.map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label).join("、")}`,
             ),
           }
         : {}),
@@ -1554,7 +1616,6 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             disabled={list.state.kind !== "ready"}
             onClick={() => {
               setScopeIds([]);
-              setSelectedSpatialScopes([]);
               setNodeIds([]);
               setReferenceIds([]);
               setSupplement("");
@@ -1824,7 +1885,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                 ) : value.data.section === "scopes" ? (
                   value.data.items.map((scope) => (
                     <section key={scope.scopeId}>
-                      {scopeNames([scope.scopeId], labels)} · 工序名称暂不可读 ·{" "}
+                      {frozenScopeLabel(scope, labels)} ·{" "}
                       {scope.purposes
                         .map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label)
                         .join("、")}
@@ -2005,48 +2066,21 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   <Select
                     mode="multiple"
                     value={scopeIds}
-                    onChange={(ids: string[]) => {
-                      setScopeIds(ids);
-                      setSelectedSpatialScopes((current) => [
-                        ...current.filter((ref) => ids.includes(ref.reference.entityId)),
-                        ...(value.scopes?.items ?? [])
-                          .filter(
-                            (scope) =>
-                              ids.includes(scope.spatialScopeRef.reference.entityId) &&
-                              !current.some(
-                                (ref) =>
-                                  ref.reference.entityId ===
-                                  scope.spatialScopeRef.reference.entityId,
-                              ),
-                          )
-                          .map((scope) => scope.spatialScopeRef),
-                      ]);
-                    }}
+                    onChange={setScopeIds}
                     aria-label="空间范围"
-                    options={
-                      value.scopes?.items
-                        .filter((scope) => scope.status === "active")
-                        .map((scope) => ({
-                          value: scope.spatialScopeRef.reference.entityId,
-                          label: scope.name,
-                        })) ?? []
-                    }
+                    options={currentSpaces.map((scope) => ({
+                      value: text(scope.spatialScopeRef.reference),
+                      label: spatialRevisionSelectionLabel(scope),
+                    }))}
                   />
                 </label>
-                <Space>
-                  <Button
-                    disabled={!params.get("scopeCursor")}
-                    onClick={() => update({ scopeCursor: undefined })}
-                  >
-                    范围开头
-                  </Button>
-                  <Button
-                    disabled={!value.scopes?.nextCursor}
-                    onClick={() => update({ scopeCursor: value.scopes?.nextCursor })}
-                  >
-                    下一批范围
-                  </Button>
-                </Space>
+                <WorkspacePageMore
+                  nextCursor={spatialDirectory.nextCursor}
+                  loading={spatialDirectory.loadingMore}
+                  error={spatialDirectory.moreError}
+                  onLoad={spatialDirectory.loadMore}
+                  label="加载更多区段"
+                />
                 <label>
                   工序
                   <Select
@@ -2064,6 +2098,9 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     }
                   />
                 </label>
+                {value.processModelReleaseRef && (
+                  <p>工序模型发布 {text(value.processModelReleaseRef.reference)}</p>
+                )}
                 <label>
                   规则用途
                   <Select
@@ -2121,7 +2158,10 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
                   availability={
                     confirmationScope &&
+                    value.processModelReleaseRef &&
+                    value.process &&
                     scopeIds.length &&
+                    selectedSpatialScopes.length === scopeIds.length &&
                     nodeIds.length &&
                     purposes.length &&
                     (prepareMode === "new" || (session && reason.trim()))
@@ -2152,6 +2192,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     )
                       throw new Error("SELECTION_REQUIRED");
                     const selection = RuleCompilationSelectionV1Schema.parse({
+                      processModelReleaseRef: value.processModelReleaseRef,
                       scopes,
                       selectedReferenceMaterialIds: referenceIds,
                       ...(supplement.trim()
@@ -2185,7 +2226,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                               : "编制会话",
                         scopes: selectedSpatialScopes.map(
                           (ref) =>
-                            `${value.scopes?.items.find((item) => item.spatialScopeRef.reference.entityId === ref.reference.entityId)?.name ?? "范围名称暂不可读"} · ${nodeIds.map((id) => (value.process?.body.definitionType === "process-model" ? (value.process.body.nodes.find((node) => node.nodeId === id)?.processKind ?? "工序名称暂不可读") : "工序名称暂不可读")).join("、")} · ${purposes.map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label).join("、")}`,
+                            `${currentSpaces.find((item) => text(item.spatialScopeRef.reference) === text(ref.reference))?.name ?? text(ref.reference)} · ${nodeIds.map((id) => (value.process?.body.definitionType === "process-model" ? (value.process.body.nodes.find((node) => node.nodeId === id)?.processKind ?? id) : id)).join("、")} · ${purposes.map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label).join("、")}`,
                         ),
                       },
                     );
@@ -2210,6 +2251,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         footer={null}
         onCancel={() => setShowConfirm(false)}
       >
+        {draftRef && <p>草稿修订 {draftRef.versionId}</p>}
         <SystemReadView title="发布范围" state={scopePage.state} onRetry={scopePage.reload}>
           {(value) =>
             value?.kind === "draft" &&
@@ -2225,7 +2267,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   }}
                   options={value.data.items.map((scope) => ({
                     value: scope.scopeId,
-                    label: `${scopeNames([scope.scopeId], labels)} · 工序名称暂不可读`,
+                    label: frozenScopeLabel(scope, labels),
                     disabled: revision?.readyScopeIds?.includes(scope.scopeId) === false,
                   }))}
                 />

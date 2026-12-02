@@ -315,6 +315,7 @@ export interface IdentificationGraphPortsV1 {
     resolveExact(input: {
       readonly projectId: string;
       readonly runRef?: WorkflowRunRefV1;
+      readonly identificationPolicySetRef?: PersistedIdentificationInputSnapshot["identificationPolicySetRef"];
       readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
       readonly requiredAt: string;
       readonly asOfRecordedAt: string;
@@ -858,28 +859,47 @@ const commitStage = async (
   return artifactRefs;
 };
 
-export const readCursor = async (input: {
+const readRegisteredCursor = (input: {
   readonly ports: IdentificationGraphPortsV1;
   readonly run: IdentificationGraphRunContextV1;
-}): Promise<IdentificationGraphRunStateV1 | undefined> => {
-  const latest = await input.ports.registrationStore.readLatestRunState({
+}): ReturnType<IdentificationGraphPortsV1["registrationStore"]["readLatestRunState"]> =>
+  input.ports.registrationStore.readLatestRunState({
     projectId: input.run.projectId,
     runId: input.run.runRef.reference.entityId,
     actorId: input.run.actorId,
     authorization: input.run.authorization,
     requestedAt: input.run.issuedAt,
   });
-  return latest?.state;
-};
+
+export const readCursor = async (
+  input: Parameters<typeof readRegisteredCursor>[0],
+): Promise<IdentificationGraphRunStateV1 | undefined> => (await readRegisteredCursor(input))?.state;
 
 const readStageCursor = async (
   input: Parameters<typeof readCursor>[0],
 ): Promise<IdentificationGraphRunStateV1 | undefined> => {
-  const cursor = await readCursor(input);
+  const registered = await readRegisteredCursor(input);
+  if (!registered) return undefined;
+  const cursor = registered.state;
   if (
-    cursor?.status === "cancelled" ||
-    cursor?.status === "completed" ||
-    cursor?.status === "terminal-failure"
+    cursor.stage === "I3" &&
+    cursor.status === "waiting" &&
+    cursor.lastWaitingRef?.kind === "retrieval-review-agent" &&
+    registered.row.authorizationScopeDigest !== authorizationScopeDigest(input.run.authorization)
+  )
+    fail(
+      graphError({
+        code: "AUTHORIZATION_DENIED",
+        stage: "I3",
+        detailCode: "waiting-task-binding-mismatch",
+        retryable: false,
+        occurredAt: input.ports.now().toISOString(),
+      }),
+    );
+  if (
+    cursor.status === "cancelled" ||
+    cursor.status === "completed" ||
+    cursor.status === "terminal-failure"
   ) {
     fail(
       graphError({
@@ -1321,6 +1341,7 @@ export const readFrozenPolicyForRun = async (input: {
   const policySet = await ports.policyProvider.resolveExact({
     projectId: run.projectId,
     runRef: run.runRef,
+    identificationPolicySetRef: snapshot.identificationPolicySetRef,
     preparationSnapshotRef: snapshot.preparationSnapshotRef,
     requiredAt: run.validAt,
     asOfRecordedAt: run.issuedAt,
@@ -2147,9 +2168,10 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       });
   }
   const refs = await resolveReviewAgentRefs({ ports });
+  const taskCommandId = actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`);
   const taskRef = retrievalReviewTaskRefFor({
     projectId: run.projectId,
-    idempotencyKey: actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`),
+    idempotencyKey: taskCommandId,
     refs,
   });
   if (cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent") {
@@ -2164,9 +2186,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       task.envelope.actorId !== run.actorId ||
       !isDeepStrictEqual(task.envelope.agentTaskRef, taskRef) ||
       !isDeepStrictEqual(task.state.agentTaskRef, taskRef) ||
-      !isDeepStrictEqual(task.envelope.parentRunRef, run.runRef) ||
-      authorizationScopeDigest(task.envelope.authorization) !==
-        authorizationScopeDigest(run.authorization)
+      !isDeepStrictEqual(task.envelope.parentRunRef, run.runRef)
     ) {
       fail(
         graphError({
@@ -2183,9 +2203,10 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       ports,
       run,
       branch: "agent-task.start-task",
-      invocationId: actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`),
+      invocationId: taskCommandId,
     });
     const prepared = await ports.contextService.prepareReview({
+      taskCommandId,
       projectId: run.projectId,
       actorId: run.actorId,
       requestedAt: run.issuedAt,
@@ -2196,12 +2217,12 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
     });
     const started = await ports.agentTasks.startTask({
       kind: "start-task",
-      commandId: actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`),
-      idempotencyKey: actionIdFor(run, `I3:task:${workItemRef.reference.entityId}`),
+      commandId: taskCommandId,
+      idempotencyKey: taskCommandId,
       projectId: run.projectId,
       actorId: run.actorId,
       issuedAt: run.issuedAt,
-      authorization: taskAuthorization,
+      authorization: prepared.taskAuthorization,
       payload: {
         taskType: "retrieval-review",
         triggerMode: "embedded",
@@ -2246,7 +2267,8 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       }),
     });
   }
-  if (task.status === "terminal-failure" || task.status === "cancelled") {
+  const retrievalArtifactSetRef = task.retrievalArtifactSetRef;
+  const failWorkItem = async (failure?: IdentificationContextError["details"]) => {
     return await advance({
       ports,
       run,
@@ -2262,7 +2284,8 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
         runRef: run.runRef,
         recordedAt: occurredAt,
         stage: "I3",
-        retrievalArtifactSetRefs: [],
+        retrievalArtifactSetRefs: retrievalArtifactSetRef ? [retrievalArtifactSetRef] : [],
+        ...(failure && { failure }),
         agentTaskRefs: [taskRef],
         failedWorkItemRefs: [...cursor.failedWorkItemRefs, workItemRef],
       }),
@@ -2275,24 +2298,34 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
         failedWorkItemRefs: [...state.failedWorkItemRefs, workItemRef],
       },
     });
-  }
-  const retrievalArtifactSetRef = task.retrievalArtifactSetRef;
+  };
+  if (task.status === "terminal-failure" || task.status === "cancelled") return failWorkItem();
   if (retrievalArtifactSetRef === undefined) {
     fail(contractInvalid({ stage: "I3", detailCode: "retrieval-increment-missing", occurredAt }));
   }
-  await ports.contextService.assembleContext({
-    projectId: run.projectId,
-    actorId: run.actorId,
-    reviewTaskRef: taskRef,
-    inputSnapshotRef,
-    workItemRef,
-    authorization: await identificationAuthorizationFor({
-      ports,
-      run,
-      branch: "knowledge-modeling.relationship-context",
-      invocationId: taskRef.reference.entityId,
-    }),
+  const authorization = await identificationAuthorizationFor({
+    ports,
+    run,
+    branch: "knowledge-modeling.relationship-context",
+    invocationId: taskRef.reference.entityId,
   });
+  try {
+    await ports.contextService.assembleContext({
+      projectId: run.projectId,
+      actorId: run.actorId,
+      reviewTaskRef: taskRef,
+      inputSnapshotRef,
+      workItemRef,
+      authorization,
+    });
+  } catch (error) {
+    if (
+      error instanceof IdentificationContextError &&
+      isDeepStrictEqual(error.workItemRef, workItemRef)
+    )
+      return failWorkItem(error.details);
+    throw error;
+  }
   return await advance({
     ports,
     run,

@@ -12,7 +12,10 @@ import { clearTimeout, setTimeout } from "node:timers";
 
 import { PersistedDeploymentRetrievalDatasetSchema } from "../../../packages/adapters/dist/deployment/index.js";
 import { VersionReferenceSchema } from "../../../packages/contracts/dist/index.js";
-import { AuthorizationContextV1Schema } from "../../../packages/contracts/dist/ports/index.js";
+import {
+  AuthorizationContextV1Schema,
+  RetrievalPriorityPoolV1Schema,
+} from "../../../packages/contracts/dist/ports/index.js";
 import { MaterialAccessDecisionV1Schema } from "../../../packages/core/dist/access/index.js";
 import { EmbeddingRequestV1Schema } from "../../../packages/core/dist/model/index.js";
 import {
@@ -33,6 +36,8 @@ import {
   RetrievalIndexManifestV1Schema,
   RetrievalIndexManifestV2Schema,
   RetrievalReconciliationV1Schema,
+  queryRetrievalPriorityPools,
+  retrievalPriorityPools,
   retrievalQueryEmbeddingText,
 } from "../../../packages/core/dist/retrieval/index.js";
 
@@ -181,6 +186,7 @@ const measureQueries = async ({
   runQuery,
   leakageOf,
   reconciliation,
+  recordQuery,
 }) => {
   let authorizationLeakage = 0;
   const denseRecalls = [];
@@ -188,13 +194,15 @@ const measureQueries = async ({
   const rrfRecalls = [];
   const rrfNdcgs = [];
   const latencies = [];
+  const measuredPaths = new Set();
 
   for (const [index, query] of queries.entries()) {
     const gradeByPointId = gradeByQuery[index];
     const relevantPointIds = [...gradeByPointId.keys()];
     const vector = await embedQueryText(query);
-    const result = await runQuery(query.queryText, vector);
+    const result = await runQuery(query.queryText, vector, query);
     authorizationLeakage += leakageOf(result);
+    recordQuery?.(index, result);
     const densePointIds = result.denseRoute.map((hit) => hit.pointId);
     const bm25PointIds = result.bm25Route.map((hit) => hit.pointId);
     const fusedPointIds = result.fused.map((hit) => hit.pointId);
@@ -202,10 +210,12 @@ const measureQueries = async ({
     bm25Recalls.push(recallAtK(bm25PointIds, relevantPointIds, acceptancePolicy.topK));
     rrfRecalls.push(recallAtK(fusedPointIds, relevantPointIds, acceptancePolicy.topK));
     rrfNdcgs.push(ndcgAtK(fusedPointIds, gradeByPointId, acceptancePolicy.topK));
-    if (index !== 0) continue;
-    // p95 门固定在同一探针查询：预热不计入样本，测量轮次按策略固定。
+    const path = recordQuery ? query.referenceRequired : "legacy";
+    if (measuredPaths.has(path)) continue;
+    measuredPaths.add(path);
+    // 每条实际消费路径各取首个探针，预热不计入样本。
     for (let run = 0; run < acceptancePolicy.warmupRuns + acceptancePolicy.measuredRuns; run += 1) {
-      const probe = await runQuery(query.queryText, vector);
+      const probe = await runQuery(query.queryText, vector, query);
       authorizationLeakage += leakageOf(probe);
       if (run >= acceptancePolicy.warmupRuns) latencies.push(probe.fusedQueryDurationMs);
     }
@@ -932,7 +942,19 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       visiblePointIds,
       visibleMembersDigest,
     } = context;
+    const memberPools =
+      policy.rankingMode === "priority-pools"
+        ? retrievalPriorityPools([...memberByPointId.values()].map(({ member }) => member))
+        : undefined;
     const queries = dataset.queries;
+    const limits = policy.poolLimits;
+    if (
+      limits &&
+      (queries.some((query) => query.referenceRequired === undefined) ||
+        !queries.some((query) => query.referenceRequired === true) ||
+        !queries.some((query) => query.referenceRequired === false))
+    )
+      fail("priority-pool-benchmark-needs-both-query-paths");
     const pointIdBySource = new Map(
       [...memberByPointId.values()].map(({ member }) => [
         canonicalJson(member.source),
@@ -948,6 +970,53 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       }
       return gradeByPointId;
     });
+    const requiredByQuery = queries.map((query) =>
+      query.relevance
+        .filter((entry) => entry.required)
+        .map((entry) => pointIdBySource.get(canonicalJson(entry.source))),
+    );
+    const metricsByPool = new Map(
+      RetrievalPriorityPoolV1Schema.options.map((pool) => [
+        pool,
+        {
+          dense: [],
+          bm25: [],
+          fused: [],
+          ndcg: [],
+          covered: [],
+        },
+      ]),
+    );
+    if (limits)
+      for (const [index, query] of queries.entries()) {
+        const required = requiredByQuery[index].map((pointId) => memberPools.get(pointId));
+        if (
+          !required.some((pool) => pool === "standard" || pool === "mechanism") ||
+          required.includes("reference") !== query.referenceRequired
+        )
+          fail("priority-pool-benchmark-required-evidence-invalid");
+      }
+    const recordQuery = (index, result) => {
+      for (const [pool, samples] of metricsByPool) {
+        if (pool === "reference" && !queries[index].referenceRequired) continue;
+        const grades = new Map(
+          [...gradeByQuery[index]].filter(([id]) => memberPools.get(id) === pool),
+        );
+        if (!grades.size) continue;
+        const ids = (hits) =>
+          hits.filter((hit) => memberPools.get(hit.pointId) === pool).map((hit) => hit.pointId);
+        const relevant = [...grades.keys()];
+        const topK = limits[pool];
+        const fused = ids(result.fused);
+        samples.dense.push(recallAtK(ids(result.denseRoute), relevant, topK));
+        samples.bm25.push(recallAtK(ids(result.bm25Route), relevant, topK));
+        samples.fused.push(recallAtK(fused, relevant, topK));
+        samples.ndcg.push(ndcgAtK(fused, grades, topK));
+        const required = requiredByQuery[index].filter((id) => memberPools.get(id) === pool);
+        if (required.length)
+          samples.covered.push(Number(required.every((id) => fused.includes(id))));
+      }
+    };
 
     const leakageOf = (result) => {
       let leaked = 0;
@@ -1020,27 +1089,42 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       return [...vector];
     };
 
-    const runQuery = async (queryText, vector) => {
+    const runQuery = async (queryText, vector, query) => {
       stopIfAborted();
       let result;
       try {
-        result = RetrievalHybridQueryResultV2Schema.parse(
-          await projection.queryHybrid(
-            RetrievalHybridQueryV2Schema.parse({
-              collectionName,
-              generationRefs,
-              queryDenseVector: vector,
-              queryText,
-              policy,
-              filter: {
-                projectId: context.projectId,
-                generationRefs,
-                authorizationScopeDigest: visibleMembersDigest,
-                visiblePointIds: [...visiblePointIds],
-              },
-            }),
-          ),
-        );
+        const input = RetrievalHybridQueryV2Schema.parse({
+          collectionName,
+          generationRefs,
+          queryDenseVector: vector,
+          queryText,
+          policy,
+          filter: {
+            projectId: context.projectId,
+            generationRefs,
+            authorizationScopeDigest: visibleMembersDigest,
+            visiblePointIds: [...visiblePointIds],
+          },
+        });
+        result = memberPools
+          ? (await queryRetrievalPriorityPools(projection, input, memberPools)).result
+          : RetrievalHybridQueryResultV2Schema.parse(await projection.queryHybrid(input));
+        if (limits && query.referenceRequired) {
+          stopIfAborted();
+          const { result: reference } = await queryRetrievalPriorityPools(
+            projection,
+            input,
+            memberPools,
+            "reference",
+          );
+          result = {
+            ...result,
+            denseRoute: [...result.denseRoute, ...reference.denseRoute],
+            bm25Route: [...result.bm25Route, ...reference.bm25Route],
+            fused: [...result.fused, ...reference.fused],
+            fusedQueryDurationMs: result.fusedQueryDurationMs + reference.fusedQueryDurationMs,
+          };
+        }
       } catch {
         fail(signal.aborted ? "quality-gate-deadline-exceeded" : "projection-query-failed");
       }
@@ -1052,9 +1136,10 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
         fail("query-result-identity-mismatch");
       }
       if (
-        result.denseRoute.length === 0 ||
-        result.bm25Route.length === 0 ||
-        result.fused.length === 0
+        !memberPools &&
+        (result.denseRoute.length === 0 ||
+          result.bm25Route.length === 0 ||
+          result.fused.length === 0)
       ) {
         fail("query-route-empty");
       }
@@ -1069,10 +1154,30 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       runQuery,
       leakageOf,
       reconciliation,
+      ...(limits ? { recordQuery } : {}),
     });
+    const poolMeasurements = limits
+      ? [...metricsByPool].map(([pool, samples]) => {
+          if (!samples.covered.length) fail("priority-pool-benchmark-unlabeled-pool");
+          return {
+            pool,
+            topK: limits[pool],
+            metrics: {
+              queryCount: samples.fused.length,
+              denseRecallAt5: mean(samples.dense),
+              bm25RecallAt5: mean(samples.bm25),
+              rrfRecallAt5: mean(samples.fused),
+              rrfNdcgAt5: mean(samples.ndcg),
+            },
+            requiredCoverage: mean(samples.covered),
+            requiredQueryCount: samples.covered.length,
+          };
+        })
+      : undefined;
     const environment = environmentOf(context.serviceVersion, containerRuntime);
     return {
       policy: acceptancePolicy,
+      ...(poolMeasurements ? { poolMeasurements } : {}),
       measurements: {
         ...metrics,
         environment,
@@ -1132,6 +1237,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
         const report = evaluateRetrievalAcceptance({
           policy: measured.policy,
           measurements: measured.measurements,
+          ...(measured.poolMeasurements ? { poolMeasurements: measured.poolMeasurements } : {}),
         });
         const qualityContext = isV2
           ? {

@@ -1,3 +1,4 @@
+import type { MaterialAccessDecisionV1, MaterialAccessRequirementV1 } from "../access/index.js";
 import type { TransactionContextV1, TransactionUnitV1 } from "../persistence/index.js";
 
 import type {
@@ -44,6 +45,9 @@ export interface ArtifactReferenceGuardV1 {
   assertUsable(
     context: TransactionContextV1,
     request: ArtifactReferenceCheckRequestV1,
+    resolveMaterialAccess?: (
+      requirements: readonly MaterialAccessRequirementV1[],
+    ) => Promise<MaterialAccessDecisionV1[]>,
   ): Promise<ArtifactReferenceCheckResultV1>;
 }
 

@@ -3,17 +3,20 @@ import { TextDecoder } from "node:util";
 import { sql, type Kysely } from "kysely";
 import {
   MaterialOriginalRefV1Schema,
+  EvidenceReferenceV2Schema,
   type MaterialOriginalRefV1,
 } from "@riskflow/contracts/common";
 import {
   MaterialPublicationSourceV1Schema,
   MaterialPublicationV1Schema,
 } from "@riskflow/contracts/materials";
+import { ProjectRuleSetDocumentV1Schema } from "@riskflow/contracts/project-rules";
 import { MaterialError, type MaterialPublicationLookupV1 } from "@riskflow/core/materials";
 import type { TransactionContextV1 } from "@riskflow/core/persistence";
 
 import {
   KnowledgeGovernanceReadQueryV1Schema,
+  ContentArtifactRefV1Schema,
   DiagnosticArtifactRefV1Schema,
   ReviewDecisionRefV1Schema,
   KnowledgeReleaseRefV1Schema,
@@ -254,6 +257,8 @@ const governanceArtifactPurposeCodesV1 = (definitionType: string): readonly stri
       return [STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1];
     case "applicable-rule-set":
       return [APPLICABLE_RULE_SET_ARTIFACT_PURPOSE_CODE_V1];
+    case "project-rule-set":
+      return ["knowledge-modeling.project-rule-set"];
     case "risk-matrix":
     case "measure-library":
     case "indicator-system":
@@ -816,6 +821,8 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         case "read-definition-revision":
           return await this.#readRevision(valid);
         case "read-definition-release":
+        case "read-shareable-definition-release":
+        case "read-project-rule-set-release":
           return await this.#readRelease(valid);
         case "current-release-set":
           return await this.#currentReleaseSet(valid);
@@ -1001,7 +1008,12 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
   ): Promise<KnowledgeGovernanceReadResultV1> {
     const payload = query.payload;
-    if (payload.operation !== "read-definition-release") return denied(query.queryId);
+    if (
+      payload.operation !== "read-definition-release" &&
+      payload.operation !== "read-shareable-definition-release" &&
+      payload.operation !== "read-project-rule-set-release"
+    )
+      return denied(query.queryId);
     const target = payload.knowledgeReleaseRef.reference;
     const release = await this.#db
       .selectFrom("business.knowledge_releases")
@@ -1026,12 +1038,87 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       .where("release_id", "=", release.release_id)
       .executeTakeFirst();
     const revisionValue = parseKnowledgeRevision(revisionFromRow(revision));
+    if (revision.definition_type === "project-rule-set") {
+      if (payload.operation !== "read-project-rule-set-release") return denied(query.queryId);
+      const candidate = await this.#readArtifactText(
+        query,
+        revision.candidate_artifact_ref,
+        revision.definition_type,
+      );
+      if (candidate.kind !== "succeeded") return failedBody(query.queryId, candidate);
+      try {
+        const document = ProjectRuleSetDocumentV1Schema.parse(JSON.parse(candidate.text));
+        if (document.projectId !== query.projectId) return denied(query.queryId);
+        const evidence = document.sources.flatMap((source) =>
+          "evidence" in source ? source.evidence : [],
+        );
+        if (evidence.length > 128) return denied(query.queryId);
+        return {
+          kind: "succeeded",
+          result: {
+            kind: "read-project-rule-set-release",
+            releaseRef: releaseRefOf(release),
+            definitionRef: definitionRefOf(release),
+            definitionType: "project-rule-set",
+            candidateArtifactRef: ContentArtifactRefV1Schema.parse(revision.candidate_artifact_ref),
+            candidateEvidenceReferences: evidence,
+          },
+        };
+      } catch {
+        return failed(governanceError("UNSUPPORTED_CONTRACT", query.queryId));
+      }
+    }
+    if (payload.operation === "read-project-rule-set-release") return denied(query.queryId);
+    const shareable = payload.operation === "read-shareable-definition-release";
+    const candidate = shareable
+      ? await this.#readArtifactText(
+          query,
+          revision.candidate_artifact_ref,
+          revision.definition_type,
+        )
+      : undefined;
+    if (candidate && candidate.kind !== "succeeded") return failedBody(query.queryId, candidate);
     const body = await this.#readBody(
       query,
       revision.definition_type,
       revision.candidate_artifact_ref,
+      candidate?.kind === "succeeded" ? candidate.text : undefined,
     );
     if (body.kind !== "succeeded") return failedBody(query.queryId, body);
+    if (candidate?.kind === "succeeded") {
+      let candidateDocument: {
+        sources?: readonly { evidence?: readonly unknown[] }[];
+        document?: { sources?: readonly { evidence?: readonly unknown[] }[] };
+      };
+      try {
+        candidateDocument = JSON.parse(candidate.text) as typeof candidateDocument;
+      } catch {
+        candidateDocument = {};
+      }
+      const candidateEvidence =
+        (candidateDocument.document?.sources ?? candidateDocument.sources)?.flatMap(
+          (source) => source.evidence ?? [],
+        ) ?? [];
+      const evidence =
+        candidateEvidence.length > 0
+          ? candidateEvidence.map((item) => EvidenceReferenceV2Schema.parse(item))
+          : revisionValue.evidenceReferences.flatMap((item) => {
+              const parsed = EvidenceReferenceV2Schema.safeParse(item);
+              return parsed.success ? [parsed.data] : [];
+            });
+      if (evidence.length > 128) return denied(query.queryId);
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "read-shareable-definition-release",
+          releaseRef: releaseRefOf(release),
+          definitionRef: definitionRefOf(release),
+          definitionType: body.body.definitionType,
+          candidateArtifactRef: ContentArtifactRefV1Schema.parse(revision.candidate_artifact_ref),
+          candidateEvidenceReferences: evidence,
+        },
+      };
+    }
     return {
       kind: "succeeded",
       result: {
@@ -1102,11 +1189,15 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
     definitionType: string,
     candidateArtifactRef: unknown,
+    artifactTextOverride?: string,
   ): Promise<GovernanceBodyOutcomeV1> {
     if (governanceArtifactPurposeCodesV1(definitionType).length === 0) {
       return { kind: "unsupported" };
     }
-    const artifactText = await this.#readArtifactText(query, candidateArtifactRef, definitionType);
+    const artifactText =
+      artifactTextOverride === undefined
+        ? await this.#readArtifactText(query, candidateArtifactRef, definitionType)
+        : { kind: "succeeded" as const, text: artifactTextOverride };
     if (artifactText.kind !== "succeeded") return artifactText;
     let value: unknown;
     try {

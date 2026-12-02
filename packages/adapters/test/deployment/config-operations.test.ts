@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1133,7 +1133,14 @@ describe("显式初始化", () => {
       password: "DeploymentAdminPassword-2026!",
     };
     const adminRuntime = createPostgresRuntime(postgres.admin);
-    const finalMigrationVersion = "000074";
+    const { finalMigrationVersion } = ReleaseManifestV1Schema.parse(
+      JSON.parse(
+        readFileSync(
+          new URL("../../../../deployment/release-manifest.example.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
     try {
       await expect(
         initializeDeploymentV1({

@@ -175,7 +175,7 @@ export type ScoringRuleEvidenceLocatorV1 = z.infer<typeof ScoringRuleEvidenceLoc
 
 export const PersistedEvidenceReferenceSchema = z.union([
   ProjectRuleClauseLocatorV1Schema,
-  EvidenceReferenceV2Schema.transform((value) => {
+  EvidenceReferenceV2Schema.overwrite((value) => {
     if (
       value.kind !== "file" ||
       value.locator.location.kind !== "document" ||

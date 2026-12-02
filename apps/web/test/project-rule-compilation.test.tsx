@@ -9,6 +9,7 @@ import {
   type RuleCompilationResultV1,
   type RuleCoverageV1,
 } from "@riskflow/contracts/project-rules";
+import type { GovernanceReleaseView } from "../src/api/operations";
 import {
   CompilationCoverageBody,
   CompilationDraftEmptyState,
@@ -18,6 +19,7 @@ import {
   compilationPlan,
   compilationScopeSelection,
   firstVisibleEvidenceSegment,
+  frozenProcessNodeLabel,
 } from "../src/pages/ProjectRuleCompilationPage";
 import { prepareRuleCompilation, sendRuleCompilation } from "../src/api/projectRules";
 import { createConfirmationController } from "../src/shared/confirmation";
@@ -125,6 +127,46 @@ const renderInProject = (content: ReactNode) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("工程规则编制工作区", () => {
+  it("重读草稿按冻结工序模型命名，名称或权限不可读时保留节点和版本", () => {
+    const processModelReleaseRef = {
+      kind: "process-model-release" as const,
+      reference: ref("process-model", "10"),
+    };
+    const frozenRelease: Pick<GovernanceReleaseView, "releaseRef" | "definitionType" | "body"> = {
+      releaseRef: { kind: "knowledge-release", reference: ref("process-model", "10") },
+      definitionType: "process-model",
+      body: {
+        definitionType: "process-model",
+        nodes: [
+          {
+            nodeId: "node-1",
+            processKind: "盾体扩径",
+            inputs: [],
+            outputs: [],
+            equipmentRefs: [],
+            structuralComponentRefs: [],
+            stateParameters: [],
+            monitoringIndicators: [],
+            evidence: [],
+          },
+        ],
+        dependencyEdges: [],
+      },
+    };
+    expect(frozenProcessNodeLabel("node-1", processModelReleaseRef, frozenRelease)).toBe(
+      "盾体扩径",
+    );
+    expect(
+      frozenProcessNodeLabel("node-1", processModelReleaseRef, {
+        ...frozenRelease,
+        releaseRef: {
+          kind: "knowledge-release",
+          reference: ref("process-model", "11"),
+        },
+      }),
+    ).toBe("node-1（工序模型 process-model / 10）");
+    expect(frozenProcessNodeLabel("node-1", undefined, undefined)).toBe("node-1");
+  });
   it("已确认未装配显示不可用，而不是错误或成功空会话", () => {
     const markup = renderToStaticMarkup(
       <SystemReadView title="编制会话" state={{ kind: "unavailable" }}>

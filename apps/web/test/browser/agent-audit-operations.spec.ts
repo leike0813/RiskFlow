@@ -964,6 +964,31 @@ test("运维读取面按真实事实呈现：健康给出组件状态与缺席�
   expect(components["model-gateway"].status).toBe("unknown");
   expect(components["model-gateway"].reasonCode).toBe("MODEL_DEPLOYMENT_NOT_CONFIGURED");
 
+  const healthCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "组件状态", exact: true }) });
+  const healthTable = healthCard.getByRole("table");
+  await expect(healthTable.locator("tbody tr")).toHaveCount(4);
+  for (const [label, status, reason] of [
+    ["API", "未知", "未配置运行检查"],
+    ["PostgreSQL", "可用", "—"],
+    ["工件存储", "可用", "—"],
+    ["模型网关", "未知", "模型部署尚未配置"],
+  ]) {
+    const row = healthTable.locator("tbody tr").filter({
+      has: page.getByRole("cell", { name: label, exact: true }),
+    });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole("cell")).toContainText([label, status, reason]);
+  }
+
+  const technicalDetails = await openTechnicalDetails(healthCard, "组件 1");
+  for (const componentId of ["api", "postgresql", "artifact-store", "model-gateway"]) {
+    await expect(technicalDetails).toContainText(componentId);
+  }
+  await expect(technicalDetails).toContainText("PROBE_NOT_CONFIGURED");
+  await expect(technicalDetails).toContainText("MODEL_DEPLOYMENT_NOT_CONFIGURED");
+
   const versions = await apiRequest(page, "POST", "/api/v1/operations/queries", {
     schemaVersion: "1",
     queryId: "ip11-model-versions-1",

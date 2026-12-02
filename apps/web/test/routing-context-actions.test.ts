@@ -41,6 +41,40 @@ import {
   triggerFactText,
 } from "../src/pages/assessmentShared.js";
 import { chainageMeters } from "../src/pages/project/ProjectContextPage.js";
+import { currentSpatialRevisionByScope } from "../src/api/engineeringWorkspace.js";
+
+it("当前业务区段按精确修订与生效时点选取，同名区段保留独立引用", () => {
+  const ref = (entityId: string, versionId: string) => ({
+    kind: "spatial-scope" as const,
+    reference: { entityId, versionId },
+  });
+  const first = {
+    name: "B01",
+    spatialScopeRef: ref("a", "1"),
+    effectivePeriod: { validFrom: "2026-01-01T00:00:00Z" },
+  };
+  const revised = {
+    ...first,
+    spatialScopeRef: ref("a", "2"),
+    previousRevisionRef: first.spatialScopeRef,
+    effectivePeriod: { validFrom: "2026-02-01T00:00:00Z" },
+  };
+  const other = {
+    ...first,
+    spatialScopeRef: ref("b", "1"),
+    effectivePeriod: {
+      validFrom: first.effectivePeriod.validFrom,
+      validTo: "2026-02-01T00:00:00Z",
+    },
+  };
+  const revisions = [revised, other, first];
+  const january = currentSpatialRevisionByScope(revisions, Date.parse("2026-01-15T00:00:00Z"));
+  expect(january.get("a")).toEqual(first);
+  expect(january.get("b")).toEqual(other);
+  const february = currentSpatialRevisionByScope(revisions, Date.parse("2026-02-01T00:00:00Z"));
+  expect(february.get("a")).toEqual(revised);
+  expect(february.has("b")).toBe(false);
+});
 
 describe("冻结触发事实的可读说明", () => {
   it.each([
@@ -257,15 +291,23 @@ describe("C10 路由、上下文与动作原语", () => {
 
   it("能力未知与确实无权必须可区分，切工程时旧能力不复活", () => {
     const overview = WEB_NAVIGATION_V1[0]!;
+    if (overview.access.kind !== "project-capability") {
+      throw new Error("overview navigation must use project capability");
+    }
     // 未注入／检查中／技术故障三种「未知」都不得解释为无权，也不得解释为有全部能力。
-    expect(navigationPermission(overview, undefined)).toBe("unknown");
-    expect(navigationPermission(overview, [overview.requiredCapability])).toBe("allowed");
+    expect(navigationPermission(overview, undefined, true)).toBe("unknown");
+    expect(navigationPermission(overview, [overview.access.capability], true)).toBe("allowed");
     // 真实空集合才是被服务端确认的「当前没有入口权」。
-    expect(navigationPermission(overview, [])).toBe("denied");
-    // 空集合也不能被误当成管理员：任一具体能力位都必须来自真实集合。
-    expect(WEB_NAVIGATION_V1.every((item) => navigationPermission(item, []) === "denied")).toBe(
-      true,
-    );
+    expect(navigationPermission(overview, [], true)).toBe("denied");
+    // 工程能力位仍来自真实集合；公共资料入口只要求有效登录会话。
+    expect(
+      WEB_NAVIGATION_V1.filter((item) => item.access.kind === "project-capability").every(
+        (item) => navigationPermission(item, [], true) === "denied",
+      ),
+    ).toBe(true);
+    const materials = WEB_NAVIGATION_V1.find((item) => item.id === "materials")!;
+    expect(navigationPermission(materials, [], true)).toBe("allowed");
+    expect(navigationPermission(materials, [], false)).toBe("unknown");
 
     // 切工程中止上一代在途读取，迟到响应不再被接受：新代次是唯一有效来源。
     const guard = createRequestRevisionGuard();

@@ -16,6 +16,7 @@ import {
 } from "@riskflow/contracts/workflows";
 import { AgentTaskRefV1Schema, ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import type { AgentTaskSnapshotV1 } from "@riskflow/core/agent-runtime";
+import { IdentificationContextError } from "@riskflow/core/identification/context";
 import {
   IdentificationGraphArtifactBodyV1Schema,
   IdentificationGraphRunResultV1Schema,
@@ -955,6 +956,39 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     } finally {
       world.agentTaskStatus.delete(NODE_NEIGHBOR);
     }
+  });
+
+  it("I3 缺受力依赖的工作项保留原因，另一项仍可正式入库", async () => {
+    const run = harness.scope("missing-force-dependency");
+    const failedItem = workItemNeighborFor(run);
+    harness.world.routes = [automaticRouteFor(WORK_PLAN_ENTITY_ID, AUTO_GROUP)];
+    harness.world.contextFailure = ({ workItemRef, reviewTaskRef }) => {
+      if (workItemRef.reference.entityId === failedItem.reference.entityId)
+        throw new IdentificationContextError(
+          {
+            code: "BUSINESS_BLOCKED",
+            category: "business-blocked",
+            retryable: false,
+            stageCode: "identification-context.force-dependency-missing",
+            blockerKind: "force-dependency-missing",
+            blockerRef: retrievalArtifactSetRefFor(reviewTaskRef),
+            causalRunId: reviewTaskRef.reference.entityId,
+            occurredAt: "2026-12-02T00:00:00.000Z",
+          },
+          workItemRef,
+        );
+    };
+    const outcome = await harness.runtime.start(harness.startCommand(run));
+    expect(outcome.state.status).toBe("completed");
+    expect(outcome.state.failedWorkItemRefs).toEqual([failedItem]);
+    expect(outcome.state.acceptedRiskRecordRefs).toEqual([riskRecordRefFor(AUTO_GROUP)]);
+    expect((await stageRowsOf(harness, run, "I3")).map((row) => row.result)).toContainEqual(
+      expect.objectContaining({
+        failedWorkItemRefs: [failedItem],
+        retrievalArtifactSetRefs: [retrievalArtifactSetRefFor(outcome.state.agentTaskRefs.at(-1)!)],
+        failure: expect.objectContaining({ blockerKind: "force-dependency-missing" }),
+      }),
+    );
   });
 
   it("D105 失败通知核验真实终态和原等待，保留成功项并幂等收口失败项", async () => {

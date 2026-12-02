@@ -264,6 +264,7 @@ export interface SharedRetrievalFactReaderV2 {
     readonly invocationId: string;
   }): Promise<{
     readonly manifests: readonly RetrievalIndexManifestV2[];
+    readonly priorityBasis?: import("./schema.js").RetrievalPriorityBasisV1;
     readonly members: readonly (RetrievalMemberManifestEntryV2 & {
       readonly generationRef: RetrievalGenerationRefV1;
       readonly text: string;

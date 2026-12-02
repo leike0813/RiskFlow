@@ -686,6 +686,8 @@ export type RuleCompilationApplicabilitySnapshotV1 = z.infer<
 export const RuleCompilationManifestV1Schema = z.strictObject({
   projectRevisionRef: ProjectRevisionRefV1Schema,
   applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+  /** 历史清单可缺席；新编制由服务端固定创建时选定的精确发布。 */
+  processModelReleaseRef: ProcessModelReleaseRefV1Schema.optional(),
   applicabilitySnapshots: z
     .array(RuleCompilationApplicabilitySnapshotV1Schema)
     .min(1)
@@ -917,6 +919,7 @@ export const RuleCompilationActionV1Schema = z.discriminatedUnion("kind", [
 ]);
 
 export const RuleCompilationSelectionV1Schema = z.strictObject({
+  processModelReleaseRef: ProcessModelReleaseRefV1Schema,
   scopes: z.array(ProjectRuleScopeV1Schema).min(1).max(512),
   selectedReferenceMaterialIds: z.array(IdentifierSchema).max(10000),
   userSupplements: z
@@ -1076,6 +1079,7 @@ const draftSections = [
     projectId: IdentifierSchema,
     projectRevisionRef: ProjectRevisionRefV1Schema,
     applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema.optional(),
     clauseInventoryRef: VersionReferenceSchema,
     counts: z.strictObject({
       members: z.number().int().nonnegative(),

@@ -24,6 +24,8 @@ import {
   KnowledgeReleaseRefV1Schema,
   ModelContextArtifactSetRefV1Schema,
   RetrievalArtifactSetRefV1Schema,
+  RetrievalPriorityPoolV1Schema,
+  RetrievalPoolSummaryV1Schema,
   RiskMechanismSemanticsV1Schema,
   ValidationSnapshotRefV1Schema,
   type KnowledgeQueryResultRefV1,
@@ -41,6 +43,7 @@ import {
   RetrievalSourceKindV1Schema,
   RetrievalMemberSourceV2Schema,
   RetrievalGenerationRefV1Schema,
+  RetrievalPoolLimitsV1Schema,
 } from "../../retrieval/schema.js";
 import {
   AgentTaskBudgetPolicySchema,
@@ -222,6 +225,8 @@ export const RetrievalReviewCandidateV2Schema = RetrievalReviewCandidateV1Schema
   evidenceSourceVersionRefs: true,
 }).extend({
   source: RetrievalMemberSourceV2Schema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  poolRank: positiveInt.optional(),
   generationRef: RetrievalGenerationRefV1Schema,
   evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
 });
@@ -241,6 +246,8 @@ export const RetrievalReviewResupplementV1Schema = z.strictObject({
   supplementIntentCode: IdentifierSchema,
   anchorEntryIds: z.array(IdentifierSchema).min(1).max(MAX_RESUPPLEMENT_ANCHORS_V1),
   addedMemberCount: z.number().int().nonnegative(),
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  pools: z.array(RetrievalPoolSummaryV1Schema).length(3).optional(),
 });
 export type RetrievalReviewResupplementV1 = z.infer<typeof RetrievalReviewResupplementV1Schema>;
 
@@ -279,6 +286,8 @@ export const RetrievalReviewCandidateSetV2Schema = RetrievalReviewCandidateSetV1
   generationRef: true,
 }).extend({
   schemaVersion: z.literal("2"),
+  poolLimits: RetrievalPoolLimitsV1Schema.optional(),
+  baselinePools: z.array(RetrievalPoolSummaryV1Schema).length(3).optional(),
   projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
   ruleFactSetRef: ContentArtifactRefV1Schema.optional(),
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
@@ -301,6 +310,7 @@ export const RetrievalReviewModelObservationV1Schema = z.discriminatedUnion("kin
     candidateSetRef: ContentArtifactRefV1Schema,
     candidateVersion: positiveInt,
     queryResultRef: KnowledgeQueryResultRefV1Schema,
+    pools: z.array(RetrievalPoolSummaryV1Schema).length(3).optional(),
     members: z.array(PersistedRetrievalReviewCandidateSchema),
     resupplements: z.array(RetrievalReviewResupplementV1Schema),
   }),
@@ -371,6 +381,7 @@ export const ReadFrozenResultActionV1Schema = z.strictObject({
   candidateSetRef: ContentArtifactRefV1Schema,
   queryResultRef: KnowledgeQueryResultRefV1Schema,
   maxMembers: z.number().int().positive().max(64),
+  pool: RetrievalPriorityPoolV1Schema.optional(),
 });
 export type ReadFrozenResultActionV1 = z.infer<typeof ReadFrozenResultActionV1Schema>;
 
@@ -383,6 +394,7 @@ export const BoundedHybridResupplementActionV1Schema = z.strictObject({
   candidateSetRef: ContentArtifactRefV1Schema,
   supplementIntentCode: IdentifierSchema,
   anchorEntryIds: z.array(IdentifierSchema).min(1).max(MAX_RESUPPLEMENT_ANCHORS_V1),
+  pool: RetrievalPriorityPoolV1Schema.optional(),
 });
 export type BoundedHybridResupplementActionV1 = z.infer<
   typeof BoundedHybridResupplementActionV1Schema
@@ -413,6 +425,7 @@ export const RetrievalResupplementIntentV1Schema = z.strictObject({
   supplementIntentCode: IdentifierSchema,
   anchorEntryIds: z.array(IdentifierSchema).min(1).max(MAX_RESUPPLEMENT_ANCHORS_V1),
   queryText: z.string().min(1),
+  pool: RetrievalPriorityPoolV1Schema.optional(),
   frozenAt: IsoDateTimeSchema,
 });
 export type RetrievalResupplementIntentV1 = z.infer<typeof RetrievalResupplementIntentV1Schema>;
@@ -441,6 +454,8 @@ export const ReviewedRetrievalMemberV2Schema = ReviewedRetrievalMemberV1Schema.o
   sourceEntryId: true,
 }).extend({
   source: RetrievalMemberSourceV2Schema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  poolRank: positiveInt.optional(),
   generationRef: RetrievalGenerationRefV1Schema,
   evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
 });
@@ -557,6 +572,8 @@ export const ModelContextRetrievalEvidenceV2Schema = ModelContextRetrievalEviden
   sourceEntryId: true,
 }).extend({
   source: RetrievalMemberSourceV2Schema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  poolRank: positiveInt.optional(),
   generationRef: RetrievalGenerationRefV1Schema,
   evidence: z.array(PersistedEvidenceReferenceSchema).min(1),
 });

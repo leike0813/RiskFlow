@@ -52,6 +52,10 @@ export type ProjectBusinessRevisionView = ProjectBusinessRevisionV1 & {
 export type SpatialBusinessRevisionView = SpatialBusinessRevisionV1 & {
   readonly recordedAt: string;
 };
+type SpatialRevisionChainFacts = Pick<
+  SpatialBusinessRevisionView,
+  "spatialScopeRef" | "previousRevisionRef" | "effectivePeriod"
+>;
 export interface EngineeringWorkspaceContextView {
   readonly projectId: string;
   readonly project: ProjectBusinessRevisionView | null;
@@ -72,6 +76,67 @@ export type WorkspaceMembershipView = AccessResult<"memberships">["items"][numbe
 export type WorkspaceSpatialScopeView = AccessResult<"spatial-scopes">["items"][number];
 export type WorkspaceMemberOptionView = AccessResult<"member-options">["items"][number];
 export type WorkspaceSourceAccessView = Omit<AccessResult<"source-access">, "kind">;
+
+const workspaceRefKey = (ref: KindRefView): string =>
+  `${ref.reference.entityId}@${ref.reference.versionId}`;
+
+/** 空间业务修订的身份由稳定区段 ID 与业务版本共同定位。 */
+export const spatialRevisionKey = (revision: SpatialRevisionChainFacts): string =>
+  workspaceRefKey(revision.spatialScopeRef);
+
+/** 输入为同一工程修订的分页前缀；在生效区间内按修订链选择同一区段的业务版本。 */
+export const currentSpatialRevisionByScope = <T extends SpatialRevisionChainFacts>(
+  revisions: readonly T[],
+  at = Date.now(),
+): ReadonlyMap<string, T> => {
+  const effective = revisions.filter(
+    ({ effectivePeriod }) =>
+      Date.parse(effectivePeriod.validFrom) <= at &&
+      (effectivePeriod.validTo === undefined || at < Date.parse(effectivePeriod.validTo)),
+  );
+  const previousRevisions = new Set(
+    effective.flatMap((revision) =>
+      revision.previousRevisionRef === undefined
+        ? []
+        : [workspaceRefKey(revision.previousRevisionRef)],
+    ),
+  );
+  const current = new Map<string, T>();
+  for (const revision of effective) {
+    const scopeId = revision.spatialScopeRef.reference.entityId;
+    if (!previousRevisions.has(spatialRevisionKey(revision)) && !current.has(scopeId))
+      current.set(scopeId, revision);
+  }
+  return current;
+};
+
+/** 历史空间读取同时绑定所选工程修订与空间业务修订，任一项缺席都不回退当前。 */
+export const spatialRevisionBelongsToProjectRevision = (
+  revision: Pick<SpatialBusinessRevisionView, "projectRevisionRef">,
+  projectRevisionRef: KindRefView,
+): boolean =>
+  revision.projectRevisionRef.reference.entityId === projectRevisionRef.reference.entityId &&
+  revision.projectRevisionRef.reference.versionId === projectRevisionRef.reference.versionId;
+
+const workspaceTimeLabel = (value: string): string => new Date(value).toLocaleString("zh-CN");
+
+const workspaceChainageLabel = (chainage: SpatialBusinessRevisionView["chainage"]): string =>
+  chainage === undefined ? "里程未登记" : `${chainage.start}–${chainage.end} 米`;
+
+/** 同名区段的业务名称保持不变，以工点、里程、精确实体与业务版本作为可核对后缀。 */
+export const spatialRevisionSelectionLabel = (revision: SpatialBusinessRevisionView): string => {
+  const validTo =
+    revision.effectivePeriod.validTo === undefined
+      ? "持续"
+      : workspaceTimeLabel(revision.effectivePeriod.validTo);
+  return [
+    revision.name,
+    revision.worksiteLocation,
+    workspaceChainageLabel(revision.chainage),
+    `业务修订 ${revision.spatialScopeRef.reference.versionId}`,
+    `生效 ${workspaceTimeLabel(revision.effectivePeriod.validFrom)} 至 ${validTo}`,
+  ].join(" · ");
+};
 
 const workspacePath = (projectId: string, suffix: string): string =>
   `/api/v1/projects/${encodeURIComponent(projectId)}/${suffix}`;

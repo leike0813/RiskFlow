@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import deployment from "../../deployment/config.example.json" with { type: "json" };
+import { LogicalBackupDescriptorV1Schema } from "../../packages/adapters/dist/deployment/schema.js";
 
 import {
   BACKUP_ERROR_V1,
   BACKUP_STAGES_V1,
   BackupError,
   LogicalBackupV1,
+  executeLogicalBackupV1,
   verifyReconcileV1,
 } from "./backup.mjs";
 
@@ -39,6 +45,99 @@ const manifestHandle = (id, yielded = 2, declared = yielded, consistent = true) 
 });
 
 describe("同机逻辑副本编排", () => {
+  it("只用宿主及逐工程授权、经核实停写回执推进真实执行端口", async () => {
+    const events = [];
+    const directory = await mkdtemp(join(tmpdir(), "riskflow-backup-runner-"));
+    try {
+      const host = {
+        instanceId: deployment.instanceId,
+        authorizeHost: async () => {
+          events.push("host-auth");
+          return {
+            authorizationRef: "host-auth-1",
+            actorId: "operator-1",
+            instanceId: deployment.instanceId,
+          };
+        },
+        authorizeProjects: async () => {
+          events.push("project-auth");
+          return {
+            projectIds: [projectId],
+            projects: [{ projectId, actorId: "operator-1", authorizationRefs: ["c06-1"] }],
+          };
+        },
+        checkCapacity: async () => {
+          events.push("capacity");
+          return { capacityRequiredBytes: 1, capacityAvailableBytes: 10 };
+        },
+        verifyQuiescence: async () => {
+          events.push("quiesce");
+          return {
+            verified: true,
+            instanceId: deployment.instanceId,
+            quiesceEvidenceRef: "quiesce-1",
+            unknownWriters: [],
+            inFlightWrites: 0,
+          };
+        },
+        createHashManifest: async () => {
+          events.push("manifest");
+          return manifestHandle(projectId);
+        },
+        dumpDatabase: async () => {
+          events.push("dump");
+          return { ref: "dump-1", manifestRef: "dump-manifest-1", migrationVersion: "000061" };
+        },
+        copyArtifacts: async () => {
+          events.push("copy");
+          return { complete: true, rootRef: "files-1", manifestRef: "file-manifest-1", count: 2 };
+        },
+        appendAudit: async () => {
+          events.push("audit");
+          return ["audit-1"];
+        },
+      };
+      const b = new LogicalBackupV1({
+        operationId: "op-1",
+        payload,
+        instanceId: deployment.instanceId,
+      });
+      const result = await executeLogicalBackupV1({
+        backup: b,
+        host,
+        backupId: "backup-1",
+        deployment,
+        descriptorPath: join(directory, "descriptor.json"),
+      });
+      expect(result.stages).toEqual([...BACKUP_STAGES_V1]);
+      expect(events).toEqual([
+        "host-auth",
+        "project-auth",
+        "capacity",
+        "quiesce",
+        "manifest",
+        "dump",
+        "copy",
+        "audit",
+      ]);
+    } finally {
+      await rm(directory, { recursive: true });
+    }
+  });
+
+  it("宿主授权或可核验停写缺失时不触及数据端口", async () => {
+    const sideEffect = vi.fn();
+    const host = {
+      instanceId: deployment.instanceId,
+      authorizeHost: async () => ({ actorId: "operator-1", instanceId: deployment.instanceId }),
+      authorizeProjects: sideEffect,
+    };
+    await expect(
+      executeLogicalBackupV1({ backup: backup(), host, backupId: "b", deployment }),
+    ).rejects.toMatchObject({ code: BACKUP_ERROR_V1.authorizationIncomplete });
+    expect(sideEffect).not.toHaveBeenCalled();
+  });
+
   it("按固定顺序推进并只在全部阶段耐久后发布 descriptor", async () => {
     const b = backup();
     const copyAll = vi.fn(async () => ({ complete: true, rootRef: "artifact-root", count: 9 }));
@@ -77,6 +176,62 @@ describe("同机逻辑副本编排", () => {
         projects: [{ projectId, authorizationRefs: [] }],
       }),
     ).rejects.toMatchObject({ code: BACKUP_ERROR_V1.authorizationIncomplete });
+    await expect(
+      backup().assertCapacityAndAuthorization({ ...authorized, projects: [] }),
+    ).rejects.toMatchObject({ code: BACKUP_ERROR_V1.authorizationIncomplete });
+  });
+
+  it("将各阶段回执发布为迁移可读的描述，同路径不能覆盖另一份副本", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "riskflow-backup-"));
+    try {
+      const b = backup();
+      await b.assertCapacityAndAuthorization(authorized);
+      await b.assertQuiesced({ ...quiesced, quiesceEvidenceRef: "quiesced-1" });
+      await b.createManifests({
+        projectIds: [projectId],
+        createHashManifest: async () => manifestHandle(projectId),
+      });
+      await b.dumpDatabase({
+        dump: async () => ({
+          ref: "snapshot-1",
+          manifestRef: "dump-manifest-1",
+          migrationVersion: "000061",
+        }),
+      });
+      await b.copyArtifacts({
+        copyAll: async () => ({
+          complete: true,
+          rootRef: "files-1",
+          manifestRef: "file-manifest-1",
+          count: 9,
+        }),
+      });
+      const descriptorPath = join(directory, "descriptor.json");
+      const input = {
+        backupId: "b",
+        descriptorPath,
+        deployment,
+        appendAudit: async () => ["audit-1"],
+      };
+      await b.publishDescriptor(input);
+      await b.publishDescriptor(input);
+      await expect(b.publishDescriptor({ ...input, backupId: "other" })).rejects.toMatchObject({
+        code: BACKUP_ERROR_V1.idempotencyConflict,
+      });
+      const descriptor = LogicalBackupDescriptorV1Schema.parse(
+        JSON.parse(await readFile(descriptorPath, "utf8")),
+      );
+      expect(descriptor).toMatchObject({
+        backupId: "b",
+        finalMigrationVersion: "000061",
+        projectAuthorizations: [
+          { projectId, authorizationRefs: ["auth-1"], hashManifestRef: projectId + "-summary" },
+        ],
+        operationAuditRefs: ["audit-1"],
+      });
+    } finally {
+      await rm(directory, { recursive: true });
+    }
   });
 
   it("存在未知写者或在途写入时拒绝继续", async () => {
@@ -106,6 +261,11 @@ describe("同机逻辑副本编排", () => {
     const b = backup();
     await b.assertCapacityAndAuthorization(authorized);
     await b.assertQuiesced(quiesced);
+    await b.createManifests({
+      projectIds: [projectId],
+      createHashManifest: async () => manifestHandle(projectId),
+    });
+    await b.dumpDatabase({ dump: async () => ({ ref: "d", migrationVersion: "000056" }) });
     await expect(
       b.copyArtifacts({
         copyAll: async () => ({

@@ -326,7 +326,15 @@ export function MaterialAdoptionListPane({
 
 export default function MaterialLibraryPage() {
   const [params, setParams] = useSearchParams();
-  const scope = useSystemConfirmationScope();
+  const sessionScope = useSystemConfirmationScope();
+  const maintenance = useSystemRead(
+    async (signal) =>
+      !!sessionScope &&
+      (await readMaterialImports({ kind: "list", limit: 1 }, signal)).kind === "batches",
+    [sessionScope],
+  );
+  const scope =
+    maintenance.state.kind === "ready" && maintenance.state.value ? sessionScope : undefined;
   const { selector } = useEngineering();
   const projectScope = useProjectConfirmationScope();
   const [tick, setTick] = useState(0);
@@ -689,6 +697,7 @@ export default function MaterialLibraryPage() {
     });
   }, [selector.projectId]);
   const chooseFiles = (incoming: readonly File[]) => {
+    if (!scope) return;
     const error = incoming.map(sourceFileIssueV1).find(Boolean);
     if (
       error ||
@@ -820,7 +829,14 @@ export default function MaterialLibraryPage() {
             value={search}
             onChange={(event) => update({ search: event.target.value, cursor: undefined })}
           />
-          <Button onClick={refresh}>刷新</Button>
+          <Button
+            onClick={() => {
+              maintenance.reload();
+              refresh();
+            }}
+          >
+            刷新
+          </Button>
           <Button
             disabled={!selector.projectId}
             onClick={() =>
@@ -835,7 +851,7 @@ export default function MaterialLibraryPage() {
             工程已采用
           </Button>
         </Space>
-        <Button onClick={() => input.current?.click()}>导入文件</Button>
+        {scope && <Button onClick={() => input.current?.click()}>导入文件</Button>}
         <input
           ref={input}
           type="file"
@@ -877,7 +893,7 @@ export default function MaterialLibraryPage() {
             onChange={(value) => update({ section: value })}
             items={[
               { key: "library", label: "资料" },
-              { key: "imports", label: "导入记录" },
+              ...(scope || section === "imports" ? [{ key: "imports", label: "导入记录" }] : []),
             ]}
           />
           {section === "library" ? (
@@ -987,6 +1003,13 @@ export default function MaterialLibraryPage() {
         </aside>
         <DocumentReaderPane
           selected={!!id && !!version}
+          welcome={
+            scope ? undefined : (
+              <div className="dw-welcome">
+                <h2>选择资料开始阅读</h2>
+              </div>
+            )
+          }
           title={material?.metadata.name ?? "正在读取资料…"}
           metadata={
             material && (
@@ -1043,7 +1066,7 @@ export default function MaterialLibraryPage() {
                 解析历史
               </Button>
               <Button
-                disabled={!material}
+                disabled={!scope || !material}
                 onClick={() => {
                   if (material)
                     setIntent({
@@ -1363,7 +1386,7 @@ export default function MaterialLibraryPage() {
       </Drawer>
       <Drawer
         title={recovery ? "恢复原批次上传" : "导入公共资料"}
-        open={showUpload}
+        open={!!scope && showUpload}
         onClose={() => setShowUpload(false)}
         width={560}
       >
@@ -1480,6 +1503,7 @@ export default function MaterialLibraryPage() {
           名称
           <Input
             value={metadata.name}
+            readOnly={!scope}
             onChange={(event) => setMetadata({ ...metadata, name: event.target.value })}
           />
         </label>
@@ -1487,6 +1511,7 @@ export default function MaterialLibraryPage() {
           文档类型
           <Select
             value={metadata.documentType}
+            disabled={!scope}
             options={documentTypeOptions(metadata.documentType)}
             onChange={(documentType) => setMetadata({ ...metadata, documentType })}
           />
@@ -1505,7 +1530,8 @@ export default function MaterialLibraryPage() {
             }),
             !MaterialMetadataInputV1Schema.safeParse(metadata).success,
           )}
-        {material?.currentParse?.status === "succeeded" &&
+        {scope &&
+          material?.currentParse?.status === "succeeded" &&
           material.publication?.status !== "published" && (
             <>
               <label>
@@ -1556,7 +1582,7 @@ export default function MaterialLibraryPage() {
               )}
             </>
           )}
-        {material?.publication?.status === "published" && (
+        {scope && material?.publication?.status === "published" && (
           <>
             <label>
               撤回理由

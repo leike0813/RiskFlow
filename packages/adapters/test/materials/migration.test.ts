@@ -8,6 +8,7 @@ import {
   readMaterialMigrationReportV1,
   runMaterialDomainMigrationV1,
 } from "../../../../scripts/deployment/migrate-material-domain.mjs";
+import { createPostgresMigrationProvider } from "../../src/postgres/migrations/provider.js";
 
 describe("资料领域增量升级", () => {
   let fixture: Awaited<ReturnType<typeof startMaterialMigrationFixture>>;
@@ -161,6 +162,21 @@ describe("资料领域增量升级", () => {
   });
 
   it("升级工具默认只报告，拒绝缺备份或错目标，保留歧义后可幂等升级", async () => {
+    await fixture.migrateTo(72);
+    const descriptors = await createPostgresMigrationProvider({
+      migrationRoot: fixture.postgres.productionMigrationRoot,
+    }).getDescriptors();
+    const materialBounds = descriptors.find(
+      (descriptor) =>
+        descriptor.sequenceText === "000074" &&
+        descriptor.migrationName.endsWith("_material_query_bounds"),
+    );
+    const finalMigrationVersion = descriptors.at(-1)?.sequenceText;
+    if (!materialBounds || !finalMigrationVersion)
+      throw new Error("material migration sequence is missing");
+    const pendingAfter72 = descriptors
+      .filter((descriptor) => descriptor.sequenceText > "000072")
+      .map((descriptor) => descriptor.migrationName);
     const target = {
       instanceId: "synthetic-material-upgrade",
       database: fixture.postgres.migrator.database!,
@@ -171,12 +187,13 @@ describe("资料领域增量升级", () => {
       connection: fixture.postgres.migrator,
       migrationRoot: fixture.postgres.productionMigrationRoot,
       target,
-      finalMigrationVersion: "000074",
+      finalMigrationVersion,
     };
     const report = await runMaterialDomainMigrationV1(input);
     expect(report.before.migrationVersion).toBe("000072");
     expect(report.applied).toEqual([]);
-    expect(report.pending).toHaveLength(2);
+    expect(report.pending).toEqual(pendingAfter72);
+    expect(report.pending).toContain(materialBounds.migrationName);
     expect(report.before.findings).toContainEqual(
       expect.objectContaining({
         kind: "material_parse_aliases",
@@ -195,7 +212,6 @@ describe("资料领域增量升级", () => {
       expectedInstanceId: target.instanceId,
       expectedDatabase: target.database,
     };
-    await expect(runMaterialDomainMigrationV1(explicit)).rejects.toThrow();
     const backup = {
       backupId: "synthetic-backup",
       operationId: "synthetic-backup-operation",
@@ -222,6 +238,21 @@ describe("资料领域增量升级", () => {
       createdStage: "verified",
       operationAuditRefs: ["synthetic-backup-audit"],
     };
+    await expect(runMaterialDomainMigrationV1(explicit)).rejects.toThrow(
+      "MATERIAL_UPGRADE_BACKUP_FIELDS_MISSING",
+    );
+    await expect(
+      runMaterialDomainMigrationV1({
+        ...explicit,
+        backup: { ...backup, kind: "formal-logical-backup" },
+      }),
+    ).rejects.toThrow("MATERIAL_UPGRADE_BACKUP_LEGACY_FORMAT");
+    await expect(
+      runMaterialDomainMigrationV1({
+        ...explicit,
+        backup: { ...backup, finalMigrationVersion: "000071" },
+      }),
+    ).rejects.toThrow("MATERIAL_UPGRADE_BACKUP_VERSION_MISMATCH");
     await expect(
       runMaterialDomainMigrationV1({
         ...explicit,
@@ -246,8 +277,8 @@ describe("资料领域增量升级", () => {
     ).rejects.toThrow("MATERIAL_UPGRADE_BACKUP_INCOMPLETE");
     expect((await runMaterialDomainMigrationV1(input)).before.migrationVersion).toBe("000072");
     const result = await runMaterialDomainMigrationV1({ ...explicit, backup });
-    expect(result.applied).toHaveLength(2);
-    expect(result.after.migrationVersion).toBe("000074");
+    expect(result.applied).toEqual(pendingAfter72);
+    expect(result.after.migrationVersion).toBe(finalMigrationVersion);
     expect(
       result.after.findings.find(
         (finding: { kind: string }) => finding.kind === "material_parse_aliases",
@@ -259,7 +290,7 @@ describe("资料领域增量升级", () => {
     );
     const replay = await runMaterialDomainMigrationV1({
       ...explicit,
-      backup: { ...backup, finalMigrationVersion: "000074" },
+      backup: { ...backup, finalMigrationVersion },
     });
     expect(replay.applied).toEqual([]);
     const after = await fixture.postgres.adminPool.query(

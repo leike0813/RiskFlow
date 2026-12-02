@@ -4,12 +4,19 @@ import type { WebNavigationIdV1, WebRouteIdV1 } from "../app/routes.js";
 
 export type NavigationPermissionStateV1 = "unknown" | "allowed" | "denied";
 
+export type NavigationAccessV1 =
+  | Readonly<{ kind: "authenticated-session" }>
+  | Readonly<{
+      kind: "project-capability";
+      capability: ModuleCapabilityV1;
+    }>;
+
 export type WebNavigationItemV1 = Readonly<{
   id: WebNavigationIdV1;
   label: string;
   routeId: WebRouteIdV1;
   path: string;
-  requiredCapability: ModuleCapabilityV1;
+  access: NavigationAccessV1;
 }>;
 
 /**
@@ -25,49 +32,49 @@ export const WEB_NAVIGATION_V1: readonly WebNavigationItemV1[] = Object.freeze([
     label: "风险总览",
     routeId: "overview.root" as const,
     path: "/overview",
-    requiredCapability: "projection.query" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "projection.query" }),
   }),
   Object.freeze({
     id: "projects" as const,
     label: "工程",
     routeId: "projects.root" as const,
     path: "/projects",
-    requiredCapability: "engineering-data.read" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "engineering-data.read" }),
   }),
   Object.freeze({
     id: "identification" as const,
     label: "识别",
     routeId: "identification.root" as const,
     path: "/identification",
-    requiredCapability: "risk-identification.read" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "risk-identification.read" }),
   }),
   Object.freeze({
     id: "assessment" as const,
     label: "评估",
     routeId: "assessment.root" as const,
     path: "/assessment",
-    requiredCapability: "risk-assessment.read" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "risk-assessment.read" }),
   }),
   Object.freeze({
     id: "warnings" as const,
     label: "预警与处置",
     routeId: "warnings.root" as const,
     path: "/warnings",
-    requiredCapability: "warning-response.read" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "warning-response.read" }),
   }),
   Object.freeze({
     id: "knowledge" as const,
     label: "治理",
     routeId: "knowledge.root" as const,
     path: "/knowledge",
-    requiredCapability: "knowledge-modeling.read" as const,
+    access: Object.freeze({ kind: "project-capability", capability: "knowledge-modeling.read" }),
   }),
   Object.freeze({
     id: "materials" as const,
     label: "公共资料",
     routeId: "materials.root" as const,
     path: "/materials",
-    requiredCapability: "material-library.read" as const,
+    access: Object.freeze({ kind: "authenticated-session" }),
   }),
 ]);
 
@@ -77,7 +84,11 @@ export const navigationForRoute = (routeId: string): WebNavigationItemV1 | undef
 export const navigationPermission = (
   item: WebNavigationItemV1,
   capabilities: readonly ModuleCapabilityV1[] | undefined,
+  sessionAuthenticated: boolean,
 ): NavigationPermissionStateV1 => {
+  if (item.access.kind === "authenticated-session") {
+    return sessionAuthenticated ? "allowed" : "unknown";
+  }
   if (capabilities === undefined) return "unknown";
-  return capabilities.includes(item.requiredCapability) ? "allowed" : "denied";
+  return capabilities.includes(item.access.capability) ? "allowed" : "denied";
 };

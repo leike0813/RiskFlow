@@ -927,13 +927,14 @@ describe.sequential("工程规则编制会话持久化", () => {
       session: { currentDraftRef: attempt.revision.reference },
       latestRevision: { reference: attempt.revision.reference },
     });
-    expect(
-      await readCompilation({ kind: "read-draft", ...target, section: "header" }),
-    ).toMatchObject({
+    const header = await readCompilation({ kind: "read-draft", ...target, section: "header" });
+    expect(header).toMatchObject({
       kind: "draft",
       draftRef: target.draftRef,
       data: { section: "header", counts: { members: 1 } },
     });
+    if (header.kind === "draft" && header.data.section === "header")
+      expect(header.data.processModelReleaseRef).toBeUndefined();
     const members = await readCompilation({
       kind: "read-draft",
       ...target,
@@ -1084,7 +1085,16 @@ describe.sequential("工程规则编制会话持久化", () => {
     expect(await readRevision(stale.revision.reference, "stale-read-revision")).toBeUndefined();
   }, 30_000);
   it("工程草稿一次确认创建真实决定和发布，审计失败整体回滚后可重试", async () => {
-    const preparation = await prepareCurrent("publish-prepare");
+    const setup = "publish-session-create";
+    const sessionArtifactRef = await f.put(
+      "publish-session-manifest",
+      "knowledge-modeling.project-rule-manifest",
+      f.manifest,
+    );
+    await f.store.mutate(
+      await input(setup, { kind: "create-session", manifest: f.manifest }, sessionArtifactRef),
+    );
+    const preparation = await prepareCurrent("publish-prepare", setup);
     const attempt = await createAttempt({
       id: "publish-attempt",
       baseSecond: 600,
@@ -1093,7 +1103,12 @@ describe.sequential("工程规则编制会话持久化", () => {
       publicationReady: true,
     });
     await f.store.appendRevision(attempt.appendInput);
-    const session = (await read("session-create"))!;
+    const session = (await read(setup))!;
+    expect(session).toMatchObject({
+      revision: preparation.session.revision + 1,
+      currentDraftRef: attempt.revision.reference,
+      inputManifestRef: preparation.session.inputManifestRef,
+    });
     const id = "confirm-project-rules";
     const authorization = await f.world.authorizeBranch(
       id,
@@ -1132,6 +1147,35 @@ describe.sequential("工程规则编制会话持久化", () => {
       await f.fixture.runtime.db
         .selectFrom("business.project_rule_publication_batches")
         .select("batch_id")
+        .where("batch_id", "=", id)
+        .execute(),
+    ).toHaveLength(0);
+    const decisions = f.fixture.runtime.db
+      .selectFrom("business.review_decisions")
+      .select("waiting_run_ref")
+      .where("project_id", "=", f.world.projectId)
+      .where("waiting_run_ref", "=", JSON.stringify(attempt.revision.workflowRunRef));
+    expect(await decisions.execute()).toHaveLength(0);
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("business.knowledge_releases")
+        .select("release_id")
+        .where("project_id", "=", f.world.projectId)
+        .where("definition_type", "in", ["project-rule-set", "structured-scoring-rule"])
+        .execute(),
+    ).toHaveLength(0);
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("audit.entries")
+        .select("audit_entry_id")
+        .where("command_id", "=", id)
+        .execute(),
+    ).toHaveLength(0);
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("business.command_receipts")
+        .select("command_id")
+        .where("command_id", "=", id)
         .execute(),
     ).toHaveLength(0);
     const first = await f.store.confirmAndPublish(request);
@@ -1140,6 +1184,13 @@ describe.sequential("工程规则编制会话持久化", () => {
       replayed: true,
       resultRef: first.resultRef,
     });
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("business.command_receipts")
+        .select("command_id")
+        .where("command_id", "=", id)
+        .execute(),
+    ).toHaveLength(1);
     const releases = await f.fixture.runtime.db
       .selectFrom("business.knowledge_releases")
       .selectAll()
@@ -1150,6 +1201,14 @@ describe.sequential("工程规则编制会话持久化", () => {
     );
     expect(ruleReleases).toHaveLength(1);
     expect(ruleReleases[0]!.review_decision_ref).toBeDefined();
+    expect(await decisions.execute()).toHaveLength(1);
+    expect(
+      await f.fixture.runtime.db
+        .selectFrom("audit.entries")
+        .select("audit_entry_id")
+        .where("command_id", "=", id)
+        .execute(),
+    ).toHaveLength(1);
     const runtimeId = "prepare-published-rule-runtime";
     const frozen = await f.store.prepareRuntimeSnapshot({
       projectId: f.world.projectId,
@@ -1653,17 +1712,7 @@ describe.sequential("工程规则编制会话持久化", () => {
         },
       }),
     ).rejects.toThrow(TypeError);
-    const decisions = await f.fixture.runtime.db
-      .selectFrom("business.review_decisions")
-      .selectAll()
-      .where("project_id", "=", f.world.projectId)
-      .execute();
-    const ruleDecisions = decisions.filter(
-      (decision) =>
-        JSON.stringify(decision.waiting_run_ref) ===
-        JSON.stringify(attempt.revision.workflowRunRef),
-    );
-    expect(ruleDecisions).toHaveLength(1);
+    expect(await decisions.execute()).toHaveLength(1);
   }, 30_000);
 
   it("没有真实编制任务时不能靠自报run和工件引用登记草稿", async () => {

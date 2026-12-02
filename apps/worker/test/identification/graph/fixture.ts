@@ -428,6 +428,9 @@ export interface IdentificationGraphWorldV1 {
   validationOverride: Map<string, "failed" | "waiting">;
   /** I4 返回正式零结果的工作项节点（缺省非空候选）。 */
   zeroResultNodes: Set<string>;
+  contextFailure?: (
+    input: Parameters<IdentificationGraphPortsV1["contextService"]["assembleContext"]>[0],
+  ) => void;
   /** 零结果窄读覆盖结果（nodeId → 收口）；缺省对已登记零结果返回 `read`。 */
   zeroResultRead: Map<string, "unavailable" | "inconsistent">;
   /** 人工组决定（group entityId → 已成立决定）；缺省表示本轮待定。 */
@@ -1140,6 +1143,7 @@ const createPortDoubles = (input: {
         world.calls.prepareReview.push({ taskRef: command.taskRef });
         const nodeId = nodeIdOf(command.workItemRef.reference.entityId);
         return {
+          taskAuthorization: command.authorization,
           candidateSetRef: refOf(
             "content-artifact",
             `retrieval-review-candidate-set:${candidateSetRefFor(nodeId).reference.entityId}`,
@@ -1153,6 +1157,7 @@ const createPortDoubles = (input: {
       },
       async assembleContext(command) {
         world.calls.assembleContext.push({ workItemRef: command.workItemRef });
+        world.contextFailure?.(command);
         const nodeId = nodeIdOf(command.workItemRef.reference.entityId);
         return {
           modelContextArtifactSetRef: modelContextArtifactSetRef(nodeId),

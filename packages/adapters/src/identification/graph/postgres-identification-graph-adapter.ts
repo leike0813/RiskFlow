@@ -1768,7 +1768,11 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
         !sameJson(row.inputSnapshotRef, body.workPlan.inputSnapshotRef) ||
         body.workPlan.workItems.some((item) =>
           item.spatialScopeRefs.some(
-            (scope) => !verified.spatialScopeRefs.some((allowed) => sameJson(scope, allowed)),
+            // C11 业务修订与当前 C06 权限修订在同一工程内共享稳定区段身份。
+            (scope) =>
+              !verified.spatialScopeRefs.some(
+                (allowed) => allowed.reference.entityId === scope.reference.entityId,
+              ),
           ),
         )
       ) {

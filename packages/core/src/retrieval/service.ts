@@ -13,6 +13,9 @@ import {
   type KnowledgeRetrievalQueryV1,
   type KnowledgeRetrievalResultV1,
   type ModuleErrorV1,
+  type RetrievalPriorityPoolV1,
+  RetrievalPriorityPoolV1Schema,
+  RetrievalPoolSummaryV1Schema,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
 
@@ -82,6 +85,8 @@ import {
   type HybridRetrievalHitV2,
   type RetrievalGenerationV2,
   type RetrievalHybridQueryResultV2,
+  type RetrievalHybridQueryV2,
+  type RetrievalPriorityBasisV1,
   type RetrievalProjectionObservationV2,
 } from "./schema.js";
 
@@ -598,6 +603,7 @@ export const rrfContribution = (weight: number, k: number, rank: number): number
 export const reconcileRrfResult = (input: {
   readonly policy: HybridRetrievalPolicyV1;
   readonly result: RetrievalHybridQueryResultV1 | RetrievalHybridQueryResultV2;
+  readonly allowEmptyRoute?: boolean;
 }): RetrievalReconciliationV1 => {
   const policy = HybridRetrievalPolicyV1Schema.parse(input.policy);
   const result = (
@@ -627,7 +633,7 @@ export const reconcileRrfResult = (input: {
   if (ordered.length > policy.topK) {
     differences.push({ code: "MEMBER_UNEXPECTED", detailCode: "fused-exceeds-topK" });
   }
-  if (result.denseRoute.length === 0 || result.bm25Route.length === 0) {
+  if (!input.allowEmptyRoute && (result.denseRoute.length === 0 || result.bm25Route.length === 0)) {
     differences.push({ code: "MEMBER_MISSING", detailCode: "route-empty" });
   }
   for (const hit of ordered) {
@@ -655,46 +661,254 @@ export const reconcileRrfResult = (input: {
   });
 };
 
+/** 实际工作项以冻结依据分池。固定质量数据集直接以其正式知识成员分池。 */
+export function retrievalPriorityPools(
+  members: Iterable<{ readonly pointId: string; readonly source: RetrievalMemberSourceV2 }>,
+  context?: {
+    readonly basis: RetrievalPriorityBasisV1;
+    readonly workScope: NonNullable<HybridRetrievalQueryInputV2["workScope"]>;
+  },
+): ReadonlyMap<string, RetrievalPriorityPoolV1> {
+  const scopes = new Set(context?.workScope.spatialScopeIds);
+  const adopted = new Map<string, boolean>();
+  const standardIds = new Set<string>();
+  const mechanismIds = new Set<string>();
+  if (context) {
+    for (const adoption of context.basis.adoptions) {
+      const key = canonicalJson(adoption.publicationRef);
+      adopted.set(
+        key,
+        Boolean(adopted.get(key)) || adoption.spatialScopeIds.some((id) => scopes.has(id)),
+      );
+    }
+    const applicable = context.basis.scopes.filter((scope) => scopes.has(scope.spatialScopeId));
+    for (const standard of context.basis.standards) {
+      if (
+        applicable.some(
+          ({ applicability }) =>
+            standard.applicability.constructionMethod.includes(applicability.constructionMethod) &&
+            standard.applicability.stratumCondition.includes(applicability.stratumCondition) &&
+            standard.applicability.engineeringStage.includes(applicability.engineeringStage),
+        )
+      )
+        standardIds.add(standard.entryId);
+    }
+    for (const mechanism of context.basis.mechanisms) {
+      if (mechanism.nodeIds.includes(context.workScope.nodeId)) mechanismIds.add(mechanism.entryId);
+    }
+  }
+  const pools = new Map<string, RetrievalPriorityPoolV1>();
+  for (const { pointId, source } of members) {
+    if (source.kind === "material-text") {
+      const inScope = adopted.get(canonicalJson(source.publicationRef));
+      if (inScope !== false) pools.set(pointId, inScope ? "standard" : "reference");
+    } else if (source.sourceKind === "standard-library") {
+      if (!context || standardIds.has(source.sourceEntryId)) pools.set(pointId, "standard");
+    } else if (source.sourceKind === "risk-mechanism") {
+      if (!context || mechanismIds.has(source.sourceEntryId)) pools.set(pointId, "mechanism");
+    } else {
+      pools.set(pointId, "reference");
+    }
+  }
+  return pools;
+}
+
+type PoolSummary = z.infer<typeof RetrievalPoolSummaryV1Schema>;
+
+export class RetrievalPoolQueryError extends Error {
+  constructor(
+    readonly code: HybridRetrievalFailureCodeV1,
+    readonly detailCode: string,
+  ) {
+    super(detailCode);
+  }
+}
+
+function interleaveCore<T>(
+  standards: readonly T[],
+  mechanisms: readonly T[],
+  references: readonly T[],
+): T[] {
+  const selected: T[] = [];
+  for (let index = 0; index < Math.max(standards.length, mechanisms.length); index++) {
+    if (index < standards.length) selected.push(standards[index]!);
+    if (index < mechanisms.length) selected.push(mechanisms[index]!);
+  }
+  return selected.concat(references);
+}
+
+export async function queryRetrievalPriorityPools(
+  projection: Pick<RetrievalSharedProjectionPortV2, "queryHybrid">,
+  input: RetrievalHybridQueryV2,
+  memberPools: ReadonlyMap<string, RetrievalPriorityPoolV1>,
+  requestedPool?: RetrievalPriorityPoolV1,
+): Promise<{ result: RetrievalHybridQueryResultV2; pools: PoolSummary[] }> {
+  const started = performance.now();
+  const limits = input.policy.poolLimits;
+  const enabled = (pool: RetrievalPriorityPoolV1) =>
+    !limits || (requestedPool ? pool === requestedPool : pool !== "reference");
+  const results = await Promise.all(
+    RetrievalPriorityPoolV1Schema.options.map(async (pool) => {
+      if (!enabled(pool)) return undefined;
+      const ids = input.filter.visiblePointIds.filter(
+        (pointId) => memberPools.get(pointId) === pool,
+      );
+      if (!ids.length) return undefined;
+      const allowed = new Set(ids);
+      const policy = limits ? { ...input.policy, topK: limits[pool] } : input.policy;
+      const result = RetrievalHybridQueryResultV2Schema.parse(
+        await projection.queryHybrid({
+          ...input,
+          policy,
+          filter: {
+            ...input.filter,
+            visiblePointIds: ids,
+            authorizationScopeDigest: sha256CanonicalJson(ids),
+          },
+        }),
+      );
+      if (
+        result.collectionName !== input.collectionName ||
+        !isDeepStrictEqual(result.generationRefs, input.generationRefs)
+      )
+        throw new RetrievalPoolQueryError("DUAL_INDEX_MISMATCH", "query-generation-mismatch");
+      if (
+        [...result.denseRoute, ...result.bm25Route, ...result.fused].some(
+          (hit) => !allowed.has(hit.pointId),
+        )
+      )
+        throw new RetrievalPoolQueryError(
+          "AUTHORIZATION_RECONCILIATION_FAILED",
+          "cross-pool-member",
+        );
+      const reconciliation = reconcileRrfResult({
+        policy,
+        result,
+        allowEmptyRoute: true,
+      });
+      if (!reconciliation.consistent)
+        throw new RetrievalPoolQueryError(
+          "FUSION_RECONCILIATION_FAILED",
+          reconciliation.differences[0]?.detailCode ?? "fusion-mismatch",
+        );
+      return result;
+    }),
+  );
+  const [standards, mechanisms, references] = results;
+  const pools = RetrievalPriorityPoolV1Schema.options.map((pool, index): PoolSummary => {
+    const result = results[index];
+    return {
+      pool,
+      status: !enabled(pool)
+        ? "not-requested"
+        : result === undefined
+          ? "no-eligible-source"
+          : result.fused.length
+            ? "matched"
+            : "no-hit",
+      denseCount: result?.denseRoute.length ?? 0,
+      bm25Count: result?.bm25Route.length ?? 0,
+    };
+  });
+  const fused = interleaveCore(
+    standards?.fused ?? [],
+    mechanisms?.fused ?? [],
+    references?.fused ?? [],
+  );
+  const result: RetrievalHybridQueryResultV2 = {
+    collectionName: input.collectionName,
+    generationRefs: input.generationRefs,
+    serviceVersion: results.find((item) => item !== undefined)?.serviceVersion ?? "unqueried",
+    denseRoute: interleaveCore(
+      standards?.denseRoute ?? [],
+      mechanisms?.denseRoute ?? [],
+      references?.denseRoute ?? [],
+    ),
+    bm25Route: interleaveCore(
+      standards?.bm25Route ?? [],
+      mechanisms?.bm25Route ?? [],
+      references?.bm25Route ?? [],
+    ),
+    fused: (limits ? fused : fused.slice(0, input.policy.topK)).map((hit, index) => ({
+      ...hit,
+      rank: index + 1,
+    })),
+    fusedQueryDurationMs: Math.max(0, performance.now() - started),
+  };
+  return { result, pools };
+}
+
 /** 每项硬门独立判定：融合总分或平均值不得掩盖任一单路、权限、版本或 p95 失败。 */
 export const evaluateRetrievalAcceptance = (input: {
   readonly policy: HybridRetrievalAcceptancePolicyV1;
   readonly measurements: unknown;
+  readonly poolMeasurements?: readonly {
+    pool: RetrievalPriorityPoolV1;
+    topK: number;
+    metrics: Pick<
+      z.infer<typeof HybridRetrievalAcceptanceMeasurementsV1Schema>,
+      "denseRecallAt5" | "bm25RecallAt5" | "rrfRecallAt5" | "rrfNdcgAt5" | "queryCount"
+    >;
+    requiredCoverage: number;
+    requiredQueryCount: number;
+  }[];
 }): HybridRetrievalAcceptanceReportV1 => {
   const policy = HybridRetrievalAcceptancePolicyV1Schema.parse(input.policy);
   const measurements = HybridRetrievalAcceptanceMeasurementsV1Schema.parse(input.measurements);
-  const gates = [
+  const rankingGates = (
+    metrics: NonNullable<typeof input.poolMeasurements>[number]["metrics"],
+    topK: number,
+  ) => [
     {
       gateId: "dense-recall-at-5" as const,
       threshold: policy.denseRecallAt5Min,
-      observed: measurements.denseRecallAt5,
-      passed: measurements.denseRecallAt5 >= policy.denseRecallAt5Min,
-      sampleCount: measurements.queryCount,
-      boundaryNote: `Recall@${policy.topK} on the fixed synthetic dataset`,
+      observed: metrics.denseRecallAt5,
+      passed: metrics.denseRecallAt5 >= policy.denseRecallAt5Min,
+      sampleCount: metrics.queryCount,
+      boundaryNote: `Recall@${topK} on the fixed dataset`,
     },
     {
       gateId: "bm25-recall-at-5" as const,
       threshold: policy.bm25RecallAt5Min,
-      observed: measurements.bm25RecallAt5,
-      passed: measurements.bm25RecallAt5 >= policy.bm25RecallAt5Min,
-      sampleCount: measurements.queryCount,
-      boundaryNote: `Recall@${policy.topK} on the fixed synthetic dataset`,
+      observed: metrics.bm25RecallAt5,
+      passed: metrics.bm25RecallAt5 >= policy.bm25RecallAt5Min,
+      sampleCount: metrics.queryCount,
+      boundaryNote: `Recall@${topK} on the fixed dataset`,
     },
     {
       gateId: "rrf-recall-at-5" as const,
       threshold: policy.rrfRecallAt5Min,
-      observed: measurements.rrfRecallAt5,
-      passed: measurements.rrfRecallAt5 >= policy.rrfRecallAt5Min,
-      sampleCount: measurements.queryCount,
-      boundaryNote: `Recall@${policy.topK} on the fixed synthetic dataset`,
+      observed: metrics.rrfRecallAt5,
+      passed: metrics.rrfRecallAt5 >= policy.rrfRecallAt5Min,
+      sampleCount: metrics.queryCount,
+      boundaryNote: `Recall@${topK} on the fixed dataset`,
     },
     {
       gateId: "rrf-ndcg-at-5" as const,
       threshold: policy.rrfNdcgAt5Min,
-      observed: measurements.rrfNdcgAt5,
-      passed: measurements.rrfNdcgAt5 >= policy.rrfNdcgAt5Min,
-      sampleCount: measurements.queryCount,
-      boundaryNote: `nDCG@${policy.topK} on the fixed synthetic dataset`,
+      observed: metrics.rrfNdcgAt5,
+      passed: metrics.rrfNdcgAt5 >= policy.rrfNdcgAt5Min,
+      sampleCount: metrics.queryCount,
+      boundaryNote: `nDCG@${topK} on the fixed dataset`,
     },
+  ];
+  const gates = [
+    ...(input.poolMeasurements
+      ? input.poolMeasurements.flatMap(
+          ({ pool, topK, metrics, requiredCoverage, requiredQueryCount }) => [
+            ...rankingGates(metrics, topK).map((gate) => ({ ...gate, pool })),
+            {
+              gateId: "required-evidence-coverage" as const,
+              pool,
+              threshold: 1,
+              observed: requiredCoverage,
+              passed: requiredCoverage === 1,
+              sampleCount: requiredQueryCount,
+              boundaryNote: "queries with all required evidence present in the requested pool",
+            },
+          ],
+        )
+      : rankingGates(measurements, policy.topK)),
     {
       gateId: "dual-index-reconciliation" as const,
       threshold: policy.reconciliationRatioMin,
@@ -1046,6 +1260,16 @@ export class HybridRetrievalService {
       });
     }
     if (frozen.schemaVersion === "2") return this.#retrieveSharedEvidence(query, frozen);
+    if (policy.rankingMode === "priority-pools") {
+      return this.#fail(query, refs.inputSnapshotRef, {
+        stage: "query",
+        code: "POLICY_INCOMPATIBLE",
+        detailCode: "priority-pools-require-shared-input",
+        projectId: query.projectId,
+        queryId: query.queryId,
+        occurredAt: this.#now().toISOString(),
+      });
+    }
     const generation = await generationStore.readActiveGeneration({
       projectId: query.projectId,
       evidenceBaseReleaseRef: frozen.evidenceBaseReleaseRef,
@@ -1269,6 +1493,18 @@ export class HybridRetrievalService {
     const visiblePointIds = [...members.keys()].sort();
     if (sha256CanonicalJson(visiblePointIds) !== frozen.authorizationScopeDigest)
       return fail("AUTHORIZATION_RECONCILIATION_FAILED", "frozen-member-scope", "authorization");
+    const prioritized = policy.rankingMode === "priority-pools";
+    if (frozen.requestedPool && !policy.poolLimits)
+      return fail("POLICY_INCOMPATIBLE", "pool-selection-not-enabled");
+    const priorityContext =
+      facts.priorityBasis && frozen.workScope
+        ? { basis: facts.priorityBasis, workScope: frozen.workScope }
+        : undefined;
+    if (prioritized && !priorityContext)
+      return fail("SOURCE_FACT_DRIFT", "missing-frozen-priority-basis", "source-read");
+    const memberPools = prioritized
+      ? retrievalPriorityPools(members.values(), priorityContext)
+      : undefined;
     const requestDigest = sha256CanonicalJson({
       refs: frozen.refs,
       generationRefs: frozen.generationRefs,
@@ -1277,6 +1513,8 @@ export class HybridRetrievalService {
       authorizationScopeDigest: frozen.authorizationScopeDigest,
       queryText: frozen.queryText,
       topK: policy.topK,
+      ...(prioritized ? { workScope: frozen.workScope } : {}),
+      ...(frozen.requestedPool ? { requestedPool: frozen.requestedPool } : {}),
     });
     const existing = await shared.generationStore.readQueryResult({
       projectId: query.projectId,
@@ -1291,31 +1529,42 @@ export class HybridRetrievalService {
       };
     }
     const first = generations.values().next().value!;
-    if (visiblePointIds.length === 0)
+    if (visiblePointIds.length === 0 && !prioritized)
       return this.#persistResult(query, frozen, first, [], requestDigest, facts);
     const embedding = await this.#embedQuery(query, frozen);
     if (embedding.kind === "failed")
       return this.#fail(query, frozen.visibleMembersRef, embedding.failure);
     let result: RetrievalHybridQueryResultV2;
+    let pools: PoolSummary[] | undefined;
     try {
-      result = RetrievalHybridQueryResultV2Schema.parse(
-        await shared.projection.queryHybrid(
-          RetrievalHybridQueryV2Schema.parse({
-            collectionName,
-            generationRefs: frozen.generationRefs,
-            queryDenseVector: embedding.vector,
-            queryText: frozen.queryText,
-            policy,
-            filter: {
-              projectId: query.projectId,
-              generationRefs: frozen.generationRefs,
-              visiblePointIds,
-              authorizationScopeDigest: frozen.authorizationScopeDigest,
-            },
-          }),
-        ),
-      );
-    } catch {
+      const projectionInput = RetrievalHybridQueryV2Schema.parse({
+        collectionName,
+        generationRefs: frozen.generationRefs,
+        queryDenseVector: embedding.vector,
+        queryText: frozen.queryText,
+        policy,
+        filter: {
+          projectId: query.projectId,
+          generationRefs: frozen.generationRefs,
+          visiblePointIds,
+          authorizationScopeDigest: frozen.authorizationScopeDigest,
+        },
+      });
+      if (memberPools) {
+        ({ result, pools } = await queryRetrievalPriorityPools(
+          shared.projection,
+          projectionInput,
+          memberPools,
+          frozen.requestedPool,
+        ));
+      } else {
+        result = RetrievalHybridQueryResultV2Schema.parse(
+          await shared.projection.queryHybrid(projectionInput),
+        );
+      }
+    } catch (error) {
+      if (error instanceof RetrievalPoolQueryError)
+        return fail(error.code, error.detailCode, "reconciliation");
       return fail("QDRANT_UNAVAILABLE", "shared-hybrid-query-unavailable", "projection", true);
     }
     if (
@@ -1329,16 +1578,19 @@ export class HybridRetrievalService {
       )
     )
       return fail("AUTHORIZATION_RECONCILIATION_FAILED", "unfrozen-route-member", "authorization");
-    const reconciliation = reconcileRrfResult({ policy, result });
-    if (!reconciliation.consistent)
-      return fail(
-        "FUSION_RECONCILIATION_FAILED",
-        reconciliation.differences[0]?.detailCode ?? "fusion-mismatch",
-        "reconciliation",
-      );
+    if (!prioritized) {
+      const reconciliation = reconcileRrfResult({ policy, result });
+      if (!reconciliation.consistent)
+        return fail(
+          "FUSION_RECONCILIATION_FAILED",
+          reconciliation.differences[0]?.detailCode ?? "fusion-mismatch",
+          "reconciliation",
+        );
+    }
     const denseRanks = new Map(result.denseRoute.map((hit) => [hit.pointId, hit.rank]));
     const bm25Ranks = new Map(result.bm25Route.map((hit) => [hit.pointId, hit.rank]));
     const hits: HybridRetrievalHitV2[] = [];
+    const nextPoolRank = new Map<RetrievalPriorityPoolV1, number>();
     for (const [index, hit] of result.fused.entries()) {
       const member = members.get(hit.pointId)!;
       if (
@@ -1351,11 +1603,16 @@ export class HybridRetrievalService {
         return fail("SOURCE_FACT_DRIFT", "candidate-member-mismatch", "reconciliation");
       const denseRank = denseRanks.get(hit.pointId),
         bm25Rank = bm25Ranks.get(hit.pointId);
+      const pool = memberPools?.get(hit.pointId);
+      const poolRank = pool === undefined ? undefined : (nextPoolRank.get(pool) ?? 0) + 1;
+      if (pool !== undefined && poolRank !== undefined) nextPoolRank.set(pool, poolRank);
       hits.push({
         rank: index + 1,
         memberRef: member.memberRef,
         generationRef: member.generationRef,
         source: member.source,
+        ...(pool === undefined ? {} : { pool }),
+        ...(poolRank === undefined ? {} : { poolRank }),
         contentDigest: member.contentDigest,
         ...(denseRank === undefined ? {} : { denseRank }),
         ...(bm25Rank === undefined ? {} : { bm25Rank }),
@@ -1382,7 +1639,7 @@ export class HybridRetrievalService {
     }
     if (!isDeepStrictEqual(current.members, facts.members))
       return fail("SOURCE_FACT_DRIFT", "source-changed-before-result", "source-read");
-    return this.#persistResult(query, frozen, first, hits, requestDigest, current);
+    return this.#persistResult(query, frozen, first, hits, requestDigest, current, pools);
   }
 
   async #embedQuery(
@@ -1660,6 +1917,7 @@ export class HybridRetrievalService {
     hits: readonly HybridRetrievalHitV1[] | readonly HybridRetrievalHitV2[],
     requestDigest: string,
     lineage?: Awaited<ReturnType<SharedRetrievalFactReaderV2["readFrozenMembers"]>>,
+    pools?: PoolSummary[],
   ): Promise<KnowledgeRetrievalResultV1> {
     const policy = frozen.policy;
     const knowledgeQueryResultRef: KnowledgeQueryResultRefV1 = {
@@ -1708,6 +1966,16 @@ export class HybridRetrievalService {
             schemaVersion: "2",
             generationRefs: frozen.generationRefs,
             visibleMembersRef: frozen.visibleMembersRef,
+            ...(pools === undefined ? {} : { pools }),
+            ...(policy.poolLimits
+              ? {
+                  poolLimits: policy.poolLimits,
+                  topK: frozen.requestedPool
+                    ? policy.poolLimits[frozen.requestedPool]
+                    : policy.poolLimits.standard + policy.poolLimits.mechanism,
+                }
+              : {}),
+            ...(frozen.requestedPool ? { requestedPool: frozen.requestedPool } : {}),
           })
         : generation.schemaVersion === "1"
           ? HybridRetrievalResultPayloadV1Schema.parse({

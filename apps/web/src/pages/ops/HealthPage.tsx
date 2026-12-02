@@ -24,6 +24,13 @@ import {
 } from "./opsShared";
 import "./ops.css";
 
+const HEALTH_COMPONENT_LABEL: Readonly<Record<string, string>> = {
+  api: "API",
+  postgresql: "PostgreSQL",
+  "artifact-store": "工件存储",
+  "model-gateway": "模型网关",
+};
+
 export default function HealthPage() {
   const identity = useSystemRead((signal) => readSystemIdentity(signal), []);
   const authorized = identity.state.kind === "ready" && identity.state.value.isSystemAdministrator;
@@ -78,7 +85,10 @@ export default function HealthPage() {
                             <tbody>
                               {view.components.map((component) => (
                                 <tr key={component.componentId}>
-                                  <td>运行组件</td>
+                                  <td>
+                                    {HEALTH_COMPONENT_LABEL[component.componentId] ??
+                                      component.componentId}
+                                  </td>
                                   <td>
                                     <StatusTag tone={STATUS_TONE[component.status] ?? "neutral"}>
                                       {HEALTH_STATUS_LABEL[component.status] ?? component.status}

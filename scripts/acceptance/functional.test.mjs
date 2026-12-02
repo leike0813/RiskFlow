@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,9 +8,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   FunctionalAcceptanceConfigV1Schema,
+  readFunctionalAcceptanceReportV1,
   requiredReferencesOfV1,
   runFunctionalAcceptance,
   terminalStatusOfV1,
+  typedWaitingOfV1,
 } from "./functional.mjs";
 import { operationIdFor } from "./synthetic.mjs";
 
@@ -28,6 +31,7 @@ afterEach(() => {
 const detailQuery = operationIdFor("query", "agent-task.read");
 const resultReadQuery = operationIdFor("query", "projection.result-read");
 const runReadQuery = operationIdFor("query", "risk-identification.run-read");
+const assessmentRunReadQuery = operationIdFor("query", "risk-assessment.read");
 const workflowRunRef = {
   kind: "workflow-run",
   reference: { entityId: "workflow-1", versionId: "1" },
@@ -502,6 +506,141 @@ describe("正式查询目标终态定位", () => {
   });
 });
 
+describe("typed waiting 责任归类", () => {
+  const identificationPayload = { runRef: workflowRunRef };
+  const runWaiting = (waitingRef) => ({
+    kind: "run-read",
+    runRef: workflowRunRef,
+    status: "waiting",
+    waitingRef,
+  });
+
+  it("业务准备只在明确缺人工审核时归为人工，并始终保留准备引用", () => {
+    const base = {
+      kind: "business-preparation",
+      stage: "I1",
+      preparationRef: workflowRunRef,
+    };
+    expect(
+      typedWaitingOfV1(
+        runReadQuery,
+        identificationPayload,
+        runWaiting({ ...base, missingKinds: ["materials", "human-review"] }),
+        { workflowRunRef },
+      ),
+    ).toEqual({
+      kind: "business-preparation",
+      reference: workflowRunRef,
+      requiresHuman: true,
+    });
+    expect(
+      typedWaitingOfV1(
+        runReadQuery,
+        identificationPayload,
+        runWaiting({ ...base, missingKinds: ["materials", "knowledge"] }),
+        { workflowRunRef },
+      ),
+    ).toEqual({
+      kind: "business-preparation",
+      reference: workflowRunRef,
+      requiresHuman: false,
+    });
+  });
+
+  it("识别与评估运行只接受同一正式运行的 typed waiting", () => {
+    const waitingRef = {
+      kind: "knowledge-preparation",
+      knowledgePreparationTaskRef: ref("knowledge-preparation-task", "preparation-1"),
+    };
+    const envelope = { kind: "waiting", workflowRunRef, waiting: waitingRef };
+    expect(
+      typedWaitingOfV1(runReadQuery, identificationPayload, envelope, { workflowRunRef }),
+    ).toMatchObject({ kind: "knowledge-preparation", requiresHuman: false });
+    expect(typedWaitingOfV1(runReadQuery, identificationPayload, envelope, {})).toBeNull();
+    expect(
+      typedWaitingOfV1(runReadQuery, identificationPayload, runWaiting(waitingRef), {
+        workflowRunRef,
+      }),
+    ).toEqual({
+      kind: "knowledge-preparation",
+      reference: waitingRef.knowledgePreparationTaskRef,
+      requiresHuman: false,
+    });
+    expect(
+      typedWaitingOfV1(
+        assessmentRunReadQuery,
+        { operation: "run-read", workflowRunRef },
+        runWaiting({
+          kind: "human-decision",
+          routeDecisionRef: ref("route-decision", "route-1"),
+          responseRecommendationRef: ref("response-recommendation", "recommendation-1"),
+          spatialScopeRef: ref("spatial-scope", "scope-1"),
+        }),
+        { workflowRunRef },
+      ),
+    ).toMatchObject({ kind: "human-decision", requiresHuman: true });
+    for (const operationId of [runReadQuery, assessmentRunReadQuery]) {
+      expect(
+        typedWaitingOfV1(
+          operationId,
+          operationId === assessmentRunReadQuery
+            ? { operation: "run-read", workflowRunRef }
+            : identificationPayload,
+          {
+            ...runWaiting(waitingRef),
+            runRef: {
+              ...workflowRunRef,
+              reference: { ...workflowRunRef.reference, entityId: "other-run" },
+            },
+          },
+          { workflowRunRef },
+        ),
+      ).toBeNull();
+    }
+    expect(
+      typedWaitingOfV1(
+        runReadQuery,
+        identificationPayload,
+        { kind: "run-read" },
+        { workflowRunRef },
+      ),
+    ).toBeNull();
+  });
+
+  it("Agent detail waiting 是人工确认，只透传同一任务的正式提案引用", () => {
+    const task = agentTaskRef("data-cleaning");
+    const detail = agentTaskWaitingDetail(task);
+    expect(
+      typedWaitingOfV1(detailQuery, { kind: "detail", agentTaskRef: task }, detail, {
+        agentTaskRef: task,
+      }),
+    ).toEqual({
+      kind: "user-confirmation",
+      reference: detail.currentProposal.commandProposalRef,
+      requiresHuman: true,
+    });
+    expect(
+      typedWaitingOfV1(
+        detailQuery,
+        { kind: "detail", agentTaskRef: task },
+        agentTaskWaitingDetail(task, {
+          ...task,
+          reference: { ...task.reference, entityId: "proposal-task" },
+        }),
+        { agentTaskRef: task },
+      ),
+    ).toEqual({ kind: "user-confirmation", reference: undefined, requiresHuman: true });
+    expect(
+      typedWaitingOfV1(detailQuery, { kind: "detail", agentTaskRef: task }, detail, {
+        agentTaskRef: {
+          ...task,
+          reference: { ...task.reference, entityId: "other-task" },
+        },
+      }),
+    ).toBeNull();
+  });
+});
+
 const ref = (kind, entityId) => ({ kind, reference: { entityId, versionId: "1" } });
 const agentTaskRef = (taskType) => ({
   kind: "agent-task",
@@ -522,7 +661,108 @@ const agentTaskCompletedResult = (taskType, outputs) => ({
   agentTaskRef: agentTaskRef(taskType),
   ...outputs,
 });
+const emptyBudgetUsage = {
+  modelInvocations: 0,
+  toolInvocations: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  contextTokens: 0,
+  inputBytes: 0,
+  outputBytes: 0,
+  candidates: 0,
+  objects: 0,
+  supplementarySearches: 0,
+  corrections: 0,
+  transientRetries: 0,
+};
+const agentTaskWaitingDetail = (task = agentTaskRef("data-cleaning"), proposalTask = task) => {
+  const proposedAt = "2026-12-02T00:00:00.000Z";
+  return {
+    kind: "detail",
+    summary: {
+      agentTaskRef: task,
+      status: "waiting",
+      taskVersion: 2,
+      initiatorActorId: "account-1",
+      parentRunRef: workflowRunRef,
+      frozenInputRef: ref("content-artifact", "input-1"),
+      createdAt: "2026-12-02T00:00:00.000Z",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    },
+    budget: {
+      policy: {
+        schemaVersion: "1",
+        policyRef: task.budgetPolicyRef,
+        modelDeploymentRef: task.modelDeploymentRef,
+        promptTemplateRef: task.promptTemplateRef,
+        toolPolicyRef: task.toolPolicyRef,
+        maxModelInvocations: 4,
+        maxToolInvocations: 8,
+        maxContextTokens: 1000,
+        maxInputTokens: 1000,
+        maxOutputTokens: 1000,
+        maxInputBytes: 4096,
+        maxOutputBytes: 4096,
+        maxCandidates: 1,
+        maxObjects: 100,
+        maxSupplementarySearches: 0,
+        maxCorrections: 1,
+        maxTransientRetries: 1,
+        maxConcurrentActions: 1,
+        maxWallClockMs: 5000,
+      },
+      ledger: {
+        schemaVersion: "1",
+        reserved: emptyBudgetUsage,
+        used: emptyBudgetUsage,
+        activeWallClockMs: 0,
+        currentConcurrency: 0,
+        ledgerVersion: 1,
+        changedAt: proposedAt,
+      },
+    },
+    actions: [],
+    currentProposal: {
+      commandProposalRef: {
+        kind: "command-proposal",
+        reference: { entityId: "proposal-1", versionId: "1" },
+      },
+      taskRef: proposalTask,
+      targetRef: ref("content-artifact", "node-1"),
+      expectedTargetVersion: { entityId: "node-1", versionId: "1" },
+      expectedEffect: "update-target",
+      externalEffects: [],
+      proposedAt,
+    },
+  };
+};
 const workflowRef = workflowRunRef;
+const runReadResult = ({ status = "completed", waitingRef, reviewTaskRefs = [] } = {}) => ({
+  kind: "run-read",
+  runRef: workflowRunRef,
+  stage: "I1",
+  status,
+  stageEntries: [],
+  workItemCoverage: [],
+  mergeGroups: [],
+  agentTaskRefs: [],
+  reviewTaskRefs,
+  resultCounts: {
+    plannedWorkItemCount: 0,
+    completedWorkItemCount: 0,
+    failedWorkItemCount: 0,
+    zeroResultCount: 0,
+    acceptedCount: 0,
+    pendingReviewCount: 0,
+    rejectedCount: 0,
+  },
+  acceptedRiskRecordRefs: [],
+  pendingReviewGroupRefs: [],
+  rejectedGroupRefs: [],
+  ...(waitingRef === undefined ? {} : { waitingRef }),
+  startedBy: "acceptance-user",
+  startedAt: "2026-12-02T00:00:00.000Z",
+});
 const session = () => ({
   schemaVersion: "1",
   sessionRef: { entityId: "session-1", versionId: "1" },
@@ -534,12 +774,16 @@ const session = () => ({
 
 const httpFixture = ({
   runStatuses = ["completed"],
+  runReadResponses = [],
+  agentDetailResponses = [],
   missingFormalRef = false,
   forbidRead = false,
   hangStart = false,
 } = {}) => {
   const requests = [];
   let readCount = 0;
+  let runReadCount = 0;
+  let agentDetailCount = 0;
   const fetchImpl = async (url, init) => {
     const target = new globalThis.URL(String(url));
     const body = init.body === undefined ? null : JSON.parse(init.body);
@@ -592,6 +836,21 @@ const httpFixture = ({
         kind: "succeeded",
         result: { kind: "page", queryType: "run-view", items: [runSummary] },
       });
+    }
+    if (target.pathname.endsWith("/queries/risk-identification.run-read")) {
+      if (forbidRead) return reply(403, { code: "QUERY_FORBIDDEN" });
+      const response = runReadResponses[Math.min(runReadCount, runReadResponses.length - 1)];
+      runReadCount += 1;
+      if (response === undefined) return reply(404, { code: "NOT_FOUND" });
+      return reply(200, { kind: "succeeded", result: runReadResult(response) });
+    }
+    if (target.pathname.endsWith("/queries/agent-task.read")) {
+      if (forbidRead) return reply(403, { code: "QUERY_FORBIDDEN" });
+      const detail =
+        agentDetailResponses[Math.min(agentDetailCount, agentDetailResponses.length - 1)];
+      agentDetailCount += 1;
+      if (detail === undefined) return reply(404, { code: "NOT_FOUND" });
+      return reply(200, { kind: "succeeded", result: detail });
     }
     return reply(404, { code: "NOT_FOUND" });
   };
@@ -684,47 +943,76 @@ const integrationInputs = (
   return { configPath, runConfigPath };
 };
 
+const runReadAcceptanceInputs = (root, { timeoutMs = 5_000, maxQueries = 4 } = {}) => {
+  const paths = integrationInputs(root, { timeoutMs, maxQueries });
+  const config = JSON.parse(readFileSync(paths.configPath, "utf8"));
+  config.mode = "existing-formal-references";
+  config.targets = [
+    {
+      stepId: "start-run",
+      resultRef: { workflowRunRef },
+      requestedSpatialScopeRefs: [ref("spatial-scope", "scope-1")],
+      requestedSourceVersionRefs: [ref("source-version", "source-1")],
+    },
+  ];
+  config.observations = [
+    {
+      stepId: "start-run",
+      operationId: runReadQuery,
+      payload: { runRef: workflowRunRef },
+      expectedTerminalStatus: "completed",
+      requiredReferences: [["acceptedRiskRecordRefs", 0]],
+    },
+  ];
+  writeFileSync(paths.configPath, JSON.stringify(config));
+  return paths;
+};
+
 describe("功能验收真实 runner 行为", () => {
   it.each([
-    ["completed", false, false, "PASS"],
-    ["waiting", false, false, "awaiting-human"],
-    ["completed", true, false, "BLOCKED"],
-    ["completed", false, true, "BLOCKED"],
-  ])("只读既有引用观察 %s，缺引用=%s，拒权=%s", async (status, missing, forbidden, expected) => {
-    const root = tempDir();
-    const { configPath } = integrationInputs(root, { maxQueries: 1 });
-    const config = JSON.parse(readFileSync(configPath, "utf8"));
-    config.mode = "existing-formal-references";
-    config.targets = [
-      {
-        stepId: "start-run",
-        resultRef: { workflowRunRef },
-        requestedSpatialScopeRefs: [ref("spatial-scope", "scope-1")],
-        requestedSourceVersionRefs: [ref("source-version", "source-1")],
-      },
-    ];
-    config.observations[0].payload = { queryResultRef: ref("query-result", "query-1") };
-    writeFileSync(configPath, JSON.stringify(config));
-    const fixture = httpFixture({
-      runStatuses: [status],
-      missingFormalRef: missing,
-      forbidRead: forbidden,
-    });
-    const outputDir = join(root, "read-only");
-    const result = await runFunctionalAcceptance({
-      packDir: PACK_DIR,
-      configPath,
-      outputDir,
-      fetchImpl: fixture.fetchImpl,
-    });
-    expect(result.status).toBe(expected);
-    expect(result.state.evidenceSource).toBe("existing-formal-references");
-    expect(fixture.requests.map((request) => request.path)).toEqual([
-      "/api/v1/session/login",
-      "/api/v1/projects/project-1/queries/projection.result-read",
-    ]);
-    expect(existsSync(join(outputDir, "synthetic", "run.json"))).toBe(false);
-  });
+    ["completed", false, false, "PASS", undefined],
+    ["waiting", false, false, "BLOCKED", "QUERY_BUDGET_EXHAUSTED"],
+    ["completed", true, false, "BLOCKED", "QUERY_BUDGET_EXHAUSTED"],
+    ["completed", false, true, "BLOCKED", "QUERY_FORBIDDEN"],
+  ])(
+    "只读既有引用观察 %s，缺引用=%s，拒权=%s",
+    async (status, missing, forbidden, expected, reason) => {
+      const root = tempDir();
+      const { configPath } = integrationInputs(root, { maxQueries: 1 });
+      const config = JSON.parse(readFileSync(configPath, "utf8"));
+      config.mode = "existing-formal-references";
+      config.targets = [
+        {
+          stepId: "start-run",
+          resultRef: { workflowRunRef },
+          requestedSpatialScopeRefs: [ref("spatial-scope", "scope-1")],
+          requestedSourceVersionRefs: [ref("source-version", "source-1")],
+        },
+      ];
+      config.observations[0].payload = { queryResultRef: ref("query-result", "query-1") };
+      writeFileSync(configPath, JSON.stringify(config));
+      const fixture = httpFixture({
+        runStatuses: [status],
+        missingFormalRef: missing,
+        forbidRead: forbidden,
+      });
+      const outputDir = join(root, "read-only");
+      const result = await runFunctionalAcceptance({
+        packDir: PACK_DIR,
+        configPath,
+        outputDir,
+        fetchImpl: fixture.fetchImpl,
+      });
+      expect(result.status).toBe(expected);
+      expect(result.state.observations[0].reason).toBe(reason);
+      expect(result.state.evidenceSource).toBe("existing-formal-references");
+      expect(fixture.requests.map((request) => request.path)).toEqual([
+        "/api/v1/session/login",
+        "/api/v1/projects/project-1/queries/projection.result-read",
+      ]);
+      expect(existsSync(join(outputDir, "synthetic", "run.json"))).toBe(false);
+    },
+  );
 
   it("既有引用模式要求目标与观察一一对应，提交模式不接受外加目标", () => {
     const config = validConfig();
@@ -827,6 +1115,177 @@ describe("功能验收真实 runner 行为", () => {
     expect(missing.state.observations[0].status).not.toBe("passed");
   });
 
+  it("知识准备 typed 等待一次读取即阻塞并保留准备任务引用", async () => {
+    const root = tempDir();
+    const { configPath } = runReadAcceptanceInputs(root);
+    const preparationTaskRef = ref("knowledge-preparation-task", "knowledge-preparation-1");
+    const fixture = httpFixture({
+      runReadResponses: [
+        {
+          status: "waiting",
+          waitingRef: {
+            kind: "knowledge-preparation",
+            knowledgePreparationTaskRef: preparationTaskRef,
+          },
+        },
+      ],
+    });
+    const result = await runFunctionalAcceptance({
+      packDir: PACK_DIR,
+      configPath,
+      outputDir: join(root, "output"),
+      fetchImpl: fixture.fetchImpl,
+    });
+    expect(result.status).toBe("BLOCKED");
+    expect(result.state.reason).toBe("KNOWLEDGE_PREPARATION_REQUIRED");
+    expect(result.state.queryCount).toBe(1);
+    expect(result.state.observations[0]).toMatchObject({
+      status: "blocked",
+      reason: "KNOWLEDGE_PREPARATION_REQUIRED",
+      waitingKind: "knowledge-preparation",
+      waitingReference: preparationTaskRef,
+    });
+    const persisted = readFileSync(join(root, "output", "functional.json"), "utf8");
+    expect(persisted).toContain('"waitingKind": "knowledge-preparation"');
+    expect(persisted).toContain(preparationTaskRef.reference.entityId);
+    expect(persisted).not.toContain("fixture-secret");
+  });
+
+  it("真实复核 typed 等待归为人工，并保留复核任务引用", async () => {
+    const root = tempDir();
+    const { configPath } = runReadAcceptanceInputs(root);
+    const reviewTaskRef = {
+      kind: "review-task",
+      reference: { entityId: "review-1", versionId: "1" },
+      waitingRunRef: workflowRunRef,
+      reviewType: "identification-group",
+      targetRef: ref("identification-group", "group-1"),
+    };
+    const fixture = httpFixture({
+      runReadResponses: [
+        {
+          status: "waiting",
+          waitingRef: { kind: "review", reviewTaskRef },
+          reviewTaskRefs: [reviewTaskRef],
+        },
+      ],
+    });
+    const result = await runFunctionalAcceptance({
+      packDir: PACK_DIR,
+      configPath,
+      outputDir: join(root, "output"),
+      fetchImpl: fixture.fetchImpl,
+    });
+    expect(result.status).toBe("awaiting-human");
+    expect(result.state.queryCount).toBe(1);
+    expect(result.state.observations[0]).toMatchObject({
+      status: "awaiting-human",
+      reason: "FORMAL_RESULT_WAITING_FOR_HUMAN",
+      waitingKind: "review",
+      waitingReference: reviewTaskRef,
+    });
+  });
+
+  it.each([
+    [["materials", "human-review"], "awaiting-human", "FORMAL_RESULT_WAITING_FOR_HUMAN", 1],
+    [["materials", "knowledge"], "BLOCKED", "QUERY_BUDGET_EXHAUSTED", 2],
+  ])(
+    "业务准备缺项 %j 按明确人工分支归类并保留准备任务",
+    async (missingKinds, expectedStatus, expectedReason, expectedQueries) => {
+      const root = tempDir();
+      const { configPath } = runReadAcceptanceInputs(root, { maxQueries: 2 });
+      const fixture = httpFixture({
+        runReadResponses: [
+          {
+            status: "waiting",
+            waitingRef: {
+              kind: "business-preparation",
+              stage: "I1",
+              preparationRef: workflowRunRef,
+              missingKinds,
+            },
+          },
+        ],
+      });
+      const result = await runFunctionalAcceptance({
+        packDir: PACK_DIR,
+        configPath,
+        outputDir: join(root, "output"),
+        fetchImpl: fixture.fetchImpl,
+      });
+      expect(result.status).toBe(expectedStatus);
+      expect(result.state.queryCount).toBe(expectedQueries);
+      expect(result.state.observations[0]).toMatchObject({
+        status: expectedStatus === "awaiting-human" ? "awaiting-human" : "blocked",
+        reason: expectedReason,
+        waitingKind: "business-preparation",
+        waitingReference: workflowRunRef,
+      });
+    },
+  );
+
+  it("Agent detail 的真实人工确认不按查询预算耗尽", async () => {
+    const root = tempDir();
+    const { configPath } = runReadAcceptanceInputs(root, { maxQueries: 4 });
+    const task = agentTaskRef("data-cleaning");
+    const detail = agentTaskWaitingDetail(task);
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    config.targets = [
+      {
+        stepId: "start-run",
+        resultRef: { agentTaskRef: task },
+        requestedSpatialScopeRefs: [ref("spatial-scope", "scope-1")],
+        requestedSourceVersionRefs: [ref("source-version", "source-1")],
+      },
+    ];
+    config.observations = [
+      {
+        stepId: "start-run",
+        operationId: detailQuery,
+        payload: { kind: "detail", agentTaskRef: task },
+        expectedTerminalStatus: "completed",
+        requiredReferences: [["resultRef", "incrementRef"]],
+      },
+    ];
+    writeFileSync(configPath, JSON.stringify(config));
+    const fixture = httpFixture({ agentDetailResponses: [detail] });
+    const result = await runFunctionalAcceptance({
+      packDir: PACK_DIR,
+      configPath,
+      outputDir: join(root, "output"),
+      fetchImpl: fixture.fetchImpl,
+    });
+    expect(result.status).toBe("awaiting-human");
+    expect(result.state.queryCount).toBe(1);
+    expect(result.state.observations[0]).toMatchObject({
+      status: "awaiting-human",
+      reason: "FORMAL_RESULT_WAITING_FOR_HUMAN",
+      waitingKind: "user-confirmation",
+      waitingReference: detail.currentProposal.commandProposalRef,
+    });
+  });
+
+  it("只有通用 waiting 状态时按查询预算继续观察，不使用人工等待归类", async () => {
+    const root = tempDir();
+    const { configPath } = runReadAcceptanceInputs(root, { maxQueries: 2 });
+    const fixture = httpFixture({ runReadResponses: [{ status: "waiting" }] });
+    const result = await runFunctionalAcceptance({
+      packDir: PACK_DIR,
+      configPath,
+      outputDir: join(root, "output"),
+      fetchImpl: fixture.fetchImpl,
+    });
+    expect(result.status).toBe("BLOCKED");
+    expect(result.state.queryCount).toBe(2);
+    expect(result.state.observations[0]).toMatchObject({
+      status: "blocked",
+      observedStatus: "waiting",
+      reason: "QUERY_BUDGET_EXHAUSTED",
+    });
+    expect(result.state.observations[0].waitingKind).toBeUndefined();
+    expect(result.state.observations[0].waitingReference).toBeUndefined();
+  });
+
   it("查询权限拒绝与超 deadline 的挂起请求都阻塞并按时结束", async () => {
     const forbiddenRoot = tempDir();
     integrationInputs(forbiddenRoot);
@@ -851,5 +1310,40 @@ describe("功能验收真实 runner 行为", () => {
     expect(Date.now() - startedAt).toBeLessThan(1_000);
     expect(timeout.status).toBe("BLOCKED");
     expect(timeout.state.reason).toBe("FUNCTIONAL_TIMEOUT");
+  });
+
+  it("只读报告接受 BLOCKED，并继续兼容既有三态", () => {
+    const root = tempDir();
+    const runConfig = { schemaVersion: "1", password: "fixture-password" };
+    const config = validConfig();
+    const runConfigPath = join(root, "run-config.json");
+    const configPath = join(root, "functional-config.json");
+    const reportPath = join(root, "functional.json");
+    writeFileSync(runConfigPath, JSON.stringify(runConfig));
+    writeFileSync(configPath, JSON.stringify(config));
+    mkdirSync(join(root, "synthetic"));
+    writeFileSync(
+      join(root, "synthetic", "run.json"),
+      JSON.stringify({ schemaVersion: "1", runId: "run-1", status: "SUBMITTED", steps: [{}] }),
+    );
+    const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const runConfigDigest = digest({
+      ...runConfig,
+      password: createHash("sha256").update(runConfig.password).digest("hex"),
+    });
+    const configDigest = digest(FunctionalAcceptanceConfigV1Schema.parse(config));
+    for (const status of ["RUNNING", "PASS", "awaiting-human", "BLOCKED"]) {
+      writeFileSync(
+        reportPath,
+        JSON.stringify({
+          schemaVersion: "1",
+          runId: "run-1",
+          status,
+          configDigest,
+          runConfigDigest,
+        }),
+      );
+      expect(readFunctionalAcceptanceReportV1(configPath, reportPath).report.status).toBe(status);
+    }
   });
 });

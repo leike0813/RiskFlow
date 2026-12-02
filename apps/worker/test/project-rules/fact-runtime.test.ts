@@ -90,12 +90,21 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
       if (seedTask.budgetPolicy.schemaVersion !== "2")
         throw new Error("fixture must use V2 budget");
       const source = { kind: "document-statement" as const, evidence: data.evidence };
-      const firstOperation = { ...data.candidate.operations[0]!, source };
+      const original = data.candidate.operations[0]!;
+      if (original.operation !== "propose-fact") throw new Error("expected fact proposal");
+      const firstOperation = {
+        operation: original.operation,
+        requirementId: original.requirementId,
+        sourceNumber: 3,
+        value: original.value,
+        unit: original.unit,
+        rationale: original.rationale,
+      };
       const pendingOperation = {
         operation: "report-input-issue" as const,
         requirementId: "settlement-second",
         code: "missing" as const,
-        evidence: [],
+        sourceNumbers: [3],
         explanation: "尚未找到第二项数值",
       };
       let partialResultRef: ContentArtifactRefV1 | undefined;
@@ -187,18 +196,20 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
       const outputs = [
         { kind: "read-rule-fact-requirements", offset: 0 },
         { kind: "list-rule-fact-sources", requirementId: "settlement", offset: 0 },
-        { kind: "read-rule-fact-source", requirementId: "settlement", source },
         {
-          ...data.candidate,
-          manifestRef,
+          kind: "read-rule-fact-source",
+          requirementId: "settlement",
+          catalogNumber: 2,
+          sourceIndex: 0,
+        },
+        {
+          candidateVersion: 1,
           operations: [
             firstOperation,
             ...(decisionKind === "partial-input" ? [pendingOperation] : []),
           ],
         },
         {
-          ...data.candidate,
-          manifestRef,
           candidateVersion: 2,
           operations:
             decisionKind === "partial-input"
@@ -217,12 +228,61 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         maxConcurrentTasks: 1,
         artifactStore: storage.store,
         ...composition,
+        async interpretModelStep(response, task, definition, context) {
+          const interpret = (value: unknown) =>
+            composition.interpretModelStep!({ ...response, value }, task, definition, context);
+          if (decisionKind === "approve-candidate" && calls === 3) {
+            await expect(interpret({ ...outputs[2], sourceIndex: 1 })).rejects.toMatchObject({
+              details: { reasonCode: "unknown-source-index" },
+            });
+            await expect(
+              interpret({ ...outputs[2], requirementId: "other" }),
+            ).rejects.toMatchObject({
+              details: { reasonCode: "unknown-source-catalog" },
+            });
+          }
+          if (decisionKind === "approve-candidate" && calls === 4) {
+            for (const number of [2, 4]) {
+              await expect(
+                interpret({
+                  candidateVersion: 1,
+                  operations: [{ ...firstOperation, sourceNumber: number }],
+                }),
+              ).rejects.toMatchObject({ details: { reasonCode: "unread-source-number" } });
+            }
+          }
+          return interpret(response.value);
+        },
         modelGateway: {
-          completeStructured: async (request) => {
-            if (calls >= 3)
+          completeStructured: async (request, schema) => {
+            if (calls === 0 && decisionKind === "approve-candidate") {
+              const flag = {
+                operation: "propose-fact",
+                requirementId: "flag",
+                value: false,
+                sourceNumber: 3,
+                rationale: "原文记录为否",
+              };
+              expect(schema.safeParse({ candidateVersion: 1, operations: [flag] }).success).toBe(
+                true,
+              );
               expect(
-                request.messages.some((message) => message.content.includes("累计沉降12mm")),
-              ).toBe(true);
+                schema.safeParse({ candidateVersion: 1, operations: [{ ...flag, unit: "bool" }] })
+                  .success,
+              ).toBe(false);
+            }
+            const currentInput = [...request.messages]
+              .reverse()
+              .find((message) => message.content.includes('"expectedCandidateVersion"'));
+            expect(JSON.parse(currentInput!.content).expectedCandidateVersion).toBe(
+              calls < 4 ? 1 : 2,
+            );
+            if (calls >= 3) {
+              const read = request.messages.find((message) =>
+                message.content.includes("累计沉降12mm"),
+              );
+              expect(JSON.parse(read!.content).observationNumber).toBe(firstOperation.sourceNumber);
+            }
             if (calls === 4 && decisionKind === "return-for-revision")
               expect(
                 request.messages.some((message) =>
@@ -240,7 +300,7 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
               promptTemplateRef: request.promptTemplateRef,
               outputSchemaRef: request.outputSchemaRef,
               rawResponseRef,
-              value: outputs[calls++],
+              value: schema.parse(outputs[calls++]),
               usage: { available: true, inputTokens: 10, outputTokens: 2 },
               serverBuildRef: ref("synthetic-server"),
               modelVersionRef: ref("synthetic-model"),
@@ -511,7 +571,7 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         facts: expect.arrayContaining([
           expect.objectContaining({
             value: decisionKind === "return-for-revision" ? 13 : 12,
-            source: expect.objectContaining({ kind: "document-statement" }),
+            source,
             acceptance: expect.objectContaining({ kind: "human" }),
           }),
         ]),

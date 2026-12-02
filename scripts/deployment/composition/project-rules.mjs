@@ -41,11 +41,12 @@ import {
 } from "../../../packages/core/dist/persistence/index.js";
 import {
   ruleRuntimeFactSourceAllowed,
+  selectProjectRuleRuntimeContexts,
   prepareRuleRuntimeFactManifest,
   evaluateRuleRuntimeConstraints,
 } from "../../../packages/core/dist/project-rules/index.js";
 import { IndicatorSystemDocumentV1Schema } from "../../../packages/core/dist/assessment-config/index.js";
-import { createDeploymentRuleTargetReaderV2 } from "./identification.mjs";
+import { createDeploymentRuleTargetReaderV2, readArtifactSourceGrants } from "./identification.mjs";
 import { identificationGraphReadInvocationIdV1 } from "../../../packages/adapters/dist/identification/graph/index.js";
 
 const readJsonHandle = async (handle) => {
@@ -209,6 +210,19 @@ export const checkDeploymentRuleFactSourcesV1 = async ({
   }
 };
 
+const ruleBindingSourceGrants = async (readManifest, projectId, bindings) => {
+  const grants = await readArtifactSourceGrants(
+    readManifest,
+    projectId,
+    bindings.flatMap((binding) => [
+      binding.documentRef,
+      ...binding.contexts.map((context) => context.requiredManifestRef),
+    ]),
+  );
+  if (!grants) throw new TypeError("RULE_FACT_ARTIFACT_MISSING");
+  return grants;
+};
+
 /** C24只从原输入建立一个任务；业务游标中的精确集合决定各工作项能否继续。 */
 export const createDeploymentIdentificationRuleFactsV1 = ({
   foundation,
@@ -224,6 +238,7 @@ export const createDeploymentIdentificationRuleFactsV1 = ({
     branch,
     invocationId,
     spatialScopeRefs = input.authorization.spatialScopeRefs,
+    requestedSourceAccessGrantRefs,
   ) =>
     authorize({
       projectId: input.projectId,
@@ -233,6 +248,7 @@ export const createDeploymentIdentificationRuleFactsV1 = ({
       requestedAt: input.requestedAt,
       requestedSpatialScopeRefs: spatialScopeRefs,
       requestedSourceVersionRefs: input.inputSnapshot.sourceVersionRefs,
+      requestedSourceAccessGrantRefs,
     });
   const readMembers = async (input, workItem) => {
     const snapshot = input.inputSnapshot.projectRuleSnapshot;
@@ -352,6 +368,7 @@ export const createDeploymentIdentificationRuleFactsV1 = ({
     const ready =
       members.every((member) =>
         member.rule.inputs.every((declaration) => {
+          if (member.rule.purpose === "manual-check" && !declaration.runtimeBinding) return true;
           const requirement = byInput.get(
             canonicalJson([
               member.releaseRef,
@@ -436,7 +453,25 @@ export const createDeploymentIdentificationRuleFactsV1 = ({
       )
         throw new TypeError("RULE_FACT_INPUT_UNREGISTERED");
       const identity = `identification-rule-facts:${sha256CanonicalJson(input.inputSnapshotRef)}`;
-      const authorization = await issue(input, "agent-task.start-task", identity);
+      const ruleGrants = await ruleBindingSourceGrants(
+        foundation.readArtifactManifest,
+        input.projectId,
+        input.inputSnapshot.projectRuleSnapshot.bindings,
+      );
+      const authorization = await issue(
+        input,
+        "agent-task.start-task",
+        identity,
+        undefined,
+        ruleGrants,
+      );
+      if (
+        ruleGrants.some(
+          (ref) =>
+            !authorization.sourceAccessGrantRefs.some((granted) => isDeepStrictEqual(granted, ref)),
+        )
+      )
+        throw new MaterialError("AUTHORIZATION_DENIED");
       const manifestBytes = Buffer.from(JSON.stringify(prepared.manifest));
       if (manifestBytes.byteLength > 16 * 1024 * 1024)
         throw new RangeError("RULE_FACT_MANIFEST_TOO_LARGE");
@@ -515,6 +550,7 @@ export const createDeploymentIdentificationRuleFactsV1 = ({
 export const createDeploymentIdentificationRuleFactSourcesV1 =
   ({
     inputSnapshots,
+    readArtifactManifest,
     preparationReader,
     ruleStore,
     materials,
@@ -531,7 +567,7 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
     )
       throw new TypeError("RULE_FACT_PARENT_INPUT_MISMATCH");
     const requestId = `${envelope.commandId}:fact-scope:${randomUUID()}`;
-    const authorizeRead = (branch, invocationId, scopes = []) =>
+    const authorizeRead = (branch, invocationId, scopes = [], requestedSourceAccessGrantRefs) =>
       authorize({
         projectId,
         actorId,
@@ -540,6 +576,7 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
         requestedAt: now(),
         requestedSpatialScopeRefs: scopes,
         requestedSourceVersionRefs: [],
+        requestedSourceAccessGrantRefs,
       });
     const invocationId = identificationGraphReadInvocationIdV1({
       operation: "context-input",
@@ -649,19 +686,32 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
         const id = `${requestId}:rules:${ruleContexts.size}`;
         ruleContexts.set(
           key,
-          authorizeRead("knowledge-modeling.governance-read", id, [
-            requirement.context.spatialScopeRef,
-          ]).then((authorization) =>
-            ruleStore.readRuntimeRules({
-              projectId,
-              requestId: id,
-              snapshot: manifest.projectRuleSnapshot,
-              subject,
-              nodeId: subject.nodeId,
-              spatialScopeRefs: [requirement.context.spatialScopeRef],
-              authorization,
-            }),
-          ),
+          ruleBindingSourceGrants(
+            readArtifactManifest,
+            projectId,
+            selectProjectRuleRuntimeContexts(manifest.projectRuleSnapshot, subject, [
+              requirement.context.spatialScopeRef,
+            ]),
+          )
+            .then((grants) =>
+              authorizeRead(
+                "knowledge-modeling.governance-read",
+                id,
+                [requirement.context.spatialScopeRef],
+                grants,
+              ),
+            )
+            .then((authorization) =>
+              ruleStore.readRuntimeRules({
+                projectId,
+                requestId: id,
+                snapshot: manifest.projectRuleSnapshot,
+                subject,
+                nodeId: subject.nodeId,
+                spatialScopeRefs: [requirement.context.spatialScopeRef],
+                authorization,
+              }),
+            ),
         );
       }
       const rules = (await ruleContexts.get(key)).filter(
@@ -1371,7 +1421,11 @@ export const createDeploymentProjectRulesV1 = ({
         authorization: readAuthorization,
       });
     const processRef = await currentRelease("process-model");
-    if (!processRef) block("process-model-unavailable");
+    if (
+      !processRef ||
+      !isDeepStrictEqual(processRef.reference, selection.processModelReleaseRef.reference)
+    )
+      block("process-model-release-changed");
     const process = await knowledgeReader.readExact({
       projectId,
       actorId,
@@ -1593,6 +1647,10 @@ export const createDeploymentProjectRulesV1 = ({
       projectRevisionRef: project.projectRevisionRef,
       applicabilitySnapshotRef: applicabilitySnapshots[0].snapshotRef,
       applicabilitySnapshots,
+      processModelReleaseRef: {
+        kind: "process-model-release",
+        reference: processRef.reference,
+      },
       scopes: selection.scopes,
       selection: {
         spatialScopeRefs: scopes,
@@ -1624,16 +1682,17 @@ export const createDeploymentProjectRulesV1 = ({
       const branch =
         action.kind === "confirm-and-publish"
           ? "knowledge-modeling.publish-approved-release"
-          : action.kind === "record-manual-check"
-            ? "engineering-data.register-source-delivery"
-            : "knowledge-modeling.submit-revision";
+          : "knowledge-modeling.submit-revision";
       const initial = await access.authorize({
         projectId,
         invocation: { kind: "human-session", sessionToken },
         invocationId: command.commandId,
         requestedAt: command.issuedAt,
         branch,
-        requestedSpatialScopeRefs: [],
+        requestedSpatialScopeRefs:
+          action.kind === "record-manual-check" && action.check.spatialScopeRef
+            ? [action.check.spatialScopeRef]
+            : [],
         requestedSourceVersionRefs: [],
       });
       if (initial.redacted) throw new TypeError("PROJECT_RULE_AUTHORIZATION_DENIED");

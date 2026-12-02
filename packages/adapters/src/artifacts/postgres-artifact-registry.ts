@@ -29,6 +29,7 @@ import {
   type ArtifactPutResultV1,
   type ArtifactReferenceCheckRequestV1,
   type ArtifactReferenceCheckResultV1,
+  type ArtifactReferenceGuardV1,
   type ArtifactRefV1,
   type ArtifactStorePolicyV1,
   type ArtifactAccessOutcomeV1,
@@ -716,13 +717,14 @@ export class PostgresArtifactRegistry {
   async #readManifestRecord(
     projectId: string | undefined,
     artifactRef: ArtifactRefV1,
+    db = this.#db,
   ): Promise<
     { readonly manifest: ArtifactManifestV1; readonly manifestSha256: string } | undefined
   > {
     const parsedRef = ArtifactRefV1Schema.safeParse(artifactRef);
     if (!parsedRef.success) throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.reference");
     try {
-      const row = await this.#db
+      const row = await db
         .selectFrom("business.artifact_manifests")
         .selectAll()
         .$if(projectId !== undefined, (query) => query.where("project_id", "=", projectId!))
@@ -1086,39 +1088,37 @@ export class PostgresArtifactRegistry {
   async assertUsable(
     context: TransactionContextV1,
     request: ArtifactReferenceCheckRequestV1,
+    resolveMaterialAccess?: Parameters<ArtifactReferenceGuardV1["assertUsable"]>[2],
   ): Promise<ArtifactReferenceCheckResultV1> {
     const parsed = ArtifactReferenceCheckRequestV1Schema.safeParse(request);
     if (!parsed.success)
       throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.reference-command");
     const value = parsed.data;
-    const transaction = asRegistryTransaction(context);
+    const record = await this.#readManifestRecord(
+      value.projectId,
+      value.artifactRef,
+      asRegistryTransaction(context),
+    );
+    if (record === undefined)
+      throw makeArtifactError("ARTIFACT_REFERENCE_NOT_FOUND", "registry.reference");
+    const { manifest, manifestSha256 } = record;
+    const requirements = manifest.access.materialAccessRequirements;
+    const decisions =
+      requirements && resolveMaterialAccess
+        ? await resolveMaterialAccess(requirements)
+        : value.materialAccessDecisions;
     try {
-      const row = await transaction
-        .selectFrom("business.artifact_manifests")
-        .selectAll()
-        .where("project_id", "=", value.projectId)
-        .where("artifact_id", "=", value.artifactRef.reference.entityId)
-        .where(
-          "artifact_kind",
-          "=",
-          value.artifactRef.kind === "content-artifact" ? "content" : "diagnostic",
-        )
-        .where("version_id", "=", value.artifactRef.reference.versionId)
-        .executeTakeFirst();
-      if (row === undefined)
-        throw makeArtifactError("ARTIFACT_REFERENCE_NOT_FOUND", "registry.reference");
-      const manifest = manifestFromRow(row);
       assertArtifactAccess(
         manifest,
         value.projectId,
         value.purposeCode,
         value.requiredCapability,
         value.authorization,
-        value.materialAccessDecisions,
+        decisions,
       );
       return ArtifactReferenceCheckResultV1Schema.parse({
         artifactRef: manifest.artifactRef,
-        manifestSha256: row.manifest_sha256,
+        manifestSha256,
         content: manifest.content,
         mediaType: manifest.mediaType,
         access: manifest.access,

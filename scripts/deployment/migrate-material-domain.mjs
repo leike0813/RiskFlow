@@ -131,13 +131,23 @@ export const runMaterialDomainMigrationV1 = async ({
   if (!apply) return report;
   if (expectedInstanceId !== target.instanceId || expectedDatabase !== target.database)
     throw new TypeError("MATERIAL_UPGRADE_EXPLICIT_TARGET_REQUIRED");
-  const descriptor = LogicalBackupDescriptorV1Schema.parse(backup);
+  if (backup?.kind === "formal-logical-backup" || backup?.kind === "migration-protective-copy")
+    throw new TypeError("MATERIAL_UPGRADE_BACKUP_LEGACY_FORMAT");
+  if (
+    !backup ||
+    Object.keys(LogicalBackupDescriptorV1Schema.shape).some((key) => !Object.hasOwn(backup, key))
+  )
+    throw new TypeError("MATERIAL_UPGRADE_BACKUP_FIELDS_MISSING");
+  const parsed = LogicalBackupDescriptorV1Schema.safeParse(backup);
+  if (!parsed.success) throw new TypeError("MATERIAL_UPGRADE_BACKUP_FORMAT_INVALID");
+  const descriptor = parsed.data;
   if (
     descriptor.sourceInstanceId !== target.instanceId ||
-    descriptor.finalMigrationVersion !== before.migrationVersion ||
     !["descriptor-published", "verified"].includes(descriptor.createdStage)
   )
     throw new TypeError("MATERIAL_UPGRADE_BACKUP_MISMATCH");
+  if (descriptor.finalMigrationVersion !== before.migrationVersion)
+    throw new TypeError("MATERIAL_UPGRADE_BACKUP_VERSION_MISMATCH");
   const uncovered =
     await sql`SELECT project_id FROM business.engineering_projects WHERE project_id NOT IN (${sql.join(descriptor.projectIds)}) LIMIT 1`.execute(
       db,
@@ -240,7 +250,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     },
     (error) => {
       process.stderr.write(
-        `${typeof error.code === "string" ? error.code : "MATERIAL_UPGRADE_FAILED"}\n`,
+        `${/^MATERIAL_UPGRADE_[A-Z_]+$/.test(error.message) ? error.message : (error.code ?? "MATERIAL_UPGRADE_FAILED")}\n`,
       );
       process.exitCode = 1;
     },

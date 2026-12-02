@@ -37,6 +37,37 @@ import {
   PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
 } from "../../../packages/core/dist/project-rules/index.js";
 
+export const readArtifactSourceGrants = async (readManifest, projectId, refs, initial = []) => {
+  const grants = new Map(initial.map((grant) => [canonicalJson(grant), grant]));
+  for (const ref of new Map(refs.map((ref) => [canonicalJson(ref), ref])).values()) {
+    const manifest = await readManifest(projectId, ref);
+    if (manifest?.access.projectId !== projectId) return undefined;
+    for (const grant of manifest.access.sourceAccessGrantRefs)
+      grants.set(canonicalJson(grant), grant);
+  }
+  return [...grants.values()];
+};
+
+export const createReviewInputAuthorizer =
+  (readManifest, authorize) => async (authorization, parents, invocationId) => {
+    const grants = await readArtifactSourceGrants(
+      readManifest,
+      authorization.projectId,
+      parents,
+      authorization.sourceAccessGrantRefs,
+    );
+    if (!grants) throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "task-input-manifest");
+    return authorize({
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      branch: "agent-task.start-task",
+      invocationId,
+      requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+      requestedSourceAccessGrantRefs: grants,
+      causalRunRef: authorization.causalRunRef,
+    });
+  };
+
 const required = (value, name) => {
   if (value === undefined || value === null) {
     throw new TypeError(`DEPLOYMENT_IDENTIFICATION_DEPENDENCY_MISSING:${name}`);
@@ -133,6 +164,29 @@ export const createDeploymentRuleTargetReaderV2 =
         ))
     )
       return false;
+    const authorization = await authorize({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      invocationId: input.requestId,
+      branch: "knowledge-modeling.identification-basis",
+      requestedAt: input.requestedAt,
+      requestedSpatialScopeRefs: [spatialScopeRef],
+    });
+    if (target.kind === "process-node" && input.inputSnapshot) {
+      return (
+        rule.target === subject.nodeId &&
+        isDeepStrictEqual(subject, target) &&
+        knowledgeReader.hasPublishedProcessNode({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          invocationId: input.requestId,
+          spatialScopeRef,
+          processModelReleaseRef: subject.processModelReleaseRef,
+          nodeId: subject.nodeId,
+          authorization,
+        })
+      );
+    }
     const read = await knowledgeReader.readExact({
       projectId: input.projectId,
       actorId: input.actorId,
@@ -142,14 +196,7 @@ export const createDeploymentRuleTargetReaderV2 =
         kind: "knowledge-release",
         reference: subject.processModelReleaseRef.reference,
       },
-      authorization: await authorize({
-        projectId: input.projectId,
-        actorId: input.actorId,
-        invocationId: input.requestId,
-        branch: "knowledge-modeling.identification-basis",
-        requestedAt: input.requestedAt,
-        requestedSpatialScopeRefs: [member.context.spatialScopeRef],
-      }),
+      authorization,
     });
     if (read.kind !== "succeeded") throw read.error;
     const model = read.read.package;
@@ -160,6 +207,14 @@ export const createDeploymentRuleTargetReaderV2 =
       model.nodes.find((node) => node.nodeId === subject.nodeId),
     ).some((target) => isDeepStrictEqual(target, member.targetRef));
   };
+
+function artifactScopeFor(authorization, businessScope, stage) {
+  const scope = authorization.spatialScopeRefs.find(
+    (ref) => ref.reference.entityId === businessScope.reference.entityId,
+  );
+  if (!scope) throw makeArtifactError("ARTIFACT_ACCESS_DENIED", stage);
+  return scope;
+}
 
 /** C24/C21共用同一精确补充读取；所有正文与核查来自已登记领域事实。 */
 export const createDeploymentGovernedRuleRuntimeV2 = ({
@@ -391,7 +446,7 @@ export const createDeploymentGovernedRuleRuntimeV2 = ({
                 member.context.spatialScopeRef,
               ]),
             ).values(),
-          ],
+          ].map((scope) => artifactScopeFor(authorization, scope, "rule-supplement")),
           additionalSourceAccessGrantRefs: [],
         }),
         (async function* () {
@@ -650,11 +705,6 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
       },
       persistRequiredManifest: async (manifest) => {
         const commandId = `rule-required:${sha256CanonicalJson([input.requestId, manifest])}`;
-        const accessScope = ruleAuthorization.spatialScopeRefs.find(
-          (ref) => ref.reference.entityId === manifest.context.spatialScopeRef.reference.entityId,
-        );
-        if (!accessScope)
-          throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "rule-required-manifest");
         const result = await artifactStore.put(
           ArtifactPutCommandV1Schema.parse({
             schemaVersion: "1",
@@ -671,7 +721,13 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
             mediaType: "application/json",
             parentArtifactRefs: [manifest.documentRef],
             evidenceReferences: [],
-            additionalSpatialScopeRefs: [accessScope],
+            additionalSpatialScopeRefs: [
+              artifactScopeFor(
+                ruleAuthorization,
+                manifest.context.spatialScopeRef,
+                "rule-required-manifest",
+              ),
+            ],
             additionalSourceAccessGrantRefs: [],
           }),
           (async function* () {
@@ -686,6 +742,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
     const policy = await readRetrievalPolicy({
       ...input,
       policyRef: input.policySet.retrievalPolicyRef,
+      identificationPolicySetRef: input.policySet.policySetRef,
     });
     if (!policy) return waiting("retrieval-policy-not-ready");
     const sources = [
@@ -703,6 +760,69 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
         },
       },
     ];
+    const publicSource = (publication) => ({
+      kind: "published-material",
+      ownerScope: { kind: "system" },
+      materialId: publication.materialId,
+      publicationRef: publication.publicationRef,
+      originalRef: publication.originalRef,
+      parseResultRef: publication.parseResultRef,
+    });
+    const selectedPublications = new Set();
+    let priorityBasis;
+    if (policy.rankingMode === "priority-pools") {
+      const standards = await readKnowledge(evidenceBase.standardLibraryReleaseRef, "standards");
+      if (standards.definitionType !== "standard-library")
+        throw new TypeError("IDENTIFICATION_GOVERNED_BASIS_KIND_MISMATCH");
+      const adoptions = [];
+      let after;
+      for (;;) {
+        const page = await materials.adoptionStore.readCompilationAdoptions({
+          projectId: input.projectId,
+          spatialScopeRefs: snapshot.spatialScopeRefs,
+          observedAt: input.requestedAt,
+          after,
+          limit: 50,
+        });
+        for (const adoption of page) {
+          const publication = await materials.publications.readPublication(adoption.publicationRef);
+          if (
+            publication?.status !== "published" ||
+            !sameRef(publication.originalRef, adoption.originalRef)
+          )
+            return waiting("retrieval-index-not-ready");
+          const key = canonicalJson(publication.publicationRef);
+          if (!selectedPublications.has(key)) sources.push(publicSource(publication));
+          selectedPublications.add(key);
+          adoptions.push({
+            adoptionRef: { entityId: adoption.adoptionId, versionId: String(adoption.revision) },
+            publicationRef: adoption.publicationRef,
+            spatialScopeIds: adoption.spatialScopeRefs.map((scope) => scope.reference.entityId),
+          });
+          if (sources.length > policy.memberLimit || adoptions.length > 10000)
+            throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
+        }
+        if (page.length < 50) break;
+        const next = page.at(-1).adoptionId;
+        if (after === next) throw new TypeError("MATERIAL_ADOPTION_CURSOR_STALLED");
+        after = next;
+      }
+      priorityBasis = {
+        adoptions,
+        scopes: snapshot.spatialScopeRefs.map((scope) => ({
+          spatialScopeId: scope.reference.entityId,
+          applicability: applicability.get(sha256CanonicalJson(scope)).applicabilityMetadata,
+        })),
+        standards: standards.entries.map(({ entryId, applicability }) => ({
+          entryId,
+          applicability,
+        })),
+        mechanisms: mechanism.mechanisms.map(({ mechanismId, nodeIds }) => ({
+          entryId: mechanismId,
+          nodeIds,
+        })),
+      };
+    }
     let cursor;
     let scanned = 0;
     do {
@@ -717,14 +837,8 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
       for (const entry of page.items) {
         const publication = entry.publication;
         if (publication?.status !== "published") continue;
-        sources.push({
-          kind: "published-material",
-          ownerScope: { kind: "system" },
-          materialId: publication.materialId,
-          publicationRef: publication.publicationRef,
-          originalRef: publication.originalRef,
-          parseResultRef: publication.parseResultRef,
-        });
+        if (selectedPublications.has(canonicalJson(publication.publicationRef))) continue;
+        sources.push(publicSource(publication));
         if (sources.length > policy.memberLimit) throw new RangeError("RETRIEVAL_GENERATION_LIMIT");
       }
       if (page.nextCursor && page.nextCursor === cursor)
@@ -743,6 +857,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
         ),
         policy,
         sources,
+        ...(priorityBasis === undefined ? {} : { priorityBasis }),
       });
       return {
         kind: "prepared",
@@ -774,14 +889,38 @@ const policyResolverFor = (projects, policyType) => ({
   },
 });
 
-const policyReaderFor = (projects, policyType, workflowGovernance) => ({
+const readGraphPolicy = (project, input, catalog) => {
+  const current = project.policies["identification-graph"];
+  const ref = input.identificationPolicySetRef?.reference;
+  return !ref || sameRef(ref, current.policySetRef)
+    ? current
+    : catalog?.tryResolve?.({
+        projectId: input.projectId,
+        policyType: "identification-graph",
+        policyRef: ref,
+      });
+};
+
+const readBaseRetrieval = (project, graph, projectId, catalog) => {
+  const current = project.policies["hybrid-retrieval"];
+  return sameRef(graph.retrievalPolicyRef, current.policyRef)
+    ? current
+    : catalog?.tryResolve?.({
+        projectId,
+        policyType: "hybrid-retrieval",
+        policyRef: graph.retrievalPolicyRef,
+      });
+};
+
+const policyReaderFor = (projects, workflowGovernance, catalog) => ({
   resolveExact: async (input) => {
     const project = projects.get(input.projectId);
-    if (project && workflowGovernance && policyType === "hybrid-retrieval")
-      return workflowGovernance.exactRetrievalPolicy(input.policyRef, project.policies[policyType]);
-    return project !== undefined && sameRef(input.policyRef, project.binding.policyRefs[policyType])
-      ? project.policies[policyType]
-      : undefined;
+    if (!project) return undefined;
+    const graph = readGraphPolicy(project, input, catalog);
+    const base = graph && readBaseRetrieval(project, graph, input.projectId, catalog);
+    if (!base) return undefined;
+    if (workflowGovernance) return workflowGovernance.exactRetrievalPolicy(input.policyRef, base);
+    return sameRef(input.policyRef, base.policyRef) ? base : undefined;
   },
 });
 
@@ -794,28 +933,54 @@ const identificationPolicySetProvider = (projects) => ({
   },
 });
 
-const graphPolicyProvider = (projects, workflowGovernance) => ({
+const graphPolicyProvider = (projects, workflowGovernance, catalog) => ({
   resolveExact: async (input) => {
     const project = projects.get(input.projectId);
     if (project === undefined || input.authorization?.projectId !== input.projectId)
       return undefined;
-    const base = project.policies["identification-graph"];
-    if (!input.runRef || !workflowGovernance) return base;
+    const base = readGraphPolicy(project, input, catalog);
+    if (!base || !input.runRef || !workflowGovernance) return base;
+    const retrievalBase = readBaseRetrieval(project, base, input.projectId, catalog);
+    if (!retrievalBase) return undefined;
     const retrieval = await workflowGovernance.activeRetrievalPolicy(
       input.projectId,
       input.runRef.reference.entityId,
-      project.policies["hybrid-retrieval"],
+      retrievalBase,
     );
     return { ...base, retrievalPolicyRef: retrieval.policyRef };
   },
 });
 
-export const createRiskCandidatePolicyProviderV1 = (projects) => {
+export const createRiskCandidatePolicyProviderV1 = (projects, catalog) => {
+  const matchingGraph = (project, input) => {
+    if (!input.policySetRef) return false;
+    const current = project.policies["identification-graph"];
+    if (sameRef(input.policySetRef, current.policySetRef)) return true;
+    const original = readGraphPolicy(
+      project,
+      {
+        ...input,
+        identificationPolicySetRef: input.policySetRef,
+      },
+      catalog,
+    );
+    return (
+      original !== undefined &&
+      isDeepStrictEqual(
+        {
+          ...original,
+          policySetRef: current.policySetRef,
+          retrievalPolicyRef: current.retrievalPolicyRef,
+        },
+        current,
+      )
+    );
+  };
   const member = (input, policyRef, expectedRef, policy) => {
     const project = projects.get(input.projectId);
     if (
       project === undefined ||
-      !sameRef(input.policySetRef, project.policies["identification-graph"].policySetRef) ||
+      !matchingGraph(project, input) ||
       !sameRef(policyRef, expectedRef) ||
       !sameRef(policyRef, policy.policyRef)
     ) {
@@ -828,7 +993,7 @@ export const createRiskCandidatePolicyProviderV1 = (projects) => {
       const project = projects.get(input.projectId);
       if (
         project === undefined ||
-        !sameRef(input.policySetRef, project.policies["identification-graph"].policySetRef) ||
+        !matchingGraph(project, input) ||
         !sameRef(
           input.modelDeploymentRef,
           project.policies["identification-graph"].modelDeploymentRef,
@@ -1276,6 +1441,10 @@ export const createDeploymentIdentificationV1 = (options) => {
       ? {
           shared: {
             facts: retrieval.sharedFacts,
+            authorizeReviewInputs: createReviewInputAuthorizer(
+              foundation.readArtifactManifest,
+              graphAuthorization.authorizeDownstream,
+            ),
             resolveRuleSnapshot: governedRules.resolveRuleSnapshot,
             async readRuleExecution({
               snapshot,
@@ -1384,7 +1553,11 @@ export const createDeploymentIdentificationV1 = (options) => {
     inputReader: contextInput.port,
     authorization: identificationContextAuthorization,
     knowledgeReader: knowledge.adapter,
-    hybridPolicy: policyReaderFor(projects, "hybrid-retrieval", foundation.workflowGovernance),
+    hybridPolicy: policyReaderFor(
+      projects,
+      foundation.workflowGovernance,
+      resolveDeploymentPolicies.reader,
+    ),
     hybridStore: retrievalStoreReader,
     retrievalService: retrieval.retrievalDelegate,
     taskReader: cleaning.agentTaskAdapter,
@@ -1412,7 +1585,7 @@ export const createDeploymentIdentificationV1 = (options) => {
     review: { requestReview: review.port.requestReview.bind(review.port) },
     modelContextReader: context.modelContextReader,
     workPlanReader: workPlan.port,
-    policyProvider: createRiskCandidatePolicyProviderV1(projects),
+    policyProvider: createRiskCandidatePolicyProviderV1(projects, resolveDeploymentPolicies.reader),
     reviewDecisionReader: review.decisionReader,
     authorization: riskCandidateAuthorization,
     // 机械接线：单 loop 生成保险丝只从统一 harness 策略精确解析，不在装配复制数值。
@@ -1447,8 +1620,8 @@ export const createDeploymentIdentificationV1 = (options) => {
       authorize: graphAuthorization.authorizeDownstream,
       readRetrievalPolicy: policyReaderFor(
         projects,
-        "hybrid-retrieval",
         foundation.workflowGovernance,
+        resolveDeploymentPolicies.reader,
       ).resolveExact,
     }),
     db,
@@ -1459,7 +1632,11 @@ export const createDeploymentIdentificationV1 = (options) => {
     authorizeDownstream: graphAuthorization.authorizeDownstream,
     issueReadContext: graphAuthorization.issueReadContext,
     checkpointer,
-    policyProvider: graphPolicyProvider(projects, foundation.workflowGovernance),
+    policyProvider: graphPolicyProvider(
+      projects,
+      foundation.workflowGovernance,
+      resolveDeploymentPolicies.reader,
+    ),
     freezeWorkflow: foundation.workflowGovernance?.freeze,
     reviewPolicy: async () => commonPolicies["retrieval-review"],
     basisResolver: knowledge.adapter,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   SourceIngestionDocumentV1,
+  SourceIngestionIssueV1,
   SourceIngestionLocationV1,
   SourceIngestionPlanV1,
   SourceIngestionTableV1,
@@ -339,6 +340,111 @@ describe("source ingestion deterministic transform", () => {
       excludedPointIds: ["P2"],
     });
     expect(excluded.rows.map((row) => row.pointId)).toEqual(["P1"]);
+  });
+
+  it("keeps plan issues for excluded points while preserving other blockers and evidence checks", () => {
+    const source = "source-plan-issues";
+    const tableId = "table-plan-issues";
+    const document = makeDocument(
+      source,
+      makeTable(tableId, [
+        ["测点", "观测时间", "值", "单位"],
+        ["A01-DB-01", "2026-12-01 08:00", "12480.0", "mm"],
+        ["A08-CSV-01", "2026-12-01 08:10", "12480.2", "mm"],
+      ]),
+    );
+    const plan: SourceIngestionPlanV1 = {
+      schemaVersion: "1",
+      documents: [{ sourceKey: source, documentType: "monitoring-observations", evidence: [] }],
+      tables: [
+        {
+          sourceKey: source,
+          tableId,
+          headerRows: [1],
+          dataRows: { start: 2, end: 3 },
+          layout: "long",
+          columns: [
+            { column: 1, semantic: "point-id" },
+            { column: 2, semantic: "observed-at" },
+            { column: 3, semantic: "value" },
+            { column: 4, semantic: "unit" },
+          ],
+          timezone: "+08:00",
+          availableAt: "2026-12-02T00:00:00Z",
+        },
+      ],
+      issues: [],
+      corrections: [],
+    };
+    const excludedIssue: SourceIngestionIssueV1 = {
+      id: "excluded-plan-issue",
+      code: "PLAN_BLOCKING",
+      severity: "blocking",
+      message: "A08-CSV-01 的来源值待核对。",
+      evidence: [cell(source, tableId, 3, 3)],
+      pointId: "A08-CSV-01",
+    };
+    const warningIssues: SourceIngestionIssueV1[] = [
+      {
+        id: "active-plan-warning-1",
+        code: "PLAN_WARNING",
+        severity: "warning",
+        message: "A01-DB-01 的来源值待复核。",
+        evidence: [cell(source, tableId, 2, 3)],
+        pointId: "A01-DB-01",
+      },
+      {
+        id: "active-plan-warning-2",
+        code: "PLAN_WARNING",
+        severity: "warning",
+        message: "A01-DB-01 的单位待复核。",
+        evidence: [cell(source, tableId, 2, 4)],
+        pointId: "A01-DB-01",
+      },
+    ];
+    const run = (issues: SourceIngestionIssueV1[]) =>
+      executeSourceIngestionPlan({
+        documents: [document],
+        plan: { ...plan, issues },
+        decisions: [],
+        excludedPointIds: ["A08-CSV-01"],
+      });
+
+    const excluded = run([excludedIssue, ...warningIssues]);
+    expect(excluded.valid).toBe(true);
+    expect(excluded.rows.map((row) => row.pointId)).toEqual(["A01-DB-01"]);
+    expect(excluded.issues).toEqual([excludedIssue, ...warningIssues]);
+
+    const activeIssue: SourceIngestionIssueV1 = {
+      ...excludedIssue,
+      id: "active-plan-issue",
+      message: "A01-DB-01 的来源值待核对。",
+      evidence: [cell(source, tableId, 2, 3)],
+      pointId: "A01-DB-01",
+    };
+    const active = run([activeIssue]);
+    expect(active.valid).toBe(false);
+    expect(active.issues).toEqual([activeIssue]);
+
+    const unassignedIssue: SourceIngestionIssueV1 = {
+      id: "unassigned-plan-issue",
+      code: "PLAN_UNASSIGNED",
+      severity: "blocking",
+      message: "方案仍有未指定测点的疑点。",
+      evidence: [cell(source, tableId, 4, 3)],
+    };
+    const unassigned = run([unassignedIssue]);
+    expect(unassigned.valid).toBe(false);
+    expect(unassigned.issues).toEqual(
+      expect.arrayContaining([
+        unassignedIssue,
+        expect.objectContaining({
+          code: "POSITION_INVALID",
+          severity: "blocking",
+          evidence: unassignedIssue.evidence,
+        }),
+      ]),
+    );
   });
 
   it("parses explicit date order and keeps availability, recording time and quality columns", () => {

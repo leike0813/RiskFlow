@@ -16,6 +16,7 @@ import {
   AgentTaskRefV1Schema,
   SpatialScopeRefV1Schema,
   SourceVersionRefV1Schema,
+  WaitingRefV1Schema,
 } from "../../packages/contracts/dist/ports/index.js";
 import {
   checkPack,
@@ -132,14 +133,16 @@ const valueAtPath = (value, path) => {
   return current;
 };
 
-const HUMAN_WAIT_STATUSES = new Set([
-  "awaiting-human",
-  "waiting",
-  "waiting-for-human",
-  "waiting-review",
-  "waiting-user-confirmation",
-  "pending-review",
-]);
+const HUMAN_WAIT_KINDS_V1 = new Set(["review", "user-confirmation", "human-decision"]);
+const WAITING_REFERENCE_FIELD_V1 = {
+  "business-preparation": "preparationRef",
+  "knowledge-preparation": "knowledgePreparationTaskRef",
+  review: "reviewTaskRef",
+  "project-rule-check": "inputSnapshotRef",
+  "user-confirmation": "userConfirmationRef",
+  "agent-task": "agentTaskRef",
+  "human-decision": "routeDecisionRef",
+};
 
 const hasTerminalStatusPathV1 = (operationId, payload) =>
   (operationId === operationIdFor("query", "agent-task.read") && payload?.kind === "detail") ||
@@ -159,6 +162,68 @@ const sameReferenceV1 = (left, right) =>
   left?.reference?.versionId === right?.reference?.versionId;
 
 const isRunViewPageV1 = (result) => result?.kind === "page" && result.queryType === "run-view";
+
+const typedRunWaitingV1 = (value) => {
+  const parsed = WaitingRefV1Schema.safeParse(value);
+  if (!parsed.success) return null;
+  return {
+    kind: parsed.data.kind,
+    reference: parsed.data[WAITING_REFERENCE_FIELD_V1[parsed.data.kind]],
+    requiresHuman:
+      HUMAN_WAIT_KINDS_V1.has(parsed.data.kind) ||
+      (parsed.data.kind === "business-preparation" &&
+        parsed.data.missingKinds.includes("human-review")),
+  };
+};
+
+/** 等待责任只从正式运行回执的 typed `waitingRef` 或 Agent detail 的人工确认状态判断。 */
+export const typedWaitingOfV1 = (operationId, payload, result, targetResultRef = {}) => {
+  if (result?.kind === "waiting") {
+    if (
+      result.workflowRunRef &&
+      !sameReferenceV1(result.workflowRunRef, targetResultRef.workflowRunRef)
+    )
+      return null;
+    return typedRunWaitingV1(result.waiting);
+  }
+  if (
+    operationId === operationIdFor("query", "risk-identification.run-read") &&
+    payload?.runRef !== undefined &&
+    result?.kind === "run-read" &&
+    result.status === "waiting" &&
+    sameReferenceV1(result.runRef, targetResultRef.workflowRunRef)
+  ) {
+    return typedRunWaitingV1(result.waitingRef);
+  }
+  if (
+    operationId === operationIdFor("query", "risk-assessment.read") &&
+    payload?.operation === "run-read" &&
+    result?.kind === "run-read" &&
+    result.status === "waiting" &&
+    sameReferenceV1(result.runRef, targetResultRef.workflowRunRef)
+  ) {
+    return typedRunWaitingV1(result.waitingRef);
+  }
+  if (
+    operationId !== operationIdFor("query", "agent-task.read") ||
+    payload?.kind !== "detail" ||
+    result?.kind !== "detail" ||
+    result.summary?.status !== "waiting" ||
+    !sameReferenceV1(result.summary?.agentTaskRef, targetResultRef.agentTaskRef)
+  ) {
+    return null;
+  }
+  const proposal =
+    result.currentProposal !== undefined &&
+    sameReferenceV1(result.currentProposal.taskRef, targetResultRef.agentTaskRef)
+      ? result.currentProposal.commandProposalRef
+      : undefined;
+  return {
+    kind: "user-confirmation",
+    reference: proposal,
+    requiresHuman: true,
+  };
+};
 
 const projectionTargetIndexV1 = (result, expectedTargetRef) => {
   if (!isRunViewPageV1(result)) return -1;
@@ -322,7 +387,7 @@ export const readFunctionalAcceptanceReportV1 = (configPath, reportPath) => {
     synthetic.schemaVersion !== "1" ||
     typeof report.runId !== "string" ||
     report.runId !== synthetic.runId ||
-    !["RUNNING", "PASS", "awaiting-human"].includes(report.status) ||
+    !["RUNNING", "PASS", "awaiting-human", "BLOCKED"].includes(report.status) ||
     report.configDigest !== digestOf(config) ||
     report.runConfigDigest !== runConfigDigestOfV1(runConfig) ||
     !["COMPLETED", "SUBMITTED"].includes(synthetic.status) ||
@@ -350,6 +415,12 @@ const renderReport = (state) =>
       `- expectedTerminalStatus: ${observation.expectedTerminalStatus}`,
       `- observedStatus: ${observation.observedStatus ?? "unavailable"}`,
       `- references: ${JSON.stringify(observation.references ?? {})}`,
+      ...(observation.waitingKind === undefined
+        ? []
+        : [`- waitingKind: ${observation.waitingKind}`]),
+      ...(observation.waitingReference === undefined
+        ? []
+        : [`- waitingReference: ${JSON.stringify(observation.waitingReference)}`]),
       ...(observation.reason === undefined ? [] : [`- reason: ${observation.reason}`]),
     ]),
     "",
@@ -493,7 +564,9 @@ export const runFunctionalAcceptance = async ({
     acceptance.mode === "existing-formal-references"
       ? runState.steps
       : runState.steps.filter((step) => step.status === "submitted");
-  const waiting = runState.steps.some((step) => step.status === "waiting");
+  const waiting = runState.steps.some(
+    (step) => step.type === "manual" && step.status === "waiting",
+  );
   if (waiting) {
     initialState.status = "awaiting-human";
     initialState.observations = initialState.observations.map((item) =>
@@ -597,7 +670,27 @@ export const runFunctionalAcceptance = async ({
           targetStep?.resultRef,
         );
         result.observedStatus = observed ?? null;
-        if (HUMAN_WAIT_STATUSES.has(observed)) {
+        delete result.waitingKind;
+        delete result.waitingReference;
+        const typedWaiting = typedWaitingOfV1(
+          observation.operationId,
+          observation.payload,
+          body,
+          targetStep?.resultRef,
+        );
+        if (typedWaiting !== null) {
+          result.waitingKind = typedWaiting.kind;
+          result.waitingReference = typedWaiting.reference;
+        }
+        if (typedWaiting?.kind === "knowledge-preparation") {
+          result.status = "blocked";
+          result.reason = "KNOWLEDGE_PREPARATION_REQUIRED";
+          initialState.status = "BLOCKED";
+          initialState.reason = "KNOWLEDGE_PREPARATION_REQUIRED";
+          safePersist(initialState, output);
+          return { ok: false, status: initialState.status, exitCode: 1, state: initialState };
+        }
+        if (typedWaiting?.requiresHuman === true) {
           result.status = "awaiting-human";
           result.reason = "FORMAL_RESULT_WAITING_FOR_HUMAN";
           initialState.status = "awaiting-human";
@@ -633,13 +726,6 @@ export const runFunctionalAcceptance = async ({
               ? "REQUIRED_REFERENCE_MISSING"
               : "TERMINAL_STATUS_PENDING";
       } catch (error) {
-        if (error.code === "QUERY_AWAITING_HUMAN") {
-          result.status = "awaiting-human";
-          result.reason = "FORMAL_RESULT_WAITING_FOR_HUMAN";
-          initialState.status = "awaiting-human";
-          safePersist(initialState, output);
-          return { ok: false, status: initialState.status, exitCode: 1, state: initialState };
-        }
         result.status = "blocked";
         result.reason = deadlineController.signal.aborted
           ? "OBSERVATION_TIMEOUT"

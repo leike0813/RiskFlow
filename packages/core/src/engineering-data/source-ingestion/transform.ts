@@ -247,8 +247,8 @@ const createIssueCollector = () => {
   const issues: SourceIngestionIssueV1[] = [];
   let blocked = false;
   let sequence = 0;
-  const include = (issue: SourceIngestionIssueV1): void => {
-    if (issue.severity === "blocking") blocked = true;
+  const include = (issue: SourceIngestionIssueV1, applies: boolean = true): void => {
+    if (applies && issue.severity === "blocking") blocked = true;
     if (issues.length < SOURCE_INGESTION_LIMITS_V1.issues) issues.push(issue);
   };
   const add = (
@@ -473,12 +473,15 @@ export const executeSourceIngestionPlan = (input: {
   const { documents, plan, decisions } = input;
   const reader = createReader(documents);
   const collector = createIssueCollector();
-  for (const issue of plan.issues) collector.include(issue);
   const rows: SourceIngestionObservationV1[] = [];
   const baselines: SourceIngestionBaselineResultV1[] = [];
   const excludedPoints = new Set(
     (input.excludedPointIds ?? []).map((pointId) => pointId.trim()).filter(Boolean),
   );
+  for (const issue of plan.issues) {
+    const pointId = issue.pointId?.trim();
+    collector.include(issue, pointId === undefined || !excludedPoints.has(pointId));
+  }
 
   if (documents.length > SOURCE_INGESTION_LIMITS_V1.sources) {
     collector.add("SOURCE_LIMIT", "冻结来源数量超过整理上限。");

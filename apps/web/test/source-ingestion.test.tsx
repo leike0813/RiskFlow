@@ -12,6 +12,8 @@ import {
   buildSourceIngestionReview,
   pendingCorrectionCount,
   sourceColumnViews,
+  removeSourceIngestionBaselineValue,
+  updateSourceIngestionBaselineValue,
 } from "../src/pages/SourceIngestionReview";
 import {
   buildMonitoringDeliveryInput,
@@ -158,6 +160,131 @@ describe("资料智能整理", () => {
   it("未决定的更正不会被算作已处理", () => {
     expect(pendingCorrectionCount(plan, [])).toBe(1);
   });
+
+  it("A08 方案可单独保留基线并把累计位移列作为原始观测值", () => {
+    const columns = Array.from({ length: 20 }, (_, index) => ({
+      column: index + 1,
+      semantic: "note" as const,
+    }));
+    for (const [column, semantic] of [
+      [10, "point-id"],
+      [11, "date"],
+      [12, "time"],
+      [15, "ignore"],
+      [16, "ignore"],
+      [17, "value"],
+    ] as const) {
+      columns[column - 1] = { column, semantic };
+    }
+    const a08Table = {
+      ...table,
+      dataRows: { start: 2, end: 4 },
+      timezone: "+08:00",
+      dateOrder: "ymd" as const,
+      availableAt: "2026-11-25T05:46:51.018Z",
+      unitSource: {
+        kind: "cell" as const,
+        sourceKey: "reading",
+        tableId: "readings-table",
+        row: 1,
+        column: 17,
+        range: { start: 7, end: 9 },
+      },
+      columns,
+      baselines: [
+        {
+          pointId: "A01-DB-01",
+          method: "single" as const,
+          values: [
+            {
+              kind: "cell" as const,
+              sourceKey: "reading",
+              tableId: "readings-table",
+              row: 2,
+              column: 15,
+            },
+            {
+              kind: "cell" as const,
+              sourceKey: "reading",
+              tableId: "readings-table",
+              row: 3,
+              column: 15,
+            },
+          ],
+          unitSource: {
+            kind: "cell" as const,
+            sourceKey: "reading",
+            tableId: "readings-table",
+            row: 1,
+            column: 15,
+            range: { start: 5, end: 7 },
+          },
+          direction: "reading-minus-baseline" as const,
+        },
+      ],
+    };
+    const editedLocation = updateSourceIngestionBaselineValue(a08Table, 0, 0, {
+      kind: "cell",
+      sourceKey: "reading",
+      tableId: "readings-table",
+      row: 2,
+      column: 15,
+    });
+    expect(editedLocation.baselines?.[0]).toMatchObject({
+      method: "single",
+      values: [
+        { kind: "cell", row: 2, column: 15 },
+        { kind: "cell", row: 3, column: 15 },
+      ],
+    });
+    const edited = removeSourceIngestionBaselineValue(editedLocation, 0, 1);
+    const review = buildSourceIngestionReview(workspace, {
+      plan: { ...plan, tables: [edited] },
+      decisions: [],
+      excludedPointIds: ["A01-DB-02", "A01-DB-03", "A02-DB-01"],
+    });
+    const savedTable = review.plan.tables[0]!;
+
+    expect(savedTable.dataRows).toEqual({ start: 2, end: 4 });
+    expect(savedTable.availableAt).toBe("2026-11-25T05:46:51.018Z");
+    expect(savedTable.unitSource).toEqual({
+      kind: "cell",
+      sourceKey: "reading",
+      tableId: "readings-table",
+      row: 1,
+      column: 17,
+      range: { start: 7, end: 9 },
+    });
+    expect(
+      Object.fromEntries(savedTable.columns.map(({ column, semantic }) => [column, semantic])),
+    ).toMatchObject({
+      10: "point-id",
+      11: "date",
+      12: "time",
+      15: "ignore",
+      16: "ignore",
+      17: "value",
+    });
+    expect(savedTable.baselines).toEqual([
+      {
+        pointId: "A01-DB-01",
+        method: "single",
+        values: [
+          { kind: "cell", sourceKey: "reading", tableId: "readings-table", row: 2, column: 15 },
+        ],
+        unitSource: {
+          kind: "cell",
+          sourceKey: "reading",
+          tableId: "readings-table",
+          row: 1,
+          column: 15,
+          range: { start: 5, end: 7 },
+        },
+        direction: "reading-minus-baseline",
+      },
+    ]);
+    expect(review.excludedPointIds).toEqual(["A01-DB-02", "A01-DB-03", "A02-DB-01"]);
+  });
 });
 
 const projectRevisionRef: ProjectRevisionRefV1 = {
@@ -213,6 +340,7 @@ describe("监测导入的整理结果接入", () => {
             monitoringObject: "地表沉降",
             monitoringIndicator: "地表沉降",
             parameterCode: "settlement",
+            sourceValueKind: "cumulative",
             unitConversions: [{ fromUnit: "m", scale: 1000, offset: 0 }],
           },
         ],
@@ -230,6 +358,7 @@ describe("监测导入的整理结果接入", () => {
     });
     expect(built.request.excludedPointIds).toEqual(["GS-09"]);
     expect(built.request.groups).toHaveLength(1);
+    expect(built.request.groups[0]?.sourceValueKind).toBe("cumulative");
     expect(built.request.groups[0]).not.toHaveProperty("baseline");
     expect(built.request.groups[0]?.unitConversions).toEqual([
       { fromUnit: "m", scale: 1000, offset: 0 },

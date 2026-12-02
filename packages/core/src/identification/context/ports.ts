@@ -176,6 +176,7 @@ export interface HybridRetrievalPolicyReaderV1 {
   resolveExact(input: {
     readonly projectId: string;
     readonly policyRef: VersionReference;
+    readonly identificationPolicySetRef?: PersistedIdentificationInputSnapshot["identificationPolicySetRef"];
   }): Promise<HybridRetrievalPolicyV1 | undefined>;
 }
 
@@ -214,6 +215,11 @@ export interface RetrievalReviewValidationOutcomeV1 {
 /** 由组合根注入的 C21 服务依赖；任一必需项缺失时构造失败，不产生部分组合。 */
 export interface IdentificationContextServiceOptionsV1 {
   readonly shared?: {
+    readonly authorizeReviewInputs: (
+      authorization: AuthorizationContextV1,
+      parentArtifactRefs: readonly ArtifactRefV1[],
+      invocationId: string,
+    ) => Promise<AuthorizationContextV1>;
     readonly readRuleExecution?: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];

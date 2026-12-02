@@ -12,7 +12,11 @@ import {
 } from "@riskflow/core/agent-runtime";
 import type { ArtifactRefV1 } from "@riskflow/core/artifacts";
 import { RetrievalReviewCandidateSetV1Schema } from "@riskflow/core/identification/context";
-import type { ModelGatewayPortV1, StructuredCompletionRequestV1 } from "@riskflow/core/model";
+import {
+  z,
+  type ModelGatewayPortV1,
+  type StructuredCompletionRequestV1,
+} from "@riskflow/core/model";
 import type { AgentTaskExecutionStoreV1 } from "@riskflow/adapters/agent-runtime";
 
 import { AgentRuntimeRunner } from "../../../src/agent-runtime/index.js";
@@ -396,7 +400,7 @@ describe("C21 retrieval review model step", () => {
     );
     const parse = (action: unknown) => step.outputSchema?.safeParse(action);
 
-    expect(step.outputSchema).toBeDefined();
+    expect(z.toJSONSchema(step.outputSchema!)).toBeDefined();
     // 合法提交与两项有界工具动作都以本轮加载的当前候选集为准。
     expect(parse(submission(currentRef, 3))?.success).toBe(true);
     expect(

@@ -15,6 +15,7 @@ import type {
 import type {
   IdentificationGraphStateV1,
   IdentificationInputSnapshotV2,
+  PersistedIdentificationInputSnapshot,
 } from "@riskflow/contracts/workflows";
 
 import type {
@@ -118,6 +119,7 @@ export interface IdentificationGraphPolicySetProviderV1 {
   resolveExact(input: {
     readonly projectId: string;
     readonly runRef?: WorkflowRunRefV1;
+    readonly identificationPolicySetRef?: PersistedIdentificationInputSnapshot["identificationPolicySetRef"];
     readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;

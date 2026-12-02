@@ -756,6 +756,54 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     expect(read.read.validation.disposition).toBe("accepted");
     expect(read.read.releaseBinding.releaseRef).toEqual(releaseRef);
 
+    const spatialScopeRef = readAuthorization.spatialScopeRefs[0];
+    if (!spatialScopeRef || read.read.package.definitionType !== "process-model")
+      throw new Error("expected a scoped process model");
+    const member = {
+      authorization: readAuthorization,
+      invocationId: readCommandId,
+      actorId: readAuthorization.actorId,
+      projectId: fixture.world.projectId,
+      spatialScopeRef,
+      processModelReleaseRef: { ...releaseRef, kind: "process-model-release" as const },
+      nodeId: read.read.package.nodes[0]!.nodeId,
+    };
+    expect(await adapter.hasPublishedProcessNode(member)).toBe(true);
+    expect(await adapter.hasPublishedProcessNode({ ...member, nodeId: "other" })).toBe(false);
+    expect(
+      await adapter.hasPublishedProcessNode({
+        ...member,
+        processModelReleaseRef: {
+          ...member.processModelReleaseRef,
+          reference: { ...releaseRef.reference, versionId: "other" },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      await adapter.hasPublishedProcessNode({
+        ...member,
+        spatialScopeRef: {
+          ...spatialScopeRef,
+          reference: { ...spatialScopeRef.reference, entityId: "other" },
+        },
+      }),
+    ).toBe(false);
+    const originalAccessVerify = fixture.access.verify.bind(fixture.access);
+    const revoked = vi.spyOn(fixture.access, "verify").mockImplementationOnce(async (request) => ({
+      ...(await originalAccessVerify(request)),
+      redacted: true,
+    }));
+    try {
+      await expect(adapter.hasPublishedProcessNode(member)).rejects.toMatchObject({
+        error: { code: "AUTHORIZATION_DENIED" },
+      });
+      expect(revoked).toHaveBeenCalledWith(
+        expect.objectContaining({ requestedSpatialScopeRefs: [spatialScopeRef] }),
+      );
+    } finally {
+      revoked.mockRestore();
+    }
+
     const actorMismatchCommandId = nextId("c17-read-actor-mismatch");
     const actorMismatchAuthorization = await fixture.authorizationFor(
       actorMismatchCommandId,

@@ -2,7 +2,7 @@
 
 ### Requirement: TX-R04 来源影响使用与过滤排序一致的分页索引
 
-000074 MUST 仅为project_rule_impacts追加工程、工程/范围、工程/精确发布、工程/范围/精确发布四种前缀，随后按pending表达式与impact_id排序的B-tree索引；000068～000073保持。待办页 MUST 固定pending=true，全部历史 MUST 分别对pending=true/false执行最多51行keyset读取再合并，按实际空间复验当前资格。迁移发现和最终部署版本 MUST 同步000074；不得通过返回LIMIT或强制优化器伪称检查工作量有界。
+000074 MUST 仅为project_rule_impacts追加工程、工程/范围、工程/精确发布、工程/范围/精确发布四种前缀，随后按pending表达式与impact_id排序的B-tree索引；000068～000073保持。待办页 MUST 固定pending=true，全部历史 MUST 分别对pending=true/false执行最多51行keyset读取再合并，按实际空间复验当前资格。迁移发现 MUST 包含资料索引迁移000074，最终部署版本 MUST 与当前发布清单及迁移 provider 末端一致；不得通过返回LIMIT或强制优化器伪称检查工作量有界。
 
 #### Scenario: TX-S05 积压增长不扩大单页影响扫描
 

@@ -49,7 +49,7 @@ IP依赖：01 → 02/03 → 04/05/06 → 07 → 08/09 → 10 → 12 → 11/13 �
 
 ### IP-02 增量数据与旧引用迁移（D-03～D-05、D-13、D-17）
 
-- 已批准新增`packages/adapters/src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.ts`：在原C20事实表增加V2归属/分型来源投影与成员分页/精确发布索引，三个槽位只对V1保持非空，版本化CHECK分别约束V1/V2。公共写复用系统命名空间，不造工程。000068～000072不修改，最终升级报告和发现式版本断言按查询补案同步000074。
+- 已批准新增`packages/adapters/src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.ts`：在原C20事实表增加V2归属/分型来源投影与成员分页/精确发布索引，三个槽位只对V1保持非空，版本化CHECK分别约束V1/V2。公共写复用系统命名空间，不造工程。000068～000072不修改，升级报告按当前发布清单核对目标，发现式断言固定检查资料索引迁移000074。
 
 - 新 `packages/adapters/src/postgres/migrations/platform/reorganize-materials-and-governed-project-rules/000068_material_catalog_and_access.ts`，包含C04清单的可空资料访问要求投影；历史空值不改变清单摘要。
 - 新 `packages/adapters/src/postgres/migrations/engineering-data/reorganize-materials-and-governed-project-rules/000069_material_parse_identity.ts`。
@@ -225,17 +225,17 @@ IP依赖：01 → 02/03 → 04/05/06 → 07 → 08/09 → 10 → 12 → 11/13 �
 
 ### IP-13 预置、迁移报告与基准（D-17～D-19）
 
-2026-11-13用户已批准[资料查询有界补案A](../../../artifacts/reorganize-materials-and-governed-project-rules/material-query-bounds-supplement.md)，补入本IP允许集：新增`packages/adapters/src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.ts`，只建四种实际过滤前缀、pending表达式及impact_id索引；旧迁移保持。既有materials store固定分类keyset候选窗口后才匹配最新名称/placement，内部成员返回items/nextCursor；project-rules store按pending true/false有界keyset合并读取影响；`scripts/deployment/composition/project-rules.mjs`沿nextCursor收集来源，不以空页结束。`MaterialLibraryPage.tsx`、`ProjectRuleCompilationPage.tsx`及原`documents/DocumentLibraryPane.tsx`只调整空窗口与下一页呈现。现有迁移发现清单、发布示例、config-operations、materials迁移及Postgres基础/部署升级测试同步000074最终版本，不改历史/旧版本拒绝断言。扩展既有materials PG/规模基准、部署material-domain、Web及browser测试，覆盖稀疏命中、字面包含、空窗后命中/有效来源、最新placement、各影响过滤/pending/all与积压增长的实际EXPLAIN，不仅断言返回行。公开Schema字段、权限、事务、总来源上限、依赖及锁文件保持；按此批准直接实施，无需再次确认同一范围。
+2026-11-13用户已批准[资料查询有界补案A](../../../artifacts/reorganize-materials-and-governed-project-rules/material-query-bounds-supplement.md)，补入本IP允许集：新增`packages/adapters/src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.ts`，只建四种实际过滤前缀、pending表达式及impact_id索引；旧迁移保持。既有materials store固定分类keyset候选窗口后才匹配最新名称/placement，内部成员返回items/nextCursor；project-rules store按pending true/false有界keyset合并读取影响；`scripts/deployment/composition/project-rules.mjs`沿nextCursor收集来源，不以空页结束。`MaterialLibraryPage.tsx`、`ProjectRuleCompilationPage.tsx`及原`documents/DocumentLibraryPane.tsx`只调整空窗口与下一页呈现。现有迁移发现清单、发布示例、config-operations、materials迁移及Postgres基础/部署升级测试按当前发布清单与迁移 provider 核对最终版本，不改历史/旧版本拒绝断言。扩展既有materials PG/规模基准、部署material-domain、Web及browser测试，覆盖稀疏命中、字面包含、空窗后命中/有效来源、最新placement、各影响过滤/pending/all与积压增长的实际EXPLAIN，不仅断言返回行。公开Schema字段、权限、事务、总来源上限、依赖及锁文件保持；按此批准直接实施，无需再次确认同一范围。
 
 工程资料维护读取补案 A 已于2026-11-13获批，补入IP-05/IP-11/IP-12既有允许集：contracts/engineering-workspace/document-workspace 的 metadata 可选 material 与 parses/rule-usage 查询/结果唯一声明；core/project-rules/ports 提供按精确解析分页读取规则使用的窄端口，adapters/project-rules/postgres-project-rule-store 实现现有索引与实际空间资格过滤，engineering-data/context-source/source-document-reader 复用原来源授权和资料别名。deployment/start 注入窄读，API消费同一Schema；Web原 DocumentWorkspace 展示真实placement、解析历史和影响预览，并发送已批准写命令。直接构造器/导出/原reader、PG、HTTP、Web及browser测试同步，不新增依赖、表、迁移、能力或审批。完整契约及边界见[补案](../../../artifacts/reorganize-materials-and-governed-project-rules/project-material-maintenance-read-supplement.md)。
 
 - 新 `scripts/deployment/migrate-material-domain.mjs`：在明确目标/备份前置下执行迁移及有界映射报告，默认报告，不自动公共化或猜测历史；调用既有迁移设施而不直接重写旧业务行。升级到000072时从登记的工程来源/采用事实回填输入目录，无精确归属进入待核对报告；旧规则发布缺成员索引只报告并受控重建，不用请求时全库扫描补救。
-- 直接发布配置接缝 `deployment/release-manifest.example.json` 的 finalMigrationVersion 同步实际000074；既有 `scripts/deployment/entrypoints.test.mjs` 的清单加载断言同步，不改变旧版本启动拒绝用例或历史迁移。避免升级CLI使用项目示例时错误指向000065。
+- 直接发布配置接缝 `deployment/release-manifest.example.json` 的 finalMigrationVersion 与当前迁移末端对齐（工作流治理发布后为000075）；既有 `scripts/deployment/entrypoints.test.mjs` 的清单加载断言同步，不改变旧版本启动拒绝用例或历史迁移。避免升级CLI使用项目示例时错误指向000065。
 - 新 `scripts/deployment/import-material-package.mjs`：类型化预置包调用既有正式服务，保留外部批准和当前登记人，不绕过C06/C16；包格式来自contracts，不含真实凭据。
 - 包内只携带精确工件引用，CLI 的本地 `--files` 文件表提供 `{artifactRef,path}` 字节输入（相对文件表目录解析），不扩展业务包Schema。全包先校验原件Hash/长度、两份正文唯一Schema及精确原件/解析/策略/段集合绑定；成功正文沿现有begin/complete台账和C03审计登记，再经原executePreapproved发布。`--issued-at`固定本次登记时间，重投沿同包ID/资料ID/阶段命令身份；目录修订取本地实际登记，不复制包内审计为当前操作者。输入或权限失败不得生成对应发布成功；已完成单项和工件可耐久保留，以原键续办，不宣称整包跨C04/C03原子。扩展原material-domain测试验证新资料/解析/真实批准、错误字节/错登记人零发布及重投，不以只发布已有item代替导入。
 - 同一批准工件可由整包多项共用；既有 `PostgresMaterialPublicationWriterV1` 接收C04窄manifest读取，从批准工件登记的系统资料要求取得当前主体的同一公共维护资格并集，复用原权限复验、候选工件与C16事务，拒绝工程归属工件。deployment/materials组合传入原readManifest；不扩展公开命令、不放宽指定范围限制或新授资格。原materials PG及资料宿主验证现有单项和整包来源。
 - 新 `packages/adapters/test/materials/material-domain-benchmark.test.ts`：真实PostgreSQL公共+工程规模fixture，复用已有基准工具，记录查询/扫描与p95；另验证来源/成员/范围影响分页有界，原检索/评分/JSON-LD性能用例沿既有测试运行。
-- 扩展 `packages/adapters/test/deployment/config-operations.test.ts` 中既有 `initializeDeploymentV1` 用例及IP-12新增的 `scripts/deployment/material-domain.test.mjs`：空库、旧库、歧义、再次升级、私有权限和预置批准；将现有最终迁移版本断言同步到000074，不修改000068～000073历史迁移。直接 fixture 接缝可同步同一版本集合。
+- 扩展 `packages/adapters/test/deployment/config-operations.test.ts` 中既有 `initializeDeploymentV1` 用例及IP-12新增的 `scripts/deployment/material-domain.test.mjs`：空库、旧库、歧义、再次升级、私有权限和预置批准；从当前发布清单读取目标并核对实际迁移末端，不修改000068～000073历史迁移。直接 fixture 接缝可同步同一版本集合。
 
 ### IP-14 文档、逐步验收与收尾（D-19～D-20）
 
@@ -372,7 +372,7 @@ IP-10/IP-15 的 C21/C22 具体字段按用户已批准的 `../../../artifacts/re
 
 公共解析正文绑定补充已于2026-11-10获用户采纳：允许集为 `packages/core/src/engineering-data/context-source/{schema,source-processing,source-upload,index}.ts`、`packages/core/src/engineering-data/document-conversion/{schema,service,index}.ts`、`packages/adapters/src/materials/{postgres-material-store,material-reader,index}.ts`、`packages/adapters/src/engineering-data/document-conversion/{structured-document-converter,parsers,schema,index}.ts` 及 `mineru/{schema,source,mineru-document-parser}.ts`；测试扩展既有 `packages/core/test/engineering-data/document-conversion.test.ts`、`packages/adapters/test/engineering-data/document-conversion.test.ts` 与既有 materials/reader 测试。完整契约见 `../../../artifacts/reorganize-materials-and-governed-project-rules/public-parsing-binding-supplement.md`。不新增依赖、迁移、审批或解析算法，公开路由与 UI 不增加审批环节。
 
-上文逐IP列表为source/test允许集，新增文件均显式标记；有限brace展开后不存在的“现有”文件必须在开工前核对并修正规划。`apps/worker/src/risk-flow/composition.ts` 由IP-08/IP-12明示允许，只接收并传递同一个 `projectRuleCompilation` `WorkflowPort` 到父运行 runtime。现有同模块`index.ts`导出和直接fixture接线允许按表中类型契约同步，`packages/adapters/test/deployment/config-operations.test.ts` 明示作为000074最终迁移版本断言调用方；不得由此新增未声明公共能力，无法穷举的潜在调用方不是隐式写授权。
+上文逐IP列表为source/test允许集，新增文件均显式标记；有限brace展开后不存在的“现有”文件必须在开工前核对并修正规划。`apps/worker/src/risk-flow/composition.ts` 由IP-08/IP-12明示允许，只接收并传递同一个 `projectRuleCompilation` `WorkflowPort` 到父运行 runtime。现有同模块`index.ts`导出和直接fixture接线允许按表中类型契约同步，`packages/adapters/test/deployment/config-operations.test.ts` 明示作为部署最终迁移版本断言调用方；不得由此新增未声明公共能力，无法穷举的潜在调用方不是隐式写授权。
 
 保护：旧migration、研究原件、`references/research/`现有改动、原验收库及秘密、执行图/Orca状态、pnpm锁文件、Electron/模型实现和全部历史业务事实。本change规划工件和讨论地图可更新交接指针；不批量删除旧原型或用户文件。
 

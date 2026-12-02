@@ -2440,14 +2440,18 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
   async readCompilationAdoptions(input: {
     projectId: string;
     spatialScopeRefs: readonly import("@riskflow/contracts/ports").SpatialScopeRefV1[];
+    observedAt?: string;
     after?: string;
     limit: number;
   }) {
     const scopeIds = input.spatialScopeRefs.map((scope) => scope.reference.entityId);
-    const latest = this.options.db
+    const observedAt = input.observedAt === undefined ? undefined : new Date(input.observedAt);
+    let candidates = this.options.db
       .selectFrom("business.material_adoptions")
       .selectAll()
-      .where("project_id", "=", input.projectId)
+      .where("project_id", "=", input.projectId);
+    if (observedAt !== undefined) candidates = candidates.where("valid_from", "<=", observedAt);
+    const latest = candidates
       .distinctOn("adoption_id")
       .orderBy("adoption_id")
       .orderBy("revision", "desc")
@@ -2456,7 +2460,7 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
       .selectFrom(latest)
       .selectAll()
       .where("status", "=", "active")
-      .where("valid_from", "<=", this.options.now?.() ?? new Date())
+      .where("valid_from", "<=", observedAt ?? this.options.now?.() ?? new Date())
       .where(
         sql<boolean>`EXISTS (SELECT 1 FROM jsonb_array_elements(latest.spatial_scope_refs) s WHERE s->'reference'->>'entityId' IN (${sql.join(scopeIds)}))`,
       )

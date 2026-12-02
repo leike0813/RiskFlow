@@ -16,6 +16,8 @@ import {
   KnowledgeReleaseRefV1Schema,
   RetrievalEvidenceBaseReleaseRefV1Schema,
   RetrievalMemberSourceV2Schema,
+  RetrievalPriorityPoolV1Schema,
+  RetrievalPoolSummaryV1Schema,
   type AuthorizationContextRefV1,
   type AuthorizationContextV1,
   type ContentArtifactRefV1,
@@ -23,6 +25,10 @@ import {
   type KnowledgeReleaseRefV1,
   type RetrievalEvidenceBaseReleaseRefV1,
 } from "@riskflow/contracts/ports";
+import {
+  ApplicabilityConditionsSchema,
+  ApplicabilityMetadataSchema,
+} from "@riskflow/contracts/records";
 
 /**
  * C20 检索投影与查询的唯一领域 Schema 模块（design D2/D3/D5/D9/D11）。
@@ -106,7 +112,10 @@ export const RETRIEVAL_ACCEPTANCE_GATE_IDS_V1 = [
   "authorization-leakage",
   "qdrant-query-p95-ms",
 ] as const;
-export const RetrievalAcceptanceGateIdV1Schema = z.enum(RETRIEVAL_ACCEPTANCE_GATE_IDS_V1);
+export const RetrievalAcceptanceGateIdV1Schema = z.enum([
+  ...RETRIEVAL_ACCEPTANCE_GATE_IDS_V1,
+  "required-evidence-coverage",
+]);
 export type RetrievalAcceptanceGateIdV1 = z.infer<typeof RetrievalAcceptanceGateIdV1Schema>;
 
 export const HYBRID_RETRIEVAL_SAMPLE_NOTICE_V1 = "合成样本、待甲方复核" as const;
@@ -154,6 +163,12 @@ const bm25ConfigShape = {
 export const HybridRetrievalBm25ConfigV1Schema = z.strictObject(bm25ConfigShape);
 export type HybridRetrievalBm25ConfigV1 = z.infer<typeof HybridRetrievalBm25ConfigV1Schema>;
 
+export const RetrievalPoolLimitsV1Schema = z.strictObject({
+  standard: positiveInt.max(100),
+  mechanism: positiveInt.max(100),
+  reference: positiveInt.max(100),
+});
+
 /**
  * 版本化检索策略（design D3）。数值必须有限、非负，并满足
  * `topK <= 各路 prefetch <= 成员上限`；双路权重均大于零。
@@ -162,6 +177,8 @@ export const HybridRetrievalPolicyV1Schema = z
   .strictObject({
     schemaVersion: z.literal(HYBRID_RETRIEVAL_SCHEMA_VERSION_V1),
     policyRef: VersionReferenceSchema,
+    rankingMode: z.literal("priority-pools").optional(),
+    poolLimits: RetrievalPoolLimitsV1Schema.optional(),
     /** 适用的检索证据库定义类型；本 change 只支持组合发布包。 */
     evidenceBaseDefinitionType: z.literal("retrieval-evidence-base"),
     modelDeploymentRef: VersionReferenceSchema,
@@ -193,6 +210,21 @@ export const HybridRetrievalPolicyV1Schema = z
     projectionCompatibilityRef: VersionReferenceSchema,
   })
   .superRefine((policy, context) => {
+    if (policy.poolLimits) {
+      const limits = Object.values(policy.poolLimits);
+      if (
+        policy.rankingMode !== "priority-pools" ||
+        limits.some(
+          (limit) => limit > Math.min(policy.densePrefetchLimit, policy.bm25PrefetchLimit),
+        ) ||
+        limits.reduce((sum, limit) => sum + limit, 0) > 100
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["poolLimits"],
+          message: "invalid priority pool limits",
+        });
+    }
     if (policy.topK > policy.densePrefetchLimit) {
       context.addIssue({
         code: "custom",
@@ -624,10 +656,49 @@ export const PersistedRetrievalIndexManifestSchema = z.discriminatedUnion("schem
 ]);
 export type PersistedRetrievalIndexManifest = z.infer<typeof PersistedRetrievalIndexManifestSchema>;
 
-/** C04保存的服务端冻结成员清单；不携带可替换事实源的正文。 */
+export const RetrievalPriorityBasisV1Schema = z.strictObject({
+  adoptions: z
+    .array(
+      z.strictObject({
+        adoptionRef: VersionReferenceSchema,
+        publicationRef: KnowledgeReleaseRefV1Schema,
+        spatialScopeIds: z.array(IdentifierSchema).min(1).max(128),
+      }),
+    )
+    .max(10000),
+  scopes: z
+    .array(
+      z.strictObject({
+        spatialScopeId: IdentifierSchema,
+        applicability: ApplicabilityMetadataSchema,
+      }),
+    )
+    .min(1)
+    .max(128),
+  standards: z
+    .array(
+      z.strictObject({
+        entryId: IdentifierSchema,
+        applicability: ApplicabilityConditionsSchema,
+      }),
+    )
+    .max(512),
+  mechanisms: z
+    .array(
+      z.strictObject({
+        entryId: IdentifierSchema,
+        nodeIds: z.array(IdentifierSchema).min(1),
+      }),
+    )
+    .max(512),
+});
+export type RetrievalPriorityBasisV1 = z.infer<typeof RetrievalPriorityBasisV1Schema>;
+
+/** C04 保存的服务端冻结成员清单。 */
 export const RetrievalVisibleMembersV2Schema = z.strictObject({
   schemaVersion: z.literal("2"),
   projectId: IdentifierSchema,
+  priorityBasis: RetrievalPriorityBasisV1Schema.optional(),
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
   members: z.array(
     z.strictObject({
@@ -644,6 +715,13 @@ export const HybridRetrievalQueryInputV2Schema = HybridRetrievalQueryInputV1Sche
   schemaVersion: z.literal("2"),
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
   visibleMembersRef: ContentArtifactRefV1Schema,
+  requestedPool: RetrievalPriorityPoolV1Schema.optional(),
+  workScope: z
+    .strictObject({
+      nodeId: IdentifierSchema,
+      spatialScopeIds: z.array(IdentifierSchema).min(1).max(128),
+    })
+    .optional(),
 });
 export type HybridRetrievalQueryInputV2 = z.infer<typeof HybridRetrievalQueryInputV2Schema>;
 
@@ -687,7 +765,12 @@ export const HybridRetrievalHitV2Schema = HybridRetrievalHitV1Schema.omit({
   sourceReleaseRef: true,
   sourceEntryId: true,
   evidenceSourceVersionRefs: true,
-}).extend({ generationRef: RetrievalGenerationRefV1Schema, source: RetrievalMemberSourceV2Schema });
+}).extend({
+  generationRef: RetrievalGenerationRefV1Schema,
+  source: RetrievalMemberSourceV2Schema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
+  poolRank: positiveInt.optional(),
+});
 export type HybridRetrievalHitV2 = z.infer<typeof HybridRetrievalHitV2Schema>;
 
 export const HybridRetrievalResultPayloadV2Schema = HybridRetrievalResultPayloadV1Schema.omit({
@@ -699,6 +782,9 @@ export const HybridRetrievalResultPayloadV2Schema = HybridRetrievalResultPayload
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
   visibleMembersRef: ContentArtifactRefV1Schema,
   hits: z.array(HybridRetrievalHitV2Schema),
+  pools: z.array(RetrievalPoolSummaryV1Schema).length(3).optional(),
+  poolLimits: RetrievalPoolLimitsV1Schema.optional(),
+  requestedPool: RetrievalPriorityPoolV1Schema.optional(),
 });
 export type HybridRetrievalResultPayloadV2 = z.infer<typeof HybridRetrievalResultPayloadV2Schema>;
 export const PersistedHybridRetrievalResultPayloadSchema = z.discriminatedUnion("schemaVersion", [
@@ -758,6 +844,7 @@ export const RetrievalAcceptanceGateV1Schema = z.strictObject({
   passed: z.boolean(),
   sampleCount: nonNegativeInt,
   boundaryNote: IdentifierSchema,
+  pool: RetrievalPriorityPoolV1Schema.optional(),
 });
 export type RetrievalAcceptanceGateV1 = z.infer<typeof RetrievalAcceptanceGateV1Schema>;
 

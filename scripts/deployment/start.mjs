@@ -1734,6 +1734,25 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
 }) => {
   const verify = async (request) => {
     try {
+      const manifests = readArtifactManifest
+        ? await Promise.all(
+            request.parentArtifactRefs.map(async (ref) => {
+              const manifest = await readArtifactManifest(request.projectId, ref);
+              if (!manifest)
+                throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-model-parent");
+              return manifest;
+            }),
+          )
+        : [];
+      const grants = [...request.authorization.sourceAccessGrantRefs];
+      if (
+        (request.requiredCapability === "risk-identification.run" &&
+          "outputSchemaRef" in request) ||
+        (request.requiredCapability === "risk-identification.finalize" && "texts" in request)
+      )
+        for (const manifest of manifests)
+          if (manifest.access.projectId === request.projectId)
+            grants.push(...manifest.access.sourceAccessGrantRefs);
       const decision =
         (await verifyMaterialRequestV1(request, access)) ??
         (await access.verifyDeploymentContext({
@@ -1741,7 +1760,9 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
           projectId: request.projectId,
           actorId: request.actorId,
           requiredCapability: request.requiredCapability,
-          requestedSourceAccessGrantRefs: request.authorization.sourceAccessGrantRefs,
+          requestedSourceAccessGrantRefs: [
+            ...new Map(grants.map((grant) => [JSON.stringify(grant.reference), grant])).values(),
+          ],
           requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
           requestedSourceVersionRefs: [
             ...new Map(
@@ -1756,16 +1777,8 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
           ],
           requestedAt: request.issuedAt,
         }));
-      const manifests = readArtifactManifest
-        ? await Promise.all(
-            request.parentArtifactRefs.map(async (ref) => {
-              const manifest = await readArtifactManifest(request.projectId, ref);
-              if (!manifest)
-                throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-model-parent");
-              return manifest;
-            }),
-          )
-        : [];
+      if (decision.redacted)
+        throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-model-parent");
       const materialAccessDecisions = await materialDecisionsForManifests(
         request,
         access,
@@ -2462,6 +2475,7 @@ export const createDeploymentGraphsV1 = async (input) => {
               authorize: authorizeDownstream,
             })
           : createDeploymentIdentificationRuleFactSourcesV1({
+              readArtifactManifest: foundation.readArtifactManifest,
               inputSnapshots: identification.compositions.graph.adapter,
               preparationReader: identification.readers.preparationKnowledge,
               ruleStore: projectRules.store,
@@ -3753,6 +3767,7 @@ export const createDeploymentApiV1 = async (input) => {
                   assessment: () => assessment.compositions.riskAssessment,
                 })(scope, manifest)
               : createDeploymentIdentificationRuleFactSourcesV1({
+                  readArtifactManifest: foundation.readArtifactManifest,
                   ...options,
                   inputSnapshots: identification.compositions.graph.adapter,
                   preparationReader: identification.readers.preparationKnowledge,

@@ -1,5 +1,5 @@
 import { clientError } from "../api/client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
@@ -11,7 +11,11 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { usePageQuery, useProjectPath } from "../api/engineering";
-import { readIdentificationRun, type IdentificationRunDetailView } from "../api/operations";
+import {
+  readIdentificationRun,
+  type IdentificationRunDetailView,
+  type WaitingRefView,
+} from "../api/operations";
 import {
   ACCEPTANCE_KIND_LABEL,
   IDENTIFICATION_ROUTE_TITLES,
@@ -28,6 +32,37 @@ import "./IdentificationRunPage.css";
 const STAGE_ORDER = ["I0", "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"] as const;
 
 const POLL_INTERVAL_MS = 5000;
+const MAX_AUTOMATIC_REFRESHES = 6;
+const documentIsVisible = () =>
+  typeof document === "undefined" || document.visibilityState === "visible";
+
+const waitingDescription = (waitingRef: WaitingRefView): string => {
+  switch (waitingRef.kind) {
+    case "knowledge-preparation":
+      return "该识别任务暂停，等待知识准备";
+    case "review":
+      return "该识别任务暂停，等待人工复核";
+    case "agent-task": {
+      const taskType =
+        waitingRef.agentTaskType === undefined
+          ? "智能助手任务"
+          : (AGENT_TASK_TYPE_LABELS[waitingRef.agentTaskType] ?? waitingRef.agentTaskType);
+      return `该识别任务暂停，等待智能助手任务（${taskType}）`;
+    }
+    case "project-rule-check":
+      return "该识别任务暂停，等待工程规则核查";
+    case "user-confirmation":
+      return "该识别任务暂停，等待用户确认";
+    case "human-decision":
+      return "该识别任务暂停，等待人工决定";
+    case "business-preparation":
+      return waitingRef.missingKinds?.includes("human-review")
+        ? "该识别任务暂停，等待业务准备缺项，其中包含人工审核"
+        : "该识别任务暂停，等待业务准备缺项";
+    default:
+      return "该识别任务暂停，等待后续处理";
+  }
+};
 
 const workItemColumns: DataTableColumn[] = [
   {
@@ -110,22 +145,44 @@ export default function IdentificationRunPage() {
     [runId, version],
   );
 
-  // 实时跟踪只用于无版本地址：精确快照不轮询，终态与隐藏页停止，前台恢复后继续。
+  const [visible, setVisible] = useState(documentIsVisible);
+  const [automaticRefreshCount, setAutomaticRefreshCount] = useState(0);
+
+  useEffect(() => {
+    setAutomaticRefreshCount(0);
+  }, [runId, version]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => setVisible(documentIsVisible());
+    onVisibilityChange();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
+  // 实时跟踪只用于无版本地址：上一轮落地后才排下一轮，隐藏页、终态与预算耗尽都停止。
   const status = state.kind === "ready" ? state.value.status : null;
   const readyDetail = state.kind === "ready" ? state.value : undefined;
   useEffect(() => {
     if (version !== null) return;
-    if (status === null || TERMINAL_RUN_STATUSES.includes(status)) return;
-    const refresh = () => {
-      if (document.visibilityState === "visible") retry();
-    };
-    const timer = window.setInterval(refresh, POLL_INTERVAL_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [version, status, retry]);
+    if (
+      status === null ||
+      TERMINAL_RUN_STATUSES.includes(status) ||
+      !visible ||
+      automaticRefreshCount >= MAX_AUTOMATIC_REFRESHES
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      setAutomaticRefreshCount((count) => count + 1);
+      retry();
+    }, POLL_INTERVAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [version, status, retry, visible, automaticRefreshCount]);
+
+  const automaticRefreshPaused =
+    version === null &&
+    status !== null &&
+    !TERMINAL_RUN_STATUSES.includes(status) &&
+    automaticRefreshCount >= MAX_AUTOMATIC_REFRESHES;
 
   return (
     <>
@@ -182,21 +239,20 @@ export default function IdentificationRunPage() {
               <>
                 {detail.waitingRef !== undefined && (
                   <Card title="当前等待">
-                    <div className="idrun-waiting">
-                      {detail.waitingRef.kind === "review"
-                        ? "该识别任务暂停，等待人工复核"
-                        : "该识别任务暂停，等待后续处理"}
-                    </div>
-                    {detail.waitingRef.ref !== undefined && (
-                      <TechnicalDetails
-                        items={[
-                          {
-                            label: "等待对象",
-                            value: `${detail.waitingRef.ref.reference.entityId}@${detail.waitingRef.ref.reference.versionId}`,
-                          },
-                        ]}
-                      />
-                    )}
+                    <div className="idrun-waiting">{waitingDescription(detail.waitingRef)}</div>
+                    <TechnicalDetails
+                      items={[
+                        { label: "等待类型", value: detail.waitingRef.kind },
+                        ...(detail.waitingRef.ref === undefined
+                          ? []
+                          : [
+                              {
+                                label: "等待对象",
+                                value: `${detail.waitingRef.ref.reference.entityId}@${detail.waitingRef.ref.reference.versionId}`,
+                              },
+                            ]),
+                      ]}
+                    />
                   </Card>
                 )}
                 {detail.status === "waiting" &&
@@ -214,6 +270,14 @@ export default function IdentificationRunPage() {
                   <div className="idrun-stage">
                     <StageBar stages={stageItems} />
                   </div>
+                  {automaticRefreshPaused && (
+                    <div className="idrun-ref-more">
+                      自动刷新已暂停
+                      <button type="button" className="psv-retry" onClick={retry}>
+                        刷新
+                      </button>
+                    </div>
+                  )}
                   {failedEntry !== undefined && (
                     <div className="idrun-failure">
                       当前阶段未完成：

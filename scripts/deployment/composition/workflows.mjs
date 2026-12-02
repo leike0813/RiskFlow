@@ -59,6 +59,10 @@ const limitsFor = (config, policies) => {
 };
 
 const derivedPolicyPrefix = "workflow-top-k-";
+const retrievalPrefixFor = (base) =>
+  base.rankingMode === "priority-pools"
+    ? `workflow-priority-top-k:${encodeURIComponent(base.policyRef.versionId)}:`
+    : derivedPolicyPrefix;
 
 export function createDeploymentWorkflowGovernanceV1(foundation, policies, finalMigrationVersion) {
   if (Number(finalMigrationVersion) < 75) return undefined;
@@ -108,10 +112,11 @@ export function createDeploymentWorkflowGovernanceV1(foundation, policies, final
     async exactRetrievalPolicy(ref, base) {
       if (!ref || ref.entityId !== base.policyRef.entityId) return undefined;
       if (ref.versionId === base.policyRef.versionId) return base;
-      if (!ref.versionId.startsWith(derivedPolicyPrefix)) return undefined;
+      const prefix = retrievalPrefixFor(base);
+      if (!ref.versionId.startsWith(prefix)) return undefined;
       const release = await store.exact({
         entityId: "identification",
-        versionId: ref.versionId.slice(derivedPolicyPrefix.length),
+        versionId: ref.versionId.slice(prefix.length),
       });
       const derived = release && deriveRetrievalPolicy(base, release);
       return derived?.policyRef.versionId === ref.versionId ? derived : undefined;
@@ -127,6 +132,9 @@ function deriveRetrievalPolicy(base, release) {
   return {
     ...base,
     topK,
-    policyRef: { ...base.policyRef, versionId: derivedPolicyPrefix + release.releaseRef.versionId },
+    policyRef: {
+      ...base.policyRef,
+      versionId: retrievalPrefixFor(base) + release.releaseRef.versionId,
+    },
   };
 }

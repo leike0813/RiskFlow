@@ -154,6 +154,10 @@ it("编制来源准备只接受用户选择，不接受服务端目录和授权�
     action: {
       kind: "prepare-session",
       selection: {
+        processModelReleaseRef: {
+          kind: "process-model-release",
+          reference: { entityId: "process", versionId: "1" },
+        },
         scopes: [
           {
             scopeId: "scope-1",

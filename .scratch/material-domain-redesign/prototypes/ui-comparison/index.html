@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RiskFlow · 现有 UI 界面对照稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f7f8;color:#18181b;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}button,select{font:inherit}button{padding:6px 12px;border:1px solid #d4d4d8;border-radius:5px;background:white;cursor:pointer}button:hover{border-color:#2166d1}button[aria-pressed=true]{color:#2166d1;background:#e8f0fc;border-color:#2166d1}button:focus-visible,input:focus-visible{outline:3px solid #2166d1;outline-offset:2px}header{padding:12px 18px;background:white;border-bottom:1px solid #d4d4d8;display:flex;gap:14px;align-items:center;flex-wrap:wrap}header strong{font-size:16px}.group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.right{margin-left:auto}#description{margin:0;padding:9px 18px;color:#52525b;border-bottom:1px solid #e4e4e7;min-height:40px}#surface{display:block;width:100%;height:calc(100dvh - 107px);border:0;background:white}small{color:#52525b}label{display:flex;gap:5px;align-items:center}#origin-note{font-size:12px}.divider{border-left:1px solid #ddd;height:24px}@media(max-width:1100px){#surface{height:calc(100dvh - 150px)}.right{margin-left:0}}
+</style>
+</head>
+<body>
+<header>
+<strong>现有 UI 对照稿</strong>
+<div class="group" aria-label="对照页面"><button data-screen="documents">工程资料</button><button data-screen="library">公共资料</button><button data-screen="rules">规则审阅</button></div>
+<span class="divider"></span><div class="group" aria-label="界面版本"><button data-mode="current">现状快照</button><button data-mode="proposed">拟议调整</button></div>
+<label><input id="marks" type="checkbox" checked>标出变更区域</label>
+<small class="right" id="origin-note">离线快照 · 合成新增内容 · 无业务写入</small>
+</header>
+<p id="description" role="status" aria-live="polite"></p>
+<iframe id="surface" title="RiskFlow 界面对照内容" sandbox="allow-scripts"></iframe>
+<script>
+const params=new URLSearchParams(location.search);
+let screen=['documents','library','rules'].includes(params.get('screen'))?params.get('screen'):'documents';
+let mode=['current','proposed'].includes(params.get('mode'))?params.get('mode'):'proposed';
+document.querySelector('#marks').checked=params.get('marks')!=='0';
+const notes={documents:'保留现有顶栏、业务导航、资料列表及 D01 原件阅读器；拟议增加工程内资料入口、规则编制入口及原件／解析记录区分。',library:'现状为工程绑定的规范标准库；拟议保留现有外壳和阅读布局，新增系统资料入口、规范／参考切换及明确版本的工程采用。新增条目均为合成示例。',rules:'以现有评分规则页和右侧“助手工作”停靠区为底稿；拟议增补规则正文、大纲、覆盖、差异、问题及对话修订。合成草稿用于布局判断，不是当前工程已生成的业务结果。'};
+function render(){
+ document.querySelectorAll('[data-screen]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.screen===screen)));
+ document.querySelectorAll('[data-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mode===mode)));
+ const marks=document.querySelector('#marks').checked;
+ document.querySelector('#surface').src=`${screen}-${mode}.html?marks=${marks?'1':'0'}`;
+ document.querySelector('#description').textContent=(mode==='current'?'现状：运行中应用的只读快照。 ':'拟议：蓝框标明局部新增或调整。 ')+notes[screen];
+ const next=`?screen=${screen}&mode=${mode}&marks=${marks?'1':'0'}`;
+ try{history.replaceState({},'',next);}catch{}
+}
+document.addEventListener('click',event=>{const target=event.target.closest('button');if(!target)return;if(target.dataset.screen)screen=target.dataset.screen;if(target.dataset.mode)mode=target.dataset.mode;render();});
+document.querySelector('#marks').addEventListener('change',render);
+addEventListener('message',event=>{if(event.source!==document.querySelector('#surface').contentWindow)return;if(event.data?.kind==='riskflow-comparison-screen'&&['documents','library','rules'].includes(event.data.screen)){screen=event.data.screen;mode='proposed';render();}});
+render();
+</script>
+</body>
+</html>

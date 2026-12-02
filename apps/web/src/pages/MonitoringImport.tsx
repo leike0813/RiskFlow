@@ -136,6 +136,7 @@ export interface MonitoringUnitConversionDraftV1 {
 }
 
 export interface MonitoringGroupDraftV1 {
+  readonly sourceValueKind?: MonitoringPreparedSeriesSetupV1["sourceValueKind"];
   readonly pointId: string;
   readonly seriesId: string;
   readonly seriesVersion: string;
@@ -445,6 +446,7 @@ export const buildMonitoringPreparedImportRequest = (
     if (validFrom === undefined) errors.push("测点 " + (index + 1) + " 缺少有效起始时间。");
     setups.push({
       pointId: group.pointId.trim(),
+      ...(group.sourceValueKind === undefined ? {} : { sourceValueKind: group.sourceValueKind }),
       monitoringSeriesRef: {
         kind: "monitoring-series",
         reference: { entityId: group.seriesId.trim(), versionId: group.seriesVersion.trim() },
@@ -1217,7 +1219,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       inputVersions: [preparedBuild.request.workspaceRef.reference],
       expectedFacts: [
         "使用已确认的资料整理结果登记监测事实",
-        "按测点设置应用单位换算与基准差",
+        "按各测点的来源值类型和单位换算生成规范值",
         "逐测点生成可追溯的监测样本批次",
       ],
       summary: {
@@ -1379,7 +1381,11 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         ) : (
           <span>
             {baseline.value} {baseline.unit} ·
-            {baseline.direction === "baseline-minus-reading" ? "基准减观测" : "观测减基准"}
+            {group.sourceValueKind === "cumulative"
+              ? "已是累计值"
+              : baseline.direction === "baseline-minus-reading"
+                ? "基准减观测"
+                : "观测减基准"}
           </span>
         );
       },
@@ -2174,9 +2180,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
             >
               核验测点设置
             </Button>
-            <span className="mjimp-note">
-              核验由服务端按当前单位换算与来源基准差计算；核验通过后才能确认导入。
-            </span>
+            <span className="mjimp-note">核对各测点的来源值与规范值后确认导入。</span>
           </div>
           {preparedBuild?.kind === "invalid" ? (
             <Alert
@@ -2595,12 +2599,31 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                 return baseline === undefined ? (
                   <p className="mjimp-note">该测点的资料没有提供初始观测基准。</p>
                 ) : (
-                  <p className="mjimp-note">
-                    {baseline.value} {baseline.unit} ·
-                    {baseline.direction === "baseline-minus-reading"
-                      ? "基准值减观测值"
-                      : "观测值减基准值"}
-                  </p>
+                  <label className="mjimp-field">
+                    <span>
+                      来源值类型 · 基准 {baseline.value} {baseline.unit}
+                    </span>
+                    <Select
+                      aria-label="来源值类型"
+                      value={groupEditor.value.sourceValueKind ?? "reading"}
+                      options={[
+                        {
+                          value: "reading",
+                          label:
+                            baseline.direction === "baseline-minus-reading"
+                              ? "原始读数（基准值减观测值）"
+                              : "原始读数（观测值减基准值）",
+                        },
+                        { value: "cumulative", label: "已是累计值" },
+                      ]}
+                      onChange={(sourceValueKind: "reading" | "cumulative") =>
+                        setGroupEditor({
+                          ...groupEditor,
+                          value: { ...groupEditor.value, sourceValueKind },
+                        })
+                      }
+                    />
+                  </label>
                 );
               })()}
             </section>

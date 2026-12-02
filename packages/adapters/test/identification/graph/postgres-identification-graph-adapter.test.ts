@@ -227,6 +227,7 @@ const WORK_ITEM_SOURCE_VERSION_REF = refOf("source-version", "source-version-c24
 const workPlanBody = (
   kit: ReferenceKitV1,
   snapshot: PersistedIdentificationInputSnapshot = inputSnapshot(),
+  spatialScopeRefs = SCOPES,
 ): IdentificationGraphWorkPlanBodyV1 =>
   IdentificationGraphWorkPlanBodyV1Schema.parse({
     schemaVersion: "1",
@@ -239,7 +240,7 @@ const workPlanBody = (
         schemaVersion: "1",
         workItemRef: kit.workItemRef,
         nodeId: "node-1",
-        spatialScopeRefs: [...SCOPES],
+        spatialScopeRefs,
         sourceVersionRefs: [WORK_ITEM_SOURCE_VERSION_REF],
         sourceSegmentSetRefs: [refOf("source-segment-set", "source-segment-set-c24")],
         frozenQueryText: FROZEN_QUERY_TEXT,
@@ -767,9 +768,10 @@ const registerPlanFixture = async (
   fixture: IdentificationGraphTestFixture,
   suffix: string,
   snapshot: PersistedIdentificationInputSnapshot = inputSnapshot(),
+  spatialScopeRefs = SCOPES,
 ) => {
   const kit = referenceKitFor(suffix);
-  const body = workPlanBody(kit, snapshot);
+  const body = workPlanBody(kit, snapshot, spatialScopeRefs);
   const planArtifactRef = await putBodyAs(fixture, {
     artifactId: `c24-body-plan-${suffix}`,
     body: { bodyKind: "work-plan", workPlan: body },
@@ -1011,6 +1013,24 @@ describe("PostgreSQL identification graph persistence", () => {
     expect(refs[0]!.reference.entityId).not.toBe(refs[1]!.reference.entityId);
     expect(await fx.adapter.putBody(commands[0]!)).toEqual(refs[0]);
   }, 120_000);
+
+  it("I3 按获准区段读取冻结的业务修订，拒绝包含其他区段的工作计划", async () => {
+    for (const entityId of [SCOPES[0]!.reference.entityId, "another-scope"]) {
+      const businessScope = { kind: "spatial-scope", reference: { entityId, versionId: "2" } };
+      const plan = await registerPlanFixture(fixture!, `i3-${entityId}`, inputSnapshot(), [
+        businessScope,
+      ]);
+      const result = await fixture!.adapter.readWorkPlanBody({
+        projectId: PROJECT_ID,
+        actorId: ACTOR_ID,
+        requestedAt: TIMESTAMP,
+        workPlanRef: plan.workPlanRef,
+        authorization: workPlanAuthorization(fixture!, plan.workPlanRef),
+      });
+      if (entityId === SCOPES[0]!.reference.entityId) expect(result).toEqual(plan.body);
+      else expect(result).toBeUndefined();
+    }
+  });
 
   it("plan 只读取精确已登记计划，重复调用不创建计划；缺失、漂移和当前拒权失败", async () => {
     const fx = fixture!;
@@ -1361,6 +1381,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const dumped = await sql<Record<string, unknown>>`
       SELECT * FROM business.identification_graph_results
       WHERE project_id = ${PROJECT_ID} AND result_id = ${plan.workPlanRef.reference.entityId}
+        AND result_version_id = ${plan.workPlanRef.reference.versionId}
     `.execute(fixture!.runtime.db);
     expect(dumped.rows).toHaveLength(1);
     expect(JSON.stringify(dumped.rows)).not.toContain(FROZEN_QUERY_TEXT);

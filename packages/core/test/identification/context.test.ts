@@ -510,7 +510,10 @@ const reviewPolicy = () =>
     modelMaxOutputTokens: 1024,
   });
 
-const taskSnapshot = (candidateSetRef?: ArtifactRefV1): AgentTaskSnapshotV1 => {
+const taskSnapshot = (
+  candidateSetRef?: ArtifactRefV1,
+  taskAuthorization = authorization(),
+): AgentTaskSnapshotV1 => {
   const ref = taskRef();
   const envelope = AgentTaskEnvelopeV1Schema.parse({
     schemaVersion: "1",
@@ -532,17 +535,15 @@ const taskSnapshot = (candidateSetRef?: ArtifactRefV1): AgentTaskSnapshotV1 => {
     budgetPolicyRef: versionRef("budget-policy"),
     incrementSchemaRef: versionRef("increment-schema"),
     validationPolicyRef: versionRef("validation-policy"),
-    authorization: authorization(),
+    authorization: taskAuthorization,
     frozenAuthorization: {
       schemaVersion: "1",
-      authorizationContextRef,
+      authorizationContextRef: taskAuthorization.authorizationContextRef,
       projectId: PROJECT,
       actorId: ACTOR,
       grantedCapabilities: ["knowledge-modeling.retrieve"],
       spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
-      sourceAccessGrantRefs: [
-        { kind: "source-access-grant", reference: versionRef("source-access-grant") },
-      ],
+      sourceAccessGrantRefs: taskAuthorization.sourceAccessGrantRefs,
       authorizationPolicyRef: versionRef("access-policy"),
       capturedAt: TIMESTAMP,
     },
@@ -601,6 +602,8 @@ interface HarnessOverrides {
   }) => Promise<AuthorizationContextV1 | undefined>;
   readonly packages?: Readonly<Record<string, Record<string, unknown>>>;
   readonly payload?: Record<string, unknown>;
+  readonly supplementPayload?: Record<string, unknown>;
+  readonly hybridPolicy?: Record<string, unknown>;
   readonly retrievalResult?: unknown;
   readonly task?: AgentTaskSnapshotV1 | (() => AgentTaskSnapshotV1 | undefined) | undefined;
   readonly taskRef?: AgentTaskRefV1;
@@ -813,10 +816,18 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   const payload = PersistedHybridRetrievalResultPayloadSchema.parse(
     overrides.payload ?? hybridPayload(),
   );
+  const payloadFor = (queryId: string) =>
+    overrides.supplementPayload &&
+    queryId === resupplementQueryIdFor(taskRef().reference.entityId, "reference-lookup")
+      ? PersistedHybridRetrievalResultPayloadSchema.parse({
+          ...payload,
+          ...overrides.supplementPayload,
+        })
+      : payload;
   const officialHybrid = {
     async readOfficial(input: { queryId: string }) {
       const typed = PersistedHybridRetrievalResultPayloadSchema.parse({
-        ...payload,
+        ...payloadFor(input.queryId),
         queryId: input.queryId,
         authorizationScopeDigest: authorizationScopeDigest(authorization()),
       });
@@ -837,12 +848,12 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
 
   const retrievalCalls: unknown[] = [];
   const retrievalService = {
-    async retrieve(query: unknown) {
+    async retrieve(query: { queryId: string }) {
       retrievalCalls.push(query);
       return (
         overrides.retrievalResult ?? {
           kind: "succeeded",
-          result: { knowledgeQueryResultRef: payload.knowledgeQueryResultRef },
+          result: { knowledgeQueryResultRef: payloadFor(query.queryId).knowledgeQueryResultRef },
         }
       );
     },
@@ -858,7 +869,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     knowledgeReader: knowledgeReader as never,
     hybridPolicy: {
       async resolveExact() {
-        return HybridRetrievalPolicyV1Schema.parse(hybridPolicyValue());
+        return HybridRetrievalPolicyV1Schema.parse(overrides.hybridPolicy ?? hybridPolicyValue());
       },
     } as never,
     taskReader: {
@@ -1529,6 +1540,7 @@ describe("C21 relationship-context and retrieval review", () => {
       }),
     ).rejects.toMatchObject({
       details: { code: "BUSINESS_BLOCKED", blockerKind: "force-dependency-missing" },
+      workItemRef,
     });
     expect(
       [...missingForce.rows.values()].some((row) => row["resultKind"] === "model-context"),
@@ -1560,6 +1572,7 @@ describe("C21 relationship-context and retrieval review", () => {
       }),
     ).rejects.toMatchObject({
       details: { code: "BUSINESS_BLOCKED", blockerKind: "state-parameters-missing" },
+      workItemRef,
     });
     expect(
       [...missingState.rows.values()].some((row) => row["resultKind"] === "model-context"),
@@ -1608,6 +1621,7 @@ describe("C21 relationship-context and retrieval review", () => {
       }),
     ).rejects.toMatchObject({
       details: { code: "BUSINESS_BLOCKED", blockerKind: "mechanism-missing" },
+      workItemRef,
     });
 
     const missingReview = makeHarness();
@@ -1686,9 +1700,13 @@ describe("C21 relationship-context and retrieval review", () => {
     ).toBe(false);
   });
 
-  it.each([false, true])(
-    "V2组装只消费审阅冻结的事实，pending=%s时不登记模型上下文",
-    async (pending) => {
+  it.each([
+    { pending: false, byPool: false },
+    { pending: true, byPool: false },
+    { pending: false, byPool: true },
+  ])(
+    "V2 生成输入沿冻结候选读取，pending=$pending，按池补查=$byPool",
+    async ({ pending, byPool }) => {
       const task = taskRef();
       let currentFactRef: ContentArtifactRefV1;
       const completed: { current?: AgentTaskSnapshotV1 } = {};
@@ -1744,6 +1762,34 @@ describe("C21 relationship-context and retrieval review", () => {
           sourceEntryId,
         },
       };
+      const mechanism = riskMechanismPackageValue().mechanisms[0]!;
+      const pooledMembers = [
+        { ...member, pool: "standard" as const },
+        {
+          ...member,
+          pool: "mechanism" as const,
+          memberRef: memberRef(mechanism.mechanismId, riskMechanismRelease),
+          source: {
+            ...member.source,
+            sourceKind: "risk-mechanism" as const,
+            sourceReleaseRef: releaseRef("release-risk-mechanism"),
+            sourceEntryId: mechanism.mechanismId,
+          },
+          evidence: mechanism.evidence,
+        },
+        {
+          ...member,
+          pool: "reference" as const,
+          memberRef: memberRef("entry-case", versionRef("release-case-library")),
+          source: {
+            ...member.source,
+            sourceKind: "case-library" as const,
+            sourceReleaseRef: releaseRef("release-case-library"),
+            sourceEntryId: "entry-case",
+          },
+          evidence: [segmentEvidence("segment-case")],
+        },
+      ];
       const reads: (ContentArtifactRefV1 | undefined)[] = [];
       const {
         evidenceBaseReleaseRef: _base,
@@ -1765,14 +1811,46 @@ describe("C21 relationship-context and retrieval review", () => {
       void _release;
       void _entry;
       void _sources;
+      const poolLimits = { standard: 1, mechanism: 1, reference: 1 };
+      const pooledHits = pooledMembers.map((entry) => ({
+        ...hit,
+        memberRef: entry.memberRef,
+        generationRef,
+        source: entry.source,
+        pool: entry.pool,
+        poolRank: 1,
+      }));
       const harness = makeHarness({
         payload: {
           ...baseline,
           schemaVersion: "2",
           visibleMembersRef: factRef,
           generationRefs: [generationRef],
-          hits: [{ ...hit, generationRef, source: member.source }],
+          hits: byPool
+            ? pooledHits.slice(0, 2)
+            : [{ ...hit, generationRef, source: member.source }],
+          ...(byPool ? { poolLimits } : {}),
         },
+        ...(byPool
+          ? {
+              hybridPolicy: { ...hybridPolicyValue(), rankingMode: "priority-pools", poolLimits },
+              supplementPayload: {
+                requestedPool: "reference",
+                knowledgeQueryResultRef: {
+                  ...baseline.knowledgeQueryResultRef,
+                  reference: versionRef("reference-result", "e".repeat(64)),
+                },
+                hits: pooledHits.slice(2),
+              },
+              packages: {
+                "release-case-library": {
+                  ...standardLibraryPackage(),
+                  definitionType: "case-library",
+                  entries: [{ entryId: "entry-case", evidence: pooledMembers[2]!.evidence }],
+                },
+              },
+            }
+          : {}),
         task: () => completed.current,
         inputReader: {
           readExact: async () => ({
@@ -1796,6 +1874,19 @@ describe("C21 relationship-context and retrieval review", () => {
           }),
         },
         shared: {
+          authorizeReviewInputs: async (original, parents) => {
+            expect(parents).toContainEqual(factRef);
+            return authorization({
+              authorizationContextRef: {
+                ...authorizationContextRef,
+                reference: versionRef("review-inputs"),
+              },
+              sourceAccessGrantRefs: [
+                ...original.sourceAccessGrantRefs,
+                { kind: "source-access-grant", reference: versionRef("rule-source") },
+              ],
+            });
+          },
           readRules: async () => [],
           checkRules: async () => true,
           readRuleExecution: async ({ ruleFactSetRef }) => {
@@ -1820,12 +1911,23 @@ describe("C21 relationship-context and retrieval review", () => {
             };
           },
           facts: {
-            readFrozenMembers: async () => ({
-              manifests: [],
-              members: [{ ...member, text: "冻结检索原文" }] as never,
-              materialAccessDecisions: [],
-              parentArtifactRefs: [],
-            }),
+            readFrozenMembers: async ({ frozen }) => {
+              if (
+                byPool &&
+                frozen.queryId ===
+                  resupplementQueryIdFor(task.reference.entityId, "reference-lookup")
+              )
+                expect(frozen.requestedPool).toBe("reference");
+              return {
+                manifests: [],
+                members: (byPool ? pooledMembers : [member]).map((source) => ({
+                  ...source,
+                  text: "冻结检索原文",
+                })) as never,
+                materialAccessDecisions: [],
+                parentArtifactRefs: [],
+              };
+            },
           },
         },
       });
@@ -1838,6 +1940,7 @@ describe("C21 relationship-context and retrieval review", () => {
       Object.assign(harness.payload, { visibleMembersRef: visibleRef });
       currentFactRef = factRef;
       const prepared = await harness.service.prepareReview({
+        taskCommandId: "command-review-1",
         projectId: PROJECT,
         actorId: ACTOR,
         requestedAt: TIMESTAMP,
@@ -1850,21 +1953,62 @@ describe("C21 relationship-context and retrieval review", () => {
       expect(
         harness.artifactParents.get(prepared.candidateSetRef.reference.versionId),
       ).toContainEqual(factRef);
+      const reviewTask = taskSnapshot(prepared.candidateSetRef, prepared.taskAuthorization);
+      await expect(
+        harness.service.readReviewModelInput(taskSnapshot(prepared.candidateSetRef)),
+      ).rejects.toMatchObject({ details: { code: "AGENT_INPUT_INVALID" } });
+      let candidateSetRef = prepared.candidateSetRef;
+      if (byPool) {
+        const supplemented = await harness.service.boundedHybridResupplement(
+          {
+            kind: "bounded-hybrid-resupplement",
+            candidateSetRef,
+            supplementIntentCode: "settlement",
+            anchorEntryIds: ["entry-standard"],
+            pool: "reference",
+          },
+          { task: reviewTask, actionId: "reference-lookup" },
+        );
+        expect(supplemented.effect).toBe("committed");
+        const modelInput = await harness.service.readReviewModelInput(
+          reviewTask,
+          supplemented.observationArtifactRef,
+        );
+        candidateSetRef = modelInput.candidateSetRef;
+        expect(
+          modelInput.candidateSet.members.map((entry) => "pool" in entry && entry.pool),
+        ).toEqual(["standard", "mechanism", "reference"]);
+        const referenceQuery = modelInput.candidateSet.resupplements[0]!.queryResultRef;
+        const read = await harness.service.readFrozenResult(
+          {
+            kind: "read-frozen-result",
+            candidateSetRef,
+            queryResultRef: referenceQuery,
+            maxMembers: 4,
+            pool: "standard",
+          },
+          { task: reviewTask, actionId: "read-other-pool" },
+        );
+        const observation = JSON.parse(
+          new TextDecoder().decode(
+            harness.artifacts.get(read.observationArtifactRef.reference.versionId)!,
+          ),
+        );
+        expect(observation.members).toEqual([]);
+      }
       currentFactRef = newerRef;
       const result = await harness.service.finalizeRetrievalReview({
-        task: taskSnapshot(prepared.candidateSetRef),
+        task: reviewTask,
         candidate: {
           schemaVersion: "1",
-          candidateVersion: 1,
-          candidateSetRef: prepared.candidateSetRef,
-          operations: [
-            {
-              operation: "select",
-              memberRef: member.memberRef,
-              evidence: member.evidence,
-              rationaleCode: "supporting-standard",
-            },
-          ],
+          candidateVersion: byPool ? 2 : 1,
+          candidateSetRef,
+          operations: (byPool ? pooledMembers : [member]).map((entry) => ({
+            operation: "select",
+            memberRef: entry.memberRef,
+            evidence: entry.evidence,
+            rationaleCode: "supporting-standard",
+          })),
         },
       });
       if (!("incrementRef" in result) || !result.incrementRef)
@@ -1916,6 +2060,11 @@ describe("C21 relationship-context and retrieval review", () => {
             constraints: [{ status: "violated", blocksCandidate: false }],
           },
         });
+        if (byPool) {
+          expect(
+            result.payload.retrievalEvidence.map((entry) => "pool" in entry && entry.pool),
+          ).toEqual(["standard", "mechanism", "reference"]);
+        }
       }
       expect(reads).toEqual([factRef]);
     },
@@ -2013,6 +2162,7 @@ describe("C21 relationship-context and retrieval review", () => {
         },
       },
       shared: {
+        authorizeReviewInputs: async (authorization) => authorization,
         readRuleExecution: async ({ ruleFactSetRef }) => {
           factReads.push(ruleFactSetRef);
           if (!factsCurrent) throw new TypeError("source-withdrawn");
@@ -2197,6 +2347,7 @@ describe("C21 relationship-context and retrieval review", () => {
       },
     });
     const prepared = await harness.service.prepareReview({
+      taskCommandId: "command-review-1",
       projectId: PROJECT,
       actorId: ACTOR,
       requestedAt: TIMESTAMP,
@@ -2263,6 +2414,7 @@ describe("C21 relationship-context and retrieval review", () => {
     });
     await expect(
       harness.service.prepareReview({
+        taskCommandId: "command-review-1",
         projectId: PROJECT,
         actorId: ACTOR,
         requestedAt: TIMESTAMP,
@@ -2375,6 +2527,7 @@ describe("C21 relationship-context and retrieval review", () => {
     let projectRuleSupplementRef: ContentArtifactRefV1 | undefined;
     const resolved: ContentArtifactRefV1[] = [];
     const shared: NonNullable<IdentificationContextServiceOptionsV1["shared"]> = {
+      authorizeReviewInputs: async (authorization) => authorization,
       readRules: async () => [],
       checkRules: async () => rulesCurrent,
       resolveRuleSnapshot: async (input) => {

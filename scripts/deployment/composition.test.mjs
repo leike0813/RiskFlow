@@ -8,6 +8,7 @@ import {
   createDeploymentGovernedIdentificationInputV2,
   createDeploymentRuleTargetReaderV2,
   createDeploymentGovernedRuleRuntimeV2,
+  createReviewInputAuthorizer,
   createRiskCandidatePolicyProviderV1,
 } from "./composition/identification.mjs";
 import { prepareProjectRuleRuntimeSnapshotV2 } from "../../packages/core/dist/project-rules/index.js";
@@ -37,10 +38,45 @@ import {
 } from "./runtime.mjs";
 
 const reference = (entityId, versionId) => ({ entityId, versionId });
+it("检索审阅冻结原输入与精确父工件的来源，传播缺清单与 C06 拒绝", async () => {
+  const grant = (id) => ({ kind: "source-access-grant", reference: reference(id, "1") });
+  const scope = { kind: "spatial-scope", reference: reference("section", "2") };
+  const current = {
+    actorId: "reviewer",
+    projectId: "project",
+    spatialScopeRefs: [scope],
+    sourceAccessGrantRefs: [grant("original")],
+  };
+  const result = { ...current, sourceAccessGrantRefs: [grant("original"), grant("rule")] };
+  const authorize = vi.fn().mockResolvedValue(result);
+  const read = vi.fn().mockResolvedValue({
+    access: { projectId: current.projectId, sourceAccessGrantRefs: result.sourceAccessGrantRefs },
+  });
+  const freeze = createReviewInputAuthorizer(read, authorize);
+  const parent = { kind: "content-artifact", reference: reference("facts", "1") };
+  expect(await freeze(current, [parent], "freeze")).toBe(result);
+  expect(read).toHaveBeenCalledWith("project", parent);
+  expect(authorize).toHaveBeenCalledWith(
+    expect.objectContaining({
+      branch: "agent-task.start-task",
+      actorId: current.actorId,
+      projectId: current.projectId,
+      requestedSpatialScopeRefs: [scope],
+      requestedSourceAccessGrantRefs: result.sourceAccessGrantRefs,
+    }),
+  );
+  authorize.mockRejectedValueOnce(new Error("grant-revoked"));
+  await expect(freeze(current, [parent], "denied")).rejects.toThrow("grant-revoked");
+  authorize.mockClear();
+  read.mockResolvedValueOnce(undefined);
+  await expect(freeze(current, [parent], "missing")).rejects.toThrow();
+  expect(authorize).not.toHaveBeenCalled();
+});
 describe("冻结运行事实来源（合成领域读取）", () => {
   it("C24宿主按原输入准备一个任务，部分事实仅放行依赖已满足的工作项", async () => {
     const data = runtimeFactFixture();
     const task = runtimeFactTaskFixture("identification-facts-host");
+    const grant = { kind: "source-access-grant", reference: reference("rule-origin", "1") };
     const requirement = data.manifest.requirements[0];
     const content = (id) => ({
       kind: "content-artifact",
@@ -121,6 +157,9 @@ describe("冻结运行事实来源（合成领域读取）", () => {
     }));
     const options = {
       foundation: {
+        readArtifactManifest: async (projectId) => ({
+          access: { projectId, sourceAccessGrantRefs: [grant] },
+        }),
         artifactStore: {
           put,
           open: async () => ({
@@ -156,6 +195,7 @@ describe("冻结运行事实来源（合成领域读取）", () => {
       }),
       authorize: async (request) => ({
         ...task.envelope.authorization,
+        sourceAccessGrantRefs: request.requestedSourceAccessGrantRefs ?? [],
         grantedCapabilities: [
           request.branch === "agent-task.start-task"
             ? "agent-task.start"
@@ -182,6 +222,13 @@ describe("冻结运行事实来源（合成领域读取）", () => {
       },
     };
     expect(await runtime.prepare(input)).toEqual(task.envelope.agentTaskRef);
+    expect(startTask).toHaveBeenCalledTimes(1);
+    expect(startTask.mock.calls[0][0].authorization.sourceAccessGrantRefs).toEqual([grant]);
+    const denied = createDeploymentIdentificationRuleFactsV1({
+      ...options,
+      authorize: async () => task.envelope.authorization,
+    });
+    await expect(denied.prepare(input)).rejects.toThrow();
     expect(startTask).toHaveBeenCalledTimes(1);
     expect(put.mock.calls[0][0].parentArtifactRefs).toEqual([content("registered-input")]);
     const scoped = {
@@ -239,9 +286,101 @@ describe("冻结运行事实来源（合成领域读取）", () => {
     expect(await runtime.prepare(input)).toBeUndefined();
     expect(startTask).toHaveBeenCalledTimes(1);
   });
+  it("人工核查无自动绑定不要求机器事实，带绑定或识别约束仍按实际输入阻断", async () => {
+    const data = runtimeFactFixture();
+    const task = runtimeFactTaskFixture("rule-facts-inspect");
+    const requirement = data.manifest.requirements[0];
+    const binding = {
+      target: { kind: "exact", targetRef: data.targetRef },
+      time: { kind: "observed-at" },
+      valueSource: { kind: "monitoring-sample" },
+    };
+    const member = (purpose, input = data.declaration) => ({
+      scopeId: "scope-a",
+      releaseRef: requirement.ruleSetReleaseRef,
+      context: requirement.context,
+      rule: {
+        ruleId: requirement.ruleRef.entityId,
+        versionId: requirement.ruleRef.versionId,
+        name: "合成运行规则",
+        scopeIds: ["scope-a"],
+        applicability: {
+          constructionMethod: ["shield"],
+          stratumCondition: ["soil"],
+          engineeringStage: ["construction"],
+        },
+        sourceIds: ["report"],
+        exceptionRuleRefs: [],
+        purpose,
+        requirement: "核对运行输入",
+        requiredEvidence: purpose === "manual-check" ? ["现场记录"] : [],
+        inputs: [input],
+        ...(purpose === "manual-check"
+          ? { target: "settlement-series" }
+          : {
+              assertion: { kind: "literal", value: true },
+              assertionSemantics: "engineering-condition",
+            }),
+      },
+    });
+    let current = member("manual-check");
+    let manualCheckReady = false;
+    const ruleStore = {
+      readRuntimeRules: vi.fn(async () => [current]),
+      checkRuntimeSources: vi.fn(async () => ({ ready: true })),
+      readRuntimeReadiness: vi.fn(async () => ({ contexts: [{ ready: manualCheckReady }] })),
+    };
+    const authorize = async (request) => ({
+      ...task.envelope.authorization,
+      sourceAccessGrantRefs: request.requestedSourceAccessGrantRefs ?? [],
+    });
+    const input = {
+      projectId: data.manifest.projectId,
+      actorId: task.envelope.actorId,
+      requestId: "synthetic-rule-facts-inspect",
+      requestedAt: data.manifest.createdAt,
+      authorization: task.envelope.authorization,
+      inputSnapshotRef: data.manifest.inputSnapshotRef,
+      inputSnapshot: {
+        schemaVersion: "2",
+        identificationRunRef: task.envelope.parentRunRef,
+        processModelReleaseRef: requirement.context.subject.processModelReleaseRef,
+        projectRuleSnapshot: data.manifest.projectRuleSnapshot,
+        createdBy: task.envelope.actorId,
+        createdAt: data.manifest.createdAt,
+        sourceVersionRefs: [],
+      },
+      workItem: {
+        nodeId: requirement.context.subject.nodeId,
+        spatialScopeRefs: [requirement.context.spatialScopeRef],
+      },
+    };
+    const facts = createDeploymentIdentificationRuleFactsV1({
+      foundation: {},
+      policies: {},
+      ruleStore,
+      tasks: {},
+      extraction: () => ({}),
+      graphAdapter: () => ({}),
+      authorize,
+    });
+    expect(await facts.inspect(input)).toEqual({ ready: true });
+    current = member("manual-check", { ...data.declaration, runtimeBinding: binding });
+    expect(await facts.inspect(input)).toEqual({ ready: false });
+    current = member("identification-constraint");
+    expect(await facts.inspect(input)).toEqual({ ready: false });
+
+    current = member("manual-check");
+    const governedRules = createDeploymentGovernedRuleRuntimeV2({ ruleStore, authorize });
+    expect(await governedRules.inspect(input)).toEqual({ ready: false });
+    manualCheckReady = true;
+    expect(await governedRules.inspect(input)).toEqual({ ready: true });
+  });
   it("从原输入与清洗保留集合生产来源；错父运行或错解析不回退当前成果", async () => {
     const data = runtimeFactFixture();
     const task = runtimeFactTaskFixture("fact-source-producer");
+    const grant = { kind: "source-access-grant", reference: reference("rule-origin", "1") };
+    const authorize = vi.fn(async () => task.envelope.authorization);
     const requirement = data.manifest.requirements[0];
     const sourceVersionRef = { kind: "source-version", reference: reference("old-document", "1") };
     const segmentSetRef = { kind: "source-segment-set", reference: reference("frozen-set", "1") };
@@ -273,6 +412,9 @@ describe("冻结运行事实来源（合成领域读取）", () => {
     ]);
     const readFileEvidence = vi.fn(async () => ({ blocks: [{ text: "保留的真实来源正文" }] }));
     const sources = createDeploymentIdentificationRuleFactSourcesV1({
+      readArtifactManifest: async (projectId) => ({
+        access: { projectId, sourceAccessGrantRefs: [grant] },
+      }),
       inputSnapshots: { readInputSnapshotBody: async () => snapshot },
       preparationReader: {
         readExactPreparation: async () => ({
@@ -315,13 +457,19 @@ describe("冻结运行事实来源（合成领域读取）", () => {
           readFileEvidence,
         },
       },
-      authorize: async () => task.envelope.authorization,
+      authorize,
     });
     const ports = await sources(task, data.manifest);
     expect(
       await Promise.all(Array.from({ length: 50 }, () => ports.readInput(requirement))),
     ).toEqual(Array.from({ length: 50 }, () => data.declaration));
     expect(readRuntimeRules).toHaveBeenCalledTimes(1);
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        branch: "knowledge-modeling.governance-read",
+        requestedSourceAccessGrantRefs: [grant],
+      }),
+    );
     const page = await ports.listSources({
       manifest: data.manifest,
       requirement,
@@ -966,8 +1114,12 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
     };
     const series = f.ref("monitoring-series", "series");
     const riskInput = f.ref("external-risk-event", "event");
+    const readExact = vi.fn(async () => model);
+    const hasPublishedProcessNode = vi.fn(
+      async ({ spatialScopeRef }) => spatialScopeRef === f.scopes[0],
+    );
     const reader = createDeploymentRuleTargetReaderV2({
-      knowledgeReader: { readExact: async () => model },
+      knowledgeReader: { readExact, hasPublishedProcessNode },
       authorize: async () => ({}),
       monitoringStore: {
         readSeriesRevision: async () => ({
@@ -1016,6 +1168,31 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
       };
       expect(await reader(input)).toBe(true);
       expect(await reader({ ...input, rule: { target: "unregistered-target" } })).toBe(false);
+      if (targetRef.kind === "process-node") {
+        expect(readExact).not.toHaveBeenCalled();
+        expect(hasPublishedProcessNode).toHaveBeenCalledTimes(1);
+        expect(
+          await reader({
+            ...input,
+            inputSnapshot: { processModelReleaseRef: f.ref("process-model-release", "other") },
+          }),
+        ).toBe(false);
+        expect(
+          await reader({
+            ...input,
+            member: { ...input.member, targetRef: { ...targetRef, nodeId: "other" } },
+          }),
+        ).toBe(false);
+        expect(hasPublishedProcessNode).toHaveBeenCalledTimes(1);
+        expect(
+          await reader({
+            ...input,
+            member: { ...input.member, context: { subject, spatialScopeRef: f.scopes[1] } },
+          }),
+        ).toBe(false);
+        expect(await reader({ ...input, inputSnapshot: undefined })).toBe(true);
+        expect(readExact).toHaveBeenCalledTimes(1);
+      }
       if (targetRef.kind === "monitoring-point" || targetRef.kind === "risk-event")
         expect(
           await reader({

@@ -1143,11 +1143,9 @@ export const createReadOnlyQuerySession = async ({
       }
       const parsed = route.resultSchema.safeParse(response.body);
       if (!parsed.success) throw new SyntheticAcceptanceError("QUERY_RESULT_INVALID");
-      if (parsed.data.kind !== "succeeded") {
-        throw new SyntheticAcceptanceError(
-          parsed.data.kind === "waiting" ? "QUERY_AWAITING_HUMAN" : "QUERY_NOT_SUCCEEDED",
-        );
-      }
+      if (parsed.data.kind === "waiting") return parsed.data;
+      if (parsed.data.kind !== "succeeded")
+        throw new SyntheticAcceptanceError("QUERY_NOT_SUCCEEDED");
       return parsed.data.result;
     },
   });

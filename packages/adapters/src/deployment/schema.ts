@@ -749,11 +749,13 @@ export const DeploymentRetrievalDatasetV2Schema = z
         z.strictObject({
           queryId: IdentifierSchema,
           queryText: retrievalQuerySchema.shape.queryText,
+          referenceRequired: z.boolean().optional(),
           relevance: z
             .array(
               z.strictObject({
                 source: RetrievalMemberSourceV2Schema,
                 grade: z.number().int().min(1).max(3),
+                required: z.boolean().optional(),
               }),
             )
             .min(1)

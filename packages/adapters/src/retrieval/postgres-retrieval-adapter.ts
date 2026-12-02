@@ -127,6 +127,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     return {
       manifests: loaded.manifests,
       members,
+      ...(visible.priorityBasis === undefined ? {} : { priorityBasis: visible.priorityBasis }),
       materialAccessDecisions,
       parentArtifactRefs: loaded.parentArtifactRefs,
     };
@@ -141,6 +142,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     authorization: AuthorizationContextV1;
     policy: HybridRetrievalPolicyV1;
     sources: readonly RetrievalCorpusSourceV2[];
+    priorityBasis?: import("@riskflow/core/retrieval").RetrievalPriorityBasisV1;
   }) {
     const policy = HybridRetrievalPolicyV1Schema.parse(input.policy);
     if (
@@ -154,6 +156,9 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     const sources = new Map(input.sources.map((source) => [canonicalJson(source), source]));
     if (sources.size !== input.sources.length) throw new TypeError("RETRIEVAL_DUPLICATE_SOURCE");
     const generationRefs: RetrievalGenerationRefV1[] = [];
+    const adopted = new Set(
+      input.priorityBasis?.adoptions.map((item) => canonicalJson(item.publicationRef)),
+    );
     for (const source of [...sources.values()].sort((a, b) =>
       canonicalJson(a).localeCompare(canonicalJson(b)),
     )) {
@@ -167,8 +172,15 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
         !activation ||
         !isDeepStrictEqual(activation.source, source) ||
         (await this.options.generations.readGenerationStatus(activation.generationRef)) !== "active"
-      )
+      ) {
+        if (
+          input.priorityBasis &&
+          source.kind === "published-material" &&
+          !adopted.has(canonicalJson(source.publicationRef))
+        )
+          continue;
         throw new TypeError("RETRIEVAL_GENERATION_NOT_READY");
+      }
       generationRefs.push(activation.generationRef);
     }
     const loaded = await this.#readGenerations(
@@ -181,6 +193,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       schemaVersion: "2",
       projectId: input.projectId,
       generationRefs,
+      ...(input.priorityBasis === undefined ? {} : { priorityBasis: input.priorityBasis }),
       members: members.map((member) => ({
         generationRef: member.generationRef,
         pointId: member.pointId,

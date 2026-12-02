@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RiskFlow · 资料工作流交互原型</title>
+<style>
+:root{--blue:#2166d1;--soft:#e8f0fc;--text:#18181b;--muted:#52525b;--line:#e4e4e7;--bg:#f7f7f8;--error:#b42318;font:14px/1.6 Inter,"Noto Sans SC","Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg)}
+*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer;background:white;border:1px solid var(--line);border-radius:5px;padding:7px 12px;color:inherit}button:hover{border-color:var(--blue)}button:disabled{cursor:default;opacity:.5}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:3px}.primary{background:var(--blue);color:white;border-color:var(--blue)}.active,[aria-selected=true],[aria-pressed=true]{border-color:var(--blue);background:var(--soft);color:var(--blue)}.muted{color:var(--muted)}.badge{font-size:12px;padding:3px 8px;border-radius:4px;background:var(--bg);white-space:nowrap}.error{color:var(--error)}
+header{background:white;border-bottom:1px solid var(--line);padding:14px 24px;display:flex;gap:24px;align-items:center}.brand{font-size:20px;font-weight:650;color:var(--blue)}.prototype{margin-left:auto;color:var(--muted);font-size:12px}main{max-width:1580px;margin:auto;padding:20px 24px}h1{font-size:23px;margin:0}h2{font-size:17px;margin:0 0 12px}h3{font-size:15px}p{margin:8px 0 16px}.toolbar,.tabs,.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar{justify-content:space-between;margin-bottom:16px}.tabs{margin-bottom:16px}.panel{background:white;border:1px solid var(--line);border-radius:7px;padding:20px}.split{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px}.rules{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,390px);gap:16px}.doc{min-height:400px}.item{display:block;text-align:left;width:100%;padding:14px;margin-bottom:8px}.item strong{display:block;overflow-wrap:anywhere}.item small{color:var(--muted)}.reader{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;max-width:85ch}.drop{border:1px dashed #8998b0;padding:16px;text-align:center;margin-bottom:14px;border-radius:5px}.drop.over{background:var(--soft);border-color:var(--blue)}.empty{padding:44px 20px;text-align:center;color:var(--muted)}label{display:block;margin-bottom:10px}input,select,textarea{border:1px solid #a1a1aa;border-radius:4px;padding:7px;width:100%;background:white;color:inherit}textarea{min-height:90px;resize:vertical}.fields{display:grid;grid-template-columns:1fr 190px;gap:16px}.chat{background:var(--bg);padding:12px;border-radius:5px;margin:10px 0}.chat p{margin:4px 0}.chatlog{max-height:340px;overflow:auto}.steps{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}.step{padding:5px 10px;border:1px solid var(--line);border-radius:4px;font-size:12px}.step.done{background:var(--soft);border-color:var(--blue);color:var(--blue)}.status{min-height:26px;margin:8px 0;color:var(--blue)}.guide{margin-top:20px}.state{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;margin-top:14px}.warning{border-left:3px solid var(--error);padding:10px 14px;background:#fef3f2;margin:16px 0}.rulebody{max-width:76ch}.rulebody li{margin:8px 0}.scope{font-weight:600}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}.summary>div{border:1px solid var(--line);padding:12px;border-radius:5px}.number{font-size:23px;display:block}dialog{border:1px solid var(--line);border-radius:8px;max-width:600px;width:90%;padding:24px}dialog::backdrop{background:#18181b66}.alignend{justify-content:flex-end}a{color:var(--blue)}.intro{font-size:13px;color:var(--muted);margin:0 0 16px}
+.state{overflow-wrap:anywhere}
+@media(max-width:1000px){.split,.rules{grid-template-columns:1fr}header{flex-wrap:wrap;gap:12px}.prototype{margin-left:0}.doc{min-height:0}.summary{grid-template-columns:1fr}.fields{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><span class="brand">RiskFlow</span><nav class="row" aria-label="主导航" id="navigation"></nav><span class="prototype">交互原型 · 合成业务 · 刷新复位</span></header>
+<main>
+<p class="intro">验证：从公共资料选用、批量导入阅读，到 Agent 对话修订并确认规则，能否连贯完成？解析与 Agent 回复为演示，不调用服务；选择的文件仅在本页内存中读取。</p>
+<div id="steps" class="steps" aria-label="工程准备进度"></div>
+<div id="notice" class="status" role="status" aria-live="polite"></div>
+<section id="app"></section>
+<section class="panel guide" aria-label="流程演练">
+<div class="toolbar"><h2>流程演练</h2><button data-action="reset">重置原型</button></div>
+<div class="tabs" role="tablist" aria-label="演练场景" id="scenarios"></div>
+<p id="guideText" class="muted"></p><div id="guideSteps" class="row"></div><div id="state" class="state"></div>
+</section>
+</main>
+<dialog id="publishDialog" aria-labelledby="publishTitle"><h2 id="publishTitle">确认发布工程规则</h2><p class="scope">范围：合成工序 P · 指标评分</p><p>采用《合成规范》v1 和本工程资料。X 按单次有效观测评分，保留条款覆盖与来源；本次发布规则定义，不代表现场输入已齐备。</p><p>未决编制问题：0。运行时仍需真实观测和定性判断证据。</p><div class="row alignend"><button data-action="cancel-publish">返回审阅</button><button class="primary" data-action="publish">确认发布</button></div></dialog>
+<script id="domain">
+const initialState=()=>({page:'library',library:'standard',project:false,adopted:false,files:[],selected:null,readMode:'parsed',projectTab:'documents',ruleTab:'rules',source:null,draft:0,resolved:false,released:0,messages:[],feedback:[],notice:'',scenario:'normal',step:0});
+function transition(state,action){
+ const s=structuredClone(state);s.notice='';
+ switch(action.type){
+ case 'reset':return initialState();
+ case 'navigate':s.page=action.page;break;
+ case 'library':s.library=action.value;break;
+ case 'create':s.project=true;s.page='project';s.notice='已建立合成工程';break;
+ case 'adopt':if(!s.project){s.notice='先建立工程，再选择采用的规范';break;}s.adopted=true;s.notice='工程已采用《合成规范》v1，引用公共原件';break;
+ case 'import':if(!s.project){s.notice='请先建立工程';break;}for(const file of action.files){if(!s.files.some(f=>f.hash===file.hash))s.files.push({...file,status:'queued',attempts:0});}s.selected=s.files.at(-1)?.id??null;s.page='project';s.projectTab='documents';s.notice='原件已登记，正在演示解析队列';break;
+ case 'parsed':{const f=s.files.find(f=>f.id===action.id);if(f){f.status=action.failed?'failed':'ready';f.attempts+=1;s.notice=action.failed?'演示解析失败，可单独重试':'演示解析完成，资料身份和原件 Hash 保持不变';}break;}
+ case 'retry':{const f=s.files.find(f=>f.id===action.id);if(f){f.status='queued';s.notice='已重新排队，仍是同一份资料';}break;}
+ case 'select':s.selected=action.id;s.source=null;break;
+ case 'read-mode':s.readMode=action.value;break;
+ case 'project-tab':s.projectTab=action.value;break;
+ case 'metadata':{const f=s.files.find(f=>f.id===action.id);if(f){f.name=action.name.trim()||f.name;f.category=action.category;s.notice='元数据已更新，原件 Hash 与解析成果不变';}break;}
+ case 'compile':if(!s.project||!s.adopted||!s.files.some(f=>f.status==='ready')){s.notice='编制需要已采用规范和至少一份可用工程资料';break;}if(!s.draft){s.draft=1;s.messages.push({role:'Agent · 演示',text:'已形成规则草稿及条款覆盖。X 是按单次观测还是按时间窗口汇总，依据尚不明确，请确认口径。'});}s.page='rules';break;
+ case 'feedback':if(!s.draft){s.notice='请先编制规则草稿';break;}s.messages.push({role:'你',text:action.text});s.feedback.push(action.text);if(!s.released&&action.text.includes('单次')){s.resolved=true;s.draft+=1;s.messages.push({role:'Agent · 演示',text:'已登记为用户补充依据：X 按单次有效观测评分，不作日最大值或平均值聚合。草稿已更新，待你确认发布。'});}else{s.messages.push({role:'Agent · 演示',text:'意见已保留。本原型只演示含“单次”的口径修订，不会真实调用模型或自动解决其他意见。'});}break;
+ case 'rule-tab':s.ruleTab=action.value;s.source=null;break;
+ case 'source':s.source=action.value;break;
+ case 'publish':if(!s.draft||!s.resolved||s.released){s.notice='当前草稿尚不满足发布条件，或已经发布';break;}s.released=s.draft;s.notice='演示发布完成：工序 P · 指标评分；现场核查与取值仍需在业务运行中提供';break;
+ case 'scenario':return {...initialState(),scenario:action.value};
+ case 'advance':s.step+=1;s.notice=state.notice;break;
+ }
+ return s;
+}
+globalThis.WorkflowPrototype={initialState,transition};
+</script>
+<script>
+const $=selector=>document.querySelector(selector);
+const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const categories=['工程说明','勘察资料','设计资料','施工方案','检查记录','其他'];
+const sourceText='《合成规范》v1\n\n§A：合成工序 P 的非负指标 X，单位 mm；0≤X<10 得 1 分，X≥10 得 2 分。\n§B：防护完整性根据当期证据判断：全部完整得 1 分，至少一处缺失得 2 分。证据不足不能判完整。\n§C：开工前人工核对现场标识与记录的一致性。';
+let state=initialState();
+let generation=0;
+const statusLabels={queued:'解析中 · 演示',ready:'可阅读 · 演示',failed:'解析失败 · 演示'};
+function button(label,action,extra='',primary=false){return `<button ${primary?'class="primary"':''} data-action="${action}" ${extra}>${label}</button>`;}
+function send(action){if(action.type==='reset'||action.type==='scenario')generation+=1;state=transition(state,action);render();}
+function render(){
+ $('#navigation').innerHTML=[['library','资料中心'],['project','合成工程'],['rules','工程规则']].map(([page,label])=>`<button data-action="navigate" data-page="${page}" aria-pressed="${state.page===page}">${label}</button>`).join('');
+ $('#steps').innerHTML=[['建立工程',state.project],['选用规范',state.adopted],['工程资料',state.files.some(f=>f.status==='ready')],['审阅草稿',!!state.draft],['发布规则',!!state.released]].map(([label,done],i)=>`<span class="step ${done?'done':''}">${i+1}. ${label}${done?' · 已完成':''}</span>`).join('');
+ $('#notice').textContent=state.notice;
+ $('#app').innerHTML=state.page==='library'?libraryView():state.page==='project'?projectView():rulesView();
+ const body=$('.rulebody');if(body){const outline=document.createElement('nav');outline.className='row';outline.setAttribute('aria-label','规则大纲');body.querySelectorAll('h3').forEach((heading,i)=>{heading.id=`rule-section-${i}`;const link=document.createElement('a');link.href=`#${heading.id}`;link.textContent=heading.textContent;outline.append(link);});body.prepend(outline);}
+ $('#scenarios').innerHTML=[['normal','正常流程'],['failure','解析失败与重试'],['missing','缺项与重复解析']].map(([value,label])=>`<button role="tab" aria-selected="${state.scenario===value}" data-action="scenario" data-value="${value}">${label}</button>`).join('');
+ const guides={normal:['建立工程','采用规范','批量导入样例','编制规则','提出单次观测口径','打开发布确认'],failure:['建立工程','导入失败样例','重试该文件'],missing:['尝试无依据编制','建立并准备工程','编制并查看缺项','尝试直接发布','修订输入口径','重新解析同一原件']};
+ const descriptions={normal:'按顺序点击，也可随时使用上方界面自由操作。每一步都会改变当前状态。',failure:'解析失败保留原件；单独重试后仍使用同一资料身份和 Hash。',missing:'缺少依据或口径时不能直接发布；重复解析后资料数量与 Hash 保持不变。'};
+ $('#guideText').textContent=descriptions[state.scenario];
+ $('#guideSteps').innerHTML=guides[state.scenario].map((label,i)=>button(`${i+1}. ${label}`,'guided',`data-index="${i}" ${i===state.step?'':'disabled'}`,i===state.step)).join('');
+ $('#state').textContent=`当前状态：${state.project?'工程已建立':'尚未建立工程'} · ${state.adopted?'规范 v1 已采用':'尚未采用规范'} · 资料 ${state.files.length} 份 · 可阅读 ${state.files.filter(f=>f.status==='ready').length} 份 · 草稿 ${state.draft?`r${state.draft}`:'未生成'} · 编制缺项 ${state.draft&&!state.resolved?1:0} · ${state.released?`已发布 r${state.released}`:'未发布'}`;
+ const drop=$('#drop');if(drop){drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over');});drop.addEventListener('dragleave',()=>drop.classList.remove('over'));drop.addEventListener('drop',e=>{e.preventDefault();importLocalFiles([...e.dataTransfer.files]);});}
+}
+function libraryView(){return `<div class="toolbar"><h1>资料中心</h1><span class="muted">系统公共资料</span></div><div class="tabs" role="tablist" aria-label="公共资料类型">${[['standard','规范库'],['reference','参考库']].map(([value,label])=>`<button role="tab" aria-selected="${state.library===value}" data-action="library" data-value="${value}">${label}</button>`).join('')}</div><div class="split"><section class="panel"><h2>${state.library==='standard'?'合成规范':'合成参考案例'}</h2><p class="muted">v1 · 已发布 · 合成内容</p><p>${state.library==='standard'?'可由工程采用同一明确版本。':'获授权工程可按需检索，无需逐份采用。'}</p>${state.library==='standard'?button(state.adopted?'本工程已采用 v1':'采用到合成工程','adopt',state.adopted?'disabled':'',true):'<span class="badge">可供参考</span>'}</section><section class="panel doc"><h2>${state.library==='standard'?'规范原文':'参考内容'}</h2><div class="reader">${esc(state.library==='standard'?sourceText:'合成案例：整理现场证据时，明确对象、时点与适用条件。\n此内容仅供参考，不构成工程规则或当前现场事实。')}</div></section></div>`;}
+function projectView(){
+ if(!state.project)return `<section class="panel empty"><h1>开始一个工程</h1><p>工程建立后选用规范、导入资料，再编制规则。</p>${button('建立合成工程','create','',true)}</section>`;
+ const tabs=[['documents','工程资料'],['standards','已采用规范'],['reference','私有参考'],['monitoring','监测数据']];
+ let content='';
+ if(state.projectTab==='documents'){
+ const file=state.files.find(f=>f.id===state.selected);
+ content=`<div class="split"><section class="panel"><div id="drop" class="drop">将文件拖到这里<p>${button('选择文件','choose')} ${button('导入合成样例','samples')}</p><span class="muted">支持多选，元数据稍后编辑</span><input id="filePicker" type="file" multiple hidden></div><div role="listbox" aria-label="工程资料">${state.files.map(f=>`<button class="item" role="option" aria-selected="${state.selected===f.id}" data-action="select" data-id="${esc(f.id)}"><strong>${esc(f.name)}</strong><small>${esc(f.category)} · ${statusLabels[f.status]}</small></button>`).join('')||'<p class="muted">尚未导入资料</p>'}</div></section><section class="panel doc">${file?fileView(file):'<div class="empty">导入后，单击条目即可阅读</div>'}</section></div>`;
+ }else if(state.projectTab==='standards')content=`<section class="panel"><h2>已采用规范</h2><p>${state.adopted?'《合成规范》v1 · 引用公共原件':'尚未采用规范'}</p>${button('前往规范库','navigate','data-page="library"')}</section>`;
+ else content=`<section class="panel empty"><h2>${state.projectTab==='monitoring'?'监测数据':'工程私有参考'}</h2><p>${state.projectTab==='monitoring'?'监测按测点、指标、时间组织。本原型仅验证入口，未模拟接入。':'此处资料仅在本工程内可见。本原型未模拟共享发布。'}</p></section>`;
+ return `<div class="toolbar"><h1>合成工程</h1>${button(state.draft?'继续审阅规则':'编制工程规则','compile','',true)}</div><div class="tabs" role="tablist" aria-label="工程资料入口">${tabs.map(([value,label])=>`<button role="tab" aria-selected="${state.projectTab===value}" data-action="project-tab" data-value="${value}">${label}</button>`).join('')}</div>${content}`;
+}
+function fileView(file){
+ const tabs=[['parsed','解析正文'],['original','原件'],['metadata','资料信息']];
+ let content='';
+ if(state.readMode==='metadata')content=`<form id="metadataForm"><div class="fields">
+ <div><label for="document-name">资料名称</label><input id="document-name" name="name" value="${esc(file.name)}"></div>
+ <div><label for="document-category">分类</label><select id="document-category" name="category">${categories.map(c=>`<option ${c===file.category?'selected':''}>${c}</option>`).join('')}</select></div>
+ </div>${button('保存信息','save-metadata',`data-id="${esc(file.id)}"`)}</form>`;
+ else if(state.readMode==='original')content=`<h3>原件内容</h3><div class="reader">${esc(file.original||'此文件格式未接入真实预览。原件已在本页内存中读取，未上传。')}</div>`;
+ else if(file.status==='failed')content='<div class="warning">演示解析失败。原件和资料信息保留，可单独重试。</div>';
+ else if(file.status==='queued')content='<p role="status">演示解析进行中…</p>';
+ else content=`<h3>解析正文 · ${file.demo?'合成样例':'演示结果，不是所选文件的真实提取内容'}</h3><div class="reader">${esc(file.demo?file.original:'此条目仅用于验证导入、选择及重试操作。真实文件的 OCR、表格和正文提取不在原型中执行。')}</div>`;
+ return `<div class="toolbar"><h2>${esc(file.name)}</h2><span class="badge">${statusLabels[file.status]}</span></div>
+ <div class="tabs" role="tablist" aria-label="阅读模式">${tabs.map(([value,label])=>`<button role="tab" aria-selected="${state.readMode===value}" data-action="read-mode" data-value="${value}">${label}</button>`).join('')}${button(file.status==='failed'?'重试解析':'重新解析','retry',`data-id="${esc(file.id)}" ${file.status==='queued'?'disabled':''}`)}</div>
+ ${content}<div class="state">原件 SHA-256：${esc(file.hash)}<br>资料身份：${esc(file.id)} · 已保留解析尝试 ${file.attempts} 次</div>`;
+}
+function rulesView(){
+ if(!state.draft)return `<section class="panel empty"><h1>工程规则</h1><p>选用规范并准备工程资料后，编制规则草稿。</p>${button('编制工程规则','compile','',true)}</section>`;
+ const tabContent=state.source?`<h2>来源依据</h2><p class="muted">${state.source==='standard'?'采用规范 v1':'用户补充依据'}</p><div class="reader">${esc(state.source==='standard'?sourceText:state.feedback.join('\n'))}</div>${button('返回规则正文','rule-tab','data-value="rules"')}`:state.ruleTab==='coverage'?'<h2>条款覆盖</h2><ul><li>§A → 指标 X 的确定性评分</li><li>§B → 防护完整性的定性准则</li><li>§C → 开工前人工核查项，运行时登记结果和证据</li></ul>':state.ruleTab==='changes'?`<h2>修改差异</h2><p>${state.resolved?'新增：X 按单次有效观测评分，不作时间窗口聚合。依据：用户补充要求。':'尚未修订。原文未明确 X 的选取口径。'}</p>`:state.ruleTab==='issues'?`<h2>待处理事项</h2>${state.resolved?'<p>编制缺项已处理。现场观测与核查证据在实际运行时提供。</p>':'<div class="warning">X 的取值口径尚未明确：单次观测，还是窗口聚合？可在右侧与 Agent 沟通。</div>'}`:`<h2>合成工序 P · 指标评分</h2><div class="rulebody"><h3>一、适用范围</h3><p>本工程合成工序 P 的指标评分，不表示全部工程业务就绪。</p><h3>二、指标 X</h3><p>非负幅值，单位 mm。${state.resolved?'使用目标对象的单次有效观测，不作时间窗口聚合。':'取值口径待明确。'}</p><ul><li>0 ≤ X &lt; 10：1 分</li><li>X ≥ 10：2 分</li><li>缺值、单位不明或负值：不形成该项评分</li></ul><h3>三、防护完整性</h3><p>有当期证据证明全部所需部位完整：1 分；至少一处缺失：2 分。证据不足或冲突时待核对。</p><h3>四、人工核查</h3><p>开工前核对现场标识与记录的一致性，登记对象、结果及证据。</p><div class="row">${button('查看规范原文','source','data-value="standard"')}${state.resolved?button('查看用户补充依据','source','data-value="user"'):''}</div></div>`;
+ return `<div class="toolbar"><div><h1>工程规则</h1><span class="muted">${state.released?`已发布 r${state.released}`:`草稿 r${state.draft} · 待确认`}</span></div><div class="row">${button('返回工程资料','navigate','data-page="project"')}${button(state.released?'已发布':'确认发布','open-publish',state.released||!state.resolved?'disabled':'',true)}</div></div><div class="rules"><section class="panel doc"><div class="tabs" role="tablist" aria-label="规则审阅">${[['rules','规则正文'],['coverage','条款覆盖'],['changes','修改差异'],['issues',`问题 ${state.resolved?0:1}`]].map(([value,label])=>`<button role="tab" aria-selected="${!state.source&&state.ruleTab===value}" data-action="rule-tab" data-value="${value}">${label}</button>`).join('')}</div>${tabContent}</section><aside class="panel"><h2>与 Agent 修订</h2><div class="chatlog">${state.messages.map(m=>`<div class="chat"><strong>${esc(m.role)}</strong><p>${esc(m.text)}</p></div>`).join('')}</div><form id="feedbackForm"><label for="feedback">修改意见</label><textarea id="feedback" name="feedback" placeholder="例如：X 按单次有效观测评分，不取日最大值" ${state.released?'disabled':''}></textarea><div class="row">${button('提交修改意见','feedback',state.released?'disabled':'',true)}${button('填入示例意见','fill-feedback',state.released?'disabled':'')}</div></form></aside></div>`;
+}
+async function makeFile(name,original,demo=true){const bytes=new TextEncoder().encode(original);const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');return {id:`source-${hash.slice(0,16)}`,hash,name,original,demo,category:'工程说明'};}
+async function sampleFiles(){return Promise.all([makeFile('合成工程说明.txt','合成工程说明\n本工程使用合成工序 P，防护核查部位为 A、B。\n指标 X 的取值口径由用户补充确认。'),makeFile('合成现场记录.txt','合成现场记录\n对象：演示区段。\n此文件仅用于资料阅读和来源定位演示，不代表真实现场事实。')]);}
+function finishParsing(id,failed=false){send({type:'parsed',id,failed});}
+function queueParsing(id,failed=false,delay=700){const current=generation;setTimeout(()=>{if(current===generation)finishParsing(id,failed);},delay);}
+async function addSamples(failed=false,instant=false){const current=generation;const files=await sampleFiles();if(current!==generation)return;const selected=failed?[files[0]]:files;send({type:'import',files:selected});if(instant)selected.forEach(f=>finishParsing(f.id,failed));else selected.forEach((f,i)=>queueParsing(f.id,failed,700+i*250));}
+async function importLocalFiles(files){const current=generation;try{const docs=await Promise.all(files.map(async file=>{const bytes=await file.arrayBuffer();const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');return {id:`source-${hash.slice(0,16)}`,hash,name:file.name,original:/\.(txt|md|csv)$/i.test(file.name)?new TextDecoder().decode(bytes):'',demo:false,category:'工程说明'};}));if(current!==generation)return;send({type:'import',files:docs});docs.forEach((f,i)=>queueParsing(f.id,false,700+i*250));}catch(error){if(current===generation){state.notice=`读取失败：${error.message}`;render();}}}
+function openPublish(){if(!state.draft||!state.resolved||state.released){state.notice='尚有编制缺项，请先审阅并明确取值口径';render();return;}$('#publishDialog').showModal();}
+async function guided(index){
+ if(index!==state.step)return;
+ if(state.scenario==='normal'){
+ if(index===0)send({type:'create'});
+ if(index===1){send({type:'navigate',page:'library'});send({type:'adopt'});}
+ if(index===2)await addSamples(false,true);
+ if(index===3)send({type:'compile'});
+ if(index===4)send({type:'feedback',text:'X 按单次有效观测评分，不取日最大值。'});
+ if(index===5)openPublish();
+ }else if(state.scenario==='failure'){
+ if(index===0)send({type:'create'});
+ if(index===1)await addSamples(true,true);
+ if(index===2){const id=state.files[0].id;send({type:'retry',id});finishParsing(id);}
+ }else{
+ if(index===0)send({type:'compile'});
+ if(index===1){send({type:'create'});send({type:'adopt'});await addSamples(false,true);}
+ if(index===2)send({type:'compile'});
+ if(index===3)openPublish();
+ if(index===4)send({type:'feedback',text:'确认 X 按单次有效观测评分。'});
+ if(index===5){const id=state.files[0].id;send({type:'navigate',page:'project'});send({type:'select',id});send({type:'retry',id});finishParsing(id);}
+ }
+ send({type:'advance'});
+}
+document.addEventListener('click',async event=>{
+ const b=event.target.closest('button[data-action]');if(!b||b.disabled)return;event.preventDefault();const {action,id,value,page,index}=b.dataset;
+ if(action==='choose'){$('#filePicker').click();return;}
+ if(action==='samples'){await addSamples();return;}
+ if(action==='retry'){send({type:'retry',id});queueParsing(id);return;}
+ if(action==='save-metadata'){const form=new FormData($('#metadataForm'));send({type:'metadata',id,name:String(form.get('name')),category:String(form.get('category'))});return;}
+ if(action==='feedback'){submitFeedback();return;}
+ if(action==='fill-feedback'){$('#feedback').value='X 按单次有效观测评分，不取日最大值。';$('#feedback').focus();return;}
+ if(action==='open-publish'){openPublish();return;}
+ if(action==='cancel-publish'){$('#publishDialog').close();return;}
+ if(action==='publish'){$('#publishDialog').close();send({type:'publish'});return;}
+ if(action==='guided'){await guided(Number(index));return;}
+ send({type:action,page,id,value});
+});
+document.addEventListener('change',event=>{if(event.target.id==='filePicker')importLocalFiles([...event.target.files]);});
+function submitFeedback(){const text=$('#feedback')?.value.trim();if(text)send({type:'feedback',text});}
+document.addEventListener('submit',event=>{event.preventDefault();if(event.target.id==='feedbackForm')submitFeedback();if(event.target.id==='metadataForm'){const form=new FormData(event.target);send({type:'metadata',id:state.selected,name:String(form.get('name')),category:String(form.get('category'))});}});
+render();
+</script>
+</body>
+</html>

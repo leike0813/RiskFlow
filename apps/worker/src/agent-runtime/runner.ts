@@ -1517,6 +1517,12 @@ export class AgentRuntimeRunner {
                       role: "user",
                       content: JSON.stringify({
                         currentBudget: agentTaskBudgetProgress(currentTask),
+                        ...(taskRef.taskType === "rule-fact-extraction"
+                          ? {
+                              expectedCandidateVersion:
+                                (currentTask.state.latestCandidateVersion ?? 0) + 1,
+                            }
+                          : {}),
                       }),
                     },
                   },
@@ -2074,12 +2080,17 @@ export class AgentRuntimeRunner {
               },
               harness,
             );
+            const number =
+              taskRef.taskType === "rule-fact-extraction"
+                ? { observationNumber: completedToolCalls.length + 1 }
+                : {};
             await appendMessage(
               "tool-observation",
-              { toolRef, input: typedToolInput, observation },
+              { ...number, toolRef, input: typedToolInput, observation },
               "user",
               false,
               {
+                ...number,
                 toolRef,
                 input: typedToolInput,
                 observationArtifactRef: outcome.resultArtifactRef ?? evidenceRef,

@@ -20,7 +20,7 @@ IP-06 / D-13 修改 `scripts/deployment/composition/project-rules.mjs` 的人工
 
 IP-06 / D-12 修改 `apps/worker/src/agent-runtime/runner.ts` 的工具观察与压缩摘要、`apps/worker/src/project-rules/fact-runtime.ts` 的模型请求 Schema 和候选还原、`apps/worker/test/project-rules/fact-runtime.test.ts` 的同任务候选与恢复用例。在真实 C08/C04/C07 回归中验证来源编号、非法引用和精确证据，再用原预算在独立部署副本续验同案例业务链。
 
-基线 e30cd4667138310c66793a074dad6e9c91f446d9。各 IP 的实机输入、顺序、权限、版本和验收指标采用[批准方案](../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)。
+基线 e30cd4667138310c66793a074dad6e9c91f446d9。各 IP 的实机输入、顺序、权限、版本和验收指标采用[批准方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)。
 
 | IP | 场景和文件 | 变更及验证 |
 |---|---|---|

@@ -1,5 +1,19 @@
 # 公共资料与工程规则逐步验收记录
 
+**12 月 4 日，同规则独立正例完成正式反馈。** API 边界诊断捕获到 `DEPLOYMENT_RISK_FLOW_START_BINDING_MISMATCH`，旧验收请求使用 10 月 14 日的流程版本，副本绑定 10 月 17 日的 d148 版。用部署已绑定的流程和重试策略启动新命令，沿用原标准化风险、六份执行后快照和已审核业务规则，复评返回 200，生成记录 `risk-assessment-record-53153c9e…`。登记反馈和按反馈标识读取均返回 200。读回 `feedback-872c9276…` 的执行记录、监测快照、实际复评记录三个引用均与提交值一致。验收使用合成反馈工件。证据位于 `d126-positive-feedback-20261203-r1/logs/assessment-boundary.log`、`receipts/assessment-start-v2-07e47125-*.json` 与 `data/flash-feedback-r1/post/{feedback-bound,feedback-bound-read}.json`。
+
+**12 月 4 日，同规则独立场景已登记执行及执行后监测。** `d126-positive-feedback-20261203-r1/receipts/execution.json` 返回 200。本次新 CSV 解析成功，六项指标的采样批次和监测快照共十二份回执均为 200，见 `data/flash-feedback-r1/post/*-batch.json` 与 `*-snapshot.json`。使用原标准化风险准备复评返回 200，启动复评返回 500 `TERMINAL_FAILURE`，详见 `receipts/assessment-{preparation,start}-v2*.json`。此时尚无与本次执行关联的新反馈回执。
+
+**12 月 3 日，处置建议与采纳在同规则独立场景复验通过。** 副本 `d126-positive-feedback-20261203-r1` 选用尾号 `aa612e79` 的标准化风险与已审核措施。首个模型任务请求返回 404，第二个请求成功，Worker 处理一项任务，正式建议返回 200。首轮采纳因临时宿主混用事务模块返回 503，隔离模块加载后重试原命令返回 200。见该副本 `receipts/{model-task-start-r2,model-task-worker-r2,recommendation-validate,recommendation-adoption-retry1}.json`。另以正式 `feedback-read` 接口在副本重读已有 D135 反馈，返回 200 并包含原执行和复评引用，结果保存为 `impact-check-OMo2115p/stored-d135-feedback-read.json`。当前工作区的处置核心、PostgreSQL 与部署模型步骤三份测试共 79 项通过，见 `impact-check-OMo2115p/postcommit-recommendation.log`。
+
+**12 月 3 日 23:37，Chrome 完成自然过期与登录恢复。** 维护者退出后切换到读者，两次都打开了工程资料页，本次未复现白屏。保持浏览器开启，读者会话闲置 30 分 5 秒后再次打开原工程链接，会话接口返回 401。重新登录同一读者后返回原工程和页面，期间未发出业务写命令。见 `impact-check-OMo2115p/session-ui-result.json`。第一次试验关闭了最后一个标签页，连同浏览器会话一起退出，仅第二次计入过期验证。
+
+修复后的工程工作区和只读页面测试关闭自动重试，56 项中 55 项首轮通过。公共资料稀疏搜索首次加载前端资源时 Chromium 报 `ERR_NETWORK_CHANGED`，保留失败 trace，单独复跑 1/1 通过。随后整组再次关闭自动重试，56/56 通过，耗时 8.6 分钟。资料、会话、部署生命周期六个测试文件共 174 项通过。提交 `efd2458` 后已修正四个文件的格式，全仓类型、lint、格式与依赖检查均通过。浏览器、后端与格式日志见 `impact-check-OMo2115p/{browser-regression.log,sparse-rerun.log,browser-final.log,postcommit-material-session.log,format-final.log}`。
+
+**12 月 3 日，B01 独立库确认资料纠错能定位受影响的已发布规则。** 对《01-项目关键节点清单.csv》重新解析后，提交同一纠错命令两次只增加一个修订。沿用命令身份更改内容返回 409 `IDEMPOTENCY_CONFLICT`，用新身份提交旧修订返回 409 `STALE_VERSION`。事件 `1219ca81-3472-4aa3-8390-27fb3f84bf9c` 命中三个发布，每个发布都通过 HTTP 200 读回两条受影响规则 `R-B01-PRECHECK`、`R-B01-KZ-04-MANUAL`。另有八条影响属于新编制准备。队列再次投递时复用消费者回执，确认后事件为 `published`。见独立副本 `a1-synthetic-j3KJSq/impact-check-OMo2115p/` 中的 `*-correction.json`、`impact-rows.json`、`read-knowledge-release-*.json` 和 `consumer-replay-ack.json`。
+
+**资料列表在 200% 缩放下的点击遮挡已修复。** 1280×720 桌面窗口中，固定标签栏遮住了资料按钮中心。窄屏改为随列表滚动后，采用对话框、编制对话框及详情页均可操作。物理桌面最大窗口实测为 1919×1079；另在较大的虚拟显示屏精确设置 1280×720、1440×900 和 1920×1080，三个尺寸分别使用浏览器原生 100% 和 200% 缩放。18 组操作全部通过，各页均无横向溢出。浏览器加载本次生产构建并访问原 HTTPS 后端。窗口读数和截图见同目录 `zoom-physical-results.json`、`zoom-results.json` 和 `zoom-*.png`。
+
 **12 月 3 日，工程工作区与只读页面的 Chromium 回归 56/56 通过。** 事实复核夹具按 Worker 给出的候选版本和来源编号回答；历史页面用例分别核对历史工程只读、当前区段和指定区段修订。最终整组关闭自动重试，耗时 9.7 分钟。前一轮监测导入曾在测点核验按钮等待超时，该项单独复跑及最终整组均通过。资料、会话和部署生命周期 6 个测试文件共 174 项通过。全仓类型、lint 与依赖检查通过，格式检查仍有四个此前已记录文件。日志见 `/tmp/rf-workspace-recheck-rDWRRgVK/{verified.log,materials-and-session.log,gates.log,format:check.log}`。
 
 **12 月 3 日，独立部署的正式 MiniMax 模型完成措施选择。** 在 `d126-positive-20261203-abv0d0/data/flash-positive-HvyvXp/` 中，新处置任务使用已登记的合成候选输入和 `minimax-chat-acceptance@flash-20261029-r2`。本次模型调用 1 次、候选 1 项、纠正 0 次。触发一致性、规范符合性、现场可行性三项读回均为真，正式建议、合成采纳和执行均获 HTTP 200。见 `task-result.json`、`validation-readback.json` 及该目录的命令回执。采纳首轮因临时宿主混用了工作区和发行包的事务模块返回 503，隔离模块解析后用原命令重试成功。该部署使用与数据库迁移 000061 配套的验收发行包，当前工作区的逐警修复另由 B01 回执和浏览器回归覆盖。

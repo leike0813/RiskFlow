@@ -1,8 +1,8 @@
 ## Context
 
-本 change 承接[逐步验收记录](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)中的实际问题，直接依赖未归档的 `reorganize-materials-and-governed-project-rules`。基线 HEAD 为 `38401fcb364aa415a7b41f708febdc228db96aa5`，但父 change 的实现仍在当前未提交工作区；不能从 HEAD 单独创建可实现本方案的子 worktree。
+本 change 承接[逐步验收记录](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)中的实际问题，直接依赖未归档的 `reorganize-materials-and-governed-project-rules`。基线 HEAD 为 `38401fcb364aa415a7b41f708febdc228db96aa5`，但父 change 的实现仍在当前未提交工作区；不能从 HEAD 单独创建可实现本方案的子 worktree。
 
-已证事实：采用页面主要显示内部引用；A06 PDF 预览失败而下载字节一致，PDF/DOCX 解析缺 MinerU；A07 旧标签收到幂等冲突而非陈旧版本错误，纠错事件仍待消费；A08 基础宿主无工程运行绑定、未装配编制路由、工序选项为空。A04 账号切换白屏尚未复现。详情与闭合条件见[问题清单](../../../artifacts/repair-material-rule-acceptance-blockers/issues.md)。
+已证事实：采用页面主要显示内部引用；A06 PDF 预览失败而下载字节一致，PDF/DOCX 解析缺 MinerU；A07 旧标签收到幂等冲突而非陈旧版本错误，纠错事件仍待消费；A08 基础宿主无工程运行绑定、未装配编制路由、工序选项为空。A04 账号切换白屏尚未复现。详情与闭合条件见[问题清单](../../../../artifacts/repair-material-rule-acceptance-blockers/issues.md)。
 
 ## Goals / Non-Goals
 
@@ -85,21 +85,21 @@ MinerU 沿现有 `documentConversion.mineru` 与受限秘密配置；官网或�
 
 ### D-11 治理准备阶段解除首次发布循环（已批准补案A）
 
-按[治理准备补案A](../../../artifacts/repair-material-rule-acceptance-blockers/governance-preparation-supplement.md)新增可选 `governancePreparationBindings`。每项固定当前工程、catalog及cleaning/knowledge-validation/scoring-rules精确策略引用；工程唯一，不能同时具有完整绑定。准备阶段复用原API/Worker角色、foundation及C07/C16/C17/C18/C19治理组合，只受理原提交、复核和批准发布，不因准备绑定创建推理任务。完整绑定和检索质量/正式发布前置不放宽。治理产生真实引用后再配置完整宿主。
+按[治理准备补案A](../../../../artifacts/repair-material-rule-acceptance-blockers/governance-preparation-supplement.md)新增可选 `governancePreparationBindings`。每项固定当前工程、catalog及cleaning/knowledge-validation/scoring-rules精确策略引用；工程唯一，不能同时具有完整绑定。准备阶段复用原API/Worker角色、foundation及C07/C16/C17/C18/C19治理组合，只受理原提交、复核和批准发布，不因准备绑定创建推理任务。完整绑定和检索质量/正式发布前置不放宽。治理产生真实引用后再配置完整宿主。
 
 独立编制预算按该补案的V2知识编制档位准备：4turns、2097152加权token、输出权重4，独立模型/prompt/tool/harness引用，具体部署候选按D-10审阅；不自动改变历史V1任务。HTTP公开契约、审批、事务和迁移不变。
 
 ### D-12 治理准备可显式启用原C15清洗前置（已批准调整A）
 
-按[清洗前置补充](../../../artifacts/repair-material-rule-acceptance-blockers/governance-cleaning-precondition-supplement.md)，准备绑定增加 `enableSourcePreparation`，默认false。开启后精确核对原cleaning模型与能力并加载秘密，接入原C15冻结/完成命令和仅领取已绑定工程清洗任务的原C08 runner；关闭时保持纯治理。工序模型首次导入前先形成真实清洗快照，导入和发布本身仍不调用模型。任务领取按工程/类型在分页前限定，内部adapter领取选项及原测试纳入IP-04允许集。其它编制、识别、评估及检索构建保持未启用，完整宿主检查、审批、预算、事务及历史不变。
+按[清洗前置补充](../../../../artifacts/repair-material-rule-acceptance-blockers/governance-cleaning-precondition-supplement.md)，准备绑定增加 `enableSourcePreparation`，默认false。开启后精确核对原cleaning模型与能力并加载秘密，接入原C15冻结/完成命令和仅领取已绑定工程清洗任务的原C08 runner；关闭时保持纯治理。工序模型首次导入前先形成真实清洗快照，导入和发布本身仍不调用模型。任务领取按工程/类型在分页前限定，内部adapter领取选项及原测试纳入IP-04允许集。其它编制、识别、评估及检索构建保持未启用，完整宿主检查、审批、预算、事务及历史不变。
 
 ### D-13 编制对象名称采用有界显示投影（已批准补案 A）
 
-用户在具体补案确认后回复“继续”，按[编制页面业务名称补案 A](../../../artifacts/repair-material-rule-acceptance-blockers/compilation-display-labels-supplement.md)实施。仅在原草稿 sources 页返回必填 sourceLabels，最多50项，精确对应本页文件来源；通过现有 MaterialReader 当前资格取不可变原始文件名，不扫描资料目录或加载正文。缺失、拒权和业务不可读只省略名称，技术故障沿原错误链。会话/正文/来源/确认复用可读标签及 TechnicalDetails；不改变冻结来源、授权引用、摘要或发布事务。历史空间标签按草稿工程业务修订读取，工序名缺精确依据时明确缺项。没有新路径、持久化、迁移、依赖或模型任务。
+用户在具体补案确认后回复“继续”，按[编制页面业务名称补案 A](../../../../artifacts/repair-material-rule-acceptance-blockers/compilation-display-labels-supplement.md)实施。仅在原草稿 sources 页返回必填 sourceLabels，最多50项，精确对应本页文件来源；通过现有 MaterialReader 当前资格取不可变原始文件名，不扫描资料目录或加载正文。缺失、拒权和业务不可读只省略名称，技术故障沿原错误链。会话/正文/来源/确认复用可读标签及 TechnicalDetails；不改变冻结来源、授权引用、摘要或发布事务。历史空间标签按草稿工程业务修订读取，工序名缺精确依据时明确缺项。没有新路径、持久化、迁移、依赖或模型任务。
 
 ### D-14 A08 拟真来源与草稿审阅（已批准）
 
-按[拟真原始资料和审阅补案](../../../artifacts/repair-material-rule-acceptance-blockers/a08-engineering-review-supplement.md)在原持久实例登记施工方案、交底、支护验收和监测原始记录。通过实际原件与解析读回后，新建独立复验会话。人工预期单独保留；模型沿当前冻结来源、预算及角色生成首稿和反馈修订。旧会话保持历史证据，用户核验结束前停在 A08。
+按[拟真原始资料和审阅补案](../../../../artifacts/repair-material-rule-acceptance-blockers/a08-engineering-review-supplement.md)在原持久实例登记施工方案、交底、支护验收和监测原始记录。通过实际原件与解析读回后，新建独立复验会话。人工预期单独保留；模型沿当前冻结来源、预算及角色生成首稿和反馈修订。旧会话保持历史证据，用户核验结束前停在 A08。
 
 界面复用 PR-S39、PR-S40 的精确草稿、来源、差异与覆盖读面。已有段标识和当前返回正文匹配时定位高亮。差异使用服务端已确定的基线和前后值，宽屏并排，高缩放顺序展开。原权限、分页、命令及发布事务保持。实施基线 `7c061987a0fa6a269426275d85b0460bfd8d8474`。
 

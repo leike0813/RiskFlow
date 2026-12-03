@@ -509,6 +509,10 @@
     border-bottom: 1px solid var(--border);
   }
 
+  .dw-library > .ant-tabs {
+    position: static;
+  }
+
   .dw-reader {
     padding-inline: var(--space-5);
   }

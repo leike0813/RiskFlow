@@ -4,7 +4,7 @@
 
 ## What Changes
 
-按[用户批准的修复方案](../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)修复 02～10、12～14 并续验 01。11 已在清单中纠正。采用原工程、账号权限、冻结引用和测试资料。
+按[用户批准的修复方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)修复 02～10、12～14 并续验 01。11 已在清单中纠正。采用原工程、账号权限、冻结引用和测试资料。
 
 ## Capabilities
 

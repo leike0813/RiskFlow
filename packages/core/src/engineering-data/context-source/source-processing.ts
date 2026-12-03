@@ -11,5 +11,7 @@ export interface SourceProcessingPortV1 {
     readonly kind: "succeeded";
     readonly result: SourceProcessingViewV1;
   }>;
-  execute(request: SourceProcessingCommandV1 & SessionScope): Promise<SourceProcessingCommandResultV1>;
+  execute(
+    request: SourceProcessingCommandV1 & SessionScope,
+  ): Promise<SourceProcessingCommandResultV1>;
 }

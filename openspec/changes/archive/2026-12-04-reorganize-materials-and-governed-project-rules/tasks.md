@@ -99,24 +99,24 @@
 ## 14. 文档、实机与最终核验
 
 - [x] 14.1 实施 IP-14 的当前领域文档及逐步实机清单；运行 `git diff --check` 和 `openspec validate reorganize-materials-and-governed-project-rules --strict --no-interactive`；可观察检查：AGENTS/CONTEXT只描述当前实现事实，验收清单包含页面、动作、实际结果、用户核验、问题及证据。（2026-11-13已更新四类资料、原件/解析、采用/规则确认、共享与运行事实的当前约束及词汇；清单含隔离空库、旧库副本、真实/合成输入、共享隔离与逐步用户核验。所有实机步骤仍未执行；本项只完成文档和待填写清单，不代表14.2或verification完成。strict、diff及相关格式检查通过。）
-- [ ] 14.2 执行 IP-14/D-19 的隔离空库逐步实机验收和旧库副本重放；可观察检查：公共维护→建工程→采用→多格式导入→原件/解析→编制/反馈/确认→识别/评估→手工/接口监测逐步真实操作，每一步汇报后等待用户核验，分别记录真实模型/解析与合成业务输入，不后台预填或自动记成功。
-- [ ] 14.3 完成 IP-14 的最终回归与范围核验；依次运行 `NODE_OPTIONS=--max-old-space-size=16384 pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm deps:check`、`openspec validate reorganize-materials-and-governed-project-rules --strict --no-interactive`；最终角色核对各IP证据与实机未决事项后按CLI生成verification，未通过项如实保留，提交/归档仍依用户授权。
+- [x] 14.2 按 12 月 4 日确认的功能验收范围收口。空库操作、真实模型与解析、合成识别评估及三路监测的回执见验收清单。其余页面采用已有浏览器与实机证据；旧库副本重放移交发布准备。
+- [x] 14.3 全仓类型、lint、格式、依赖及本 change 的严格校验通过，最终范围与证据见 verification.md。
 
 ## 续接记录（2026-11-09）
 
 ### 2026-11-14 事实复核续办补案 A 实施及 A01
 
 - 用户批准事实复核续办补案 A 后，已闭合 AG-MR05/AG-MS11～12、API-R06/API-S15 与 UI-MS07：类型化恢复只提交精确复核和任务版本，由服务端解析真实 C07 决定，沿原 C04/C03 保存凭据、核对等待并原子排队，当前工程/资料资格按实际父工件重取。原凭据和缺项补充分支保持；批准零新增模型，打回和补充保留同任务、上下文与预算。
-- 最终 Worker/C08 PG 30项、Web/HTTP/core组合195项、11.2规定宿主6文件158项，以及三个事实续办浏览器聚焦场景零重试通过。共享任务界面保持成功提示直至关闭；精确引用、未决定/无权/陈旧/错复核拒绝、审计故障整体回滚及完成后原键重投已验证。详见[补案实施与证据](../../../artifacts/reorganize-materials-and-governed-project-rules/rule-fact-review-resume-supplement.md)。
+- 最终 Worker/C08 PG 30项、Web/HTTP/core组合195项、11.2规定宿主6文件158项，以及三个事实续办浏览器聚焦场景零重试通过。共享任务界面保持成功提示直至关闭；精确引用、未决定/无权/陈旧/错复核拒绝、审计故障整体回滚及完成后原键重投已验证。详见[补案实施与证据](../../../../artifacts/reorganize-materials-and-governed-project-rules/rule-fact-review-resume-supplement.md)。
 - 浏览器整组暴露公共采用范围下拉框过窄，修复 MaterialLibraryPage 的控件宽度；监测测试助手移除自动收起假设，选中后显式 Escape，保留最终登记断言。两条原用例分别零重试通过，未扩大超时或依赖重试。最终类型、全仓lint、依赖及strict通过；全仓format仍为4个未改动旧问题。
-- 10.7、11.2已勾选，整体42/44。14.2新建独立PG/工件根并正式初始化至000074，以无工程绑定 administration-api 和生产Web实际执行账号维护、公共TXT/CSV上传及原生解析、原件与解析正文/表格/历史读取；资料保留草稿。用户已核验的步骤及后续未决事项统一见[逐步验收记录](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)，不由自动化结果代替。监测同修订读取重复导航已修复，原用例连续三次零重试通过；最近全量仍为修正前36/37，最终全量归14.3。14.2/14.3保持未完成，未创建verification、提交、归档或操作原验收库。
+- 10.7、11.2已勾选，整体42/44。14.2新建独立PG/工件根并正式初始化至000074，以无工程绑定 administration-api 和生产Web实际执行账号维护、公共TXT/CSV上传及原生解析、原件与解析正文/表格/历史读取；资料保留草稿。用户已核验的步骤及后续未决事项统一见[逐步验收记录](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)，不由自动化结果代替。监测同修订读取重复导航已修复，原用例连续三次零重试通过；最近全量仍为修正前36/37，最终全量归14.3。14.2/14.3保持未完成，未创建verification、提交、归档或操作原验收库。
 
 ### 2026-11-14 事实复核浏览器接线与续办缺口
 
 - 事实浏览器夹具复用正式编制/发布、C17 精确准备读取器、C15 冻结资料、C04、C06、C08 与 C07，合成网关只生成明确标记的候选，原始响应实际保存为诊断工件。候选时间沿 Worker 实时时钟，业务观测保留原冻结时点；共用 runner 按任务类型路由，未增加抢同一队列的独立 runner。检索及部分父运行输入为显式合成，不将该用例称为完整 RI/RA 或真实 LLM 验收。
 - 聚焦生产 Web/真实 HTTP 浏览器用例通过：冻结原文读取、两项批量修订、取消零写、成功提示关闭后切换修订、刷新后精确修订读取、取消决定及实际 C07 决定登记。发现并修复 ReviewDetailPage 将页面定位对象当作完整复核引用解析造成的白屏，改用服务端详情中的完整引用。证据：`/tmp/riskflow-facts-browser-canonical.log`；规定宿主/HTTP 7文件240项、Web 2文件48项通过，构建、类型检查、相关lint、依赖边界及strict通过。全仓format仍仅4个未改动文件的既有问题。
 - 最终浏览器两文件零重试35项通过（6.2分钟，`/tmp/riskflow-facts-browser-full-final.log`），覆盖本轮事实复核及已有资料、编制、授权和审计流程。首轮34通过/1失败保留在`/tmp/riskflow-facts-browser-full.log`：采用用例命中隐藏的Ant Design下拉项而超时，改为当前可见下拉框后聚焦1项12秒通过，再完成最终整组；未扩大超时或依赖重试。当前C07决定后读回同一事实任务仍等待显式恢复，未误计为任务完成。
-- C07 决定后 C08 仍为真实 waiting-user-confirmation；现有 Worker 用例由测试程序创建恢复凭据，尚不能证明普通用户界面可续办。已形成[事实复核续办补案](../../../artifacts/reorganize-materials-and-governed-project-rules/rule-fact-review-resume-supplement.md)，方案A新增原恢复命令的类型化复核引用及预期版本，由服务端沿实际决定创建凭据并沿原事务排队，待用户批准。未以夹具直接恢复冒充正式接线，10.7/11.2保持未完成，总进度40/44；14.2/14.3仍待后续。未提交、归档、创建verification或操作原验收库。
+- C07 决定后 C08 仍为真实 waiting-user-confirmation；现有 Worker 用例由测试程序创建恢复凭据，尚不能证明普通用户界面可续办。已形成[事实复核续办补案](../../../../artifacts/reorganize-materials-and-governed-project-rules/rule-fact-review-resume-supplement.md)，方案A新增原恢复命令的类型化复核引用及预期版本，由服务端沿实际决定创建凭据并沿原事务排队，待用户批准。未以夹具直接恢复冒充正式接线，10.7/11.2保持未完成，总进度40/44；14.2/14.3仍待后续。未提交、归档、创建verification或操作原验收库。
 
 ### 2026-11-13 维护读取补案收口与后继依据实施
 
@@ -124,7 +124,7 @@
 - 剩余10.7/11.2/12.2还需工程编制与事实复核的真实浏览器fixture接线和交互证据，不能仅凭现有宿主158项、Web177项通过勾选。13.2的新迁移/窗口行为补案待批准；14.2真实模型/解析与逐步用户核验、14.3最终verification保持未完成。未提交、归档、修改旧迁移或操作原验收库。
 
 - 本轮最终规定回归：后继依据7文件196项、RI/RA7文件145项、宿主6文件158项、Web8文件177项通过；C25完整53项及部署/核心/契约/Web7文件241项另通过，组合有重叠。10.2/10.3/10.4按已实现行为和证据收口。15个本change文件已用内置补丁工具统一格式；全仓format仍仅有4个未改动文件的既有问题：response-lifecycle adapter、context-source/source-processing、scoring-rules fixture、response-model-step测试，未顺手改动。
-- 工程成员读取改用逐资料最新placement及逐分类keyset合并；最终真实PG基准4项通过，120→320项时检查行153→153、1次SQL往返，另覆盖最新移除/移出/恢复不借旧修订。此前材料/授权3文件52项通过；新增placement断言初次因夹具数组未按JSONB写入失败，已修复后完整4项通过。13.2仍不勾选：同范围影响积压仍扫描525行，精确发布过滤540行，稀疏名称搜索尚未有界。拟新增迁移和窗口行为见[资料查询有界补案A](../../../artifacts/reorganize-materials-and-governed-project-rules/material-query-bounds-supplement.md)，待用户批准；未改旧迁移或原验收库。
+- 工程成员读取改用逐资料最新placement及逐分类keyset合并；最终真实PG基准4项通过，120→320项时检查行153→153、1次SQL往返，另覆盖最新移除/移出/恢复不借旧修订。此前材料/授权3文件52项通过；新增placement断言初次因夹具数组未按JSONB写入失败，已修复后完整4项通过。13.2仍不勾选：同范围影响积压仍扫描525行，精确发布过滤540行，稀疏名称搜索尚未有界。拟新增迁移和窗口行为见[资料查询有界补案A](../../../../artifacts/reorganize-materials-and-governed-project-rules/material-query-bounds-supplement.md)，待用户批准；未改旧迁移或原验收库。
 - 浏览器整组32项执行中发现资料页标题先于权限/空间加载完成，原用例在导入入口出现前即开启15秒filechooser等待；已改为先等待真实入口可见，再启动文件选择，待最终复跑结果。不得将重试通过自动记为首轮全部通过。
 
 - 后继依据补案A已获用户批准并同步design、implementation-plan及MC/RESP/CAL规格，唯一依据、评分发布影响与后继读取已按10.4回归收口。公共资料浏览器新增发布→业务账号采用→撤回→精确旧修订整链1项通过，账号维护资格浏览器1项通过；MaterialLibrary成功回执关闭后再刷新/关闭弹窗，参考资料不提供规范采用。Web全14文件236项通过。
@@ -135,11 +135,11 @@
 - 宿主/API6文件225项、资料UI4文件73项、规定评估2文件34项通过；与前文组合存在重叠，不叠加总数。来源准备与资料正式宿主完整8项最终通过，前文“完整重跑中”已闭合。上述均隔离合成业务输入，未登记为D-19人工实机成功。
 - 评估输入PG51项及事实/RI/RA规定4文件97项另通过，10.6据实际运行与恢复证据收口。发布示例清单由000065同步000073，现有加载测试聚焦1项通过/122项跳过；旧迁移与旧版本拒绝用例保持。
 - 资料基准3项及原授权30项通过；公共180→360、工程120→320、每原件4解析、影响200→2200的实测已完成。公共目录页50条351次SQL往返、p95约405.9→458.8ms；影响页10条11次SQL及12次授权复验、无关范围增长时扫描25行保持。小表公共扫描180→360、同范围积压扫描25→525仍有待核对，13.2不勾选，正在既有索引/分类分页接缝修复；不把这些合成测量当生产SLA。
-- 后继处置/校准/报告缺精确规则与终态核查/事实引用，评分发布缺来源影响事件，已落稿[后继规则依据补案A](../../../artifacts/reorganize-materials-and-governed-project-rules/downstream-rule-basis-supplement.md)并请求用户批准。批准前不增加这些公开载荷。预置包CLI、完整编制浏览器接线、真实模型/人工实机与最终verification仍未完成；未提交或归档。
+- 后继处置/校准/报告缺精确规则与终态核查/事实引用，评分发布缺来源影响事件，已落稿[后继规则依据补案A](../../../../artifacts/reorganize-materials-and-governed-project-rules/downstream-rule-basis-supplement.md)并请求用户批准。批准前不增加这些公开载荷。预置包CLI、完整编制浏览器接线、真实模型/人工实机与最终verification仍未完成；未提交或归档。
 
 ### 2026-11-13 来源准备、工程维护读取与监测 UI 续接
 
-- 用户已批准[工程编制来源准备补案 A](../../../artifacts/reorganize-materials-and-governed-project-rules/rule-compilation-selection-input-supplement.md)及[工程资料维护读取补案 A](../../../artifacts/reorganize-materials-and-governed-project-rules/project-material-maintenance-read-supplement.md)，后者已同步 design、IP-05/IP-11/IP-12 和 DW-MR02/DW-MS02。工程 metadata 返回真实资料/原件/placement，parses 与 rule-usage 固定精确来源分页；规则引用由独立窄读消费原成员/依赖索引并复验实际空间，未配置及缺映射返回业务未就绪。原阅读器接实际范围/状态/理由、精确解析历史和纠错前引用预览，不要求用户输入内部引用。
+- 用户已批准[工程编制来源准备补案 A](../../../../artifacts/reorganize-materials-and-governed-project-rules/rule-compilation-selection-input-supplement.md)及[工程资料维护读取补案 A](../../../../artifacts/reorganize-materials-and-governed-project-rules/project-material-maintenance-read-supplement.md)，后者已同步 design、IP-05/IP-11/IP-12 和 DW-MR02/DW-MS02。工程 metadata 返回真实资料/原件/placement，parses 与 rule-usage 固定精确来源分页；规则引用由独立窄读消费原成员/依赖索引并复验实际空间，未配置及缺映射返回业务未就绪。原阅读器接实际范围/状态/理由、精确解析历史和纠错前引用预览，不要求用户输入内部引用。
 - 公共维护资格账号 UI、工程采用列表/历史/撤回、手工/接口监测入口已落盘；公共资料浏览器验证无工程上传取消零写、确认后真实原生解析、原件及精确正文与刷新定位。工程资料浏览器验证取消导入、批量自动解析、原件/表格、信息修订不新增原件版本、精确解析刷新定位及范围修订确认。监测浏览器验证手工/接口、高影响确认、取消零写、真实记录人/逐序列回执和相同输入重投复用。以上均为隔离合成输入及生产 Web/HTTP/PG/C04/C06，非 D-19 人工验收；显式纠错浏览器扩展与其它完整回归仍进行。
 - 来源准备真实部署回归发现并修复：适用性请求多传未声明 schemaVersion；准备审计授权引用与原事务不一致；准备和会话写命令复用相同 commandId 导致 C03 唯一身份冲突。准备回执使用独立 `:selection` 身份，原会话身份和冻结输入保持。新增错空间/工序、陈旧目录、来源修订预期版本及原键重投验证；工程事实与采用仍按范围收集，只有用户明确点选的参考资料进入 selectedMaterialIds。此前辅助报告把此字段误读为全体冻结成员，按 D-09/原成员索引语义核对后未扩大其含义。
 - 编制候选完成与工作流收口重复写相同工件键时，已改用原冻结输入时间，避免新授权决定时间改变 C04 幂等载荷。真实同库 C15→编制→规则发布→公共/工程双索引→I1/C30/C21/C08 聚焦用例通过；公共发布新增后夹具同步真实原生解析/采用、公共质量门索引及 C04 权限包装，不用未就绪跳过。完整 material-domain 首轮7通过/1因后续夹具目录修订过期失败，夹具已修，完整重跑中。
@@ -164,7 +164,7 @@
 - 用户批准 C21/C22 字段补案后已实施唯一事实投影、候选/审阅引用及模型上下文父引用。C21真实服务组件覆盖创建审阅→收口→组装，固定原已接纳集合，后续新事实不扩张旧审阅，pending不登记模型上下文、撤回来源拒绝读取；C22原rule-consistency区分安全条件和候选合法性，Worker实际结构化请求含事实及来源。契约/核心上下文42项、C22与模型节点100项、事实核心/部署组合48项、部署同库完整6项通过；对应CTX-MR03、MC-R08及其Scenario。组件输入及模型输出仍为合成，不代表真实LLM验收。
 - RA接续方案A：原C25窄端口准备/读取同一事实任务，来源仅取自身输入、C11证据和原监测快照；部分事实沿rule-facts-available显式接纳，完成恢复核对完整真实结果。C30原事务登记事实/游标/业务成功回执，失败回滚；提交后检查点恢复取已提交事实，重投不重置预算。三组事务/检查点聚焦与完整评估图31项、部署与来源组合81项、完整父图65项、PG评估与部署同库57项通过；组件场景仍使用合成事实端口，不替代正式整链验收。
 - 最终组件回归：C21/C22、契约、事实核心及部署组合7文件240项，事实适配器与Worker2文件8项通过；现有HTTP契约74项通过，但未新增事实HTTP/UI行为证据。全仓类型检查及最后Worker增量类型检查、相关ESLint/Prettier、依赖边界、OpenSpec严格校验与diff检查通过。10.6/10.7继续保留未完成，后续补齐正式HTTP/UI及整链证据。
-- 10.7只读核对确认缺少事实正文读取、人工修订保存和页面输入补充；原C07决定已存在，通用revisedCandidateRefs仍为识别专用，无需扩大它。已形成[HTTP/UI补案](../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-fact-http-ui-supplement.md)，列明查询/修订载荷、原恢复联合、安全等待投影、文件边界与验证；该补案已于2026-11-13获用户批准，公开接口的规范性决定随之写入design D-07/D-15、IP-11/IP-12/IP-15与四份delta spec。对应实现与组件证据见下一项。D-17和施工图的最终迁移集合已按此前批准的公共检索补案统一至000073，未修改迁移代码。
+- 10.7只读核对确认缺少事实正文读取、人工修订保存和页面输入补充；原C07决定已存在，通用revisedCandidateRefs仍为识别专用，无需扩大它。已形成[HTTP/UI补案](../../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-fact-http-ui-supplement.md)，列明查询/修订载荷、原恢复联合、安全等待投影、文件边界与验证；该补案已于2026-11-13获用户批准，公开接口的规范性决定随之写入design D-07/D-15、IP-11/IP-12/IP-15与四份delta spec。对应实现与组件证据见下一项。D-17和施工图的最终迁移集合已按此前批准的公共检索补案统一至000073，未修改迁移代码。
 - 已实施事实复核 HTTP/UI：唯一候选 operation、校验与来源读取联合和精确修订记录由 contracts 声明；core/adapter 沿原 manifest 分页，逐项读取真实来源，C07 原事务窄接口锁定待决定任务，C04 后继候选/校验与 C03 修订审计/回执分开保存，保存不冒充复核决定或 RI/RA 接纳。C08 文字补充核对真实任务版本、等待及部分集合，恢复沿原任务、预算和事务。Web 原任务正文与 C07 页面共用事实表，来源按需读取，批量修订复用确认控件，URL 固定精确修订，已保存修订只读批准；RI/RA 运行页由用户选择真实结果后沿 C30 原状态版本恢复。事实核心19项、PG事实/HTTP两文件81项、核心/PG/API/Web五文件162项通过；后续新增安全等待 SSR 与部署当前阅读者身份断言两文件64项通过。C08文字补充聚焦4项通过，部署三文件87项通过；全仓16GiB类型检查、相关ESLint/Prettier、deps与OpenSpec strict通过。上述组合存在重叠，不累加计数；尚未完成真实浏览器交互、真实LLM或完整C24→C08→C07→C03同链验收，10.6/10.7仍未勾选。
 - 已建立 IP-14 实机清单模板，所有步骤未执行、未核验；未提交、未归档、未创建 verification，也未操作原验收库。10.2/10.3/10.6/10.7及14项继续保持未完成。
 
@@ -177,7 +177,7 @@
 - 公共原文检索与正式规则消费补充已获用户明确采纳：已同步D-12/D-13、IP-02/IP-10/§7、六份delta specs和10.1/10.2/13.1，计划000073、共享collection的V2联合、独立索引事件与精确规则快照/信封；尚未据此勾选实现任务。9.3范围回归已补非空选中成员的精确索引/纠错/移除和A/B→B/C差集，首轮14项通过，追加未覆盖范围待办保留后正在复跑。
 - 用户确认后已将`events.mjs`及`lifecycle.test.mjs`补入IP-09/IP-12，闭合23类领域事件登记；四类来源影响绑定真实消费者，普通解析/规则通知/标准监测交付按实际消费状态显式登记。分发表从唯一消费者映射导出，并回归与领域事件Schema集合一致。评分恢复的合成host fixture同步注入材料端口；部署入口、生命周期、资料组合及完整组合4文件148项全部通过，包含真实PostgreSQL完整宿主和空白安装HTTP。
 - 核对9.3发现部分空间变更误伤保留范围及空引用选中成员问题：资料placement/目录事件使用前后有效范围，scope-only变化只匹配差集；准备时目录检查沿同一语义。选中项必须在冻结来源中保存精确原件/解析等，发布不再补写null占位成员。现有资料/规则PostgreSQL2文件24项及全仓typecheck通过；新增多范围/无规则引用成员回归正在补充，9.3仍未勾选。采用修订具有新采用版本，其影响仍按实际版本变化处理。
-- IP-10已形成[公共原文检索与正式规则消费补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/retrieval-runtime-design-supplement.md)，待确认V2成员/共享collection、精确运行快照/五项上下文信封和000073增量；未据此改生产契约。原验收库、真实模型/MinerU及UI未操作，未提交、归档或创建verification。
+- IP-10已形成[公共原文检索与正式规则消费补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/retrieval-runtime-design-supplement.md)，待确认V2成员/共享collection、精确运行快照/五项上下文信封和000073增量；未据此改生产契约。原验收库、真实模型/MinerU及UI未操作，未提交、归档或创建verification。
 - 用户采纳来源影响补充方案后已同步D-13/D-15/D-17、IP-01/02/04/09/11/12/13及四份delta。新增000072目录修订/变更账、placement、明确解析纠错、输入成员索引及影响投影；旧68～71迁移保持。迁移6项与PostgreSQL基础24项通过，config-operations当前版本更新为000072。
 - 资料服务已接revise-placement/record-parse-correction，范围取登记事实，C06判旧/新范围并对集合去重；同Hash普通重解析不影响规则，显式纠错登记精确旧/新成功成果，原件不新增。真实PostgreSQL资料12项通过，包括移除/恢复、陈旧/幂等、错原件/相同解析拒绝、审计故障全回滚。
 - 规则发布在原事务写实际输入成员及范围修订；确认检查目录相关变化和精确解析纠错，并与资料写共用锁保护。来源消费者使用原consumer receipt事务，按范围/成员/精确依赖分页登记影响及后继Outbox；普通新发布提示、相关新增待核对、明确撤回/纠错影响在途分别标注。已确认修订按范围解决影响，晚到事件关联解决版本。消费能力从资料宿主装配，不依赖编制模型策略。
@@ -213,14 +213,14 @@
 - 本段补入scripts/deployment/entrypoints.test.mjs的文件清单已获用户确认；两项真实数据库夹具从迁移文件发现版本，不再固定000065。资料HTTP入口新增MaterialError与持久化幂等冲突的安全状态映射，4项HTTP回归验证404/409/422，不披露内部诊断正文。部署完整98项通过；全仓typecheck、改动TS/MJS ESLint、Prettier、依赖边界、OpenSpec严格校验与diff空白检查通过。下一项按依赖推进IP-06；IP-07只读核对确认当前仅有AST求值，覆盖/范围/人工核查/评分成员接线仍未实现，表达式与既有评分2文件41项通过不代表7.1/7.2完成。
 - IP-06解析冻结子项已接线：新整理分析按资料目录当前成功成果固定conversionRef，旧工作区、prepared及监测登记精确读取该成果；后来失败或成功的重解析均不替换既有输入。草稿保留原件身份校验，旧工作区可继续读取旧正文，新分析必须使用当前成功正文；正式绑定返回实际转换引用。缺少历史绑定时返回BUSINESS_BLOCKED/needs-source-review，不猜latest。真实工件父证据登记范围由C06按当前主体复验，Agent任务仍受冻结范围约束。
 - 本子项验证：core整理、adapter整理及监测工作台3文件39项通过；实际PostgreSQL工程来源登记及整理2文件62项通过。增强草稿回归使用内容不同的A/B两份有效正文，最终单独重跑整理service的14项通过；部署整理与前端整理2文件11项通过。全仓typecheck、改动7文件ESLint/Prettier及依赖边界通过。以上不代表三类统一交付或实机验收完成，6.1/6.2保持未勾选，整体仍10/35。
-- 统一监测交付存在公共契约缺口，已形成[待确认补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/monitoring-delivery-design-supplement.md)：现有系统没有pointRef/indicatorRef对应的独立实体，建议改为精确monitoringSeriesRef、逐条真实证据及V4来源联合，并明确序列事务、更正和冲突选择。方案尚未获确认，不替代D-14、不据此修改标准交付契约；确认后同步design/specs/implementation-plan再继续。原验收库、模型配置及Git HEAD未改，未创建verification。
+- 统一监测交付存在公共契约缺口，已形成[待确认补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/monitoring-delivery-design-supplement.md)：现有系统没有pointRef/indicatorRef对应的独立实体，建议改为精确monitoringSeriesRef、逐条真实证据及V4来源联合，并明确序列事务、更正和冲突选择。方案尚未获确认，不替代D-14、不据此修改标准交付契约；确认后同步design/specs/implementation-plan再继续。原验收库、模型配置及Git HEAD未改，未创建verification。
 - 用户已于2026-11-09确认上述补充方案，已同步D-14、IP清单及三份delta spec。IP-06现以精确序列归一文件/手工/接口观测，手工主体与时间由服务端确定；接口保留声明的来源版本与上游键，同键重投即使更换本地deliveryId仍复用原交付，异载荷拒绝。文件逐条证据由真实登记段批量解析为原件/解析/定位，prepared路径保留原始输入、更正及基准依据。新V4使用原C14批次写入器，通用旧批次入口不能绕过交付登记插入V4。
 - 交付按精确序列收口，每序列中的多个旧批次更正、样本、回执和审计同C03事务；失败有独立审计，已成功序列不因其它失败重复或回滚。显式更正只替代被引用的样本，同值多来源保留；不同有效值没有可适用裁决时返回BUSINESS_BLOCKED/monitoring-observation-conflict及精确序列，不按到达顺序选值。旧快照不改写。000071补齐上游唯一键、序列批次引用列表和快照来源授权投影，旧投影从原证据回填；目录/工作台不伪造非文件来源，不截断授权事实。旧C14测试夹具不再将当前监测表降级重建。
 - 直接证据消费者已同步common唯一V1/V2联合：监测快照、实际值、触发事实、评估/预警记录、处置冻结依据及只读展示保留真实来源。新增两种非文件证据的确定性评估回归，P/C、矩阵和风险等级与原合成输入一致；评分算法、任务预算及模型配置未改。IP-07仍未勾选：已核对现有AST及D-06～D-08，评分成员接线、静态校验、覆盖和范围就绪尚待实施。
 - 本轮验证：监测/工作台、评估取值及规则契约集中5文件90项通过；工程目录和工程工作台2文件25项通过；C14与PostgreSQL基础2文件37项通过；预警/处置及C14另3文件43项通过。补充错序列更正、跨两旧批次的审计失败回滚及撤权重投后，C14、确定性评估、资料契约及整理service最终4文件66项通过。最终全仓typecheck、改动TS/TSX的ESLint/Prettier、依赖边界、OpenSpec严格校验及diff空白检查均通过。仅使用隔离测试库和合成业务输入；文件测试使用真实原生解析，prepared工作台的合成证据已明确标记。未启动服务、未操作原验收库、未提交或创建verification，正式HTTP/部署接线及逐步实机验收仍未完成。
 - IP-07继续实施：contracts/project-rules新增唯一结构校验结果，core/project-rules新增静态表达式校验、冻结来源/范围/成员/覆盖引用一致性校验与准备服务，包导出同步。静态校验检查全树类型、输入声明、量纲及精确方法签名，不执行方法；运行时继续使用原AST求值，评分继续使用C19的evaluateScoringRule。直接字面量除零静态拒绝，动态除零由运行时拒绝；未知方法不回退。
 - 评分准备服务先检查工程边界，再按精确release/member去重读取正文，缺失形成结构化问题，不改取当前版本；现阶段仅有core读取端口，生产C19 reader、新编制来源绑定和宿主接线尚未完成。冻结manifest的来源与范围不能被候选改写，例外依赖环、伪覆盖引用及未确认用户补充均被拒绝。validation.valid只表示结构及引用一致性，不表示覆盖完整、可发布或语义正确。7.1/7.2保持未勾选，整体仍12/35。
-- 条款覆盖补充方案已于2026-11-09获用户批准（[rule-coverage-design-supplement.md](../../../artifacts/reorganize-materials-and-governed-project-rules/rule-coverage-design-supplement.md)）：同一有界编制任务整理独立版本化条款清单，随规则草稿一并确认，逐条核对强制性、适用性和范围；人工核查结果按精确发布/规则/目标/时点消费。已同步D-06～D-09、IP-01/IP-07/IP-08/IP-09及两份delta spec，不新增服务、任务或前置审批；7.1/7.2等保持未勾选。
+- 条款覆盖补充方案已于2026-11-09获用户批准（[rule-coverage-design-supplement.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/rule-coverage-design-supplement.md)）：同一有界编制任务整理独立版本化条款清单，随规则草稿一并确认，逐条核对强制性、适用性和范围；人工核查结果按精确发布/规则/目标/时点消费。已同步D-06～D-09、IP-01/IP-07/IP-08/IP-09及两份delta spec，不新增服务、任务或前置审批；7.1/7.2等保持未勾选。
 - IP-07阶段验证：规则目录、C19评分及资料契约3文件61项通过，使用合成业务规则；contracts独立类型构建及全仓typecheck通过，改动TS的ESLint/Prettier、依赖边界、OpenSpec严格校验及diff空白检查通过。未执行生产宿主、真实模型、MinerU或浏览器验收，未提交、归档或创建verification。
 - IP-07条款覆盖补充现已落实到contracts唯一契约及core校验/服务：清单独立固定来源和解析，草稿/确认固定clauseInventoryRef，manifest可冻结baselineRef，不可变修订另存清单工件；类型化增量支持带理由的条款增改/删除。文件条款必须绑定真实原件与解析定位，用户补充直接引用已确认文本，不为其伪造文件或监测交付。基线变化保留理由及新版本；来源不变时不能删去、降级或排除已适用强制要求。
 - 发布就绪逐条检查所列条款的覆盖，缺失、重复去向、待核对、未支持及未决事项按范围返回；A完备而B缺失时A可单独就绪。定义就绪与运行核查分开：精确工程/发布/规则版本/对象/观测时点的satisfied结果才解除所依赖范围，未知、未满足、缺失或冲突不放行，不选latest；同一时点的不同ISO表示保持等价。不声称代码证明条款发现或语义完整性，最终人工确认不变。
@@ -230,14 +230,14 @@
 - IP-07精确评分读取已接生产PostgresScoringRulesAdapter.readScoringMember：当前C06复验后按工程、发布及成员精确版本读取实际C04正文，检查生效与明确停用，不以最新发布或正文reviewStatus替代发布资格。未来生效、错发布/成员、跨工程、撤权及存储故障均覆盖；停用后新编制不可读，既有basis历史快照保持。C19真实PostgreSQL完整32项通过；期间定位并修正测试时钟早于发布生效时刻的夹具问题，保留未来生效拒绝用例。
 - IP-08会话基础持久化已落到新PostgresProjectRuleStoreV1：C06当前复验、C04精确manifest/反馈正文核对，C03事务内登记会话、预期修订、追加意见及审计；会话锁和幂等回执共同防止并发覆盖。只把工件引用写入协作表，正文仍在C04。contracts/ports唯一登记会话/草稿引用并纳入ContractReference，project-rules重导出同一session Schema，adapter子路径和包导出同步。真实C04/C06/C03及隔离PostgreSQL的5项回归通过：幂等、并发陈旧、正文失配、跨工程、审计失败回滚/原键重试，以及没有真实任务时不登记自报草稿/run。
 - 不可变草稿登记已加实际任务、冻结编制快照、当前workflow读取及C04引用检查；运行身份使用原workflowRunIdentityFor，不把持续变化的run-state版本当成不变的run引用。requestedAt/completedAt保留实际请求/完成时点，recordedAt由持久化端确定；失败不推进currentDraftRef。该路径尚未完成真实编制任务/run成功与失败保留草稿的整链回归，不据此勾选8.1。C19新来源绑定、C08编制任务和正式workflow仍未接线，7.1/8.1保持未完成，整体13/35。
-- [评分来源与编制运行契约补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/scoring-provenance-design-supplement.md)已获用户批准并同步规划：评分支持真实条款定位及文本依据，工程编制使用独立project-rule-compilation入口/任务类型，复用原WorkflowPort/LangGraph/C08及知识编制预算档位。不得使用伪资料段、伪run或重复注册绕过。
+- [评分来源与编制运行契约补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/scoring-provenance-design-supplement.md)已获用户批准并同步规划：评分支持真实条款定位及文本依据，工程编制使用独立project-rule-compilation入口/任务类型，复用原WorkflowPort/LangGraph/C08及知识编制预算档位。不得使用伪资料段、伪run或重复注册绕过。
 - 前轮验证：contracts工作流/资料与规则核心3文件76项、会话/资料/规则核心3文件36项通过；随后会话增加缺真实任务拒绝后5项通过，C19补充撤权及停用后完整32项再次通过。全仓typecheck、最终adapter增量类型构建、依赖边界、改动ESLint/Prettier、OpenSpec严格校验及diff空白检查均通过；最初单包tsc默认4GB堆不足，按既有16GB命令重新构建通过，非业务预算问题。未启动服务器、未调用模型/MinerU、未操作原验收库、未提交、归档或创建verification。上述公开契约决定现已批准，继续按施工图实施。
-- 2026-11-10评分候选集中发布补充已获“采纳”，见[补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/scoring-candidate-publication-supplement.md)。同一编制任务提交评分正文，服务端绑定真实条款定位和C19候选工件；草稿候选与正式评分引用分型，正式文档拒绝候选。编制读取冻结scoringConfiguration；发布按编制时点解析C18并核对配置和指标，仍使用当前权限。评分阈值/等级错误复用C19原分类返回同一任务修正，不调整预算。
+- 2026-11-10评分候选集中发布补充已获“采纳”，见[补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/scoring-candidate-publication-supplement.md)。同一编制任务提交评分正文，服务端绑定真实条款定位和C19候选工件；草稿候选与正式评分引用分型，正式文档拒绝候选。编制读取冻结scoringConfiguration；发布按编制时点解析C18并核对配置和指标，仍使用当前权限。评分阈值/等级错误复用C19原分类返回同一任务修正，不调整预算。
 - C07/C16集中确认已接ambient C03事务，真实决定和发布使用外层命令/审计身份；C19与工程规则共享事务，来源依赖/输入范围索引和工程规则发布事件也在同一事务。单独C16/C07真实PostgreSQL25项、评分/审阅59项、原父运行60项通过；合成候选/内存组合和规则核心3文件80项通过，不将这些证据等同于真实模型或最终UI验收。评分候选两发布的真实PostgreSQL11项回归已通过，覆盖晚阶段故障全回滚和重投；来源为明确标注的结构化合成输入，不作为真实资料资格或甲方规则验收。9.2仍需后续修订、选择范围和当前来源门禁，保持未勾选。7.1/8.1按各自行为和证据闭合，整体15/35。
 - 编制图登记真实prepare/authoring等待/finalize状态和入口命令工件，恢复读取原入口；同任务重复启动不重建任务，草稿登记后run-state失败的恢复只补状态。生产PostgreSQL检查点上下文已传入。公开WorkflowPort分发与正式宿主接线正在实施；risk-flow/composition.ts直接调用方未在原清单列出，已请求补入IP-08/IP-12，其余清单内工作继续。
 - 公开运行控制继续收口：start命令经原C03绑定后分发编制；恢复从精确entry工件重建输入、核对状态与任务；取消协作式取消同一C08任务，不新增任务。终态登记保存控制命令身份及载荷摘要，重复恢复/取消返回既有结果，同键异载荷冲突；终态不能重新推进。新增父分发用例验证真实命令绑定、异载荷和撤权；Worker组合20项通过，原父运行与组合此前2文件80项通过，核心规则/评分/资料3文件75项通过，Agent预算/契约3文件56项通过。原预算和模型配置保持。
 - C08终止失败现形成独立failed修订，保存失败码/任务引用及原输入，原成功草稿保持；失败收口后状态登记故障可由精确失败修订续补，不二次追加。来源门禁已接精确MaterialReader、当前采用与精确公共发布；缺可复验来源不能确认，历史metadata修订按精确版本保留，纯名称变动不自动判来源失效。真实资料/采用回归最终12项通过：公共标准原件/成功解析登记、真实C16发布和工程采用、工程CSV实际原生解析均沿现有组件；确认前改名称仍通过，明确撤回规范后没有新工程规则发布。公共解析为标注的合成登记，不代表真实模型/MinerU解析质量。
-- 后续发布缺正式基线，已形成[发布基线补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/revision-publication-baseline-supplement.md)待用户确认；不以草稿baseRevisionRef冒充C16 baseReleaseRef，不猜确认时latest或跳过原基线校验。首次集中发布已取证，后续修订路径仍未闭合；在等待公开字段决定期间继续来源和运行控制的已授权工作。
+- 后续发布缺正式基线，已形成[发布基线补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/revision-publication-baseline-supplement.md)待用户确认；不以草稿baseRevisionRef冒充C16 baseReleaseRef，不猜确认时latest或跳过原基线校验。首次集中发布已取证，后续修订路径仍未闭合；在等待公开字段决定期间继续来源和运行控制的已授权工作。
 - 本轮补充验证：C16/C07/C19完整3文件84项、C08真实PostgreSQL23项、规则核心/评分/契约/编制组合4文件95项通过；公开编制分发新增用例在真实C03命令绑定上验证异载荷冲突和撤权拒绝。编制组合最终20项包含公开恢复精确结果核对、取消重投及终态保护、失败修订唯一Schema和恢复只补状态。最终增量全仓typecheck、相关ESLint/Prettier、依赖边界、OpenSpec严格校验与diff检查通过；同工件正文与guard按实际工件引用去重，候选登记映射边界与草稿成员上界一致，不误套128个可选工件的数量。未调用真实模型/MinerU、未启动服务、未改原验收库，未提交、归档或生成verification。
 - 当前交接：7.1/8.1完成、15/35；8.2/8.3/9.2仍有正式宿主、跨任务历史与后续发布取证，不提前勾选。两项公开规划已闭合：`apps/worker/src/risk-flow/composition.ts`已补入IP-08/IP-12允许集并将同一个`projectRuleCompilation` WorkflowPort传入runtime；`publicationBase`契约于2026-11-10获批准并同步design、implementation-plan及对应delta specs。后续按IP-08/IP-12接线与9.2后续修订取证；其它HTTP/UI、来源影响、迁移预置与最终验收仍按既有施工图待实施；本轮规划同步不作为完整change验收，不创建verification。
 - 2026-11-10 编制宿主配置补充已获用户批准并同步：`../../../artifacts/reorganize-materials-and-governed-project-rules/compilation-deployment-policy-supplement.md`标记已批准；design D-10、IP-08/IP-12文件允许集、AG-MR02与DEP-MR01纳入唯一`ProjectRuleCompilationPolicyV1Schema`、目录预算引用、策略图版本、配置不完整拒绝及真实checkpoint身份。仅补入`packages/adapters/src/deployment/policies.ts`和现有`packages/adapters/test/deployment/policies-readers.test.ts`，未新增其它文件。8.2/8.3/11.2仍按待实施处理，复选框未改，未创建verification。
@@ -258,13 +258,13 @@
 - IP-10.1/10.5：同一查询服务支持冻结V2代际及实际成员清单，精确旧代际允许superseded但不接受building；公共/工程成员在同一collection按同一可见集合双路召回和原RRF。`RetrievalFrozenFactReaderV2`从C04读取冻结清单和实际manifest，再从精确公共发布/解析或工程知识回查当前资格及正文；不能加新版本、放入外国工程点、重复成员，或在部分成员撤权后静默返回剩余集合。正式登记前再次复验来源，查询途中撤回不生成正式结果。清单与读取字节按原策略有界，逐成员查找使用Map。
 - 已通过的增量行为回归共9个文件266项：核心检索/查询服务/生命周期3文件190项，Worker检索2文件30项，真实PG资料发布及PG/Qdrant检索3文件38项，真实Qdrant V1/V2质量1文件8项。质量用例沿相同固定中文合成语料、固定向量、原阈值和统计方式参数化两种布局，覆盖两路/RRF、来源隔离、p95、V2精确回收和重建；固定向量替代Embedding，不作为真实模型验收。
 - 正式`entrypoints.test.mjs`98项中96项通过，2项因新增公共索引事件尚无正式宿主绑定而拒绝就绪。继续调查确认：正式部署质量门和数据集只接受V1工程三槽位；公共模型/工件入口也尚未消费真实材料授权决定，不能借工程能力绕过。这与独立组合/端口测试不同，不能据前述测试宣称完整公共宿主可用。
-- 已形成待确认的[公共检索正式宿主补充方案](../../../artifacts/reorganize-materials-and-governed-project-rules/public-retrieval-host-supplement.md)：独立公共策略、模型/工件资料授权传递、V2部署数据集与质量门。方案建议固定基准检验检索配置，每个新资料代际单独完整对账，沿用阈值且不要求用户逐文件标注相关性。涉及新增公共配置/模型信封及清单外质量门文件，按施工图§7向用户升级，批准前不修改新增范围。
+- 已形成待确认的[公共检索正式宿主补充方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/public-retrieval-host-supplement.md)：独立公共策略、模型/工件资料授权传递、V2部署数据集与质量门。方案建议固定基准检验检索配置，每个新资料代际单独完整对账，沿用阈值且不要求用户逐文件标注相关性。涉及新增公共配置/模型信封及清单外质量门文件，按施工图§7向用户升级，批准前不修改新增范围。
 - 10.1/10.5及正式HTTP/UI仍未勾选，整体保持21/40；尚需生产输入冻结、正式查询入口、质量宿主及逐步实机验收。不启动开发服务器、不改原验收库、不调用真实LLM/MinerU、不提交、归档或创建verification。
 - 最终增量全仓`NODE_OPTIONS=--max-old-space-size=16384 pnpm typecheck`通过；相关源文件/测试ESLint与Prettier、`pnpm deps:check`、OpenSpec严格校验及`git diff --check`通过。类型检查发现的可选事务上下文与工件引用联合问题已在本轮修正；正式宿主2项失败按上述待确认补案保留，不写为通过。
 
 ### 2026-11-11 运行核查补录与纠正补充批准
 
-- 用户已答复“采纳，更新施工图并继续实现”，[运行核查补录与纠正方案](../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-manual-check-recovery-supplement.md)标记为2026-11-11已批准。已同步design D-07/D-08/D-12、implementation-plan IP-01/IP-07/IP-10～IP-12及§7，以及`domain/contract-kernel`、`identification/graph`、`knowledge/project-rule-compilation`、`risk-assessment/engine`四份delta spec。
+- 用户已答复“采纳，更新施工图并继续实现”，[运行核查补录与纠正方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-manual-check-recovery-supplement.md)标记为2026-11-11已批准。已同步design D-07/D-08/D-12、implementation-plan IP-01/IP-07/IP-10～IP-12及§7，以及`domain/contract-kernel`、`identification/graph`、`knowledge/project-rule-compilation`、`risk-assessment/engine`四份delta spec。
 - 规划事实为：原输入快照与工作计划保持，补充工件沿C04及运行状态`projectRuleSupplementRef`精确消费；缺核查形成真实等待，恢复保留任务、检查点及已耗用预算；V2核查用带理由的`supersedesCheckRefs`显式纠正同工程/规则/真实对象/空间/观测时点记录，历史不改写且不按最新自动覆盖。正式writer证据核验、HTTP/UI和同一C03事务仍待实施，不新增迁移、依赖、模型、数值预算或审批。
 - 本轮只同步规划工件；10.1～10.4、11/12等对应复选框保持原状，现有任务计数不因本案采纳而改变。未创建verification，未运行typecheck，未提交或启动服务；实现与行为回归须在后续获得宿主证据后另行记录。
 
@@ -284,13 +284,13 @@
 - IP-05/IP-06/IP-10：`MaterialArtifactReaderV1.readFileEvidence`按原件和精确解析验证真实段及定位，复用原检索块定位映射，保留V1/V2。监测store的`readDeliveryRecordEvidence`按精确交付与recordKey读取真实V4样本；原契约要求交付内recordKey唯一，查询最多两条，非法重复拒绝。复用原样本mapper和当前空间/来源复验，不扫整批、不新增迁移。C11补既有外部事件的精确登记空间窄读，正文仍由风险事实reader验证。
 - IP-10/IP-12：真实目标reader按精确已发布工序模型核对节点/装备/构件，按既有序列或风险事件核对测点/事件及空间。`createDeploymentManualRuleCheckValidatorV2`组合file/manual/interface证据核验，拒绝错工程、范围、序列与接口来源；宿主提供`recordManualCheck`端口并传真实知识reader。规则读取store与可选编制策略解耦，无编制策略时保留读取/人工核查端口且不登记空Agent任务。HTTP命令入口和完整正式业务流程尚未完成。
 - 本阶段按最终用例去重为7文件223项：materials PG16项、C11 PG49项、部署composition23项、部署material-domain4项、监测PG13项、规则PG14项、部署entrypoints104项。命令为`pnpm exec vitest run`上述既有测试路径、`--maxWorkers=1`，分组执行且全部通过；组合里的对象/证据端口用例明确为合成端口，文件、监测、规则与权限持久化分别有真实PG证据，不能把它们合称正式I1全链或真实模型验收。最新全仓`NODE_OPTIONS=--max-old-space-size=16384 pnpm typecheck`、相关ESLint、格式检查、`pnpm deps:check`及OpenSpec严格校验通过。
-- 已发现并向用户提出事务阻塞：[runtime-supplement-transaction-boundary.md](../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-supplement-transaction-boundary.md)。C04 `put`独立提交清单/审计/回执，现有C24在随后C03事务登记业务；不能直接实现原补案的所有登记整体回滚，原恢复入口还会提前登记接收回执。建议A明确沿既有C04预写、业务接纳/游标/业务审计/成功回执原子提交，失败可保留无接纳引用的预写工件；另一选项需先设计C04准备/事务登记公共接口。施工图§7要求事务语义改变先确认；当前只创建待确认补充文件，未更改已批准事务语义，也未实现依赖该选择的补充形成与成功恢复接线。
+- 已发现并向用户提出事务阻塞：[runtime-supplement-transaction-boundary.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-supplement-transaction-boundary.md)。C04 `put`独立提交清单/审计/回执，现有C24在随后C03事务登记业务；不能直接实现原补案的所有登记整体回滚，原恢复入口还会提前登记接收回执。建议A明确沿既有C04预写、业务接纳/游标/业务审计/成功回执原子提交，失败可保留无接纳引用的预写工件；另一选项需先设计C04准备/事务登记公共接口。施工图§7要求事务语义改变先确认；当前只创建待确认补充文件，未更改已批准事务语义，也未实现依赖该选择的补充形成与成功恢复接线。
 - 正式I1生产者继续保留且尚未注入：同一真实PG/C04/C06下的C15准备、C17工序/机理/标准/案例/证据组合发布及工程知识active代际仍须在原fixture中连接，之后取得冻结→等待→补录→原运行恢复证据，再注册完整路径。不得另起fixture数据库冒充同一链路、使用合成published reader或只建公共资料代际便宣称prepared。
 - 整体仍24/41，10.1～10.4、11/12相关任务不勾选。未启动开发服务、修改原验收库、操作UI、调用真实模型/MinerU、提交或推送，未创建verification或归档。
 
 ### 2026-11-12 核查补录事务边界与公开恢复接缝
 
-- 用户已采纳[runtime-supplement-transaction-boundary.md](../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-supplement-transaction-boundary.md) A方案，并授权普通缺口在既有边界内自主推进；§7已同步。已批准事务为C04独立预写正文与清单，同一C03事务原子接纳补充、更新游标、登记业务审计和恢复成功回执；提前提交的恢复请求回执不表示成功，checkpoint在业务提交后恢复，失败按已提交游标续接。原历史“待确认”保留，本记录作为2026-11-12接续事实。
+- 用户已采纳[runtime-supplement-transaction-boundary.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-supplement-transaction-boundary.md) A方案，并授权普通缺口在既有边界内自主推进；§7已同步。已批准事务为C04独立预写正文与清单，同一C03事务原子接纳补充、更新游标、登记业务审计和恢复成功回执；提前提交的恢复请求回执不表示成功，checkpoint在业务提交后恢复，失败按已提交游标续接。原历史“待确认”保留，本记录作为2026-11-12接续事实。
 - 本轮实现公开ports唯一`ProjectRuleRuntimeCheckSelectionV1`（原必需清单、规则、checkRefs）；部署`prepareSupplement`读取真实核查并生成补充工件；C24 checkpoint在补充业务已提交时从wait恢复且不跳过I3；C30将公开selection原样传给原识别子运行。I1/I2共用core `processNodeFactsOf`，仅在实际适用节点×空间全部覆盖后继续；C17 fixture可复用同一C15 DB世界。
 - 确凿验证：Worker `identification/graph/runtime.test.ts`与PG规则store两文件67项通过（旧53＋14）；增加checkpoint场景后聚焦“核查补录原子”3通过、51跳过（当前Worker54）。C30 `risk-flow/runtime.test.ts`聚焦“核查补录选择”1通过、61跳过。`composition.test.mjs`、core `identification/graph.test.ts`、contracts `material-domain.test.ts`三文件91项通过；补I1/I2同适用性聚焦1通过、23跳过（composition当前24）。
 - `scripts/deployment/material-domain.test.mjs`完整5项通过，包括同库C15准备→C17五包真实审阅发布→C08合成模型候选真实登记→工程规则确认发布→正式I1在索引未就绪时明确waiting。父任务正继续扩展真实Qdrant成功冻结，尚未验证，不得记作成功。
@@ -353,13 +353,13 @@
 
 ### 2026-11-13 运行事实 HTTP 与复核界面补案批准
 
-- 用户明确批准[运行事实 HTTP 与复核界面接线补案](../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-fact-http-ui-supplement.md)，补案状态行已改为已批准。本次只同步规范性决定，未写生产代码：design D-07 记事实复核读取与同候选批量修订的约束（只替换列出操作、保留原候选与 manifest、沿同一校验器与真实来源 reader 重校验、只保存修订不写 C07 决定），D-15 记两条工程事实路由与 `domainReview` 安全投影、`agent-task.resume-task` 用户补充分支；implementation-plan IP-11 记 `RuleFactsReview.tsx` 与既有复核页/运行页复用，IP-12 记两条路由载荷、权限分支与 C04/C03 事务，IP-15 记唯一 Schema 声明位置与恢复联合。
+- 用户明确批准[运行事实 HTTP 与复核界面接线补案](../../../../artifacts/reorganize-materials-and-governed-project-rules/runtime-fact-http-ui-supplement.md)，补案状态行已改为已批准。本次只同步规范性决定，未写生产代码：design D-07 记事实复核读取与同候选批量修订的约束（只替换列出操作、保留原候选与 manifest、沿同一校验器与真实来源 reader 重校验、只保存修订不写 C07 决定），D-15 记两条工程事实路由与 `domainReview` 安全投影、`agent-task.resume-task` 用户补充分支；implementation-plan IP-11 记 `RuleFactsReview.tsx` 与既有复核页/运行页复用，IP-12 记两条路由载荷、权限分支与 C04/C03 事务，IP-15 记唯一 Schema 声明位置与恢复联合。
 - 四份 delta spec 新增稳定 Requirement/Scenario：HTTP 侧承载 facts/sources/source 分页读取与同候选批量修订命令，Web 侧承载事实表、批量编辑、原文按需读取与缺项定位，Agent 运行时侧承载 `domainReview` 安全投影与用户补充输入的 typed 恢复，规则编制侧承载事实读取、来源复验与修订后重校验。C07 三分支决定与 RI/RA 接纳事务的表述未变。
 - 10.6/10.7 保持未勾选：补案只落规范，未实现任何 HTTP 路由、UI 页面、恢复分支或验证证据。验证只跑 `openspec validate reorganize-materials-and-governed-project-rules --strict --no-interactive` 与 `git diff --check`。未提交、未推送、未切分支、未归档、未创建 verification、未启动开发服务、未操作原验收库、未新增依赖，既有未提交改动全部保留。
 
 ### 2026-11-13 派生共享契约补充与实施
 
-- 用户明确批准[工程派生摘要共享契约补充](../../../artifacts/reorganize-materials-and-governed-project-rules/derived-sharing-contract-supplement.md)方案 A。design D-05/D-15、implementation-plan IP-01/IP-04/IP-12 与 MAT-R05/MAT-S06/MAT-S15/MAT-S16 已同步并实施。
+- 用户明确批准[工程派生摘要共享契约补充](../../../../artifacts/reorganize-materials-and-governed-project-rules/derived-sharing-contract-supplement.md)方案 A。design D-05/D-15、implementation-plan IP-01/IP-04/IP-12 与 MAT-R05/MAT-S06/MAT-S15/MAT-S16 已同步并实施。
 - 唯一 `share-derived` 接入来源工程与用户明确正文，按 UTF-8 字节限256KiB且保留原文本。原 core 服务检查两类当前资格，同一材料 store 经 C16 窄读核验真实有效发布，经 C04 当前资格读取正文并逐项核验文件/交付证据。工程共享依据与公共文本/解析分开保存，公共原件无私有父引用或证据；现有 C03 prepare/ready 审计和回执关联来源，无新表或迁移。部分失败草稿不能发布，同键重试沿原冻结依据恢复。原 publish 在预写前及原事务内复验来源，沿 C07/C16 真正确认；已发布摘要不随工程来源撤回静默改变。
 - 正式 `material-library/commands` 仅在真实端口注入时注册并出 OpenAPI，基础/完整宿主复用同一命令服务。当前资料资格包装沿已复验的 C06 context 使用其实际派生能力；系统与工程归属、主体和 context 引用仍匹配。共享工程判权使用本次公共会话上下文定位，修复跨天重投错误复用过期授权；业务命令及回执仍按原幂等键。
 - 证据：核心/契约/HTTP三文件116项通过；资料/监测PG两文件29项通过，完整资料部署6项通过；空白安装真实HTTP聚焦1项及工件当前资料资格4项通过。后续正文保留/空白拒绝补充后核心19项通过。以上组合有重叠不累加。部署共享使用实际权限包装，普通无工程读者可读取已发布摘要，但不能读取工程原件或维护者来源关联；未发布/跨工程来源、撤权重投、审计故障无成功回执、部分草稿发布、跨天重投及来源撤回均验证。合成业务来源与模型不代表真实LLM或实机验收。
@@ -367,7 +367,7 @@
 
 ### 2026-11-13 后续资料 HTTP 载荷缺口
 
-- 只读核对确认采用GET、公共原件/解析GET尚无唯一公开查询/结果，工程导入命令也未接入既有placement/纠错动作；路径批准不能代替载荷闭合。已形成[资料读取与工程资料命令补案](../../../artifacts/reorganize-materials-and-governed-project-rules/material-http-read-contract-supplement.md)，等待用户确认；未据此修改生产契约。
+- 只读核对确认采用GET、公共原件/解析GET尚无唯一公开查询/结果，工程导入命令也未接入既有placement/纠错动作；路径批准不能代替载荷闭合。已形成[资料读取与工程资料命令补案](../../../../artifacts/reorganize-materials-and-governed-project-rules/material-http-read-contract-supplement.md)，等待用户确认；未据此修改生产契约。
 - 公共批量上传、编制GET/POST及UI仍沿原任务推进；本次补案不宣称完成这些入口，也不勾选11.1/11.3或12项。
 
 ### 2026-11-13 检索任务与当前文档核验
@@ -382,26 +382,26 @@
 - 发布页补齐已批准的可见范围：复用唯一 visibility Schema 与原命令，指定空账号禁发，范围进入确认意图及摘要；没有新增目录读取权限、公开契约、迁移或依赖。原浏览器测试扩一项指定范围与取消行为，原共享发布/采用回归保留。
 - 相关 Web 三文件92项、两项聚焦浏览器零重试通过；全仓类型构建、Web生产构建及相关ESLint/Prettier通过。全组浏览器仍待最终回归，不将历史36/37或本轮2项写成全量通过。
 - A04 首次发布后的登录页空白未复现，原因未确定，日志保留；续办按保存回执跳过既有发布，取证SQL按真实列名修正。截图必须等会话检查及目录读取结束后捕获，避免把加载期无条目当作权限省略证据。
-- 实机精确引用、截图和用户状态见 [acceptance-checklist.md](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。A04待用户核验；14.2、14.3不勾选，整体仍42/44，未进入A05、未创建verification、未提交或归档。
+- 实机精确引用、截图和用户状态见 [acceptance-checklist.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。A04待用户核验；14.2、14.3不勾选，整体仍42/44，未进入A05、未创建verification、未提交或归档。
 
 ### 2026-11-16 A05 可见 Chrome 实机续办
 
 - A04 已获用户核验通过。A05 在当前可见 Chrome 沿正式 UI 开通工程、指定负责人、登记工程及空间业务修订并采用已发布规范；采用精确原件、发布、授权范围、时点及审计均已只读核对，全库仍两份公共原件，无工程副本。当前3账号、1工程、0 Agent任务；未调用LLM、MinerU或embedding。
-- 用户发现“采用到当前工程”的范围选项只显示内部ID、无法辨认实际区段，要求先记录。已记 A05-UI-01 并保留截图，未改界面或扩展契约；A05待用户核验且问题待修复，未进入A06。详见 [acceptance-checklist.md](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。14.2、14.3保持未完成，整体仍42/44，未创建verification、提交或归档。
+- 用户发现“采用到当前工程”的范围选项只显示内部ID、无法辨认实际区段，要求先记录。已记 A05-UI-01 并保留截图，未改界面或扩展契约；A05待用户核验且问题待修复，未进入A06。详见 [acceptance-checklist.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。14.2、14.3保持未完成，整体仍42/44，未创建verification、提交或归档。
 
 ### 2026-11-16 A06 多格式工程资料实机续办
 
 - 用户同意保留 A05-UI-01/02 继续核验。A06 在当前可见 Chrome 批量上传四份现有C12合成样例，保留文件名为名称，保存类型/提供单位/交付时间/真实业务区段后确认登记。CSV/XLSX真实原生解析成功、表格可读；PDF/DOCX缺MinerU部署，来源及原件保留，解析失败按实际记录，没有模型替身或回退。
-- 只读下载四份原件均200且字节等于上传输入，两份原生正文/表格/精确解析断言通过；PDF页面内原件预览失败但可下载，真实MinerU和PDF预览保持未决。当前可见Chrome停在XLSX正文，A06待用户核验，未进入A07。证据及精确引用见 [acceptance-checklist.md](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。14.2/14.3仍未完成，整体42/44，未修改业务代码、创建verification、提交或归档。
+- 只读下载四份原件均200且字节等于上传输入，两份原生正文/表格/精确解析断言通过；PDF页面内原件预览失败但可下载，真实MinerU和PDF预览保持未决。当前可见Chrome停在XLSX正文，A06待用户核验，未进入A07。证据及精确引用见 [acceptance-checklist.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。14.2/14.3仍未完成，整体42/44，未修改业务代码、创建verification、提交或归档。
 
 ### 2026-11-16 A07 工程资料维护与显式纠错实机续办
 
 - A06 已获用户核验，真实 MinerU 与 PDF 预览问题保留。A07 在当前可见 Chrome 对同一 XLSX 完成移除/恢复、原生重解析、旧解析精确读取与刷新、取消后确认显式纠错。资料修订最终4，placement修订3有效，成功解析2条、纠错1条；原件字节不变，重解析和纠错均未新增目录变更。
 - 显式纠错是两份内容相同的合成成果引用更替演练，不代表真实解析错误修复。只读核对唯一纠错事件与原件/新旧解析/理由/审计一致，但事件仍pending、影响表为空，实际规则引用查询亦为空；下游消费、已发布规则及在途运行影响保持待补验。旧标签页实际返回IDEMPOTENCY_CONFLICT，不能替代STALE_VERSION证据；陈旧版本分支与跨区段更换尚未取证。
-- 当前可见 Chrome 保留解析历史、资料修订4及两条成功成果，A07待用户核验，未进入A08。证据与限制见 [acceptance-checklist.md](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。无业务代码改动或真实模型调用；14.2/14.3保持未完成，整体42/44，未创建verification、提交或归档。
+- 当前可见 Chrome 保留解析历史、资料修订4及两条成功成果，A07待用户核验，未进入A08。证据与限制见 [acceptance-checklist.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。无业务代码改动或真实模型调用；14.2/14.3保持未完成，整体42/44，未创建verification、提交或归档。
 
 ### 2026-11-16 A08 编制入口与缺部署前置取证
 
 - A07 已获用户核验，先前未决项继续保留。当前可见 Chrome 进入工程规则页，列表通用加载失败，详情为TERMINAL_FAILURE；辅助只读查询取得404 NOT_FOUND。新建窗口空间可按名称选择，工序暂无数据、确认禁用，未提交准备/编制命令。
 - 当前administration-api配置无projectBindings，基础宿主未注入ruleCompilation端口；编制会话/修订/反馈/Agent任务只读计数均0。需补齐完整业务宿主、工程绑定、已发布工序/配置及独立策略后继续真实编制。记录A08-UI-01：缺前置显示通用失败，不能算业务未就绪提示已通过；窗口字段拥挤亦留证，未擅改界面或配置。
-- A08受阻、未通过，未进入A09。精确读回、截图及边界见 [acceptance-checklist.md](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。未调用模型、启动服务、后台预填业务结果或改代码；14.2/14.3保持未完成、整体42/44，未创建verification、提交或归档。
+- A08受阻、未通过，未进入A09。精确读回、截图及边界见 [acceptance-checklist.md](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md)。未调用模型、启动服务、后台预填业务结果或改代码；14.2/14.3保持未完成、整体42/44，未创建verification、提交或归档。

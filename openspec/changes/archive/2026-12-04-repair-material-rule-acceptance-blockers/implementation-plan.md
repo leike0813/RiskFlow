@@ -6,7 +6,7 @@
 
 - HEAD：`38401fcb364aa415a7b41f708febdc228db96aa5`；实际施工输入还包括当前父 change 未提交实现。正式实施前重新核对工作区、计划符号及批准设计；没有已审阅检查点不能派到新 worktree。本文不授权提交。
 - 直接依赖：`reorganize-materials-and-governed-project-rules` 的已实现材料目录/采用/编制/影响契约、D-05/D-09/D-15/D-19及相关补案；已归档主规格按本 change 四份 delta 路径读取。原change仍42/44，不转移未完成任务。
-- 以本 change `design.md` D-01～D-12及[问题清单](../../../artifacts/repair-material-rule-acceptance-blockers/issues.md)为修复范围；方案及两份接续补案已批准，按实际证据推进。外部端点、秘密、基础包及固定实现检查点分别列为执行输入，不以工件存在判断业务就绪。
+- 以本 change `design.md` D-01～D-12及[问题清单](../../../../artifacts/repair-material-rule-acceptance-blockers/issues.md)为修复范围；方案及两份接续补案已批准，按实际证据推进。外部端点、秘密、基础包及固定实现检查点分别列为执行输入，不以工件存在判断业务就绪。
 
 ## 2. 复用与接缝
 
@@ -89,11 +89,11 @@
 
 ## 9. IP-04 已批准的治理准备补案
 
-2026-11-16用户已批准[治理准备补案A](../../../artifacts/repair-material-rule-acceptance-blockers/governance-preparation-supplement.md)。将其中部署Schema、共享治理准备组合、start接线、识别组合按需抽取及既有部署测试文件追加到IP-04允许集；按补案字段、调用顺序与验证约束施工。IP-04/实机A08在真实部署与治理/编制前保持未完成。
+2026-11-16用户已批准[治理准备补案A](../../../../artifacts/repair-material-rule-acceptance-blockers/governance-preparation-supplement.md)。将其中部署Schema、共享治理准备组合、start接线、识别组合按需抽取及既有部署测试文件追加到IP-04允许集；按补案字段、调用顺序与验证约束施工。IP-04/实机A08在真实部署与治理/编制前保持未完成。
 
 ## 10. IP-03 已批准的编制名称补案
 
-2026-11-17用户在具体补案确认后回复“继续”，按 design D-13 与[编制页面业务名称补案 A](../../../artifacts/repair-material-rule-acceptance-blockers/compilation-display-labels-supplement.md)施工。该补案列明的 contracts、adapter、部署组合、Web 页面及原测试文件加入 IP-03 允许集；仅 sources 读取结果增加 sourceLabels，按当前页精确来源及当前资格投影原始文件名。补案的字段/范围与验证覆盖 RAB-U-S07，覆盖原文/反馈/取消回归，不扩大写权限或发布范围。完成前任务2.2重新保持待办，任务7.2仍须真实界面及用户核验。
+2026-11-17用户在具体补案确认后回复“继续”，按 design D-13 与[编制页面业务名称补案 A](../../../../artifacts/repair-material-rule-acceptance-blockers/compilation-display-labels-supplement.md)施工。该补案列明的 contracts、adapter、部署组合、Web 页面及原测试文件加入 IP-03 允许集；仅 sources 读取结果增加 sourceLabels，按当前页精确来源及当前资格投影原始文件名。补案的字段/范围与验证覆盖 RAB-U-S07，覆盖原文/反馈/取消回归，不扩大写权限或发布范围。完成前任务2.2重新保持待办，任务7.2仍须真实界面及用户核验。
 
 ## 11. IP-10 已批准的编制质量修订
 

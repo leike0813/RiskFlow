@@ -1,6 +1,6 @@
 ## Context
 
-以 e30cd4667138310c66793a074dad6e9c91f446d9 及已有检索工作区为基线，验收实例 material-rules-20261119-wEG6ZR。完整设计及每项通过条件见[已批准方案](../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)。
+以 e30cd4667138310c66793a074dad6e9c91f446d9 及已有检索工作区为基线，验收实例 material-rules-20261119-wEG6ZR。完整设计及每项通过条件见[已批准方案](../../../../artifacts/reorganize-materials-and-governed-project-rules/self-check-repair-plan-2026-12-02.md)。
 
 ## Decisions
 

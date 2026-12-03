@@ -25,7 +25,7 @@
 
 ## 基线与执行状态
 
-HEAD：`38401fcb364aa415a7b41f708febdc228db96aa5`。当前工作区包含父 change 未提交实现，不能以HEAD作干净、独立的可重建实现检查点。规划工件位于[新change](../../openspec/changes/repair-material-rule-acceptance-blockers/proposal.md)。
+HEAD：`38401fcb364aa415a7b41f708febdc228db96aa5`。当前工作区包含父 change 未提交实现，不能以HEAD作干净、独立的可重建实现检查点。规划工件位于[新change](../../openspec/changes/archive/2026-12-04-repair-material-rule-acceptance-blockers/proposal.md)。
 
 每项复验追加：代码/配置版本、复现命令和实际输出、安全截图/trace、修复路径、自动化验证、真实服务与合成输入边界、用户核验、剩余限制。不勾父change任务。
 

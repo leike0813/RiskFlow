@@ -270,8 +270,14 @@ export const makeScoringRule = (overrides?: {
 });
 
 export const makeScoringRuleSourceBinding = (overrides?: {
-  readonly sourceVersionRef?: Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }>["sourceVersionRef"];
-  readonly evidenceReferences?: Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }>["evidenceReferences"];
+  readonly sourceVersionRef?: Extract<
+    ScoringRuleSourceBindingV1,
+    { sourceVersionRef: unknown }
+  >["sourceVersionRef"];
+  readonly evidenceReferences?: Extract<
+    ScoringRuleSourceBindingV1,
+    { sourceVersionRef: unknown }
+  >["evidenceReferences"];
 }): Extract<ScoringRuleSourceBindingV1, { sourceVersionRef: unknown }> => {
   const sourceVersionRef = overrides?.sourceVersionRef ?? REAL_STANDARD_SOURCE_VERSION;
   return {

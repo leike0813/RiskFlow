@@ -20,22 +20,22 @@
 
 ## 5. 并发命令与来源影响
 
-- [ ] 5.1 实施 IP-06：共享命令身份及确认冻结重试回归，独立验证陈旧版本与幂等冲突；`pnpm exec vitest run apps/web/test/api-client-openapi.test.ts apps/web/test/confirmation.test.ts packages/adapters/test/materials/postgres-material-store.test.ts`，跨标签/跨区段实机沿IP-09补验。
-- [ ] 5.2 实施 IP-07：完整消费者沿原pending事件接续，修复经复现证实的注册/调度/事务缺陷；`pnpm exec vitest run scripts/deployment/lifecycle.test.mjs packages/adapters/test/project-rules/postgres-project-rule-store.test.ts packages/adapters/test/materials/postgres-material-store.test.ts`，实机须有实际被引用旧解析、影响及原回执，空引用不通过。
+- [x] 5.1 实施 IP-06：共享命令身份及确认冻结重试回归，独立验证陈旧版本与幂等冲突；`pnpm exec vitest run apps/web/test/api-client-openapi.test.ts apps/web/test/confirmation.test.ts packages/adapters/test/materials/postgres-material-store.test.ts`，跨标签/跨区段实机沿IP-09补验。
+- [x] 5.2 实施 IP-07：完整消费者沿原pending事件接续，修复经复现证实的注册/调度/事务缺陷；`pnpm exec vitest run scripts/deployment/lifecycle.test.mjs packages/adapters/test/project-rules/postgres-project-rule-store.test.ts packages/adapters/test/materials/postgres-material-store.test.ts`，实机须有实际被引用旧解析、影响及原回执，空引用不通过。
 
 ## 6. 登录恢复
 
-- [ ] 6.1 实施 IP-08：复现并修复账号切换白屏/认证竞态或明确未复现限制，验证正常过期安全返回；`pnpm exec vitest run apps/web/test/routing-context-actions.test.ts apps/web/test/confirmation.test.ts`，可见Chrome登录、目标与当前权限真实读回，不延长TTL或自动重放写入。
+- [x] 6.1 实施 IP-08：复现并修复账号切换白屏/认证竞态或明确未复现限制，验证正常过期安全返回；`pnpm exec vitest run apps/web/test/routing-context-actions.test.ts apps/web/test/confirmation.test.ts`，可见Chrome登录、目标与当前权限真实读回，不延长TTL或自动重放写入。
 
 ## 7. 回归与逐问题复验
 
-- [ ] 7.1 实施 IP-09：运行 `pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/engineering-workspace.spec.ts apps/web/test/browser/read-only.spec.ts`，覆盖采用/预览/身份/编制及会话；三桌面尺寸、100%/200%原生缩放记录实际结果，失败trace保留。
-- [ ] 7.2 实施 IP-09：用户当前可见Chrome逐项复验RAB-01～10和A08真实来源冻结/编制/反馈，同一步结束按D-19等用户核验；最终运行 `NODE_OPTIONS=--max-old-space-size=16384 pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm deps:check`、`openspec validate repair-material-rule-acceptance-blockers --strict --no-interactive` 与 `git diff --check`，记录原有失败及本次限制，不提前创建verification、归档或勾父任务。
-- [ ] 7.3 实施 IP-09/D-14：核对四份合成工程原件与成功解析，在持久实例沿真实模型编制首稿和反馈修订。逐条核对工程条件、量值边界、适用范围、原文追溯和缺项，留存实机读回、截图及持久备份，等待用户核验。
+- [x] 7.1 实施 IP-09：运行 `pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/engineering-workspace.spec.ts apps/web/test/browser/read-only.spec.ts`，覆盖采用/预览/身份/编制及会话；三桌面尺寸、100%/200%原生缩放记录实际结果，失败trace保留。
+- [x] 7.2 按 12 月 4 日确认的范围，以已有浏览器和实机回执完成余下页面核验。类型、lint、格式、依赖、严格规格校验及差异检查通过。
+- [x] 7.3 原四份样本完成首稿和反馈修订核对，保留两处语义偏差。采用 8.2 新样本复验及用户对新版草稿的核验结论收尾。
 
 ## 8. 工程规则编制质量复验
 
 - [x] 8.1 实施 IP-10/D-15，验证版本提示、精确证据、逐范围覆盖、可执行判定和审阅就绪。施工图 §11 的聚焦测试、浏览器回归和生产构建通过。
 - [x] 8.2 在持久实例冻结已采用的 GB 55033-2022 与五份拟真工程原件，真实 MiniMax 生成首稿和两次反馈修订。以正式选取器及求值器完成 13 个只读回放，核对条款与原文定位、缺项、跨区段和边界，保存持久备份和可见浏览器证据。用户于 2026-11-30 完成 A08-R3 草稿核验，认为规则较前一版有明显进步，希望进一步优化。
 
-任务 7.3 的原样本复验保留两处语义不符合。任务 8.2 的正式规范、B01 草稿及用户核验结论见[复验记录](../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md#a08-正式规范与工程规则编制复验2026-11-25)。A09 待发布授权。
+任务 7.3 的原样本复验保留两处语义不符合。任务 8.2 的正式规范、B01 草稿及用户核验结论见[复验记录](../../../../artifacts/reorganize-materials-and-governed-project-rules/acceptance-checklist.md#a08-正式规范与工程规则编制复验2026-11-25)。A09 待发布授权。

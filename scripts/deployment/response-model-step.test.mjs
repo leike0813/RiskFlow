@@ -26,7 +26,7 @@ import {
 import { ResponseDeviationFactV1Schema } from "../../packages/core/dist/response-lifecycle/index.js";
 
 import { createDeploymentResponseModelStepV1 } from "./composition/response-model-step.mjs";
-import {createAssessmentScoringTaskDefinition} from "../../packages/core/dist/risk-assessment/engine/index.js";
+import { createAssessmentScoringTaskDefinition } from "../../packages/core/dist/risk-assessment/engine/index.js";
 
 /** C37 D-23：宿主模型步对 C27/C29 的编排行为。端口是合成夹具，任务定义与领域正文用真实 core schema。 */
 
@@ -394,18 +394,29 @@ const setup = ({
           }),
           port: { validateIncrement: unusedPort(), finalizeIncrement: unusedPort() },
         })
-      : taskType==="assessment-scoring" ? createAssessmentScoringTaskDefinition({policy:{definitionRef:ref("definition"),toolPolicyRef:ref("tools"),incrementSchemaRef:ref("increment"),validationPolicyRef:ref("validation"),budgetPolicy},port:{validateIncrement:unusedPort(),finalizeIncrement:unusedPort()}}) : createCalibrationSuggestionTaskDefinition({
-          policy: {
-            definitionRef: ref("definition"),
-            toolPolicyRef: ref("tools"),
-            incrementSchemaRef: ref("increment"),
-            validationPolicyRef: ref("validation"),
-            budgetPolicy,
-            evidenceRequirementCount: 1,
-            maxOperations: 8,
-          },
-          port: { validateIncrement: unusedPort(), finalizeIncrement: unusedPort() },
-        });
+      : taskType === "assessment-scoring"
+        ? createAssessmentScoringTaskDefinition({
+            policy: {
+              definitionRef: ref("definition"),
+              toolPolicyRef: ref("tools"),
+              incrementSchemaRef: ref("increment"),
+              validationPolicyRef: ref("validation"),
+              budgetPolicy,
+            },
+            port: { validateIncrement: unusedPort(), finalizeIncrement: unusedPort() },
+          })
+        : createCalibrationSuggestionTaskDefinition({
+            policy: {
+              definitionRef: ref("definition"),
+              toolPolicyRef: ref("tools"),
+              incrementSchemaRef: ref("increment"),
+              validationPolicyRef: ref("validation"),
+              budgetPolicy,
+              evidenceRequirementCount: 1,
+              maxOperations: 8,
+            },
+            port: { validateIncrement: unusedPort(), finalizeIncrement: unusedPort() },
+          });
 
   const calls = {
     source: [],
@@ -469,7 +480,7 @@ const setup = ({
         return { snapshot: effectiveSnapshot, inputSnapshotRef: INPUT_SNAPSHOT_REF, document };
       },
     },
-    scoringTaskPort:{readScoringModelInput:async()=>scoringContext},
+    scoringTaskPort: { readScoringModelInput: async () => scoringContext },
     persistArtifact: async (input) => {
       calls.persist.push(input);
       return {
@@ -486,12 +497,53 @@ const setup = ({
 
 const userPayload = (rendered) => JSON.parse(rendered.messages[1].content);
 
-it("定性评分的无单位上下文可以进入生产模型步",async()=>{
-  const {step,task,definition}=setup({taskType:"assessment-scoring",scoringContext:{riskSummary:"合成围岩稳定性资料",indicators:[{name:"自稳能力",valueKind:"ordinal",rule:{judgmentRubric:{instruction:"按现场描述判断",evidenceRequirements:["现场描述"],allowNumericEstimation:false,requireReview:false,levels:[{levelId:"moderate",description:"一般",minScore:3,maxScore:4}]},scoringThresholds:[],gradeIntervals:[]}}],evidence:[{evidenceId:"E1",text:"自稳一般，需要连续支护"}]}});
-  const rendered=await step.renderModelStep(task,definition);
-  expect(userPayload(rendered).indicators[0]).toMatchObject({indicator:"I1",valueKind:"ordinal"});
+it("定性评分的无单位上下文可以进入生产模型步", async () => {
+  const { step, task, definition } = setup({
+    taskType: "assessment-scoring",
+    scoringContext: {
+      riskSummary: "合成围岩稳定性资料",
+      indicators: [
+        {
+          name: "自稳能力",
+          valueKind: "ordinal",
+          rule: {
+            judgmentRubric: {
+              instruction: "按现场描述判断",
+              evidenceRequirements: ["现场描述"],
+              allowNumericEstimation: false,
+              requireReview: false,
+              levels: [{ levelId: "moderate", description: "一般", minScore: 3, maxScore: 4 }],
+            },
+            scoringThresholds: [],
+            gradeIntervals: [],
+          },
+        },
+      ],
+      evidence: [{ evidenceId: "E1", text: "自稳一般，需要连续支护" }],
+    },
+  });
+  const rendered = await step.renderModelStep(task, definition);
+  expect(userPayload(rendered).indicators[0]).toMatchObject({
+    indicator: "I1",
+    valueKind: "ordinal",
+  });
   expect(userPayload(rendered).indicators[0]).not.toHaveProperty("canonicalUnit");
-  expect(rendered.outputSchema.safeParse({items:[{indicator:"I1",status:"scored",levelId:"moderate",baseScore:3,evidenceIds:["E1"],reason:"现场描述支持",issues:[],evidenceRequirementsCovered:[0]}]}).success).toBe(true);
+  expect(
+    rendered.outputSchema.safeParse({
+      items: [
+        {
+          indicator: "I1",
+          status: "scored",
+          levelId: "moderate",
+          baseScore: 3,
+          evidenceIds: ["E1"],
+          reason: "现场描述支持",
+          issues: [],
+          evidenceRequirementsCovered: [0],
+        },
+      ],
+    }).success,
+  ).toBe(true);
 });
 const invalidAt = (stage) => ({
   name: "AgentRuntimeError",

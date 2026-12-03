@@ -4,6 +4,7 @@
 为 RiskFlow 把 C28 已越限的不可变偏差事实转化为受约束的校准建议、人工复核结果和可继续治理但尚未发布的配置修订草案，闭合 RA-S7 且不让 Agent 或复核决定越权改写正式配置。
 
 ## Requirements
+
 ### Requirement: 校准入口只接受精确且已越限的偏差事实
 
 系统 MUST 通过 C28 公共只读接缝按工程、稳定身份和精确版本读取私有偏差事实，并在启动校准任务前验证当前 C06 授权、`thresholdExceeded=true`、处置建议、冻结评估输入、目标指标、阈值策略和证据链均闭合。系统 MUST 由该不可变事实确定性派生公共 `DeviationRecord` 的标识和首版本；相同事实不得派生不同身份，未越限、错工程、越权、缺失或不完整事实不得启动任务或创建公开记录。（RA-S7）
@@ -190,3 +191,16 @@ C29 创建的修订 MUST 保持未发布状态，并继续接受 C16 的知识�
 - **WHEN** 下游治理/证明授权被撤销，或知识修订成功后校准尾事务失败
 - **THEN** 撤权在读取/副作用前失败，尾事务可沿原命令身份重试收敛到单一草案
 - **AND** 不扩大原授权、不重复修订、不将部分成功标为完工
+
+### Requirement: CAL-MR01 校准成员变更关联工程规则修订
+
+校准形成的新评分或配置成员 MUST 保留原审核及发布，并触发其所依赖工程规则的影响记录；工程规则修订确认前不得自动替换正式运行中的成员引用。校准建议本身不能改变规则、权重、矩阵或人工决定。
+
+#### Scenario: CAL-MS01 校准发布成员后规则待修订
+- **WHEN** 获批校准发布一个被工程规则引用的评分成员新版本
+- **THEN** 旧运行保持原引用，受影响新准备明确待修订；用户确认新的工程规则版本后才使用新成员
+
+#### Scenario: CAL-MS02 精确发布事件及原依据冻结
+- **WHEN** C19 经原治理事务发布或回滚一个 structured-scoring-rule 发布
+- **THEN** 同事务登记 knowledge.structured-scoring-rule-published.v1，payload固定 releaseRef、可选previousReleaseRef及definitionRef；按精确旧 knowledge-release 依赖形成 new-preparation/source-changed 影响，重复或晚到幂等，已确认新成员的新工程规则解决相应事项
+- **AND** 新准备直接核对已登记生效发布，不等待Outbox消费；校准输入通过C25窄读保留同一 ProjectRuleExecutionBasisV1，不能改写旧运行或绕过工程规则确认

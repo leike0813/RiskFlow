@@ -558,7 +558,27 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     const indicatorSystem = documents["indicator-system"];
     if (indicatorSystem.definitionType !== "indicator-system")
       throw new Error("expected indicator system");
+    // 同一发布中另有一条未入选的判断规则。客观评分和预测只用夹具清单中的首个成员。
+    const documentsByRule = C25_FIXTURE_RULES.map((rule) => c25RuleDocument(rule));
+    const objective = documentsByRule[0]!;
+    const excluded = rubricRuleDocument().members[0]!;
+    const excludedId = "unused-judgment-rule";
+    documentsByRule[0] = StructuredScoringRuleDocumentV1Schema.parse({
+      ...objective,
+      members: [
+        ...objective.members,
+        {
+          ...excluded,
+          rule: {
+            ...excluded.rule,
+            ruleId: excludedId,
+            ruleVersion: { entityId: excludedId, versionId: "1" },
+          },
+        },
+      ],
+    });
     fixture = await startRiskAssessmentEngineFixture({
+      scoringRules: documentsByRule,
       configurationDocuments: {
         ...documents,
         "indicator-system": {
@@ -664,17 +684,165 @@ describe("C25 PostgreSQL risk assessment engine", () => {
           field("standardized-risk-record", ["compositeConfidence", "value"], 0.88),
         ]),
       );
-      const bare = await evaluate("risk-only", await freshPreparation("risk-only"));
+      const original = await freshPreparation("risk-only");
+      const bare = await evaluate("risk-only", original);
       expect(bare).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
       expect(JSON.stringify(bare)).toContain("risk-assessment-indicator-missing");
 
       // 同一输入补充显式冻结的施工/地质字段：评估按既有确定性期望成立。
-      const evaluated = await evaluate(
-        "source-field-facts",
-        await freshPreparation("source-field-facts", [
-          field("geology-report", ["strata", "layer", "gradeIndex"], 2),
-          field("design-report", ["support", "pressure"], 30),
-        ]),
+      const prepare = async (
+        id: string,
+        execution: Pick<
+          NonNullable<Parameters<typeof fixture.engine.prepare>[1]>,
+          "supplementPreparationRef" | "bindSupplement"
+        >,
+        preparation = original,
+        idempotencyKey = id,
+      ) =>
+        fixture.engine.prepare(
+          {
+            ...(await fixture.prepareCommand({ commandId: id, preparation })),
+            idempotencyKey,
+          } as never,
+          {
+            causalRunRef: {
+              kind: "workflow-run",
+              reference: { entityId: "c25-engine-run", versionId: "1" },
+            },
+            riskInput: C25_FIXTURE_RISK_RECORD_REF,
+            ...execution,
+          },
+        );
+      const waiting = await prepare("c25-wait-fields", {});
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        kind: "waiting",
+        waiting: {
+          preparationRef: original,
+          missingKinds: ["materials"],
+          missingInputs: expect.arrayContaining([
+            expect.stringContaining("strata.layer.gradeIndex"),
+            expect.stringContaining("support.pressure"),
+          ]),
+        },
+      });
+      const supplementFields = [
+        field("geology-report", ["strata", "layer", "gradeIndex"], 2),
+        field("design-report", ["support", "pressure"], 30),
+      ];
+      const supplement = await freshPreparation("source-field-facts", supplementFields);
+      const standalone = await fixture.freezePreparation({
+        suffix: "standalone-fields",
+        entryMode: "assess",
+        triggerReasonCode: "assess",
+        withCausalRun: false,
+        monitoringSnapshotRefs: fixture.monitoringSnapshotRefs,
+        sourceFieldFacts: supplementFields,
+      });
+      const resume = { supplementPreparationRef: supplement };
+      expect(await prepare("c25-original-only", {})).toEqual(waiting);
+      fixture.denyDeclaredSources();
+      try {
+        expect(await prepare("c25-revoked-fields", resume)).toMatchObject({
+          kind: "failed",
+          error: { code: "AUTHORIZATION_DENIED" },
+        });
+      } finally {
+        fixture.restoreDeclaredSources();
+      }
+      const execute = fixture.postgres.transactionUnit.execute.bind(
+        fixture.postgres.transactionUnit,
+      );
+      const bothReady = Promise.withResolvers<void>();
+      let arrivals = 0;
+      const commit = vi
+        .spyOn(fixture.postgres.transactionUnit, "execute")
+        .mockImplementation(async (command, handler, options) => {
+          if (command.idempotencyKey === "c25-resume-fields" && ++arrivals <= 2) {
+            if (arrivals === 2) bothReady.resolve();
+            await bothReady.promise;
+          }
+          return execute(command, handler, options);
+        });
+      const [prepared, concurrent] = await Promise.all([
+        prepare("c25-resume-fields", resume),
+        prepare("c25-resume-retry", resume, original, "c25-resume-fields"),
+      ]).finally(() => commit.mockRestore());
+      expect(prepared, JSON.stringify(prepared)).toMatchObject({ kind: "succeeded" });
+      expect(concurrent).toEqual(prepared);
+      if (prepared.kind !== "succeeded") throw new Error("expected supplemented assessment input");
+      const input = await fixture.postgres.postgres.adminPool.query(
+        "SELECT preparation_snapshot_ref FROM business.assessment_input_snapshots WHERE input_snapshot_id = $1",
+        [prepared.result.assessmentInputSnapshotRef.reference.entityId],
+      );
+      expect(input.rows[0]?.preparation_snapshot_ref).toEqual(supplement);
+      expect(await prepare("c25-resume-fields", resume)).toEqual(prepared);
+      expect(await prepare("c25-resume-fields", resume, supplement)).toMatchObject({
+        kind: "failed",
+        error: { code: "IDEMPOTENCY_CONFLICT" },
+      });
+      for (const failure of [
+        {
+          code: "AUTHORIZATION_DENIED",
+          category: "authorization",
+          retryable: false,
+          requiredCapability: "engineering-data.freeze",
+          authorizationPolicyRef: { entityId: "policy", versionId: "1" },
+        },
+        {
+          code: "TRANSIENT_FAILURE",
+          category: "technical",
+          retryable: true,
+          attempt: 1,
+          retryPolicyRef: { entityId: "retry", versionId: "1" },
+          diagnosticRef: {
+            kind: "diagnostic-artifact",
+            reference: { entityId: "freeze-transaction", versionId: "1" },
+          },
+        },
+      ] as const) {
+        const error = {
+          ...failure,
+          causalRunId: "c25-bind-fields",
+          occurredAt: new Date().toISOString(),
+          stageCode: "engineering-data.assessment-preparation",
+        };
+        const result = await prepare("c25-bind-fields", {
+          supplementPreparationRef: standalone,
+          bindSupplement: async () => ({ kind: "failed", error }),
+        });
+        expect(result).toEqual({ kind: "failed", error });
+        expect(await countReceipts(fixture, "c25-bind-fields")).toBe(0);
+      }
+      const bound = await prepare("c25-bind-fields", {
+        supplementPreparationRef: standalone,
+        bindSupplement: async (source, binding) => {
+          expect(binding).toEqual({
+            spatialScopeRefs: [fixture.accessRootScopeRef],
+            sourceVersionRefs: [fixture.sourceVersionRef],
+          });
+          expect(source.spatialScopeRef).toEqual(fixture.businessSpatialScopeRef);
+          return {
+            kind: "succeeded",
+            result: {
+              kind: "assessment-preparation",
+              assessmentPreparationSnapshotRef: await freshPreparation(
+                "bound-fields",
+                source.sourceFieldFacts,
+              ),
+            },
+          };
+        },
+      });
+      expect(bound).toMatchObject({ kind: "succeeded" });
+      expect(await prepare("c25-unbound-original", resume, standalone)).toMatchObject({
+        kind: "failed",
+        error: { code: "STALE_VERSION" },
+      });
+      const evaluated = await fixture.engine.evaluate(
+        (await fixture.evaluateCommand({
+          commandId: "c25-evaluate-resumed-fields",
+          inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
+        })) as never,
       );
       expect(evaluated, JSON.stringify(evaluated)).toMatchObject({ kind: "succeeded" });
       if (evaluated.kind !== "succeeded") return;

@@ -15,6 +15,7 @@ import {
   evaluateDeterministicAssessment,
   mapAssessmentRiskLevel,
   materializeIndicatorActualValues,
+  missingObjectiveAssessmentInputs,
   riskAssessmentFailureFrom,
   type AssessmentEngineContextV1,
   type RiskAssessmentReasonCodeV1,
@@ -376,31 +377,27 @@ describe("C25 指标取值、评分与触发总链", () => {
       "risk-assessment-indicator-missing",
     );
     const base = c25Configuration();
-    expectFailure(
-      () =>
-        materializeIndicatorActualValues(
-          contextWith({
-            configuration: configurationWith({
-              mappings: [
-                {
-                  mappingId: "mapping-consequence-duplicate",
-                  targetIndicatorId: "indicator-consequence-1",
-                  origin: {
-                    kind: "source-field",
-                    documentType: "geology-report",
-                    fieldPath: ["strata", "layer", "gradeIndex"],
-                  },
-                  sourceUnit: "1",
-                  targetUnit: "mm",
-                  conversion: { kind: "affine", scale: 1, offset: 0 },
-                },
-                ...base.fieldMapping.mappings,
-              ],
-            }),
-          }),
-        ),
-      "risk-assessment-indicator-ambiguous",
-    );
+    const ambiguous = contextWith({
+      configuration: configurationWith({
+        mappings: [
+          {
+            mappingId: "mapping-consequence-duplicate",
+            targetIndicatorId: "indicator-consequence-1",
+            origin: {
+              kind: "source-field",
+              documentType: "geology-report",
+              fieldPath: ["strata", "layer", "gradeIndex"],
+            },
+            sourceUnit: "1",
+            targetUnit: "mm",
+            conversion: { kind: "affine", scale: 1, offset: 0 },
+          },
+          ...base.fieldMapping.mappings,
+        ],
+      }),
+    });
+    for (const read of [materializeIndicatorActualValues, missingObjectiveAssessmentInputs])
+      expectFailure(() => read(ambiguous), "risk-assessment-indicator-ambiguous");
   });
 
   it("单位冲突与类型不符取值不产生部分结果", () => {
@@ -577,6 +574,47 @@ describe("C25 规则边界与 P/C", () => {
       "risk-assessment-rule-coverage",
     );
   });
+
+  it("同一发布中的未入选成员不参与实际取值和评分", () => {
+    const context = contextWith();
+    const [first, ...otherReleases] = context.rules;
+    const extra = c25RuleDocument({ ...p1Rule(99), ruleId: "unused-possibility" }).members[0]!;
+    const rules = [
+      {
+        ...first!,
+        document: { ...first!.document, members: [...first!.document.members, extra] },
+      },
+      ...otherReleases,
+    ];
+    const baseline = evaluateWithFixtureAudit(context);
+    const result = evaluateWithFixtureAudit({ ...context, rules });
+    expect(result.record).toEqual(baseline.record);
+    expect(result.valueSet).toEqual(baseline.valueSet);
+  });
+
+  it.each(["excluded", "different-release", "different-version"] as const)(
+    "必要指标没有精确入选成员时不能出分：%s",
+    (mismatch) => {
+      const context = contextWith();
+      const [first, ...others] = context.applicableRuleSet.includedMembers;
+      const includedMembers = [...others];
+      if (mismatch === "different-release")
+        includedMembers.push({ ...first!, releaseRef: others[0]!.releaseRef });
+      if (mismatch === "different-version")
+        includedMembers.push({
+          ...first!,
+          ruleVersion: { ...first!.ruleVersion, versionId: "different" },
+        });
+      expectFailure(
+        () =>
+          evaluateWithFixtureAudit({
+            ...context,
+            applicableRuleSet: { ...context.applicableRuleSet, includedMembers },
+          }),
+        "risk-assessment-rule-coverage",
+      );
+    },
+  );
 
   it("正负半单位边界都按 half-away-from-zero 收口", () => {
     const evenWeights = [

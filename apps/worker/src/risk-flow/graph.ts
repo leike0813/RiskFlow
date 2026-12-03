@@ -224,6 +224,7 @@ export interface RiskFlowGraphRunContextV1 {
         | "review-resolved";
     }
   >;
+  readonly assessmentResumeTarget?: WorkflowRunRefV1;
   /**
    * 人工决定等待门（design D2）：只在以 `waitForDecision` 创建运行的**那一次**命令上出现。
    * 恢复路径由已登记行重建运行上下文，因此不再携带该字段——等待意图只在创建时生效，恢复即继续推进。
@@ -238,7 +239,7 @@ export interface RiskFlowGraphRunContextV1 {
 export type RiskFlowResumeValueV1 =
   | Extract<
       import("@riskflow/contracts/ports").ResumeCauseV1,
-      { kind: "project-rule-checks-ready" | "rule-facts-available" }
+      { kind: "business-preparation-ready" | "project-rule-checks-ready" | "rule-facts-available" }
     >
   | { readonly kind: "agent-task-completed"; readonly agentTaskResultRef: AgentTaskResultRefV1 }
   | { readonly kind: "agent-task-failed"; readonly agentTaskRef: AgentTaskRefV1 }
@@ -268,11 +269,7 @@ export type RiskFlowResumeValueV1 =
    * 人工采纳决定已成立（design D2）：只携带精确决定路由引用；运行、建议与空间必须由 C41 的
    * 精确采纳证明先行核对，父图不据引用自行推进等待态运行。
    */
-  | { readonly kind: "human-decision-committed"; readonly routeDecisionRef: RouteDecisionRefV1 }
-  | {
-      readonly kind: "business-preparation-ready";
-      readonly preparationRef: import("@riskflow/contracts/ports").BusinessPreparationRef;
-    };
+  | { readonly kind: "human-decision-committed"; readonly routeDecisionRef: RouteDecisionRefV1 };
 
 /** 首次运行输入：通道正文就是完整公开状态。 */
 export interface RiskFlowGraphInputV1 {
@@ -991,7 +988,7 @@ const runStateBody = (input: {
   // 等待引用只在等待态保留：离开等待即清空，避免投影读到已不成立的等待（design D-08）。
   const lastWaitingRef =
     input.status === "waiting" ? (patch.lastWaitingRef ?? previous?.lastWaitingRef) : undefined;
-  const lastErrorRef = patch.lastErrorRef ?? previous?.lastErrorRef;
+  const lastErrorRef = "lastErrorRef" in patch ? patch.lastErrorRef : previous?.lastErrorRef;
   // 运行汇总引用只属于终态完成/取消（公共状态的同一规则）：失败态、运行态与等待态都不得携带，
   // 否则公共状态解析失败（design D-05/D-09）。
   const resultRef =
@@ -1524,7 +1521,6 @@ const syncAssessmentSubRuns = async (input: {
 
 /** 子运行汇总：只读子运行自己的运行状态，按状态收口等待/失败/完成（design D-02/D-08）。 */
 interface SubRunAggregateV1 {
-  readonly completedRunRefs: readonly WorkflowRunRefV1[];
   readonly waitings: readonly WaitingRefV1[];
   readonly retryableErrorRef?: WorkflowErrorRefV1;
   readonly terminalErrorRef?: WorkflowErrorRefV1;
@@ -1532,8 +1528,6 @@ interface SubRunAggregateV1 {
   readonly pending: boolean;
   /** 子运行状态证据：动作身份与汇总正文都由它确定性派生（design D-08）。 */
   readonly evidence: readonly (readonly [string, string, string])[];
-  /** 子运行自己登记的缺席链尾：父运行只镜像类型化原因，不另造占位原因（design D-09）。 */
-  readonly skippedTails: readonly WorkflowGraphRunResultV1["skippedTails"][number][];
   readonly refs: Pick<
     WorkflowGraphRunStateV1,
     | "assessmentRecordRefs"
@@ -1618,20 +1612,60 @@ const reviewWaitingMatchesRun = (input: {
       input.reviewTaskRef.waitingRunRef?.reference.versionId === runRef.reference.versionId,
   );
 
+export const assessmentWaitingMatches = (
+  waiting: WaitingRefV1 | undefined,
+  cause: RiskFlowGraphRunContextV1["assessmentResumeCause"],
+  parentWaiting: WaitingRefV1 | undefined,
+  childRunRef: WorkflowRunRefV1,
+  parentRunRef: WorkflowRunRefV1,
+): boolean => {
+  switch (cause?.kind) {
+    case "agent-task-completed":
+      return (
+        waiting?.kind === "agent-task" &&
+        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskResultRef.agentTaskRef)
+      );
+    case "agent-task-failed":
+    case "rule-facts-available":
+      return (
+        waiting?.kind === "agent-task" &&
+        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskRef)
+      );
+    case "business-preparation-ready":
+      return (
+        waiting?.kind === "business-preparation" &&
+        refKeyOf(waiting.preparationRef) === refKeyOf(cause.preparationRef)
+      );
+    case "project-rule-checks-ready":
+      return (
+        waiting?.kind === "project-rule-check" &&
+        parentWaiting?.kind === "project-rule-check" &&
+        refKeyOf(waiting.inputSnapshotRef) === refKeyOf(parentWaiting.inputSnapshotRef)
+      );
+    case "review-resolved":
+      return (
+        waiting?.kind === "review" &&
+        parentWaiting?.kind === "review" &&
+        refKeyOf(waiting.reviewTaskRef) === refKeyOf(parentWaiting.reviewTaskRef) &&
+        reviewWaitingMatchesRun({
+          reviewTaskRef: waiting.reviewTaskRef,
+          runRefs: [childRunRef, parentRunRef],
+        })
+      );
+    default:
+      return false;
+  }
+};
+
 const aggregateAssessmentSubRuns = async (input: {
   readonly ports: RiskFlowGraphPortsV1;
   readonly run: RiskFlowGraphRunContextV1;
   readonly childRunRefs: readonly WorkflowRunRefV1[];
+  readonly parent: WorkflowGraphRunStateV1 | undefined;
 }): Promise<SubRunAggregateV1> => {
-  const { ports, run } = input;
-  const parentWaiting =
-    run.assessmentResumeCause?.kind === "project-rule-checks-ready"
-      ? (await readRiskFlowCursor({ ports, run }))?.lastWaitingRef
-      : undefined;
-  const completedRunRefs: WorkflowRunRefV1[] = [];
+  const { ports, run, parent } = input;
   const waitings: WaitingRefV1[] = [];
   const evidence: [string, string, string][] = [];
-  const skippedTails: WorkflowGraphRunResultV1["skippedTails"][number][] = [];
   const refs: SubRunAggregateV1["refs"] = {
     assessmentRecordRefs: [],
     warningRecordRefs: [],
@@ -1643,7 +1677,7 @@ const aggregateAssessmentSubRuns = async (input: {
   let terminalErrorRef: WorkflowErrorRefV1 | undefined;
   let pending = false;
   for (const childRunRef of input.childRunRefs) {
-    let latest = await ports.registrationStore.readLatestRunState({
+    const latest = await ports.registrationStore.readLatestRunState({
       projectId: run.projectId,
       runId: childRunRef.reference.entityId,
       actorId: run.actorId,
@@ -1658,48 +1692,49 @@ const aggregateAssessmentSubRuns = async (input: {
     }
     let state = latest.state;
     const cause = run.assessmentResumeCause;
-    const waiting = state.lastWaitingRef;
-    const matches =
-      (waiting?.kind === "agent-task" &&
-        cause?.kind === "rule-facts-available" &&
-        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskRef)) ||
-      (waiting?.kind === "project-rule-check" &&
-        cause?.kind === "project-rule-checks-ready" &&
-        parentWaiting?.kind === "project-rule-check" &&
-        refKeyOf(waiting.inputSnapshotRef) === refKeyOf(parentWaiting.inputSnapshotRef)) ||
-      (waiting?.kind === "business-preparation" &&
-        cause?.kind === "business-preparation-ready" &&
-        refKeyOf(waiting.preparationRef) === refKeyOf(cause.preparationRef)) ||
-      (waiting?.kind === "agent-task" &&
-        cause?.kind === "agent-task-completed" &&
-        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskResultRef.agentTaskRef)) ||
-      // 任务失败只向原任务传递：必须命中子运行登记的同一任务引用，不得用新任务替代
-      // （design D-08）。
-      (waiting?.kind === "agent-task" &&
-        cause?.kind === "agent-task-failed" &&
-        refKeyOf(waiting.agentTaskRef) === refKeyOf(cause.agentTaskRef)) ||
-      // 复核恢复只认子运行登记的复核等待，且该复核任务等待的就是本子运行（或本父运行）
-      // （design D-08）。
-      (waiting?.kind === "review" &&
-        cause?.kind === "review-resolved" &&
-        reviewWaitingMatchesRun({
-          reviewTaskRef: waiting.reviewTaskRef,
-          runRefs: [childRunRef, run.runRef],
-        }));
-    if (state.status === "waiting" && cause !== undefined && matches) {
-      const candidates =
-        run.entryMode !== "identify-and-assess"
-          ? [segmentedAssessmentStartCommandFor({ run })]
-          : ((await readRiskFlowCursor({ ports, run }))?.acceptedRiskRecordRefs.flatMap(
-              (riskRecordRef) =>
-                run.pairing.map((pairing) =>
-                  assessmentStartCommandFor({ run, riskRecordRef, pairing }),
-                ),
-            ) ?? []);
-      const command = candidates.find(
-        (candidate) => refKeyOf(candidate.runRef) === refKeyOf(childRunRef),
-      );
-      if (command === undefined)
+    if (
+      state.status === "waiting" &&
+      cause !== undefined &&
+      (!run.assessmentResumeTarget ||
+        refKeyOf(childRunRef) === refKeyOf(run.assessmentResumeTarget)) &&
+      assessmentWaitingMatches(
+        state.lastWaitingRef,
+        cause,
+        parent?.lastWaitingRef,
+        childRunRef,
+        run.runRef,
+      )
+    ) {
+      let command;
+      if (run.entryMode === "identify-and-assess") {
+        const riskRecordRef = parent?.acceptedRiskRecordRefs.find(
+          (risk) =>
+            refKeyOf(
+              assessmentSubRunIdentityFor({
+                projectId: run.projectId,
+                parentRunRef: run.runRef,
+                riskRecordRef: risk,
+              }).runRef,
+            ) === refKeyOf(childRunRef),
+        );
+        if (riskRecordRef) {
+          for (const pairing of run.pairing) {
+            const candidate = assessmentStartCommandFor({ run, riskRecordRef, pairing });
+            if (candidate.entryIdentity.versionId === state.entryIdentity.versionId) {
+              command = candidate;
+              break;
+            }
+          }
+        }
+      } else {
+        command = segmentedAssessmentStartCommandFor({ run });
+      }
+      if (
+        !command ||
+        refKeyOf(command.runRef) !== refKeyOf(childRunRef) ||
+        command.entryIdentity.entityId !== state.entryIdentity.entityId ||
+        command.entryIdentity.versionId !== state.entryIdentity.versionId
+      )
         throw new RiskFlowGraphNodeFailureV1(
           contractInvalid({
             stage: "assessment",
@@ -1707,8 +1742,13 @@ const aggregateAssessmentSubRuns = async (input: {
             occurredAt: ports.now().toISOString(),
           }),
         );
+      const commandId = `c30-assessment-resume:${sha256CanonicalJson({ commandId: run.commandId, childRunRef })}`;
       await ports.assessmentRuntime.resume({
         ...command,
+        commandId,
+        idempotencyKey: commandId,
+        issuedAt: run.issuedAt,
+        validAt: run.validAt,
         expectedRunVersionId: state.runVersionId,
         resumeCause: cause,
       });
@@ -1728,19 +1768,16 @@ const aggregateAssessmentSubRuns = async (input: {
             occurredAt: ports.now().toISOString(),
           }),
         );
-      latest = resumed;
       state = resumed.state;
     }
-    evidence.push([refKeyOf(childRunRef), state.status, latest.row.runVersionId]);
+    evidence.push([refKeyOf(childRunRef), state.status, state.runVersionId]);
+    refs.assessmentRecordRefs.push(...state.assessmentRecordRefs);
+    refs.warningRecordRefs.push(...state.warningRecordRefs);
+    refs.responseRecommendationRefs.push(...state.responseRecommendationRefs);
+    refs.deviationRecordRefs.push(...state.deviationRecordRefs);
+    refs.calibrationSuggestionRefs.push(...state.calibrationSuggestionRefs);
     switch (state.status) {
       case "completed":
-        completedRunRefs.push(childRunRef);
-        skippedTails.push(...(await childSkippedTails({ ports, run, childRunRef })));
-        refs.assessmentRecordRefs.push(...state.assessmentRecordRefs);
-        refs.warningRecordRefs.push(...state.warningRecordRefs);
-        refs.responseRecommendationRefs.push(...state.responseRecommendationRefs);
-        refs.deviationRecordRefs.push(...state.deviationRecordRefs);
-        refs.calibrationSuggestionRefs.push(...state.calibrationSuggestionRefs);
         break;
       case "waiting":
         if (state.lastWaitingRef === undefined) {
@@ -1751,9 +1788,11 @@ const aggregateAssessmentSubRuns = async (input: {
         break;
       case "retryable-failure":
         retryableErrorRef ??= state.lastErrorRef;
+        if (!state.lastErrorRef) pending = true;
         break;
       case "terminal-failure":
         terminalErrorRef ??= state.lastErrorRef;
+        if (!state.lastErrorRef) pending = true;
         break;
       default:
         pending = true;
@@ -1761,17 +1800,30 @@ const aggregateAssessmentSubRuns = async (input: {
     }
   }
   return {
-    completedRunRefs,
     waitings: dedupeWaitings(waitings),
     pending,
     evidence,
-    skippedTails: dedupeSkippedTails(skippedTails),
     refs: {
-      assessmentRecordRefs: dedupeByKey(refs.assessmentRecordRefs),
-      warningRecordRefs: dedupeByKey(refs.warningRecordRefs),
-      responseRecommendationRefs: dedupeByKey(refs.responseRecommendationRefs),
-      deviationRecordRefs: dedupeByKey(refs.deviationRecordRefs),
-      calibrationSuggestionRefs: dedupeByKey(refs.calibrationSuggestionRefs),
+      assessmentRecordRefs: dedupeByKey([
+        ...refs.assessmentRecordRefs,
+        ...(parent?.assessmentRecordRefs ?? []),
+      ]),
+      warningRecordRefs: dedupeByKey([
+        ...refs.warningRecordRefs,
+        ...(parent?.warningRecordRefs ?? []),
+      ]),
+      responseRecommendationRefs: dedupeByKey([
+        ...refs.responseRecommendationRefs,
+        ...(parent?.responseRecommendationRefs ?? []),
+      ]),
+      deviationRecordRefs: dedupeByKey([
+        ...refs.deviationRecordRefs,
+        ...(parent?.deviationRecordRefs ?? []),
+      ]),
+      calibrationSuggestionRefs: dedupeByKey([
+        ...refs.calibrationSuggestionRefs,
+        ...(parent?.calibrationSuggestionRefs ?? []),
+      ]),
     },
     ...(retryableErrorRef === undefined ? {} : { retryableErrorRef }),
     ...(terminalErrorRef === undefined ? {} : { terminalErrorRef }),
@@ -1916,7 +1968,7 @@ const recordNodeFailure = async (input: {
             : { identificationRunRef: input.cursor.identificationRunRef }),
           assessmentRunRefs: input.cursor.assessmentRunRefs,
           acceptedRiskRecordRefs: input.cursor.acceptedRiskRecordRefs,
-          refs: emptyAggregatedRefs,
+          refs: input.cursor,
           skippedTails: [
             {
               tailKind: "warning",
@@ -2409,7 +2461,7 @@ const stageAssessment: StageHandlerV1 = async ({ ports, run, state }) => {
     });
   }
   const childRunRefs = registeredChildRunRefs;
-  const aggregate = await aggregateAssessmentSubRuns({ ports, run, childRunRefs });
+  const aggregate = await aggregateAssessmentSubRuns({ ports, run, childRunRefs, parent: cursor });
   const actionSuffix = `assessment:${sha256CanonicalJson({
     children: childRunRefs.map(refKeyOf),
     evidence: aggregate.evidence,
@@ -2417,52 +2469,10 @@ const stageAssessment: StageHandlerV1 = async ({ ports, run, state }) => {
   const statePatch = {
     acceptedRiskRecordRefs: cursor?.acceptedRiskRecordRefs ?? [],
     assessmentRunRefs: childRunRefs,
+    lastErrorRef: aggregate.terminalErrorRef ?? aggregate.retryableErrorRef,
     ...aggregate.refs,
   };
-  if (aggregate.terminalErrorRef !== undefined) {
-    return await advance({
-      ports,
-      run,
-      cursor,
-      stage: "assessment",
-      nextStage: "result-summary",
-      status: "terminal-failure",
-      actionSuffix,
-      commandKind: "risk-flow-graph.assessment",
-      links: [],
-      statePatch: { ...statePatch, lastErrorRef: aggregate.terminalErrorRef },
-    });
-  }
-  if (aggregate.retryableErrorRef !== undefined) {
-    return await advance({
-      ports,
-      run,
-      cursor,
-      stage: "assessment",
-      nextStage: "assessment",
-      status: "retryable-failure",
-      actionSuffix,
-      commandKind: "risk-flow-graph.assessment",
-      links: [],
-      statePatch: { ...statePatch, lastErrorRef: aggregate.retryableErrorRef },
-    });
-  }
-  if (aggregate.waitings.length > 0) {
-    return await advance({
-      ports,
-      run,
-      cursor,
-      stage: "assessment",
-      nextStage: "assessment",
-      status: "waiting",
-      actionSuffix,
-      commandKind: "risk-flow-graph.assessment",
-      waitings: aggregate.waitings,
-      links: [],
-      statePatch,
-    });
-  }
-  if (aggregate.pending || aggregate.completedRunRefs.length !== childRunRefs.length) {
+  if (aggregate.pending) {
     const errorRef = workflowErrorRefFor({
       stage: "assessment",
       error: riskFlowGraphError({
@@ -2484,8 +2494,34 @@ const stageAssessment: StageHandlerV1 = async ({ ports, run, state }) => {
       actionSuffix,
       commandKind: "risk-flow-graph.assessment",
       workflowErrorRef: errorRef,
-      links: [],
       statePatch: { ...statePatch, lastErrorRef: errorRef },
+    });
+  }
+  if (aggregate.waitings.length > 0) {
+    return await advance({
+      ports,
+      run,
+      cursor,
+      stage: "assessment",
+      nextStage: "assessment",
+      status: "waiting",
+      actionSuffix,
+      commandKind: "risk-flow-graph.assessment",
+      waitings: aggregate.waitings,
+      statePatch,
+    });
+  }
+  if (statePatch.lastErrorRef !== undefined) {
+    return await advance({
+      ports,
+      run,
+      cursor,
+      stage: "assessment",
+      nextStage: aggregate.terminalErrorRef ? "result-summary" : "assessment",
+      status: aggregate.terminalErrorRef ? "terminal-failure" : "retryable-failure",
+      actionSuffix,
+      commandKind: "risk-flow-graph.assessment",
+      statePatch,
     });
   }
   const assessmentStageResult = stageResultRefFor({
@@ -2565,7 +2601,7 @@ export const recordRiskFlowCancellation = async (input: {
       : { identificationRunRef: input.cursor.identificationRunRef }),
     assessmentRunRefs: input.cursor.assessmentRunRefs,
     acceptedRiskRecordRefs: input.cursor.acceptedRiskRecordRefs,
-    refs: emptyAggregatedRefs,
+    refs: input.cursor,
     skippedTails: [
       {
         tailKind: "warning",
@@ -2608,7 +2644,6 @@ const stageSummarize: StageHandlerV1 = async ({ ports, run }) => {
     );
   }
   const childRunRefs = dedupeRunRefs(cursor.assessmentRunRefs);
-  const aggregate = await aggregateAssessmentSubRuns({ ports, run, childRunRefs });
   // 缺席链尾只镜像已登记的类型化原因：识别入口在无已验收风险时才有“无合格风险”这一原因，
   // 分段入口一律取子运行自己登记的原因，绝不补造占位事实（design D-09，R6/S2）。
   const skippedTails: WorkflowGraphRunResultV1["skippedTails"][number][] =
@@ -2622,7 +2657,10 @@ const stageSummarize: StageHandlerV1 = async ({ ports, run }) => {
               : { lastEstablishedRef: cursor.identificationRunRef }),
           },
         ]
-      : [...aggregate.skippedTails];
+      : [];
+  for (const childRunRef of childRunRefs) {
+    skippedTails.push(...(await childSkippedTails({ ports, run, childRunRef })));
+  }
   const runResult = runResultFor({
     run,
     ...(cursor.identificationRunRef === undefined
@@ -2630,8 +2668,8 @@ const stageSummarize: StageHandlerV1 = async ({ ports, run }) => {
       : { identificationRunRef: cursor.identificationRunRef }),
     assessmentRunRefs: childRunRefs,
     acceptedRiskRecordRefs: cursor.acceptedRiskRecordRefs,
-    refs: aggregate.refs,
-    skippedTails,
+    refs: cursor,
+    skippedTails: dedupeSkippedTails(skippedTails),
   });
   const runResultStageResult = stageResultRefFor({
     runId: run.runRef.reference.entityId,
@@ -2650,7 +2688,6 @@ const stageSummarize: StageHandlerV1 = async ({ ports, run }) => {
     status: "completed",
     actionSuffix: `result-summary:${sha256CanonicalJson({
       cursor: cursor.runVersionId,
-      evidence: aggregate.evidence,
     }).slice(0, 32)}`,
     commandKind: "risk-flow-graph.summarize",
     stageResults: [runResultStageResult],
@@ -2665,7 +2702,6 @@ const stageSummarize: StageHandlerV1 = async ({ ports, run }) => {
       },
     ],
     statePatch: {
-      ...aggregate.refs,
       resultRef: runResultRefFor({ run, runResult }),
       lastStageResultRef: runResultStageResult,
     },

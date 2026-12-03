@@ -1392,14 +1392,9 @@ describe.sequential("工程规则编制会话持久化", () => {
       authorization: runtimeRead.authorization,
     };
     const riskMembers = await f.store.readRuntimeRules(riskRead);
-    expect(riskMembers.map((member) => member.rule)).toEqual(members.map((member) => member.rule));
-    expect(
-      riskMembers.every(
-        (member) => "context" in member && member.context.subject.kind === "risk-event",
-      ),
-    ).toBe(true);
+    expect(riskMembers).toEqual([]);
     expect(await f.store.readRuntimeReadiness(riskRead)).toMatchObject({
-      contexts: [{ context: { subject: riskSubject }, ready: false }],
+      contexts: [{ context: { subject: riskSubject }, ready: true }],
     });
     expect(await f.store.readRuntimeReadiness(v2Read)).toMatchObject({
       contexts: [

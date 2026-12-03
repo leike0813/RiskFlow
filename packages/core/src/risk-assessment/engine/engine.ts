@@ -47,6 +47,7 @@ import type {
 import { sha256CanonicalJson } from "../../persistence/index.js";
 import {
   evaluateScoringRule,
+  scoringRuleIdentityKey,
   type ApplicableRuleSetDocumentV1,
   type AssessmentBasisConfigurationMemberV1,
   type AssessmentBasisReleaseSetMemberV1,
@@ -139,10 +140,8 @@ export interface AssessmentScoringContextV1 {
     readonly configurationMembers: readonly AssessmentBasisConfigurationMemberV1[];
   };
   readonly configuration: AssessmentConfigurationV1;
-  readonly rules: readonly {
-    readonly member: AssessmentBasisReleaseSetMemberV1;
-    readonly document: StructuredScoringRuleDocumentV1;
-  }[];
+  readonly applicableRuleSet: ApplicableRuleSetDocumentV1;
+  readonly rules: AssessmentEngineContextV1["rules"];
 }
 
 /**
@@ -160,6 +159,7 @@ export const assessmentScoringContextOf = (
     configurationMembers: context.basis.configurationMembers,
   },
   configuration: context.configuration,
+  applicableRuleSet: context.applicableRuleSet,
   rules: context.rules,
 });
 
@@ -304,7 +304,7 @@ const requiredMonitoringKeys = (context: AssessmentEngineContextV1): ReadonlySet
   return keys;
 };
 
-const assertMonitoringCoverage = (context: AssessmentEngineContextV1): void => {
+const assertMonitoringCoverage = (context: AssessmentEngineContextV1, missing?: string[]): void => {
   const frozen = new Set(
     (context.preparation.monitoringSnapshotRefs ?? []).map((ref) => refKey(ref)),
   );
@@ -335,9 +335,28 @@ const assertMonitoringCoverage = (context: AssessmentEngineContextV1): void => {
   }
   for (const key of requiredMonitoringKeys(context)) {
     if (!bySeries.has(key)) {
+      if (missing) {
+        missing.push(key.split("\u0000").join(" / "));
+        continue;
+      }
       fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
     }
   }
+};
+
+const findMonitoringInput = (
+  context: AssessmentEngineContextV1,
+  indicator: string,
+  parameterCode: string,
+): AssessmentMonitoringInputV1 | undefined => {
+  const key = monitoringSeriesKey(indicator, parameterCode);
+  return context.monitoring.find(
+    (input) =>
+      monitoringSeriesKey(
+        input.seriesRevision.monitoringIndicator,
+        input.seriesRevision.parameterCode,
+      ) === key,
+  );
 };
 
 const monitoringInputFor = (
@@ -345,15 +364,8 @@ const monitoringInputFor = (
   indicator: string,
   parameterCode: string,
 ): AssessmentMonitoringInputV1 => {
-  const key = monitoringSeriesKey(indicator, parameterCode);
-  const match = context.monitoring.find(
-    (input) =>
-      monitoringSeriesKey(
-        input.seriesRevision.monitoringIndicator,
-        input.seriesRevision.parameterCode,
-      ) === key,
-  );
-  if (match === undefined) {
+  const match = findMonitoringInput(context, indicator, parameterCode);
+  if (!match) {
     fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
   }
   return match;
@@ -394,13 +406,9 @@ const factField = (
   fieldPath: readonly string[],
 ) => {
   const key = `${documentType}\u0000${fieldPath.join("\u0000")}`;
-  const match = context.facts.fields.find(
+  return context.facts.fields.find(
     (field) => `${field.documentType}\u0000${field.fieldPath.join("\u0000")}` === key,
   );
-  if (match === undefined) {
-    fail("risk-assessment-indicator-missing", context.preparation.riskInput);
-  }
-  return match;
 };
 
 const assertValueKind = (
@@ -455,10 +463,11 @@ const applyConversion = (
   );
 };
 
-export const materializeIndicatorActualValues = (
+const collectIndicatorActualValues = (
   context: AssessmentEngineContextV1,
-): IndicatorActualValueSetV1 => {
-  assertMonitoringCoverage(context);
+  missing?: string[],
+): IndicatorActualValueV1[] => {
+  assertMonitoringCoverage(context, missing);
   const mappingByIndicator = new Map<
     string,
     IndicatorFieldMappingContentV1["mappings"][number][]
@@ -471,10 +480,12 @@ export const materializeIndicatorActualValues = (
   }
 
   const values: IndicatorActualValueV1[] = [];
-  for (const indicatorId of [...ruleByIndicator(context).keys()].sort()) {
+  const rules = applicableRulesByIndicator(context);
+  for (const indicatorId of [...rules.keys()].sort()) {
     const indicator = indicatorDefinition(context, indicatorId);
-    const rule = ruleByIndicator(context).get(indicatorId)!.rule;
+    const rule = rules.get(indicatorId)!.rule;
     if (rule.judgmentRubric !== undefined) {
+      if (missing) continue;
       const accepted = context.acceptedScoring;
       const score = accepted?.items.find((item) => item.indicatorId === indicatorId);
       if (
@@ -542,6 +553,15 @@ export const materializeIndicatorActualValues = (
 
     if (mapping.origin.kind === "source-field") {
       const field = factField(context, mapping.origin.documentType, mapping.origin.fieldPath);
+      if (!field) {
+        if (missing && mapping.origin.documentType !== "standardized-risk-record") {
+          missing.push(
+            `${indicator.name ?? indicatorId}（${mapping.origin.documentType} / ${mapping.origin.fieldPath.join(".")}）`,
+          );
+          continue;
+        }
+        fail("risk-assessment-indicator-missing", context.preparation.riskInput);
+      }
       assertValueKind(context, indicator.valueKind, field.value);
       if (indicator.valueKind !== "numeric") {
         values.push(
@@ -588,11 +608,15 @@ export const materializeIndicatorActualValues = (
       continue;
     }
 
-    const monitoring = monitoringInputFor(
+    const monitoring = findMonitoringInput(
       context,
       mapping.origin.monitoringIndicator,
       mapping.origin.parameterCode,
     );
+    if (!monitoring) {
+      if (missing) continue; // 缺少的序列已按监测指标和参数记入清单。
+      fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
+    }
     const { snapshot, seriesRevision } = monitoring;
     if (snapshot.evidenceReferences.length === 0) {
       fail("risk-assessment-snapshot-incomplete", snapshot.monitoringSnapshotRef);
@@ -655,6 +679,19 @@ export const materializeIndicatorActualValues = (
     );
   }
 
+  return values;
+};
+
+export const missingObjectiveAssessmentInputs = (context: AssessmentEngineContextV1): string[] => {
+  const missing: string[] = [];
+  collectIndicatorActualValues(context, missing);
+  return missing;
+};
+
+export const materializeIndicatorActualValues = (
+  context: AssessmentEngineContextV1,
+): IndicatorActualValueSetV1 => {
+  const values = collectIndicatorActualValues(context);
   const content = {
     schemaVersion: RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
     projectId: context.projectId,
@@ -679,8 +716,8 @@ export const materializeIndicatorActualValues = (
 /* 评分（D-06）                                                                */
 /* -------------------------------------------------------------------------- */
 
-const ruleByIndicator = (
-  context: AssessmentScoringContextV1,
+export const applicableRulesByIndicator = (
+  context: Pick<AssessmentScoringContextV1, "applicableRuleSet" | "rules">,
 ): ReadonlyMap<
   string,
   { rule: StructuredScoringRule; member: AssessmentBasisReleaseSetMemberV1 }
@@ -689,12 +726,28 @@ const ruleByIndicator = (
     string,
     { rule: StructuredScoringRule; member: AssessmentBasisReleaseSetMemberV1 }
   >();
-  for (const entry of context.rules) {
-    for (const documentMember of entry.document.members) {
-      const indicatorId = documentMember.rule.indicatorItem;
-      if (rules.has(indicatorId)) fail("risk-assessment-rule-coverage", entry.member.releaseRef);
-      rules.set(indicatorId, { rule: documentMember.rule, member: entry.member });
-    }
+  const releases = new Map(
+    context.rules.map(({ member, document }) => [
+      refKey(member.releaseRef),
+      {
+        member,
+        byVersion: new Map(
+          document.members.map(({ rule }) => [
+            scoringRuleIdentityKey(rule.ruleId, rule.ruleVersion),
+            rule,
+          ]),
+        ),
+      },
+    ]),
+  );
+  for (const selected of context.applicableRuleSet.includedMembers) {
+    const release = releases.get(refKey(selected.releaseRef));
+    const rule = release?.byVersion.get(
+      scoringRuleIdentityKey(selected.ruleId, selected.ruleVersion),
+    );
+    if (!release || !rule || rules.has(rule.indicatorItem))
+      fail("risk-assessment-rule-coverage", selected.releaseRef);
+    rules.set(rule.indicatorItem, { rule, member: release.member });
   }
   return rules;
 };
@@ -710,7 +763,7 @@ const scoreAxis = (
       ? context.configuration.weightSet.possibilityWeights
       : context.configuration.weightSet.consequenceWeights;
   const strategy = context.configuration.scoringStrategy[axis];
-  const rulesByIndicator = ruleByIndicator(context);
+  const rulesByIndicator = applicableRulesByIndicator(context);
   const perIndicator: ScoredIndicatorV1[] = [];
 
   for (const weightEntry of weights) {

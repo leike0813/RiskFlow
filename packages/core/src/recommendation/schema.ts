@@ -121,6 +121,12 @@ export const RecommendationFrozenWarningV1Schema = z.strictObject({
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
   preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
+  assessmentBasis: z
+    .strictObject({
+      basisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
+      applicableRuleSetRef: VersionReferenceSchema,
+    })
+    .optional(),
   projectRuleBasis: ProjectRuleExecutionBasisV1Schema.optional(),
   riskAcceptanceBasis: RecommendationRiskAcceptanceBasisV1Schema.optional(),
 });

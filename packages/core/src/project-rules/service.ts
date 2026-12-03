@@ -4,6 +4,7 @@ import {
   ModuleErrorV1Schema,
   type AuthorizationContextV1,
   type KnowledgeReleaseRefV1,
+  type SpatialScopeRefV1,
   type ContentArtifactRefV1,
   ProjectRevisionRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -14,6 +15,7 @@ import {
   type ProjectRuleScoringCandidateV1,
   type ProjectRuleScoringProposalV1,
   type ProjectRuleSetDocumentV1,
+  type ProjectRuleScopeV1,
   type RuleCompilationManifestV1,
   type RuleClauseInventoryV1,
   ProjectRuleReadinessResultV1Schema,
@@ -49,6 +51,10 @@ import {
   type ProjectRuleRuntimeSupplementV1,
 } from "@riskflow/contracts/project-rules";
 import type { ApplicabilityMetadata, StructuredScoringRule } from "@riskflow/contracts/records";
+import {
+  EQUIPMENT_COMPONENT_VALUES,
+  STRUCTURAL_COMPONENT_VALUES,
+} from "@riskflow/contracts/vocabulary";
 import {
   IdentifierSchema,
   IsoDateTimeSchema,
@@ -582,12 +588,17 @@ type ProjectRulePublicationSelection = {
   readonly scopeId: string;
   readonly publications: readonly PublishedProjectRuleDocumentV1[];
   readonly releaseRef?: KnowledgeReleaseRefV1;
+  readonly contexts?: readonly ProjectRuleRuntimeContextIdentityV1[];
 };
 const selectProjectRulePublication = (input: ProjectRulePublicationSelection) => {
   const eligible = input.publications.filter(
     (publication) =>
       publication.document.projectId === input.projectId &&
-      publication.document.availableScopes.some((scope) => scope.scopeId === input.scopeId) &&
+      publication.document.availableScopes.some(
+        (scope) =>
+          scope.scopeId === input.scopeId &&
+          (!input.contexts || input.contexts.some((context) => scopeCoversContext(scope, context))),
+      ) &&
       (!input.releaseRef || isDeepStrictEqual(publication.releaseRef, input.releaseRef)),
   );
   if (eligible.length !== 1)
@@ -612,6 +623,39 @@ const applicableRuntimeMembers = (
         values.includes(applicability[dimension as keyof ApplicabilityMetadata]),
       ),
   );
+
+/** 发布范围跟随工程内的区段实体。运行快照与签认仍使用精确修订。 */
+export const projectRuleScopeCoversSpace = (
+  scope: { spatialScopeRefs: readonly SpatialScopeRefV1[] },
+  space: SpatialScopeRefV1,
+) => scope.spatialScopeRefs.some((ref) => ref.reference.entityId === space.reference.entityId);
+
+const scopeCoversContext = (
+  scope: ProjectRuleScopeV1,
+  context: ProjectRuleRuntimeContextIdentityV1,
+) =>
+  projectRuleScopeCoversSpace(scope, context.spatialScopeRef) &&
+  (context.subject.kind !== "process-node" ||
+    scope.processNodeIds.includes(context.subject.nodeId));
+
+const processComponents = new Set<string>([
+  ...EQUIPMENT_COMPONENT_VALUES,
+  ...STRUCTURAL_COMPONENT_VALUES,
+]);
+
+const appliesToRuntimeSubject = (
+  rule: ProjectRuleMemberV1,
+  subject: RuleRuntimeSubjectV1,
+  nodeIds: readonly string[],
+) => {
+  if (rule.purpose === "identification-constraint") return subject.kind === "process-node";
+  if (rule.purpose !== "manual-check") return subject.kind === "risk-event";
+  if (subject.kind === "process-node")
+    return rule.target === subject.nodeId || !nodeIds.includes(rule.target);
+  if (rule.target === subject.riskInput.reference.entityId) return true;
+  // 只有明确属于工序的目标可以排除。待解析的目标继续进入核查。
+  return !nodeIds.includes(rule.target) && !processComponents.has(rule.target);
+};
 
 /** 正式必需成员按范围和适用性完整选取，不消费检索排名。 */
 export const resolveProjectRuleRuntimeScope = (
@@ -1089,16 +1133,7 @@ export const prepareProjectRuleRuntimeSnapshotV2 = async (
     const publication = selected.publication;
     const document = ProjectRuleSetDocumentV1Schema.parse(publication.document);
     const definition = document.availableScopes.find((item) => item.scopeId === scope.scopeId)!;
-    const sourceStatus = await input.checkSources(scope.scopeId, publication.releaseRef);
-    if (!sourceStatus.ready)
-      return {
-        kind: "blocked" as const,
-        scopeId: scope.scopeId,
-        reasonCode: sourceStatus.reasonCode ?? "source-revision-required",
-      };
-    const checks = (await input.readManualChecks(publication.releaseRef)).map((check) =>
-      ManualRuleCheckV2Schema.parse(check),
-    );
+    let checks: ManualRuleCheckV2[] | undefined;
     const contexts = [];
     const seen = new Set<string>();
     for (const entry of scope.contexts) {
@@ -1110,20 +1145,16 @@ export const prepareProjectRuleRuntimeSnapshotV2 = async (
       const key = JSON.stringify([context.subject, context.spatialScopeRef]);
       if (seen.has(key)) throw new TypeError("duplicate project rule runtime context");
       seen.add(key);
-      if (
-        !definition.spatialScopeRefs.some((ref) =>
-          isDeepStrictEqual(ref, context.spatialScopeRef),
-        ) ||
-        (context.subject.kind === "process-node" &&
-          !definition.processNodeIds.includes(context.subject.nodeId))
-      )
+      if (!scopeCoversContext(definition, context))
         return {
           kind: "blocked" as const,
           scopeId: scope.scopeId,
           context,
           reasonCode: "runtime-context-scope-mismatch",
         };
-      const members = applicableRuntimeMembers(document, scope.scopeId, entry.applicability);
+      const members = applicableRuntimeMembers(document, scope.scopeId, entry.applicability).filter(
+        (rule) => appliesToRuntimeSubject(rule, context.subject, definition.processNodeIds),
+      );
       const manualChecks = [];
       const findings: ProjectRuleValidationFindingV1[] = [];
       for (const rule of members) {
@@ -1147,6 +1178,9 @@ export const prepareProjectRuleRuntimeSnapshotV2 = async (
           continue;
         }
         const targetRef = targets[0]!;
+        checks ??= (await input.readManualChecks(publication.releaseRef)).map((check) =>
+          ManualRuleCheckV2Schema.parse(check),
+        );
         const { matching, code } = matchingManualChecksV2({
           projectId: input.projectId,
           releaseRef: publication.releaseRef,
@@ -1184,6 +1218,20 @@ export const prepareProjectRuleRuntimeSnapshotV2 = async (
           ),
       });
       contexts.push({ context, manifest, manualChecks, findings });
+    }
+    if (
+      contexts.some(
+        ({ context, manifest }) =>
+          context.subject.kind === "process-node" || manifest.requiredMemberRefs.length > 0,
+      )
+    ) {
+      const sourceStatus = await input.checkSources(scope.scopeId, publication.releaseRef);
+      if (!sourceStatus.ready)
+        return {
+          kind: "blocked" as const,
+          scopeId: scope.scopeId,
+          reasonCode: sourceStatus.reasonCode ?? "source-revision-required",
+        };
     }
     resolved.push({ scopeId: scope.scopeId, publication, contexts });
   }

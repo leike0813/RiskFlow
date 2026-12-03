@@ -352,6 +352,52 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     ).toBe(1);
   });
 
+  pgIt("同一任务的两次评估分别解析自己的字段映射，缺少一份依据时拒绝整组", async () => {
+    const state = fixture!;
+    const basisRefs = [state.c26.c25.basisRef, await state.c26.c25.variantBasisRef()];
+    const opened = await state.openWarnings({
+      commandPrefix: "c27-multi-basis",
+      assessments: 2,
+      basisRefs,
+    });
+    const query = {
+      warningResponseTaskRef: opened.taskRef,
+      assessmentRecordRef: opened.assessmentRecordRefs[0]!,
+      measureLibraryReleaseRef: state.measureLibraryReleaseRef,
+    };
+    const result = await state.measureCandidates({ ...query, queryId: "c27-multi-basis-query" });
+    expect(result.kind, JSON.stringify(result)).toBe("succeeded");
+    if (result.kind !== "succeeded") return;
+    const row = await state.db
+      .selectFrom("business.measure_candidate_queries")
+      .select("candidate_set_payload")
+      .where("project_id", "=", state.projectId)
+      .where("query_result_id", "=", result.result.knowledgeQueryResultRef.reference.entityId)
+      .executeTakeFirstOrThrow();
+    const set = MeasureCandidateSetV1Schema.parse(row.candidate_set_payload);
+    for (const [index, record] of opened.assessmentRecordRefs.entries()) {
+      const warnings = set.warnings.filter(
+        (warning) => warning.assessmentRecordRef.reference.entityId === record.reference.entityId,
+      );
+      expect(warnings.length).toBeGreaterThan(0);
+      for (const warning of warnings) {
+        expect(warning.assessmentBasis?.basisReleaseSetRef).toEqual(basisRefs[index]);
+        expect(warning.resolvedTargetIndicatorIds).toEqual(
+          [["indicator-consequence-1"], ["indicator-possibility-2"]][index],
+        );
+        expect(warning.unresolvedTriggerItems).toEqual([]);
+      }
+    }
+    state.setMeasureAvailability("primary-only");
+    const queryId = "c27-multi-basis-unavailable";
+    const denied = await state.measureCandidates({ ...query, queryId });
+    expect(denied).toMatchObject({
+      kind: "failed",
+      error: { code: "BUSINESS_BLOCKED", blockerKind: "measure-candidates-unavailable" },
+    });
+    expect(await state.countCommandRows("measure_candidate_queries", queryId)).toBe(0);
+  });
+
   pgIt("检查点候选证明只接受当前权限与精确工程、版本、父运行归属且不写事实", async () => {
     const state = fixture!;
     const { agent } = await freezeAndBind({ prefix: "c27-checkpoint-proof", assessments: 1 });

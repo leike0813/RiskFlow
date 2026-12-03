@@ -17,11 +17,14 @@ import {
   prepareAssessmentPreparationResume,
   readAssessmentResolve,
   readAssessmentRun,
+  selectedAssessmentWaiting,
   sendAssessmentPreparationResume,
   type AssessmentResolveView,
   type AssessmentRunView,
 } from "../api/operations";
 import {
+  AssessmentRunResults,
+  AssessmentWaitingFields,
   FieldCard,
   FieldRow,
   NextPageButton,
@@ -61,8 +64,9 @@ export default function AssessmentRunPage() {
     selection.assessmentRun.kind === "selected" ? selection.assessmentRun.value : null;
   const [tick, setTick] = useState(0);
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  const [editingResume, setEditingResume] = useState(false);
   // 续页游标绑定当前运行身份：切换父/子运行或版本即失效，不把上一集合的游标带过去。
-  // 服务端把结果引用与复核任务两个集合的游标编码进同一个不透明 nextCursor，这里原样回传。
+  // 正式结果、子运行及登记行共享服务端返回的不透明续页游标。
   const [pageCursor, setPageCursor] = useState<{ readonly key: string; readonly cursor: string }>();
   const runKey = [
     selector.projectId,
@@ -75,6 +79,7 @@ export default function AssessmentRunPage() {
   ].join("|");
   const cursor =
     pageCursor !== undefined && pageCursor.key === runKey ? pageCursor.cursor : undefined;
+  useEffect(() => setEditingResume(false), [runKey]);
 
   // 显式版本直接读原完整运行引用；缺版本先经所属解析取得稳定身份，写回 URL 后才读，
   // 不发空版本请求。
@@ -114,10 +119,10 @@ export default function AssessmentRunPage() {
   // 单在途轮询：本轮结果落地（run.state 变化）后才排下一次；隐藏页与终态都不排。
   useEffect(() => {
     if (run.state.kind !== "ready" || run.state.value === null) return;
-    if (isTerminal(run.state.value.status) || !visible) return;
+    if (isTerminal(run.state.value.status) || !visible || editingResume) return;
     const timer = window.setTimeout(() => setTick((value) => value + 1), POLL_INTERVAL_MS);
     return () => window.clearTimeout(timer);
-  }, [run.state, visible]);
+  }, [run.state, visible, editingResume]);
 
   // 首次只含实体 ID 的书签：经显式 resolve 取得可见版本后替换 URL，带 version 后不再解析。
   const resolve = usePageQuery<AssessmentResolveView | null>(
@@ -149,6 +154,23 @@ export default function AssessmentRunPage() {
       : null;
   const scope = useProjectConfirmationScope();
   const resumeCommand = useRef({ key: "", commandId: "" });
+  const readyRun = run.state.kind === "ready" ? run.state.value : null;
+  const childWaiting = readyRun ? selectedAssessmentWaiting(readyRun) : undefined;
+  const activeWaiting = assessmentRunRef ? childWaiting : readyRun?.waitingRef;
+  const canSupplement =
+    activeWaiting?.stage === "A2" && activeWaiting.missingKinds?.includes("materials");
+  const waitKey = JSON.stringify([runKey, readyRun?.stateVersion, activeWaiting?.ref]);
+  const [draft, setDraft] = useState({ key: "", entityId: "", versionId: "" });
+  const supplement =
+    canSupplement && draft.key === waitKey ? draft : { entityId: "", versionId: "" };
+  const entityId = supplement.entityId.trim();
+  const versionId = supplement.versionId.trim();
+  const incomplete = Boolean(entityId) !== Boolean(versionId);
+  const supplementRef =
+    entityId && versionId
+      ? { kind: "assessment-preparation-snapshot" as const, reference: { entityId, versionId } }
+      : undefined;
+  const intent = JSON.stringify([waitKey, entityId, versionId]);
   const resolveState = resolve.state;
   const runState: PageState<AssessmentRunView | null> = invalidSelection
     ? { kind: "unavailable", reasons: [{ code: "ASSESSMENT_SELECTION_INVALID" }] }
@@ -204,23 +226,8 @@ export default function AssessmentRunPage() {
                         {RUN_STATUS_LABEL[value.status] ?? "状态未登记"}
                       </StatusTag>
                     </FieldRow>
-                    {value.waitingRef?.missingKinds !== undefined && (
-                      <FieldRow label="待准备">
-                        {value.waitingRef.missingKinds
-                          .map(
-                            (kind) =>
-                              ({
-                                materials: "工程资料",
-                                knowledge: "知识库",
-                                "scoring-configuration": "评分配置",
-                                "response-configuration": "处置配置",
-                                "forecast-configuration": "预测配置",
-                                "calibration-configuration": "校准配置",
-                                "human-review": "人工审核",
-                              })[kind] ?? kind,
-                          )
-                          .join("、")}
-                      </FieldRow>
+                    {value.status === "waiting" && value.waitingRef && (
+                      <AssessmentWaitingFields waiting={value.waitingRef} stage={value.stage} />
                     )}
                     <FieldRow label="入口模式">
                       <span>{value.entryMode === "reassess" ? "重新评估" : "初次评估"}</span>
@@ -247,6 +254,8 @@ export default function AssessmentRunPage() {
                     )}
                   </dl>
                 </Card>
+
+                <AssessmentRunResults run={value} />
 
                 <Card simpleDisclosure title="阶段轨迹" style={{ marginTop: 16 }}>
                   {value.stages.length === 0 ? (
@@ -278,7 +287,7 @@ export default function AssessmentRunPage() {
                   )}
                 </Card>
 
-                {value.assessmentRunRefs.length > 0 && (
+                {(value.assessmentRunRefs.length > 0 || value.selectedAssessmentRunRef) && (
                   <Card title="评估子运行" style={{ marginTop: 16 }}>
                     <ul className="ar-ref-list">
                       {value.assessmentRunRefs.map((ref, index) => (
@@ -297,7 +306,7 @@ export default function AssessmentRunPage() {
                               setSearchParams(next);
                             }}
                           >
-                            评估过程 {index + 1}
+                            评估过程 {(value.outcomes?.resultOffset ?? 0) + index + 1}
                           </button>
                         </li>
                       ))}
@@ -306,6 +315,23 @@ export default function AssessmentRunPage() {
                       <div className="ar-note">
                         当前选中：
                         <VersionRefText reference={value.selectedAssessmentRunRef.reference} />
+                        {value.outcomes?.selectedAssessment && (
+                          <dl>
+                            <FieldRow label="子运行状态">
+                              {RUN_STATUS_LABEL[value.outcomes.selectedAssessment.status]}
+                            </FieldRow>
+                            <FieldRow label="子运行阶段">
+                              {ASSESSMENT_STAGE_LABELS[value.outcomes.selectedAssessment.stage] ??
+                                "阶段未登记"}
+                            </FieldRow>
+                            {childWaiting && (
+                              <AssessmentWaitingFields
+                                waiting={childWaiting}
+                                stage={value.outcomes.selectedAssessment.stage}
+                              />
+                            )}
+                          </dl>
+                        )}
                       </div>
                     )}
                   </Card>
@@ -353,62 +379,117 @@ export default function AssessmentRunPage() {
 
                 <Card title="运行控制" style={{ marginTop: 16 }}>
                   {value.status === "waiting" &&
-                  value.waitingRef?.kind === "agent-task" &&
-                  value.waitingRef.agentTaskType === "rule-fact-extraction" &&
-                  value.waitingRef.ref ? (
+                  activeWaiting?.kind === "agent-task" &&
+                  activeWaiting.agentTaskType === "rule-fact-extraction" &&
+                  activeWaiting.ref ? (
                     <RuleFactRunContinuation
-                      key={`${value.stateVersion.versionId}:${value.waitingRef.ref.reference.entityId}`}
-                      taskReference={value.waitingRef.ref}
+                      key={`${value.stateVersion.versionId}:${activeWaiting.ref.reference.entityId}`}
+                      taskReference={activeWaiting.ref}
                       workflowRunRef={value.runRef}
                       onContinued={() => setTick((current) => current + 1)}
                     />
                   ) : null}
-                  {value.waitingRef?.kind === "business-preparation" ? (
-                    <ConfirmButton
-                      label="准备完成，继续"
-                      availability={availabilityFromBusiness(resumeAvailability ?? "hidden", {
-                        kind: "business",
-                        capability: "workflow.resume",
-                      })}
-                      requiredPermission={{ kind: "business", capability: "workflow.resume" }}
-                      scope={scope}
-                      intentRevision={`${runKey}|${value.stateVersion.versionId}`}
-                      createPlan={() => {
-                        // 请求在打开确认这一刻定型：命令身份与幂等键此后不再重算。
-                        if (scope === undefined || scope.kind !== "project")
-                          throw clientError("CONTRACT_INVALID");
-                        const key = runKey + value.stateVersion.versionId;
-                        if (resumeCommand.current.key !== key)
-                          resumeCommand.current = { key, commandId: crypto.randomUUID() };
-                        const request = prepareAssessmentPreparationResume(scope.projectId, {
-                          commandId: resumeCommand.current.commandId,
-                          run: value,
-                        });
-                        return {
-                          confirmationId: `confirm-${request.envelope.commandId}`,
-                          operationId: "workflow.resume-run",
-                          scope,
-                          targets: [asContractReference(value.runRef)],
-                          inputVersions: [
-                            {
-                              entityId: value.runRef.reference.entityId,
-                              versionId: value.stateVersion.versionId,
-                            },
-                          ],
-                          expectedFacts: ["workflow-run:v1"],
-                          externalEffects: ["重新检查本阶段所需资料与配置，齐备后继续本次运行"],
-                          impact: "standard",
-                          commandId: request.envelope.commandId,
-                          idempotencyKey: request.envelope.idempotencyKey,
-                          request,
-                        };
+                  {value.status === "waiting" && activeWaiting?.kind === "business-preparation" ? (
+                    <div
+                      onFocusCapture={() => setEditingResume(true)}
+                      onBlurCapture={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget))
+                          setEditingResume(false);
                       }}
-                      submit={async (plan) => {
-                        await sendAssessmentPreparationResume(plan.request);
-                        return { kind: "reference", resultRef: asContractReference(value.runRef) };
-                      }}
-                      onSucceeded={() => run.retry()}
-                    />
+                    >
+                      {canSupplement && resumeAvailability === "allowed" && (
+                        <fieldset className="ar-form-field">
+                          <legend>已登记的补充准备（可选）</legend>
+                          <label>
+                            准备快照标识
+                            <input
+                              value={supplement.entityId}
+                              onChange={(event) =>
+                                setDraft({
+                                  ...supplement,
+                                  key: waitKey,
+                                  entityId: event.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                          <label>
+                            准备快照版本
+                            <input
+                              value={supplement.versionId}
+                              onChange={(event) =>
+                                setDraft({
+                                  ...supplement,
+                                  key: waitKey,
+                                  versionId: event.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                          {incomplete && <p>请同时提供准备快照的标识和版本。</p>}
+                        </fieldset>
+                      )}
+                      <ConfirmButton
+                        label={supplementRef ? "使用补充准备，继续" : "准备完成，继续"}
+                        availability={availabilityFromBusiness(
+                          incomplete && resumeAvailability === "allowed"
+                            ? "business-unavailable"
+                            : (resumeAvailability ?? "hidden"),
+                          {
+                            kind: "business",
+                            capability: "workflow.resume",
+                          },
+                        )}
+                        requiredPermission={{ kind: "business", capability: "workflow.resume" }}
+                        scope={scope}
+                        intentRevision={intent}
+                        createPlan={() => {
+                          // 请求在打开确认这一刻定型：命令身份与幂等键此后不再重算。
+                          if (scope === undefined || scope.kind !== "project")
+                            throw clientError("CONTRACT_INVALID");
+                          const key = intent;
+                          if (resumeCommand.current.key !== key)
+                            resumeCommand.current = { key, commandId: crypto.randomUUID() };
+                          const request = prepareAssessmentPreparationResume(scope.projectId, {
+                            commandId: resumeCommand.current.commandId,
+                            run: value,
+                            selectedAssessment: assessmentRunRef !== null,
+                            ...(supplementRef ? { supplementPreparationRef: supplementRef } : {}),
+                          });
+                          return {
+                            confirmationId: `confirm-${request.envelope.commandId}`,
+                            operationId: "workflow.resume-run",
+                            scope,
+                            targets: [asContractReference(value.runRef)],
+                            inputVersions: [
+                              {
+                                entityId: value.runRef.reference.entityId,
+                                versionId: value.stateVersion.versionId,
+                              },
+                              ...(activeWaiting.ref ? [activeWaiting.ref.reference] : []),
+                              ...(supplementRef ? [supplementRef.reference] : []),
+                            ],
+                            expectedFacts: ["workflow-run:v1"],
+                            externalEffects: ["重新检查本阶段所需资料与配置，齐备后继续本次运行"],
+                            impact: "standard",
+                            commandId: request.envelope.commandId,
+                            idempotencyKey: request.envelope.idempotencyKey,
+                            request,
+                          };
+                        }}
+                        submit={async (plan) => {
+                          await sendAssessmentPreparationResume(plan.request);
+                          return {
+                            kind: "reference",
+                            resultRef: asContractReference(value.runRef),
+                          };
+                        }}
+                        onSucceeded={() => {
+                          setEditingResume(false);
+                          run.retry();
+                        }}
+                      />
+                    </div>
                   ) : (
                     <p className="ar-note">
                       {isTerminal(value.status)

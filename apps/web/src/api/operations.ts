@@ -11,6 +11,7 @@ import {
   prepareCommand,
   postRaw,
   sendPreparedCommand,
+  selectedAssessmentSources,
   submitQuery,
   unwrapQueryResult,
   type PreparedCommandV1,
@@ -21,6 +22,9 @@ import {
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
+  AssessmentRunOutcomesV1Schema,
+  type AssessmentRunOutcomesV1,
+  type AssessmentPreparationSnapshotRefV1,
   ProjectRuleScoringProvenanceV1Schema,
   RetrievalMemberSourceV2Schema,
   type RetrievalMemberSourceV2,
@@ -2082,9 +2086,11 @@ const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
 
 export interface WaitingRefView {
   readonly kind: string;
+  readonly stage?: string;
   readonly agentTaskType?: string;
   readonly ref?: KindRef;
   readonly missingKinds?: readonly string[];
+  readonly missingInputs?: readonly string[];
 }
 
 /** 等待引用提取精确身份；业务准备续办使用服务端返回的准备引用。 */
@@ -2095,7 +2101,11 @@ const asWaitingRef = (value: unknown): WaitingRefView => {
     return {
       kind,
       ref: asKindRef(record.preparationRef),
+      stage: asString(record.stage),
       missingKinds: asArray(record.missingKinds).map(asString),
+      ...(record.missingInputs === undefined
+        ? {}
+        : { missingInputs: asStringArray(record.missingInputs) }),
     };
   const inner =
     kind === "review"
@@ -3483,26 +3493,49 @@ export interface AssessmentRunView {
   readonly reviewTaskRefs: readonly KindRef[];
   readonly assessmentRunRefs: readonly KindRef[];
   readonly selectedAssessmentRunRef?: KindRef;
+  readonly outcomes?: AssessmentRunOutcomesV1;
   readonly error?: KindRef;
   readonly nextCursor?: string;
   readonly actions: readonly ReadActionView[];
 }
 
+export const selectedAssessmentWaiting = (run: AssessmentRunView): WaitingRefView | undefined => {
+  const waiting = run.outcomes?.selectedAssessment?.waitingRef;
+  return waiting === undefined ? undefined : asWaitingRef(waiting);
+};
+
 export const prepareAssessmentPreparationResume = (
   projectId: string,
-  input: { readonly commandId: string; readonly run: AssessmentRunView },
+  input: {
+    readonly commandId: string;
+    readonly run: AssessmentRunView;
+    readonly selectedAssessment?: boolean;
+    readonly supplementPreparationRef?: AssessmentPreparationSnapshotRefV1;
+  },
 ): PreparedCommandV1 => {
-  const preparationRef = input.run.waitingRef?.ref;
-  if (input.run.waitingRef?.kind !== "business-preparation" || preparationRef === undefined)
+  const waiting = input.selectedAssessment
+    ? selectedAssessmentWaiting(input.run)
+    : input.run.waitingRef;
+  const preparationRef = waiting?.ref;
+  if (waiting?.kind !== "business-preparation" || preparationRef === undefined)
     throw clientError("CONTRACT_INVALID");
   return prepareCommand({
     projectId,
     branch: "workflow.resume-run",
     commandId: input.commandId,
+    ...(input.supplementPreparationRef
+      ? { sourceVersionRefs: selectedAssessmentSources(projectId) }
+      : {}),
     payload: {
       workflowRunRef: input.run.runRef,
       expectedStateVersion: input.run.stateVersion.versionId,
-      resumeCause: { kind: "business-preparation-ready", preparationRef },
+      resumeCause: {
+        kind: "business-preparation-ready",
+        preparationRef,
+        ...(input.supplementPreparationRef === undefined
+          ? {}
+          : { supplementPreparationRef: input.supplementPreparationRef }),
+      },
     },
   });
 };
@@ -3571,6 +3604,9 @@ export const readAssessmentRun = async (
     ...(result.selectedAssessmentRunRef === undefined
       ? {}
       : { selectedAssessmentRunRef: asKindRef(result.selectedAssessmentRunRef) }),
+    ...(result.outcomes === undefined
+      ? {}
+      : { outcomes: AssessmentRunOutcomesV1Schema.parse(result.outcomes) }),
     ...(result.error === undefined ? {} : { error: asKindRef(result.error) }),
     ...asCursor(result.nextCursor),
     actions: asActions(result.actions),

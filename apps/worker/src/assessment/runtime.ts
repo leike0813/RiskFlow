@@ -588,7 +588,16 @@ export const createAssessmentGraphRuntime = (
       stage: cursorStage,
       issuedInvocationId: command.issuedInvocationId,
     });
-    const run = runContextOf({ command, authorization: authorized });
+    const parsedCause = ResumeCauseV1Schema.safeParse(command.resumeCause);
+    const preparationCause =
+      parsedCause.success && parsedCause.data.kind === "business-preparation-ready"
+        ? parsedCause.data
+        : undefined;
+    const supplementPreparationRef = preparationCause?.supplementPreparationRef;
+    const run = {
+      ...runContextOf({ command, authorization: authorized }),
+      ...(supplementPreparationRef ? { supplementPreparationRef } : {}),
+    };
     if (cursorBefore.status === "cancelled") {
       return outcomeOf({
         cursor: cursorBefore,
@@ -596,7 +605,34 @@ export const createAssessmentGraphRuntime = (
         disposition: "already-cancelled",
       });
     }
-    const parsedCause = ResumeCauseV1Schema.safeParse(command.resumeCause);
+    const assertPreparationWait = () => {
+      const waiting = cursorBefore.lastWaitingRef;
+      if (
+        cursorBefore.status !== "waiting" ||
+        waiting?.kind !== "business-preparation" ||
+        !preparationCause ||
+        waiting.preparationRef.kind !== preparationCause.preparationRef.kind ||
+        waiting.preparationRef.reference.entityId !==
+          preparationCause.preparationRef.reference.entityId ||
+        waiting.preparationRef.reference.versionId !==
+          preparationCause.preparationRef.reference.versionId ||
+        (supplementPreparationRef &&
+          (cursorStage !== "A2" || !waiting.missingKinds.includes("materials")))
+      )
+        throw runFailure({
+          stage: cursorStage,
+          code: "UPSTREAM_WAITING",
+          retryable: false,
+          detailCode: "preparation-reference-mismatch",
+          occurredAt: options.now().toISOString(),
+        });
+    };
+    if (
+      !supplementPreparationRef &&
+      cursorBefore.status === "waiting" &&
+      cursorBefore.lastWaitingRef?.kind === "business-preparation"
+    )
+      assertPreparationWait();
     const factResume =
       parsedCause.success &&
       (parsedCause.data.kind === "rule-facts-available" ||
@@ -607,7 +643,7 @@ export const createAssessmentGraphRuntime = (
     const ruleResume =
       parsedCause.success && (parsedCause.data.kind === "project-rule-checks-ready" || factResume);
     let replayed = false;
-    if (ruleResume) {
+    if ((ruleResume || supplementPreparationRef) && parsedCause.success) {
       const receipt = await ports.transactionUnit.execute(
         {
           projectId: run.projectId,
@@ -626,34 +662,48 @@ export const createAssessmentGraphRuntime = (
             }),
           ) as Record<string, JsonValue>,
         },
-        async () => ({
-          resultRef: run.runRef,
-          audit: {
-            auditEntryId: `${command.commandId}:requested`,
-            projectId: run.projectId,
-            action: "assessment-graph.resume-requested",
-            targetRef: run.runRef,
-            actorRef: run.actorId,
-            authorizationContextRef: authorized.authorizationContextRef,
-            occurredAt: command.issuedAt,
-            recordedAt: command.issuedAt,
-            version: run.runRef.reference,
-            commandId: command.commandId,
-            idempotencyKey: command.idempotencyKey,
-            runId: run.runRef.reference.entityId,
-          },
-          events: [],
-        }),
+        async (transaction) => {
+          if (supplementPreparationRef) {
+            assertPreparationWait();
+            await ports.registrationStore.assertCurrentRunVersion(
+              {
+                projectId: run.projectId,
+                runId: run.runRef.reference.entityId,
+                expectedRunVersionId: command.expectedRunVersionId,
+              },
+              transaction,
+            );
+          }
+          return {
+            resultRef: run.runRef,
+            audit: {
+              auditEntryId: `${command.commandId}:requested`,
+              projectId: run.projectId,
+              action: "assessment-graph.resume-requested",
+              targetRef: run.runRef,
+              actorRef: run.actorId,
+              authorizationContextRef: authorized.authorizationContextRef,
+              occurredAt: command.issuedAt,
+              recordedAt: command.issuedAt,
+              version: run.runRef.reference,
+              commandId: command.commandId,
+              idempotencyKey: command.idempotencyKey,
+              runId: run.runRef.reference.entityId,
+            },
+            events: [],
+          };
+        },
       );
       replayed = receipt.replayed;
     }
     if (
       replayed &&
-      parsedCause.success &&
-      parsedCause.data.kind === "rule-facts-available" &&
       cursorBefore.status === "waiting" &&
-      sha256CanonicalJson(cursorBefore.ruleFactSetRef ?? null) ===
-        sha256CanonicalJson(parsedCause.data.factSetRef)
+      ((supplementPreparationRef && cursorBefore.runVersionId !== command.expectedRunVersionId) ||
+        (parsedCause.success &&
+          parsedCause.data.kind === "rule-facts-available" &&
+          sha256CanonicalJson(cursorBefore.ruleFactSetRef ?? null) ===
+            sha256CanonicalJson(parsedCause.data.factSetRef)))
     )
       return outcomeOf({
         cursor: cursorBefore,
@@ -683,34 +733,6 @@ export const createAssessmentGraphRuntime = (
         detailCode: "stale_version",
         occurredAt: options.now().toISOString(),
       });
-    }
-    if (
-      cursorBefore.status === "waiting" &&
-      cursorBefore.lastWaitingRef?.kind === "business-preparation"
-    ) {
-      const cause = command.resumeCause as
-        | {
-            readonly kind?: string;
-            readonly preparationRef?: {
-              readonly kind?: string;
-              readonly reference?: { readonly entityId?: string; readonly versionId?: string };
-            };
-          }
-        | undefined;
-      const expected = cursorBefore.lastWaitingRef.preparationRef;
-      if (
-        cause?.kind !== "business-preparation-ready" ||
-        cause.preparationRef?.kind !== expected.kind ||
-        cause.preparationRef.reference?.entityId !== expected.reference.entityId ||
-        cause.preparationRef.reference.versionId !== expected.reference.versionId
-      )
-        throw runFailure({
-          stage: cursorStage,
-          code: "UPSTREAM_WAITING",
-          retryable: false,
-          detailCode: "preparation-reference-mismatch",
-          occurredAt: options.now().toISOString(),
-        });
     }
     const rows = await ports.registrationStore.listRunRows({
       projectId: run.projectId,

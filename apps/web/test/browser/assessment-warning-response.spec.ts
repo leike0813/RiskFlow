@@ -1022,6 +1022,98 @@ test("运行结果与复核任务独立有界续页，终态保留引用", async
   await expect(page.locator(".ar-two-col li")).toHaveCount(5);
 });
 
+test("同批等待保留正式评分入口，待补风险的预警独立待判定", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/assessment"));
+  const commandId = `ui-partial-${crypto.randomUUID()}`;
+  const start = await postBranch(
+    page,
+    "workflow.start-run",
+    {
+      schemaVersion: "1",
+      commandId,
+      idempotencyKey: commandId,
+      issuedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
+        kind: "source-version",
+        reference,
+      })),
+      payload: { ...server.assessStartInput, entryMode: "assess" },
+    },
+    "commands",
+  );
+  expect(start.body.kind, JSON.stringify(start.body)).toBe("succeeded");
+  const run = start.body.result.workflowRunRef;
+  let recordReads = 0;
+  // 同批缺项是 UI 输入；正式评分和预警沿真实 run-read 返回。
+  await page.route("**/queries/projection.query", (route) => route.abort());
+  await page.route("**/queries/risk-assessment.read", async (route) => {
+    const payload = route.request().postDataJSON().payload;
+    if (payload.operation === "record-read") recordReads++;
+    if (payload.operation !== "run-read") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.result.status = "waiting";
+    body.result.stage = "assessment";
+    body.result.waitingRef = {
+      kind: "business-preparation",
+      stage: "A2",
+      preparationRef: run,
+      missingKinds: ["materials"],
+      missingInputs: ["掌子面压力", "地层"],
+    };
+    if (payload.assessmentRunRef) {
+      body.result.outcomes.selectedAssessment = {
+        status: "waiting",
+        stage: "A7",
+        waitingRef: {
+          kind: "business-preparation",
+          stage: "A7",
+          preparationRef: payload.assessmentRunRef,
+          missingKinds: ["response-configuration"],
+        },
+      };
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(
+    `${server.origin}${withProject(`/assessment/runs/${encodeURIComponent(run.reference.entityId)}`, { version: run.reference.versionId })}`,
+  );
+  await expect(page.locator("dt", { hasText: "待准备" }).locator("..")).toContainText("工程资料");
+  await expect(page.getByText("待判定", { exact: true })).toBeVisible();
+  const missing = page.locator("dt", { hasText: "待补输入" }).locator("..");
+  await expect(missing).toContainText("掌子面压力");
+  await expect(missing).toContainText("地层");
+  const results = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "评估部分完成" }) });
+  const link = results.getByRole("link", { name: /查看评分/ }).first();
+  await expect(link).toBeVisible();
+  await expect(results.getByRole("link", { name: "查看预警记录" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "评估过程 1", exact: true }).click();
+  const child = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "评估子运行" }) });
+  await expect(child).toContainText("处置配置");
+  await expect(child.getByText("待判定", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("准备快照标识")).toHaveCount(0);
+  expect(recordReads).toBe(0);
+  await link.click();
+  await expect(page.locator('[aria-label="评分与风险等级"]')).toBeVisible();
+  expect(recordReads).toBeGreaterThan(0);
+  // 已判定但无触发的记录视图，与运行等待的预警状态分别验证。
+  await page.route("**/queries/risk-assessment.read", async (route) => {
+    if (route.request().postDataJSON().payload.operation !== "record-read") return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.result.triggerFacts = [];
+    body.result.record.triggerIndicators = [];
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(page.getByText(/预警未触发/)).toBeVisible();
+});
+
 test("业务准备等待显示缺项，继续提交原准备引用并刷新状态", async ({ page }) => {
   const preparationRef = {
     kind: "workflow-run",
@@ -1039,9 +1131,9 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
     body.result.status = "waiting";
     body.result.waitingRef = {
       kind: "business-preparation",
-      stage: "A1",
+      stage: submission ? "A2" : "A1",
       preparationRef,
-      missingKinds: ["scoring-configuration"],
+      missingKinds: submission ? ["materials"] : ["scoring-configuration"],
     };
     body.result.actions = [{ branch: "workflow.resume-run", availability: "allowed" }];
     await route.fulfill({ response, json: body });
@@ -1089,6 +1181,67 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
     expectedStateVersion: stateVersion,
     resumeCause: { kind: "business-preparation-ready", preparationRef },
   });
+  const originalCommand = submission.commandId;
+  const {
+    riskInput,
+    projectRevisionRef,
+    spatialScopeRef,
+    applicabilityMetadataSnapshotRef,
+    monitoringSnapshotRefs,
+  } = server.assessStartInput;
+  const commandId = `supplement-ui-${crypto.randomUUID()}`;
+  const registered = await postBranch(
+    page,
+    "engineering-data.assessment-preparation",
+    {
+      schemaVersion: "1",
+      commandId,
+      idempotencyKey: commandId,
+      issuedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [spatialScopeRef],
+      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
+        kind: "source-version",
+        reference,
+      })),
+      payload: {
+        riskInput,
+        projectRevisionRef,
+        spatialScopeRef,
+        applicabilityMetadataSnapshotRef,
+        monitoringSnapshotRefs,
+        entryMode: "assess",
+        triggerReasonCode: "assess",
+        supplementaryEvidenceReferences: [
+          {
+            sourceVersion: server.sourceA.sourceVersionRef.reference,
+            locator: { sourceSegmentId: server.sourceA.segmentIds[0] },
+          },
+        ],
+      },
+    },
+    "commands",
+  );
+  expect(registered.body.kind, JSON.stringify(registered.body)).toBe("succeeded");
+  const supplement = registered.body.result.assessmentPreparationSnapshotRef;
+  await page.getByLabel("准备快照标识").fill(supplement.reference.entityId);
+  await expect(page.getByRole("button", { name: "准备完成，继续" })).toBeDisabled();
+  await page.getByLabel("准备快照版本").fill(supplement.reference.versionId);
+  await page.getByRole("button", { name: "使用补充准备，继续" }).click();
+  await expect(dialog.locator("section[aria-label='输入版本']")).toContainText(
+    `${supplement.reference.entityId}@${supplement.reference.versionId}`,
+  );
+  await dialog.getByRole("button", { name: "确认提交" }).click();
+  await expect
+    .poll(() => submission.payload.resumeCause)
+    .toEqual({
+      kind: "business-preparation-ready",
+      preparationRef,
+      supplementPreparationRef: supplement,
+    });
+  expect(submission.commandId).not.toBe(originalCommand);
+  expect(submission.requestedSourceVersionRefs.map((ref) => ref.reference)).toEqual(
+    server.assessmentSourceVersionRefs,
+  );
 });
 
 test("慢读取保持单在途轮询，隐藏、终态和卸载停止刷新", async ({ page }) => {
@@ -1116,7 +1269,7 @@ test("慢读取保持单在途轮询，隐藏、终态和卸载停止刷新", as
       version: server.paginatedRunRef.reference.versionId,
     }),
   );
-  await expect(page.getByText("等待复核", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "运行登记" })).toBeVisible();
   await expect.poll(() => count, { timeout: 15_000 }).toBe(2);
   await page.waitForTimeout(6500);
   expect(count).toBe(2);
@@ -1135,6 +1288,7 @@ test("慢读取保持单在途轮询，隐藏、终态和卸载停止刷新", as
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => count, { timeout: 10_000 }).toBe(3);
+  await expect.poll(() => active).toBe(0);
   await page.goto(
     `${server.origin}${withProject(`/assessment/runs/${server.terminalRunRef.reference.entityId}`, {
       version: server.terminalRunRef.reference.versionId,

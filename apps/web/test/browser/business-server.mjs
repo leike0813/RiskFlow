@@ -6503,7 +6503,6 @@ export const startBusinessBrowserServer = async ({
         };
       },
     });
-    const factVersions = new Map();
     const factScenarios = new Map();
     const factModelGateway = {
       async completeStructured(request, schema) {
@@ -6547,18 +6546,17 @@ export const startBusinessBrowserServer = async ({
               value = {
                 kind: "read-rule-fact-source",
                 requirementId: requirement.requirementId,
-                source: listing.observation.sources[0],
+                catalogNumber: listing.observationNumber,
+                sourceIndex: 0,
               };
               break;
             }
           }
           if (!value) {
-            const key = JSON.stringify(payload.manifestRef);
-            const candidateVersion = (factVersions.get(key) ?? 0) + 1;
-            factVersions.set(key, candidateVersion);
+            const { expectedCandidateVersion: candidateVersion } = messages.findLast(
+              (item) => item.expectedCandidateVersion !== undefined,
+            );
             value = {
-              schemaVersion: "1",
-              manifestRef: payload.manifestRef,
               candidateVersion,
               operations: requirements.map((requirement, index) => {
                 if (
@@ -6570,7 +6568,7 @@ export const startBusinessBrowserServer = async ({
                     operation: "report-input-issue",
                     requirementId: requirement.requirementId,
                     code: "missing",
-                    evidence: [],
+                    sourceNumbers: [],
                     explanation: "合成缺项：请核对原冻结报告后继续",
                   };
                 const reading = observations.find(
@@ -6583,7 +6581,7 @@ export const startBusinessBrowserServer = async ({
                 return {
                   operation: "propose-fact",
                   requirementId: requirement.requirementId,
-                  source: reading.input.source,
+                  sourceNumber: reading.observationNumber,
                   value: reading.observation.text.slice(0, 160),
                   rationale: "合成模型按冻结原文提出陈述，待人工核对及甲方复核",
                 };

@@ -402,7 +402,7 @@ export default function AssessmentRecordPage() {
 
                 <Card title="触发事实" style={{ marginTop: 16 }}>
                   {value.triggerFacts.length === 0 ? (
-                    <p className="ar-note">该记录未登记触发事实。</p>
+                    <p className="ar-note">预警未触发，本次评分未命中预警判据。</p>
                   ) : (
                     <div
                       className="ar-table-scroll"

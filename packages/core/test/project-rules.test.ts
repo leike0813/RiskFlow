@@ -1280,7 +1280,15 @@ describe("工程规则目录及既有评分成员", () => {
         manual("workface", "工作面"),
         manual("support", "支护"),
         {
-          ...original,
+          purpose: "identification-constraint",
+          requirement: "工作面核验",
+          requiredEvidence: [],
+          versionId: original.versionId,
+          name: original.name,
+          scopeIds: original.scopeIds,
+          inputs: original.inputs,
+          sourceIds: original.sourceIds,
+          exceptionRuleRefs: [],
           ruleId: "only-A",
           applicability: { ...original.applicability, stratumCondition: ["soil-A"] },
         },
@@ -1595,6 +1603,50 @@ describe("工程规则目录及既有评分成员", () => {
       },
     });
     expect(saved).toHaveLength(2);
+    const newSpace = { ...spaceA, reference: { ...spaceA.reference, versionId: "2" } };
+    const newContext = { ...request.scopes[0]!.contexts[0]!, spatialScopeRef: newSpace };
+    expect(
+      await prepareProjectRuleRuntimeSnapshotV2({
+        ...request,
+        scopes: [{ scopeId: "A", contexts: [newContext] }],
+      }),
+    ).toMatchObject({ kind: "prepared", readiness: { contexts: [{ ready: false }] } });
+    const risk = {
+      kind: "risk-event" as const,
+      riskInput: {
+        kind: "external-risk-event" as const,
+        reference: { entityId: "risk-A", versionId: "1" },
+      },
+    };
+    saved.length = 0;
+    expect(
+      await prepareProjectRuleRuntimeSnapshotV2({
+        ...request,
+        readPublications: async () => [
+          {
+            document: {
+              ...document,
+              members: [manual("node-check", nodeId), manual("support-check", "锚杆")],
+            },
+            documentRef,
+            releaseRef,
+          },
+        ],
+        checkSources: async () => ({ ready: false, reasonCode: "source-revision-required" }),
+        scopes: [{ scopeId: "A", contexts: [{ ...newContext, subject: risk }] }],
+      }),
+    ).toMatchObject({ kind: "prepared", readiness: { contexts: [{ ready: true }] } });
+    expect(saved).toMatchObject([
+      { context: { subject: risk, spatialScopeRef: newSpace }, requiredMemberRefs: [] },
+    ]);
+    expect(
+      await prepareProjectRuleRuntimeSnapshotV2({
+        ...request,
+        scopes: [{ scopeId: "A", contexts: [{ ...newContext, subject: risk }] }],
+        resolveTargets: async () => [],
+        checkSources: async () => ({ ready: false, reasonCode: "source-withdrawn" }),
+      }),
+    ).toMatchObject({ kind: "blocked", reasonCode: "source-withdrawn" });
   });
   it("核查定义可发布，精确运行结果只有satisfied放行", () => {
     const original = base.members[0]!;

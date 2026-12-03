@@ -69,7 +69,6 @@ import {
   type MonitoringSnapshotRefV1,
   type OpenWarningCommandV1,
   type ProjectRevisionRefV1,
-  type RiskAssessmentPortV1,
   type StandardizedRiskRecordRefV1,
   type WorkflowEntryModeV1,
   type WorkflowRunRefV1,
@@ -303,7 +302,14 @@ const businessBlockedFailure = (stageCode: string, blockerRef: ContractReference
  */
 interface AssessmentWorldV1 {
   readonly clock: { current: Date };
-  prepareOutcome: "succeeded" | "waiting" | "business-blocked";
+  prepareOutcome:
+    | "succeeded"
+    | "waiting"
+    | "business-blocked"
+    | "project-rules-unavailable"
+    | "project-rule-selection-required"
+    | "missing-materials"
+    | "materials-registered";
   evaluateOutcome: "succeeded" | "transient";
   scoringPrepare: "required" | "not-required";
   scoringTask: "waiting" | "completed" | "failed";
@@ -627,7 +633,7 @@ interface AssessmentPortDoublesV1 {
   readonly basis: AssessmentBasisReleaseSetReaderV1;
   readonly basisResolver: Pick<KnowledgeModelingPortV1, "resolve">;
   readonly runtimePolicies: AssessmentRuntimePolicySetProviderV1;
-  readonly riskAssessment: RiskAssessmentPortV1;
+  readonly riskAssessment: AssessmentGraphPortsV1["riskAssessment"];
   readonly warning: Pick<WarningLifecycleServiceV1, "open">;
   readonly recommendation: Pick<
     RecommendationServiceV1,
@@ -747,9 +753,35 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
     },
   },
   riskAssessment: {
-    prepare: async (command) => {
+    prepare: async (command, execution) => {
       world.calls.prepare.push(command);
       const { preparationSnapshotRef } = command.payload;
+      if (
+        world.prepareOutcome === "project-rules-unavailable" ||
+        world.prepareOutcome === "project-rule-selection-required"
+      ) {
+        return {
+          kind: "failed",
+          error: {
+            ...businessBlockedFailure("c25-prepare", preparationSnapshotRef),
+            blockerKind: world.prepareOutcome,
+          },
+        };
+      }
+      if (
+        world.prepareOutcome === "missing-materials" ||
+        (world.prepareOutcome === "materials-registered" && !execution?.supplementPreparationRef)
+      ) {
+        return {
+          kind: "waiting",
+          waiting: {
+            kind: "business-preparation",
+            stage: "A2",
+            preparationRef: preparationSnapshotRef,
+            missingKinds: ["materials"],
+          },
+        };
+      }
       if (world.prepareOutcome === "business-blocked") {
         return {
           kind: "failed",
@@ -1929,76 +1961,120 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     120_000,
   );
 
-  it("评分配置未齐保持等待，精确准备引用补齐后续办且不重复冻结资料", async () => {
-    resetWorld({ basisResolution: "missing-configuration" });
-    const inputs = entryInputsFor("business-preparation");
-    const scope = harness.scope({
-      entryMode: "assess",
-      frozenRefs: inputs.frozenRefs,
-      riskRecordRef: inputs.riskInput,
-    });
-    const command = harness.startCommand({
-      scope,
-      entryMode: "assess",
-      overrides: {
-        spatialScopeRef: SPATIAL_SCOPE_REF,
-        applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
-        monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
-        acceptedRiskRecordRef: inputs.riskInput,
-      },
-    });
-    const waiting = await harness.runtime.start(command);
-    expect(waiting.status).toBe("waiting");
-    expect(waiting.lastWaitingRef).toMatchObject({
-      kind: "business-preparation",
-      stage: "A1",
-      missingKinds: ["scoring-configuration"],
-    });
-    if (waiting.lastWaitingRef?.kind !== "business-preparation")
-      throw new Error("expected preparation waiting");
-    const rowsBefore = await harness.rows(scope.runRef);
-    await expectFailure(
-      harness.runtime.resume({
+  it.each([
+    ["A1", "scoring-configuration", "succeeded"],
+    ["A2", "knowledge", "project-rules-unavailable"],
+    ["A2", "knowledge", "project-rule-selection-required"],
+    ["A2", "materials", "missing-materials"],
+  ] as const)(
+    "%s 缺 %s 时仅挂起该项，精确准备引用补齐后续办（%s）",
+    async (stage, missing, prepareOutcome) => {
+      resetWorld({
+        basisResolution: stage === "A1" ? "missing-configuration" : "succeeded",
+        prepareOutcome,
+      });
+      const inputs = entryInputsFor(`business-preparation-${prepareOutcome}`);
+      const scope = harness.scope({
+        entryMode: "assess",
+        frozenRefs: inputs.frozenRefs,
+        riskRecordRef: inputs.riskInput,
+      });
+      const command = harness.startCommand({
+        scope,
+        entryMode: "assess",
+        overrides: {
+          spatialScopeRef: SPATIAL_SCOPE_REF,
+          applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
+          monitoringSnapshotRefs: inputs.monitoringSnapshotRefs,
+          acceptedRiskRecordRef: inputs.riskInput,
+        },
+      });
+      const waiting = await harness.runtime.start(command);
+      expect(waiting.status).toBe("waiting");
+      expect(waiting.lastWaitingRef).toMatchObject({
+        kind: "business-preparation",
+        stage,
+        missingKinds: [missing],
+      });
+      if (waiting.lastWaitingRef?.kind !== "business-preparation")
+        throw new Error("expected preparation waiting");
+      const rowsBefore = await harness.rows(scope.runRef);
+      await expectFailure(
+        harness.runtime.resume({
+          ...command,
+          expectedRunVersionId: waiting.runVersionId,
+          resumeCause: { kind: "business-preparation-ready", preparationRef: scope.runRef },
+        }),
+        {
+          code: "UPSTREAM_WAITING",
+          detailCode: "preparation-reference-mismatch",
+          retryable: false,
+        },
+      );
+      expect(await harness.rows(scope.runRef)).toEqual(rowsBefore);
+      const resume = {
         ...command,
         expectedRunVersionId: waiting.runVersionId,
-        resumeCause: { kind: "business-preparation-ready", preparationRef: scope.runRef },
-      }),
-      { code: "UPSTREAM_WAITING", detailCode: "preparation-reference-mismatch", retryable: false },
-    );
-    expect(await harness.rows(scope.runRef)).toEqual(rowsBefore);
-    const resumedAt = "2030-03-01T01:00:00.000Z";
-    harness.world.clock.current = new Date(resumedAt);
-    harness.world.basisResolution = "succeeded";
-    const resumed = await harness.runtime.resume({
-      ...command,
-      expectedRunVersionId: waiting.runVersionId,
-      resumeCause: {
-        kind: "business-preparation-ready",
-        preparationRef: waiting.lastWaitingRef.preparationRef,
-      },
-    });
-    expect(resumed.status).toBe("completed");
-    expect(harness.world.calls.freeze).toHaveLength(1);
-    expect(harness.world.calls.basisResolve).toHaveLength(2);
-    expect(harness.world.calls.basisResolve[1]).toMatchObject({
-      issuedAt: resumedAt,
-      payload: { requiredAt: TIMESTAMP },
-    });
-    expect(
-      (
-        await harness.composition.registrationStore.readLatestRunState({
-          projectId: PROJECT_ID,
-          runId: scope.runRef.reference.entityId,
-          actorId: command.actorId,
-          requestedAt: resumedAt,
-          authorization: command.authorization,
-        })
-      )?.state.assessmentBasisReleaseSetRef,
-    ).toBeDefined();
-    expect(
-      new Set(harness.world.calls.evaluate.map((call) => sha256CanonicalJson(call.payload))).size,
-    ).toBe(1);
-  });
+        resumeCause: {
+          kind: "business-preparation-ready",
+          preparationRef: waiting.lastWaitingRef.preparationRef,
+        },
+      };
+      expect(await harness.runtime.resume(resume)).toMatchObject({
+        status: "waiting",
+        runVersionId: waiting.runVersionId,
+      });
+      expect(harness.world.calls.evaluate).toHaveLength(0);
+      const resumedAt = "2030-03-01T01:00:00.000Z";
+      harness.world.clock.current = new Date(resumedAt);
+      harness.world.basisResolution = "succeeded";
+      harness.world.prepareOutcome = missing === "materials" ? "materials-registered" : "succeeded";
+      const supplemented =
+        missing === "materials"
+          ? {
+              ...resume,
+              commandId: `${command.commandId}:supplement`,
+              idempotencyKey: `${command.idempotencyKey}:supplement`,
+              resumeCause: {
+                ...resume.resumeCause,
+                supplementPreparationRef: {
+                  kind: "assessment-preparation-snapshot",
+                  reference: versionRef("registered-supplement"),
+                },
+              },
+            }
+          : resume;
+      const resumed = await harness.runtime.resume(supplemented);
+      expect(resumed.status).toBe("completed");
+      if (missing === "materials")
+        expect(await harness.runtime.resume(supplemented)).toMatchObject({
+          status: "completed",
+          runRef: resumed.runRef,
+          runVersionId: resumed.runVersionId,
+        });
+      expect(harness.world.calls.freeze).toHaveLength(1);
+      expect(harness.world.calls.basisResolve).toHaveLength(stage === "A1" ? 3 : 1);
+      if (stage === "A1")
+        expect(harness.world.calls.basisResolve.at(-1)).toMatchObject({
+          issuedAt: resumedAt,
+          payload: { requiredAt: TIMESTAMP },
+        });
+      expect(
+        (
+          await harness.composition.registrationStore.readLatestRunState({
+            projectId: PROJECT_ID,
+            runId: scope.runRef.reference.entityId,
+            actorId: command.actorId,
+            requestedAt: resumedAt,
+            authorization: command.authorization,
+          })
+        )?.state.assessmentBasisReleaseSetRef,
+      ).toBeDefined();
+      expect(
+        new Set(harness.world.calls.evaluate.map((call) => sha256CanonicalJson(call.payload))).size,
+      ).toBe(1);
+    },
+  );
 
   it("A1 业务提交领先检查点时从已登记阶段继续，不重复准备依据", async () => {
     resetWorld();

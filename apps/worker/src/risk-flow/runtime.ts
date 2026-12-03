@@ -70,6 +70,7 @@ import {
   RISK_FLOW_ROUTE_KIND_HUMAN_DECISION_COMMITTED_V1,
   RISK_FLOW_ROUTE_KIND_RISK_ACCEPTED_V1,
   appendEntryFacts,
+  assessmentWaitingMatches,
   identificationPreparationWaitingFor,
   parseRiskFlowGraphState,
   readRiskFlowCursor,
@@ -759,9 +760,8 @@ const resumeValueOfCause = (cause: ResumeCauseV1): RiskFlowResumeValueV1 => {
   switch (cause.kind) {
     case "rule-facts-available":
     case "project-rule-checks-ready":
-      return cause;
     case "business-preparation-ready":
-      return { kind: cause.kind, preparationRef: cause.preparationRef };
+      return cause;
     case "agent-task-completed":
       return { kind: cause.kind, agentTaskResultRef: cause.agentTaskResultRef };
     case "agent-task-failed":
@@ -1214,9 +1214,65 @@ export const createRiskFlowGraphRuntime = (
         occurredAt: options.now().toISOString(),
       });
     }
+    let target: { runRef: WorkflowRunRefV1; waiting: WaitingRefV1 } | undefined;
+    if (
+      cursorBefore.stage === "assessment" &&
+      cursorBefore.status === "waiting" &&
+      cursorBefore.assessmentRunRefs.length > 1 &&
+      run.assessmentResumeCause
+    ) {
+      for (const child of cursorBefore.assessmentRunRefs) {
+        const latest = await ports.registrationStore.readLatestRunState({
+          projectId: run.projectId,
+          runId: child.reference.entityId,
+          actorId: run.actorId,
+          requestedAt: run.issuedAt,
+          invocationId: run.commandId,
+          authorization: authorized,
+        });
+        if (!latest)
+          throw runFailure({
+            stage: resumeStage,
+            code: "RETRYABLE_INFRASTRUCTURE_FAILURE",
+            retryable: true,
+            detailCode: "assessment-sub-run-unavailable",
+            occurredAt: options.now().toISOString(),
+          });
+        const waiting = latest.state.lastWaitingRef;
+        if (
+          latest.state.status !== "waiting" ||
+          !waiting ||
+          !assessmentWaitingMatches(
+            waiting,
+            run.assessmentResumeCause,
+            cursorBefore.lastWaitingRef,
+            child,
+            run.runRef,
+          )
+        )
+          continue;
+        if (target)
+          throw runFailure({
+            stage: resumeStage,
+            code: "UPSTREAM_WAITING",
+            retryable: false,
+            detailCode: "assessment-waiting-target-ambiguous",
+            occurredAt: options.now().toISOString(),
+          });
+        target = { runRef: child, waiting };
+      }
+      if (!target)
+        throw runFailure({
+          stage: resumeStage,
+          code: "UPSTREAM_WAITING",
+          retryable: false,
+          detailCode: "assessment-waiting-reference-mismatch",
+          occurredAt: options.now().toISOString(),
+        });
+    }
     const pendingHumanDecision = assertResumeReferences({
       rows,
-      cursor: cursorBefore,
+      cursor: target ? { ...cursorBefore, lastWaitingRef: target.waiting } : cursorBefore,
       runRef: command.runRef,
       cause: command.resumeCause,
       occurredAt: options.now().toISOString(),
@@ -1489,7 +1545,7 @@ export const createRiskFlowGraphRuntime = (
       });
     }
     const state = await runGraph({
-      run,
+      run: target ? { ...run, assessmentResumeTarget: target.runRef } : run,
       invocation:
         command.resumeCause.kind === "transient-recovered" ||
         (cursorBefore.status === "retryable-failure" &&

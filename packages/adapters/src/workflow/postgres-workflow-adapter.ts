@@ -2042,17 +2042,11 @@ class WorkflowGraphPersistence {
         requestedAt: input.requestedAt,
       });
       if (target.kind === "denied") return denied();
-      if (target.kind === "failed") return failed(target.detailCode);
-      const stages =
-        target.stages === undefined
-          ? await this.#runStages({
-              projectId: input.projectId,
-              runId,
-            })
-          : target.stages;
+      const stages = await this.#runStages({ projectId: input.projectId, runId: target.runId });
       const references = await this.#runReferences({
         projectId: input.projectId,
         runId: target.runId,
+        rootState: state,
         resultCursor: input.resultCursor,
         reviewTaskCursor: input.reviewTaskCursor,
       });
@@ -2074,7 +2068,22 @@ class WorkflowGraphPersistence {
           stages,
           resultRefs: references.resultRefs,
           reviewTaskRefs: references.reviewTaskRefs,
-          assessmentRunRefs: state.assessmentRunRefs,
+          assessmentRunRefs: references.assessmentRunRefs,
+          outcomes: {
+            ...references.outcomes,
+            ...(target.state === undefined
+              ? {}
+              : {
+                  selectedAssessment: {
+                    status: target.state.status,
+                    stage: target.state.stage,
+                    ...(target.state.status === "waiting" &&
+                    target.state.lastWaitingRef !== undefined
+                      ? { waitingRef: target.state.lastWaitingRef }
+                      : {}),
+                  },
+                }),
+          },
           ...(target.selectedAssessmentRunRef === undefined
             ? {}
             : { selectedAssessmentRunRef: target.selectedAssessmentRunRef }),
@@ -2175,7 +2184,7 @@ class WorkflowGraphPersistence {
 
   /**
    * 子运行选择：请求的子运行先经 `parent-child` 链边验证确属该精确父运行。
-   * 未请求时只在**唯一**子运行时自动选中；多子运行不选，`stages` 留空交页面引导选择。
+   * 未请求时只在唯一子运行时自动选中；多子运行保留父运行本身的阶段。
    */
   async #selectedAssessmentRun(input: {
     readonly projectId: string;
@@ -2187,77 +2196,36 @@ class WorkflowGraphPersistence {
     readonly requestedAt: string;
   }): Promise<
     | { readonly kind: "denied" }
-    | { readonly kind: "failed"; readonly detailCode: string }
     | {
         readonly kind: "ok";
         readonly runId: string;
-        readonly selectedAssessmentRunRef: WorkflowRunRefV1 | undefined;
-        readonly stages: readonly AssessmentRunStageV1[] | undefined;
+        readonly selectedAssessmentRunRef?: WorkflowRunRefV1;
+        readonly state?: WorkflowGraphRunStateV1;
       }
   > {
     const declared = input.parentState.assessmentRunRefs;
-    const requested = input.requested;
-    if (requested !== undefined) {
-      if (!declared.some((ref) => sameRef(ref, requested))) return { kind: "denied" };
-      const childLink = await this.#childLinkFor({
+    const selected = input.requested ?? (declared.length === 1 ? declared[0] : undefined);
+    if (selected === undefined) return { kind: "ok", runId: input.parentRunId };
+    if (!declared.some((ref) => sameRef(ref, selected))) return { kind: "denied" };
+    const runId = selected.reference.entityId;
+    if (
+      !(await this.#childLinkFor({
         projectId: input.projectId,
         parentRunId: input.parentRunId,
-        childRunId: requested.reference.entityId,
+        childRunId: runId,
         parentRunRef: input.parentRunRef,
-        childRunRef: requested,
-      });
-      if (childLink !== true) return { kind: "denied" };
-      const child = await this.#latestRunStateWith({
-        projectId: input.projectId,
-        runId: requested.reference.entityId,
-        verified: input.verified,
-        requestedAt: input.requestedAt,
-      });
-      if (child === undefined) return { kind: "denied" };
-      return {
-        kind: "ok",
-        runId: requested.reference.entityId,
-        selectedAssessmentRunRef: requested,
-        stages: await this.#runStages({
-          projectId: input.projectId,
-          runId: requested.reference.entityId,
-        }),
-      };
-    }
-    if (declared.length !== 1) {
-      // 父运行自身即呈现目标：保留父阶段，子运行阶段留空引导选择，不合成一条轨迹。
-      return {
-        kind: "ok",
-        runId: input.parentRunId,
-        selectedAssessmentRunRef: undefined,
-        stages: undefined,
-      };
-    }
-    const only = declared[0]!;
-    const childLink = await this.#childLinkFor({
-      projectId: input.projectId,
-      parentRunId: input.parentRunId,
-      childRunId: only.reference.entityId,
-      parentRunRef: input.parentRunRef,
-      childRunRef: only,
-    });
-    if (childLink !== true) return { kind: "denied" };
+        childRunRef: selected,
+      }))
+    )
+      return { kind: "denied" };
     const child = await this.#latestRunStateWith({
       projectId: input.projectId,
-      runId: only.reference.entityId,
+      runId,
       verified: input.verified,
       requestedAt: input.requestedAt,
     });
     if (child === undefined) return { kind: "denied" };
-    return {
-      kind: "ok",
-      runId: only.reference.entityId,
-      selectedAssessmentRunRef: only,
-      stages: await this.#runStages({
-        projectId: input.projectId,
-        runId: only.reference.entityId,
-      }),
-    };
+    return { kind: "ok", runId, selectedAssessmentRunRef: selected, state: child.state };
   }
 
   /** 子运行归属证明：只认该精确父运行的 `parent-child` 链边，不看运行 id 前缀或父字段。 */
@@ -2313,16 +2281,19 @@ class WorkflowGraphPersistence {
     });
   }
 
-  /** 当前受权精确运行的结果与复核任务引用有界分页。 */
+  /** 正式评分和预警取请求的运行；阶段结果和复核任务取当前选中的运行。 */
   async #runReferences(input: {
     readonly projectId: string;
     readonly runId: string;
+    readonly rootState: WorkflowGraphRunStateV1;
     readonly resultCursor: string | undefined;
     readonly reviewTaskCursor: string | undefined;
   }): Promise<
     | {
         readonly resultRefs: readonly ContractReferenceV1[];
         readonly reviewTaskRefs: readonly ReviewTaskRefV1[];
+        readonly assessmentRunRefs: readonly WorkflowRunRefV1[];
+        readonly outcomes: NonNullable<AssessmentRunProjectionV1["outcomes"]>;
         readonly nextResultCursor?: string | undefined;
         readonly nextReviewTaskCursor?: string | undefined;
       }
@@ -2374,20 +2345,27 @@ class WorkflowGraphPersistence {
       );
       if (parsed.success) reviewTaskRefs.push(parsed.data);
     }
+    const end = resultOffset + ASSESSMENT_RUN_RESULT_SCAN_V1;
+    const { assessmentRecordRefs, warningRecordRefs, assessmentRunRefs } = input.rootState;
+    const more =
+      resultRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||
+      taskRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||
+      Math.max(assessmentRecordRefs.length, warningRecordRefs.length, assessmentRunRefs.length) >
+        end;
     return {
       resultRefs,
       reviewTaskRefs,
-      ...(resultRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||
-      taskRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1
+      assessmentRunRefs: assessmentRunRefs.slice(resultOffset, end),
+      outcomes: {
+        resultOffset,
+        assessmentRecordCount: assessmentRecordRefs.length,
+        assessmentRecordRefs: assessmentRecordRefs.slice(resultOffset, end),
+        warningRecordCount: warningRecordRefs.length,
+        warningRecordRefs: warningRecordRefs.slice(resultOffset, end),
+      },
+      ...(more
         ? {
-            nextResultCursor: String(
-              resultOffset + Math.min(resultRows.length, ASSESSMENT_RUN_RESULT_SCAN_V1),
-            ),
-          }
-        : {}),
-      ...(resultRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||
-      taskRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1
-        ? {
+            nextResultCursor: String(end),
             nextReviewTaskCursor: String(
               taskOffset + Math.min(taskRows.length, ASSESSMENT_RUN_RESULT_SCAN_V1),
             ),

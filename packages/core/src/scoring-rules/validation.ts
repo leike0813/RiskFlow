@@ -1796,6 +1796,7 @@ export interface AssembleApplicableRuleSetInputV1 {
   readonly candidates: readonly ApplicableRuleSetCandidateV1[];
   readonly relations: readonly ScoringRuleRelationV1[];
   readonly resolvedConflicts?: readonly {
+    readonly relationId?: string;
     readonly retainedRuleVersionRef: { readonly entityId: string; readonly versionId: string };
     readonly excludedRuleVersionRef: { readonly entityId: string; readonly versionId: string };
   }[];
@@ -1837,54 +1838,50 @@ export const assembleApplicableRuleSet = (
   if (input.candidates.length === 0) {
     failScoringRule("scoring-rule-set-incomplete", SCORING_RULES_ASSEMBLY_TARGET_REF_V1);
   }
-  const pendingConflicts = input.relations.filter(
-    (relation) => relation.relationKind === "conflict",
-  );
-  const resolved = new Set(
-    (input.resolvedConflicts ?? []).map(
-      (entry) =>
-        `${entry.excludedRuleVersionRef.entityId}@${entry.excludedRuleVersionRef.versionId}`,
-    ),
-  );
-  const overlapExclusions = new Set(
-    input.relations
-      .filter((relation) => relation.relationKind === "overlap")
-      .map((relation) => versionKey(relation.excludedRuleVersionRef)),
-  );
+  const conflicts = input.relations.filter((relation) => relation.relationKind === "conflict");
+  const byId = new Map(conflicts.map((relation) => [relation.relationId, relation]));
+  const unresolved = new Set(byId.keys());
+  for (const decision of input.resolvedConflicts ?? []) {
+    // 仅含双方版本的决定须能唯一定位关系；同一对版本可能在多个区间分别冲突。
+    const candidates =
+      decision.relationId === undefined ? conflicts : [byId.get(decision.relationId)];
+    const matches = candidates.filter(
+      (relation) =>
+        relation &&
+        sameVersion(relation.retainedRuleVersionRef, decision.retainedRuleVersionRef) &&
+        sameVersion(relation.excludedRuleVersionRef, decision.excludedRuleVersionRef),
+    );
+    if (matches.length === 1 && matches[0]) unresolved.delete(matches[0].relationId);
+  }
   const decisions: ApplicableRuleSetDecisionV1[] = [];
   const included: ApplicableRuleSetIncludedMemberV1[] = [];
   for (const candidate of input.candidates) {
     const rule = candidate.member.rule;
-    const ruleVersionKey = versionKey(rule.ruleVersion);
     const match =
       input.applicabilityMatches?.[rule.ruleId] ?? matchesApplicability(rule, input.applicability);
-    const relationRefs = input.relations
-      .filter(
-        (relation) => relation.leftRuleId === rule.ruleId || relation.rightRuleId === rule.ruleId,
-      )
-      .map((relation) => ({
-        relationId: relation.relationId,
-        relationKind: relation.relationKind,
-      }));
+    const relations = input.relations.filter(
+      (relation) =>
+        sameVersion(relation.leftRuleVersion, rule.ruleVersion) ||
+        sameVersion(relation.rightRuleVersion, rule.ruleVersion),
+    );
+    const relationRefs = relations.map((relation) => ({
+      relationId: relation.relationId,
+      relationKind: relation.relationKind,
+    }));
     const exceptionValues = input.exceptionsByRuleId?.[rule.ruleId] ?? rule.exceptionClauses;
     const exclusionReason: ScoringRuleExclusionReasonV1 | undefined = (() => {
       if (!match.constructionMethod) return "construction-method-mismatch";
       if (!match.stratumCondition) return "stratum-condition-mismatch";
       if (!match.engineeringStage) return "engineering-stage-mismatch";
       if (exceptionValues.length > 0) return "exception-applies";
-      const pending = pendingConflicts.find(
-        (relation) =>
-          (relation.leftRuleVersion.entityId === rule.ruleVersion.entityId &&
-            relation.leftRuleVersion.versionId === rule.ruleVersion.versionId) ||
-          (relation.rightRuleVersion.entityId === rule.ruleVersion.entityId &&
-            relation.rightRuleVersion.versionId === rule.ruleVersion.versionId),
+      if (relations.some((relation) => unresolved.has(relation.relationId)))
+        return "conflict-unresolved";
+      const exclusions = relations.filter((relation) =>
+        sameVersion(relation.excludedRuleVersionRef, rule.ruleVersion),
       );
-      if (pending !== undefined) {
-        const excludedKey = versionKey(pending.excludedRuleVersionRef);
-        if (!resolved.has(excludedKey)) return "conflict-unresolved";
-        if (excludedKey === ruleVersionKey) return "approved-conflict-resolution";
-      }
-      if (overlapExclusions.has(ruleVersionKey)) return "superseded-overlap";
+      if (exclusions.some((relation) => relation.relationKind === "conflict"))
+        return "approved-conflict-resolution";
+      if (exclusions.length) return "superseded-overlap";
       return undefined;
     })();
     const matchedDimensions = (

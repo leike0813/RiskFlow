@@ -949,7 +949,10 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
       { kind: "waiting", reasonCode: "project-rules-not-ready" },
     );
     expect(f.options.contextSource.freezeApplicabilitySnapshot).not.toHaveBeenCalled();
-    f.publications[0].document.availableScopes[0].spatialScopeRefs = f.scopes;
+    f.publications[0].document.availableScopes[0].spatialScopeRefs = f.scopes.map((scope) => ({
+      ...scope,
+      reference: { ...scope.reference, versionId: "previous" },
+    }));
     const originalRead = f.options.knowledgeReader.readExact;
     f.options.knowledgeReader.readExact = async (input) => {
       const read = await originalRead(input);

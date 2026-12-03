@@ -162,6 +162,11 @@ export interface RecommendationPostgresFixtureV1 {
     readonly assessments: number;
     /** 缺省按 commandPrefix 隔离风险输入；同一任务追加预警时传入相同键。 */
     readonly riskInputKey?: string;
+    /** 按评估顺序冻结依据；缺省全部使用主依据。 */
+    readonly basisRefs?: readonly {
+      readonly kind: "assessment-basis-release-set";
+      readonly reference: unknown;
+    }[];
   }): Promise<{
     readonly taskRef: WarningResponseTaskRefV1;
     readonly warningRefs: readonly string[];
@@ -171,7 +176,7 @@ export interface RecommendationPostgresFixtureV1 {
     }[];
   }>;
   setCategory(value: string | undefined): void;
-  setMeasureAvailability(value: "available" | "missing"): void;
+  setMeasureAvailability(value: "available" | "missing" | "primary-only"): void;
   setValidationOverrides(value: RecommendationValidationOverridesV1 | null): void;
   setSiteContextOverrides(value: RecommendationSiteContextOverridesV1 | null): void;
   setReviewEnabled(value: boolean): void;
@@ -486,7 +491,63 @@ export const startRecommendationFixture = async (
   configurationMembers.sort((left, right) => (left.definitionType < right.definitionType ? -1 : 1));
   if (measureArtifactRef === undefined) throw new Error("C27 fixture requires the measure library");
 
-  let measureAvailability: "available" | "missing" = "available";
+  const fieldMappingType = "indicator-field-mapping";
+  const variantMapping = IndicatorFieldMappingDocumentV1Schema.parse({
+    ...configurationDocuments[fieldMappingType],
+    content: {
+      mappings: [
+        {
+          mappingId: "mapping-possibility-frequency",
+          targetIndicatorId: "indicator-possibility-2",
+          origin: {
+            kind: "monitoring-feature" as const,
+            monitoringIndicator: "盾构姿态参数",
+            parameterCode: "cutter-frequency",
+            metric: "dominant-frequency" as const,
+          },
+          sourceUnit: "Hz",
+          targetUnit: "1",
+          conversion: { kind: "affine" as const, scale: 0.01, offset: 0 },
+        },
+        {
+          mappingId: "mapping-possibility-slope",
+          targetIndicatorId: "indicator-possibility-2",
+          origin: {
+            kind: "monitoring-feature" as const,
+            monitoringIndicator: "地表沉降",
+            parameterCode: "ground-settlement",
+            metric: "short-term-slope" as const,
+          },
+          sourceUnit: "mm/s",
+          targetUnit: "1",
+          conversion: { kind: "affine" as const, scale: 0.01, offset: 0 },
+        },
+        {
+          mappingId: "mapping-possibility-value",
+          targetIndicatorId: "indicator-possibility-2",
+          origin: {
+            kind: "monitoring-value" as const,
+            monitoringIndicator: "地表沉降",
+            parameterCode: "ground-settlement",
+            metric: "value" as const,
+          },
+          sourceUnit: "mm",
+          targetUnit: "1",
+          conversion: { kind: "affine" as const, scale: 0.001, offset: 0 },
+        },
+      ],
+    },
+  });
+  const variantArtifact = await publishArtifact({
+    commandId: "c27-variant-field-mapping",
+    purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+    mediaType: CONFIGURATION_MEDIA_TYPE,
+    artifactId: "c27-variant-field-mapping",
+    value: variantMapping,
+  });
+  let measureAvailability: Parameters<
+    RecommendationPostgresFixtureV1["setMeasureAvailability"]
+  >[0] = "available";
   let category: string | undefined = C27_MEASURE_CATEGORY;
   /** 夹具为每个测试前缀冻结的精确风险输入：生成策略按精确引用绑定类别。 */
   const boundRiskInputs: {
@@ -494,10 +555,17 @@ export const startRecommendationFixture = async (
     readonly reference: { readonly entityId: string; readonly versionId: string };
   }[] = [];
   const basisReader: AssessmentBasisReleaseSetReaderV1 = {
-    readAssessmentBasisReleaseSet: async (input) =>
-      measureAvailability === "missing" ||
-      input.assessmentBasisReleaseSetRef.reference.entityId !== "assessment-basis-c25" ||
-      input.assessmentBasisReleaseSetRef.reference.versionId !== "1"
+    readAssessmentBasisReleaseSet: async (input) => {
+      const basisId = input.assessmentBasisReleaseSetRef.reference.entityId;
+      const members =
+        basisId === "assessment-basis-c25"
+          ? configurationMembers
+          : basisId === "assessment-basis-c25-variant" && measureAvailability !== "primary-only"
+            ? variantMembers
+            : undefined;
+      return measureAvailability === "missing" ||
+        members === undefined ||
+        input.assessmentBasisReleaseSetRef.reference.versionId !== "1"
         ? AssessmentBasisReleaseSetReadResultV1Schema.parse({
             kind: "unavailable",
             error: ModuleErrorV1Schema.parse({
@@ -515,7 +583,7 @@ export const startRecommendationFixture = async (
             kind: "succeeded",
             schemaVersion: "1",
             assessmentBasisReleaseSetRef: input.assessmentBasisReleaseSetRef,
-            memberDigest: sha256CanonicalJson({ members: configurationMembers }),
+            memberDigest: sha256CanonicalJson({ members }),
             applicableRuleSetMember: {
               releaseRef: c25ReleaseRef("set-applicable-rule-set"),
               revisionRef: c25RevisionRef("set-applicable-rule-set"),
@@ -536,8 +604,9 @@ export const startRecommendationFixture = async (
                 contentDigest: c25Digest({ scoringRule: "c27-double" }),
               },
             ],
-            configurationMembers,
-          }),
+            configurationMembers: members,
+          });
+    },
   };
 
   const defaultValidation: Required<RecommendationValidationOverridesV1> = {
@@ -772,6 +841,17 @@ export const startRecommendationFixture = async (
     reference: KnowledgeReleaseRefV1Schema.parse(publishedMeasure.releaseRef).reference,
   };
   configurationMembers.splice(configurationMembers.indexOf(publishedMeasure), 1);
+  const variantMembers = configurationMembers.map((member) =>
+    member.definitionType === fieldMappingType
+      ? {
+          ...member,
+          artifactRef: variantArtifact,
+          releaseRef: c25ReleaseRef("variant-field-mapping"),
+          revisionRef: c25RevisionRef("variant-field-mapping"),
+          contentDigest: c25Digest(variantMapping),
+        }
+      : member,
+  );
   // 读者直接构造：接缝需要 configuration 与 runtimePolicies，二者不得被丢弃。
   const contextReader = new PostgresRecommendationContextReader({
     ...(ruleBasis ? { ruleBasis } : {}),
@@ -1005,6 +1085,7 @@ export const startRecommendationFixture = async (
       }[] = [];
       for (let index = 0; index < input.assessments; index += 1) {
         const suffix = `${input.commandPrefix}-${index}`;
+        const basisRef = input.basisRefs?.[index];
         // 每个测试前缀使用独立风险输入：C26 按风险输入聚合任务，隔离用例事实。
         const riskInputKey = input.riskInputKey ?? input.commandPrefix;
         const riskInput = {
@@ -1026,7 +1107,11 @@ export const startRecommendationFixture = async (
           riskInput,
         });
         const prepared = await c26.c25.engine.prepare(
-          await c26.c25.prepareCommand({ commandId: `c27-prepare-${suffix}`, preparation }),
+          await c26.c25.prepareCommand({
+            commandId: `c27-prepare-${suffix}`,
+            preparation,
+            ...(basisRef === undefined ? {} : { basisRef }),
+          }),
         );
         if (prepared.kind !== "succeeded") {
           throw new Error(`C27 fixture prepare failed: ${JSON.stringify(prepared).slice(0, 400)}`);

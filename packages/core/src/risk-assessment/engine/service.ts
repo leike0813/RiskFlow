@@ -12,7 +12,9 @@ import {
   type ModuleErrorV1,
   type EngineeringDataQueryV1,
   type EngineeringDataReadResultV1,
+  type EngineeringFreezeResultV1,
   type RiskAssessmentPortV1,
+  type RiskInputVersionRefV1,
   type SpatialScopeRefV1,
   type SourceVersionRefV1,
   type WaitingRefV1,
@@ -153,7 +155,27 @@ export interface AssessmentRuleExecutionV1 {
   readonly ruleFactTaskRef?: import("@riskflow/contracts/ports").AgentTaskRefV1;
 }
 
-export type AssessmentRuleAwarePortV1 = Omit<RiskAssessmentPortV1, "evaluate" | "scoring"> & {
+export interface AssessmentPreparationExecutionV1 {
+  readonly causalRunRef: WorkflowRunRefV1;
+  readonly riskInput: RiskInputVersionRefV1;
+  readonly supplementPreparationRef?: AssessmentPreparationSnapshotRefV1;
+  readonly bindSupplement?: (
+    preparation: AssessmentPreparationSnapshotV1,
+    binding: {
+      readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
+      readonly sourceVersionRefs: readonly SourceVersionRefV1[];
+    },
+  ) => Promise<EngineeringFreezeResultV1>;
+}
+
+export type AssessmentRuleAwarePortV1 = Omit<
+  RiskAssessmentPortV1,
+  "prepare" | "evaluate" | "scoring"
+> & {
+  prepare(
+    command: Parameters<RiskAssessmentPortV1["prepare"]>[0],
+    execution?: AssessmentPreparationExecutionV1,
+  ): ReturnType<RiskAssessmentPortV1["prepare"]>;
   prepareRuleFacts?(
     command: Parameters<RiskAssessmentPortV1["evaluate"]>[0],
     execution: AssessmentRuleExecutionV1,

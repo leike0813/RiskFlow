@@ -4256,9 +4256,14 @@ export class PostgresEngineeringContextSourceRegistry
       }
 
       const sourceFieldFacts = command.payload.sourceFieldFacts;
+      const riskEvidence = new Set(
+        facts.evidenceReferences.map((item) => sha256CanonicalJson(item)),
+      );
       const supplementalEvidence = normalizeEvidenceReferences([
         ...(sourceFieldFacts ?? []).flatMap((field) => field.evidenceReferences),
-        ...(command.payload.supplementaryEvidenceReferences ?? []),
+        ...(command.payload.supplementaryEvidenceReferences ?? []).filter(
+          (item) => !riskEvidence.has(sha256CanonicalJson(item)),
+        ),
       ]);
       const sourceEvidenceReferences = normalizeEvidenceReferences([
         ...facts.evidenceReferences,
@@ -4273,6 +4278,7 @@ export class PostgresEngineeringContextSourceRegistry
           }),
         };
       }
+      let evidenceScopes: readonly SpatialScopeRefV1[] = [command.payload.spatialScopeRef];
       if (supplementalEvidence.length > 0) {
         const target = await this.#resolveEvidenceAccessTargets(
           command.projectId,
@@ -4289,32 +4295,22 @@ export class PostgresEngineeringContextSourceRegistry
         ) {
           return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
         }
-        const supplementalAccess = await this.#verify(
-          command,
-          target.spatialScopeRefs,
-          supplementalEvidence.map((evidence) => ({
-            kind: "source-version" as const,
-            reference: evidence.sourceVersion,
-          })),
-          "engineering-data.assessment-preparation",
-        );
-        if (supplementalAccess.redacted)
-          return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
+        evidenceScopes = target.spatialScopeRefs;
       }
-      // 监测读取仍按本次准备已核验的真实证据来源签发。
-      const sourceVersionRefs = [
-        ...new Map(
-          sourceEvidenceReferences.map((evidence) => [
-            `${evidence.sourceVersion.entityId}\u0000${evidence.sourceVersion.versionId}`,
-            { kind: "source-version" as const, reference: evidence.sourceVersion },
-          ]),
-        ).values(),
-      ].sort((left, right) =>
-        `${left.reference.entityId}\u0000${left.reference.versionId}` <
-        `${right.reference.entityId}\u0000${right.reference.versionId}`
-          ? -1
-          : 1,
+      const sourceVersionRefs = normalizeVersionedRefs(
+        sourceEvidenceReferences.map((evidence) => ({
+          kind: "source-version" as const,
+          reference: evidence.sourceVersion,
+        })),
       );
+      const evidenceAccess = await this.#verify(
+        command,
+        evidenceScopes,
+        sourceVersionRefs,
+        "engineering-data.assessment-preparation",
+      );
+      if (evidenceAccess.redacted)
+        return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
       const orderedMonitoringRefs =
         monitoringRefs === undefined
           ? []

@@ -2095,6 +2095,12 @@ describe("C30 workflow registration adapter", () => {
       readonly parentRunRef?: WorkflowRunRefV1;
       readonly omitGraphVersion?: boolean;
       readonly stateScopeDigest?: string;
+      readonly state?: Partial<
+        Pick<
+          WorkflowGraphRunStateV1,
+          "status" | "stage" | "lastWaitingRef" | "assessmentRecordRefs" | "warningRecordRefs"
+        >
+      >;
       /** 登记本运行的 `run-stage` 链边：裸标识解析据此取回稳定启动引用。 */
       readonly registerStageLink?: boolean;
     }) => {
@@ -2163,6 +2169,7 @@ describe("C30 workflow registration adapter", () => {
             responseRecommendationRefs: [],
             deviationRecordRefs: [],
             calibrationSuggestionRefs: [],
+            ...input.state,
             recordedAt: TIMESTAMP,
           }),
         },
@@ -2370,7 +2377,21 @@ describe("C30 workflow registration adapter", () => {
       const childB = await registerRun({
         suffix: "child-b",
         runId: childBId,
-        stages: childStages(childBId),
+        stages: childStages(childBId).slice(0, 1),
+        state: {
+          stage: "A2",
+          status: "waiting",
+          lastWaitingRef: {
+            kind: "business-preparation",
+            stage: "A2",
+            missingKinds: ["materials"],
+            missingInputs: ["掌子面压力", "地层"],
+            preparationRef: {
+              kind: "assessment-preparation-snapshot",
+              reference: { entityId: "child-b-preparation", versionId: "1" },
+            },
+          },
+        },
         parentRunRef: {
           kind: "workflow-run",
           reference: { entityId: parentId, versionId: sha("run-read-version:parent-multi") },
@@ -2431,11 +2452,20 @@ describe("C30 workflow registration adapter", () => {
       expect(singleView.projection.resultRefs).toHaveLength(3);
 
       // 父运行 + 多子运行且未选中：阶段留空交页面引导，不合成一条轨迹。
+      const records = Array.from({ length: 53 }, (_, index) => ({
+        kind: "risk-assessment-record" as const,
+        reference: { entityId: `assessed-${index}`, versionId: "1" },
+      }));
+      const warnings = Array.from({ length: 101 }, (_, index) => ({
+        kind: "warning-record" as const,
+        reference: { entityId: `warning-${index}`, versionId: "1" },
+      }));
       const parent = await registerRun({
         suffix: "parent-multi",
         runId: parentId,
         stages: [],
         assessmentRunRefs: [childA, childB],
+        state: { status: "waiting", assessmentRecordRefs: records, warningRecordRefs: warnings },
       });
       const multiView = await read(parent);
       expect(multiView).toMatchObject({ kind: "succeeded" });
@@ -2443,13 +2473,49 @@ describe("C30 workflow registration adapter", () => {
       expect(multiView.projection.stages).toEqual([]);
       expect(multiView.projection.selectedAssessmentRunRef).toBeUndefined();
       expect(multiView.projection.assessmentRunRefs).toEqual([childA, childB]);
+      expect(multiView.projection.outcomes).toMatchObject({
+        assessmentRecordCount: 53,
+        warningRecordCount: 101,
+        assessmentRecordRefs: records.slice(0, 50),
+        warningRecordRefs: warnings.slice(0, 50),
+      });
+      const next = async (projection: typeof multiView.projection) => {
+        expect(projection.nextResultCursor).toBeDefined();
+        const result = await fixture.adapter.runRead.readAssessmentRun({
+          projectId: PROJECT_ID,
+          actorId: ACTOR_ID,
+          requestedAt: TIMESTAMP,
+          authorization: RUN_AUTHORIZATION,
+          workflowRunRef: parent,
+          resultCursor: projection.nextResultCursor!,
+          reviewTaskCursor: projection.nextReviewTaskCursor!,
+        });
+        if (result.kind !== "succeeded") throw new Error(result.error.code);
+        return result.projection;
+      };
+      const second = await next(multiView.projection);
+      expect(second.outcomes).toMatchObject({
+        assessmentRecordRefs: records.slice(50),
+        warningRecordRefs: warnings.slice(50, 100),
+      });
+      const last = await next(second);
+      expect(last.outcomes).toMatchObject({
+        assessmentRecordRefs: [],
+        warningRecordRefs: warnings.slice(100),
+      });
+      expect(last.nextResultCursor).toBeUndefined();
 
       // 显式选中其中一个子运行。
       const selected = await read(parent, childB);
       expect(selected).toMatchObject({ kind: "succeeded" });
       if (selected.kind !== "succeeded") return;
       expect(selected.projection.selectedAssessmentRunRef).toEqual(childB);
-      expect(selected.projection.stages.map((item) => item.stageCode)).toEqual(["A0", "A5", "A9"]);
+      expect(selected.projection.stages.map((item) => item.stageCode)).toEqual(["A0"]);
+      expect(selected.projection.outcomes?.selectedAssessment).toMatchObject({
+        status: "waiting",
+        stage: "A2",
+        waitingRef: { missingKinds: ["materials"], missingInputs: ["掌子面压力", "地层"] },
+      });
     });
 
     it("子运行归属、图版本缺失与授权撤销一律失败闭合", async () => {

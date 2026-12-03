@@ -340,6 +340,10 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
     reference: reference(id, kind === "content-artifact" ? `sha256:${"a".repeat(64)}` : "v1"),
   });
   const space = ref("spatial-scope", "scope-a");
+  const permissionScope = {
+    ...space,
+    reference: { ...space.reference, versionId: "scope-revision-current" },
+  };
   const ruleRelease = ref("knowledge-release", "rule-release");
   const documentRef = ref("content-artifact", "rule-document");
   const scoringRelease = ref("knowledge-release", "scoring-release");
@@ -350,7 +354,7 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
     projectId: "project-a",
     actorId: "operator",
     grantedCapabilities: ["knowledge-modeling.read"],
-    spatialScopeRefs: [space],
+    spatialScopeRefs: [permissionScope],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),
     decidedAt: "2026-11-13T00:00:00Z",
@@ -382,7 +386,13 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
           documentRef,
           document: {
             availableScopes: [
-              { scopeId: "A", purposes: ["objective-scoring"], spatialScopeRefs: [space] },
+              {
+                scopeId: "A",
+                purposes: ["objective-scoring"],
+                spatialScopeRefs: [
+                  { ...space, reference: { ...space.reference, versionId: "previous" } },
+                ],
+              },
               {
                 scopeId: "B",
                 purposes: ["objective-scoring"],
@@ -403,6 +413,7 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
     }),
     readRuntimeRules: vi.fn(async () => [
       {
+        scopeId: "A",
         rule: {
           purpose: "objective-scoring",
           inputs: [],
@@ -448,18 +459,27 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
   ]);
   expect(put.mock.calls[0][0]).toMatchObject({
     parentArtifactRefs: [documentRef],
-    additionalSpatialScopeRefs: [space],
+    additionalSpatialScopeRefs: [permissionScope],
   });
   expect(await provider.prepare({ ...input, scoringMembers: [] })).toMatchObject({
     kind: "blocked",
     reasonCode: "project-rule-scoring-basis-mismatch",
   });
   const before = put.mock.calls.length;
-  expect(
-    await createAssessmentGovernedInputProviderV1({ artifactStore: { put }, authorize }).prepare(
-      input,
-    ),
-  ).toMatchObject({ kind: "blocked", reasonCode: "project-rules-not-ready" });
+  const unconfigured = createAssessmentGovernedInputProviderV1({
+    artifactStore: { put },
+    authorize,
+  });
+  for (const operation of ["prepare", "inspect"])
+    await expect(unconfigured[operation](runtimeInput)).rejects.toMatchObject({
+      code: "BUSINESS_BLOCKED",
+      blockerKind: "assessment-rule-runtime-not-ready",
+    });
+  ruleStore.readPublishedDocuments.mockResolvedValueOnce({ items: [] });
+  expect(await provider.prepare(input)).toMatchObject({
+    kind: "blocked",
+    reasonCode: "project-rules-not-ready",
+  });
   expect(put).toHaveBeenCalledTimes(before);
   ruleStore.prepareRuntimeSnapshot.mockResolvedValueOnce({
     kind: "blocked",

@@ -5147,7 +5147,12 @@ describe("C11 PostgreSQL context/source registry", () => {
       await fixture?.close();
     }, 60_000);
 
-    const factsReader = {
+    const factsReader = (
+      evidence = {
+        locator: { sourceSegmentId: "c25-segment-1" },
+        sourceVersion: requireWorld().sourceVersionRef.reference,
+      },
+    ) => ({
       readRiskInputFacts: async (input: {
         readonly authorization: AuthorizationContextV1;
         readonly riskInput: {
@@ -5155,10 +5160,6 @@ describe("C11 PostgreSQL context/source registry", () => {
           readonly reference: { readonly entityId: string; readonly versionId: string };
         };
       }) => {
-        // 事实证据必须落在该 world 登记的真实来源版本上：准备快照会原样保存这些来源引用，
-        // 后续 C19 读取按同一引用复验。用固定假版本会让读取按越权关闭。
-        const state = requireWorld();
-        const sourceVersion = state.sourceVersionRef.reference;
         return {
           kind: "succeeded" as const,
           facts: {
@@ -5170,16 +5171,14 @@ describe("C11 PostgreSQL context/source registry", () => {
                 documentType: "standardized-risk-record",
                 fieldPath: ["riskSource"],
                 value: "盾构机正面",
-                evidenceReferences: [
-                  { locator: { sourceSegmentId: "c25-segment-1" }, sourceVersion },
-                ],
+                evidenceReferences: [evidence],
               },
             ],
-            evidenceReferences: [{ locator: { sourceSegmentId: "c25-segment-1" }, sourceVersion }],
+            evidenceReferences: [evidence],
           },
         };
       },
-    };
+    });
 
     const authorizeDownstream = async (request: {
       readonly branch: string;
@@ -5202,7 +5201,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       ).context;
     };
 
-    const openRegistry = () =>
+    const openRegistry = (evidence?: RiskInputFactFieldV1["evidenceReferences"][number]) =>
       new PostgresEngineeringContextSourceRegistry({
         db: fixture.runtime.db,
         transactionUnit: fixture.transactionUnit,
@@ -5210,7 +5209,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         artifactStore: fixture.artifactStore,
         artifactReferenceGuard: fixture.artifactRegistry,
         monitoringStore: fixture.monitoringStore,
-        riskInputFacts: factsReader as never,
+        riskInputFacts: factsReader(evidence) as never,
         authorizeDownstream: authorizeDownstream as never,
       });
 
@@ -5365,7 +5364,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           artifactStore: fixture.artifactStore,
           artifactReferenceGuard: fixture.artifactRegistry,
           monitoringStore: fixture.monitoringStore,
-          riskInputFacts: factsReader as never,
+          riskInputFacts: factsReader() as never,
           authorizeDownstream: (async (request: {
             readonly branch: string;
             readonly invocationId: string;
@@ -5706,6 +5705,26 @@ describe("C11 PostgreSQL context/source registry", () => {
         ]);
         // 补充证据并入准备来源证据，回读按同一保存引用复验。
         expect(read.preparation.sourceEvidenceReferences).toContainEqual(registeredEvidence());
+        const bind = await freezeCommand("bind-saved-evidence", false);
+        const payload = {
+          ...bind.payload,
+          sourceFieldFacts: read.preparation.sourceFieldFacts,
+          supplementaryEvidenceReferences: read.preparation.sourceEvidenceReferences,
+        };
+        expect(await registry.freeze({ ...bind, payload })).toMatchObject({ kind: "succeeded" });
+        const invalid = await freezeCommand("bind-unknown-segment", false);
+        expect(
+          await registry.freeze({
+            ...invalid,
+            payload: {
+              ...payload,
+              supplementaryEvidenceReferences: [
+                ...payload.supplementaryEvidenceReferences,
+                { ...registeredEvidence(), locator: { sourceSegmentId: "unknown-supplement" } },
+              ],
+            },
+          }),
+        ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
       }, 120_000);
 
       it("同幂等键异值冲突且原准备不补写", async () => {
@@ -6115,6 +6134,92 @@ describe("C11 PostgreSQL context/source registry", () => {
           evidenceReferences: [insideEvidence],
         });
         expect(missing).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+      }, 120_000);
+
+      it("撤销一个资料版本的使用权后，显式准备、自动准备和同段补充均拒绝", async () => {
+        const state = requireWorld();
+        const source = plainSourceVersionRef!;
+        const evidence = evidenceOf(source, plainSegmentIds[0]!);
+        const risk = openRegistry(evidence);
+        const supplement = openRegistry();
+        const auto = await freezeCommand("revoke-auto", false);
+        const added = await freezeCommand("revoke-supplement", false);
+        const withSupplement = {
+          ...added,
+          payload: { ...added.payload, supplementaryEvidenceReferences: [evidence] },
+        };
+        const prepared = await risk.freeze(auto);
+        expect(prepared.kind).toBe("succeeded");
+        if (prepared.kind !== "succeeded" || prepared.result.kind !== "assessment-preparation")
+          return;
+        expect(await supplement.freeze(withSupplement)).toMatchObject({ kind: "succeeded" });
+        const requestId = "revoke-read-preparation";
+        const read = {
+          requestId,
+          idempotencyKey: requestId,
+          requestedAt: now,
+          authorization: await authorizeBranch(requestId, "engineering-data.evidence-access"),
+          preparationSnapshotRef: prepared.result.assessmentPreparationSnapshotRef,
+        };
+        expect(await risk.readAssessmentPreparationContext(read)).toMatchObject({
+          kind: "succeeded",
+        });
+
+        const management = await authorizeBranch(
+          "manage-source-visibility",
+          "engineering-data.register-source-delivery",
+          [source],
+        );
+        await fixture.access.administerProject({
+          kind: "revise-membership",
+          expectedVersion: "none",
+          projectId: project,
+          commandId: "add-source-owner",
+          idempotencyKey: "add-source-owner",
+          authorizationContextRef: management.authorizationContextRef,
+          membershipId: "source-owner",
+          accountId: "c25-admin-account",
+          roles: ["business-viewer"],
+          spatialScopeRefs: [state.accessRootScopeRef],
+          status: "active",
+        });
+        const policy = {
+          kind: "revise-source-access" as const,
+          projectId: project,
+          authorizationContextRef: management.authorizationContextRef,
+          sourceVersionRef: source,
+          allowedAccountIds: [],
+          spatialScopeRefs: [state.accessRootScopeRef],
+        };
+        const revoked = await fixture.access.administerProject({
+          ...policy,
+          commandId: "restrict-plain-source",
+          idempotencyKey: "restrict-plain-source",
+          expectedVersion: {
+            entityId: management.sourceAccessGrantRefs[0]!.reference.entityId,
+            versionId: "1",
+          },
+          visibility: "restricted",
+          registeredByAccountId: "c25-admin-account",
+        });
+        try {
+          const denied = { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+          expect(await risk.readAssessmentPreparationContext(read)).toMatchObject(denied);
+          expect(await risk.freeze(auto)).toMatchObject(denied);
+          expect(await supplement.freeze(withSupplement)).toMatchObject(denied);
+          expect(await supplement.freeze(await freezeCommand("unaffected", false))).toMatchObject({
+            kind: "succeeded",
+          });
+        } finally {
+          await fixture.access.administerProject({
+            ...policy,
+            commandId: "restore-plain-source",
+            idempotencyKey: "restore-plain-source",
+            expectedVersion: revoked.resultRef,
+            visibility: "project-shared",
+            registeredByAccountId: state.managerId,
+          });
+        }
       }, 120_000);
     });
   });

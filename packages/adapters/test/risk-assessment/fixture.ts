@@ -263,6 +263,7 @@ export interface RiskAssessmentEngineFixtureV1 {
     }[];
     readonly previousAssessmentRecordRef?: unknown;
     readonly effectiveAt?: string;
+    readonly withCausalRun?: boolean;
     /** 缺省使用既有合成风险输入；IP-04 用已登记的真实记录引用冻结正式准备。 */
     readonly riskInput?: unknown;
     /** 准备显式冻结的资料字段（D-112）：按唯一 RiskInputFactFieldV1 形状透传给 C11。 */

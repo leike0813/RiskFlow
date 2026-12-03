@@ -213,6 +213,7 @@ const CAPABILITY_BY_BRANCH: Readonly<Record<string, string>> = {
   "workflow.start-run": "workflow.start",
   "workflow.resume-run": "workflow.resume",
   "workflow.cancel-run": "workflow.cancel",
+  "projection.query": "projection.query",
 };
 
 /** C05 复验替身（适配器侧）：只按签发身份放行，撤销后一律拒绝，并记录每次复验请求。 */
@@ -439,8 +440,14 @@ const createAssessmentRuntimeStub = (deps: {
   const runVersions = new Map<string, string>();
   let status: WorkflowRunStatusV1 = "waiting";
   let waitingRef: WaitingRefV1 | undefined;
-  const start = async (command: WorkflowGraphRunCommandV1): Promise<WorkflowGraphRunOutcomeV1> => {
-    commands.push(command);
+  const record = async (
+    command: WorkflowGraphRunCommandV1,
+    status: WorkflowRunStatusV1,
+    waitingRef?: WaitingRefV1,
+    receipts: Partial<
+      Pick<WorkflowGraphRunStateV1, "assessmentRecordRefs" | "warningRecordRefs" | "lastErrorRef">
+    > = {},
+  ): Promise<WorkflowGraphRunOutcomeV1> => {
     const runVersionId =
       runVersions.get(command.commandId) ??
       sha(`assessment-run-version:${command.commandId}:${status}`);
@@ -463,6 +470,7 @@ const createAssessmentRuntimeStub = (deps: {
       deviationRecordRefs: [],
       calibrationSuggestionRefs: [],
       recordedAt: TIMESTAMP,
+      ...receipts,
       ...(waitingRef === undefined ? {} : { lastWaitingRef: waitingRef }),
     });
     const artifactRef = await deps.bodies.putBody({
@@ -511,7 +519,7 @@ const createAssessmentRuntimeStub = (deps: {
               authorizationScopeDigest: authorizationScopeDigest(command.authorization),
               validAt: command.validAt,
               recordedAt: TIMESTAMP,
-              persistedAt: TIMESTAMP,
+              persistedAt: clock.now().toISOString(),
               auditEntryId,
               artifactRef,
               stage: "A0",
@@ -553,12 +561,16 @@ const createAssessmentRuntimeStub = (deps: {
   };
   return {
     commands,
+    record,
     setStatus: (nextStatus: WorkflowRunStatusV1, nextWaiting?: WaitingRefV1) => {
       status = nextStatus;
       waitingRef = nextWaiting;
     },
     runtime: {
-      start,
+      start: (command: WorkflowGraphRunCommandV1) => {
+        commands.push(command);
+        return record(command, status, waitingRef);
+      },
       resume: async () => {
         throw new TypeError("assessment stub resume is outside this slice's evidence");
       },
@@ -1049,6 +1061,242 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     expect(started.lastWaitingRef?.kind).toBe("knowledge-preparation");
     return await applyPreparation(run.runRef);
   };
+
+  it.each(["none", "terminal", "recovered"] as const)(
+    "IP-03 十条风险按原空间定向续办并保留回执，单项失败状态=%s",
+    async (failure) => {
+      const mixed = failure !== "none";
+      const risks = Array.from({ length: 10 }, (_, i) => riskRecordRef(`batch-${failure}-${i}`));
+      const blocked = risks[9]!;
+      const run = startCommandFor({
+        runKey: `batch-${failure}`,
+        frozenRefs: IDENTIFY_FROZEN_REFS,
+        pairing: [
+          pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+          pairingOf({ space: SPACE_B, applicability: APPLICABILITY_B, monitoring: MONITORING_B }),
+        ],
+      });
+      for (const risk of risks)
+        harness.pairingSpaces.set(refKey(risk), risk === blocked ? SPACE_B : SPACE_A);
+      harness.identification.setAcceptedRiskRecordRefs(risks);
+      harness.identification.setReviewWaiting(undefined);
+      const riskOf = (command: WorkflowGraphRunCommandV1) => {
+        const risk = command.acceptedRiskRecordRef;
+        if (risk?.kind !== "standardized-risk-record")
+          throw new TypeError("expected accepted risk");
+        return risk;
+      };
+      const receipts = (risk: StandardizedRiskRecordRefV1) => ({
+        assessmentRecordRefs: [
+          { kind: "risk-assessment-record" as const, reference: risk.reference },
+        ],
+        warningRecordRefs: [{ kind: "warning-record" as const, reference: risk.reference }],
+      });
+      const localError = {
+        kind: "workflow-error" as const,
+        reference: { entityId: "failed-risk", versionId: "1" },
+      };
+      const starts = vi
+        .spyOn(harness.assessment.runtime, "start")
+        .mockImplementation(async (command) => {
+          const risk = riskOf(command);
+          if (mixed && refKey(risk) === refKey(risks[1]!)) {
+            return harness.assessment.record(
+              command,
+              failure === "terminal" ? "terminal-failure" : "retryable-failure",
+              undefined,
+              {
+                ...receipts(risk),
+                lastErrorRef: localError,
+              },
+            );
+          }
+          if (refKey(risk) === refKey(blocked) || (mixed && refKey(risk) === refKey(risks[0]!))) {
+            return harness.assessment.record(command, "waiting", {
+              kind: "business-preparation",
+              stage: "A2",
+              preparationRef: command.runRef,
+              missingKinds: ["scoring-configuration"],
+            });
+          }
+          return harness.assessment.record(command, "completed", undefined, receipts(risk));
+        });
+      let waitForResponse = mixed;
+      const resumes = vi
+        .spyOn(harness.ports.assessmentRuntime, "resume")
+        .mockImplementation(async (command) => {
+          const result = receipts(riskOf(command));
+          if (waitForResponse) {
+            waitForResponse = false;
+            return harness.assessment.record(
+              command,
+              "waiting",
+              {
+                kind: "business-preparation",
+                stage: "A4",
+                preparationRef: command.runRef,
+                missingKinds: ["response-configuration"],
+              },
+              result,
+            );
+          }
+          return harness.assessment.record(command, "completed", undefined, result);
+        });
+      try {
+        const parent = await startAndApplyPreparation(run);
+        expect(parent.status).toBe("waiting");
+        expect(starts).toHaveBeenCalledTimes(10);
+        const before = (await latestStateOf(run.runRef))!;
+        const alreadyScored = risks.slice(mixed ? 1 : 0, 9);
+        expect(before.assessmentRecordRefs).toEqual(
+          alreadyScored.flatMap((risk) => receipts(risk).assessmentRecordRefs),
+        );
+        expect(before.warningRecordRefs).toEqual(
+          alreadyScored.flatMap((risk) => receipts(risk).warningRecordRefs),
+        );
+        if (mixed) expect(before.lastErrorRef).toEqual(localError);
+        const readDetail = async () => {
+          const result = await harness.adapter.runRead.readAssessmentRun({
+            projectId: PROJECT_ID,
+            actorId: ACTOR_ID,
+            requestedAt: TIMESTAMP,
+            authorization: authorizationFor("projection.query", [SPACE_A, SPACE_B]),
+            workflowRunRef: run.runRef,
+          });
+          if (result.kind !== "succeeded") throw new Error(result.error.code);
+          return result.projection;
+        };
+        if (mixed) expect((await readDetail()).error).toEqual(localError);
+        if (failure === "recovered") {
+          const [child] = starts.mock.calls.find(
+            ([command]) => refKey(riskOf(command)) === refKey(risks[1]!),
+          )!;
+          await harness.assessment.record(
+            { ...child, commandId: "recover-batch-child", idempotencyKey: "recover-batch-child" },
+            "completed",
+            undefined,
+            receipts(risks[1]!),
+          );
+        }
+        let parentVersion = parent.runVersionId;
+        const targets = mixed ? [blocked, blocked, risks[0]!] : [blocked];
+        for (const [index, risk] of targets.entries()) {
+          const start = starts.mock.calls
+            .map(([command]) => command)
+            .find((command) => refKey(command.acceptedRiskRecordRef!) === refKey(risk))!;
+          const previous = (await latestStateOf(start.runRef))!;
+          const resumeCause = {
+            kind: "business-preparation-ready" as const,
+            preparationRef: start.runRef,
+            supplementPreparationRef: {
+              kind: "assessment-preparation-snapshot" as const,
+              reference: { entityId: `supplement-${index}`, versionId: "1" },
+            },
+          };
+          const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(
+            publicResumeCommandFor({
+              runRef: run.runRef,
+              stateVersion: parentVersion,
+              key: `batch-${failure}-${index}`,
+              resumeCause,
+            }),
+          );
+          expect(outcome.kind).toBe(
+            index < targets.length - 1
+              ? "waiting"
+              : failure === "terminal"
+                ? "failed"
+                : "succeeded",
+          );
+          if (outcome.kind === "waiting") parentVersion = outcome.waitStateVersion!;
+          if (mixed && index === 0) {
+            const partial = await latestStateOf(run.runRef);
+            expect(partial?.lastErrorRef).toEqual(failure === "terminal" ? localError : undefined);
+            expect(partial?.assessmentRecordRefs).toContainEqual(
+              receipts(risk).assessmentRecordRefs[0],
+            );
+            expect((await latestStateOf(start.runRef))?.lastWaitingRef).toMatchObject({
+              stage: "A4",
+            });
+          }
+          expect(resumes.mock.lastCall?.[0]).toMatchObject({
+            runRef: start.runRef,
+            resumeCause,
+            expectedRunVersionId: previous.runVersionId,
+            entryIdentity: start.entryIdentity,
+            frozenRefs: start.frozenRefs,
+            spatialScopeRef: start.spatialScopeRef,
+          });
+        }
+        expect(resumes).toHaveBeenCalledTimes(targets.length);
+        expect(starts).toHaveBeenCalledTimes(10);
+        const final = (await latestStateOf(run.runRef))!;
+        expect(final.status).toBe(failure === "terminal" ? "terminal-failure" : "completed");
+        expect((await readDetail()).error).toEqual(failure === "terminal" ? localError : undefined);
+        expect(final.assessmentRecordRefs).toEqual(
+          risks.flatMap((risk) => receipts(risk).assessmentRecordRefs),
+        );
+        expect(final.warningRecordRefs).toEqual(
+          risks.flatMap((risk) => receipts(risk).warningRecordRefs),
+        );
+      } finally {
+        resumes.mockRestore();
+        starts.mockRestore();
+        harness.identification.setAcceptedRiskRecordRefs([]);
+      }
+    },
+    120_000,
+  );
+
+  it.each([
+    ["AUTHORIZATION_DENIED", false, "terminal-failure"],
+    ["TRANSACTION_FAILED", true, "retryable-failure"],
+  ] as const)(
+    "IP-03 父图共享错误 %s 优先于子项等待",
+    async (code, retryable, expectedStatus) => {
+      const risks = [riskRecordRef(`waiting-${code}`), riskRecordRef(`sibling-${code}`)];
+      for (const risk of risks) harness.pairingSpaces.set(refKey(risk), SPACE_A);
+      harness.identification.setAcceptedRiskRecordRefs(risks);
+      harness.identification.setReviewWaiting(undefined);
+      harness.assessment.setStatus("waiting", USER_CONFIRMATION_WAITING);
+      const run = startCommandFor({
+        runKey: `shared-${code}`,
+        frozenRefs: IDENTIFY_FROZEN_REFS,
+        pairing: [
+          pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
+        ],
+      });
+      const store = harness.ports.registrationStore;
+      const read = store.readLatestRunState.bind(store);
+      const reads = vi.spyOn(store, "readLatestRunState").mockImplementation(async (input) => {
+        const child = harness.assessment.commands.find(
+          (command) =>
+            command.parentRunRef?.reference.entityId === run.runRef.reference.entityId &&
+            command.acceptedRiskRecordRef?.kind === "standardized-risk-record" &&
+            command.acceptedRiskRecordRef.reference.entityId === risks[1]!.reference.entityId,
+        );
+        if (child && input.runId === child.runRef.reference.entityId) throw { code, retryable };
+        return read(input);
+      });
+      try {
+        const outcome = await startAndApplyPreparation(run);
+        expect(outcome.status).toBe(expectedStatus);
+        expect(outcome.lastWaitingRef).toBeUndefined();
+        expect(outcome.errorRef).toBeDefined();
+        expect(
+          (await rowsOf(run.runRef)).some(
+            (row) =>
+              row.resultKind === "workflow-error" &&
+              row.workflowErrorRef?.reference.versionId === outcome.errorRef?.reference.versionId,
+          ),
+        ).toBe(true);
+      } finally {
+        reads.mockRestore();
+        harness.identification.setAcceptedRiskRecordRefs([]);
+      }
+    },
+    120_000,
+  );
 
   it("配置准备完成只恢复绑定该准备的评估子运行", async () => {
     const waiting: WaitingRefV1 = {

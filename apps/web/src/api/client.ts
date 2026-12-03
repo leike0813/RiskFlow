@@ -98,7 +98,7 @@ export const readAssessmentSourceSelection = (search: string): AssessmentSourceS
   }
 };
 
-const selectedAssessmentSources = (projectId: string) => {
+export const selectedAssessmentSources = (projectId: string) => {
   if (typeof window === "undefined") return [];
   const selection = readAssessmentSourceSelection(window.location.search);
   return selection?.projectId === projectId

@@ -91,6 +91,7 @@ import {
   prepareProjectRuleRuntimeSnapshot,
   prepareProjectRuleRuntimeSnapshotV2,
   selectProjectRuleRuntimeContexts,
+  projectRuleScopeCoversSpace,
   projectRuleRuntimeReadinessV2,
   resolveManualRuleCheckCorrectionsV2,
   PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
@@ -630,7 +631,7 @@ export class PostgresProjectRuleStoreV1 {
         const scopes = publication.document.availableScopes.filter(
           (scope) =>
             rule.scopeIds.includes(scope.scopeId) &&
-            scope.spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, check.spatialScopeRef)),
+            projectRuleScopeCoversSpace(scope, check.spatialScopeRef),
         );
         if (!scopes.length)
           this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-scope-mismatch");

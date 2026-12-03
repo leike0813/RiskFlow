@@ -24,6 +24,7 @@ import {
 import {
   AgentTaskRefV1Schema,
   AssessmentInputSnapshotRefV1Schema,
+  AssessmentRunOutcomesV1Schema,
   AuditTrailRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
   AuthorizationContextRefV1Schema,
@@ -320,6 +321,7 @@ export const AssessmentRunProjectionV1Schema = z.strictObject({
   reviewTaskRefs: z.array(ReviewTaskRefV1Schema).max(ASSESSMENT_RUN_RESULTS_MAX_V1),
   assessmentRunRefs: z.array(WorkflowRunRefV1Schema).max(ASSESSMENT_RUN_RESULTS_MAX_V1),
   selectedAssessmentRunRef: WorkflowRunRefV1Schema.optional(),
+  outcomes: AssessmentRunOutcomesV1Schema.optional(),
   error: WorkflowErrorRefV1Schema.optional(),
   resultCursor: IdentifierSchema.optional(),
   nextResultCursor: IdentifierSchema.optional(),

@@ -31,6 +31,7 @@ import {
   type RiskAcceptanceThresholdContentV1,
   type RiskMatrixContentV1,
   type AssessmentConfigurationGovernancePolicyV1,
+  type AssessmentConfigurationMemberV1,
 } from "@riskflow/core/assessment-config";
 import { ApplicabilityMetadataSnapshotV1Schema } from "@riskflow/core/engineering-data/context-source";
 import {
@@ -396,8 +397,8 @@ const matchesApplicability = (
 const riskAcceptanceBasisOf = (
   entry: LoadedWarningV1,
   documents: RiskAcceptanceDocumentsV1,
-  inputSnapshot: AssessmentInputSnapshot,
 ): RecommendationRiskAcceptanceBasisV1 | undefined => {
+  const { inputSnapshot } = entry;
   if (
     !sameRef(documents.thresholdReleaseRef, inputSnapshot.riskAcceptanceThresholdRef) ||
     !sameRef(documents.riskMatrixReleaseRef, inputSnapshot.riskMatrixRef) ||
@@ -743,15 +744,98 @@ export class PostgresRecommendationContextReader implements RecommendationContex
       const consistent =
         sameRef(entry.riskInputRef.reference, first.riskInputRef.reference) &&
         entry.riskInputRef.kind === first.riskInputRef.kind &&
-        sameRef(entry.basisRef.reference, first.basisRef.reference) &&
-        refKey(entry.inputSnapshot.applicableRuleSetRef) ===
-          refKey(first.inputSnapshot.applicableRuleSetRef) &&
-        JSON.stringify(entry.applicability) === JSON.stringify(first.applicability);
+        isDeepStrictEqual(entry.applicability, first.applicability);
       if (!consistent) {
         failRecommendation("recommendation-warning-mismatch", taskTarget);
       }
     }
 
+    const groups = new Map<string, LoadedWarningV1[]>();
+    for (const entry of loaded) {
+      const key = refKey(entry.basisRef.reference);
+      const group = groups.get(key);
+      if (!group) {
+        groups.set(key, [entry]);
+        continue;
+      }
+      if (
+        !sameRef(
+          group[0]!.inputSnapshot.applicableRuleSetRef,
+          entry.inputSnapshot.applicableRuleSetRef,
+        )
+      )
+        failRecommendation("recommendation-warning-mismatch", taskTarget);
+      group.push(entry);
+    }
+    let responseMeasure: AssessmentConfigurationMemberV1 | undefined;
+    if (this.#configuration !== undefined) {
+      const requestId = `${input.requestId}:response-configuration`;
+      const configuration = await this.#configuration.resolveConfigurationSet({
+        requestId,
+        idempotencyKey: requestId,
+        projectId: authorization.projectId,
+        actorId: authorization.actorId,
+        requestedAt: input.requestedAt,
+        authorization: await this.#knowledgeReadAuthorization(requestId, authorization),
+        requiredAt: input.requestedAt,
+        asOfRecordedAt: input.requestedAt,
+        purpose: "response",
+      });
+      if (configuration.kind === "succeeded")
+        responseMeasure = configuration.configurationSet.members.find(
+          (member) => member.definitionType === "measure-library",
+        );
+      if (!responseMeasure) failRecommendation("measure-candidates-unavailable", taskTarget);
+    }
+    const resolved = [];
+    for (const group of groups.values()) {
+      resolved.push(
+        await this.#resolveWarningBasis(
+          { ...input, requestId: `${input.requestId}:group-${resolved.length}` },
+          group,
+          responseMeasure,
+        ),
+      );
+    }
+    const primary = resolved[0]!;
+    if (
+      resolved.some(
+        (group) =>
+          !sameRef(
+            group.measureLibraryReleaseRef.reference,
+            primary.measureLibraryReleaseRef.reference,
+          ),
+      )
+    )
+      failRecommendation("measure-candidates-unavailable", taskTarget);
+    const byWarning = new Map(
+      resolved.flatMap((group) =>
+        group.warnings.map(
+          (warning) => [refKey(warning.warningRecordRef.reference), warning] as const,
+        ),
+      ),
+    );
+    return {
+      ...primary,
+      projectId: authorization.projectId,
+      warningResponseTaskRef: taskTarget,
+      riskInputRef: first.riskInputRef,
+      spatialScopeRef: taskSpatialScope.data,
+      applicability: applicabilityConditionsOf(first.applicability),
+      warnings: loaded.map((entry) =>
+        byWarning.get(refKey(entry.warningRef.warningRecordRef.reference))!,
+      ),
+      ...runtimePolicies,
+    };
+  }
+
+  async #resolveWarningBasis(
+    input: Parameters<RecommendationContextReaderV1["readFrozenContext"]>[0],
+    loaded: readonly LoadedWarningV1[],
+    responseMeasure: AssessmentConfigurationMemberV1 | undefined,
+  ) {
+    const { authorization, warningResponseTaskRef: taskTarget } = input;
+    const first = loaded[0]!;
     // 依据集合与配置正文都按知识读用途取授权：签不出时沿用调用方上下文，由 C06 裁决。
     // 读取身份必须与签发用的 invocationId 逐字一致：C19 按 `invocationId = requestId`
     // 复验，两处取不同字符串会被 C06 判为身份绑定不符而关闭。
@@ -784,33 +868,11 @@ export class PostgresRecommendationContextReader implements RecommendationContex
           : "TERMINAL_FAILURE",
       );
     }
-    let configurationMembers = basisResult.data.configurationMembers;
-    if (this.#configuration !== undefined) {
-      const responseConfiguration = await this.#configuration.resolveConfigurationSet({
-        requestId: `${input.requestId}:response-configuration`,
-        idempotencyKey: `${input.requestId}:response-configuration`,
-        projectId: authorization.projectId,
-        actorId: authorization.actorId,
-        requestedAt: input.requestedAt,
-        authorization: knowledgeAuthorization,
-        requiredAt: input.requestedAt,
-        asOfRecordedAt: input.requestedAt,
-        purpose: "response",
-      });
-      if (responseConfiguration.kind !== "succeeded")
-        failRecommendation("measure-candidates-unavailable", taskTarget);
-      const measure = responseConfiguration.configurationSet.members.find(
-        (member) => member.definitionType === "measure-library",
-      );
-      if (measure === undefined) failRecommendation("measure-candidates-unavailable", taskTarget);
-      configurationMembers = [
-        ...configurationMembers.filter((member) => member.definitionType !== "measure-library"),
-        measure,
-      ];
-    }
-    const measureMember = configurationMembers.find(
-      (member) => member.definitionType === "measure-library",
-    );
+    const applicableRuleSetRef = basisResult.data.applicableRuleSetMember.releaseRef.reference;
+    const configurationMembers = basisResult.data.configurationMembers;
+    const measureMember =
+      responseMeasure ??
+      configurationMembers.find((member) => member.definitionType === "measure-library");
     if (measureMember === undefined)
       failRecommendation("measure-candidates-unavailable", taskTarget);
     const measureLibraryReleaseRef = {
@@ -827,7 +889,10 @@ export class PostgresRecommendationContextReader implements RecommendationContex
       reference: measureMember.artifactRef.reference,
     };
     const readMember = async (definitionType: string): Promise<unknown> => {
-      const member = configurationMembers.find((entry) => entry.definitionType === definitionType);
+      const member =
+        definitionType === "measure-library"
+          ? measureMember
+          : configurationMembers.find((entry) => entry.definitionType === definitionType);
       if (member === undefined)
         failRecommendation("measure-candidates-unavailable", first.basisRef);
       const artifactRef = {
@@ -835,14 +900,9 @@ export class PostgresRecommendationContextReader implements RecommendationContex
         reference: member.artifactRef.reference,
       };
       const document = await this.#readConfigurationDocument(
-        `${input.requestId}:${definitionType}`,
+        input.requestId,
         input.requestedAt,
-        // 配置正文按「措施候选」用途另签：依据读取分支只带 read 能力，读不了正文。
-        await this.#knowledgeReadAuthorization(
-          `${input.requestId}:${definitionType}`,
-          authorization,
-          "knowledge-modeling.measure-candidates",
-        ),
+        authorization,
         artifactRef,
         definitionType,
       );
@@ -898,7 +958,6 @@ export class PostgresRecommendationContextReader implements RecommendationContex
           configurationSetRef,
           projectRevisionRef,
           first.basisRef,
-          knowledgeAuthorization,
         )
       : undefined;
     const warnings = loaded.map((entry) => {
@@ -909,10 +968,14 @@ export class PostgresRecommendationContextReader implements RecommendationContex
       const riskAcceptanceBasis =
         entry.warningRef.triggerType === "风险等级超过风险可接受阈值" &&
         riskAcceptanceDocuments !== undefined
-          ? riskAcceptanceBasisOf(entry, riskAcceptanceDocuments, first.inputSnapshot)
+          ? riskAcceptanceBasisOf(entry, riskAcceptanceDocuments)
           : undefined;
       return {
         ...entry.warningRef,
+        assessmentBasis: {
+          basisReleaseSetRef: entry.basisRef,
+          applicableRuleSetRef,
+        },
         resolvedTargetIndicatorIds: [...resolution.indicatorIds],
         // 风险等级触发项解析不出监测指标是设计内结果，不因此判失败；它的成败由
         // `riskAcceptanceBasis` 是否成立决定。依据未成立时该触发项进未解析集合，使候选
@@ -926,19 +989,13 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     });
 
     return {
-      projectId: authorization.projectId,
-      warningResponseTaskRef: taskTarget,
-      riskInputRef: first.riskInputRef,
-      spatialScopeRef: taskSpatialScope.data,
-      applicableRuleSetRef: basisResult.data.applicableRuleSetMember.releaseRef.reference,
+      applicableRuleSetRef,
       basisReleaseSetRef: first.basisRef,
       measureLibraryReleaseRef,
       measureArtifactRef,
       measureContentDigest: measureMember.contentDigest,
       measureLibrary: library.data.content,
-      applicability: applicabilityConditionsOf(first.applicability),
       warnings,
-      ...runtimePolicies,
     };
   }
 
@@ -968,7 +1025,6 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     configurationSetRef: { readonly entityId: string; readonly versionId: string },
     projectRevisionRef: { readonly entityId: string; readonly versionId: string },
     basisRef: LoadedWarningV1["basisRef"],
-    knowledgeAuthorization: AuthorizationContextV1,
   ): Promise<RiskAcceptanceDocumentsV1 | undefined> {
     const readMember = async (
       definitionType: string,
@@ -995,12 +1051,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
       const document = await this.#readConfigurationDocument(
         requestId,
         requestedAt,
-        // 与其它配置正文同一用途：依据读取分支只带 read 能力，读不了正文。
-        await this.#knowledgeReadAuthorization(
-          requestId,
-          knowledgeAuthorization,
-          "knowledge-modeling.measure-candidates",
-        ),
+        authorization,
         artifactRef,
         definitionType,
       );
@@ -1241,7 +1292,11 @@ export class PostgresRecommendationContextReader implements RecommendationContex
         requestedAt,
         purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
         requiredCapability: "knowledge-modeling.retrieve",
-        authorization,
+        authorization: await this.#knowledgeReadAuthorization(
+          readId,
+          authorization,
+          "knowledge-modeling.measure-candidates",
+        ),
       }),
     );
     const chunks: Uint8Array[] = [];

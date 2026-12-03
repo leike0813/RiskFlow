@@ -14,11 +14,13 @@ import { ArtifactPutCommandV1Schema } from "../../../packages/core/dist/artifact
 import {
   evaluateRuleRuntimeConstraints,
   prepareRuleRuntimeFactManifest,
+  projectRuleScopeCoversSpace,
 } from "../../../packages/core/dist/project-rules/index.js";
 import { createDeploymentResponseModelStepV1 } from "./response-model-step.mjs";
 import { checkDeploymentRuleFactSourcesV1 } from "./project-rules.mjs";
 import {
   createDeploymentGovernedRuleRuntimeV2,
+  artifactScopeFor,
   createDeploymentRuleTargetReaderV2,
 } from "./identification.mjs";
 
@@ -253,6 +255,19 @@ export const createAssessmentGovernedInputProviderV1 = ({
 }) => {
   const runtime = () =>
     createDeploymentGovernedRuleRuntimeV2({ ruleStore, artifactStore, authorize, validateTarget });
+  const requireRuleStore = (input) => {
+    if (!ruleStore)
+      throw ModuleErrorV1Schema.parse({
+        code: "BUSINESS_BLOCKED",
+        category: "business-blocked",
+        retryable: false,
+        stageCode: "risk-assessment.rules",
+        causalRunId: input.requestId,
+        occurredAt: input.requestedAt,
+        blockerKind: "assessment-rule-runtime-not-ready",
+        blockerRef: input.preparation.spatialScopeRef,
+      });
+  };
   const runtimeInput = (input) => ({
     ...input,
     snapshot: input.inputSnapshot,
@@ -456,7 +471,7 @@ export const createAssessmentGovernedInputProviderV1 = ({
     },
     async prepare(input) {
       const blocked = (reasonCode) => ({ kind: "blocked", reasonCode });
-      if (!ruleStore) return blocked("project-rules-not-ready");
+      requireRuleStore(input);
       const authorization = await authorize({
         projectId: input.projectId,
         actorId: input.actorId,
@@ -482,12 +497,7 @@ export const createAssessmentGovernedInputProviderV1 = ({
         if (scanned > 10000) throw new RangeError("project rule definition limit");
         for (const publication of page.items)
           for (const scope of publication.document.availableScopes)
-            if (
-              scope.purposes.some((purpose) => purpose !== "identification-constraint") &&
-              scope.spatialScopeRefs.some((ref) =>
-                isDeepStrictEqual(ref, input.preparation.spatialScopeRef),
-              )
-            ) {
+            if (projectRuleScopeCoversSpace(scope, input.preparation.spatialScopeRef)) {
               scopes.add(scope.scopeId);
               if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
             }
@@ -533,7 +543,13 @@ export const createAssessmentGovernedInputProviderV1 = ({
               mediaType: "application/json",
               parentArtifactRefs: [manifest.documentRef],
               evidenceReferences: [],
-              additionalSpatialScopeRefs: [manifest.context.spatialScopeRef],
+              additionalSpatialScopeRefs: [
+                artifactScopeFor(
+                  authorization,
+                  manifest.context.spatialScopeRef,
+                  "rule-required-manifest",
+                ),
+              ],
               additionalSourceAccessGrantRefs: [],
             }),
             (async function* () {
@@ -566,7 +582,7 @@ export const createAssessmentGovernedInputProviderV1 = ({
       return { kind: "prepared", snapshot: prepared.snapshot };
     },
     async inspect(input) {
-      if (!ruleStore) return { ready: false };
+      requireRuleStore(input);
       const snapshot = await runtime().resolveRuleSnapshot(runtimeInput(input));
       const authorization = await authorize({
         projectId: input.projectId,
@@ -578,7 +594,18 @@ export const createAssessmentGovernedInputProviderV1 = ({
         requestedSourceVersionRefs: [],
       });
       const subject = { kind: "risk-event", riskInput: input.preparation.riskInput };
-      for (const binding of snapshot.bindings) {
+      const members = await ruleStore.readRuntimeRules({
+        projectId: input.projectId,
+        requestId: input.requestId,
+        authorization,
+        snapshot,
+        subject,
+        spatialScopeRefs: [input.preparation.spatialScopeRef],
+      });
+      const usedScopes = new Set(members.map((member) => member.scopeId));
+      for (const binding of snapshot.bindings.filter((binding) =>
+        usedScopes.has(binding.scopeId),
+      )) {
         const sources = await ruleStore.checkRuntimeSources({
           projectId: input.projectId,
           requestId: input.requestId,
@@ -590,14 +617,6 @@ export const createAssessmentGovernedInputProviderV1 = ({
         if (!sources.ready)
           throw new TypeError(`PROJECT_RULE_SOURCE_INVALIDATED:${sources.reasonCode}`);
       }
-      const members = await ruleStore.readRuntimeRules({
-        projectId: input.projectId,
-        requestId: input.requestId,
-        authorization,
-        snapshot,
-        subject,
-        spatialScopeRefs: [input.preparation.spatialScopeRef],
-      });
       const facts = input.execution.ruleFactSetRef
         ? await readFacts(input, input.execution.ruleFactSetRef)
         : undefined;

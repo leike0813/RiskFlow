@@ -334,7 +334,11 @@ test("工程上下文按历史 URL 精确读取且只读，scope 无版本时读
     0,
   );
 
-  // 空间区段没有版本参数时读取当前业务修订，可写；精确 scopeVersion 时只读。
+  // 历史工程按其冻结范围只读。返回当前工程后核对当前区段，再打开区段的精确版本。
+  await expect(page.getByRole("button", { name: "确认追加空间区段修订", exact: true })).toHaveCount(
+    0,
+  );
+  await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
   const spatialFacts = page.locator(".pjwf-facts", { hasText: "当前区段业务版本" });
   await expect(spatialFacts).toBeVisible({ timeout: 30_000 });
   const spatialVersionText = await factValue(spatialFacts, "当前区段业务版本").innerText();
@@ -344,11 +348,12 @@ test("工程上下文按历史 URL 精确读取且只读，scope 无版本时读
   expect(scopeId).toBeTruthy();
   expect(scopeVersion).toBeTruthy();
 
-  const scopeUrl = `/projects/spatial-scopes?project=${server.projectId}&revision=${revisionParam}&scope=${encodeURIComponent(
+  const scopeUrl = `/projects/spatial-scopes?project=${server.projectId}&scope=${encodeURIComponent(
     scopeId,
   )}&scopeVersion=${encodeURIComponent(scopeVersion)}`;
   await page.goto(`${server.origin}${scopeUrl}`);
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
+  await expect(factValue(page, "当前区段业务版本")).toHaveText(spatialVersionText);
   await expect(page.getByRole("button", { name: "确认追加空间区段修订", exact: true })).toHaveCount(
     0,
   );

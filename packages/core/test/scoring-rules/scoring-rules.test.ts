@@ -1209,8 +1209,13 @@ describe("C19 结构化评分规则与适用规则集", () => {
         contentDigest: "d".repeat(64),
       }) as const;
 
-    it("三维匹配规则被纳入并记录三维匹配证据", () => {
-      const document = assembleApplicableRuleSet({
+    const assemble = (
+      input: Pick<
+        Parameters<typeof assembleApplicableRuleSet>[0],
+        "candidates" | "relations" | "resolvedConflicts"
+      >,
+    ) =>
+      assembleApplicableRuleSet({
         projectRevisionRef: SCORING_RULES_FIXTURE_PROJECT_REVISION,
         applicabilitySnapshotRef: {
           kind: "applicability-metadata-snapshot",
@@ -1225,6 +1230,11 @@ describe("C19 结构化评分规则与适用规则集", () => {
         compatibilityRef: { entityId: "compatibility-fixture", versionId: "1" },
         policy: makeScoringRulesFixturePolicy(),
         requiredAt: "2030-01-01T00:00:00.000Z",
+        ...input,
+      });
+
+    it("三维匹配规则被纳入并记录三维匹配证据", () => {
+      const document = assemble({
         candidates: [candidateFor("rule-ground-settlement")],
         relations: [],
       });
@@ -1266,6 +1276,48 @@ describe("C19 结构化评分规则与适用规则集", () => {
       });
       expect(document.includedMembers).toHaveLength(1);
       expect(document.decisions[0]!.reasonCode).toBe("three-dimensional-match");
+    });
+
+    it("同名规则换版按各冲突决定选择成员", () => {
+      const oldRule = makeScoringRule();
+      const newRule = {
+        ...oldRule,
+        ruleVersion: { ...oldRule.ruleVersion, versionId: "2" },
+        scoringThresholds: oldRule.scoringThresholds.map((item) => ({
+          ...item,
+          score: item.score + 1,
+        })),
+      };
+      const snapshot = detectRuleRelations({
+        policyRef: { entityId: "priority", versionId: "1" },
+        candidateContentDigest: "d".repeat(64),
+        candidates: [{ rule: newRule, sourceVersionRef: REAL_STANDARD_SOURCE_VERSION }],
+        baseline: [{ rule: oldRule, sourceVersionRef: REAL_STANDARD_SOURCE_VERSION }],
+        baseReleaseRef: releaseFor("baseline"),
+        baseRevisionRef: revisionFor("baseline"),
+      });
+      const { relations } = bindScoringRuleRelationsToRevision({
+        projectId: "project-c19",
+        candidateRevisionRef: revisionFor("candidate"),
+        snapshot,
+      });
+      const approved = relations.filter((r) => r.relationKind === "conflict");
+      expect(approved.length).toBeGreaterThan(1);
+      const decide = (rule: typeof oldRule, resolvedConflicts: typeof approved) =>
+        assemble({
+          candidates: [candidateFor(rule.ruleId, rule), candidateFor("unrelated")],
+          relations,
+          resolvedConflicts,
+        }).decisions.find((decision) => decision.ruleId === rule.ruleId);
+      expect(decide(newRule, approved)?.decision).toBe("included");
+      expect(decide(oldRule, approved)?.reasonCode).toBe("approved-conflict-resolution");
+      expect(decide(newRule, approved.slice(1))?.reasonCode).toBe("conflict-unresolved");
+      expect(
+        decide(
+          newRule,
+          approved.map((r) => ({ ...r, retainedRuleVersionRef: oldRule.ruleVersion })),
+        )?.reasonCode,
+      ).toBe("conflict-unresolved");
     });
 
     it("不适用规则全部筛除并给出维度或例外原因", () => {

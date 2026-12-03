@@ -33,6 +33,7 @@ import { createDeploymentGovernanceCompositionV1 } from "./governance-preparatio
 import { processNodeFactsOf } from "../../../packages/core/dist/identification/graph/index.js";
 import {
   selectProjectRuleRuntimeContexts,
+  projectRuleScopeCoversSpace,
   applyProjectRuleRuntimeSupplementV1,
   PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
 } from "../../../packages/core/dist/project-rules/index.js";
@@ -208,7 +209,7 @@ export const createDeploymentRuleTargetReaderV2 =
     ).some((target) => isDeepStrictEqual(target, member.targetRef));
   };
 
-function artifactScopeFor(authorization, businessScope, stage) {
+export function artifactScopeFor(authorization, businessScope, stage) {
   const scope = authorization.spatialScopeRefs.find(
     (ref) => ref.reference.entityId === businessScope.reference.entityId,
   );
@@ -620,13 +621,13 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
         limit: 128,
         ...(afterDefinitionId ? { afterDefinitionId } : {}),
       });
-      definitionCount += 128;
+      definitionCount += page.items.length;
       if (definitionCount > 10000) throw new RangeError("project rule definition limit");
       for (const publication of page.items) {
         for (const scope of publication.document.availableScopes) {
           const contexts = scopes.get(scope.scopeId) ?? new Map();
           for (const spatialScopeRef of snapshot.spatialScopeRefs) {
-            if (!scope.spatialScopeRefs.some((ref) => sameRef(ref, spatialScopeRef))) continue;
+            if (!projectRuleScopeCoversSpace(scope, spatialScopeRef)) continue;
             for (const node of model.nodes) {
               if (!applicableNodes.has(node.nodeId)) continue;
               if (!scope.processNodeIds.includes(node.nodeId)) continue;

@@ -7,7 +7,14 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
-import { actionAvailability, type ReadActionView } from "../api/operations";
+import { useProjectPath } from "../api/engineering";
+import {
+  actionAvailability,
+  type AssessmentRunView,
+  type ReadActionView,
+  type WaitingRefView,
+} from "../api/operations";
+import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 
 /**
@@ -168,3 +175,81 @@ export const stateTone = (
   }
   return "neutral";
 };
+
+const MISSING_LABEL: Readonly<Record<string, string>> = {
+  materials: "工程资料",
+  knowledge: "知识库",
+  "scoring-configuration": "评分配置",
+  "response-configuration": "处置配置",
+  "forecast-configuration": "预测配置",
+  "calibration-configuration": "校准配置",
+  "human-review": "人工审核",
+};
+const WAITING_LABEL: Readonly<Record<string, string>> = {
+  review: "等待人工复核",
+  "knowledge-preparation": "等待知识准备",
+  "agent-task": "等待任务结果",
+  "project-rule-check": "等待工程规则核查",
+  "user-confirmation": "等待用户确认",
+  "human-decision": "等待人工决定",
+};
+
+export function AssessmentWaitingFields({
+  waiting,
+  stage,
+}: {
+  waiting: WaitingRefView;
+  stage: string;
+}) {
+  return (
+    <>
+      {waiting.missingKinds ? (
+        <FieldRow label="待准备">
+          {waiting.missingKinds.map((kind) => MISSING_LABEL[kind] ?? kind).join("、")}
+        </FieldRow>
+      ) : (
+        <FieldRow label="等待事项">{WAITING_LABEL[waiting.kind] ?? "等待处理"}</FieldRow>
+      )}
+      {waiting.missingInputs && (
+        <FieldRow label="待补输入">{waiting.missingInputs.join("、")}</FieldRow>
+      )}
+      {(["A0", "A1", "A2", "A3", "A4"].includes(waiting.stage ?? stage) ||
+        waiting.agentTaskType === "assessment-scoring") && (
+        <FieldRow label="待补项的预警">待判定</FieldRow>
+      )}
+    </>
+  );
+}
+
+export function AssessmentRunResults({ run }: { run: AssessmentRunView }) {
+  const projectPath = useProjectPath();
+  const outcomes = run.outcomes;
+  if (!outcomes) return null;
+  const partial = outcomes.assessmentRecordCount > 0 && run.status !== "completed";
+  return (
+    <Card title={partial ? "评估部分完成" : "已登记业务结果"}>
+      <p>
+        已出评分 {outcomes.assessmentRecordCount} 条，已登记预警 {outcomes.warningRecordCount} 条
+      </p>
+      <ul className="ar-ref-list">
+        {[...outcomes.assessmentRecordRefs, ...outcomes.warningRecordRefs].map((ref) => {
+          const { entityId, versionId } = ref.reference;
+          const assessment = ref.kind === "risk-assessment-record";
+          const path = assessment ? "/assessment/records" : "/warnings";
+          return (
+            <li key={JSON.stringify(ref)}>
+              <Link
+                to={projectPath(
+                  `${path}/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`,
+                )}
+              >
+                {assessment ? "查看评分与预警判据" : "查看预警记录"}
+              </Link>
+              <VersionRefText reference={ref.reference} />
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}

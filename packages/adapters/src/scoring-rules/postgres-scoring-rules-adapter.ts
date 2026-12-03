@@ -2204,6 +2204,7 @@ export class PostgresScoringRulesAdapter
       const candidates = [];
       const relations: ScoringRuleRelationV1[] = [];
       const approvedConflicts: {
+        relationId: string;
         retainedRuleVersionRef: VersionReference;
         excludedRuleVersionRef: VersionReference;
       }[] = [];
@@ -2313,6 +2314,7 @@ export class PostgresScoringRulesAdapter
             );
           }
           approvedConflicts.push({
+            relationId: relation.relationId,
             retainedRuleVersionRef: relation.retainedRuleVersionRef,
             excludedRuleVersionRef: relation.excludedRuleVersionRef,
           });

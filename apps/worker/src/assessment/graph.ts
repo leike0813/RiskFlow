@@ -223,6 +223,7 @@ export interface AssessmentGraphRunContextV1 {
   readonly spatialScopeRef: SpatialScopeRefV1 | undefined;
   readonly applicabilityMetadataSnapshotRef: ContractReferenceV1 | undefined;
   readonly monitoringSnapshotRefs: readonly MonitoringSnapshotRefV1[];
+  readonly supplementPreparationRef?: AssessmentPreparationSnapshotRefV1;
   readonly assessmentRunRefs: readonly WorkflowRunRefV1[];
   /**
    * 重评入口不可变事实（design D-12）：非重评为 undefined。前驱与原因从该对象取值，
@@ -1480,6 +1481,7 @@ interface AdvanceInputV1 {
   readonly cursor: WorkflowGraphRunStateV1 | undefined;
   readonly cursorPatch?: CursorPatchV1;
   readonly stageResult?: unknown;
+  readonly stageFrozenRefs?: readonly ContractReferenceV1[];
   readonly status?: WorkflowGraphRunStateV1["status"];
   readonly runResult?: WorkflowGraphRunResultV1;
   readonly extraRows?: (input: {
@@ -1567,6 +1569,7 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
             resultKind: "stage-result",
             stage: input.stage,
             stageResultRef: writtenStageResultRef,
+            ...(input.stageFrozenRefs ? { frozenRefs: input.stageFrozenRefs } : {}),
           }),
         );
       }
@@ -1778,6 +1781,15 @@ const waitFor = async (input: {
   const waitingRef = input.waitingRef;
   if (waitingRef === undefined) {
     fail(contractInvalid({ stage, detailCode: "waiting-reference-missing", occurredAt }));
+  }
+  if (
+    waitingRef.kind === "business-preparation" &&
+    cursor?.status === "waiting" &&
+    cursor.stage === stage &&
+    cursor.lastWaitingRef &&
+    sha256CanonicalJson(cursor.lastWaitingRef) === sha256CanonicalJson(waitingRef)
+  ) {
+    return parseAssessmentGraphState({ ...state, status: "waiting", waitingRef }, occurredAt);
   }
   const suffix = `${input.suffix}:waiting`;
   const runStateArtifactId = artifactIdFor("run-state", run.runRef.reference.entityId, suffix);
@@ -2117,7 +2129,7 @@ export const resolveAssessmentEntry = async (input: {
     default: {
       const refs = entryRefsOf({ run, stage: "A0", occurredAt });
       let sourceFieldFacts: readonly RiskInputFactFieldV1[] | undefined;
-      let supplementaryEvidenceReferences: RiskInputFactFieldV1["evidenceReferences"] | undefined;
+      let preparationEvidence: RiskInputFactFieldV1["evidenceReferences"] | undefined;
       const suppliedPreparation = optionalFrozenRef({
         run,
         kind: "assessment-preparation-snapshot",
@@ -2210,7 +2222,8 @@ export const resolveAssessmentEntry = async (input: {
           );
         }
         sourceFieldFacts = preparation.sourceFieldFacts;
-        supplementaryEvidenceReferences = preparation.sourceEvidenceReferences;
+        // 快照保留全部来源；C11 按当前可读的风险事实辨认哪些段属于补充。
+        preparationEvidence = preparation.sourceEvidenceReferences;
       }
       // A0 的前驱同样取自已登记的重评入口事实（design D-12），不从冻结引用集合反查。
       const previousAssessmentRecordRef =
@@ -2253,10 +2266,9 @@ export const resolveAssessmentEntry = async (input: {
           ...(previousAssessmentRecordRef === undefined ? {} : { previousAssessmentRecordRef }),
           causalRunRef: run.parentRunRef ?? run.runRef,
           ...(sourceFieldFacts === undefined ? {} : { sourceFieldFacts: [...sourceFieldFacts] }),
-          ...(supplementaryEvidenceReferences === undefined ||
-          supplementaryEvidenceReferences.length === 0
+          ...(preparationEvidence === undefined || preparationEvidence.length === 0
             ? {}
-            : { supplementaryEvidenceReferences: [...supplementaryEvidenceReferences] }),
+            : { supplementaryEvidenceReferences: [...preparationEvidence] }),
           ...(refs.monitoringSnapshotRefs.length === 0
             ? {}
             : { monitoringSnapshotRefs: [...refs.monitoringSnapshotRefs] }),
@@ -2723,6 +2735,13 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
     occurredAt,
   });
   const preparationSnapshotRef = entrySnapshotRef.assessmentPreparationSnapshotRef;
+  const supplementPreparationRef = run.supplementPreparationRef;
+  const prepareAction = actionIdFor(
+    run,
+    supplementPreparationRef
+      ? `A2:prepare:${sha256CanonicalJson(supplementPreparationRef)}`
+      : "A2:prepare",
+  );
   // 重评前驱与原因来自已登记的不可变入口事实（design D-12）：不再从 frozenRefs 数量或
   // 适用性引用反推原因，也不保留可独立改变的第二套前驱。历史工件缺该入口字段时失败闭合。
   const reassessmentEntry = run.reassessmentEntry;
@@ -2746,8 +2765,8 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
           )
         : {
             kind: "reassessment",
-            commandId: actionIdFor(run, "A2:prepare"),
-            idempotencyKey: actionIdFor(run, "A2:prepare"),
+            commandId: prepareAction,
+            idempotencyKey: prepareAction,
             projectId: run.projectId,
             actorId: run.actorId,
             issuedAt: run.issuedAt,
@@ -2755,7 +2774,7 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
               ports,
               run,
               branch: "risk-assessment.reassessment",
-              invocationId: actionIdFor(run, "A2:prepare"),
+              invocationId: prepareAction,
             }),
             payload: {
               preparationSnapshotRef,
@@ -2769,8 +2788,8 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
       : run.entryMode === "historical-backfill"
         ? {
             kind: "historical-backfill",
-            commandId: actionIdFor(run, "A2:prepare"),
-            idempotencyKey: actionIdFor(run, "A2:prepare"),
+            commandId: prepareAction,
+            idempotencyKey: prepareAction,
             projectId: run.projectId,
             actorId: run.actorId,
             issuedAt: run.issuedAt,
@@ -2778,7 +2797,7 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
               ports,
               run,
               branch: "risk-assessment.historical-backfill",
-              invocationId: actionIdFor(run, "A2:prepare"),
+              invocationId: prepareAction,
             }),
             payload: {
               preparationSnapshotRef,
@@ -2788,8 +2807,8 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
           }
         : {
             kind: "initial",
-            commandId: actionIdFor(run, "A2:prepare"),
-            idempotencyKey: actionIdFor(run, "A2:prepare"),
+            commandId: prepareAction,
+            idempotencyKey: prepareAction,
             projectId: run.projectId,
             actorId: run.actorId,
             issuedAt: run.issuedAt,
@@ -2797,13 +2816,64 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
               ports,
               run,
               branch: "risk-assessment.initial",
-              invocationId: actionIdFor(run, "A2:prepare"),
+              invocationId: prepareAction,
             }),
             payload: {
               preparationSnapshotRef,
               assessmentBasisReleaseSetRef: basisReleaseSetRef,
             },
           },
+    {
+      causalRunRef: run.parentRunRef ?? run.runRef,
+      riskInput: entryRefsOf({ run, stage: "A2", occurredAt }).riskInput,
+      ...(supplementPreparationRef
+        ? {
+            supplementPreparationRef,
+            bindSupplement: async (preparation, binding) => {
+              const commandId = `${prepareAction}:freeze`;
+              const authorization = await ports.authorizeDownstream({
+                branch: "engineering-data.assessment-preparation",
+                invocationId: commandId,
+                projectId: run.projectId,
+                actorId: run.actorId,
+                requestedAt: occurredAt,
+                requestedSpatialScopeRefs: binding.spatialScopeRefs,
+                requestedSourceVersionRefs: binding.sourceVersionRefs,
+              });
+              return ports.engineeringData.freeze({
+                kind: "assessment-preparation",
+                commandId,
+                idempotencyKey: commandId,
+                projectId: run.projectId,
+                actorId: run.actorId,
+                issuedAt: run.issuedAt,
+                authorization,
+                payload: {
+                  projectRevisionRef: preparation.projectRevisionRef,
+                  riskInput: preparation.riskInput,
+                  spatialScopeRef: preparation.spatialScopeRef,
+                  applicabilityMetadataSnapshotRef: preparation.applicabilityMetadataSnapshotRef,
+                  entryMode: run.entryMode,
+                  triggerReasonCode: preparation.triggerReasonCode,
+                  causalRunRef: run.parentRunRef ?? run.runRef,
+                  ...(preparation.previousAssessmentRecordRef
+                    ? { previousAssessmentRecordRef: preparation.previousAssessmentRecordRef }
+                    : {}),
+                  ...(preparation.monitoringSnapshotRefs
+                    ? { monitoringSnapshotRefs: preparation.monitoringSnapshotRefs }
+                    : {}),
+                  ...(preparation.sourceFieldFacts
+                    ? { sourceFieldFacts: preparation.sourceFieldFacts }
+                    : {}),
+                  ...(preparation.sourceEvidenceReferences.length
+                    ? { supplementaryEvidenceReferences: preparation.sourceEvidenceReferences }
+                    : {}),
+                },
+              });
+            },
+          }
+        : {}),
+    },
   );
   if (prepared.kind === "failed") {
     fail(toAssessmentGraphError({ stage: "A2", error: prepared.error, occurredAt }));
@@ -2815,7 +2885,7 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
       state,
       stage: "A2",
       cursor,
-      suffix: "A2",
+      suffix: cursor?.status === "waiting" ? `A2:materials:${cursor.runVersionId}` : "A2",
       waitingRef: prepared.waiting,
     });
   }
@@ -2838,6 +2908,9 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
     stageResult,
     commandKind: "assessment-graph.a2",
     statePatch: { assessmentInputSnapshotRef },
+    ...(supplementPreparationRef
+      ? { stageFrozenRefs: [preparationSnapshotRef, supplementPreparationRef] }
+      : {}),
     cursorPatch: { assessmentInputSnapshotRef },
     links: (stageResultRef) => runStageLink({ run, stage: "A2", occurredAt, stageResultRef }),
   });
@@ -4213,8 +4286,9 @@ const recordNodeFailure = async (input: {
     "scoring-rule-configuration-incomplete": "scoring-configuration",
     "assessment-configuration-set-incomplete": "scoring-configuration",
     "assessment-configuration-policy-required": "scoring-configuration",
-    "risk-assessment-configuration-incomplete": "scoring-configuration",
-    "scoring-rule-basis-unavailable": "knowledge",
+    "project-rules-not-ready": "knowledge",
+    "project-rules-unavailable": "knowledge",
+    "project-rule-selection-required": "knowledge",
     "scoring-rule-set-incomplete": "knowledge",
     "scoring-rule-policy-required": "scoring-configuration",
     "required-release-unavailable": "knowledge",

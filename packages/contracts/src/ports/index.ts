@@ -903,6 +903,7 @@ export const WaitingRefV1Schema = z.discriminatedUnion("kind", [
     stage: IdentifierSchema,
     preparationRef: BusinessPreparationRefSchema,
     missingKinds: z.array(BusinessPreparationMissingKindSchema).min(1).max(7),
+    missingInputs: z.array(z.string().min(1)).min(1).max(1536).optional(),
   }),
   z.strictObject({
     kind: z.literal("knowledge-preparation"),
@@ -2115,6 +2116,7 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("business-preparation-ready"),
     preparationRef: BusinessPreparationRefSchema,
+    supplementPreparationRef: AssessmentPreparationSnapshotRefV1Schema.optional(),
   }),
   z.strictObject({
     kind: z.literal("review-resolved"),
@@ -5684,6 +5686,23 @@ export const AssessmentRunStageV1Schema = z.strictObject({
 });
 export type AssessmentRunStageV1 = z.infer<typeof AssessmentRunStageV1Schema>;
 
+/** 当前运行的正式结果与所选子运行的等待事实。引用随运行结果页续读。 */
+export const AssessmentRunOutcomesV1Schema = z.strictObject({
+  resultOffset: c34NonNegativeInt,
+  assessmentRecordCount: c34NonNegativeInt,
+  assessmentRecordRefs: z.array(RiskAssessmentRecordRefV1Schema).max(50),
+  warningRecordCount: c34NonNegativeInt,
+  warningRecordRefs: z.array(WarningRecordRefV1Schema).max(50),
+  selectedAssessment: z
+    .strictObject({
+      status: WorkflowRunStatusV1Schema,
+      stage: IdentifierSchema,
+      waitingRef: WaitingRefV1Schema.optional(),
+    })
+    .optional(),
+});
+export type AssessmentRunOutcomesV1 = z.infer<typeof AssessmentRunOutcomesV1Schema>;
+
 export const AssessmentRunViewV1Schema = z.strictObject({
   actorId: IdentifierSchema,
   runRef: WorkflowRunRefV1Schema,
@@ -5700,6 +5719,7 @@ export const AssessmentRunViewV1Schema = z.strictObject({
   reviewTaskRefs: z.array(ReviewTaskRefV1Schema).max(50),
   assessmentRunRefs: z.array(WorkflowRunRefV1Schema).max(50),
   selectedAssessmentRunRef: WorkflowRunRefV1Schema.optional(),
+  outcomes: AssessmentRunOutcomesV1Schema.optional(),
   error: ContractReferenceV1Schema.optional(),
   nextCursor: c34ReadCursor.optional(),
   actions: readActionsV1,

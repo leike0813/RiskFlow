@@ -4,6 +4,7 @@ import {
   AssessmentScoringCandidateV1Schema,
   AssessmentScoringValidationError,
   AcceptedAssessmentScoringSetV1Schema,
+  applicableRulesByIndicator,
   materializeAssessmentScoringCandidate,
   validateAssessmentScoringCandidate,
   type AcceptedAssessmentScoringSetV1,
@@ -86,6 +87,7 @@ import {
   RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1,
   RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
   RiskInputFactsV1Schema,
+  missingObjectiveAssessmentInputs,
   evaluateDeterministicAssessment,
   mapAssessmentRiskLevel,
   scoreAssessmentAxes,
@@ -98,6 +100,7 @@ import {
   type RiskInputFactsV1,
   type AssessmentGovernedInputProviderV1,
   type AssessmentRuleExecutionV1,
+  type AssessmentPreparationExecutionV1,
   type AssessmentRuleRuntimeInputV1,
 } from "@riskflow/core/risk-assessment/engine";
 import {
@@ -121,7 +124,10 @@ import type {
   AssessmentScoringReferences,
   AssessmentPreparationSnapshotV1,
 } from "@riskflow/contracts/workflows";
-import { RiskAssessmentRecordSchema } from "@riskflow/contracts/records";
+import {
+  RiskAssessmentRecordSchema,
+  type StructuredScoringRule,
+} from "@riskflow/contracts/records";
 import {
   ActualAssessmentProofQueryV1Schema,
   AssessmentEvaluationCommandV1Schema,
@@ -373,6 +379,15 @@ const refKey = (value: { readonly kind: string; readonly reference: VersionRefer
 
 const versionKey = (value: VersionReference): string => `${value.entityId}\u0000${value.versionId}`;
 
+const retainsInputs = <T>(
+  original: readonly T[] | undefined,
+  supplement: readonly T[] | undefined,
+  key: (item: T) => string,
+) => {
+  const available = new Set(supplement?.map(key));
+  return !original || original.every((item) => available.has(key(item)));
+};
+
 /** 登记列里的契约引用只取其版本身份；形状不成立时按不匹配处理，不补默认值。 */
 const asVersionRef = (value: unknown): VersionReference => {
   const parsed = VersionReferenceSchema.safeParse(
@@ -588,6 +603,7 @@ interface LoadedBasisV1 {
     readonly document: StructuredScoringRuleDocumentV1;
   }[];
   readonly configuration: AssessmentConfigurationV1;
+  readonly judgmentRules: readonly StructuredScoringRule[];
 }
 
 export interface PostgresRiskAssessmentEngineOptionsV1 {
@@ -1746,6 +1762,10 @@ export class PostgresRiskAssessmentEngine
       configurationMembers: read.configurationMembers,
       applicableRuleSet,
       rules,
+      judgmentRules: Array.from(
+        applicableRulesByIndicator({ applicableRuleSet, rules }).values(),
+        ({ rule }) => rule,
+      ).filter((rule) => rule.judgmentRubric !== undefined),
       configuration,
     };
   }
@@ -2105,7 +2125,10 @@ export class PostgresRiskAssessmentEngine
 
   // ------------------------------------------------------------------ prepare
 
-  async prepare(command: AssessmentPreparationCommandV1): Promise<AssessmentPreparationResultV1> {
+  async prepare(
+    command: AssessmentPreparationCommandV1,
+    execution?: AssessmentPreparationExecutionV1,
+  ): Promise<AssessmentPreparationResultV1> {
     const parsed = AssessmentPreparationCommandV1Schema.safeParse(command);
     if (!parsed.success) {
       return AssessmentPreparationResultV1Schema.parse({
@@ -2113,11 +2136,19 @@ export class PostgresRiskAssessmentEngine
         error: moduleError("UNSUPPORTED_CONTRACT", "risk-assessment.prepare"),
       });
     }
-    const valid = parsed.data;
+    return this.#prepareInput(parsed.data, execution, false);
+  }
+
+  async #prepareInput(
+    valid: AssessmentPreparationCommandV1,
+    execution: AssessmentPreparationExecutionV1 | undefined,
+    replayOnly: boolean,
+  ): Promise<AssessmentPreparationResultV1> {
+    let submittingNewInput = false;
     try {
       const branch = branchForCommandKind(valid.kind);
       await this.#verifyCommand(valid, branch);
-      const preparationRead = await this.#loadPreparationContext(
+      let preparationRead = await this.#loadPreparationContext(
         {
           commandId: valid.commandId,
           projectId: valid.projectId,
@@ -2126,6 +2157,79 @@ export class PostgresRiskAssessmentEngine
         },
         valid.payload.preparationSnapshotRef,
       );
+      const previous = await this.#db
+        .selectFrom("business.assessment_input_snapshots")
+        .selectAll()
+        .where("project_id", "=", valid.projectId)
+        .where("idempotency_key", "=", valid.idempotencyKey)
+        .executeTakeFirst();
+      if (replayOnly && !previous) throw moduleError("IDEMPOTENCY_CONFLICT", valid.commandId);
+      const frozen = previous
+        ? AssessmentInputSnapshotSchema.parse(previous.snapshot_payload)
+        : undefined;
+      let preparationSnapshotRef = valid.payload.preparationSnapshotRef;
+      if (
+        execution &&
+        (!isDeepStrictEqual(preparationRead.preparation.causalRunRef, execution.causalRunRef) ||
+          !isDeepStrictEqual(preparationRead.preparation.riskInput, execution.riskInput))
+      )
+        throw moduleError("STALE_VERSION", valid.commandId, { targetRef: preparationSnapshotRef });
+      const supplement = execution?.supplementPreparationRef;
+      if (supplement) {
+        const original = preparationRead.preparation;
+        await this.#verifyCommand(
+          valid,
+          branch,
+          this.#preparationBinding(valid.commandId, valid.authorization, original),
+        );
+        preparationRead = await this.#loadPreparationContext(
+          { ...valid, commandId: `${valid.commandId}:supplement:${supplement.reference.entityId}` },
+          supplement,
+        );
+        const next = preparationRead.preparation;
+        if (
+          next.createdBy !== valid.actorId ||
+          (next.causalRunRef && !isDeepStrictEqual(original.causalRunRef, next.causalRunRef)) ||
+          !isDeepStrictEqual(original.riskInput, next.riskInput) ||
+          !isDeepStrictEqual(original.projectRevisionRef, next.projectRevisionRef) ||
+          !isDeepStrictEqual(original.spatialScopeRef, next.spatialScopeRef) ||
+          !isDeepStrictEqual(
+            original.applicabilityMetadataSnapshotRef,
+            next.applicabilityMetadataSnapshotRef,
+          ) ||
+          !isDeepStrictEqual(
+            original.previousAssessmentRecordRef,
+            next.previousAssessmentRecordRef,
+          ) ||
+          (original.entryMode !== next.entryMode &&
+            !(original.entryMode === "identify-and-assess" && next.entryMode === "assess")) ||
+          !retainsInputs(original.sourceFieldFacts, next.sourceFieldFacts, canonicalJson) ||
+          !retainsInputs(original.monitoringSnapshotRefs, next.monitoringSnapshotRefs, refKey) ||
+          !retainsInputs(
+            original.sourceEvidenceReferences,
+            next.sourceEvidenceReferences,
+            canonicalJson,
+          )
+        ) {
+          throw moduleError("STALE_VERSION", valid.commandId, { targetRef: supplement });
+        }
+        preparationSnapshotRef = supplement;
+        if (!next.causalRunRef) {
+          if (!execution.bindSupplement)
+            throw moduleError("STALE_VERSION", valid.commandId, { targetRef: supplement });
+          const binding = this.#preparationBinding(valid.commandId, valid.authorization, next);
+          await this.#verifyCommand(valid, branch, binding);
+          const bound = await execution.bindSupplement(next, binding);
+          if (bound.kind !== "succeeded") return bound;
+          if (bound.result.kind !== "assessment-preparation")
+            throw moduleError("UNSUPPORTED_CONTRACT", valid.commandId);
+          preparationSnapshotRef = bound.result.assessmentPreparationSnapshotRef;
+          preparationRead = await this.#loadPreparationContext(
+            { ...valid, commandId: `${valid.commandId}:bound` },
+            preparationSnapshotRef,
+          );
+        }
+      }
       const preparation = preparationRead.preparation;
       // 准备快照的空间与来源身份必须由当前授权复验后才继续（只使用验证后的上下文）。
       const binding = this.#preparationBinding(valid.commandId, valid.authorization, preparation);
@@ -2149,20 +2253,11 @@ export class PostgresRiskAssessmentEngine
       const recordedAt = this.#now().toISOString();
       const auditEntryId = `audit-${valid.commandId}:assessment-input`;
       const scoringReferences = this.#inputSnapshotReferences(basis);
-      const previous = await this.#db
-        .selectFrom("business.assessment_input_snapshots")
-        .selectAll()
-        .where("project_id", "=", valid.projectId)
-        .where("idempotency_key", "=", valid.idempotencyKey)
-        .executeTakeFirst();
-      const frozen = previous
-        ? AssessmentInputSnapshotSchema.parse(previous.snapshot_payload)
-        : undefined;
       if (
         previous &&
         frozen &&
         (previous.actor_ref !== valid.actorId ||
-          !isDeepStrictEqual(frozen.preparationSnapshotRef, valid.payload.preparationSnapshotRef) ||
+          !isDeepStrictEqual(frozen.preparationSnapshotRef, preparationSnapshotRef) ||
           !isDeepStrictEqual(previous.basis_release_set_ref, basisRef) ||
           previous.entry_kind !== valid.kind ||
           (valid.kind === "reassessment" &&
@@ -2197,7 +2292,7 @@ export class PostgresRiskAssessmentEngine
         });
       const snapshotHead = {
         schemaVersion: "2",
-        preparationSnapshotRef: valid.payload.preparationSnapshotRef,
+        preparationSnapshotRef,
         ...scoringReferences,
         authorizationContextRef: valid.authorization.authorizationContextRef,
         auditTrailRef: {
@@ -2225,6 +2320,47 @@ export class PostgresRiskAssessmentEngine
         reference: { entityId: `assessment-input-${referenceDigest}`, versionId: "1" },
       };
 
+      if (execution && !frozen) {
+        const facts = await this.#loadRiskFacts({
+          ...valid,
+          riskInput: preparation.riskInput,
+          sourceFieldFacts: preparation.sourceFieldFacts,
+          binding,
+        });
+        const monitoring = await this.#loadMonitoring({
+          ...valid,
+          monitoringSnapshotRefs: preparation.monitoringSnapshotRefs ?? [],
+          binding,
+        });
+        const missingInputs = missingObjectiveAssessmentInputs(
+          this.#engineContext({
+            projectId: valid.projectId,
+            preparation,
+            preparationSnapshotRef,
+            inputSnapshot,
+            inputSnapshotRef,
+            basisRef,
+            applicability: preparationRead.applicability,
+            basis,
+            facts,
+            monitoring,
+          }),
+        );
+        if (missingInputs.length) {
+          await this.#verifyCommand(valid, branch, binding);
+          return {
+            kind: "waiting",
+            waiting: {
+              kind: "business-preparation",
+              stage: "A2",
+              preparationRef: valid.payload.preparationSnapshotRef,
+              missingKinds: ["materials"],
+              missingInputs,
+            },
+          };
+        }
+      }
+
       // 重评变更判定需要读取前次记录与其准备快照；提交前复验必须紧邻持久化放在其后。
       const changeEvent =
         valid.kind === "reassessment"
@@ -2239,15 +2375,22 @@ export class PostgresRiskAssessmentEngine
         businessAt,
         requiredCapability: "risk-assessment.prepare",
         basisRef,
-        preparationSnapshotRef: valid.payload.preparationSnapshotRef,
+        preparationSnapshotRef,
         basis,
       });
 
-      await this.#transactionUnit.execute(
+      submittingNewInput = previous === undefined;
+      const receipt = await this.#transactionUnit.execute(
         this.#atomicCommand(valid, "risk-assessment.prepare-input-snapshot.v1", {
           inputSnapshotRef,
           referenceDigest,
           entryKind: valid.kind,
+          ...(supplement
+            ? {
+                originalPreparationRef: valid.payload.preparationSnapshotRef,
+                supplementPreparationRef: supplement,
+              }
+            : {}),
         }),
         async (context): Promise<AtomicCommitV1> => {
           const transaction = asRiskAssessmentTransaction(context);
@@ -2304,17 +2447,23 @@ export class PostgresRiskAssessmentEngine
             events: changeEvent === undefined ? [] : [changeEvent],
           } satisfies AtomicCommitV1;
         },
-        { isolationLevel: "repeatable read" },
+        // 等待相同幂等键的并发提交后，C03 必须能读取其已提交回执。
+        { isolationLevel: "read committed" },
       );
 
       return AssessmentPreparationResultV1Schema.parse({
         kind: "succeeded",
-        result: { assessmentInputSnapshotRef: inputSnapshotRef },
+        result: { assessmentInputSnapshotRef: receipt.resultRef },
       });
     } catch (error) {
+      const failure = failureToModuleError(error, valid.commandId);
+      // 并发请求独立签发授权时，候选快照摘要可能不同。只重读已登记输入，
+      // 沿同一校验路径核对原准备、补充及命令，再取 C03 正式回执。
+      if (submittingNewInput && failure.code === "IDEMPOTENCY_CONFLICT")
+        return this.#prepareInput(valid, execution, true);
       return AssessmentPreparationResultV1Schema.parse({
         kind: "failed",
-        error: failureToModuleError(error, valid.commandId),
+        error: failure,
       });
     }
   }
@@ -2772,9 +2921,7 @@ export class PostgresRiskAssessmentEngine
       snapshot,
       this.#inputSnapshotReferences(basis),
     );
-    const rules = basis.rules
-      .flatMap((entry) => entry.document.members.map((member) => member.rule))
-      .filter((rule) => rule.judgmentRubric !== undefined);
+    const rules = basis.judgmentRules;
     if (rules.length === 0) return undefined;
     const policy = this.#scoringOptions.scoringPolicy?.(command.projectId);
     if (policy === undefined || this.#preparationContext.readAssessmentEvidenceSlice === undefined)
@@ -3370,11 +3517,7 @@ export class PostgresRiskAssessmentEngine
 
       const recordedAt = this.#now().toISOString();
       let acceptedScoring: AcceptedAssessmentScoringSetV1 | undefined;
-      if (
-        basis.rules.some((entry) =>
-          entry.document.members.some((member) => member.rule.judgmentRubric !== undefined),
-        )
-      ) {
+      if (basis.judgmentRules.length > 0) {
         if (valid.payload.acceptedScoringRef === undefined)
           throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
             blockerKind: "assessment-scoring-required",
@@ -3391,9 +3534,7 @@ export class PostgresRiskAssessmentEngine
         const scoringContext = AgentAssessmentScoringContextV1Schema.parse(
           await this.#scoringArtifact(valid, acceptedScoring.contextRef),
         );
-        const judgmentRules = basis.rules
-          .flatMap((entry) => entry.document.members.map((member) => member.rule))
-          .filter((rule) => rule.judgmentRubric !== undefined);
+        const judgmentRules = basis.judgmentRules;
         if (
           scoringContext.indicators.length !== judgmentRules.length ||
           judgmentRules.some(
@@ -3681,6 +3822,7 @@ export class PostgresRiskAssessmentEngine
           configurationMembers: basis.configurationMembers,
         },
         configuration: basis.configuration,
+        applicableRuleSet: basis.applicableRuleSet,
         rules: basis.rules,
       };
       const score = scoreAssessmentAxes(scoring, predicted);
@@ -6188,6 +6330,7 @@ export class PostgresRiskAssessmentEngine
         stateVersion: projection.stateVersion,
         stages: projection.stages,
         resultRefs: projection.resultRefs,
+        ...(projection.outcomes === undefined ? {} : { outcomes: projection.outcomes }),
         reviewTaskRefs: projection.reviewTaskRefs,
         assessmentRunRefs: projection.assessmentRunRefs,
         ...(projection.selectedAssessmentRunRef === undefined

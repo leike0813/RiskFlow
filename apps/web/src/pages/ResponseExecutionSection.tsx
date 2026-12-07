@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EvidenceReferenceSchema, type EvidenceReference } from "@riskflow/contracts/common";
 import { ContentArtifactRefV1Schema, type ContentArtifactRefV1 } from "@riskflow/contracts/ports";
@@ -420,7 +421,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     const key = JSON.stringify(input);
     const previous = identities.current.get(prefix);
     if (previous?.key === key) return previous.id;
-    const id = `${prefix}-${crypto.randomUUID()}`;
+    const id = `${prefix}-${randomId()}`;
     identities.current.set(prefix, { key, id });
     return id;
   };

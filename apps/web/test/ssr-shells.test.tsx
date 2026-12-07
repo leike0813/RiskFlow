@@ -1246,7 +1246,19 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
       },
       validationPolicyRef: { entityId: "validation-policy-1", versionId: "v1" },
       operations: [
-        { operation: "max-correction-ratio", valid: true },
+        {
+          operation: {
+            kind: "replace-monitoring-warning-threshold",
+            thresholdId: "ground-settlement",
+            monitoringIndicator: "地表沉降",
+            parameterCode: "ground-settlement",
+            metric: "value",
+            unit: "mm",
+            comparison: { operator: "gte", boundary: "7.4" },
+            warningLevelId: "level-3",
+          },
+          valid: true,
+        },
         {
           operation: "forbidden-target",
           valid: false,
@@ -1266,6 +1278,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     };
     const html = renderToStaticMarkup(<CalibrationValidationList validation={validation} />);
     expect((html.match(/data-review-calibration-item="true"/g) ?? []).length).toBe(2);
+    expect(html).toContain("7.4 mm");
     expect(html).toContain("calibration-target-unpublished");
     for (const item of html.matchAll(
       /<li[^>]*data-review-calibration-item="true"[\s\S]*?<\/li>/g,

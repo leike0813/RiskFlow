@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import {
   Fragment,
   useEffect,
@@ -136,7 +137,7 @@ const LoginPage = ({
     if (loginName === "" || password === "") return;
     // 登录尝试标识按次生成：会话恢复后重新登录是常规路径，固定标识会让第二次登录
     // 被服务端判定为同一笔幂等重放而直接冲突。
-    onLogin({ loginAttemptId: `web-login-${crypto.randomUUID()}`, loginName, password });
+    onLogin({ loginAttemptId: `web-login-${randomId()}`, loginName, password });
   };
   return sessionPage(
     "登录",

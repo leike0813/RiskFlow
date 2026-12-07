@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useState } from "react";
 import {
   AssessmentSourceFieldFactsV1Schema,
@@ -80,7 +81,7 @@ export default function AssessmentSourceFields({
   const edited = () => {
     setError(null);
     // 任一未保存编辑都使已打开的确认失效，包括从一个无效值改到另一个无效值。
-    onDraftChange(globalThis.crypto.randomUUID());
+    onDraftChange(randomId());
   };
   const add = () => {
     const candidate = {

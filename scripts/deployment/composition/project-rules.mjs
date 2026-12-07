@@ -728,6 +728,7 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
       principal: envelope,
       readInput,
       materialStore: materials.store,
+      materialReader: materials.reader,
       materialArtifacts: materials.artifacts,
       monitoringStore,
       authorize,
@@ -853,6 +854,7 @@ export const createDeploymentAssessmentRuleFactSourcesV1 =
       principal: { ...envelope, actorId },
       readInput,
       materialStore: materials.store,
+      materialReader: materials.reader,
       materialArtifacts: materials.artifacts,
       monitoringStore,
       authorize,
@@ -874,6 +876,7 @@ export const createDeploymentRuleFactSourceReaderV1 = ({
   frozen,
   readInput,
   materialStore,
+  materialReader,
   materialArtifacts,
   monitoringStore,
   authorize,
@@ -993,7 +996,7 @@ export const createDeploymentRuleFactSourceReaderV1 = ({
   };
   return {
     readInput,
-    async listSources({ manifest, requirement, offset, limit }) {
+    async listSources({ manifest, requirement, offset, limit, includeDocumentNames }) {
       assertManifest(manifest);
       const declaration = await readInput(requirement);
       const sources = evidence
@@ -1049,8 +1052,36 @@ export const createDeploymentRuleFactSourceReaderV1 = ({
       const page = eligible
         .slice(offset, offset + limit)
         .map((source) => RuleRuntimeFactSourceV1Schema.parse(source));
+      const documents = [];
+      if (includeDocumentNames && materialReader) {
+        const originals = new Map(
+          page
+            .filter((source) => source.kind === "document-statement")
+            .map(({ evidence }) => [canonicalJson(evidence.originalRef), evidence]),
+        );
+        for (const { originalRef, parseResultRef } of originals.values()) {
+          try {
+            const { original } = await materialReader.read({
+              principal: { actorId: identity.actorId },
+              invocationId: `${identity.commandId}:fact-source-label:${randomUUID()}`,
+              originalRef,
+              parseResultRef,
+            });
+            if (original.fileName) documents.push({ originalRef, fileName: original.fileName });
+          } catch (error) {
+            if (
+              !(error instanceof MaterialError) &&
+              !(
+                error instanceof AccessServiceError && error.details.code === "AUTHORIZATION_DENIED"
+              )
+            )
+              throw error;
+          }
+        }
+      }
       return {
         sources: page,
+        ...(documents.length === 0 ? {} : { documents }),
         ...(offset + page.length < eligible.length ? { nextOffset: offset + page.length } : {}),
       };
     },
@@ -1738,17 +1769,6 @@ export const createDeploymentProjectRulesV1 = ({
                 },
                 async () => {
                   try {
-                    if (action.kind === "prepare-source-revision")
-                      await store.readPreparation({
-                        projectId,
-                        sessionId: action.sessionId,
-                        expectedRevision: action.expectedRevision,
-                        requestId: `${command.commandId}:selection-current`,
-                        authorization: await current(
-                          `${command.commandId}:selection-current`,
-                          "knowledge-modeling.governance-read",
-                        ),
-                      });
                     const manifest = await prepareSelection({
                       projectId,
                       command: requested,

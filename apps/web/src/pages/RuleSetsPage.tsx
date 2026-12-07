@@ -131,7 +131,7 @@ const scoringRuleColumns: DataTableColumn[] = [
     key: "indicatorName",
     title: "指标项",
     width: 160,
-    render: (row) => (row.indicatorName as string) ?? "指标名称未登记",
+    render: (row) => String(row.indicatorName ?? row.indicatorItem),
   },
   {
     key: "applicability",

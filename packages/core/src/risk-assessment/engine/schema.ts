@@ -9,9 +9,12 @@ import {
 } from "@riskflow/contracts/common";
 import {
   ApplicabilityMetadataSchema,
+  AssessmentEvidenceCoverageV1Schema,
+  PartialAssessmentSummaryV1Schema,
   RiskStateSchema,
   ScalarValueSchema,
 } from "@riskflow/contracts/records";
+import { MonitoringSampleVersionRefV1Schema } from "@riskflow/contracts/engineering-workspace";
 import {
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
@@ -22,6 +25,7 @@ import {
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
   ModuleErrorV1Schema,
+  MonitoringSnapshotRefV1Schema,
   RISK_INPUT_FACT_MAX_FIELDS_V1,
   RiskInputFactFieldPathSegmentV1Schema,
   RiskInputFactFieldV1Schema,
@@ -39,6 +43,7 @@ import {
   AssessmentConfigurationMetricV1Schema,
   AssessmentIndicatorValueKindV1Schema,
 } from "../../assessment-config/index.js";
+import { HistoricalMonitoringObservationV1Schema } from "../../engineering-data/monitoring/schema.js";
 
 /** C25 自有 schema/媒体/预算常量：只描述本模块拥有的派生事实。 */
 export const RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1 = "1" as const;
@@ -315,6 +320,16 @@ export const IndicatorValueSourceV1Schema = z.discriminatedUnion("kind", [
       .strictObject({ kind: z.literal("review-decision"), reference: VersionReferenceSchema })
       .optional(),
     estimated: z.boolean(),
+    historicalObservation: HistoricalMonitoringObservationV1Schema.optional(),
+    monitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("rule-upper-bound"),
+    levelId: IdentifierSchema,
+    baseScore: z.number().finite(),
+    reason: IdentifierSchema,
+    historicalObservation: HistoricalMonitoringObservationV1Schema,
+    monitoringSnapshotRef: MonitoringSnapshotRefV1Schema,
   }),
   z.strictObject({
     kind: z.literal("risk-input"),
@@ -333,6 +348,7 @@ export const IndicatorValueSourceV1Schema = z.discriminatedUnion("kind", [
       reference: VersionReferenceSchema,
     }),
     sampledAt: IsoDateTimeSchema,
+    sampleVersionRef: MonitoringSampleVersionRefV1Schema.optional(),
   }),
   z.strictObject({
     kind: z.literal("monitoring-feature"),
@@ -377,7 +393,6 @@ export type IndicatorActualValueV1 = z.infer<typeof IndicatorActualValueV1Schema
 
 const indicatorActualValues = z
   .array(IndicatorActualValueV1Schema)
-  .min(1)
   .max(RISK_ASSESSMENT_MAX_INDICATOR_VALUES_V1)
   .superRefine((values, context) => {
     const keys = values.map((value) => value.indicatorId);
@@ -497,6 +512,7 @@ export const AssessmentDecisionArtifactV1Schema = z.strictObject({
     .min(1)
     .max(RISK_ASSESSMENT_MAX_INDICATOR_VALUES_V1),
   triggers: z.array(AssessmentTriggerFactV1Schema).max(RISK_ASSESSMENT_MAX_TRIGGERS_V1),
+  evidenceCoverage: AssessmentEvidenceCoverageV1Schema.optional(),
   configurationRefs: z.strictObject({
     indicatorSystemRef: VersionReferenceSchema,
     indicatorFieldMappingRef: VersionReferenceSchema,
@@ -508,6 +524,23 @@ export const AssessmentDecisionArtifactV1Schema = z.strictObject({
   }),
 });
 export type AssessmentDecisionArtifactV1 = z.infer<typeof AssessmentDecisionArtifactV1Schema>;
+
+export const PartialAssessmentDecisionArtifactV1Schema = z.strictObject({
+  schemaVersion: z.literal(RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1),
+  kind: z.literal("partial-assessment"),
+  inputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
+  assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
+  valueSet: IndicatorActualValueSetV1Schema,
+  summary: PartialAssessmentSummaryV1Schema,
+  axisScores: z.strictObject({
+    possibility: AxisScoreV1Schema.optional(),
+    consequence: AxisScoreV1Schema.optional(),
+  }),
+  triggers: z.array(AssessmentTriggerFactV1Schema).max(RISK_ASSESSMENT_MAX_TRIGGERS_V1),
+});
+export type PartialAssessmentDecisionArtifactV1 = z.infer<
+  typeof PartialAssessmentDecisionArtifactV1Schema
+>;
 
 /* -------------------------------------------------------------------------- */
 /* 预测风险状态投影（D-08）                                                    */

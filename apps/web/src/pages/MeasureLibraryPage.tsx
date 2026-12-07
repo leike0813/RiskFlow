@@ -47,12 +47,12 @@ export default function MeasureLibraryPage() {
   );
 }
 
-function MeasureDetail({
+export function MeasureDetail({
   measures,
   subjectRef,
 }: {
   readonly measures: readonly MeasureView[];
-  readonly subjectRef: KindRef;
+  readonly subjectRef?: KindRef;
 }) {
   return (
     <>
@@ -69,7 +69,10 @@ function MeasureDetail({
           },
         ]}
       />
-      <Card title="措施项" extra={<VersionTag>{subjectRef.reference.versionId}</VersionTag>}>
+      <Card
+        title="措施项"
+        extra={subjectRef && <VersionTag>{subjectRef.reference.versionId}</VersionTag>}
+      >
         {measures.length === 0 ? (
           <div className="kms-empty">该版本不含措施项</div>
         ) : (
@@ -82,7 +85,7 @@ function MeasureDetail({
           }))}
         />
       </Card>
-      <AssociatedObjects subjectRef={subjectRef} />
+      {subjectRef && <AssociatedObjects subjectRef={subjectRef} />}
     </>
   );
 }

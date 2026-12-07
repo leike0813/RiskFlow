@@ -676,7 +676,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       fixture.projectId,
     );
     try {
-      // 原输入没有工程取值：不补充字段时按原指标映射闭合失败，任何置信度都不顶替。
+      // 原输入缺少用于 P 的工程字段，仍保留可评的 C。
       fixture.setFacts(
         riskOnlyFacts([
           field("standardized-risk-record", ["record", "riskSource"], "risk-source"),
@@ -686,8 +686,10 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       );
       const original = await freshPreparation("risk-only");
       const bare = await evaluate("risk-only", original);
-      expect(bare).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
-      expect(JSON.stringify(bare)).toContain("risk-assessment-indicator-missing");
+      expect(bare).toMatchObject({
+        kind: "succeeded",
+        result: { partialAssessment: { consequenceScore: 3 } },
+      });
 
       // 同一输入补充显式冻结的施工/地质字段：评估按既有确定性期望成立。
       const prepare = async (
@@ -713,18 +715,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
             ...execution,
           },
         );
-      const waiting = await prepare("c25-wait-fields", {});
-      expect(waiting, JSON.stringify(waiting)).toMatchObject({
-        kind: "waiting",
-        waiting: {
-          preparationRef: original,
-          missingKinds: ["materials"],
-          missingInputs: expect.arrayContaining([
-            expect.stringContaining("strata.layer.gradeIndex"),
-            expect.stringContaining("support.pressure"),
-          ]),
-        },
-      });
+      expect(await prepare("c25-without-fields", {})).toMatchObject({ kind: "succeeded" });
       const supplementFields = [
         field("geology-report", ["strata", "layer", "gradeIndex"], 2),
         field("design-report", ["support", "pressure"], 30),
@@ -739,7 +730,6 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         sourceFieldFacts: supplementFields,
       });
       const resume = { supplementPreparationRef: supplement };
-      expect(await prepare("c25-original-only", {})).toEqual(waiting);
       fixture.denyDeclaredSources();
       try {
         expect(await prepare("c25-revoked-fields", resume)).toMatchObject({
@@ -1411,11 +1401,16 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     }
   }, 180_000);
 
-  it("监测序列覆盖不足时闭合且无正式事实", async () => {
+  it("缺监测序列时保存可计算的轴，经相同命令重放且无正式等级事实", async () => {
+    const preparation = await fixture.freezePreparation({
+      suffix: "without-monitoring",
+      entryMode: "assess",
+      triggerReasonCode: "monitoring-triggered",
+    });
     const prepared = await fixture.engine.prepare(
       (await fixture.prepareCommand({
         commandId: "c25-prepare-coverage",
-        preparation: fixture.preparationRef("b"),
+        preparation,
       })) as never,
     );
     expect(prepared).toMatchObject({ kind: "succeeded" });
@@ -1433,21 +1428,23 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       ),
       records: await countRows(fixture, "business.risk_assessment_records", fixture.projectId),
     };
-    const result = await fixture.engine.evaluate(
-      (await fixture.evaluateCommand({
-        commandId: "c25-evaluate-coverage",
-        inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
-      })) as never,
-    );
-    expect(result).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
-    if (result.kind !== "failed") return;
-    expect(JSON.stringify(result.error)).toContain("monitoring-snapshot-coverage");
+    const command = await fixture.evaluateCommand({
+      commandId: "c25-evaluate-coverage",
+      inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
+    });
+    const result = await fixture.engine.evaluate(command as never);
+    expect(result).toMatchObject({
+      kind: "succeeded",
+      result: { partialAssessment: { likelihoodScore: expect.any(Number) } },
+    });
+    expect(result).not.toHaveProperty("result.assessmentRecordRef");
+    expect(await fixture.engine.evaluate(command as never)).toEqual(result);
     expect(
       await countRows(fixture, "business.indicator_actual_value_sets", fixture.projectId),
-    ).toBe(before.valueSets);
+    ).toBe(before.valueSets + 1);
     expect(
       await countRows(fixture, "business.assessment_decision_artifacts", fixture.projectId),
-    ).toBe(before.decisions);
+    ).toBe(before.decisions + 1);
     expect(await countRows(fixture, "business.risk_assessment_records", fixture.projectId)).toBe(
       before.records,
     );
@@ -1783,14 +1780,14 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     );
   }, 180_000);
 
-  it("监测序列样本不足在计算前闭合且无正式事实", async () => {
+  it("监测特征样本不足时保留可评指标并标出未判定阈值", async () => {
     const fullSet = fixture.monitoringSnapshotRefs;
     const recordsBefore = await countRows(
       fixture,
       "business.risk_assessment_records",
       fixture.projectId,
     );
-    // 同一水位序列的最新修订只有一个样本：特征不可用，评估必须在计算前闭合。
+    // 同一水位序列的最新修订只有一个样本，水位特征阈值无法判定。
     const thinVariant = await fixture.seriesVariant({
       seriesId: "c25-series-water-level",
       seriesVersion: "2",
@@ -1817,11 +1814,12 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
       })) as never,
     );
-    expect(evaluated.kind).toBe("failed");
-    if (evaluated.kind !== "failed") return;
-    expect(JSON.stringify(evaluated.error)).toMatch(/unavailable|coverage|missing/u);
+    expect(evaluated).toMatchObject({
+      kind: "succeeded",
+      result: { assessmentRecordRef: { kind: "risk-assessment-record" } },
+    });
     expect(await countRows(fixture, "business.risk_assessment_records", fixture.projectId)).toBe(
-      recordsBefore,
+      recordsBefore + 1,
     );
   }, 240_000);
 
@@ -3298,6 +3296,22 @@ describe("C25 PostgreSQL risk assessment engine", () => {
           assessed.assessmentRecordRef.reference.entityId,
       ),
     ).toBe(true);
+
+    const resolved = await fixture.engine.read(
+      await entryReadQuery({
+        queryId: "c25-record-resolve",
+        sourceVersionRefs: [],
+        payload: {
+          operation: "resolve",
+          targetKind: "record",
+          entityId: assessed.assessmentRecordRef.reference.entityId,
+        },
+      }),
+    );
+    expect(resolved).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "resolve", assessmentRecordRef: assessed.assessmentRecordRef },
+    });
 
     // 精确记录：实际值来自保存的实际值集，规则/等级/基准分来自同记录的决策工件。
     const recordRead = await fixture.engine.read(

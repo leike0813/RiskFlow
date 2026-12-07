@@ -54,16 +54,35 @@ function PdfOriginal({
     height: number;
   }>();
   const textContainer = useRef<HTMLDivElement>(null);
+  const locatedRegion = useRef<HTMLDivElement>(null);
+  const pages = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (selectedPage === undefined || !document) return;
-    setPage(Math.max(1, Math.min(selectedPage, document.numPages)));
-  }, [selectedPage, document]);
+    if (!document) return;
+    const target = Number.isSafeInteger(initialPage) ? initialPage : 1;
+    setPage(Math.max(1, Math.min(target, document.numPages)));
+  }, [initialPage, document]);
+  const goToPage = (target: number) => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.set("page", String(target));
+        next.delete("focusSegment");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   useEffect(() => {
-    if (!document || searchParams.get("page") === String(page)) return;
-    const query = new URLSearchParams(searchParams);
-    query.set("page", String(page));
-    setSearchParams(query, { replace: true });
-  }, [document, page, searchParams, setSearchParams]);
+    const target = locatedRegion.current;
+    const container = pages.current;
+    if (!region || !target || !container) return;
+    const box = target.getBoundingClientRect();
+    const viewport = container.getBoundingClientRect();
+    if (box.top < viewport.top || box.bottom > viewport.bottom)
+      container.scrollBy({ top: box.top - viewport.top - (viewport.height - box.height) / 2 });
+    if (box.left < viewport.left || box.right > viewport.right)
+      container.scrollBy({ left: box.left - viewport.left - (viewport.width - box.width) / 2 });
+  }, [region]);
   useEffect(() => {
     setError(false);
     setDocument(undefined);
@@ -156,14 +175,14 @@ function PdfOriginal({
   return (
     <div>
       <div className="original-toolbar">
-        <button type="button" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>
+        <button type="button" disabled={page <= 1} onClick={() => goToPage(page - 1)}>
           上一页
         </button>
         <span>{document === undefined ? "加载中" : `${page} / ${document.numPages}`}</span>
         <button
           type="button"
           disabled={document === undefined || page >= document.numPages}
-          onClick={() => setPage((v) => v + 1)}
+          onClick={() => goToPage(page + 1)}
         >
           下一页
         </button>
@@ -174,12 +193,13 @@ function PdfOriginal({
           放大
         </button>
       </div>
-      <div className="original-pages">
+      <div className="original-pages" ref={pages}>
         <div className="original-pdf-page">
           <canvas ref={canvas} aria-label={`原件第 ${page} 页`} />
           <div ref={textContainer} className="textLayer" />
           {region && (
             <div
+              ref={locatedRegion}
               className="original-located-region"
               style={region}
               aria-label="所选资料段的原件位置"

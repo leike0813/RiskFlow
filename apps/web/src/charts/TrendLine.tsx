@@ -12,11 +12,13 @@ export function TrendLine({
   threshold,
   thresholdLabel,
   height,
+  onPointClick,
 }: {
   points: { date: string; value: number }[];
   threshold?: number;
   thresholdLabel?: string;
   height: number;
+  onPointClick?: (index: number) => void;
 }) {
   const theme = useChartTheme();
   const values = points.map((p) => p.value).filter((value) => Number.isFinite(value));
@@ -102,6 +104,6 @@ export function TrendLine({
     theme.textSecondary,
     theme.riskBoundary,
     theme.fontSizes?.label,
-  ]);
+  ], onPointClick);
   return <div ref={ref} style={{ height, width: "100%" }} />;
 }

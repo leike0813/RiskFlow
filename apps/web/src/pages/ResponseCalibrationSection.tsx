@@ -86,7 +86,7 @@ const scoringReplacementText = (
   return `评分等级 ${replacement.interval.grade}，下界 ${replacement.interval.lowerBound ?? "无"}，上界 ${replacement.interval.upperBound ?? "无"}`;
 };
 
-const operationSummary = (
+export const calibrationOperationSummary = (
   operation: CalibrationChangeSummaryV1,
 ): { readonly title: string; readonly detail: string } => {
   switch (operation.kind) {
@@ -318,7 +318,9 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
             ) : (
               <ol style={{ paddingLeft: 20 }}>
                 {value.operations.map((entry, index) => {
-                  const summary = operationSummary(entry.operation as CalibrationChangeSummaryV1);
+                  const summary = calibrationOperationSummary(
+                    entry.operation as CalibrationChangeSummaryV1,
+                  );
                   return (
                     <li key={index} style={{ padding: "5px 0" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>

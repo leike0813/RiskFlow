@@ -69,7 +69,7 @@ export default function RiskMatrixPage() {
 }
 
 /** 通用矩阵网格：按所选矩阵版本的轴带与单元格渲染，不假定 5×5 形状。 */
-function MatrixGrid({ matrix }: { matrix: RiskMatrixView }) {
+export function MatrixGrid({ matrix }: { matrix: RiskMatrixView }) {
   const theme = useChartTheme();
   const cellLevel = new Map(
     matrix.cells.map((cell) => [

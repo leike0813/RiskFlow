@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
@@ -2198,7 +2199,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       ...(supplement.trim()
                         ? {
                             userSupplements: [
-                              { sourceId: `user-${crypto.randomUUID()}`, content: supplement },
+                              { sourceId: `user-${randomId()}`, content: supplement },
                             ],
                           }
                         : {}),

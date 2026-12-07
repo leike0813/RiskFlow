@@ -222,6 +222,33 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         },
       ],
     });
+    const workItem = {
+      workItemRef: {
+        kind: "identification-work-item" as const,
+        reference: { entityId: "work", versionId: "1" },
+      },
+      nodeId: "site-node",
+      frozenQueryText: "现场观察",
+      spatialScopeRefs: preparation.snapshot.spatialScopeRefs,
+      sourceVersionRefs: preparation.snapshot.sourceVersionRefs,
+      sourceSegmentSetRefs: [world.sourceSegmentSetRef],
+    };
+    const readSiteEvidence = (sourceSegmentSetRefs: typeof workItem.sourceSegmentSetRefs) =>
+      fixture.preparationReader.readSiteEvidence({
+        projectId: world.projectId,
+        preparationSnapshotRef: world.snapshotRef,
+        actorId,
+        requestedAt,
+        requestId: nextId("site-evidence"),
+        workItem: { ...workItem, sourceSegmentSetRefs },
+      });
+    expect(await readSiteEvidence(workItem.sourceSegmentSetRefs)).toMatchObject({
+      kind: "succeeded",
+      evidence: expect.arrayContaining([
+        { evidence: evidence[0], text: expect.stringContaining(text.trim()) },
+      ]),
+    });
+    expect(await readSiteEvidence([])).toEqual({ kind: "succeeded", evidence: [] });
     for (const [targetBytes, accepted] of [
       [5 * 1024 * 1024, true],
       [STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1, false],

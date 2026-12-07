@@ -7,6 +7,7 @@ import {
   EvidenceReferenceSchema,
   PersistedEvidenceReferenceSchema,
   IdentifierSchema,
+  IsoDateTimeSchema,
   ReviewStatusSchema,
   ValidationResultSchema,
   VersionReferenceSchema,
@@ -34,7 +35,10 @@ const ModelOutputResultShape = {
   modelConfidence: FiniteNumberSchema.min(0).max(1),
 };
 
-export const ModelOutputResultSchema = z.strictObject(ModelOutputResultShape);
+export const ModelOutputResultSchema = z.strictObject({
+  ...ModelOutputResultShape,
+  siteEvidenceLocator: EvidenceLocatorSchema.optional(),
+});
 export type ModelOutputResult = z.infer<typeof ModelOutputResultSchema>;
 
 export const StandardizedRiskRecordSchema = z.strictObject({
@@ -269,6 +273,49 @@ export const TriggerIndicatorSchema = z.strictObject({
 });
 export type TriggerIndicator = z.infer<typeof TriggerIndicatorSchema>;
 
+export const AssessmentEvidenceCoverageV1Schema = z.strictObject({
+  excludedIndicators: z.array(
+    z.strictObject({
+      indicatorId: IdentifierSchema,
+      indicatorName: IdentifierSchema.optional(),
+      reason: z.enum([
+        "source-field-missing",
+        "monitoring-series-missing",
+        "monitoring-feature-unavailable",
+        "current-observation-missing",
+        "judgment-evidence-missing",
+      ]),
+    }),
+  ),
+  provisionalIndicators: z.array(
+    z.strictObject({
+      indicatorId: IdentifierSchema,
+      indicatorName: IdentifierSchema.optional(),
+      method: z.enum(["conservative-judgment", "rule-upper-bound"]),
+      reason: z.string().min(1).max(4000),
+      sampledAt: IsoDateTimeSchema.optional(),
+    }),
+  ),
+  undeterminedThresholdIds: z.array(IdentifierSchema),
+});
+export type AssessmentEvidenceCoverageV1 = z.infer<typeof AssessmentEvidenceCoverageV1Schema>;
+
+export const PartialAssessmentSummaryV1Schema = z.strictObject({
+  likelihoodScore: FiniteNumberSchema.optional(),
+  consequenceScore: FiniteNumberSchema.optional(),
+  coverage: AssessmentEvidenceCoverageV1Schema,
+  triggerIndicators: z.array(TriggerIndicatorSchema),
+  scoredIndicators: z.array(
+    z.strictObject({
+      indicatorId: IdentifierSchema,
+      indicatorName: IdentifierSchema.optional(),
+      baseScore: FiniteNumberSchema,
+      weightedScore: FiniteNumberSchema,
+    }),
+  ),
+});
+export type PartialAssessmentSummaryV1 = z.infer<typeof PartialAssessmentSummaryV1Schema>;
+
 const RiskAssessmentRecordBaseShape = {
   assessmentRecordId: IdentifierSchema,
   applicabilityMetadataSnapshot: ApplicabilityMetadataSchema,
@@ -277,6 +324,7 @@ const RiskAssessmentRecordBaseShape = {
   riskLevel: IdentifierSchema,
   indicatorResults: z.array(IndicatorResultSchema).min(1),
   triggerIndicators: z.array(TriggerIndicatorSchema),
+  evidenceCoverage: AssessmentEvidenceCoverageV1Schema.optional(),
   evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
   applicableRuleSetVersion: VersionReferenceSchema,
   weightVersion: VersionReferenceSchema,

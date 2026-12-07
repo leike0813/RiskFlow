@@ -666,7 +666,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
 
   pgIt("三项均通过时正式建议入库并可重放", async () => {
     const state = fixture!;
-    const { agent } = await freezeAndBind({ prefix: "c27-record", assessments: 1 });
+    const { agent, opened } = await freezeAndBind({ prefix: "c27-record", assessments: 1 });
     const recorded = await state.validateAndRecord({
       commandId: "c27-record-command",
       recommendationCandidateRef: agent.candidateRef!,
@@ -728,6 +728,58 @@ describe("C27 处置建议 PostgreSQL 链", () => {
         "c27-record-command",
       ),
     ).toBe(1);
+
+    // 构造子区段中的存量记录，使用真实 C26/C27 组合和 C06 父区段授权。
+    const childScopeId = "scope-c27-restricted";
+    const pool = state.c26.c25.postgres.postgres.adminPool;
+    const recommendationId = recommendationRef.reference.entityId;
+    const taskRef = opened.taskRef;
+    const adapter = state.c26.withOwningReaders({ recommendations: state.adapter });
+    const setScope = async (scopeId: string) => {
+      await pool.query(
+        "UPDATE business.response_recommendations SET spatial_scope_entity_id = $1 WHERE project_id = $2 AND recommendation_id = $3",
+        [scopeId, state.projectId, recommendationId],
+      );
+      await pool.query(
+        "UPDATE business.warning_response_tasks SET spatial_scope_entity_id = $1 WHERE project_id = $2 AND task_id = $3",
+        [scopeId, state.projectId, taskRef.reference.entityId],
+      );
+    };
+    const read = async (payload: Record<string, unknown>, restricted = false) => {
+      const queryId = `c27-workspace-${payload.operation}-${restricted}`;
+      const authorization = restricted
+        ? await state.c26.restrictedReadAuthorization(queryId, [state.c26.restrictedScopeRef])
+        : await state.c26.readAuthorization(queryId);
+      return adapter.read({
+        kind: "read",
+        queryId,
+        projectId: state.projectId,
+        actorId: state.managerId,
+        requestedAt: authorization.decidedAt,
+        authorization,
+        payload,
+      });
+    };
+    const readBody = {
+      operation: "recommendation-read",
+      responseRecommendationRef: recommendationRef,
+    };
+    const locate = { operation: "locate-record", recordRef: recommendationRef };
+    try {
+      await setScope(childScopeId);
+      expect(await read(readBody)).toMatchObject({
+        kind: "succeeded",
+        result: { responseRecommendationRef: recommendationRef, taskRef },
+      });
+      expect(await read(locate)).toMatchObject({
+        kind: "succeeded",
+        result: { location: { kind: "task", taskRef } },
+      });
+      expect(await read(readBody, true)).toMatchObject({ kind: "failed" });
+      expect(await read(locate, true)).toMatchObject({ kind: "failed" });
+    } finally {
+      await setScope(state.c26.c25.businessSpatialScopeRef.reference.entityId);
+    }
   });
 
   pgIt("冻结映射缺失或措施未覆盖已解析指标时待复核且无正式建议", async () => {

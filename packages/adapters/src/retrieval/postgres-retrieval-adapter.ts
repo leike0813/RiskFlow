@@ -112,15 +112,17 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     if (visible.members.length > frozen.policy.memberLimit)
       throw new RangeError("RETRIEVAL_MEMBER_LIMIT");
     const selected = new Set<string>();
-    const members = visible.members.map((member) => {
+    const members = visible.members.flatMap((member) => {
       const key = `${canonicalJson(member.generationRef)}:${member.pointId}`;
       const current = available.get(key);
-      if (!current || selected.has(key)) throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
+      if (selected.has(key)) throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
       selected.add(key);
-      return current;
+      if (current) return [current];
+      if (frozen.intersectCurrentVisibility) return [];
+      throw new TypeError("RETRIEVAL_FROZEN_MEMBER_UNAVAILABLE");
     });
     if (
-      sha256CanonicalJson(members.map((member) => member.pointId).sort()) !==
+      sha256CanonicalJson(visible.members.map((member) => member.pointId).sort()) !==
       frozen.authorizationScopeDigest
     )
       throw new TypeError("RETRIEVAL_FROZEN_SCOPE_DRIFT");

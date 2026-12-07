@@ -1568,7 +1568,10 @@ describe("现场上下文精确窄读", () => {
       read({
         requestId: "req-site-ok",
         requestedAt,
-        authorization: authorizationFor(),
+        authorization: authorizationFor({
+          ...fixtureContext.spatialScopeRef.reference,
+          versionId: "current-access-revision",
+        }),
         siteContextRef: fixtureRef,
       }),
     ).resolves.toMatchObject({

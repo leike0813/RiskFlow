@@ -25,6 +25,7 @@ import {
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceLifecycleFilterV1,
   type KnowledgeGovernanceListItemV1,
+  KnowledgeGovernanceReadBodyV1Schema,
   type KnowledgeGovernanceReadBodyV1,
   type KnowledgeGovernanceReadPortV1,
   type KnowledgeGovernanceReadQueryV1,
@@ -54,6 +55,8 @@ import {
 } from "@riskflow/core/artifacts";
 import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+  DeviationPolicyDocumentV1Schema,
+  ForecastPolicyDocumentV1Schema,
   IndicatorFieldMappingDocumentV1Schema,
   IndicatorSystemDocumentV1Schema,
   JointTriggerPolicyDocumentV1Schema,
@@ -268,6 +271,8 @@ const governanceArtifactPurposeCodesV1 = (definitionType: string): readonly stri
     case "risk-acceptance-threshold":
     case "monitoring-warning-threshold":
     case "joint-trigger-policy":
+    case "forecast-policy":
+    case "deviation-policy":
       return [ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1];
     default:
       return [];
@@ -1467,6 +1472,22 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
               }
             }),
           });
+        }
+        case "forecast-policy":
+        case "deviation-policy": {
+          const schema =
+            definitionType === "forecast-policy"
+              ? ForecastPolicyDocumentV1Schema
+              : DeviationPolicyDocumentV1Schema;
+          const parsed = schema.parse(value);
+          return succeeded(
+            KnowledgeGovernanceReadBodyV1Schema.parse({
+              definitionType: parsed.definitionType,
+              projectRevisionRef: parsed.projectRevisionRef,
+              configurationSetRef: parsed.configurationSetRef,
+              policies: parsed.content.policies,
+            }),
+          );
         }
         default:
           return { kind: "unsupported" };

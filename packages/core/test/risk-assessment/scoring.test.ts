@@ -333,6 +333,42 @@ describe("assessment scoring contracts", () => {
     ).toBe(false);
   });
 
+  it("only accepts conservative scores supported by the indicator's own historical evidence", () => {
+    const original = context();
+    const history = {
+      kind: "manual" as const,
+      deliveryRef: { kind: "monitoring-delivery" as const, reference: ref("history") },
+      recordKey: "reading-1",
+    };
+    const frozen = AssessmentScoringContextV1Schema.parse({
+      ...original,
+      indicators: original.indicators.map((item) => ({
+        ...item,
+        rule: judgmentRule({ allowNumericEstimation: false }),
+        conservativeEvidence: [history],
+      })),
+      evidence: [
+        ...original.evidence,
+        { evidenceId: "E2", evidenceReference: history, text: "历史读数" },
+      ],
+    });
+    const validate = (evidenceIds: string[], judgedValue?: number) => {
+      const { unit: _unit, ...item } = modelCandidate().items[0]!;
+      return validateAssessmentScoringCandidate(
+        frozen,
+        materializeAssessmentScoringCandidate(frozen, contextRef, agentTaskRef, {
+          items: [{ ...item, levelId: "numeric-range", judgedValue, evidenceIds }],
+        }),
+      );
+    };
+    expect(validate(["E2"]).disposition).toBe("accepted");
+    expect(validate(["E1"])).toMatchObject({
+      disposition: "rejected",
+      reasonCodes: ["assessment-scoring-evidence-unknown"],
+    });
+    expect(validate(["E2"], 8).disposition).toBe("rejected");
+  });
+
   it("binds the scoring task to the frozen budget without generic tools", async () => {
     const policy = {
       schemaVersion: "1",

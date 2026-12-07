@@ -2220,6 +2220,10 @@ const stageIdentification: StageHandlerV1 = async ({ ports, run }) => {
     acceptedRefs: acceptedRefs.map(refKeyOf).sort(),
     startedSubRuns: sync.started.map((plan) => refKeyOf(plan.runRef)),
     blocked: sync.blocked.map(refKeyOf).sort(),
+    // 恢复同一子运行等待是一次新状态推进，仍复用原等待事实。
+    ...(waitings.length > 0 && cursor?.status === "retryable-failure"
+      ? { recoveredFrom: cursor.runVersionId }
+      : {}),
   }).slice(0, 32)}`;
   const statePatch = {
     identificationRunRef: childRunRef,

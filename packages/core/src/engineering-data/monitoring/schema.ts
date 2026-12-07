@@ -425,6 +425,7 @@ export const MonitoringAvailabilityPolicyV1Schema = z
     projectId: IdentifierSchema,
     monitoringSeriesRef: MonitoringSeriesRefV1Schema,
     windowDurationMs: positiveInteger,
+    maxObservationAgeMs: nonNegativeInteger.optional(),
     intervalMs: positiveInteger,
     maxInterpolationGapMs: nonNegativeInteger,
     slopeWindowSize: positiveInteger,
@@ -440,6 +441,16 @@ export const MonitoringAvailabilityPolicyV1Schema = z
     audit: AuditInfoSchema,
   })
   .superRefine((value, context) => {
+    if (
+      value.maxObservationAgeMs !== undefined &&
+      value.maxObservationAgeMs > value.windowDurationMs
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["maxObservationAgeMs"],
+        message: "observation age exceeds the snapshot window",
+      });
+    }
     if (value.slopeWindowSize < 2) {
       context.addIssue({
         code: "custom",
@@ -649,11 +660,27 @@ export const MonitoringSnapshotV1Schema = z.strictObject({
 });
 export type MonitoringSnapshotV1 = z.infer<typeof MonitoringSnapshotV1Schema>;
 
+const MonitoringSnapshotObservationV1Schema = z.strictObject({
+  sampledAt: IsoDateTimeSchema,
+  value: finiteNumber,
+  unit,
+  sampleVersionRef: MonitoringSampleVersionRefV1Schema,
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(128),
+});
+export const HistoricalMonitoringObservationV1Schema = MonitoringSnapshotObservationV1Schema.extend(
+  {
+    sourceAvailableAt: IsoDateTimeSchema.optional(),
+    recordedAt: IsoDateTimeSchema,
+  },
+);
+
 export const MonitoringSnapshotQueryV1Schema = z.strictObject({
   queryResultRef: QueryResultRefV1Schema,
   monitoringSnapshotRef: MonitoringSnapshotRefV1Schema,
   projectId: IdentifierSchema,
   snapshot: MonitoringSnapshotV1Schema,
+  latestObservation: MonitoringSnapshotObservationV1Schema.optional(),
+  historicalObservation: HistoricalMonitoringObservationV1Schema.optional(),
   requestedBy: IdentifierSchema,
   authorizationContextRef: AuthorizationContextRefV1Schema,
   recordedAt: IsoDateTimeSchema,

@@ -50,7 +50,11 @@ it("检索审阅冻结原输入与精确父工件的来源，传播缺清单与 
   const result = { ...current, sourceAccessGrantRefs: [grant("original"), grant("rule")] };
   const authorize = vi.fn().mockResolvedValue(result);
   const read = vi.fn().mockResolvedValue({
-    access: { projectId: current.projectId, sourceAccessGrantRefs: result.sourceAccessGrantRefs },
+    access: {
+      projectId: current.projectId,
+      spatialScopeRefs: [scope],
+      sourceAccessGrantRefs: result.sourceAccessGrantRefs,
+    },
   });
   const freeze = createReviewInputAuthorizer(read, authorize);
   const parent = { kind: "content-artifact", reference: reference("facts", "1") };

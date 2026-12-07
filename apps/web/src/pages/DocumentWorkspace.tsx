@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
@@ -122,7 +123,7 @@ export type PreparedImportV1 = Readonly<{
 
 type ImportIdentities = Readonly<{ batchId: string; itemIds: readonly string[] }>;
 
-const importId = (): string => `import-${crypto.randomUUID()}`;
+const importId = (): string => `import-${randomId()}`;
 
 /** Confirm opens with stable item identities; file bytes are read only after submit. */
 export function prepareNewImport(
@@ -131,7 +132,7 @@ export function prepareNewImport(
   identities?: ImportIdentities,
 ): PreparedImportV1 {
   const batchId = identities?.batchId ?? importId();
-  const itemIds = identities?.itemIds ?? files.map(() => `file-${crypto.randomUUID()}`);
+  const itemIds = identities?.itemIds ?? files.map(() => `file-${randomId()}`);
   if (itemIds.length !== files.length) throw new Error("IMPORT_IDENTITIES_MISMATCH");
   const targets = files.map((file, index) => {
     const mediaType = sourceFileMediaTypeV1(file.name);
@@ -301,6 +302,7 @@ function Workspace() {
   const libraryCursor = params.get("cursor") ?? undefined;
   const originalCursor = params.get("originalCursor") ?? undefined;
   const parsedCursor = params.get("parsedCursor") ?? undefined;
+  const focusedSegment = params.get("focusSegment") ?? undefined;
   const importCursor =
     section === "library" ? undefined : (params.get("importCursor") ?? undefined);
   const historyCursor = params.get("historyCursor") ?? undefined;
@@ -370,14 +372,14 @@ function Workspace() {
   const afterConfirmation = useRef<(() => void) | undefined>(undefined);
 
   const refresh = (): void => setRevision((value) => value + 1);
-  const updateParams = (change: (next: URLSearchParams) => void): void => {
+  const updateParams = (change: (next: URLSearchParams) => void, replace = true): void => {
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
         change(next);
         return next;
       },
-      { replace: true },
+      { replace },
     );
   };
   const setParam = (key: string, value: string | undefined): void =>
@@ -1205,15 +1207,13 @@ function Workspace() {
         ...(block.coordinate === undefined ? {} : { coordinate: block.coordinate }),
       },
     });
-    dispatchReader({ type: "start", reader: "parsed" });
     updateParams((next) => {
       next.set("view", "compare");
-      next.delete("parsedCursor");
-      if (nextSegment) next.set("segment", nextSegment);
-      else next.delete("segment");
+      if (nextSegment) next.set("focusSegment", nextSegment);
+      else next.delete("focusSegment");
       if (nextPage === undefined) next.delete("page");
       else next.set("page", String(nextPage));
-    });
+    }, false);
   };
   const openProcessing = (target = sourceRef): void => {
     if (!target) return;
@@ -1230,13 +1230,20 @@ function Workspace() {
     originalStructure.state.kind === "ready" && originalStructure.state.value?.kind === "content"
       ? originalStructure.state.value
       : undefined;
-  const locationKey = `${sourceKey}|${segment ?? ""}|${page ?? ""}`;
+  const activeSegment = focusedSegment ?? segment;
+  const locationKey = `${sourceKey}|${activeSegment ?? ""}|${page ?? ""}`;
+  const activeBlock =
+    activeSegment === undefined
+      ? undefined
+      : blocks?.blocks.find(
+          (block) => block.sourceSegmentId === activeSegment && block.pageNumber === page,
+        );
   const highlight =
     located?.key === locationKey
       ? located.highlight
       : page === undefined
         ? undefined
-        : { pageNumber: page };
+        : { pageNumber: page, coordinate: activeBlock?.coordinate };
   const pager = (reader: Reader, nextCursor: string | undefined, label: string): ReactNode => {
     const position = readerPages[reader];
     return (
@@ -1313,7 +1320,7 @@ function Workspace() {
             )}
             <SourceDocumentContent
               blocks={blocks.blocks}
-              {...(segment ? { highlightSegmentId: segment } : {})}
+              {...(activeSegment ? { highlightSegmentId: activeSegment } : {})}
               onLocate={locate}
               onMoreTable={(tableId, rowOffset) => setReaderTable("parsed", tableId, rowOffset)}
             />

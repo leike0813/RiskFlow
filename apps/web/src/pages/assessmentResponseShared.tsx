@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+import type { AssessmentEvidenceCoverageV1 } from "@riskflow/contracts/records";
 import { useProjectPath } from "../api/engineering";
 import {
   actionAvailability,
@@ -22,6 +23,62 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
  * 这里只在渲染处重新收窄一次，不在渲染里做形状假设。
  */
 export const tableRow = <T,>(row: Record<string, unknown>): T => row as unknown as T;
+
+const missingEvidenceLabels: Record<
+  AssessmentEvidenceCoverageV1["excludedIndicators"][number]["reason"],
+  string
+> = {
+  "source-field-missing": "缺少对应的资料取值",
+  "monitoring-series-missing": "缺少对应的监测序列",
+  "monitoring-feature-unavailable": "现有观测无法计算该特征",
+  "current-observation-missing": "缺少当前实测和可用历史依据",
+  "judgment-evidence-missing": "缺少判断依据",
+};
+
+export function AssessmentEvidenceCoverage({
+  coverage,
+}: {
+  readonly coverage: AssessmentEvidenceCoverageV1;
+}) {
+  return (
+    <dl>
+      {coverage.excludedIndicators.length > 0 && (
+        <FieldRow label="未参与评分">
+          <ul>
+            {coverage.excludedIndicators.map(({ indicatorId, indicatorName, reason }) => (
+              <li key={indicatorId}>
+                {indicatorName ?? indicatorId}（{missingEvidenceLabels[reason]}）
+              </li>
+            ))}
+          </ul>
+        </FieldRow>
+      )}
+      {coverage.provisionalIndicators.length > 0 && (
+        <FieldRow label="暂评项">
+          <ul>
+            {coverage.provisionalIndicators.map(
+              ({ indicatorId, indicatorName, method, reason, sampledAt }) => (
+                <li key={indicatorId}>
+                  {indicatorName ?? indicatorId}（
+                  {method === "conservative-judgment" ? "Agent 保守判断" : "按规则最高档暂评"}）
+                  {sampledAt === undefined
+                    ? ""
+                    : `，依据观测时刻 ${new Date(sampledAt).toLocaleString("zh-CN")}`}
+                  {method === "conservative-judgment" ? `。${reason}` : ""}
+                </li>
+              ),
+            )}
+          </ul>
+        </FieldRow>
+      )}
+      {coverage.undeterminedThresholdIds.length > 0 && (
+        <FieldRow label="无法判定的监测规则">
+          {coverage.undeterminedThresholdIds.join("、")}
+        </FieldRow>
+      )}
+    </dl>
+  );
+}
 
 /** 版本引用：等宽呈现 entityId · versionId，快照语义一眼可辨。 */
 export function VersionRefText({

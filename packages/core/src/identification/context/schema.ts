@@ -534,6 +534,15 @@ export const ModelContextStateParametersV1Schema = z.strictObject({
 });
 export type ModelContextStateParametersV1 = z.infer<typeof ModelContextStateParametersV1Schema>;
 
+export const MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2 = 24;
+export const MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2 = 1200;
+
+const ModelContextSiteEvidenceV2Schema = z.strictObject({
+  evidence: EvidenceReferenceSchema,
+  text: z.string().min(1).max(MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2),
+});
+export type ModelContextSiteEvidenceV2 = z.infer<typeof ModelContextSiteEvidenceV2Schema>;
+
 export const ModelContextForceDependencyV1Schema = z.strictObject({
   edgeId: IdentifierSchema,
   fromNodeId: IdentifierSchema,
@@ -605,6 +614,13 @@ export const ModelContextPayloadV1Schema = z.strictObject({
 export type ModelContextPayloadV1 = z.infer<typeof ModelContextPayloadV1Schema>;
 export const ModelContextPayloadV2Schema = ModelContextPayloadV1Schema.extend({
   schemaVersion: z.literal("2"),
+  stateParameters: ModelContextStateParametersV1Schema.extend({
+    siteEvidence: z
+      .array(ModelContextSiteEvidenceV2Schema)
+      .min(1)
+      .max(MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2)
+      .optional(),
+  }),
   projectRuleSupplementRef: ContentArtifactRefV1Schema.optional(),
   projectRuleSnapshot: PersistedProjectRuleRuntimeSnapshotSchema,
   requiredRules: z.array(PersistedProjectRuleRuntimeMemberSchema).max(10000),

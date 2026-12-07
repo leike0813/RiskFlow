@@ -592,6 +592,18 @@ export interface CandidateEvaluationInputV1 {
   readonly policy: RiskCandidateValidationPolicyV1;
 }
 
+const resolveSiteEvidence = (
+  output: RiskCandidateV1["output"],
+  context: PersistedModelContextPayload,
+): EvidenceReference | undefined => {
+  const segmentId = output.siteEvidenceLocator?.sourceSegmentId;
+  if (segmentId === undefined || context.schemaVersion !== "2") return undefined;
+  const matches = context.stateParameters.siteEvidence?.filter(
+    ({ evidence }) => evidence.locator.sourceSegmentId === segmentId,
+  );
+  return matches?.length === 1 ? matches[0]?.evidence : undefined;
+};
+
 export interface CandidateEvaluationV1 {
   readonly entries: readonly CandidateValidationEntryV1[];
   readonly disposition: "accepted" | "repairable" | "terminal";
@@ -640,6 +652,7 @@ export const evaluateCandidate = (input: {
   const matched = visible.entries.filter(
     (entry) => entry.sourceSegmentId === output.evidenceLocator.sourceSegmentId,
   );
+  const siteEvidence = resolveSiteEvidence(output, modelContext);
   const allowedMechanismTypes = new Set(policy.allowedMechanismTypes);
   const applicableMechanisms = matched.filter(
     (entry) =>
@@ -710,10 +723,15 @@ export const evaluateCandidate = (input: {
     }),
     candidateCheck({
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.evidenceReachability,
-      passed: matched.length > 0,
+      passed:
+        matched.length > 0 &&
+        (output.siteEvidenceLocator === undefined || siteEvidence !== undefined),
       okReasonCode: accepted,
       failReasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.evidenceNotFrozen,
-      evidenceRefs: matched.map(visibleEvidenceReference),
+      evidenceRefs: [
+        ...matched.map(visibleEvidenceReference),
+        ...(siteEvidence ? [siteEvidence] : []),
+      ],
     }),
     candidateCheck({
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.mechanismApplicability,
@@ -3541,12 +3559,19 @@ export class RiskCandidateFinalizationService {
             .filter((value): value is string => value !== undefined),
         );
         // 定位证据与关联机理的依据一并保留，公共原文没有工程机理条目身份。
-        const mechanismEvidence = visible.entries.filter(
+        const candidateEvidence = visible.entries.filter(
           (evidence) =>
             ("fileEvidence" in evidence && evidence.sourceSegmentId === locator) ||
             (evidence.mechanismEntryId !== undefined &&
               matchedMechanismIds.has(evidence.mechanismEntryId)),
         );
+        const siteEvidence = resolveSiteEvidence(candidate.output, modelContext);
+        if (siteEvidence) {
+          candidateEvidence.push({
+            sourceSegmentId: siteEvidence.locator.sourceSegmentId,
+            sourceVersion: siteEvidence.sourceVersion,
+          });
+        }
         const key = referenceKey(reference);
         contextOfCandidate.set(key, modelContext);
         validationOfCandidate.set(key, entry.checks);
@@ -3559,13 +3584,13 @@ export class RiskCandidateFinalizationService {
           riskEvent: candidate.output.riskEvent,
           modelConfidence: candidate.output.modelConfidence,
           sourceSegmentIds: [
-            ...new Set(mechanismEvidence.map((evidence) => evidence.sourceSegmentId)),
+            ...new Set(candidateEvidence.map((evidence) => evidence.sourceSegmentId)),
           ].sort(),
           mechanismEntryIds: [...matchedMechanismIds].sort(),
           evidenceReferences: uniqueEvidenceReferences(
-            mechanismEvidence.map(visibleEvidenceReference),
+            candidateEvidence.map(visibleEvidenceReference),
           ),
-          sourceVersionKeys: legacySourceVersionKeys(mechanismEvidence),
+          sourceVersionKeys: legacySourceVersionKeys(candidateEvidence),
         });
       }
     }
@@ -4843,9 +4868,11 @@ export class RiskCandidateFinalizationService {
         compositeConfidence: route.compositeConfidence,
       });
       const riskRecordId = `identification-risk-record:${command.projectId}:${route.groupRef.reference.entityId}`;
+      const recordOutput = { ...candidatePayload.output };
+      delete recordOutput.siteEvidenceLocator;
       const envelope: StandardizedRiskRecordEnvelope = StandardizedRiskRecordEnvelopeSchema.parse({
         riskRecordId,
-        record: { processNodeId: candidatePayload.nodeId, ...candidatePayload.output },
+        record: { processNodeId: candidatePayload.nodeId, ...recordOutput },
         riskMechanismEntryIds: [
           ...new Set(group.members.flatMap((member) => member.mechanismEntryIds)),
         ].sort(),

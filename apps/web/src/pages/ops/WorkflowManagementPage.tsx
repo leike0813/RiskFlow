@@ -1,3 +1,4 @@
+import { randomId } from "../../shared/randomId.js";
 import { useEffect, useState } from "react";
 import { Modal } from "antd";
 import {
@@ -75,7 +76,7 @@ export default function WorkflowManagementPage() {
     const binding = {
       workflowId: selected,
       expectedReleaseRef: detail.state.value.effective.releaseRef,
-      idempotencyKey: `web-workflow-${crypto.randomUUID()}`,
+      idempotencyKey: `web-workflow-${randomId()}`,
     };
     setCommand(
       restore

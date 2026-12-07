@@ -524,6 +524,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     const accessSeam = {
+      workspaceSpatialScopeRefs: access.workspaceSpatialScopeRefs,
       async verify(request: AuthorizationVerificationRequestV1): Promise<AuthorizationDecisionV1> {
         verifyCalls.push(request);
         if (denied) throw deniedError();

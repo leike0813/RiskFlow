@@ -1208,6 +1208,23 @@ describe("RRF result reconciliation", () => {
     });
   });
 
+  it("accepts a completed shared search whose keyword route has no matches", () => {
+    const policy = rrfPolicy();
+    const baseline = rrfResult();
+    const fused = baseline.denseRoute.map((hit) => ({
+      ...hit,
+      payload: fusedPayload,
+      score: policy.rrf.denseWeight / (policy.rrf.k + hit.rank),
+    }));
+    expect(
+      reconcileRrfResult({
+        policy,
+        result: rrfResult({ bm25Route: [], fused }),
+        allowEmptyRoute: true,
+      }).consistent,
+    ).toBe(true);
+  });
+
   it("rejects a fused hit that appears in neither route", () => {
     const reconciliation = reconcileRrfResult({
       policy: rrfPolicy(),

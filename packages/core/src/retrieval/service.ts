@@ -1491,8 +1491,10 @@ export class HybridRetrievalService {
       members.set(member.pointId, member);
     }
     const visiblePointIds = [...members.keys()].sort();
-    if (sha256CanonicalJson(visiblePointIds) !== frozen.authorizationScopeDigest)
+    const queryScopeDigest = sha256CanonicalJson(visiblePointIds);
+    if (!frozen.intersectCurrentVisibility && queryScopeDigest !== frozen.authorizationScopeDigest)
       return fail("AUTHORIZATION_RECONCILIATION_FAILED", "frozen-member-scope", "authorization");
+    const resultScope = { ...frozen, authorizationScopeDigest: queryScopeDigest };
     const prioritized = policy.rankingMode === "priority-pools";
     if (frozen.requestedPool && !policy.poolLimits)
       return fail("POLICY_INCOMPATIBLE", "pool-selection-not-enabled");
@@ -1510,7 +1512,7 @@ export class HybridRetrievalService {
       generationRefs: frozen.generationRefs,
       visibleMembersRef: frozen.visibleMembersRef,
       policyRef: policy.policyRef,
-      authorizationScopeDigest: frozen.authorizationScopeDigest,
+      authorizationScopeDigest: queryScopeDigest,
       queryText: frozen.queryText,
       topK: policy.topK,
       ...(prioritized ? { workScope: frozen.workScope } : {}),
@@ -1530,7 +1532,7 @@ export class HybridRetrievalService {
     }
     const first = generations.values().next().value!;
     if (visiblePointIds.length === 0 && !prioritized)
-      return this.#persistResult(query, frozen, first, [], requestDigest, facts);
+      return this.#persistResult(query, resultScope, first, [], requestDigest, facts);
     const embedding = await this.#embedQuery(query, frozen);
     if (embedding.kind === "failed")
       return this.#fail(query, frozen.visibleMembersRef, embedding.failure);
@@ -1547,7 +1549,7 @@ export class HybridRetrievalService {
           projectId: query.projectId,
           generationRefs: frozen.generationRefs,
           visiblePointIds,
-          authorizationScopeDigest: frozen.authorizationScopeDigest,
+          authorizationScopeDigest: queryScopeDigest,
         },
       });
       if (memberPools) {
@@ -1579,7 +1581,7 @@ export class HybridRetrievalService {
     )
       return fail("AUTHORIZATION_RECONCILIATION_FAILED", "unfrozen-route-member", "authorization");
     if (!prioritized) {
-      const reconciliation = reconcileRrfResult({ policy, result });
+      const reconciliation = reconcileRrfResult({ policy, result, allowEmptyRoute: true });
       if (!reconciliation.consistent)
         return fail(
           "FUSION_RECONCILIATION_FAILED",
@@ -1639,7 +1641,7 @@ export class HybridRetrievalService {
     }
     if (!isDeepStrictEqual(current.members, facts.members))
       return fail("SOURCE_FACT_DRIFT", "source-changed-before-result", "source-read");
-    return this.#persistResult(query, frozen, first, hits, requestDigest, current, pools);
+    return this.#persistResult(query, resultScope, first, hits, requestDigest, current, pools);
   }
 
   async #embedQuery(

@@ -17,6 +17,7 @@ import deploymentConfig from "../../deployment/config.example.json" with { type:
 import networkModels from "../../deployment/model-gateway-config.example.json" with { type: "json" };
 import { authorizationScopeDigest } from "../../packages/core/dist/retrieval/index.js";
 import {
+  createDeploymentAgentArtifactWriterV1,
   createDeploymentAuthorizedArtifactStoreV1,
   createDeploymentAuthorizedModelGatewayV1,
   createDeploymentModelGatewayV1,
@@ -42,8 +43,43 @@ import {
   deploymentConnectionV1,
 } from "./start.mjs";
 import { OutboxDispatchRegistryV1, OUTBOX_CONSUMER_NAMES_V1 } from "./events.mjs";
+import { createReviewInputAuthorizer } from "./composition/identification.mjs";
 import { HybridRetrievalAcceptanceReportV1Schema } from "../../packages/core/dist/retrieval/index.js";
 import { AccessServiceError } from "../../packages/core/dist/access/index.js";
+
+it("authorizes the work item and its registered retrieval inputs together", async () => {
+  const projectId = "retrieval-project";
+  const scope = (entityId) => ({
+    kind: "spatial-scope",
+    reference: { entityId, versionId: "1" },
+  });
+  const child = scope("child");
+  const root = scope("root");
+  const caller = {
+    projectId,
+    actorId: "owner",
+    spatialScopeRefs: [child],
+    sourceAccessGrantRefs: [],
+  };
+  const source = { kind: "source-version", reference: { entityId: "evidence", versionId: "1" } };
+  const ref = { kind: "content-artifact", reference: { entityId: "baseline", versionId: "1" } };
+  const authorize = vi.fn(async () => caller);
+  const issue = createReviewInputAuthorizer(
+    async () => ({
+      access: { projectId, spatialScopeRefs: [root], sourceAccessGrantRefs: [] },
+    }),
+    authorize,
+  );
+
+  await issue(caller, [ref], "start-review", [source]);
+
+  expect(authorize).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requestedSpatialScopeRefs: [child, root],
+      requestedSourceVersionRefs: [source],
+    }),
+  );
+});
 
 const currentMigrationVersionFor = async (migrationRoot) => {
   const version = (await readdir(migrationRoot, { recursive: true }))
@@ -1022,6 +1058,65 @@ describe("评分治理生产装配", () => {
     } finally {
       append.mockRestore();
     }
+  });
+});
+
+describe("处置任务工件", () => {
+  const authorization = {
+    ...testRequestBase.authorization,
+    grantedCapabilities: ["agent-task.start"],
+  };
+  const queryRef = { kind: "knowledge-query-result", reference: ref("candidate-query") };
+  const artifactRef = {
+    kind: "content-artifact",
+    reference: { entityId: "candidate-body", versionId: `sha256:${"a".repeat(64)}` },
+  };
+  const readAuthorization = { ...authorization, grantedCapabilities: ["warning-response.read"] };
+
+  it.each([true, false])("只以可读候选正文为父工件（可读=%s）", async (readable) => {
+    const put = vi.fn(async () => ({ artifactRef }));
+    const readCandidateSet = vi.fn(async () =>
+      readable ? { kind: "succeeded", candidateSetArtifactRef: artifactRef } : { kind: "failed" },
+    );
+    const write = createDeploymentAgentArtifactWriterV1({
+      artifactStore: { put },
+      authorizationScope: {
+        runTask: async (_task, operation) => operation(),
+        authorizeDownstream: async () => readAuthorization,
+      },
+      readCandidateSet,
+    });
+    const result = write({
+      task: {
+        envelope: {
+          projectId: authorization.projectId,
+          actorId: authorization.actorId,
+          createdAt: authorization.decidedAt,
+          authorization,
+          frozenInputRef: queryRef,
+          taskType: "response-recommendation",
+        },
+      },
+      actionId: "response-action",
+      purposeCode: "agent-action-intent",
+      value: {},
+    });
+    if (readable) {
+      await expect(result).resolves.toEqual(artifactRef);
+      expect(put).toHaveBeenCalledWith(
+        expect.objectContaining({ parentArtifactRefs: [artifactRef] }),
+        expect.anything(),
+      );
+    } else {
+      await expect(result).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
+      expect(put).not.toHaveBeenCalled();
+    }
+    expect(readCandidateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authorization: readAuthorization,
+        knowledgeQueryResultRef: queryRef,
+      }),
+    );
   });
 });
 

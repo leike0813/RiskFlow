@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import {
   IdentificationInputSnapshotV1Schema,
   PersistedIdentificationInputSnapshotSchema,
@@ -1186,12 +1186,13 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
       readonly rows: readonly {
         readonly riskRecordId: string;
         readonly sourceVersionRefs: readonly { readonly reference: VersionReference }[];
-        readonly evidenceReferences: readonly { readonly sourceVersion: VersionReference }[];
+        readonly evidenceReferences: readonly PersistedEvidenceReference[];
       }[];
     }) {
       calls.recordInsertCalls += 1;
       for (const row of input.rows) {
-        for (const evidence of row.evidenceReferences)
+        for (const evidence of row.evidenceReferences) {
+          if ("kind" in evidence) continue;
           expect(
             row.sourceVersionRefs.some(
               (source) =>
@@ -1199,6 +1200,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
                 source.reference.versionId === evidence.sourceVersion.versionId,
             ),
           ).toBe(true);
+        }
       }
       const outcome = overrides.recordInsertOutcomes?.[calls.recordInsertCalls - 1];
       return outcome !== undefined && outcome.kind !== "inserted"
@@ -1630,9 +1632,14 @@ describe("C22 严格 Schema 与身份", () => {
         reference: versionRef("public-parse", "v2"),
       },
     };
+    const site = evidence("retained-site-observation");
     const context = ModelContextPayloadV2Schema.parse({
       ...modelContext(),
       schemaVersion: "2",
+      stateParameters: {
+        ...modelContext().stateParameters,
+        siteEvidence: [{ evidence: site, text: "现场排水浑浊，集水样有细颗粒。" }],
+      },
       requiredRules: [],
       projectRuleSnapshot: {
         schemaVersion: "1",
@@ -1699,10 +1706,38 @@ describe("C22 严格 Schema 与身份", () => {
     expect(
       checkOf(evaluated, CANDIDATE_VALIDATION_CHECK_IDS_V1.evidenceReachability).evidenceRefs,
     ).toContainEqual(publicEvidence);
+    for (const [locator, disposition] of [
+      [site.locator, "accepted"],
+      [{ sourceSegmentId: "not-frozen" }, "repairable"],
+    ] as const) {
+      const evaluation = evaluateCandidate({
+        candidate: RiskCandidateV1Schema.parse({
+          ...candidateValue(),
+          output: candidateOutput({ siteEvidenceLocator: locator }),
+        }),
+        candidateRef: versionRef("candidate-v2"),
+        modelContext: context,
+        visible,
+        policy: validationPolicy(),
+      });
+      expect(evaluation.disposition).toBe(disposition);
+      if (disposition === "accepted")
+        expect(
+          checkOf(evaluation, CANDIDATE_VALIDATION_CHECK_IDS_V1.evidenceReachability).evidenceRefs,
+        ).toContainEqual(site);
+    }
     expect(uniqueEvidenceReferences([publicEvidence, publicEvidence, laterParse])).toHaveLength(2);
     expect(riskRecordSourceVersionsFor([], [publicEvidence, laterParse])).toEqual([]);
     for (const available of [false, true]) {
-      const harness = makeHarness();
+      const harness = makeHarness({
+        forcedReviewPolicyOverrides: { autoAcceptanceThreshold: 0.1 },
+        modelOutcome: {
+          ...zeroModelOutcome(),
+          outputs: [candidateOutput({ siteEvidenceLocator: site.locator })],
+        },
+      });
+      harness.options.policyProvider.resolveConfidence = async () =>
+        confidencePolicy({ missingBasisBehavior: "exclude-and-renormalize" });
       const contextArtifact = harness.putValue("public-model-context", context);
       harness.options.modelContextReader.readExact = async () => ({
         kind: "succeeded",
@@ -1738,9 +1773,8 @@ describe("C22 严格 Schema 与身份", () => {
             },
           }),
         );
-        expect(validated.kind).toBe("succeeded");
         if (validated.kind !== "succeeded" || validated.result.kind !== "repair-and-validate")
-          throw new Error("validated set required");
+          throw new Error(`validated set required: ${JSON.stringify(validated)}`);
         const originalPlanRead = harness.options.workPlanReader.readExact;
         harness.options.workPlanReader.readExact = async (input) => {
           const plan = await originalPlanRead(input);
@@ -1776,6 +1810,50 @@ describe("C22 严格 Schema 与身份", () => {
           ),
         );
         expect(group.members[0]!.evidenceReferences).toContainEqual(publicEvidence);
+        expect(group.members[0]!.evidenceReferences).toContainEqual(site);
+        expect(group.members[0]!.sourceSegmentIds).toContain(site.locator.sourceSegmentId);
+        if (merged.kind !== "succeeded" || merged.result.kind !== "merge")
+          throw new Error("merge plan required");
+        const routed = await harness.service.finalize(
+          routeCommand({
+            payload: {
+              mergePlanRef: merged.result.mergePlanRef,
+              confidencePolicyRef: versionRef("confidence-policy"),
+              forcedReviewPolicyRef: versionRef("forced-review-policy"),
+            },
+          }),
+        );
+        if (routed.kind !== "succeeded" || routed.result.kind !== "route")
+          throw new Error(`route required: ${JSON.stringify(routed)}`);
+        const routeRow = [...harness.rows.values()].find(
+          (row) => row.resultKind === "acceptance-route-set",
+        )!;
+        const route = AcceptanceRouteSetV1Schema.parse(
+          JSON.parse(
+            new TextDecoder().decode(
+              harness.artifacts.get(routeRow.artifactRef.reference.versionId)!,
+            ),
+          ),
+        ).routes[0];
+        if (route?.routeKind !== "automatic") throw new Error("automatic fixture route required");
+        const inserts = vi.spyOn(harness.options.recordStore, "insertRecords");
+        const accepted = await harness.service.finalize(
+          acceptCommand({
+            payload: {
+              acceptanceRouteSetRef: routed.result.acceptanceRouteSetRef,
+              acceptedGroupRefs: [route.groupRef],
+              decisionRefs: [route.routeDecisionRef],
+            },
+          }),
+        );
+        expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+        expect(inserts.mock.calls[0]?.[0].rows[0]).toMatchObject({
+          evidenceReferences: expect.arrayContaining([site, evidence(SEGMENT_MECHANISM)]),
+          sourceSegmentIds: expect.arrayContaining([
+            site.locator.sourceSegmentId,
+            SEGMENT_MECHANISM,
+          ]),
+        });
       }
     }
   });

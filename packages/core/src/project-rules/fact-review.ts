@@ -49,7 +49,12 @@ export interface RuleFactReviewSourcesV1 extends RuleRuntimeFactValidationPortsV
     requirement: RuleRuntimeInputRequirementV1;
     offset: number;
     limit: number;
-  }): Promise<{ sources: readonly RuleRuntimeFactSourceV1[]; nextOffset?: number }>;
+    includeDocumentNames?: boolean;
+  }): Promise<{
+    sources: readonly RuleRuntimeFactSourceV1[];
+    documents?: Extract<RuleFactReviewResultV1, { kind: "sources" }>["documents"];
+    nextOffset?: number;
+  }>;
 }
 export interface RuleFactReviewPortV1 {
   query(
@@ -129,6 +134,7 @@ export const createRuleFactReviewServiceV1 = (ports: {
           requirement,
           offset: query.offset,
           limit: query.limit,
+          includeDocumentNames: true,
         })),
       });
     }

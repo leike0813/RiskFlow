@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Transaction } from "kysely";
 
-import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
+import { AccessServiceError } from "@riskflow/core/access";
 import { ArtifactReadRequestV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -113,6 +113,7 @@ import {
   type VerifiedResponseWorkflowBindingV1,
 } from "@riskflow/core/response-lifecycle";
 
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
@@ -743,6 +744,7 @@ export type ResponseLifecycleMeasureReleaseReaderV1 = Pick<
 
 export interface PostgresResponseLifecycleContextReaderOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
+  readonly access: Pick<PostgresLocalIdentityAccess, "workspaceSpatialScopeRefs">;
   readonly artifactStore: ArtifactStoreV1;
   readonly basis: AssessmentBasisReleaseSetReaderV1;
   readonly monitoring: AssessmentMonitoringReaderV1;
@@ -759,6 +761,7 @@ export interface PostgresResponseLifecycleContextReaderOptionsV1 {
 /** C28 私有只读端口实现：先授权，再按精确引用投影 C27 建议链、C25 评估与 C19/C04 成员。 */
 export class PostgresResponseLifecycleContextReader implements ResponseLifecycleContextReaderV1 {
   readonly #db: Kysely<ResponseLifecycleDatabase>;
+  readonly #access: PostgresResponseLifecycleContextReaderOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #basis: AssessmentBasisReleaseSetReaderV1;
   readonly #monitoring: AssessmentMonitoringReaderV1;
@@ -768,6 +771,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
 
   constructor(options: PostgresResponseLifecycleContextReaderOptionsV1) {
     this.#db = options.db as unknown as Kysely<ResponseLifecycleDatabase>;
+    this.#access = options.access;
     this.#artifactStore = options.artifactStore;
     this.#basis = options.basis;
     this.#monitoring = options.monitoring;
@@ -831,6 +835,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readRecommendationContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;
+    readonly branch: ModuleBranchV1;
     readonly authorization: AuthorizationContextV1;
     readonly responseRecommendationRef: {
       readonly kind: "response-recommendation";
@@ -838,9 +843,8 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
     };
   }): Promise<ResponseLifecycleFrozenContextV1> {
     const authorization = input.authorization;
-    const authorizedScopeIds = authorization.spatialScopeRefs.map(
-      (scope) => scope.reference.entityId,
-    );
+    const scopes = await this.#access.workspaceSpatialScopeRefs(authorization, input.branch);
+    const authorizedScopeIds = scopes.map((scope) => scope.reference.entityId);
     const targetRef = {
       kind: "response-recommendation" as const,
       reference: input.responseRecommendationRef.reference,
@@ -871,7 +875,14 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
             .where("version_id", "=", recommendation.warning_record_version_id)
             .where("spatial_scope_entity_id", "in", authorizedScopeIds)
             .executeTakeFirst();
-    if (recommendation === undefined || warning === undefined) {
+    const accessSpatialScopeRef = scopes.find(
+      (scope) => scope.reference.entityId === recommendation?.spatial_scope_entity_id,
+    );
+    if (
+      recommendation === undefined ||
+      warning === undefined ||
+      accessSpatialScopeRef === undefined
+    ) {
       failResponseLifecycle(
         "response-lifecycle-authorization-required",
         targetRef,
@@ -913,6 +924,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
       projectId: authorization.projectId,
       responseRecommendationRef: targetRef,
       record: record.data,
+      accessSpatialScopeRef,
       spatialScopeRef: SpatialScopeRefV1Schema.parse({
         kind: "spatial-scope",
         reference: {
@@ -1470,7 +1482,7 @@ const selectForecastExecutorV1 = (
 export interface PostgresResponseLifecycleAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: Pick<PostgresLocalIdentityAccess, "verify" | "workspaceSpatialScopeRefs">;
   readonly reader: ResponseLifecycleContextReaderV1;
   /** 部署注入的正式预测执行器：启动期集合，或按本次已核验策略现装的运行时窄口。 */
   readonly forecastExecutors: EffectForecastExecutorSourceV1;
@@ -1485,7 +1497,7 @@ export class PostgresResponseLifecycleAdapter
 {
   readonly #db: Kysely<ResponseLifecycleDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresResponseLifecycleAdapterOptionsV1["access"];
   readonly #reader: ResponseLifecycleContextReaderV1;
   readonly #forecastExecutors: EffectForecastExecutorSourceV1;
   readonly #now: () => Date;
@@ -1549,11 +1561,10 @@ export class PostgresResponseLifecycleAdapter
     return decision.context;
   }
 
-  /** binding 与命令/上下文逐项一致：工程、建议与授权空间；ref 形态由 strict Schema 保证。 */
+  /** 读取前先核对工程和建议精确引用；授权区段从建议登记的范围验证。 */
   #assertBinding(
     binding: VerifiedResponseWorkflowBindingV1,
     command: { readonly projectId: string },
-    verified: AuthorizationContextV1,
     targetRef: LifecycleTargetRefV1,
   ): void {
     if (
@@ -1561,17 +1572,6 @@ export class PostgresResponseLifecycleAdapter
       !sameRef(binding.responseRecommendationRef.reference, targetRef.reference)
     ) {
       failResponseLifecycle("response-binding-mismatch", targetRef);
-    }
-    if (
-      !verified.spatialScopeRefs.some((scope) =>
-        sameRef(scope.reference, binding.spatialScopeRef.reference),
-      )
-    ) {
-      failResponseLifecycle(
-        "response-lifecycle-authorization-required",
-        targetRef,
-        "AUTHORIZATION_DENIED",
-      );
     }
   }
 
@@ -1590,14 +1590,15 @@ export class PostgresResponseLifecycleAdapter
     try {
       const verified = await this.#verify(publicCommand, ADOPTION_BRANCH_V1);
       const targetRef = publicCommand.payload.responseRecommendationRef;
-      this.#assertBinding(binding, publicCommand, verified, targetRef);
+      this.#assertBinding(binding, publicCommand, targetRef);
       const context = await this.#reader.readRecommendationContext({
         requestId: publicCommand.commandId,
         requestedAt: publicCommand.issuedAt,
+        branch: ADOPTION_BRANCH_V1,
         authorization: verified,
         responseRecommendationRef: targetRef,
       });
-      if (!sameRef(context.spatialScopeRef.reference, binding.spatialScopeRef.reference)) {
+      if (!sameRef(context.accessSpatialScopeRef.reference, binding.spatialScopeRef.reference)) {
         failResponseLifecycle("response-binding-mismatch", targetRef);
       }
       const decidedAt = this.#nowIso();
@@ -1716,9 +1717,17 @@ export class PostgresResponseLifecycleAdapter
       if (!sameRef(snapshot.adoptionDecisionRef.reference, binding.routeDecisionRef.reference)) {
         failResponseLifecycle("response-forecast-input-mismatch", targetRef);
       }
-      this.#assertBinding(binding, valid, verified, targetRef);
-      const authorizedScopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
-      const decision = await this.#loadDecision(valid.projectId, targetRef, authorizedScopeIds);
+      this.#assertBinding(binding, valid, targetRef);
+      const context = await this.#reader.readRecommendationContext({
+        requestId: valid.commandId,
+        requestedAt: valid.issuedAt,
+        branch: ADOPTION_BRANCH_V1,
+        authorization: verified,
+        responseRecommendationRef: targetRef,
+      });
+      const decision = await this.#loadDecision(valid.projectId, targetRef, [
+        context.accessSpatialScopeRef.reference.entityId,
+      ]);
       if (decision === undefined || decision.decision !== "adopted") {
         failResponseLifecycle("response-recommendation-not-adopted", targetRef);
       }
@@ -1730,15 +1739,9 @@ export class PostgresResponseLifecycleAdapter
       ) {
         failResponseLifecycle("response-binding-mismatch", targetRef);
       }
-      const context = await this.#reader.readRecommendationContext({
-        requestId: valid.commandId,
-        requestedAt: valid.issuedAt,
-        authorization: verified,
-        responseRecommendationRef: targetRef,
-      });
       // 冻结评估依据必须正是建议链基线评估的 C25 输入快照，不接受其它快照或最新依据。
       if (
-        !sameRef(context.spatialScopeRef.reference, binding.spatialScopeRef.reference) ||
+        !sameRef(context.accessSpatialScopeRef.reference, binding.spatialScopeRef.reference) ||
         !sameRef(
           context.baselineAssessmentInputSnapshotRef.reference,
           snapshot.frozenAssessmentBasisRef.reference,
@@ -2153,6 +2156,7 @@ export class PostgresResponseLifecycleAdapter
           : await this.#reader.readRecommendationContext({
               requestId: valid.commandId,
               requestedAt: valid.issuedAt,
+              branch: EXECUTION_BRANCH_V1,
               authorization: verified,
               responseRecommendationRef: adoptedSource.responseRecommendationRef,
             });
@@ -2385,6 +2389,7 @@ export class PostgresResponseLifecycleAdapter
           : await this.#reader.readRecommendationContext({
               requestId: `${publicCommand.commandId}:chain`,
               requestedAt: publicCommand.issuedAt,
+              branch: FEEDBACK_BRANCH_V1,
               authorization: verified,
               responseRecommendationRef: {
                 kind: "response-recommendation",
@@ -3029,6 +3034,7 @@ export class PostgresResponseLifecycleAdapter
       "warning-response.read",
     );
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    const scopes = await this.#access.workspaceSpatialScopeRefs(verified, "warning-response.read");
     const row = await this.#db
       .selectFrom("business.response_deviation_facts")
       .select(["execution_id", "execution_version_id", "feedback_id", "feedback_version_id"])
@@ -3038,7 +3044,7 @@ export class PostgresResponseLifecycleAdapter
       .where(
         "spatial_scope_entity_id",
         "in",
-        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+        scopes.map((scope) => scope.reference.entityId),
       )
       .executeTakeFirst();
     if (row === undefined) return { kind: "absent" };
@@ -3183,10 +3189,11 @@ export class PostgresResponseLifecycleAdapter
   async readForecastView(input: LifecycleReadInputV1<"effect-forecast">): Promise<C28ReadResultV1> {
     const verified = await this.#verifyRead(input, "warning-response.read");
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+    const scopes = await this.#access.workspaceSpatialScopeRefs(verified, "warning-response.read");
     const row = await this.#loadForecastOutcome(
       input.projectId,
       input.targetRef.reference,
-      verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      scopes.map((scope) => scope.reference.entityId),
     );
     if (row === undefined) return { kind: "failed", error: { code: "EFFECT_FORECAST_NOT_FOUND" } };
     const forecast = parseForecastOutcome(row, input.targetRef.reference);
@@ -3227,7 +3234,8 @@ export class PostgresResponseLifecycleAdapter
   ): Promise<C28ReadResultV1> {
     const verified = await this.#verifyRead(input, "warning-response.read");
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
-    const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const scopes = await this.#access.workspaceSpatialScopeRefs(verified, "warning-response.read");
+    const scopeIds = scopes.map((scope) => scope.reference.entityId);
     const row = await this.#loadExecution(input.projectId, input.targetRef.reference, scopeIds);
     if (row === undefined) return { kind: "failed", error: { code: "EXECUTION_RECORD_NOT_FOUND" } };
     const record = ResponseExecutionRecordV1Schema.parse(row.execution_payload);
@@ -3310,7 +3318,8 @@ export class PostgresResponseLifecycleAdapter
   async readFeedbackView(input: LifecycleReadInputV1<"feedback">): Promise<C28ReadResultV1> {
     const verified = await this.#verifyRead(input, "warning-response.read");
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
-    const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const scopes = await this.#access.workspaceSpatialScopeRefs(verified, "warning-response.read");
+    const scopeIds = scopes.map((scope) => scope.reference.entityId);
     const row = await this.#loadFeedback(input.projectId, input.targetRef.reference, scopeIds);
     if (row === undefined) return { kind: "failed", error: { code: "FEEDBACK_NOT_FOUND" } };
     const record = ResponseFeedbackRecordV1Schema.parse(row.feedback_payload);

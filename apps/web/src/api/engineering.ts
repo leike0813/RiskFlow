@@ -1,6 +1,7 @@
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -108,7 +109,12 @@ const FORBIDDEN_CAPABILITY = "engineering-data.read" as const;
 export const usePageQuery = <T>(
   query: (projectId: string, signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
-): { readonly state: EngineeringPageState<T>; readonly retry: () => void } => {
+  keepIfUnchanged?: (previous: T, next: T) => boolean,
+): {
+  readonly state: EngineeringPageState<T>;
+  readonly retry: () => void;
+  readonly refreshing: boolean;
+} => {
   const { selector } = useEngineering();
   const queryKey = JSON.stringify([
     selector.projectId,
@@ -121,11 +127,14 @@ export const usePageQuery = <T>(
     state: { kind: "idle" },
   });
   const [tick, setTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const sequence = useRef(0);
+  const retry = useCallback(() => setTick((value) => value + 1), []);
 
   useEffect(() => {
     if (selector.projectId === null) {
       sequence.current += 1;
+      setRefreshing(false);
       setSettled({ key: queryKey, state: { kind: "idle" } });
       return;
     }
@@ -135,9 +144,23 @@ export const usePageQuery = <T>(
     sequence.current += 1;
     const current = sequence.current;
     const settle = (next: EngineeringPageState<T>) => {
-      if (current === sequence.current) setSettled({ key: queryKey, state: next });
+      if (current !== sequence.current) return;
+      setRefreshing(false);
+      setSettled((previous) =>
+        previous.key === queryKey &&
+        previous.state.kind === "ready" &&
+        next.kind === "ready" &&
+        keepIfUnchanged?.(previous.state.value, next.value)
+          ? previous
+          : { key: queryKey, state: next },
+      );
     };
-    settle({ kind: "loading", previous: null });
+    setRefreshing(true);
+    setSettled((previous) =>
+      keepIfUnchanged && previous.key === queryKey && previous.state.kind === "ready"
+        ? previous
+        : { key: queryKey, state: { kind: "loading", previous: null } },
+    );
     query(projectId, controller.signal).then(
       (value) => settle({ kind: "ready", value }),
       (error: unknown) => {
@@ -150,7 +173,14 @@ export const usePageQuery = <T>(
       sequence.current += 1;
       controller.abort();
     };
-  }, [selector.projectId, selector.revisionId, selector.assessmentSources, tick, ...deps]);
+  }, [
+    selector.projectId,
+    selector.revisionId,
+    selector.assessmentSources,
+    keepIfUnchanged,
+    tick,
+    ...deps,
+  ]);
 
   return {
     state:
@@ -159,7 +189,8 @@ export const usePageQuery = <T>(
         : selector.projectId === null
           ? { kind: "idle" }
           : { kind: "loading", previous: null },
-    retry: () => setTick((value) => value + 1),
+    retry,
+    refreshing,
   };
 };
 

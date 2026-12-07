@@ -1,6 +1,8 @@
 import {
   RiskAssessmentRecordSchema,
   type ApplicabilityMetadata,
+  type AssessmentEvidenceCoverageV1,
+  type PartialAssessmentSummaryV1,
   type RiskAssessmentRecord,
   type ScalarValue,
   type StructuredScoringRule,
@@ -42,6 +44,7 @@ import {
 } from "../../assessment-config/index.js";
 import type {
   MonitoringSeriesRevisionReadV1,
+  MonitoringSnapshotQueryV1,
   MonitoringSnapshotV1,
 } from "../../engineering-data/monitoring/index.js";
 import { sha256CanonicalJson } from "../../persistence/index.js";
@@ -61,17 +64,20 @@ import {
   decimalToExactNumber,
   decimalToNearestNumber,
   decimalToString,
+  divideDecimals,
   multiplyDecimals,
   roundDecimal,
   weightByBasisPoints,
 } from "./decimal.js";
 import {
   AssessmentDecisionArtifactV1Schema,
+  PartialAssessmentDecisionArtifactV1Schema,
   IndicatorActualValueSetV1Schema,
   IndicatorActualValueV1Schema,
   RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
   failRiskAssessment,
   type AssessmentDecisionArtifactV1,
+  type PartialAssessmentDecisionArtifactV1,
   type AssessmentTriggerFactV1,
   type AxisScoreV1,
   type IndicatorActualValueSetV1,
@@ -87,6 +93,8 @@ import {
 export interface AssessmentMonitoringInputV1 {
   readonly snapshot: MonitoringSnapshotV1;
   readonly seriesRevision: MonitoringSeriesRevisionReadV1;
+  readonly latestObservation?: NonNullable<MonitoringSnapshotQueryV1["latestObservation"]>;
+  readonly historicalObservation?: NonNullable<MonitoringSnapshotQueryV1["historicalObservation"]>;
 }
 
 export interface AssessmentConfigurationV1 {
@@ -103,6 +111,7 @@ export interface AssessmentConfigurationV1 {
 export interface AssessmentEngineContextV1 {
   readonly acceptedScoring?: AcceptedAssessmentScoringSetV1;
   readonly acceptedScoringRef?: ContentArtifactRefV1;
+  readonly scoringFallbackReason?: string;
   readonly projectId: string;
   readonly projectRevisionRef: ProjectRevisionRefV1;
   readonly preparation: AssessmentPreparationSnapshotV1;
@@ -304,6 +313,10 @@ const requiredMonitoringKeys = (context: AssessmentEngineContextV1): ReadonlySet
   return keys;
 };
 
+const allowsIncompleteEvidence = (context: AssessmentEngineContextV1) =>
+  "incompleteEvidencePolicy" in context.inputSnapshot &&
+  context.inputSnapshot.incompleteEvidencePolicy === "exclude-unsubstantiated";
+
 const assertMonitoringCoverage = (context: AssessmentEngineContextV1, missing?: string[]): void => {
   const frozen = new Set(
     (context.preparation.monitoringSnapshotRefs ?? []).map((ref) => refKey(ref)),
@@ -311,7 +324,12 @@ const assertMonitoringCoverage = (context: AssessmentEngineContextV1, missing?: 
   const provided = new Map(
     context.monitoring.map((input) => [refKey(input.snapshot.monitoringSnapshotRef), input]),
   );
-  if (frozen.size !== provided.size || [...frozen].some((key) => !provided.has(key))) {
+  if (
+    frozen.size !== (context.preparation.monitoringSnapshotRefs ?? []).length ||
+    provided.size !== context.monitoring.length ||
+    frozen.size !== provided.size ||
+    [...frozen].some((key) => !provided.has(key))
+  ) {
     fail("risk-assessment-snapshot-incomplete", context.preparation.riskInput);
   }
   const bySeries = new Set<string>();
@@ -333,6 +351,7 @@ const assertMonitoringCoverage = (context: AssessmentEngineContextV1, missing?: 
     }
     bySeries.add(key);
   }
+  if (allowsIncompleteEvidence(context)) return;
   for (const key of requiredMonitoringKeys(context)) {
     if (!bySeries.has(key)) {
       if (missing) {
@@ -359,31 +378,34 @@ const findMonitoringInput = (
   );
 };
 
-const monitoringInputFor = (
-  context: AssessmentEngineContextV1,
-  indicator: string,
-  parameterCode: string,
-): AssessmentMonitoringInputV1 => {
-  const match = findMonitoringInput(context, indicator, parameterCode);
-  if (!match) {
-    fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
+const monitoringValue = ({
+  snapshot,
+  seriesRevision,
+  latestObservation,
+  historicalObservation,
+}: AssessmentMonitoringInputV1) => {
+  if (latestObservation !== undefined) {
+    const evidence = new Map(
+      [
+        ...latestObservation.evidenceReferences,
+        ...(seriesRevision.measurementTransform?.evidenceReferences ?? []),
+      ].map((reference) => [evidenceKeyOf(reference), reference]),
+    );
+    return { ...latestObservation, evidenceReferences: [...evidence.values()] };
   }
-  return match;
-};
-
-/** 快照 cutoff 网格点必须是 available/interpolated 且带值；不回退较早值。 */
-const cutoffPoint = (
-  snapshot: MonitoringSnapshotV1,
-): { readonly value: number; readonly unit: string } => {
+  if (historicalObservation !== undefined) return undefined;
+  // 旧读方只供应快照网格。只有同刻实测可直接作为旧输入。
   const point = snapshot.alignedPoints.find((candidate) => candidate.sampledAt === snapshot.cutoff);
-  if (
-    point === undefined ||
-    (point.status !== "available" && point.status !== "interpolated") ||
-    point.value === null
-  ) {
-    fail("risk-assessment-series-unavailable", snapshot.monitoringSnapshotRef);
+  if (point === undefined || point.status !== "available" || point.value === null) {
+    return undefined;
   }
-  return { value: point.value, unit: point.unit };
+  return {
+    sampledAt: point.sampledAt,
+    value: point.value,
+    unit: point.unit,
+    sampleVersionRef: point.sourceSampleRefs[0],
+    evidenceReferences: snapshot.evidenceReferences,
+  };
 };
 
 /* -------------------------------------------------------------------------- */
@@ -466,6 +488,7 @@ const applyConversion = (
 const collectIndicatorActualValues = (
   context: AssessmentEngineContextV1,
   missing?: string[],
+  absent?: MissingIndicatorEvidenceV1[],
 ): IndicatorActualValueV1[] => {
   assertMonitoringCoverage(context, missing);
   const mappingByIndicator = new Map<
@@ -484,10 +507,12 @@ const collectIndicatorActualValues = (
   for (const indicatorId of [...rules.keys()].sort()) {
     const indicator = indicatorDefinition(context, indicatorId);
     const rule = rules.get(indicatorId)!.rule;
-    if (rule.judgmentRubric !== undefined) {
-      if (missing) continue;
-      const accepted = context.acceptedScoring;
-      const score = accepted?.items.find((item) => item.indicatorId === indicatorId);
+    const accepted = context.acceptedScoring;
+    const score = accepted?.items.find((item) => item.indicatorId === indicatorId);
+    const judgment = (history?: {
+      observation: NonNullable<AssessmentMonitoringInputV1["historicalObservation"]>;
+      snapshotRef: MonitoringSnapshotV1["monitoringSnapshotRef"];
+    }) => {
       if (
         accepted === undefined ||
         context.acceptedScoringRef === undefined ||
@@ -496,38 +521,56 @@ const collectIndicatorActualValues = (
         score.levelId === undefined ||
         accepted.projectId !== context.projectId ||
         refKey(accepted.assessmentInputSnapshotRef) !== refKey(context.inputSnapshotRef)
-      ) {
-        fail("risk-assessment-indicator-missing", context.inputSnapshotRef);
-      }
-      values.push(
-        IndicatorActualValueV1Schema.parse({
-          indicatorId,
-          indicatorType: indicator.indicatorType,
-          valueKind: indicator.valueKind,
-          mappingId: rule.ruleId,
-          source: {
-            kind: "agent-judgment",
-            candidateRef: accepted.candidateRef,
-            acceptedScoringRef: context.acceptedScoringRef,
-            agentTaskId: accepted.agentTaskRef.reference.entityId,
-            levelId: score.levelId,
-            baseScore: score.baseScore,
-            reason: score.reason,
-            estimated: typeof score.judgedValue === "number",
-            ...(accepted.reviewDecisionRef === undefined
-              ? {}
-              : { reviewDecisionRef: accepted.reviewDecisionRef }),
-          },
-          ...(score.judgedValue === undefined
+      )
+        return undefined;
+      return IndicatorActualValueV1Schema.parse({
+        indicatorId,
+        indicatorType: indicator.indicatorType,
+        valueKind: indicator.valueKind,
+        mappingId: rule.ruleId,
+        source: {
+          kind: "agent-judgment",
+          candidateRef: accepted.candidateRef,
+          acceptedScoringRef: context.acceptedScoringRef,
+          agentTaskId: accepted.agentTaskRef.reference.entityId,
+          levelId: score.levelId,
+          baseScore: score.baseScore,
+          reason: score.reason,
+          estimated: typeof score.judgedValue === "number",
+          ...(history === undefined
             ? {}
             : {
-                actualValue: score.judgedValue,
-                canonicalValue: String(score.judgedValue),
-                ...(score.unit === undefined ? {} : { canonicalUnit: score.unit }),
+                historicalObservation: history.observation,
+                monitoringSnapshotRef: history.snapshotRef,
               }),
-          evidenceReferences: score.evidenceReferences,
-        }),
-      );
+          ...(accepted.reviewDecisionRef === undefined
+            ? {}
+            : { reviewDecisionRef: accepted.reviewDecisionRef }),
+        },
+        ...(score.judgedValue === undefined
+          ? {}
+          : {
+              actualValue: score.judgedValue,
+              canonicalValue: String(score.judgedValue),
+              ...(score.unit === undefined ? {} : { canonicalUnit: score.unit }),
+            }),
+        evidenceReferences: score.evidenceReferences,
+      });
+    };
+    if (rule.judgmentRubric !== undefined) {
+      if (
+        allowsIncompleteEvidence(context) &&
+        !context.preparation.sourceEvidenceReferences.length
+      ) {
+        absent?.push({ indicatorId, reason: "judgment-evidence-missing" });
+        continue;
+      }
+      if (missing || absent) continue;
+      const value = judgment();
+      if (value === undefined) {
+        fail("risk-assessment-indicator-missing", context.inputSnapshotRef);
+      }
+      values.push(value);
       continue;
     }
     const candidates = mappingByIndicator.get(indicatorId) ?? [];
@@ -554,6 +597,10 @@ const collectIndicatorActualValues = (
     if (mapping.origin.kind === "source-field") {
       const field = factField(context, mapping.origin.documentType, mapping.origin.fieldPath);
       if (!field) {
+        if (allowsIncompleteEvidence(context)) {
+          absent?.push({ indicatorId, reason: "source-field-missing" });
+          continue;
+        }
         if (missing && mapping.origin.documentType !== "standardized-risk-record") {
           missing.push(
             `${indicator.name ?? indicatorId}（${mapping.origin.documentType} / ${mapping.origin.fieldPath.join(".")}）`,
@@ -614,21 +661,81 @@ const collectIndicatorActualValues = (
       mapping.origin.parameterCode,
     );
     if (!monitoring) {
+      if (allowsIncompleteEvidence(context)) {
+        absent?.push({ indicatorId, reason: "monitoring-series-missing" });
+        continue;
+      }
       if (missing) continue; // 缺少的序列已按监测指标和参数记入清单。
       fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
     }
     const { snapshot, seriesRevision } = monitoring;
+    if (
+      mapping.origin.kind === "monitoring-value" &&
+      seriesRevision.canonicalUnit !== mapping.sourceUnit
+    )
+      fail("risk-assessment-unit-conflict", seriesRevision.monitoringSeriesRef);
+    const point =
+      mapping.origin.kind === "monitoring-value" ? monitoringValue(monitoring) : undefined;
+    const feature =
+      mapping.origin.kind === "monitoring-feature"
+        ? snapshot.features[metricFieldOf(mapping.origin.metric)]
+        : undefined;
+    if (point === undefined && (feature?.status !== "available" || feature.value === undefined)) {
+      if (!allowsIncompleteEvidence(context)) {
+        fail("risk-assessment-series-unavailable", snapshot.monitoringSnapshotRef);
+      }
+      const historicalObservation = monitoring.historicalObservation;
+      if (
+        historicalObservation !== undefined &&
+        historicalObservation.unit !== seriesRevision.canonicalUnit
+      ) {
+        fail("risk-assessment-unit-conflict", seriesRevision.monitoringSeriesRef);
+      }
+      absent?.push({
+        indicatorId,
+        reason: feature ? "monitoring-feature-unavailable" : "current-observation-missing",
+        ...(historicalObservation === undefined ? {} : { historicalObservation }),
+      });
+      if (absent === undefined && historicalObservation !== undefined) {
+        const accepted = judgment({
+          observation: historicalObservation,
+          snapshotRef: snapshot.monitoringSnapshotRef,
+        });
+        if (accepted !== undefined) {
+          values.push(accepted);
+        } else {
+          const upper = rule.scoringThresholds.reduce((best, item) =>
+            item.score > best.score ? item : best,
+          );
+          values.push(
+            IndicatorActualValueV1Schema.parse({
+              indicatorId,
+              indicatorType: indicator.indicatorType,
+              valueKind: indicator.valueKind,
+              mappingId: mapping.mappingId,
+              source: {
+                kind: "rule-upper-bound",
+                levelId: upper.thresholdId,
+                baseScore: upper.score,
+                reason: context.scoringFallbackReason ?? "assessment-scoring-no-valid-judgment",
+                historicalObservation,
+                monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
+              },
+              evidenceReferences: historicalObservation.evidenceReferences,
+            }),
+          );
+        }
+      }
+      continue;
+    }
     if (snapshot.evidenceReferences.length === 0) {
       fail("risk-assessment-snapshot-incomplete", snapshot.monitoringSnapshotRef);
     }
     const source =
       mapping.origin.kind === "monitoring-value"
         ? (() => {
-            const point = cutoffPoint(snapshot);
-            if (
-              point.unit !== mapping.sourceUnit ||
-              seriesRevision.canonicalUnit !== mapping.sourceUnit
-            ) {
+            const current = point!;
+            if (current.unit !== mapping.sourceUnit) {
               fail("risk-assessment-unit-conflict", seriesRevision.monitoringSeriesRef);
             }
             return {
@@ -636,18 +743,19 @@ const collectIndicatorActualValues = (
                 kind: "monitoring-value" as const,
                 monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
                 monitoringSeriesRef: snapshot.monitoringSeriesRef,
-                sampledAt: snapshot.cutoff,
+                sampledAt: current.sampledAt,
+                ...(current.sampleVersionRef === undefined
+                  ? {}
+                  : { sampleVersionRef: current.sampleVersionRef }),
               },
-              rawValue: point.value,
-              rawUnit: point.unit,
+              rawValue: current.value,
+              rawUnit: current.unit,
+              evidenceReferences: current.evidenceReferences,
             };
           })()
         : (() => {
-            const feature = snapshot.features[metricFieldOf(mapping.origin.metric)];
-            if (feature.status !== "available" || feature.value === undefined) {
-              fail("risk-assessment-series-unavailable", snapshot.monitoringSnapshotRef);
-            }
-            if (feature.unit === undefined || feature.unit !== mapping.sourceUnit) {
+            const available = feature!;
+            if (available.unit === undefined || available.unit !== mapping.sourceUnit) {
               fail("risk-assessment-unit-conflict", seriesRevision.monitoringSeriesRef);
             }
             return {
@@ -657,8 +765,9 @@ const collectIndicatorActualValues = (
                 monitoringSeriesRef: snapshot.monitoringSeriesRef,
                 featureType: mapping.origin.metric,
               },
-              rawValue: feature.value,
-              rawUnit: feature.unit,
+              rawValue: available.value!,
+              rawUnit: available.unit,
+              evidenceReferences: snapshot.evidenceReferences,
             };
           })();
     const converted = applyConversion(context, mapping, decimalFromFiniteNumber(source.rawValue));
@@ -674,12 +783,29 @@ const collectIndicatorActualValues = (
         actualValue: publicNumber(context, converted, "indicator-field-mapping"),
         canonicalValue: decimalToString(converted),
         canonicalUnit: mapping.targetUnit,
-        evidenceReferences: snapshot.evidenceReferences,
+        evidenceReferences: source.evidenceReferences,
       }),
     );
   }
 
   return values;
+};
+
+export interface MissingIndicatorEvidenceV1 {
+  readonly indicatorId: string;
+  readonly reason:
+    | "source-field-missing"
+    | "monitoring-series-missing"
+    | "monitoring-feature-unavailable"
+    | "current-observation-missing"
+    | "judgment-evidence-missing";
+  readonly historicalObservation?: AssessmentMonitoringInputV1["historicalObservation"];
+}
+
+export const missingIndicatorEvidence = (context: AssessmentEngineContextV1) => {
+  const absent: MissingIndicatorEvidenceV1[] = [];
+  collectIndicatorActualValues(context, undefined, absent);
+  return absent;
 };
 
 export const missingObjectiveAssessmentInputs = (context: AssessmentEngineContextV1): string[] => {
@@ -692,6 +818,9 @@ export const materializeIndicatorActualValues = (
   context: AssessmentEngineContextV1,
 ): IndicatorActualValueSetV1 => {
   const values = collectIndicatorActualValues(context);
+  if (!values.length && !allowsIncompleteEvidence(context)) {
+    fail("risk-assessment-indicator-missing", context.inputSnapshotRef);
+  }
   const content = {
     schemaVersion: RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
     projectId: context.projectId,
@@ -756,7 +885,8 @@ const scoreAxis = (
   context: AssessmentScoringContextV1,
   axis: "possibility" | "consequence",
   values: AssessmentScoringValuesV1,
-): AxisScoreResultV1 => {
+  incomplete = false,
+): AxisScoreResultV1 | undefined => {
   const indicatorType = axis === "possibility" ? "发生可能性评估指标" : "后果严重性评估指标";
   const weights =
     axis === "possibility"
@@ -770,11 +900,11 @@ const scoreAxis = (
     const indicator = indicatorDefinition(context, weightEntry.indicatorId);
     const score = values.values.find((value) => value.indicatorId === weightEntry.indicatorId);
     const ruleEntry = rulesByIndicator.get(weightEntry.indicatorId);
-    if (
-      indicator.indicatorType !== indicatorType ||
-      score === undefined ||
-      ruleEntry === undefined
-    ) {
+    if (indicator.indicatorType !== indicatorType || ruleEntry === undefined) {
+      fail("risk-assessment-rule-coverage", configurationTargetRef(context, "weight-set"));
+    }
+    if (score === undefined) {
+      if (incomplete) continue;
       fail("risk-assessment-rule-coverage", configurationTargetRef(context, "weight-set"));
     }
     const source = score.source;
@@ -782,24 +912,31 @@ const scoreAxis = (
       source.kind === "agent-judgment"
         ? ruleEntry.rule.judgmentRubric?.levels.find((item) => item.levelId === source.levelId)
         : undefined;
+    const scoredByTier = source.kind === "agent-judgment" || source.kind === "rule-upper-bound";
+    const historicalTier =
+      scoredByTier && source.historicalObservation !== undefined
+        ? ruleEntry.rule.scoringThresholds.find(
+            (item) => item.thresholdId === source.levelId && item.score === source.baseScore,
+          )
+        : undefined;
     if (
-      source.kind === "agent-judgment" &&
+      scoredByTier &&
+      historicalTier === undefined &&
       (level === undefined ||
         source.baseScore < level.minScore ||
         source.baseScore > level.maxScore)
     )
       fail("risk-assessment-rule-coverage", ruleEntry.member.releaseRef);
-    const evaluation =
-      source.kind === "agent-judgment"
-        ? {
-            kind: "evaluated" as const,
-            score: source.baseScore,
-            thresholdId: source.levelId,
-            grade: source.levelId,
-          }
-        : score.actualValue === undefined
-          ? { kind: "rejected" as const }
-          : evaluateScoringRule(ruleEntry.rule, score.actualValue);
+    const evaluation = scoredByTier
+      ? {
+          kind: "evaluated" as const,
+          score: source.baseScore,
+          thresholdId: source.levelId,
+          grade: source.levelId,
+        }
+      : score.actualValue === undefined
+        ? { kind: "rejected" as const }
+        : evaluateScoringRule(ruleEntry.rule, score.actualValue);
     if (evaluation.kind !== "evaluated") {
       fail("risk-assessment-rule-coverage", ruleEntry.member.releaseRef);
     }
@@ -839,6 +976,7 @@ const scoreAxis = (
     });
   }
   if (perIndicator.length === 0) {
+    if (incomplete) return undefined;
     fail("risk-assessment-rule-coverage", configurationTargetRef(context, "weight-set"));
   }
 
@@ -862,10 +1000,30 @@ const scoreAxis = (
     };
   }
 
-  const exact = perIndicator
+  const total = perIndicator
     .map((item) => item.weightedScore)
     .reduce(addDecimals, { units: 0n, scale: 0 } satisfies CanonicalDecimalValueV1);
-  const rounded = roundDecimal(exact, strategy.rounding.decimalScale);
+  const weight = perIndicator.reduce((sum, item) => sum + item.basisPoints, 0);
+  if (incomplete && weight === 0) return undefined;
+  const rounded =
+    incomplete && weight !== 10_000
+      ? divideDecimals(total, { units: BigInt(weight), scale: 4 }, strategy.rounding.decimalScale)
+      : roundDecimal(total, strategy.rounding.decimalScale);
+  const contributions =
+    incomplete && weight !== 10_000
+      ? perIndicator.map((item) => {
+          const weightedScore = divideDecimals(
+            item.weightedScore,
+            { units: BigInt(weight), scale: 4 },
+            6,
+          );
+          return {
+            ...item,
+            weightedScore,
+            publicWeightedScore: decimalToNearestNumber(weightedScore),
+          };
+        })
+      : perIndicator;
   return {
     scoreValue: rounded,
     axis: {
@@ -875,14 +1033,14 @@ const scoreAxis = (
       weightSetRef: configurationRef(context, "weight-set"),
       score: decimalToString(rounded),
       publicScore: publicNumber(context, rounded, "scoring-strategy"),
-      contributions: perIndicator.map((item) => ({
+      contributions: contributions.map((item) => ({
         indicatorId: item.indicatorId,
         baseScore: decimalToString(item.baseScore),
         basisPoints: item.basisPoints,
         weightedScore: decimalToString(item.weightedScore),
       })),
     },
-    perIndicator,
+    perIndicator: contributions,
   };
 };
 
@@ -890,8 +1048,16 @@ export const scoreAssessmentAxes = (
   context: AssessmentScoringContextV1,
   values: AssessmentScoringValuesV1,
 ): AssessmentScoreV1 => ({
-  possibility: scoreAxis(context, "possibility", values),
-  consequence: scoreAxis(context, "consequence", values),
+  possibility: scoreAxis(context, "possibility", values)!,
+  consequence: scoreAxis(context, "consequence", values)!,
+});
+
+export const scoreAvailableAssessmentAxes = (
+  context: AssessmentScoringContextV1,
+  values: AssessmentScoringValuesV1,
+) => ({
+  possibility: scoreAxis(context, "possibility", values, true),
+  consequence: scoreAxis(context, "consequence", values, true),
 });
 
 /* -------------------------------------------------------------------------- */
@@ -992,24 +1158,39 @@ const comparisonMatches = (
 const thresholdActualValue = (
   context: AssessmentEngineContextV1,
   threshold: MonitoringWarningThresholdContentV1["thresholds"][number],
-): {
-  readonly value: CanonicalDecimalValueV1;
-  readonly evidence: readonly PersistedEvidenceReference[];
-} => {
-  const { snapshot, seriesRevision } = monitoringInputFor(
+):
+  | {
+      readonly value: CanonicalDecimalValueV1;
+      readonly evidence: readonly PersistedEvidenceReference[];
+    }
+  | undefined => {
+  const monitoring = findMonitoringInput(
     context,
     threshold.monitoringIndicator,
     threshold.parameterCode,
   );
+  if (monitoring === undefined) {
+    if (allowsIncompleteEvidence(context)) return undefined;
+    fail("risk-assessment-monitoring-snapshot-coverage", context.preparation.riskInput);
+  }
+  const { snapshot, seriesRevision } = monitoring;
   if (threshold.metric === "value") {
     if (threshold.unit !== seriesRevision.canonicalUnit) {
       fail("risk-assessment-unit-conflict", seriesRevision.monitoringSeriesRef);
     }
-    const point = cutoffPoint(snapshot);
-    return { value: decimalFromFiniteNumber(point.value), evidence: snapshot.evidenceReferences };
+    const point = monitoringValue(monitoring);
+    if (point === undefined) {
+      if (allowsIncompleteEvidence(context)) return undefined;
+      fail("risk-assessment-series-unavailable", snapshot.monitoringSnapshotRef);
+    }
+    if (point.unit !== threshold.unit) {
+      fail("risk-assessment-unit-conflict", snapshot.monitoringSnapshotRef);
+    }
+    return { value: decimalFromFiniteNumber(point.value), evidence: point.evidenceReferences };
   }
   const feature = snapshot.features[metricFieldOf(threshold.metric)];
   if (feature.status !== "available" || feature.value === undefined) {
+    if (allowsIncompleteEvidence(context)) return undefined;
     fail("risk-assessment-series-unavailable", snapshot.monitoringSnapshotRef);
   }
   if (feature.unit === undefined || feature.unit !== threshold.unit) {
@@ -1020,7 +1201,8 @@ const thresholdActualValue = (
 
 export const evaluateAssessmentTriggers = (
   context: AssessmentEngineContextV1,
-  matrix: MatrixMappingV1,
+  matrix: MatrixMappingV1 | undefined,
+  undetermined?: string[],
 ): readonly AssessmentTriggerFactV1[] => {
   const facts: AssessmentTriggerFactV1[] = [];
   const acceptances = context.configuration.riskAcceptanceThreshold.thresholds.filter((threshold) =>
@@ -1042,7 +1224,7 @@ export const evaluateAssessmentTriggers = (
       configurationTargetRef(context, "risk-acceptance-threshold"),
     );
   }
-  if (matrix.riskLevelOrdinal > acceptedLevel.ordinal) {
+  if (matrix !== undefined && matrix.riskLevelOrdinal > acceptedLevel.ordinal) {
     facts.push({
       triggerType: "风险等级超过风险可接受阈值",
       identity: acceptance.thresholdId,
@@ -1054,8 +1236,14 @@ export const evaluateAssessmentTriggers = (
   }
 
   const hitThresholdIds = new Set<string>();
+  const unknownThresholdIds = new Set<string>();
   for (const threshold of context.configuration.monitoringWarningThreshold.thresholds) {
     const actual = thresholdActualValue(context, threshold);
+    if (actual === undefined) {
+      unknownThresholdIds.add(threshold.thresholdId);
+      undetermined?.push(threshold.thresholdId);
+      continue;
+    }
     const comparison = comparisonMatches(threshold.comparison, actual.value);
     if (!comparison.hit) continue;
     hitThresholdIds.add(threshold.thresholdId);
@@ -1092,13 +1280,19 @@ export const evaluateAssessmentTriggers = (
     const matched = rule.monitoringThresholdIds.filter((thresholdId) =>
       hitThresholdIds.has(thresholdId),
     );
-    const hit =
+    const required =
       rule.operator === "all-of"
-        ? matched.length === rule.monitoringThresholdIds.length
+        ? rule.monitoringThresholdIds.length
         : rule.operator === "any-of"
-          ? matched.length >= 1
-          : matched.length >= rule.count;
-    if (!hit) continue;
+          ? 1
+          : rule.count;
+    if (matched.length < required) {
+      const unknownCount = rule.monitoringThresholdIds.filter((id) =>
+        unknownThresholdIds.has(id),
+      ).length;
+      if (matched.length + unknownCount >= required) undetermined?.push(rule.ruleId);
+      continue;
+    }
     const evidence = new Map<string, PersistedEvidenceReference>();
     for (const fact of facts) {
       if (fact.triggerType === "风险等级超过风险可接受阈值") continue;
@@ -1139,6 +1333,7 @@ export const buildRiskAssessmentRecord = (
     readonly triggers: readonly AssessmentTriggerFactV1[];
     readonly recordId: string;
     readonly audit: RiskAssessmentAuditV1;
+    readonly evidenceCoverage?: AssessmentEvidenceCoverageV1;
   },
 ): RiskAssessmentRecord => {
   const evidence = new Map<string, PersistedEvidenceReference>();
@@ -1188,6 +1383,7 @@ export const buildRiskAssessmentRecord = (
       triggerType: trigger.triggerType,
       ...(trigger.actualValue === undefined ? {} : { actualValue: trigger.actualValue }),
     })),
+    ...(input.evidenceCoverage === undefined ? {} : { evidenceCoverage: input.evidenceCoverage }),
     evidenceReferences: [...evidence.values()],
     applicableRuleSetVersion: context.basis.applicableRuleSetMember.releaseRef.reference,
     weightVersion: context.inputSnapshot.weightSetRef,
@@ -1231,14 +1427,119 @@ export const evaluateDeterministicAssessment = (
   context: AssessmentEngineContextV1,
   audit: RiskAssessmentAuditV1,
 ): DeterministicAssessmentV1 => {
+  const result = evaluateAssessmentEvidence(context, audit);
+  if ("summary" in result) fail("risk-assessment-indicator-missing", context.inputSnapshotRef);
+  return result;
+};
+
+export interface PartialDeterministicAssessmentV1 {
+  readonly valueSet: IndicatorActualValueSetV1;
+  readonly decision: PartialAssessmentDecisionArtifactV1;
+  readonly decisionRef: AssessmentDecisionArtifactRefV1;
+  readonly decisionDigest: string;
+  readonly summary: PartialAssessmentSummaryV1;
+}
+
+export const evaluateAssessmentEvidence = (
+  context: AssessmentEngineContextV1,
+  audit: RiskAssessmentAuditV1,
+): DeterministicAssessmentV1 | PartialDeterministicAssessmentV1 => {
   const valueSet = materializeIndicatorActualValues(context);
-  const score = scoreAssessmentAxes(context, valueSet);
+  const incomplete = allowsIncompleteEvidence(context);
+  const availableAxes = incomplete
+    ? scoreAvailableAssessmentAxes(context, valueSet)
+    : scoreAssessmentAxes(context, valueSet);
+  const { possibility, consequence } = availableAxes;
+  const displayName = (indicatorId: string) => {
+    const name = indicatorDefinition(context, indicatorId).name;
+    return name === undefined ? {} : { indicatorName: name };
+  };
+  const undeterminedThresholdIds: string[] = [];
+  const excludedIndicators = incomplete
+    ? missingIndicatorEvidence(context)
+        .filter((item) => !valueSet.values.some((value) => value.indicatorId === item.indicatorId))
+        .map(({ indicatorId, reason }) => ({ indicatorId, ...displayName(indicatorId), reason }))
+    : [];
+  const coverage: AssessmentEvidenceCoverageV1 = {
+    excludedIndicators,
+    provisionalIndicators: valueSet.values.flatMap(({ indicatorId, source }) =>
+      (source.kind === "agent-judgment" || source.kind === "rule-upper-bound") &&
+      source.historicalObservation !== undefined
+        ? [
+            {
+              indicatorId,
+              ...displayName(indicatorId),
+              method:
+                source.kind === "agent-judgment"
+                  ? ("conservative-judgment" as const)
+                  : ("rule-upper-bound" as const),
+              reason: source.reason,
+              sampledAt: source.historicalObservation.sampledAt,
+            },
+          ]
+        : [],
+    ),
+    undeterminedThresholdIds,
+  };
+  if (possibility === undefined || consequence === undefined) {
+    const triggers = evaluateAssessmentTriggers(context, undefined, undeterminedThresholdIds);
+    const summary: PartialAssessmentSummaryV1 = {
+      ...(possibility === undefined ? {} : { likelihoodScore: possibility.axis.publicScore }),
+      ...(consequence === undefined ? {} : { consequenceScore: consequence.axis.publicScore }),
+      coverage,
+      scoredIndicators: [
+        ...(possibility?.perIndicator ?? []),
+        ...(consequence?.perIndicator ?? []),
+      ].map(({ indicatorId, baseScore, publicWeightedScore }) => ({
+        indicatorId,
+        ...displayName(indicatorId),
+        baseScore: decimalToNearestNumber(baseScore),
+        weightedScore: publicWeightedScore,
+      })),
+      triggerIndicators: triggers.map(({ indicatorItem, triggerType, actualValue }) => ({
+        indicatorItem,
+        triggerType,
+        ...(actualValue === undefined ? {} : { actualValue }),
+      })),
+    };
+    const decision = PartialAssessmentDecisionArtifactV1Schema.parse({
+      schemaVersion: RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
+      kind: "partial-assessment",
+      inputSnapshotRef: context.inputSnapshotRef,
+      assessmentBasisReleaseSetRef: context.assessmentBasisReleaseSetRef,
+      valueSet,
+      summary,
+      axisScores: {
+        ...(possibility === undefined ? {} : { possibility: possibility.axis }),
+        ...(consequence === undefined ? {} : { consequence: consequence.axis }),
+      },
+      triggers,
+    });
+    const decisionDigest = sha256CanonicalJson(decision);
+    return {
+      valueSet,
+      decision,
+      decisionDigest,
+      decisionRef: {
+        kind: "assessment-decision-artifact",
+        reference: { entityId: `assessment-decision-artifact-${decisionDigest}`, versionId: "1" },
+      },
+      summary,
+    };
+  }
+  const score = { possibility, consequence };
   const matrix = mapAssessmentRiskLevel(
     context,
     score.possibility.scoreValue,
     score.consequence.scoreValue,
   );
-  const triggers = evaluateAssessmentTriggers(context, matrix);
+  const triggers = evaluateAssessmentTriggers(context, matrix, undeterminedThresholdIds);
+  const evidenceCoverage =
+    coverage.excludedIndicators.length ||
+    coverage.provisionalIndicators.length ||
+    undeterminedThresholdIds.length
+      ? coverage
+      : undefined;
   const recordId = `risk-assessment-record-${sha256CanonicalJson({
     projectId: context.projectId,
     inputSnapshotRef: context.inputSnapshotRef,
@@ -1270,6 +1571,7 @@ export const evaluateDeterministicAssessment = (
         baseScore: decimalToString(item.baseScore),
       })),
     triggers: [...triggers],
+    ...(evidenceCoverage === undefined ? {} : { evidenceCoverage }),
     configurationRefs: {
       indicatorSystemRef: configurationRef(context, "indicator-system"),
       indicatorFieldMappingRef: configurationRef(context, "indicator-field-mapping"),
@@ -1282,7 +1584,14 @@ export const evaluateDeterministicAssessment = (
   } satisfies Record<string, unknown>;
   const decision = AssessmentDecisionArtifactV1Schema.parse(decisionContent);
   const decisionDigest = sha256CanonicalJson(decision);
-  const record = buildRiskAssessmentRecord(context, { score, matrix, triggers, recordId, audit });
+  const record = buildRiskAssessmentRecord(context, {
+    score,
+    matrix,
+    triggers,
+    recordId,
+    audit,
+    ...(evidenceCoverage === undefined ? {} : { evidenceCoverage }),
+  });
   const recordDigest = sha256CanonicalJson(
     Object.fromEntries(Object.entries(record).filter(([key]) => key !== "audit")),
   );

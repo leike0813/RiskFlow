@@ -204,6 +204,20 @@ export interface IdentificationGraphRegistrationStoreV1 {
  */
 export interface IdentificationGraphRuntimeV1 {
   start(command: IdentificationGraphStartCommandV1): Promise<IdentificationGraphRunOutcomeV1>;
+  checkRuleResumeSelection?(
+    input: Pick<
+      IdentificationGraphResumeCommandV1,
+      | "projectId"
+      | "actorId"
+      | "commandId"
+      | "issuedAt"
+      | "requestedAt"
+      | "authorization"
+      | "issuedInvocationId"
+      | "authorizationBranch"
+      | "runRef"
+    > & { readonly selections: readonly ProjectRuleRuntimeCheckSelectionV1[] },
+  ): Promise<"matches" | "stale" | "unavailable">;
   resume(command: IdentificationGraphResumeCommandV1): Promise<IdentificationGraphRunOutcomeV1>;
   cancel(command: IdentificationGraphCancelCommandV1): Promise<IdentificationGraphRunOutcomeV1>;
 }

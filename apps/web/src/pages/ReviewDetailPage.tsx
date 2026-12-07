@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
+import { EvidenceLink } from "../components/EvidenceLink";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
@@ -9,13 +10,14 @@ import { useEngineering, usePageQuery, useProjectPath, type PageState } from "..
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
-import { ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
+import { CalibrationChangeSummaryV1Schema, ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
 import { RuleFactsReview } from "./RuleFactsReview";
 import {
   asContractReference,
   prepareReviewDecision,
   readCalibrationSuggestion,
   readIdentificationRun,
+  readKnowledgeRevision,
   sendReviewDecision,
   type CalibrationView,
   type IdentificationReviewCandidateView,
@@ -28,6 +30,15 @@ import {
 } from "../api/agentAuditOperations";
 import { ASSESSMENT_SCORING_REVISION_BRANCH } from "../api/assessmentScoring";
 import { AssessmentScoringReview } from "./AssessmentScoringReview";
+import { calibrationOperationSummary } from "./ResponseCalibrationSection";
+import { ConfigurationBody } from "./IndicatorConfigurationPage";
+import { MechanismItems } from "./MechanismLibraryPage";
+import { definitionTypeLabel } from "./knowledgeShared";
+import { RuleBody } from "./RuleSetsPage";
+import { MatrixGrid } from "./RiskMatrixPage";
+import { MeasureDetail } from "./MeasureLibraryPage";
+import { ProcessModelContent } from "./ProcessModelContent";
+import "./ProcessModelPage.css";
 import "./ReviewDetailPage.css";
 
 import { REVIEW_TYPE_LABEL } from "./identificationShared";
@@ -623,9 +634,17 @@ export function IdentificationCandidateSection({
                         </dd>
                       </div>
                       <div className="rv-field">
-                        <dt>证据定位</dt>
+                        <dt>机理证据定位</dt>
                         <dd className="mono">{candidate.output.evidenceLocator.sourceSegmentId}</dd>
                       </div>
+                      {candidate.output.siteEvidenceLocator && (
+                        <div className="rv-field">
+                          <dt>现场证据定位</dt>
+                          <dd className="mono">
+                            {candidate.output.siteEvidenceLocator.sourceSegmentId}
+                          </dd>
+                        </div>
+                      )}
                       <div className="rv-field">
                         <dt>模型置信度</dt>
                         <dd className="mono">{candidate.output.modelConfidence.toFixed(2)}</dd>
@@ -689,25 +708,34 @@ export function CalibrationValidationList({
           <dd>已登记确定性校验策略</dd>
         </div>
       </dl>
+      {validation.rationale && <p>{validation.rationale}</p>}
       {validation.operations.length === 0 ? (
         <p className="rv-muted">该建议没有登记确定性校验项。</p>
       ) : (
         <ul className="rv-calibration-items">
-          {validation.operations.map((operation, index) => (
-            <li
-              key={`${String(operation.operation)}-${index}`}
-              className="rv-calibration-item"
-              data-review-calibration-item="true"
-            >
-              <span className="mono">{String(operation.operation)}</span>{" "}
-              <StatusTag tone={operation.valid ? "success" : "failed"}>
-                {operation.valid ? "通过" : "拒绝"}
-              </StatusTag>
-              {operation.reasonCode === undefined ? null : (
-                <span className="mono rv-muted">{operation.reasonCode}</span>
-              )}
-            </li>
-          ))}
+          {validation.operations.map((operation, index) => {
+            const parsed = CalibrationChangeSummaryV1Schema.safeParse(operation.operation);
+            const description = parsed.success
+              ? calibrationOperationSummary(parsed.data).detail
+              : typeof operation.operation === "string"
+                ? operation.operation
+                : "校验项";
+            return (
+              <li
+                key={`${description}-${index}`}
+                className="rv-calibration-item"
+                data-review-calibration-item="true"
+              >
+                <span>{description}</span>{" "}
+                <StatusTag tone={operation.valid ? "success" : "failed"}>
+                  {operation.valid ? "通过" : "拒绝"}
+                </StatusTag>
+                {operation.reasonCode === undefined ? null : (
+                  <span className="mono rv-muted">{operation.reasonCode}</span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       <p className="rv-muted" data-review-calibration-decision="whole-suggestion">
@@ -919,6 +947,69 @@ function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyCon
  * 统一复核正文：同一页面承载各复核类型。
  * 识别补上候选／证据与六分支，校准补上逐项只读校验，其余类型只按自身决定集合呈现。
  */
+function KnowledgeRevisionPreview({ targetRef }: { readonly targetRef: KindRef }) {
+  const { state, retry } = usePageQuery(
+    (projectId, signal) => readKnowledgeRevision(projectId, targetRef, signal),
+    [targetRef.reference.entityId, targetRef.reference.versionId],
+  );
+  return (
+    <PageStateView state={state} title="草案正文" onRetry={retry}>
+      {({ body, revisionRef, evidenceReferences }) => (
+        <Card
+          title={`${definitionTypeLabel(body.definitionType)} · 版本 ${revisionRef.reference.versionId}`}
+        >
+          {body.definitionType === "process-model" ? (
+            <ProcessModelContent
+              nodes={body.nodes}
+              dependencyEdges={body.dependencyEdges}
+              subjectRef={revisionRef}
+              explicit={false}
+              nodeId={null}
+            />
+          ) : body.definitionType === "risk-mechanism" ? (
+            <MechanismItems
+              mechanisms={body.mechanisms}
+              processModelRef={body.processModelReleaseRef}
+            />
+          ) : body.definitionType === "structured-scoring-rule" ||
+            body.definitionType === "applicable-rule-set" ? (
+            <RuleBody body={body} />
+          ) : body.definitionType === "standard-library" ? (
+            <ul>
+              {body.entries.map((entry) => (
+                <li key={entry.entryId}>
+                  {entry.standardIdentity} {entry.clauseRefs.join("、")} {entry.retrievalText}
+                </li>
+              ))}
+            </ul>
+          ) : body.definitionType === "case-library" ? (
+            <ul>
+              {body.entries.map((entry) => (
+                <li key={entry.entryId}>
+                  {entry.events.join("、")} · {entry.outcomes.join("、")}
+                </li>
+              ))}
+            </ul>
+          ) : body.definitionType === "risk-matrix" ? (
+            <MatrixGrid matrix={body.matrix} />
+          ) : body.definitionType === "measure-library" ? (
+            <MeasureDetail measures={body.measures} />
+          ) : (
+            <ConfigurationBody body={body} />
+          )}
+          {evidenceReferences.map((ref, index) => (
+            <EvidenceLink
+              key={index}
+              segmentId={ref.sourceSegmentId}
+              sourceVersionRef={ref.sourceVersionRef}
+            />
+          ))}
+        </Card>
+      )}
+    </PageStateView>
+  );
+}
+
 function ReviewTaskBodyContent({
   taskRef,
   detail,
@@ -932,6 +1023,10 @@ function ReviewTaskBodyContent({
 }) {
   return (
     <div className="rv-stack" data-review-body="v1" data-review-type={detail.reviewType}>
+      {detail.reviewType === "knowledge-revision" &&
+        detail.targetRef.kind === "knowledge-revision" && (
+          <KnowledgeRevisionPreview targetRef={detail.targetRef} />
+        )}
       <ReviewTaskFactsCard detail={detail} />
 
       {detail.reviewType === "identification-group" ? (

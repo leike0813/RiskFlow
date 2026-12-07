@@ -190,9 +190,7 @@ export const createDeploymentSiteContextReaderV1 = (input: {
         context.siteContextRef.versionId !== request.siteContextRef.versionId ||
         Date.parse(context.observedAt) > Date.parse(request.requestedAt) ||
         !request.authorization.spatialScopeRefs.some(
-          (scope) =>
-            scope.reference.entityId === context.spatialScopeRef.reference.entityId &&
-            scope.reference.versionId === context.spatialScopeRef.reference.versionId,
+          (scope) => scope.reference.entityId === context.spatialScopeRef.reference.entityId,
         )
       )
         return undefined;

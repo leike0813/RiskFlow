@@ -265,6 +265,23 @@ describe("C21 retrieval review model step", () => {
     const loadModelInput = vi.fn(async () => modelInput);
     const stepOptions = { policy, loadModelInput, persistArtifact: persistArtifact as never };
     const step = await renderRetrievalReviewModelStep(stepOptions, task, {});
+    const resupplement = {
+      kind: "bounded-hybrid-resupplement",
+      candidateSetRef: task.envelope.frozenInputRef,
+      supplementIntentCode: policy.allowedSupplementIntentCodes[0],
+      anchorEntryIds: ["member-1"],
+    };
+    expect(step.outputSchema.safeParse(resupplement).success).toBe(true);
+    expect(step.outputSchema.safeParse({ ...resupplement, pool: "reference" }).success).toBe(false);
+    const pooled = await renderRetrievalReviewModelStep({
+      ...stepOptions,
+      loadModelInput: async () => ({
+        ...modelInput,
+        candidateSet: { ...modelInput.candidateSet, poolLimits: { standard: 1, mechanism: 1, reference: 1 } },
+      }),
+    }, task);
+    expect(pooled.outputSchema.safeParse(resupplement).success).toBe(false);
+    expect(pooled.outputSchema.safeParse({ ...resupplement, pool: "reference" }).success).toBe(true);
     expect(step.maxOutputTokens).toBe(policy.modelMaxOutputTokens);
     expect(step.domainTool).toBeUndefined();
     expect(step.messages).toHaveLength(2);

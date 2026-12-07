@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
@@ -82,9 +83,9 @@ export function preparePublicImport(
     files.some(sourceFileIssueV1)
   )
     throw new Error("INVALID_UPLOAD_FILES");
-  const batchId = `material-import-${crypto.randomUUID()}`;
+  const batchId = `material-import-${randomId()}`;
   const targets = files.map((file) => ({
-    itemId: `file-${crypto.randomUUID()}`,
+    itemId: `file-${randomId()}`,
     fileName: file.name,
     mediaType: sourceFileMediaTypeV1(file.name)!,
     byteLength: file.size,
@@ -1715,7 +1716,7 @@ export default function MaterialLibraryPage() {
                   createPlan={() => {
                     const command = prepareMaterialAdoptionCommand(selector.projectId!, {
                       kind: "adopt",
-                      adoptionId: `adoption-${crypto.randomUUID()}`,
+                      adoptionId: `adoption-${randomId()}`,
                       expectedRevision: 0,
                       publicationRef: material.publication!.publicationRef,
                       spatialScopeRefs: adoptionScopes.map((item) =>

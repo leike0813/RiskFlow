@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
@@ -240,7 +241,7 @@ export default function WarningTaskPage() {
   }, [closeContext]);
   const closeIdentity = JSON.stringify([closeContext, closeReason]);
   if (closeCommand.current.identity !== closeIdentity) {
-    closeCommand.current = { identity: closeIdentity, id: crypto.randomUUID() };
+    closeCommand.current = { identity: closeIdentity, id: randomId() };
   }
 
   const selectTab = (tab: ResponseRelationKind): void => {

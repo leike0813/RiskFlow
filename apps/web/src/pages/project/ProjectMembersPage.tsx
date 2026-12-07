@@ -1,3 +1,4 @@
+import { randomId } from "../../shared/randomId.js";
 import { useEffect, useState } from "react";
 
 import { Card } from "../../components/Card";
@@ -108,7 +109,7 @@ const kindScopeRef = (ref: {
 });
 
 /** 新建空间身份只在表单生成一次；追加成功后重新生成，重试沿用同一身份。 */
-const newScopeId = (): string => `spatial-scope-${globalThis.crypto.randomUUID()}`;
+const newScopeId = (): string => `spatial-scope-${randomId()}`;
 
 export default function ProjectMembersPage() {
   const { selector } = useEngineering();

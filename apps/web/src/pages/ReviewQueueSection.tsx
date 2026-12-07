@@ -29,6 +29,7 @@ import {
   type ReviewDecisionOption,
 } from "./ReviewDetailPage";
 import { REVIEW_TYPE_LABEL } from "./identificationShared";
+import { definitionTypeLabel } from "./knowledgeShared";
 import "./ReviewQueueSection.css";
 
 /**
@@ -48,6 +49,9 @@ const taskEntityId = (item: ReviewQueueItemView) =>
 
 const taskVersionId = (item: ReviewQueueItemView) =>
   item.reviewTaskRef.reviewTaskRef.reference.versionId;
+
+const taskKey = (item: ReviewQueueItemView) =>
+  JSON.stringify(item.reviewTaskRef.reviewTaskRef.reference);
 
 interface DecisionOutcome {
   readonly entityId: string;
@@ -183,7 +187,7 @@ export default function ReviewQueueSection() {
       render: (row) => {
         const item = row as unknown as ReviewQueueItemView;
         if (item.status !== "pending" || item.stale) return null;
-        const id = taskEntityId(item);
+        const id = taskKey(item);
         return (
           <input
             type="checkbox"
@@ -197,7 +201,7 @@ export default function ReviewQueueSection() {
                 return next;
               })
             }
-            aria-label={`选择 ${id}`}
+            aria-label={`选择 ${taskEntityId(item)}`}
           />
         );
       },
@@ -211,8 +215,15 @@ export default function ReviewQueueSection() {
         return (
           <span className="rq-target">
             <span className="rq-task-title">
-              {REVIEW_TYPE_LABEL[item.reviewTaskRef.reviewType] ?? "复核类型未登记"}
+              {item.knowledgeDefinitionType
+                ? definitionTypeLabel(item.knowledgeDefinitionType)
+                : (REVIEW_TYPE_LABEL[item.reviewTaskRef.reviewType] ?? "复核类型未登记")}
             </span>
+            {item.knowledgeDefinitionType && (
+              <span className="rq-target-id">
+                版本 {item.reviewTaskRef.targetRef.reference.versionId}
+              </span>
+            )}
             <span className="rq-target-id">{item.submittedAt}</span>
           </span>
         );
@@ -458,12 +469,11 @@ export default function ReviewQueueSection() {
         onRetry={retry}
       >
         {(page) => {
-          const pendingActionable = page.items.filter(
+          const items = [...new Map(page.items.map((item) => [taskKey(item), item])).values()];
+          const pendingActionable = items.filter(
             (item) => item.status === "pending" && !item.stale,
           );
-          const selectedItems = pendingActionable.filter((item) =>
-            selected.has(taskEntityId(item)),
-          );
+          const selectedItems = pendingActionable.filter((item) => selected.has(taskKey(item)));
           const batchApprovable =
             selectedItems.length > 0 &&
             selectedItems.every(
@@ -474,8 +484,8 @@ export default function ReviewQueueSection() {
               title="复核任务"
               extra={
                 <span>
-                  待决定 {page.items.filter((item) => item.status === "pending").length} 项 · 本页{" "}
-                  {page.items.length} 项
+                  待决定 {items.filter((item) => item.status === "pending").length} 项 · 本页{" "}
+                  {items.length} 项
                 </span>
               }
             >
@@ -495,9 +505,7 @@ export default function ReviewQueueSection() {
                     <button
                       type="button"
                       className="rq-link-btn"
-                      onClick={() =>
-                        setSelected(new Set(pendingActionable.map((item) => taskEntityId(item))))
-                      }
+                      onClick={() => setSelected(new Set(pendingActionable.map(taskKey)))}
                     >
                       全选可决定
                     </button>
@@ -616,13 +624,13 @@ export default function ReviewQueueSection() {
                 )}
               </div>
 
-              {page.items.length === 0 ? (
+              {items.length === 0 ? (
                 <div className="rq-target-id">当前筛选下暂无复核任务</div>
               ) : (
-                <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+                <DataTable columns={columns} rows={items.map((item) => ({ ...item }))} />
               )}
               <TechnicalDetails
-                items={page.items.flatMap((item, index) => [
+                items={items.flatMap((item, index) => [
                   {
                     label: `复核任务 ${index + 1}`,
                     value: `${taskEntityId(item)}@${taskVersionId(item)}`,

@@ -71,6 +71,11 @@ import type {
 } from "@riskflow/core/engineering-data/context-source";
 import type { DomainEventV1 } from "@riskflow/contracts/events";
 import {
+  MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2,
+  MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2,
+  type IdentificationSiteEvidenceReaderV2,
+} from "@riskflow/core/identification/context";
+import {
   AgentTaskRefV1Schema,
   ContentArtifactRefV1Schema as ContractCandidateArtifactRefV1Schema,
   ContentArtifactRefV1Schema,
@@ -594,10 +599,10 @@ const excludedSegmentsFor = (result: DataCleaningResultV1): ReadonlySet<string> 
 
 const retainedSegmentsFor = (
   result: DataCleaningResultV1,
-  sourceVersionRef: { readonly reference: { readonly entityId: string } },
+  sourceVersionRef: SourceVersionRefV1,
 ): readonly string[] =>
   result.inputs.find(
-    (input) => input.sourceVersionRef?.reference.entityId === sourceVersionRef.reference.entityId,
+    (input) => input.sourceVersionRef && versionedEquals(input.sourceVersionRef, sourceVersionRef),
   )?.retainedSegmentIds ?? [];
 
 /**
@@ -812,14 +817,14 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       const member = manifest.documents.find((document) =>
         versionedEquals(document.sourceVersionRef, { reference: evidence.sourceVersion }),
       );
+      const sourceIndex = preparation.snapshot.sourceVersionRefs.findIndex((ref) =>
+        versionedEquals(ref, { reference: evidence.sourceVersion }),
+      );
+      const segmentSet = preparation.snapshot.includedSourceSegmentSetRefs[sourceIndex];
       if (
         member === undefined ||
-        !preparation.snapshot.sourceVersionRefs.some((ref) =>
-          versionedEquals(ref, member.sourceVersionRef),
-        ) ||
-        !preparation.snapshot.includedSourceSegmentSetRefs.some((ref) =>
-          versionedEquals(ref, member.sourceSegmentSetRef),
-        ) ||
+        segmentSet === undefined ||
+        !versionedEquals(segmentSet, member.sourceSegmentSetRef) ||
         !retainedSegmentsFor(preparation.result, member.sourceVersionRef).includes(
           evidence.locator.sourceSegmentId,
         )
@@ -863,6 +868,77 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
     }
     return texts;
   }
+
+  readonly readSiteEvidence: IdentificationSiteEvidenceReaderV2 = async (input) => {
+    const preparation = await this.readExactPreparation({
+      ...input,
+      requestId: `${input.requestId}:preparation`,
+    });
+    if (preparation.kind === "error") return { kind: "failed", error: preparation.error };
+
+    const { workItem } = input;
+    const references = preparation.snapshot.sourceVersionRefs
+      .flatMap((source, index) => {
+        const segmentSet = preparation.snapshot.includedSourceSegmentSetRefs[index];
+        if (
+          segmentSet === undefined ||
+          !workItem.sourceVersionRefs.some((ref) => versionedEquals(ref, source)) ||
+          !workItem.sourceSegmentSetRefs?.some((ref) => versionedEquals(ref, segmentSet))
+        )
+          return [];
+        return retainedSegmentsFor(preparation.result, source)
+          .slice(0, 8)
+          .map((sourceSegmentId) => ({
+            locator: { sourceSegmentId },
+            sourceVersion: source.reference,
+          }));
+      })
+      .slice(0, MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2);
+    if (references.length === 0) return { kind: "succeeded", evidence: [] };
+
+    try {
+      const authorization = await this.#authorize({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        invocationId: input.requestId,
+        branch: SOURCE_SEGMENTS_BRANCH,
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: workItem.spatialScopeRefs,
+        requestedSourceVersionRefs: workItem.sourceVersionRefs,
+      });
+      const blocksBySegment = await this.#readRetainedTextBlocks(
+        { ...input, authorization },
+        preparation,
+        references,
+      );
+      return {
+        kind: "succeeded",
+        evidence: references.flatMap((evidence, index) => {
+          const text = blocksBySegment[index]!.map((block) => block.text)
+            .join("\n")
+            .trim()
+            .slice(0, MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2);
+          return text ? [{ evidence, text }] : [];
+        }),
+      };
+    } catch (error) {
+      if (error instanceof IdentificationKnowledgeModuleError)
+        return { kind: "failed", error: error.error };
+      if (
+        error instanceof AccessServiceError ||
+        (error as { code?: string })?.code === "ARTIFACT_ACCESS_DENIED"
+      )
+        return {
+          kind: "failed",
+          error: moduleError({
+            code: "AUTHORIZATION_DENIED",
+            branch: SOURCE_SEGMENTS_BRANCH,
+            causalRunId: input.requestId,
+          }),
+        };
+      throw error;
+    }
+  };
 
   async readExactPreparation(input: {
     readonly taskRef?: AgentTaskRefV1;

@@ -716,6 +716,7 @@ describe("C22 RI-S57 model runtime", () => {
     expect(repairMessage.attempt).toBe(1);
     expect(repairMessage.failures).toEqual(repair.failures);
     expect(repairMessage.requiredCandidateCount).toBe(count);
+    expect(JSON.parse(request.messages[1]!.content).maxCandidates).toBe(count);
     expect(repairMessage.parentCandidates).toEqual(
       parents.map(({ candidateId, candidateVersion, output }) => ({
         candidateId,
@@ -911,20 +912,14 @@ describe("C22 RI-S57 model runtime", () => {
         }) as ModelGatewayPortV1["embed"],
       });
 
+      const parents = withParent
+        ? ["validated-candidates-a", "validated-candidates-b"].map((id) => ({
+            kind: "content-artifact" as const,
+            reference: versionRef(id, `sha256:${sha(id)}`),
+          }))
+        : [];
       const embeddingRequest: RiskCandidateEmbeddingRequestV1 = {
-        ...(withParent
-          ? {
-              parentArtifactRefs: [
-                {
-                  kind: "content-artifact" as const,
-                  reference: versionRef(
-                    "validated-candidates",
-                    `sha256:${sha("validated-candidates")}`,
-                  ),
-                },
-              ],
-            }
-          : {}),
+        parentArtifactRefs: [...parents].reverse(),
         projectId: PROJECT,
         actorId: ACTOR,
         invocationId: "identification-run-1:embed",
@@ -943,7 +938,7 @@ describe("C22 RI-S57 model runtime", () => {
 
       expect(requests).toHaveLength(1);
       expect(requests[0]!.texts).toEqual(texts);
-      expect(requests[0]!.parentArtifactRefs).toEqual(embeddingRequest.parentArtifactRefs ?? []);
+      expect(requests[0]!.parentArtifactRefs).toEqual(parents);
       expect(requests[0]!.modelDeploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
       expect(requests[0]!.requiredCapability).toBe("risk-identification.finalize");
       expect(
@@ -962,7 +957,7 @@ describe("C22 RI-S57 model runtime", () => {
 
       expect(artifactStore.puts).toHaveLength(1);
       const put = artifactStore.puts[0]!;
-      expect(put.command.parentArtifactRefs).toEqual(embeddingRequest.parentArtifactRefs ?? []);
+      expect(put.command.parentArtifactRefs).toEqual(parents);
       expect(put.command.purposeCode).toBe(
         RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.riskEventVector,
       );

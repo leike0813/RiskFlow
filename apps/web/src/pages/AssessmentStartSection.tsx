@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -89,11 +90,7 @@ const displayRegisteredAt = (value: string): string =>
 const referenceText = (reference: { readonly entityId: string; readonly versionId: string }) =>
   `${reference.entityId} · ${reference.versionId}`;
 
-/** 命令身份候选：控件不支持 `crypto.randomUUID` 时退回时间戳随机串。 */
-const newCommandId = (): string =>
-  globalThis.crypto?.randomUUID !== undefined
-    ? globalThis.crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const newCommandId = randomId;
 
 /** 引用去重键：同实体不同版本不合并；目录条目的种类引用与契约引用共用。 */
 const referenceKey = (reference: ContractReferenceV1 | KindRef): string =>

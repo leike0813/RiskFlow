@@ -1221,6 +1221,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const completedStages = new Set<IdentificationRunStageV1>();
     const agentTaskRefs = new Map<string, AgentTaskRefV1>();
     const reviewTaskRefs = new Map<string, ReviewTaskRefV1>();
+    const workItemFailures = new Map<
+      string,
+      Pick<RiskIdentificationWorkItemCoverageV1, "failureStage" | "failureCode">
+    >();
     for (const raw of runRows) {
       if (raw.result_kind !== "stage-result") continue;
       const row = this.#graphRow(raw);
@@ -1243,6 +1247,20 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         for (const ref of stageResult.agentTaskRefs) {
           agentTaskRefs.set(refKey(ref.reference), ref);
         }
+        for (const ref of stageResult.failedWorkItemRefs) {
+          const key = refKey(ref.reference);
+          if (!workItemFailures.has(key)) {
+            workItemFailures.set(key, {
+              failureStage: stageResult.stage,
+              ...(stageResult.failure && {
+                failureCode:
+                  stageResult.failure.code === "BUSINESS_BLOCKED"
+                    ? stageResult.failure.blockerKind
+                    : stageResult.failure.code,
+              }),
+            });
+          }
+        }
       }
       if (stageResult.stage === "I5" || stageResult.stage === "I7") {
         for (const ref of stageResult.reviewTaskRefs) {
@@ -1253,7 +1271,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
     const stageEntries: RiskIdentificationRunStageEntryV1[] = [];
     for (const stage of IDENTIFICATION_STAGE_ORDER_V1) {
-      if (completedStages.has(stage)) {
+      if (
+        completedStages.has(stage) &&
+        (stage !== runState.stage || runState.lastErrorRef === undefined)
+      ) {
         stageEntries.push({ stage, status: "completed" });
         continue;
       }
@@ -1309,6 +1330,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         processNodeId: item.nodeId,
         ...(processNodeName === undefined ? {} : { processNodeName }),
         status: workItemStatus.get(refKey(item.workItemRef.reference)) ?? "pending",
+        ...workItemFailures.get(refKey(item.workItemRef.reference)),
       };
     });
 

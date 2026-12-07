@@ -71,7 +71,7 @@ export default function MechanismLibraryPage() {
   );
 }
 
-function MechanismItems({
+export function MechanismItems({
   mechanisms,
   processModelRef,
 }: {
@@ -80,7 +80,11 @@ function MechanismItems({
 }) {
   const model = usePageQuery(
     async (projectId, signal) => {
-      const release = await readKnowledgeRelease(projectId, processModelRef, signal);
+      const release = await readKnowledgeRelease(
+        projectId,
+        { kind: "knowledge-release", reference: processModelRef.reference },
+        signal,
+      );
       return release.body.definitionType === "process-model" ? release.body.nodes : [];
     },
     [processModelRef.reference.entityId, processModelRef.reference.versionId],
@@ -101,7 +105,7 @@ function MechanismItems({
           key={item.mechanismId}
           mechanism={item}
           processNames={item.nodeIds.map(
-            (id) => nodes.find((node) => node.nodeId === id)?.processKind ?? "工序名称未登记",
+            (id) => nodes.find((node) => node.nodeId === id)?.processKind ?? id,
           )}
         />
       ))}

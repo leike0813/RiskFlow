@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
@@ -24,6 +25,7 @@ import {
 } from "../api/operations";
 import {
   AssessmentRunResults,
+  AssessmentEvidenceCoverage,
   AssessmentWaitingFields,
   FieldCard,
   FieldRow,
@@ -255,7 +257,39 @@ export default function AssessmentRunPage() {
                   </dl>
                 </Card>
 
-                <AssessmentRunResults run={value} />
+                {value.partialAssessment === undefined ? (
+                  <AssessmentRunResults run={value} />
+                ) : (
+                  <Card title="部分评分 · 未定级">
+                    <dl>
+                      <FieldRow label="发生可能性 P">
+                        {value.partialAssessment.likelihoodScore ?? "缺少评分依据"}
+                      </FieldRow>
+                      <FieldRow label="后果严重性 C">
+                        {value.partialAssessment.consequenceScore ?? "缺少评分依据"}
+                      </FieldRow>
+                      {value.partialAssessment.scoredIndicators.map((item) => (
+                        <FieldRow
+                          key={item.indicatorId}
+                          label={item.indicatorName ?? item.indicatorId}
+                        >
+                          基础分 {item.baseScore}，计入 {item.weightedScore}
+                        </FieldRow>
+                      ))}
+                    </dl>
+                    <AssessmentEvidenceCoverage coverage={value.partialAssessment.coverage} />
+                    {value.partialAssessment.triggerIndicators.length > 0 && (
+                      <dl>
+                        {value.partialAssessment.triggerIndicators.map((item) => (
+                          <FieldRow key={item.indicatorItem} label={item.triggerType}>
+                            {item.indicatorItem}
+                            {item.actualValue === undefined ? "" : `（${item.actualValue}）`}
+                          </FieldRow>
+                        ))}
+                      </dl>
+                    )}
+                  </Card>
+                )}
 
                 <Card simpleDisclosure title="阶段轨迹" style={{ marginTop: 16 }}>
                   {value.stages.length === 0 ? (
@@ -449,7 +483,7 @@ export default function AssessmentRunPage() {
                             throw clientError("CONTRACT_INVALID");
                           const key = intent;
                           if (resumeCommand.current.key !== key)
-                            resumeCommand.current = { key, commandId: crypto.randomUUID() };
+                            resumeCommand.current = { key, commandId: randomId() };
                           const request = prepareAssessmentPreparationResume(scope.projectId, {
                             commandId: resumeCommand.current.commandId,
                             run: value,

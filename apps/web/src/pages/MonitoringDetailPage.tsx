@@ -22,6 +22,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { TrendLine } from "../charts/TrendLine";
 import { C09_CLIENT_V1 } from "../api/http";
+import { materialDocumentPath } from "../api/materials";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   listMonitoringSeries,
@@ -40,12 +41,14 @@ import {
 } from "../api/engineeringWorkspace";
 import {
   listMonitoringSamples,
+  listMonitoringSeriesObservations,
   listMonitoringPolicies,
   prepareFreezeMonitoringSnapshotCommand,
   prepareRegisterMonitoringPolicyCommand,
   sendMonitoringWorkspaceCommand,
   type MonitoringSamplePositionV1,
   type MonitoringSampleView,
+  type MonitoringSeriesObservationView,
   type PreparedMonitoringWorkspaceCommandV1,
 } from "../api/monitoringWorkspace";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
@@ -72,6 +75,165 @@ const FEATURE_LABEL: Record<string, string> = {
   dominantFrequency: "主频",
   anomalyScore: "异常评分",
 };
+
+function SeriesObservationTrend({
+  seriesRef,
+  unit,
+  onOpenBatch,
+}: {
+  seriesRef: MonitoringSeriesRefV1;
+  unit: string;
+  onOpenBatch: (ref: MonitoringBatchRefV1) => void;
+}) {
+  const [before, setBefore] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const observations = usePageQuery(
+    (projectId, signal) => listMonitoringSeriesObservations(projectId, seriesRef, before, signal),
+    [seriesRef.reference.entityId, seriesRef.reference.versionId, before],
+  );
+  const selected: MonitoringSeriesObservationView | undefined =
+    observations.state.kind === "ready"
+      ? observations.state.value.items.find(
+          (item) => item.sampleVersionRef.reference.entityId === selectedId,
+        )
+      : undefined;
+  return (
+    <Card title={`实测趋势（${unit}）`}>
+      <PageStateView state={observations.state} title="跨批次实际观测" onRetry={observations.retry}>
+        {({ items, nextBefore, conflictingTimes = [] }) => {
+          const timeline = [
+            ...items.map((item) => ({
+              sampledAt: item.sampledAt,
+              value: item.canonicalValue,
+              sampleId: item.sampleVersionRef.reference.entityId,
+            })),
+            ...conflictingTimes.map((sampledAt) => ({
+              sampledAt,
+              value: NaN,
+              sampleId: undefined,
+            })),
+          ].sort((a, b) => Date.parse(a.sampledAt) - Date.parse(b.sampledAt));
+          return (
+            <>
+              {items.length > 0 ? (
+                <TrendLine
+                  height={240}
+                  points={timeline.map((item) => ({
+                    date: new Date(item.sampledAt).toLocaleString("zh-CN", { hour12: false }),
+                    value: item.value,
+                  }))}
+                  onPointClick={(index) => setSelectedId(timeline[index]?.sampleId)}
+                />
+              ) : (
+                <Empty description="暂无可用观测" />
+              )}
+              {conflictingTimes.length > 0 && (
+                <details>
+                  <summary>{conflictingTimes.length} 个时刻有冲突读数</summary>
+                  <ul>
+                    {conflictingTimes.map((time) => (
+                      <li key={time}>{new Date(time).toLocaleString("zh-CN")}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <Space wrap>
+                <Select
+                  aria-label="查看观测明细"
+                  placeholder="查看观测明细"
+                  value={selectedId}
+                  disabled={items.length === 0}
+                  options={items.map((item) => ({
+                    value: item.sampleVersionRef.reference.entityId,
+                    label: `${new Date(item.sampledAt).toLocaleString("zh-CN")} · ${item.canonicalValue} ${item.canonicalUnit}`,
+                  }))}
+                  onChange={setSelectedId}
+                />
+                <Button
+                  disabled={before === undefined}
+                  onClick={() => {
+                    setSelectedId(undefined);
+                    setBefore(undefined);
+                  }}
+                >
+                  最新观测
+                </Button>
+                <Button
+                  disabled={nextBefore === undefined}
+                  onClick={() => {
+                    setSelectedId(undefined);
+                    setBefore(nextBefore);
+                  }}
+                >
+                  更早观测
+                </Button>
+              </Space>
+            </>
+          );
+        }}
+      </PageStateView>
+      <Drawer
+        title="观测明细"
+        open={selected !== undefined}
+        onClose={() => setSelectedId(undefined)}
+      >
+        {selected && (
+          <>
+            <dl>
+              <dt>规范值</dt>
+              <dd>
+                {selected.canonicalValue} {selected.canonicalUnit}
+              </dd>
+              <dt>原值</dt>
+              <dd>
+                {selected.sourceProvenance?.original.value ?? selected.value}{" "}
+                {selected.sourceProvenance?.original.unit ?? selected.unit}
+              </dd>
+              <dt>观测时间</dt>
+              <dd>{selected.sampledAt}</dd>
+              <dt>来源可用时间</dt>
+              <dd>{selected.sourceMetadata?.availableAt ?? "未登记"}</dd>
+            </dl>
+            <Space wrap>
+              {selected.evidenceReferences.map((ref, index) =>
+                !("kind" in ref) ? (
+                  <EvidenceLink
+                    key={index}
+                    segmentId={ref.locator.sourceSegmentId}
+                    sourceVersionRef={ref.sourceVersion}
+                  />
+                ) : ref.kind === "file" ? (
+                  <a
+                    key={index}
+                    href={materialDocumentPath(
+                      ref.originalRef.reference.entityId,
+                      ref.originalRef.reference.versionId,
+                      { kind: "original" },
+                    )}
+                  >
+                    原件 · {ref.locator.sourceSegmentId}
+                  </a>
+                ) : (
+                  <span key={index}>
+                    {ref.kind === "project-rule-clause" ? ref.clauseId : ref.recordKey}
+                  </span>
+                ),
+              )}
+              <Button
+                onClick={() => {
+                  onOpenBatch(selected.monitoringBatchRef);
+                  setSelectedId(undefined);
+                }}
+              >
+                查看批次与历史样本
+              </Button>
+            </Space>
+          </>
+        )}
+      </Drawer>
+    </Card>
+  );
+}
 
 /**
  * 目录行来自受控读取，但表格行是 `Record<string, unknown>`；
@@ -169,7 +331,8 @@ type MonitoringSnapshotSelection =
     };
 
 type PolicyFieldKey = keyof MonitoringCalculationSettingsV1;
-type PolicyDraft = Record<PolicyFieldKey, string>;
+type PolicyDraft = Record<Exclude<PolicyFieldKey, "maxObservationAgeMs">, string> &
+  Partial<Record<"maxObservationAgeMs", string>>;
 export type MonitoringPolicyDraftV1 = PolicyDraft;
 type MonitoringPolicyView = Readonly<{
   policyRef: { readonly entityId: string; readonly versionId: string };
@@ -189,8 +352,15 @@ const POLICY_FIELDS: readonly Readonly<{
   key: PolicyFieldKey;
   label: string;
   hint: string;
+  optional?: boolean;
 }>[] = [
   { key: "windowDurationMs", label: "窗口时长（毫秒）", hint: "正整数" },
+  {
+    key: "maxObservationAgeMs",
+    label: "观测有效时限（毫秒）",
+    hint: "留空时按窗口时长",
+    optional: true,
+  },
   { key: "intervalMs", label: "采样间隔（毫秒）", hint: "正整数" },
   { key: "maxInterpolationGapMs", label: "最大插值间隔（毫秒）", hint: "非负整数" },
   { key: "slopeWindowSize", label: "斜率窗口样本数", hint: "整数，至少 2" },
@@ -217,11 +387,12 @@ const formatSampleNumber = (value: number): string =>
 export const parseMonitoringPolicyDraft = (draft: MonitoringPolicyDraftV1): PolicyParse => {
   const errors: string[] = [];
   const candidate = Object.fromEntries(
-    POLICY_FIELDS.map((field) => {
-      const raw = draft[field.key].trim();
+    POLICY_FIELDS.flatMap((field) => {
+      const raw = draft[field.key]?.trim() ?? "";
+      if (raw === "" && field.optional) return [];
       const value = Number(raw);
       if (raw === "" || !Number.isFinite(value)) errors.push("请填写有效的“" + field.label + "”。");
-      return [field.key, value];
+      return [[field.key, value]];
     }),
   );
   if (errors.length > 0) return { ok: false, errors };
@@ -661,6 +832,18 @@ function MonitoringDetailView() {
                   </div>
 
                   <Card title="当前知识阈值">{renderThreshold()}</Card>
+                  {exactSeriesRef && (
+                    <SeriesObservationTrend
+                      key={detailKey}
+                      seriesRef={exactSeriesRef}
+                      unit={facts.canonicalUnit}
+                      onOpenBatch={(batch) => {
+                        setSampleBatchRef(batch);
+                        setSampleAfter(undefined);
+                        setSampleHistory([]);
+                      }}
+                    />
+                  )}
 
                   <Card
                     title="计算策略与快照生成"
@@ -710,6 +893,13 @@ function MonitoringDetailView() {
                                   " / " +
                                   policy.settings.intervalMs +
                                   " 毫秒",
+                              },
+                              {
+                                title: "观测有效时限",
+                                key: "maxObservationAgeMs",
+                                render: (_value, policy) =>
+                                  (policy.settings.maxObservationAgeMs ??
+                                    policy.settings.windowDurationMs) + " 毫秒",
                               },
                               {
                                 title: "覆盖率下限",
@@ -1393,10 +1583,13 @@ function MonitoringDetailView() {
           <div className="pjmon-policy-fields">
             {POLICY_FIELDS.map((field) => (
               <label className="pjmon-field" key={field.key}>
-                <span>{field.label} *</span>
+                <span>
+                  {field.label}
+                  {field.optional ? "" : " *"}
+                </span>
                 <Input
                   inputMode="decimal"
-                  value={policyDraft[field.key]}
+                  value={policyDraft[field.key] ?? ""}
                   onChange={(event) => {
                     setPolicyDraft((current) => ({
                       ...current,

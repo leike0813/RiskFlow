@@ -180,6 +180,7 @@ export interface IdentificationGraphRunContextV1 {
   readonly graphVersion: VersionReference;
   readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
   readonly threadId: string;
+  readonly currentResume?: IdentificationGraphResumeCauseV1;
 }
 
 /** C04 正文端口：正文只入 C04，登记行只保存精确引用（design D-04/D-06）。 */
@@ -1944,6 +1945,7 @@ const retrievalArtifactSetOfTask = async (input: {
   readonly taskRef: AgentTaskRefV1;
 }): Promise<{
   readonly status: string;
+  readonly error?: AgentTaskSnapshotV1["state"]["error"];
   readonly retrievalArtifactSetRef:
     { readonly kind: "retrieval-artifact-set"; readonly reference: VersionReference } | undefined;
 }> => {
@@ -1952,7 +1954,7 @@ const retrievalArtifactSetOfTask = async (input: {
   const status = snapshot.state.status;
   const result = snapshot.state.resultRef;
   if (result === undefined || result.status !== "completed") {
-    return { status, retrievalArtifactSetRef: undefined };
+    return { status, error: snapshot.state.error, retrievalArtifactSetRef: undefined };
   }
   const increment = readProperty(result, "incrementRef");
   const reference = versionReferenceOf(readProperty(increment, "reference"));
@@ -1985,6 +1987,8 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
   if (workItemRef === undefined) {
     fail(contractInvalid({ stage: "I3", detailCode: "work-item-cursor-missing", occurredAt }));
   }
+  const waitingForRetrieval =
+    cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent";
   const inputSnapshotRef = state.inputSnapshotRef;
   if (inputSnapshotRef === undefined) {
     fail(contractInvalid({ stage: "I3", detailCode: "input-snapshot-missing", occurredAt }));
@@ -2012,7 +2016,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
         }
       : undefined;
   let factTask: AgentTaskSnapshotV1 | undefined;
-  if (state.ruleFactTaskRef) {
+  if (state.ruleFactTaskRef && !waitingForRetrieval) {
     factTask = await ports.agentTaskReader.getTask(state.ruleFactTaskRef);
     if (
       !factsInput ||
@@ -2056,10 +2060,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       });
     }
   }
-  if (
-    inputSnapshot?.schemaVersion === "2" &&
-    !(cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent")
-  ) {
+  if (inputSnapshot?.schemaVersion === "2" && !waitingForRetrieval) {
     if (!ports.governedRules || !state.workPlanRef)
       fail(
         graphError({
@@ -2174,7 +2175,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
     idempotencyKey: taskCommandId,
     refs,
   });
-  if (cursor.status === "waiting" && cursor.lastWaitingRef?.kind === "retrieval-review-agent") {
+  if (waitingForRetrieval) {
     const waiting = cursor.lastWaitingRef;
     const task = await ports.agentTaskReader.getTask(taskRef);
     if (
@@ -2268,7 +2269,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
     });
   }
   const retrievalArtifactSetRef = task.retrievalArtifactSetRef;
-  const failWorkItem = async (failure?: IdentificationContextError["details"]) => {
+  const failWorkItem = async (failure: IdentificationContextError["details"]) => {
     return await advance({
       ports,
       run,
@@ -2285,7 +2286,7 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
         recordedAt: occurredAt,
         stage: "I3",
         retrievalArtifactSetRefs: retrievalArtifactSetRef ? [retrievalArtifactSetRef] : [],
-        ...(failure && { failure }),
+        failure,
         agentTaskRefs: [taskRef],
         failedWorkItemRefs: [...cursor.failedWorkItemRefs, workItemRef],
       }),
@@ -2299,7 +2300,20 @@ const stageI3: StageHandlerV1 = async ({ ports, run, state }) => {
       },
     });
   };
-  if (task.status === "terminal-failure" || task.status === "cancelled") return failWorkItem();
+  if (task.status === "terminal-failure" || task.status === "cancelled")
+    return failWorkItem({
+      code: "BUSINESS_BLOCKED",
+      category: "business-blocked",
+      retryable: false,
+      stageCode: task.error?.stage ?? "identification.retrieval-review",
+      blockerKind:
+        task.error?.reasonCode ??
+        task.error?.code ??
+        (task.status === "cancelled" ? "retrieval-review-cancelled" : "retrieval-review-failed"),
+      blockerRef: taskRef,
+      causalRunId: run.runRef.reference.entityId,
+      occurredAt,
+    });
   if (retrievalArtifactSetRef === undefined) {
     fail(contractInvalid({ stage: "I3", detailCode: "retrieval-increment-missing", occurredAt }));
   }
@@ -3432,7 +3446,9 @@ export const createIdentificationGraph = (options: {
       options.ports.now().toISOString(),
     );
     const run = readRunContext({ config, occurredAt: options.ports.now().toISOString() });
-    const resumeValue: unknown = interrupt(state.waitingRef);
+    const savedResume: unknown = interrupt(state.waitingRef);
+    // 恢复命令已核对当前等待；检查点保留的尝试只用于解除中断。
+    const resumeValue = run.currentResume ?? savedResume;
     if (!isResumeValue(resumeValue)) {
       fail(
         contractInvalid({

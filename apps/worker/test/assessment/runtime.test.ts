@@ -48,7 +48,9 @@ import {
   ProjectRevisionRefV1Schema,
   ReviewDecisionRefV1Schema,
   ReviewTaskRefV1Schema,
+  ResponseRecommendationRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
+  RouteDecisionRefV1Schema,
   SpatialScopeRefV1Schema,
   StandardizedRiskRecordRefV1Schema,
   WarningResponseRecordResultV1Schema,
@@ -89,6 +91,7 @@ import {
 import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import type { RecommendationServiceV1 } from "@riskflow/core/recommendation";
 import {
+  ForecastResponseCommandV1Schema,
   ResponseDeviationFactRefV1Schema,
   ResponseDeviationFactV1Schema,
   type ResponseLifecycleServiceV1,
@@ -310,8 +313,8 @@ interface AssessmentWorldV1 {
     | "project-rule-selection-required"
     | "missing-materials"
     | "materials-registered";
-  evaluateOutcome: "succeeded" | "transient";
-  scoringPrepare: "required" | "not-required";
+  evaluateOutcome: "succeeded" | "transient" | "partial";
+  scoringPrepare: "required" | "not-required" | "optional";
   scoringTask: "waiting" | "completed" | "failed";
   scoringReview: "required" | "resolved";
   basisResolution: "succeeded" | "unavailable" | "missing-configuration";
@@ -493,10 +496,7 @@ const calibrationAgentPolicy = (): CalibrationValidationPolicyV1 =>
 const calibrationAgentTaskRefOf = (actionId: string) =>
   AgentTaskRefV1Schema.parse({
     kind: "agent-task",
-    reference: versionRef(
-      `agent-task:${CALIBRATION_AGENT_TASK_TYPE_V1}:${actionId}`,
-      digest(`agent-task:${actionId}`),
-    ),
+    reference: versionRef(`agent-task:${PROJECT_ID}:${actionId}`, digest(`agent-task:${actionId}`)),
     taskType: CALIBRATION_AGENT_TASK_TYPE_V1,
     triggerMode: "embedded",
     modelDeploymentRef: versionRef("model-deployment"),
@@ -830,10 +830,27 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
             kind: "assessment-decision-artifact",
             reference: versionRef(`decision:${versionId.slice(0, 16)}`),
           },
-          assessmentRecordRef: RiskAssessmentRecordRefV1Schema.parse({
-            kind: "risk-assessment-record",
-            reference: versionRef(`assessment-record:${versionId.slice(0, 16)}`, versionId),
-          }),
+          ...(world.evaluateOutcome === "partial"
+            ? {
+                partialAssessment: {
+                  likelihoodScore: 2,
+                  coverage: {
+                    excludedIndicators: [
+                      { indicatorId: "settlement", reason: "monitoring-series-missing" },
+                    ],
+                    provisionalIndicators: [],
+                    undeterminedThresholdIds: ["settlement-threshold"],
+                  },
+                  scoredIndicators: [],
+                  triggerIndicators: [],
+                },
+              }
+            : {
+                assessmentRecordRef: RiskAssessmentRecordRefV1Schema.parse({
+                  kind: "risk-assessment-record",
+                  reference: versionRef(`assessment-record:${versionId.slice(0, 16)}`, versionId),
+                }),
+              }),
         }),
       };
     },
@@ -847,6 +864,7 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
           kind: "succeeded",
           result: {
             kind: "prepared",
+            ...(world.scoringPrepare === "optional" ? { optional: true as const } : {}),
             contextRef: parseRef(
               ContentArtifactRefV1Schema,
               "content-artifact",
@@ -993,6 +1011,7 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
     },
   },
   calibrationAgent: {
+    canRecoverAuthorizationFailure: async () => true,
     ensureTask: async (input) => {
       world.calls.calibrationAgent.push(input);
       if (world.calibrationAgent === "failed") {
@@ -1022,7 +1041,13 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
     ensureTask: async (input): Promise<AssessmentGraphAgentOutcomeV1> => {
       world.calls.scoringAgent.push(input);
       if (world.scoringTask === "failed") {
-        return { kind: "failed", reasonCode: "assessment-scoring-agent-terminal-failure" };
+        return {
+          kind: "failed",
+          reasonCode:
+            world.scoringPrepare === "optional"
+              ? "AGENT_LOOP_GENERATION_LIMIT"
+              : "assessment-scoring-agent-terminal-failure",
+        };
       }
       const agentTaskRef = scoringTaskRefOf(input.actionId);
       if (world.scoringTask === "waiting") {
@@ -1067,6 +1092,7 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
   authorizeDownstream: async (request) =>
     AuthorizationContextV1Schema.parse({
       ...AUTHORIZATION,
+      spatialScopeRefs: request.requestedSpatialScopeRefs ?? AUTHORIZATION.spatialScopeRefs,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: versionRef(
@@ -1102,6 +1128,7 @@ interface AssessmentGraphHarnessV1 {
   readonly postgres: PostgresTestFixture;
   readonly app: PostgresRuntime;
   readonly world: AssessmentWorldV1;
+  readonly doubles: AssessmentPortDoublesV1;
   readonly access: ReturnType<typeof createAccess>;
   readonly composition: AssessmentGraphCompositionV1;
   readonly runtime: AssessmentGraphRuntimeV1;
@@ -1194,6 +1221,7 @@ const startHarness = async (): Promise<AssessmentGraphHarnessV1> => {
       postgres,
       app,
       world,
+      doubles,
       access,
       composition,
       runtime: composition.runtime,
@@ -2249,6 +2277,17 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     ).toBe(true);
   });
 
+  it("保守评分任务超预算时继续评估，空轴结果跳过等级警情后完成", async () => {
+    resetWorld({ scoringPrepare: "optional", scoringTask: "failed", evaluateOutcome: "partial" });
+    const outcome = await startSegmented(entryInputsFor("assessment-partial"), "assess");
+    expect(outcome).toMatchObject({ status: "completed", stage: "A9" });
+    expect(harness.world.calls.warningOpen).toHaveLength(0);
+    expect(harness.world.calls.evaluate.length).toBeGreaterThan(0);
+    expect(await harness.rows(outcome.runRef)).toContainEqual(
+      expect.objectContaining({ resultKind: "stage-result", stage: "A5" }),
+    );
+  });
+
   it("A3 评分任务失败：不生成评分、不评估，也不落默认分数", async () => {
     resetWorld({ scoringPrepare: "required", scoringTask: "failed" });
     const inputs = entryInputsFor("scoring-task-failed");
@@ -3088,7 +3127,125 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     expect(await harness.links(scope.runRef)).toEqual(linksBefore);
   });
 
+  it("使用已绑定子区段授权完成处置预测分段", async () => {
+    resetWorld();
+    const seed = "forecast-child";
+    const inputs = feedbackEntryInputsFor(seed);
+    const scopeRef = parseRef(SpatialScopeRefV1Schema, "spatial-scope", "forecast-child-scope");
+    const recommendationRef = parseRef(
+      ResponseRecommendationRefV1Schema,
+      "response-recommendation",
+      "forecast-recommendation",
+    );
+    const decisionRef = parseRef(RouteDecisionRefV1Schema, "route-decision", "forecast-adoption");
+    const monitoringRef = parseRef(
+      MonitoringSnapshotRefV1Schema,
+      "monitoring-snapshot",
+      "forecast-baseline",
+    );
+    const forecastPolicyRef = versionRef("forecast-policy");
+    const policy = vi.spyOn(harness.doubles.policies, "resolveForecastPolicy");
+    policy.mockResolvedValue({ kind: "resolved", forecastPolicyRef });
+    const forecast = vi.spyOn(harness.doubles.responseLifecycle, "forecastResponse");
+    forecast.mockImplementation(async (command) => {
+      const {
+        authorization,
+        payload: { binding, forecastInputSnapshotRef },
+      } = ForecastResponseCommandV1Schema.parse(command);
+      expect(authorization.spatialScopeRefs).toEqual([scopeRef]);
+      return {
+        kind: "succeeded",
+        result: {
+          outcome: {
+            schemaVersion: "1",
+            projectId: PROJECT_ID,
+            effectForecastRef: inputs.effectForecastRef,
+            responseRecommendationRef: recommendationRef,
+            routeDecisionRef: decisionRef,
+            forecastRunRef: binding.forecastRunRef,
+            forecastInputSnapshotRef,
+            frozenAssessmentBasisRef: inputs.assessmentInputSnapshotRef,
+            preActionMonitoringSnapshotRef: monitoringRef,
+            baselineAssessmentRecordRef: parseRef(
+              RiskAssessmentRecordRefV1Schema,
+              "risk-assessment-record",
+              "forecast-assessment-record",
+            ),
+            forecastPolicyRef,
+            requiredRef: versionRef("forecast-model"),
+            method: "monitoring-trend",
+            targetIndicatorId: "settlement",
+            unit: "mm",
+            horizonSteps: 1,
+            inputDigest: digest(seed),
+            availability: { kind: "unavailable", reasonCode: "monitoring-points-insufficient" },
+            spatialScopeRef: scopeRef,
+            computedBy: ACTOR_ID,
+            computedAt: TIMESTAMP,
+          },
+        },
+      };
+    });
+    try {
+      const entryMode = "forecast-response";
+      const scope = harness.scope({
+        entryMode,
+        frozenRefs: [
+          recommendationRef,
+          decisionRef,
+          monitoringRef,
+          scopeRef,
+          inputs.basisReleaseSetRef,
+          inputs.assessmentInputSnapshotRef,
+        ],
+      });
+      const outcome = await harness.runtime.start(harness.startCommand({ scope, entryMode }));
+      expect(outcome.status).toBe("completed");
+      expect(forecast).toHaveBeenCalledTimes(1);
+    } finally {
+      forecast.mockRestore();
+      policy.mockRestore();
+    }
+  });
+
   /* ------ record-response-feedback：A3 冻结 / A4 校准建议与公共偏差记录引用时序 ------ */
+
+  it("A4 授权恢复沿原冻结输入等待新的校准任务", async () => {
+    resetWorld({ calibrationAgent: "waiting" });
+    const inputs = feedbackEntryInputsFor("feedback-calibration-authorization-recovery");
+    const scope = harness.scope({
+      entryMode: "record-response-feedback",
+      frozenRefs: inputs.frozenRefs,
+    });
+    const command = harness.startCommand({ scope, entryMode: "record-response-feedback" });
+    const waiting = await harness.runtime.start(command);
+    const resumeFailed = async (previous: typeof waiting, suffix: string) => {
+      if (previous.lastWaitingRef?.kind !== "agent-task")
+        throw new Error("expected calibration task");
+      return harness.runtime.resume({
+        ...command,
+        commandId: `${command.commandId}:${suffix}`,
+        idempotencyKey: `${command.idempotencyKey}:${suffix}`,
+        issuedInvocationId: `${command.issuedInvocationId}:${suffix}`,
+        expectedRunVersionId: previous.runVersionId,
+        resumeCause: {
+          kind: "agent-task-failed",
+          agentTaskRef: previous.lastWaitingRef.agentTaskRef,
+        },
+      });
+    };
+    const authorized = await resumeFailed(waiting, "authorize");
+    const resumed = await resumeFailed(authorized, "read-frozen-scope");
+    expect(authorized.lastWaitingRef).not.toEqual(waiting.lastWaitingRef);
+    expect(resumed.lastWaitingRef).not.toEqual(authorized.lastWaitingRef);
+    expect(harness.world.calls.prepareInput).toHaveLength(1);
+    const [original, ...replacements] = harness.world.calls.calibrationAgent;
+    expect(replacements).toHaveLength(2);
+    for (const replacement of replacements) {
+      expect(replacement.frozenInputRef).toEqual(original?.frozenInputRef);
+      expect(replacement.agentPolicy).toEqual(original?.agentPolicy);
+    }
+  }, 300_000);
 
   it("A3 冻结后 A4 Agent 等待：公共偏差引用与两条链边在正式建议前均不成立", async () => {
     resetWorld({ calibrationAgent: "waiting" });

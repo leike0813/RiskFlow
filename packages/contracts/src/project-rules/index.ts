@@ -1429,6 +1429,12 @@ export const RuleFactReviewResultV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("sources"),
     sources: z.array(RuleRuntimeFactSourceV1Schema).max(50),
+    documents: z
+      .array(
+        z.strictObject({ originalRef: MaterialOriginalRefV1Schema, fileName: z.string().max(200) }),
+      )
+      .max(50)
+      .optional(),
     nextOffset: z.number().int().nonnegative().optional(),
   }),
   z.strictObject({ kind: z.literal("source"), source: RuleRuntimeFactSourceReadV1Schema }),

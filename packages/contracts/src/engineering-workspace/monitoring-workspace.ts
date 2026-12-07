@@ -190,19 +190,27 @@ export const MonitoringMeasurementTransformV1Schema = z.strictObject({
 export type MonitoringMeasurementTransformV1 = z.infer<
   typeof MonitoringMeasurementTransformV1Schema
 >;
-export const MonitoringCalculationSettingsV1Schema = z.strictObject({
-  windowDurationMs: positive,
-  intervalMs: positive,
-  maxInterpolationGapMs: z.number().int().nonnegative(),
-  slopeWindowSize: positive.min(2),
-  accelerationWindowSize: positive.min(3),
-  frequencyWindowSize: positive.min(2),
-  anomalyBaselineSize: positive,
-  anomalyScaleFloor: z.number().finite().positive(),
-  frequencyPowerFloor: z.number().finite().nonnegative(),
-  minimumCoverageRatio: z.number().min(0).max(1),
-  maxFrequencySamples: positive.max(512),
-});
+export const MonitoringCalculationSettingsV1Schema = z
+  .strictObject({
+    windowDurationMs: positive,
+    maxObservationAgeMs: z.number().int().nonnegative().optional(),
+    intervalMs: positive,
+    maxInterpolationGapMs: z.number().int().nonnegative(),
+    slopeWindowSize: positive.min(2),
+    accelerationWindowSize: positive.min(3),
+    frequencyWindowSize: positive.min(2),
+    anomalyBaselineSize: positive,
+    anomalyScaleFloor: z.number().finite().positive(),
+    frequencyPowerFloor: z.number().finite().nonnegative(),
+    minimumCoverageRatio: z.number().min(0).max(1),
+    maxFrequencySamples: positive.max(512),
+  })
+  .refine(
+    (settings) =>
+      settings.maxObservationAgeMs === undefined ||
+      settings.maxObservationAgeMs <= settings.windowDurationMs,
+    { path: ["maxObservationAgeMs"], message: "观测有效时限不得超过窗口时长" },
+  );
 export type MonitoringCalculationSettingsV1 = z.infer<typeof MonitoringCalculationSettingsV1Schema>;
 export const MonitoringTableSelectionV1Schema = z.strictObject({
   sourceVersionRef: SourceVersionRefV1Schema,
@@ -315,6 +323,11 @@ export const MonitoringWorkspaceQueryV1Schema = z.strictObject({
       monitoringBatchRef: MonitoringBatchRefV1Schema,
       after: samplePosition.optional(),
     }),
+    z.strictObject({
+      kind: z.literal("series-observations"),
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+      before: IsoDateTimeSchema.optional(),
+    }),
   ]),
 });
 export type MonitoringWorkspaceQueryV1 = z.infer<typeof MonitoringWorkspaceQueryV1Schema>;
@@ -403,6 +416,20 @@ export const MonitoringWorkspaceResultV1Schema = z.strictObject({
       monitoringBatchRef: MonitoringBatchRefV1Schema,
       items: z.array(sampleView).max(50),
       next: samplePosition.optional(),
+    }),
+    z.strictObject({
+      kind: z.literal("series-observations"),
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+      items: z
+        .array(
+          sampleView.extend({
+            monitoringBatchRef: MonitoringBatchRefV1Schema,
+            previousSampleVersionRef: sampleView.shape.sampleVersionRef.optional(),
+          }),
+        )
+        .max(50),
+      conflictingTimes: z.array(IsoDateTimeSchema).max(50).optional(),
+      nextBefore: IsoDateTimeSchema.optional(),
     }),
     z.strictObject({ kind: z.literal("series"), monitoringSeriesRef: MonitoringSeriesRefV1Schema }),
     z.strictObject({ kind: z.literal("policy"), policyRef: VersionReferenceSchema }),

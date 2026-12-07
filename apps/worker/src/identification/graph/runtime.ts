@@ -45,6 +45,7 @@ import {
 } from "@riskflow/core/identification/graph";
 import {
   CHECKPOINT_RUNTIME_CONTEXT_KEY_V1,
+  canonicalJson,
   sha256CanonicalJson,
   type JsonValue,
 } from "@riskflow/core/persistence";
@@ -681,7 +682,7 @@ export const createIdentificationGraphRuntime = (
                 )
               : await options.graph.resume(
                   { resume: input.graphInput.resumeValue },
-                  graphConfig(input.run),
+                  graphConfig({ ...input.run, currentResume: input.graphInput.resumeValue }),
                 );
       return parseGraphResult(result);
     } catch (error: unknown) {
@@ -991,6 +992,39 @@ export const createIdentificationGraphRuntime = (
         state,
         disposition: existing === undefined ? "created" : "existing",
       });
+    },
+
+    async checkRuleResumeSelection(command) {
+      const { authorization } = await executionAuthorizationFor(command);
+      const registered = await ports.registrationStore.readLatestRunState({
+        projectId: command.projectId,
+        runId: command.runRef.reference.entityId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        authorization,
+      });
+      const waiting = registered?.state.lastWaitingRef;
+      if (registered?.state.status !== "waiting" || waiting?.kind !== "project-rule-check")
+        return "unavailable";
+      const snapshot = await ports.bodies.readInputSnapshotBody({
+        projectId: command.projectId,
+        inputSnapshotRef: waiting.inputSnapshotRef,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        authorization,
+      });
+      if (snapshot?.schemaVersion !== "2" || snapshot.projectRuleSnapshot.schemaVersion !== "2")
+        return "unavailable";
+      const frozenManifests = new Set(
+        snapshot.projectRuleSnapshot.bindings.flatMap((binding) =>
+          binding.contexts.map((context) => canonicalJson(context.requiredManifestRef)),
+        ),
+      );
+      return command.selections.every(({ requiredManifestRef }) =>
+        frozenManifests.has(canonicalJson(requiredManifestRef)),
+      )
+        ? "matches"
+        : "stale";
     },
 
     async resume(command) {

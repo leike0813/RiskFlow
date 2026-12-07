@@ -1193,6 +1193,17 @@ describe("C14 PostgreSQL monitoring store", () => {
     expect(catalog.map((item) => item.evidenceSourceVersionRefs)).toEqual([[sourceVersionRef], []]);
     const conflict = await submit("conflict-delivery", [observation("conflict", 3, 300)]);
     expect(conflict.sequences[0]!.status).toBe("succeeded");
+    const observations = await fixture.monitoringStore.listSeriesObservations({
+      projectId,
+      monitoringSeriesRef: seriesRef,
+      visibility,
+    });
+    expect(observations.filter(({ conflicting }) => conflicting)).toHaveLength(1);
+    expect(
+      observations
+        .filter(({ conflicting }) => !conflicting)
+        .map(({ sample }) => sample.canonicalValue),
+    ).toEqual([10, 21, 11]);
     expect(await freeze("delivery-freeze-conflict")).toMatchObject({
       kind: "failed",
       error: {
@@ -1418,6 +1429,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           projectId,
           monitoringSeriesRef: seriesRef,
           windowDurationMs: 10_000,
+          maxObservationAgeMs: 1_000,
           intervalMs: 1_000,
           maxInterpolationGapMs: 2_000,
           slopeWindowSize: 5,
@@ -1658,7 +1670,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       ),
     ).toMatchObject({ kind: "failed" });
 
-    const freeze = (id: string, authorizationContext: AuthorizationContextV1) =>
+    const freeze = (id: string, authorizationContext: AuthorizationContextV1, cutoff = at(10)) =>
       fixture.registry.freeze({
         commandId: id,
         idempotencyKey: id,
@@ -1669,7 +1681,7 @@ describe("C14 PostgreSQL monitoring store", () => {
         kind: "monitoring-snapshot",
         payload: {
           monitoringSeriesRef: seriesRef,
-          cutoff: at(10),
+          cutoff,
           availabilityPolicyRef: policyRef,
         },
       });
@@ -1721,6 +1733,60 @@ describe("C14 PostgreSQL monitoring store", () => {
     });
     if (resolved.kind !== "succeeded" || resolved.result.kind !== "snapshot-query") return;
     expect(resolved.result.query.snapshot.sampleVersionRefs).toHaveLength(4);
+    expect(resolved.result.query.latestObservation).toMatchObject({
+      sampledAt: at(9),
+      value: 2,
+      unit: "mm",
+      sampleVersionRef: nextPage[1]?.sampleVersionRef,
+      evidenceReferences: [sampleEvidence],
+    });
+    const staleFreezeId = "c14-baseline-stale-observation";
+    const stale = await freeze(
+      staleFreezeId,
+      await authorization(staleFreezeId, "engineering-data.monitoring-snapshot", [
+        sourceVersionRef,
+        baselineSourceRef,
+      ]),
+      "2030-01-01T00:00:10.001Z",
+    );
+    if (stale.kind !== "succeeded") throw new Error("missing stale observation snapshot");
+    const staleQueryId = "c14-baseline-stale-query";
+    const staleQueryAuthorization = await authorization(
+      staleQueryId,
+      "engineering-data.monitoring-snapshot-query",
+      [sourceVersionRef, baselineSourceRef],
+    );
+    const staleQuery = await fixture.registry.read({
+      queryId: staleQueryId,
+      projectId,
+      actorId: managerId,
+      requestedAt: now,
+      authorization: staleQueryAuthorization,
+      kind: "monitoring-snapshot",
+      payload: { monitoringSnapshotRef: stale.result.monitoringSnapshotRef },
+    });
+    if (staleQuery.kind !== "succeeded")
+      throw new Error("stale observation snapshot is unreadable");
+    const staleResult = await fixture.monitoringStore.resolveSnapshotQuery({
+      queryResultRef: staleQuery.result.queryResultRef,
+      invocationId: staleQueryId,
+      projectId,
+      actorId: managerId,
+      requestedAt: now,
+      authorization: staleQueryAuthorization,
+    });
+    if (staleResult.kind !== "succeeded" || staleResult.result.kind !== "snapshot-query")
+      throw new Error("stale observation snapshot cannot be resolved");
+    expect(staleResult.result.query.snapshot.sampleVersionRefs).toHaveLength(4);
+    expect(staleResult.result.query.latestObservation).toBeUndefined();
+    expect(staleResult.result.query.historicalObservation).toMatchObject({
+      sampledAt: at(9),
+      sourceAvailableAt: at(9),
+      value: 2,
+      unit: "mm",
+      sampleVersionRef: nextPage[1]?.sampleVersionRef,
+      evidenceReferences: [sampleEvidence],
+    });
     expect(resolved.result.query.snapshot.evidenceReferences).toContainEqual(baselineEvidence);
     expect(
       resolved.result.query.snapshot.sampleVersionRefs.some((sample) =>

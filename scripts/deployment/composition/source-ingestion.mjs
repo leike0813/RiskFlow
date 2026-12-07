@@ -281,7 +281,7 @@ export const createDeploymentSourceIngestionV1 = ({
       documentServiceParser: parser,
       persistRawResponse: async (raw) => ({
         artifactRef: await persist(
-          "source-ingestion-mineru-raw-" + identity(raw.trace),
+          "source-ingestion-mineru-raw-" + identity(raw.attempt, raw.trace),
           raw.bytes,
           [input.sourceArtifactRef],
           "application/json",

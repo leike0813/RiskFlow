@@ -10,6 +10,9 @@ import type {
   SpatialScopeRefV1,
   SourceVersionRefV1,
   ContentArtifactRefV1,
+  IdentificationPreparationSnapshotRefV1,
+  ModuleErrorV1,
+  SourceSegmentSetRefV1,
 } from "@riskflow/contracts/ports";
 import type {
   PersistedIdentificationInputSnapshot,
@@ -31,7 +34,11 @@ import type {
   PersistedHybridRetrievalResultPayload,
 } from "../../retrieval/schema.js";
 
-import type { IdentificationContextResultRowV1, RetrievalReviewPolicyV1 } from "./schema.js";
+import type {
+  IdentificationContextResultRowV1,
+  ModelContextSiteEvidenceV2,
+  RetrievalReviewPolicyV1,
+} from "./schema.js";
 
 /** 组合根与核心服务共用的最窄输入引用对（与 C02 公共分支同形）。 */
 export interface IdentificationContextInputRefsV1 {
@@ -51,9 +58,22 @@ export interface IdentificationContextWorkItemV1 {
   /** 工作项授权范围：读取只能落在该空间与资料范围内。 */
   readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
   readonly sourceVersionRefs: readonly SourceVersionRefV1[];
+  readonly sourceSegmentSetRefs?: readonly SourceSegmentSetRefV1[];
   /** 工作项冻结查询文本；基线与补搜文本都从它派生，不接受调用方自由正文。 */
   readonly frozenQueryText: string;
 }
+
+export type IdentificationSiteEvidenceReaderV2 = (input: {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestId: string;
+  readonly requestedAt: string;
+  readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
+  readonly workItem: IdentificationContextWorkItemV1;
+}) => Promise<
+  | { readonly kind: "succeeded"; readonly evidence: readonly ModelContextSiteEvidenceV2[] }
+  | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
+>;
 
 export interface IdentificationContextExactInputV1 {
   readonly inputSnapshot: PersistedIdentificationInputSnapshot;
@@ -74,6 +94,7 @@ export interface IdentificationContextInputReaderV1 {
     readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
     readonly workItemRef: IdentificationContextInputRefsV1["workItemRef"];
     readonly authorization: AuthorizationContextV1;
+    readonly includeRunFacts?: boolean;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationContextExactInputV1 }
     | {
@@ -215,10 +236,12 @@ export interface RetrievalReviewValidationOutcomeV1 {
 /** 由组合根注入的 C21 服务依赖；任一必需项缺失时构造失败，不产生部分组合。 */
 export interface IdentificationContextServiceOptionsV1 {
   readonly shared?: {
+    readonly readSiteEvidence?: IdentificationSiteEvidenceReaderV2;
     readonly authorizeReviewInputs: (
       authorization: AuthorizationContextV1,
       parentArtifactRefs: readonly ArtifactRefV1[],
       invocationId: string,
+      sourceVersionRefs: readonly SourceVersionRefV1[],
     ) => Promise<AuthorizationContextV1>;
     readonly readRuleExecution?: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;

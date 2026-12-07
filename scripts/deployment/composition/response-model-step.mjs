@@ -166,8 +166,36 @@ export const createDeploymentResponseModelStepV1 = ({
               indicator: `I${index + 1}`,
               name: item.name,
               valueKind: item.valueKind,
-              ...(item.canonicalUnit === undefined ? {} : { canonicalUnit: item.canonicalUnit }),
-              rubric: item.rule.judgmentRubric,
+              ...(item.canonicalUnit === undefined || item.conservativeEvidence !== undefined
+                ? {}
+                : { canonicalUnit: item.canonicalUnit }),
+              ...(item.conservativeEvidence === undefined
+                ? { rubric: item.rule.judgmentRubric }
+                : {
+                    indicatorId: item.indicatorId,
+                    rubric: {
+                      instruction:
+                        "当前监测值或特征缺失。结合历史时点、时间间隔和测量条件，说明证据能排除哪些基础分更高的档位，从剩余档位选基础分最高的一档。历史证据无法支持缩小不利范围时，返回 insufficient-evidence。判定结果只包含档位、基础分、所用证据和理由。省略 judgedValue 和 unit 字段。",
+                      allowNumericEstimation: false,
+                      evidenceRequirements: ["说明历史观测与该指标的关系"],
+                      levels: item.rule.scoringThresholds.map(
+                        ({ thresholdId, score, ...threshold }) => ({
+                          levelId: thresholdId,
+                          description: canonicalJson(threshold),
+                          minScore: score,
+                          maxScore: score,
+                        }),
+                      ),
+                    },
+                    evidenceIds: context.evidence
+                      .filter(({ evidenceReference }) =>
+                        item.conservativeEvidence.some(
+                          (reference) =>
+                            canonicalJson(reference) === canonicalJson(evidenceReference),
+                        ),
+                      )
+                      .map(({ evidenceId }) => evidenceId),
+                  }),
               scoringThresholds: item.rule.scoringThresholds,
               gradeIntervals: item.rule.gradeIntervals,
             })),
@@ -203,8 +231,9 @@ export const createDeploymentResponseModelStepV1 = ({
             !sameTypedRef(result.knowledgeQueryResultRef, envelope.frozenInputRef) ||
             candidateSet.projectId !== envelope.projectId ||
             candidateSet.frozenBy !== envelope.actorId ||
-            !authorization.spatialScopeRefs.some((scope) =>
-              sameTypedRef(scope, candidateSet.spatialScopeRef),
+            !authorization.spatialScopeRefs.some(
+              (scope) =>
+                scope.reference.entityId === candidateSet.spatialScopeRef.reference.entityId,
             )
           )
             throw invalid(task, "deployment.response-model.candidates-binding");
@@ -236,8 +265,8 @@ export const createDeploymentResponseModelStepV1 = ({
             !fact.thresholdExceeded ||
             !sameTypedRef(fact.deviationFactRef, snapshot.deviationFactRef) ||
             !sameTypedRef(fact.frozenAssessmentBasisRef, snapshot.frozenAssessmentBasisRef) ||
-            !authorization.spatialScopeRefs.some((scope) =>
-              sameTypedRef(scope, fact.spatialScopeRef),
+            !authorization.spatialScopeRefs.some(
+              (scope) => scope.reference.entityId === fact.spatialScopeRef.reference.entityId,
             )
           )
             throw invalid(task, "deployment.response-model.deviation-binding");

@@ -17,7 +17,7 @@ import {
   type AssessmentResolveView,
   type RiskRecordDetailView,
 } from "../api/operations";
-import { FieldRow } from "./assessmentResponseShared";
+import { AssessmentEvidenceCoverage, FieldRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
   assessmentTabs,
@@ -215,7 +215,12 @@ export default function AssessmentRecordPage() {
                       </small>
                     </div>
                     <div className="ard-metric">
-                      <span>风险等级</span>
+                      <span>
+                        {value.record.evidenceCoverage?.excludedIndicators.length ||
+                        value.record.evidenceCoverage?.provisionalIndicators.length
+                          ? "风险等级（暂评）"
+                          : "风险等级"}
+                      </span>
                       <RiskBadge
                         levelId={value.matrixPlot.riskLevelId}
                         ordinal={value.matrixPlot.riskLevelOrdinal}
@@ -223,6 +228,9 @@ export default function AssessmentRecordPage() {
                       />
                     </div>
                   </div>
+                  {value.record.evidenceCoverage !== undefined && (
+                    <AssessmentEvidenceCoverage coverage={value.record.evidenceCoverage} />
+                  )}
                   <dl className="ard-fields">
                     <FieldRow label="评估入口">
                       {ENTRY_MODE_LABEL[value.entryMode] ?? "已登记评估入口"}

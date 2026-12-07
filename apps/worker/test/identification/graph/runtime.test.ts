@@ -202,7 +202,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     expect(outcomes[0]?.state.agentTaskRefs[0]).not.toEqual(outcomes[1]?.state.agentTaskRefs[0]);
   }, 120_000);
 
-  it.each(["none", "transaction", "checkpoint"])(
+  it.each(["none", "transaction", "checkpoint", "during-retrieval"])(
     "事实补录原子接纳并沿原运行恢复；故障=%s",
     async (failureMode) => {
       await harness.close();
@@ -223,6 +223,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
         validationPolicyRef: versionRef("validation-policy"),
       });
       let factTask: AgentTaskSnapshotV1;
+      let retrievalPending = failureMode === "during-retrieval";
       const prepare = vi.fn(async () => taskRef);
       const accept = vi.fn(async () => undefined);
       harness = await startIdentificationGraphHarness({
@@ -249,7 +250,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
             reference.taskType === "rule-fact-extraction"
               ? factTask
               : agentTaskSnapshot(reference, {
-                  status: "completed",
+                  status: retrievalPending ? "pending" : "completed",
                   incrementRef: retrievalArtifactSetRefFor(reference).reference,
                   parentRunRef: run.runRef,
                 }),
@@ -268,7 +269,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
         status: "waiting",
         stage: "I3",
         ruleFactTaskRef: taskRef,
-        waitingRef: { kind: "agent-task", agentTaskRef: taskRef },
+        waitingRef: { kind: "agent-task" },
       });
       // 无事实依赖的邻接工作项已继续，提取仍是同一个任务。
       expect(harness.world.calls.startTask).toHaveLength(1);
@@ -294,6 +295,34 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
         },
       };
       const cursor = await harness.latestRunState(run);
+      if (failureMode === "during-retrieval") {
+        expect(waiting.state.waitingRef?.kind).toBe("agent-task");
+        if (waiting.state.waitingRef?.kind !== "agent-task") throw new Error("expected agent wait");
+        const retrievalRef = waiting.state.waitingRef.agentTaskRef;
+        expect(retrievalRef.taskType).toBe("retrieval-review");
+        retrievalPending = false;
+        const { state: taskState } = agentTaskSnapshot(retrievalRef, {
+          status: "completed",
+          incrementRef: retrievalArtifactSetRefFor(retrievalRef).reference,
+          parentRunRef: run.runRef,
+        });
+        if (!taskState.resultRef) throw new Error("expected a completed retrieval result");
+        const outcome = await harness.runtime.resume(
+          harness.resumeCommand(run, {
+            expectedRunVersionId: cursor.runVersionId,
+            resumeCause: {
+              kind: "agent-task-completed",
+              agentTaskRef: retrievalRef,
+              agentTaskResultRef: taskState.resultRef,
+            },
+          }),
+        );
+        expect(outcome.state).toMatchObject({ status: "completed", ruleFactSetRef: factSetRef });
+        expect(accept).toHaveBeenCalledTimes(1);
+        expect(harness.world.calls.startTask).toHaveLength(2);
+        return;
+      }
+      expect(waiting.state.waitingRef).toMatchObject({ agentTaskRef: taskRef });
       const resume = harness.resumeCommand(run, {
         expectedRunVersionId: cursor.runVersionId,
         resumeCause: { kind: "rule-facts-available", agentTaskRef: taskRef, factSetRef },
@@ -388,6 +417,9 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       const failCommit = failureMode === "transaction";
       await harness.close();
       const accepts = vi.fn(async () => undefined);
+      const prepares = vi.fn<
+        NonNullable<NonNullable<StartHarnessOptionsV1["governedRules"]>["prepareSupplement"]>
+      >(async () => supplementRef);
       const contentRef = ContentArtifactRefV1Schema.parse({
         kind: "content-artifact",
         reference: versionRef("synthetic-governed-facts", `sha256:${"a".repeat(64)}`),
@@ -404,7 +436,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
             ready: workItem.nodeId !== NODE_CURRENT || projectRuleSupplementRef !== undefined,
           }),
           acceptSupplement: accepts,
-          prepareSupplement: async () => supplementRef,
+          prepareSupplement: prepares,
         },
       });
       const run = harness.scope("manual-rule-supplement");
@@ -428,21 +460,24 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
         ),
       );
       const cursor = await harness.latestRunState(run);
-      const resume = harness.resumeCommand(run, {
-        expectedRunVersionId: cursor.runVersionId,
-        resumeCause: {
-          kind: "project-rule-checks-ready",
-          selections: [
-            {
-              requiredManifestRef: contentRef,
-              ruleRef: versionRef("synthetic-rule"),
-              checkRefs: [versionRef("synthetic-check")],
-            },
-          ],
-        },
-      });
+      const resumeFor = (check: string) =>
+        harness.resumeCommand(run, {
+          expectedRunVersionId: cursor.runVersionId,
+          resumeCause: {
+            kind: "project-rule-checks-ready",
+            selections: [
+              {
+                requiredManifestRef: contentRef,
+                ruleRef: versionRef("synthetic-rule"),
+                checkRefs: [versionRef(check)],
+              },
+            ],
+          },
+        });
+      const originalCheck = "synthetic-check";
+      const originalResume = resumeFor(originalCheck);
       if (failCommit) {
-        await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+        await expect(harness.runtime.resume(originalResume)).rejects.toMatchObject({
           error: { retryable: true },
         });
         expect((await harness.latestRunState(run)).runVersionId).toBe(cursor.runVersionId);
@@ -463,19 +498,26 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
         expect(success).toHaveLength(0);
       }
       if (failureMode === "checkpoint") {
-        await expect(harness.runtime.resume(resume)).rejects.toMatchObject({
+        await expect(harness.runtime.resume(originalResume)).rejects.toMatchObject({
           error: { retryable: true },
         });
         expect((await harness.latestRunState(run)).state.projectRuleSupplementRef).toEqual(
           supplementRef,
         );
       }
+      const check = failCommit ? "synthetic-replacement-check" : originalCheck;
+      const resume = failCommit ? resumeFor(check) : originalResume;
       const outcome = await harness.runtime.resume(resume);
       expect(outcome.state).toMatchObject({
         status: "completed",
         projectRuleSupplementRef: supplementRef,
         inputSnapshotRef: waiting.state.inputSnapshotRef,
       });
+      expect(prepares).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selections: [expect.objectContaining({ checkRefs: [versionRef(check)] })],
+        }),
+      );
       expect(accepts).toHaveBeenCalledTimes(failCommit ? 2 : 1);
       expect(harness.world.calls.startTask).toHaveLength(2);
       expect(harness.world.calls.startTask[0]).toEqual(previousTask);
@@ -953,6 +995,16 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       // 失败项不被报告为已识别/已复核；已成立证据保留。
       expect(runResult.failedWorkItemRefs).toEqual([workItemNeighborFor(run)]);
       expect(i3StageResult.stage).toBe("I3");
+      expect((await stageRowsOf(harness, run, "I3")).map((row) => row.result)).toContainEqual(
+        expect.objectContaining({
+          failedWorkItemRefs: [workItemNeighborFor(run)],
+          failure: expect.objectContaining({
+            code: "BUSINESS_BLOCKED",
+            blockerKind: "AGENT_MODEL_FAILURE",
+            blockerRef: outcome.state.agentTaskRefs.at(-1),
+          }),
+        }),
+      );
     } finally {
       world.agentTaskStatus.delete(NODE_NEIGHBOR);
     }

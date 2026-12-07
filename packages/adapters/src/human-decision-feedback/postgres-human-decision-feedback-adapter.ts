@@ -460,7 +460,14 @@ export class PostgresHumanDecisionFeedbackAdapter
             error,
           ),
         );
-      if (verified.context.actorId !== valid.actorId) {
+      const currentScope = verified.context.spatialScopeRefs.find(
+        (scope) => scope.reference.entityId === decision.spatialScopeRef.reference.entityId,
+      );
+      if (
+        verified.redacted ||
+        verified.context.actorId !== valid.actorId ||
+        currentScope === undefined
+      ) {
         failHumanDecisionFeedback(
           "human-decision-feedback-authorization-required",
           "authorization",
@@ -474,7 +481,7 @@ export class PostgresHumanDecisionFeedbackAdapter
           routeDecisionRef: decision.routeDecisionRef,
           workflowRunRef: decision.forecastRunRef,
           responseRecommendationRef: decision.responseRecommendationRef,
-          spatialScopeRef: decision.spatialScopeRef,
+          spatialScopeRef: currentScope,
           decidedBy: decision.decidedBy,
           decidedAt: decision.decidedAt,
           auditTrailRef: decision.auditTrailRef,
@@ -527,8 +534,8 @@ export class PostgresHumanDecisionFeedbackAdapter
     }
     // 决定的空间范围必须落在已验证授权内，越权与不存在对调用方同形。
     if (
-      !verified.context.spatialScopeRefs.some((scope) =>
-        sameVersionRef(scope.reference, decision.spatialScopeRef.reference),
+      !verified.context.spatialScopeRefs.some(
+        (scope) => scope.reference.entityId === decision.spatialScopeRef.reference.entityId,
       )
     ) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
@@ -590,8 +597,8 @@ export class PostgresHumanDecisionFeedbackAdapter
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
     if (
-      !verified.context.spatialScopeRefs.some((scope) =>
-        sameVersionRef(scope.reference, decision.spatialScopeRef.reference),
+      !verified.context.spatialScopeRefs.some(
+        (scope) => scope.reference.entityId === decision.spatialScopeRef.reference.entityId,
       )
     ) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };

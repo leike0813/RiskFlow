@@ -5607,6 +5607,7 @@ export const startBusinessBrowserServer = async ({
     });
     const responseContext = createPostgresResponseLifecycleContextReader({
       db: appRuntime.db,
+      access,
       artifactStore,
       basis: scoringRules,
       monitoring: monitoringStore,

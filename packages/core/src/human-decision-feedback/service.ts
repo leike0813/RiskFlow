@@ -194,9 +194,6 @@ const sameRef = (left: RefLikeV1, right: RefLikeV1): boolean =>
   left.reference.entityId === right.reference.entityId &&
   left.reference.versionId === right.reference.versionId;
 
-const refKey = (ref: { readonly kind: string; readonly reference: VersionReference }): string =>
-  `${ref.kind}\u0000${ref.reference.entityId}\u0000${ref.reference.versionId}`;
-
 /** 决定身份：由工程、建议精确版本与命令身份确定，原键重放得到同一引用（design D3）。 */
 export const decisionRefFor = (input: {
   readonly projectId: string;
@@ -374,13 +371,15 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     }
     const context = await this.#ports.authorizeDownstream(input);
     const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
-    const requestedKeys = new Set(input.requestedSpatialScopeRefs.map((scope) => refKey(scope)));
+    const requestedScopeIds = new Set(
+      input.requestedSpatialScopeRefs.map((scope) => scope.reference.entityId),
+    );
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
       !context.grantedCapabilities.includes(capability) ||
       context.spatialScopeRefs.length === 0 ||
-      context.spatialScopeRefs.some((scope) => !requestedKeys.has(refKey(scope)))
+      context.spatialScopeRefs.some((scope) => !requestedScopeIds.has(scope.reference.entityId))
     ) {
       failHumanDecisionFeedback("human-decision-feedback-authorization-required", "authorization");
     }
@@ -537,7 +536,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         projectId: command.projectId,
         actorId: command.actorId,
         requestedAt: command.issuedAt,
-        requestedSpatialScopeRefs: [context.spatialScopeRef],
+        requestedSpatialScopeRefs: [context.accessSpatialScopeRef],
       });
       const failed = await this.#resumeForecastRun({
         command,
@@ -597,7 +596,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       schemaVersion: "1",
       projectId: command.projectId,
       responseRecommendationRef: recommendationRef,
-      spatialScopeRef: context.spatialScopeRef,
+      spatialScopeRef: context.accessSpatialScopeRef,
       routeDecisionRef: bindingProof.routeDecisionRef,
       forecastRunRef: runRef,
       waitStateVersion,
@@ -636,7 +635,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       projectId: command.projectId,
       actorId: command.actorId,
       requestedAt: command.issuedAt,
-      requestedSpatialScopeRefs: [context.spatialScopeRef],
+      requestedSpatialScopeRefs: [context.accessSpatialScopeRef],
     });
     const failed = await this.#resumeForecastRun({
       command,
@@ -679,7 +678,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       projectId: input.command.projectId,
       actorId: input.command.actorId,
       requestedAt: input.command.issuedAt,
-      requestedSpatialScopeRefs: [input.context.spatialScopeRef],
+      requestedSpatialScopeRefs: [input.context.accessSpatialScopeRef],
     });
     const payload: StartWorkflowRunCommandV1["payload"] = {
       entryMode: "forecast-response",
@@ -729,7 +728,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       projectId: input.command.projectId,
       actorId: input.command.actorId,
       requestedAt: input.command.issuedAt,
-      requestedSpatialScopeRefs: [input.context.spatialScopeRef],
+      requestedSpatialScopeRefs: [input.context.accessSpatialScopeRef],
     });
     const proof = await this.#ports.bindingProof.verifyResponseWorkflowBinding({
       queryId: `${input.command.commandId}:binding`,
@@ -750,7 +749,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     if (
       bound.projectId !== input.command.projectId ||
       !sameRef(bound.responseRecommendationRef, input.recommendationRef) ||
-      !sameRef(bound.spatialScopeRef, input.context.spatialScopeRef) ||
+      !sameRef(bound.spatialScopeRef, input.context.accessSpatialScopeRef) ||
       !sameRef(bound.workflowRunRef, input.runRef) ||
       bound.runStatus !== "waiting"
     ) {
@@ -836,7 +835,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       projectId: command.projectId,
       actorId: command.actorId,
       requestedAt: command.issuedAt,
-      requestedSpatialScopeRefs: [context.spatialScopeRef],
+      requestedSpatialScopeRefs: [context.accessSpatialScopeRef],
     });
     const proof = await this.#ports.assessmentProof.verifyActualAssessment({
       queryId: `${command.commandId}:baseline-assessment`,
@@ -1007,6 +1006,12 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         command,
         frozen,
         assessment,
+        spatialScopeRefs: [
+          assessment.spatialScopeRef,
+          ...authorization.spatialScopeRefs.filter(
+            (scope) => scope.reference.entityId !== assessment.spatialScopeRef.reference.entityId,
+          ),
+        ],
         ...(effectForecastRef === undefined ? {} : { effectForecastRef }),
       });
       if (failed !== undefined) return failed;
@@ -1139,6 +1144,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
   async #startFeedbackSegment(input: {
     readonly command: RecordFeedbackCommandV1;
     readonly frozen: HumanFeedbackInputSnapshotRowV1;
+    readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly assessment: {
       readonly spatialScopeRef: SpatialScopeRefV1;
       readonly assessmentBasisReleaseSetRef: {
@@ -1182,7 +1188,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       projectId: input.command.projectId,
       actorId: input.command.actorId,
       requestedAt: input.command.issuedAt,
-      requestedSpatialScopeRefs: [input.assessment.spatialScopeRef],
+      requestedSpatialScopeRefs: input.spatialScopeRefs,
     });
     const result = await this.#ports.workflow.startRun({
       kind: "start-run",
@@ -1208,6 +1214,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       .readRecommendationContext({
         requestId: command.commandId,
         requestedAt: command.issuedAt,
+        branch: ADOPTION_BRANCH_V1,
         authorization: verified,
         responseRecommendationRef: recommendationRef,
       })

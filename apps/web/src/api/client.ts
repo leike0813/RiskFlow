@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { C09HttpError, HTTP_JSON_MEDIA_TYPE_V1, makeSafeHttpError, type C09Fetch } from "./http.js";
 import {
   decodeSafeHttpError,
@@ -123,7 +124,7 @@ export const nextQueryId = (projectId: string, branch: string): string => {
 
 /** 命令标识即幂等键：同一 commandId 重放同一命令，不重复产生业务事实。 */
 export const nextCommandId = (projectId: string, branch: string): string => {
-  return `web-${branch}-${projectId}-${crypto.randomUUID()}`;
+  return `web-${branch}-${projectId}-${randomId()}`;
 };
 
 const readJsonBody = async (response: Response): Promise<unknown> => {

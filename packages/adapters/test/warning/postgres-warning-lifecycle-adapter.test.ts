@@ -1378,6 +1378,94 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     expect(target.task_id.length).toBeGreaterThan(0);
   }, 240_000);
 
+  it("上级区段权限覆盖子区段任务的目录、定位、详情和预警关系", async () => {
+    const state = fixture!;
+    const assessment = await state.assess({ suffix: "task-child-scope" });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-task-child-scope-open",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    if (opened.kind !== "succeeded") throw new Error(JSON.stringify(opened));
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const warningRef = opened.result.warningRecordRefs[0]!;
+    const taskId = taskRef.reference.entityId;
+    const childScope = {
+      ...state.restrictedScopeRef,
+      reference: { ...state.restrictedScopeRef.reference, versionId: "1" },
+    };
+    const adminPool = state.c25.postgres.postgres.adminPool;
+    const setTaskScope = async (scope: typeof childScope) => {
+      await adminPool.query(
+        `WITH task AS (
+           UPDATE business.warning_response_tasks SET spatial_scope_entity_id = $1
+           WHERE project_id = $2 AND task_id = $3 RETURNING task_id
+         ), task_versions AS (
+           UPDATE business.warning_response_task_versions SET spatial_scope_ref = $4::jsonb
+           WHERE project_id = $2 AND task_id IN (SELECT task_id FROM task)
+         )
+         UPDATE business.warning_records SET spatial_scope_entity_id = $1, spatial_scope_version_id = $5
+         WHERE project_id = $2 AND warning_record_id = $6 AND version_id = $7`,
+        [
+          scope.reference.entityId,
+          state.projectId,
+          taskId,
+          JSON.stringify(scope),
+          scope.reference.versionId,
+          warningRef.reference.entityId,
+          warningRef.reference.versionId,
+        ],
+      );
+    };
+    // 构造子区段里的已有任务版本，保留其业务版本与当前 C06 修订的区别。
+    await setTaskScope(childScope);
+    try {
+      const read = async (payload: Record<string, unknown>) =>
+        state.adapter.read(
+          await readQuery(state, {
+            queryId: `c26-task-child-scope-${payload.operation}`,
+            payload,
+          }),
+        );
+      expect(await read({ operation: "task-catalog" })).toMatchObject({
+        kind: "succeeded",
+        result: { items: expect.arrayContaining([expect.objectContaining({ taskRef })]) },
+      });
+      expect(
+        await read({ operation: "resolve", targetKind: "task", entityId: taskId }),
+      ).toMatchObject({ kind: "succeeded", result: { refs: [taskRef] } });
+      expect(await read({ operation: "task-read", warningResponseTaskRef: taskRef })).toMatchObject(
+        {
+          kind: "succeeded",
+          result: { taskRef, spatialScopeRef: childScope },
+        },
+      );
+      expect(
+        await read({
+          operation: "task-relations",
+          warningResponseTaskRef: taskRef,
+          relationKind: "warning",
+        }),
+      ).toMatchObject({
+        kind: "succeeded",
+        result: { relations: { refs: expect.arrayContaining(opened.result.warningRecordRefs) } },
+      });
+      expect(
+        await read({
+          operation: "locate-record",
+          recordRef: warningRef,
+          warningResponseTaskRef: taskRef,
+        }),
+      ).toMatchObject({ kind: "succeeded", result: { location: { taskRef } } });
+      expect(await read({ operation: "warning-read", warningRecordRef: warningRef })).toMatchObject(
+        { kind: "succeeded", result: { warningRecordRef: warningRef, taskRef } },
+      );
+    } finally {
+      await setTaskScope(state.c25.businessSpatialScopeRef);
+    }
+  }, 240_000);
+
   it("目录游标绑定查询与授权：筛选改变、授权范围改变与格式篡改一律拒绝", async () => {
     const state = fixture!;
     const assessment = await state.assess({ suffix: "read-cursor" });

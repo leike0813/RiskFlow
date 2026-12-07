@@ -311,6 +311,10 @@ function ScoringItemEditor({
   readonly onChange: (patch: Partial<ScoringItemDraft>) => void;
 }) {
   const rubric = indicator.rubric;
+  const allowedEvidenceIds =
+    indicator.conservativeEvidence === undefined
+      ? []
+      : scoringEvidenceIds(indicator.conservativeEvidence, context);
   const level =
     draft === undefined ? undefined : rubric.levels.find((item) => item.levelId === draft.levelId);
   const estimationAllowed = rubric.allowNumericEstimation && indicator.valueKind === "numeric";
@@ -392,7 +396,12 @@ function ScoringItemEditor({
       {item === undefined || draft === undefined ? null : (
         <div className="rv-chips">
           <span className="rv-muted">证据选择</span>
-          {context.evidence.map((evidence) => (
+          {(indicator.conservativeEvidence === undefined
+            ? context.evidence
+            : context.evidence.filter((evidence) =>
+                allowedEvidenceIds.includes(evidence.evidenceId),
+              )
+          ).map((evidence) => (
             <label key={evidence.evidenceId} className="rv-chip">
               <input
                 type="checkbox"

@@ -50,21 +50,30 @@ export const readArtifactSourceGrants = async (readManifest, projectId, refs, in
 };
 
 export const createReviewInputAuthorizer =
-  (readManifest, authorize) => async (authorization, parents, invocationId) => {
-    const grants = await readArtifactSourceGrants(
-      readManifest,
-      authorization.projectId,
-      parents,
-      authorization.sourceAccessGrantRefs,
+  (readManifest, authorize) => async (authorization, parents, invocationId, sourceVersionRefs) => {
+    const scopes = new Map(
+      authorization.spatialScopeRefs.map((scope) => [scope.reference.entityId, scope]),
     );
-    if (!grants) throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "task-input-manifest");
+    const grants = new Map(
+      authorization.sourceAccessGrantRefs.map((grant) => [grant.reference.entityId, grant]),
+    );
+    for (const ref of parents) {
+      const manifest = await readManifest(authorization.projectId, ref);
+      if (manifest?.access.projectId !== authorization.projectId)
+        throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "task-input-manifest");
+      for (const scope of manifest.access.spatialScopeRefs)
+        scopes.set(scope.reference.entityId, scope);
+      for (const grant of manifest.access.sourceAccessGrantRefs)
+        grants.set(grant.reference.entityId, grant);
+    }
     return authorize({
       projectId: authorization.projectId,
       actorId: authorization.actorId,
       branch: "agent-task.start-task",
       invocationId,
-      requestedSpatialScopeRefs: authorization.spatialScopeRefs,
-      requestedSourceAccessGrantRefs: grants,
+      requestedSpatialScopeRefs: [...scopes.values()],
+      requestedSourceAccessGrantRefs: [...grants.values()],
+      requestedSourceVersionRefs: sourceVersionRefs,
       causalRunRef: authorization.causalRunRef,
     });
   };
@@ -1442,6 +1451,7 @@ export const createDeploymentIdentificationV1 = (options) => {
       ? {
           shared: {
             facts: retrieval.sharedFacts,
+            readSiteEvidence: (input) => preparationReader.readSiteEvidence(input),
             authorizeReviewInputs: createReviewInputAuthorizer(
               foundation.readArtifactManifest,
               graphAuthorization.authorizeDownstream,

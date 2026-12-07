@@ -862,6 +862,9 @@ describe("C30 workflow registration adapter", () => {
     expect(await fixture.adapter.verifyEventConsumption(prepared)).toBe(true);
     expect(await fixture.adapter.verifyEventConsumption(accepted)).toBe(true);
     const current = authorizationFor({
+      spatialScopeRefs: [
+        { ...SPATIAL_SCOPE_REF, reference: { ...SPATIAL_SCOPE_REF.reference, versionId: "v2" } },
+      ],
       sourceAccessGrantRefs: [
         {
           kind: "source-access-grant",
@@ -885,7 +888,7 @@ describe("C30 workflow registration adapter", () => {
     ).toBe(true);
     const wrongSpace = authorizationFor({
       spatialScopeRefs: [
-        { ...SPATIAL_SCOPE_REF, reference: { ...SPATIAL_SCOPE_REF.reference, versionId: "other" } },
+        { ...SPATIAL_SCOPE_REF, reference: { ...SPATIAL_SCOPE_REF.reference, entityId: "other" } },
       ],
     });
     fixture.access.setAuthorization(wrongSpace);

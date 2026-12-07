@@ -5,7 +5,7 @@ import {
   ContentArtifactRefV1Schema,
   type AgentTaskResultRefV1,
 } from "@riskflow/contracts/ports";
-import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import {
   AgentTaskBudgetPolicySchema,
   AgentTaskDefinitionMetadataV1Schema,
@@ -82,8 +82,10 @@ const sameRef = (
   right: { readonly entityId: string; readonly versionId: string },
 ): boolean => left.entityId === right.entityId && left.versionId === right.versionId;
 
-const evidenceKey = (value: EvidenceReference): string =>
-  `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`;
+const evidenceKey = (value: PersistedEvidenceReference): string =>
+  "sourceVersion" in value
+    ? `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`
+    : JSON.stringify(value);
 
 /** 模型只用短序号和证据短选项；这里完成一次严格映射，任何缺项、重复或未知项都失败。 */
 export const materializeAssessmentScoringCandidate = (
@@ -132,7 +134,7 @@ export const materializeAssessmentScoringCandidate = (
     seen.add(position);
     const indicator = context.indicators[position];
     if (indicator === undefined) fail("assessment-scoring-indicator-unknown");
-    const evidenceReferences: EvidenceReference[] = [];
+    const evidenceReferences: PersistedEvidenceReference[] = [];
     for (const evidenceId of item.evidenceIds) {
       const reference = evidenceById.get(evidenceId);
       if (reference === undefined) fail("assessment-scoring-evidence-unknown");
@@ -230,6 +232,26 @@ export const validateAssessmentScoringCandidate = (
     if (item === undefined) return rejected("assessment-scoring-indicator-missing");
     if (item.evidenceReferences.some((reference) => !contextEvidence.has(evidenceKey(reference)))) {
       return rejected("assessment-scoring-evidence-unknown");
+    }
+    if (indicator.conservativeEvidence !== undefined) {
+      const related = new Set(indicator.conservativeEvidence.map(evidenceKey));
+      if (item.evidenceReferences.some((reference) => !related.has(evidenceKey(reference)))) {
+        return rejected("assessment-scoring-evidence-unknown");
+      }
+      if (item.judgedValue !== undefined || item.unit !== undefined) {
+        return rejected("assessment-scoring-value-kind-mismatch");
+      }
+      if (item.status === "insufficient-evidence") continue;
+      if (item.evidenceReferences.length === 0) {
+        return rejected("assessment-scoring-evidence-required");
+      }
+      const tier = indicator.rule.scoringThresholds.find(
+        ({ thresholdId }) => thresholdId === item.levelId,
+      );
+      if (tier === undefined) return rejected("assessment-scoring-level-invalid");
+      if (item.baseScore !== tier.score) return rejected("assessment-scoring-score-out-of-range");
+      if (item.issues.length > 0) reviewReasons.add("assessment-scoring-issues-present");
+      continue;
     }
     if (item.status === "insufficient-evidence") {
       reviewReasons.add("assessment-scoring-insufficient-evidence");

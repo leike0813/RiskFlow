@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
@@ -84,7 +85,7 @@ export default function ResponseRecommendationSection({
   ]);
   const command = useRef({ identity: "", id: "" });
   if (command.current.identity !== inputIdentity)
-    command.current = { identity: inputIdentity, id: crypto.randomUUID() };
+    command.current = { identity: inputIdentity, id: randomId() };
 
   const recommendation = usePageQuery<RecommendationView>(
     (projectId, signal) => readResponseRecommendation(projectId, recordRef, signal),

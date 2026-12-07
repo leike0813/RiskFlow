@@ -56,6 +56,8 @@ export const DEFINITION_TYPE_LABELS_V1 = {
   "risk-acceptance-threshold": "风险可接受阈值",
   "monitoring-warning-threshold": "监测预警阈值",
   "joint-trigger-policy": "联合触发规则",
+  "forecast-policy": "预测策略",
+  "deviation-policy": "偏差策略",
 } as const;
 
 export const definitionTypeLabel = (definitionType: string): string =>
@@ -83,7 +85,7 @@ export const knowledgeTabs = [
   },
 ];
 
-/** 指标体系与量化标准的七类配置区域，各自独立读取与呈现。 */
+/** 指标体系与量化标准的配置区域。 */
 export const INDICATOR_CONFIGURATION_TYPES_V1 = [
   "indicator-system",
   "indicator-field-mapping",
@@ -92,6 +94,8 @@ export const INDICATOR_CONFIGURATION_TYPES_V1 = [
   "risk-acceptance-threshold",
   "monitoring-warning-threshold",
   "joint-trigger-policy",
+  "forecast-policy",
+  "deviation-policy",
 ] as const;
 
 export type IndicatorConfigurationTypeV1 = (typeof INDICATOR_CONFIGURATION_TYPES_V1)[number];
@@ -104,6 +108,8 @@ export const INDICATOR_CONFIGURATION_LABELS_V1: Record<IndicatorConfigurationTyp
   "risk-acceptance-threshold": "风险可接受阈值",
   "monitoring-warning-threshold": "监测预警阈值",
   "joint-trigger-policy": "联合触发规则",
+  "forecast-policy": "预测策略",
+  "deviation-policy": "偏差策略",
 };
 
 /** 规则页可选的两类正文。 */

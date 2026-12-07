@@ -1627,6 +1627,24 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     expect(await state.calibration.readCreatedDeviationRecordRef(createdInput)).toEqual(
       seeded.prepared.result.deviationRecordRef,
     );
+    const setBusinessScopeVersion = (version: string) =>
+      state.rows(
+        `UPDATE business.calibration_suggestions SET spatial_scope_version_id = $1 WHERE project_id = $2 AND suggestion_id = $3 AND version_id = $4`,
+        [
+          version,
+          state.projectId,
+          createdInput.calibrationSuggestionRef.reference.entityId,
+          createdInput.calibrationSuggestionRef.reference.versionId,
+        ],
+      );
+    await setBusinessScopeVersion("c29-historical-business-scope");
+    try {
+      expect(await state.calibration.readCreatedDeviationRecordRef(createdInput)).toEqual(
+        seeded.prepared.result.deviationRecordRef,
+      );
+    } finally {
+      await setBusinessScopeVersion(state.rootScopeRef.reference.versionId);
+    }
     expect(
       await state.calibration.readCreatedDeviationRecordRef({
         ...createdInput,

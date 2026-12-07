@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import {
   SourceIngestionCommandV1Schema,
   SourceIngestionQueryV1Schema,
@@ -83,11 +84,7 @@ export const sendSourceIngestionCommand = async (
     }),
   ).result;
 
-export const newSourceIngestionWorkspaceId = (): string => {
-  const value = globalThis.crypto?.randomUUID?.();
-  if (value === undefined) throw drift();
-  return `source-ingestion-${value}`;
-};
+export const newSourceIngestionWorkspaceId = (): string => `source-ingestion-${randomId()}`;
 
 export const readSourceIngestionWorkspace = async (
   projectId: string,

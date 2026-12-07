@@ -273,6 +273,13 @@ export interface AssessmentGraphRecommendationAgentPortV1 {
 
 /** C29 校准候选 Agent 接缝（C08 有界任务）：生产组合根绑定 C29 任务定义与 C29 端口。 */
 export interface AssessmentGraphCalibrationAgentPortV1 {
+  canRecoverAuthorizationFailure?(input: {
+    readonly run: AssessmentGraphRunContextV1;
+    readonly actionId: string;
+    readonly frozenInputRef: ContentArtifactRefV1;
+    readonly failedTaskRef: AgentTaskRefV1;
+    readonly scopeRevisionFailure?: true;
+  }): Promise<boolean>;
   ensureTask(input: {
     readonly run: AssessmentGraphRunContextV1;
     readonly actionId: string;
@@ -671,6 +678,28 @@ const artifactIdFor = (kind: string, runId: string, suffix: string): string =>
 
 const actionIdFor = (run: AssessmentGraphRunContextV1, suffix: string): string =>
   `${run.runRef.reference.versionId}:${suffix}`;
+
+type CalibrationRecoveryPhase = "initial" | "authorization-recovery" | "scope-revision-recovery";
+
+const calibrationRecoveryPhase = (
+  run: AssessmentGraphRunContextV1,
+  recoveryFrom: AgentTaskRefV1 | undefined,
+): CalibrationRecoveryPhase => {
+  if (recoveryFrom === undefined) return "initial";
+  const firstRecovery = calibrationAgentAction(run, "authorization-recovery");
+  return recoveryFrom.reference.entityId === `agent-task:${run.projectId}:${firstRecovery}`
+    ? "scope-revision-recovery"
+    : "authorization-recovery";
+};
+
+const calibrationAgentAction = (
+  run: AssessmentGraphRunContextV1,
+  phase: CalibrationRecoveryPhase,
+): string =>
+  actionIdFor(
+    run,
+    phase === "initial" ? "A4:calibration-agent-task" : `A4:calibration-agent-task:${phase}`,
+  );
 
 /**
  * 校准冻结输入的动作身份：同一运行只准备一次，A3 建立、A4 直接复用。
@@ -1279,6 +1308,9 @@ interface CursorPatchV1 {
   readonly ruleFactSetRef?: WorkflowGraphRunStateV1["ruleFactSetRef"];
   readonly ruleFactTaskRef?: WorkflowGraphRunStateV1["ruleFactTaskRef"];
   readonly scoringContextRef?: WorkflowGraphRunStateV1["scoringContextRef"];
+  readonly scoringOptional?: WorkflowGraphRunStateV1["scoringOptional"];
+  readonly scoringFallbackReason?: string;
+  readonly partialAssessmentRef?: WorkflowGraphRunStateV1["partialAssessmentRef"];
   readonly acceptedScoringRef?: WorkflowGraphRunStateV1["acceptedScoringRef"];
   readonly acceptedRiskRecordRefs?: WorkflowGraphRunStateV1["acceptedRiskRecordRefs"];
   readonly assessmentRecordRefs?: WorkflowGraphRunStateV1["assessmentRecordRefs"];
@@ -1295,6 +1327,7 @@ interface CursorPatchV1 {
   readonly forecastInputSnapshot?: ResponseForecastInputSnapshotV1;
   readonly calibrationPolicy?: WorkflowGraphRunStateV1["calibrationPolicy"];
   readonly calibrationPreparedInput?: WorkflowGraphRunStateV1["calibrationPreparedInput"];
+  readonly calibrationRecoveryFrom?: AgentTaskRefV1;
   readonly assessmentBasisReleaseSetRef?: AssessmentBasisReleaseSetRefV1;
 }
 
@@ -1354,6 +1387,15 @@ const cursorBody = (input: {
     ...((patch.scoringContextRef ?? previous?.scoringContextRef) === undefined
       ? {}
       : { scoringContextRef: patch.scoringContextRef ?? previous?.scoringContextRef }),
+    ...((patch.scoringOptional ?? previous?.scoringOptional) === true
+      ? { scoringOptional: true }
+      : {}),
+    ...((patch.scoringFallbackReason ?? previous?.scoringFallbackReason) === undefined
+      ? {}
+      : { scoringFallbackReason: patch.scoringFallbackReason ?? previous?.scoringFallbackReason }),
+    ...((patch.partialAssessmentRef ?? previous?.partialAssessmentRef) === undefined
+      ? {}
+      : { partialAssessmentRef: patch.partialAssessmentRef ?? previous?.partialAssessmentRef }),
     ...((patch.acceptedScoringRef ?? previous?.acceptedScoringRef) === undefined
       ? {}
       : { acceptedScoringRef: patch.acceptedScoringRef ?? previous?.acceptedScoringRef }),
@@ -1385,6 +1427,12 @@ const cursorBody = (input: {
       : {
           calibrationPreparedInput:
             patch.calibrationPreparedInput ?? previous?.calibrationPreparedInput,
+        }),
+    ...((patch.calibrationRecoveryFrom ?? previous?.calibrationRecoveryFrom) === undefined
+      ? {}
+      : {
+          calibrationRecoveryFrom:
+            patch.calibrationRecoveryFrom ?? previous?.calibrationRecoveryFrom,
         }),
     ...(reassessmentEntry === undefined ? {} : { reassessmentEntry }),
     ...(input.run.parentRunRef === undefined ? {} : { parentRunRef: input.run.parentRunRef }),
@@ -1775,6 +1823,7 @@ const waitFor = async (input: {
   readonly waitingRef: AssessmentGraphStateV1["waitingRef"];
   readonly suffix: string;
   readonly statePatch?: StatePatchV1;
+  readonly scoringOptional?: true;
 }): Promise<AssessmentGraphStateV1> => {
   const { ports, run, state, stage, cursor } = input;
   const occurredAt = ports.now().toISOString();
@@ -1801,6 +1850,7 @@ const waitFor = async (input: {
     recordedAt: occurredAt,
     patch: {
       lastWaitingRef: waitingRef,
+      ...(input.scoringOptional === true ? { scoringOptional: true } : {}),
       ...(state.scoringContextRef === undefined
         ? {}
         : { scoringContextRef: state.scoringContextRef }),
@@ -2496,9 +2546,11 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
       projectId: run.projectId,
       actorId: run.actorId,
       issuedAt: run.issuedAt,
-      authorization: await downstreamAuthorizationFor({
-        ports,
-        run,
+      authorization: await ports.authorizeDownstream({
+        projectId: run.projectId,
+        actorId: run.actorId,
+        requestedAt: run.issuedAt,
+        requestedSpatialScopeRefs: [binding.spatialScopeRef],
         branch: "warning-response.adopt-recommendation",
         invocationId: actionIdFor(run, "A2:forecast"),
       }),
@@ -3099,7 +3151,8 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
               },
       });
   }
-  if (ports.riskAssessment.scoring !== undefined) {
+  let scoringFallbackReason: string | undefined;
+  scoring: if (ports.riskAssessment.scoring !== undefined) {
     const scoringAction = actionIdFor(run, "A3:scoring");
     const authorization = await downstreamAuthorizationFor({
       ports,
@@ -3126,7 +3179,11 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
           )
         : {
             kind: "succeeded" as const,
-            result: { kind: "prepared" as const, contextRef: state.scoringContextRef },
+            result: {
+              kind: "prepared" as const,
+              contextRef: state.scoringContextRef,
+              optional: cursor?.scoringOptional,
+            },
           };
     if (prepared.kind !== "succeeded")
       fail(
@@ -3138,7 +3195,12 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
       );
     if (prepared.result.kind === "prepared") {
       state = { ...state, scoringContextRef: prepared.result.contextRef };
-      if (ports.scoringAgent === undefined)
+      const optional = prepared.result.optional === true;
+      if (ports.scoringAgent === undefined) {
+        if (optional) {
+          scoringFallbackReason = "assessment-scoring-provider-missing";
+          break scoring;
+        }
         fail(
           contractInvalid({
             stage: "A3",
@@ -3146,12 +3208,35 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
             occurredAt,
           }),
         );
+      }
       const task = await ports.scoringAgent.ensureTask({
         run,
         actionId: actionIdFor(run, "A3:scoring-agent"),
         frozenInputRef: prepared.result.contextRef,
       });
-      if (task.kind === "failed")
+      if (task.kind === "failed") {
+        if (
+          optional &&
+          [
+            "TERMINAL_FAILURE",
+            "TRANSIENT_FAILURE",
+            "MODEL_PROVIDER_UNAVAILABLE",
+            "agent-task-terminal-failure",
+            "agent-task-cancelled",
+            "assessment-scoring-policy-missing",
+            "AGENT_BUDGET_EXHAUSTED",
+            "AGENT_CONTEXT_LIMIT_EXCEEDED",
+            "AGENT_LOOP_GENERATION_LIMIT",
+            "AGENT_CANDIDATE_LIMIT_EXCEEDED",
+            "AGENT_WALL_CLOCK_EXCEEDED",
+            "AGENT_MODEL_FAILURE",
+            "AGENT_VALIDATION_REJECTED",
+            "AGENT_CANCELLED",
+          ].includes(task.reasonCode)
+        ) {
+          scoringFallbackReason = task.reasonCode;
+          break scoring;
+        }
         fail(
           toAssessmentGraphError({
             stage: "A3",
@@ -3159,6 +3244,7 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
             occurredAt,
           }),
         );
+      }
       if (task.kind === "waiting")
         return waitFor({
           ports,
@@ -3168,6 +3254,7 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
           cursor,
           suffix: "A3:scoring",
           waitingRef: { kind: "agent-task", agentTaskRef: task.agentTaskRef },
+          ...(optional ? { scoringOptional: true as const } : {}),
           statePatch: { agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef) },
         });
       const reviewTaskRef = state.reviewTaskRefs.find(
@@ -3218,6 +3305,7 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
           cursor,
           suffix: "A3:scoring-review",
           waitingRef: { kind: "review", reviewTaskRef: review },
+          ...(optional ? { scoringOptional: true as const } : {}),
           statePatch: {
             agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
             reviewTaskRefs: appendRef(state.reviewTaskRefs, review),
@@ -3239,7 +3327,14 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
       };
     }
   }
-  const evaluated = await evaluateForRun({ ports, run, state, stage: "A3", occurredAt });
+  const evaluated = await evaluateForRun({
+    ports,
+    run,
+    state,
+    stage: "A3",
+    occurredAt,
+    ...(scoringFallbackReason === undefined ? {} : { scoringFallbackReason }),
+  });
   const stageResult = AssessmentStageResultV1Schema.parse({
     schemaVersion: "1",
     runRef: run.runRef,
@@ -3257,6 +3352,11 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
     cursor,
     stageResult,
     commandKind: "assessment-graph.a3",
+    ...(scoringFallbackReason === undefined
+      ? {}
+      : {
+          cursorPatch: { scoringFallbackReason },
+        }),
     links: (stageResultRef) => runStageLink({ run, stage: "A3", occurredAt, stageResultRef }),
   });
 };
@@ -3318,9 +3418,10 @@ const stageA4: StageHandlerV1 = async ({ ports, run, state }) => {
         contractInvalid({ stage: "A4", detailCode: "calibration-input-unavailable", occurredAt }),
       );
     }
+    const phase = calibrationRecoveryPhase(run, cursor?.calibrationRecoveryFrom);
     const task = await ports.calibrationAgent.ensureTask({
       run,
-      actionId: actionIdFor(run, "A4:calibration-agent-task"),
+      actionId: calibrationAgentAction(run, phase),
       frozenInputRef: preparedInput.result.frozenInputRef,
       inputSnapshotRef: preparedInput.result.inputSnapshotRef,
       deviationRecordRef: preparedInput.result.deviationRecordRef,
@@ -3346,7 +3447,7 @@ const stageA4: StageHandlerV1 = async ({ ports, run, state }) => {
         state,
         stage: "A4",
         cursor,
-        suffix: "A4",
+        suffix: phase === "initial" ? "A4" : `A4:${phase}`,
         waitingRef: { kind: "agent-task", agentTaskRef: task.agentTaskRef },
         statePatch: { agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef) },
       });
@@ -3488,6 +3589,28 @@ const stageA5: StageHandlerV1 = async ({ ports, run, state }) => {
   assertStageInPlan({ run, stage: "A5", occurredAt });
   const cursor = await readAssessmentCursor({ ports, run });
   const evaluated = await evaluateForRun({ ports, run, state, stage: "A5", occurredAt });
+  if ("partialAssessment" in evaluated) {
+    const partialAssessmentRef = evaluated.assessmentDecisionArtifactRef;
+    return advance({
+      ports,
+      run,
+      state,
+      cursor,
+      stage: "A5",
+      nextStage: "A9",
+      actionSuffix: "A5",
+      commandKind: "assessment-graph.a5",
+      stageResult: AssessmentStageResultV1Schema.parse({
+        schemaVersion: "1",
+        runRef: run.runRef,
+        recordedAt: occurredAt,
+        stage: "A5",
+        partialAssessmentRef,
+      }),
+      cursorPatch: { partialAssessmentRef },
+      links: (stageResultRef) => runStageLink({ run, stage: "A5", occurredAt, stageResultRef }),
+    });
+  }
   const assessmentRecordRef = evaluated.assessmentRecordRef;
   const stageResult = AssessmentStageResultV1Schema.parse({
     schemaVersion: "1",
@@ -3927,6 +4050,11 @@ const stageA9: StageHandlerV1 = async ({ ports, run, state }) => {
     ...(run.parentRunRef === undefined ? {} : { parentRunRef: run.parentRunRef }),
     assessmentRunRefs: [...cursor.assessmentRunRefs],
     assessmentRecordRefs: [...cursor.assessmentRecordRefs],
+    ...(cursor.partialAssessmentRef === undefined
+      ? {}
+      : {
+          partialAssessmentRef: cursor.partialAssessmentRef,
+        }),
     warningRecordRefs: [...cursor.warningRecordRefs],
     responseRecommendationRefs: [...cursor.responseRecommendationRefs],
     deviationRecordRefs: [...cursor.deviationRecordRefs],
@@ -4081,6 +4209,7 @@ const evaluateForRun = async (input: {
   readonly state: AssessmentGraphStateV1;
   readonly stage: AssessmentStageV1;
   readonly occurredAt: string;
+  readonly scoringFallbackReason?: string;
 }): Promise<AssessmentEvaluationSuccessV1> => {
   const assessmentInputSnapshotRef = input.state.assessmentInputSnapshotRef;
   if (assessmentInputSnapshotRef === undefined) {
@@ -4093,6 +4222,8 @@ const evaluateForRun = async (input: {
     );
   }
   const evaluateActionId = actionIdFor(input.run, "evaluate");
+  const cursor = await readAssessmentCursor(input);
+  const scoringFallbackReason = input.scoringFallbackReason ?? cursor?.scoringFallbackReason;
   const evaluated = await input.ports.riskAssessment.evaluate(
     {
       kind: "evaluate",
@@ -4116,7 +4247,10 @@ const evaluateForRun = async (input: {
           : { acceptedScoringRef: input.state.acceptedScoringRef }),
       },
     },
-    ruleExecutionFor(input.run, await readAssessmentCursor(input)),
+    {
+      ...ruleExecutionFor(input.run, cursor),
+      ...(scoringFallbackReason === undefined ? {} : { scoringFallbackReason }),
+    },
   );
   if (evaluated.kind === "waiting") {
     // C25 确定性评估不在本阶段产生等待：等待结果按上游等待收口，不静默重试（design D-03/D-08）。
@@ -4251,10 +4385,13 @@ const skippedTailsFor = (input: {
     const reasonCode =
       row?.workflowErrorRef?.reference.entityId.slice(
         `${SKIP_REASON_PREFIX_V1}${tailKind}:`.length,
-      ) ?? `${tailKind}-not-established`;
+      ) ??
+      (input.cursor.partialAssessmentRef === undefined
+        ? `${tailKind}-not-established`
+        : "assessment-axis-unscored");
     const lastEstablishedRef =
       tailKind === "warning"
-        ? input.state.assessmentRecordRef
+        ? (input.state.assessmentRecordRef ?? input.cursor.partialAssessmentRef)
         : tailKind === "recommendation"
           ? input.state.recommendationCandidateRef
           : tailKind === "forecast"
@@ -4487,6 +4624,52 @@ export const createAssessmentGraph = (options: {
           occurredAt: now,
         }),
       );
+    }
+    if (
+      run.entryMode === "record-response-feedback" &&
+      state.stage === "A4" &&
+      waitingRef.kind === "agent-task" &&
+      waitingRef.agentTaskRef.taskType === "calibration-suggestion" &&
+      cursor?.calibrationPreparedInput !== undefined
+    ) {
+      const cause = ResumeCauseV1Schema.safeParse(readProperty(resumeValue, "resumeCause"));
+      const phase = calibrationRecoveryPhase(run, cursor.calibrationRecoveryFrom);
+      if (
+        cause.success &&
+        cause.data.kind === "agent-task-failed" &&
+        phase !== "scope-revision-recovery"
+      ) {
+        const ports = options.ports;
+        const failedTaskRef = waitingRef.agentTaskRef;
+        if (
+          sha256CanonicalJson(cause.data.agentTaskRef) !== sha256CanonicalJson(failedTaskRef) ||
+          !(await ports.calibrationAgent.canRecoverAuthorizationFailure?.({
+            run,
+            actionId: calibrationAgentAction(run, phase),
+            frozenInputRef: cursor.calibrationPreparedInput.frozenInputRef,
+            failedTaskRef,
+            ...(phase === "initial" ? {} : { scopeRevisionFailure: true }),
+          }))
+        ) {
+          return stateAsUpdate(state);
+        }
+        return stateAsUpdate(
+          await advance({
+            ports,
+            run,
+            state: { ...rest, status: "running" },
+            stage: "A4",
+            nextStage: "A4",
+            cursor,
+            cursorPatch: { calibrationRecoveryFrom: failedTaskRef },
+            commandKind: "assessment-graph.calibration-recovery",
+            actionSuffix:
+              phase === "initial"
+                ? "A4:calibration-authorization-recovery"
+                : "A4:calibration-scope-revision-recovery",
+          }),
+        );
+      }
     }
     if (
       waitingRef.kind === "agent-task" &&

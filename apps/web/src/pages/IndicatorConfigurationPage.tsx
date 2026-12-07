@@ -80,7 +80,7 @@ export default function IndicatorConfigurationPage() {
 }
 
 /** 七类配置的正文呈现：配置头与各自身份字段都来自所选精确版本。 */
-function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
+export function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
   switch (body.definitionType) {
     case "indicator-system": {
       const probability = body.indicators.filter(
@@ -103,7 +103,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
             {body.indicators.map((indicator) => (
               <li key={indicator.indicatorId} className="gov-entry-item">
                 <div className="gov-entry-head">
-                  <span className="gov-entry-title">{indicator.name ?? "名称未登记"}</span>
+                  <span className="gov-entry-title">{indicator.name ?? indicator.indicatorId}</span>
                   <span>
                     {indicator.group} · {indicator.indicatorType}
                   </span>
@@ -155,7 +155,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
               <li key={mapping.mappingId} className="gov-entry-item">
                 <div className="gov-entry-head">
                   <span className="gov-entry-title">字段映射</span>
-                  <span className="kme-field-value">目标指标名称未登记</span>
+                  <span className="kme-field-value">{mapping.targetIndicatorId}</span>
                 </div>
                 <div className="gov-field-grid">
                   <div className="gov-field">
@@ -283,7 +283,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
               <li key={threshold.thresholdId} className="gov-entry-item">
                 <div className="gov-entry-head">
                   <span className="gov-entry-title">可接受阈值 {index + 1}</span>
-                  <span>最高可接受等级名称未登记</span>
+                  <span>最高可接受等级 {threshold.maximumAcceptedLevelId}</span>
                 </div>
                 <div className="gov-field-grid">
                   <div className="gov-field">
@@ -333,10 +333,7 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
                       : ` ${threshold.comparison.boundary}`}
                   </div>
                 </div>
-                <div>预警等级名称未登记</div>
-                <TechnicalDetails
-                  items={[{ label: "预警等级", value: threshold.warningLevelId }]}
-                />
+                <div>预警等级 {threshold.warningLevelId}</div>
               </li>
             ))}
           </ul>
@@ -386,6 +383,74 @@ function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
           </ul>
         </div>
       );
+    case "forecast-policy":
+      return (
+        <ul className="gov-entry-list">
+          {body.policies.map((policy) => (
+            <li key={policy.policyId} className="gov-entry-item">
+              <strong>{policy.targetIndicatorId}</strong>
+              <div>
+                {
+                  {
+                    "historical-statistics": "历史统计",
+                    "monitoring-trend": "监测趋势",
+                    "mechanism-model": "机理模型",
+                  }[policy.method]
+                }{" "}
+                · 预测 {policy.horizonSteps} 步 · {policy.unit}
+              </div>
+              <div>输入指标 {policy.inputIndicatorIds.join("、")}</div>
+              <TechnicalDetails
+                items={[
+                  { label: "策略", value: policy.policyId },
+                  {
+                    label: "方法配置",
+                    value: `${policy.requiredRef.entityId}@${policy.requiredRef.versionId}`,
+                  },
+                ]}
+              />
+            </li>
+          ))}
+        </ul>
+      );
+    case "deviation-policy":
+      return (
+        <ul className="gov-entry-list">
+          {body.policies.map((policy) => (
+            <li key={policy.policyId} className="gov-entry-item">
+              <strong>
+                {
+                  {
+                    absolute: "绝对偏差",
+                    relative: "相对偏差",
+                    "risk-level-step": "风险等级变化",
+                  }[policy.basis]
+                }
+              </strong>
+              <div>
+                {policy.basis === "risk-level-step"
+                  ? `相差 ${policy.levelStep} 级`
+                  : `阈值 ${policy.threshold}`}
+              </div>
+              {policy.basis === "relative" && <div>最小基准 {policy.minimumBaseline}</div>}
+              <div>所需证据 {policy.evidenceRequirements.join("、")}</div>
+              <TechnicalDetails
+                items={[
+                  { label: "策略", value: policy.policyId },
+                  ...(policy.basis === "risk-level-step"
+                    ? [
+                        {
+                          label: "风险矩阵",
+                          value: `${policy.riskMatrixRef.entityId}@${policy.riskMatrixRef.versionId}`,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </li>
+          ))}
+        </ul>
+      );
     default:
       return null;
   }
@@ -418,17 +483,14 @@ function WeightTable({
       <thead>
         <tr>
           <th>指标</th>
-          <th className="gov-num">权重（基点）</th>
+          <th className="gov-num">权重</th>
         </tr>
       </thead>
       <tbody>
         {weights.map((weight) => (
           <tr key={weight.indicatorId}>
-            <td>
-              <div>名称未登记</div>
-              <TechnicalDetails items={[{ label: "指标", value: weight.indicatorId }]} />
-            </td>
-            <td className="gov-num">{weight.basisPoints}</td>
+            <td>{weight.indicatorId}</td>
+            <td className="gov-num">{weight.basisPoints / 100}%</td>
           </tr>
         ))}
       </tbody>

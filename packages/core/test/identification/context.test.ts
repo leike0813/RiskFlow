@@ -13,7 +13,6 @@ import {
 } from "@riskflow/contracts/ports";
 import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import {
-  AgentRuntimeError,
   AgentTaskEnvelopeV1Schema,
   buildCompletedAgentTaskResult,
   emptyAgentBudgetUsage,
@@ -2429,11 +2428,13 @@ describe("C21 relationship-context and retrieval review", () => {
     expect(harness.auditRows).toHaveLength(0);
   });
 
-  it("extends the frozen candidate version through one bounded resupplement", async () => {
+  it.each(["source", "member"])("resupplements with a %s anchor", async (kind) => {
     const harness = makeHarness();
+    const frozen = RetrievalReviewCandidateSetV1Schema.parse(candidateSetValue());
+    const anchor = frozen.members[0]!;
     const candidateSetRef = await harness.putValue(
       `retrieval-review-candidate-set-${taskRef().reference.entityId}`,
-      RetrievalReviewCandidateSetV1Schema.parse(candidateSetValue()),
+      frozen,
     );
     const task = taskSnapshot(candidateSetRef);
     const definition = harness.service.createTaskDefinition();
@@ -2444,7 +2445,9 @@ describe("C21 relationship-context and retrieval review", () => {
         kind: "bounded-hybrid-resupplement",
         candidateSetRef,
         supplementIntentCode: "settlement",
-        anchorEntryIds: ["entry-standard"],
+        anchorEntryIds: [
+          kind === "member" ? anchor.memberRef.reference.entityId : anchor.sourceEntryId,
+        ],
       },
       { task, taskRef: task.envelope.agentTaskRef, actionId: "action-resupplement-1" },
     );
@@ -2477,12 +2480,12 @@ describe("C21 relationship-context and retrieval review", () => {
         {
           kind: "bounded-hybrid-resupplement",
           candidateSetRef,
-          supplementIntentCode: "not-allowed-intent",
-          anchorEntryIds: ["entry-standard"],
+          supplementIntentCode: "settlement",
+          anchorEntryIds: ["unknown-entry"],
         },
         { task, taskRef: task.envelope.agentTaskRef, actionId: "action-resupplement-2" },
       ),
-    ).rejects.toBeInstanceOf(AgentRuntimeError);
+    ).rejects.toMatchObject({ details: { code: "AGENT_TOOL_NOT_ALLOWED" } });
   });
 
   it("resolves the frozen query text for baseline ids and refuses unknown resupplement ids", async () => {

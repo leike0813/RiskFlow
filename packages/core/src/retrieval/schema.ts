@@ -716,6 +716,7 @@ export const HybridRetrievalQueryInputV2Schema = HybridRetrievalQueryInputV1Sche
   generationRefs: z.array(RetrievalGenerationRefV1Schema).min(1),
   visibleMembersRef: ContentArtifactRefV1Schema,
   requestedPool: RetrievalPriorityPoolV1Schema.optional(),
+  intersectCurrentVisibility: z.literal(true).optional(),
   workScope: z
     .strictObject({
       nodeId: IdentifierSchema,

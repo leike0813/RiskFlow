@@ -33,8 +33,21 @@ const STAGE_ORDER = ["I0", "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"]
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_AUTOMATIC_REFRESHES = 6;
+const sameRunState = (previous: IdentificationRunDetailView, next: IdentificationRunDetailView) =>
+  previous.runRef.reference.versionId === next.runRef.reference.versionId &&
+  JSON.stringify(previous) === JSON.stringify(next);
 const documentIsVisible = () =>
   typeof document === "undefined" || document.visibilityState === "visible";
+
+const workItemFailureLabel: Record<string, string> = {
+  "force-dependency-missing": "缺少受力依赖",
+  "state-parameters-missing": "缺少工序状态参数",
+  "model-context-persistence": "识别依据保存失败",
+  "retrieval-review-cancelled": "检索审阅已取消",
+  "retrieval-review-failed": "检索审阅失败",
+  "retrieval-review-invalid-pool": "补充检索的资料范围无效",
+  "retrieval-review-no-selected-evidence": "未选中可用证据",
+};
 
 const waitingDescription = (waitingRef: WaitingRefView): string => {
   switch (waitingRef.kind) {
@@ -69,9 +82,7 @@ const workItemColumns: DataTableColumn[] = [
     key: "processNode",
     title: "工序节点",
     width: 180,
-    render: (row) => (
-      <span>{typeof row.processNodeName === "string" ? row.processNodeName : "名称未登记"}</span>
-    ),
+    render: (row) => <span>{(row.processNodeName ?? row.processNodeId) as string}</span>,
   },
   {
     key: "displayIndex",
@@ -82,7 +93,23 @@ const workItemColumns: DataTableColumn[] = [
     key: "status",
     title: "状态",
     width: 120,
-    render: (row) => <RunStatusTag status={row.status as string} />,
+    render: (row) =>
+      row.waitsForCheck ? (
+        <StatusTag tone="neutral">待核查</StatusTag>
+      ) : (
+        <RunStatusTag status={row.status as string} />
+      ),
+  },
+  {
+    key: "failureStage",
+    title: "失败环节",
+    render: (row) => {
+      if (typeof row.failureStage !== "string") return null;
+      const step = STAGE_LABEL[row.failureStage] ?? row.failureStage;
+      return typeof row.failureCode === "string"
+        ? `${step} · ${workItemFailureLabel[row.failureCode] ?? row.failureCode}`
+        : step;
+    },
   },
 ];
 
@@ -126,7 +153,7 @@ export default function IdentificationRunPage() {
   const projectPath = useProjectPath();
   // 有版本即固定的历史状态快照；无版本沿同一运行跟踪最新获权状态，不写回版本。
   const version = searchParams.get("version");
-  const { state, retry } = usePageQuery<IdentificationRunDetailView>(
+  const { state, retry, refreshing } = usePageQuery<IdentificationRunDetailView>(
     async (projectId, signal) => {
       if (runId === undefined) throw clientError("NOT_FOUND");
       return readIdentificationRun(
@@ -143,6 +170,7 @@ export default function IdentificationRunPage() {
       );
     },
     [runId, version],
+    sameRunState,
   );
 
   const [visible, setVisible] = useState(documentIsVisible);
@@ -167,6 +195,7 @@ export default function IdentificationRunPage() {
     if (
       status === null ||
       TERMINAL_RUN_STATUSES.includes(status) ||
+      refreshing ||
       !visible ||
       automaticRefreshCount >= MAX_AUTOMATIC_REFRESHES
     )
@@ -176,7 +205,7 @@ export default function IdentificationRunPage() {
       retry();
     }, POLL_INTERVAL_MS);
     return () => window.clearTimeout(timer);
-  }, [version, status, retry, visible, automaticRefreshCount]);
+  }, [version, status, retry, refreshing, visible, automaticRefreshCount]);
 
   const automaticRefreshPaused =
     version === null &&
@@ -235,11 +264,34 @@ export default function IdentificationRunPage() {
               (entry) =>
                 entry.status === "retryable-failure" || entry.status === "terminal-failure",
             );
+            const waitingWorkItems = new Set(
+              detail.waitingRef?.workItemRefs?.map(({ reference }) => reference.versionId),
+            );
             return (
               <>
                 {detail.waitingRef !== undefined && (
                   <Card title="当前等待">
                     <div className="idrun-waiting">{waitingDescription(detail.waitingRef)}</div>
+                    {waitingWorkItems.size > 0 && (
+                      <p>
+                        待核查工序：
+                        {detail.workItemCoverage
+                          .filter(({ workItemRef }) =>
+                            waitingWorkItems.has(workItemRef.reference.versionId),
+                          )
+                          .map((item) => item.processNodeName ?? item.processNodeId)
+                          .join("、")}
+                      </p>
+                    )}
+                    {detail.waitingRef.kind === "review" && detail.waitingRef.ref && (
+                      <Link
+                        to={projectPath(
+                          `/review-audit/tasks/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
+                        )}
+                      >
+                        打开复核
+                      </Link>
+                    )}
                     <TechnicalDetails
                       items={[
                         { label: "等待类型", value: detail.waitingRef.kind },
@@ -324,7 +376,7 @@ export default function IdentificationRunPage() {
                   />
                 </Card>
 
-                <Card simpleDisclosure title="工序覆盖">
+                <Card title="工序执行状态">
                   {detail.workItemCoverage.length === 0 ? (
                     <div className="idrun-dim">该识别任务尚无工作计划登记</div>
                   ) : (
@@ -334,6 +386,7 @@ export default function IdentificationRunPage() {
                         rows={detail.workItemCoverage.map((item, index) => ({
                           ...item,
                           displayIndex: index + 1,
+                          waitsForCheck: waitingWorkItems.has(item.workItemRef.reference.versionId),
                         }))}
                       />
                       <TechnicalDetails

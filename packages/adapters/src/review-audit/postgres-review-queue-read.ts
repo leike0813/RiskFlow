@@ -10,6 +10,7 @@ import {
 import type { JsonValue } from "@riskflow/core/persistence";
 import {
   MODULE_BRANCH_CAPABILITY_V1,
+  KnowledgeDefinitionTypeV1Schema,
   ModuleErrorV1Schema,
   ReviewQueueReadQueryV1Schema,
   ReviewTaskIdentityRefV1Schema,
@@ -63,6 +64,12 @@ interface ReviewTaskQueueDbRow {
 /** 局部交集扩展 Kysely 类型，不改动既有 `PostgresDatabase` 定义。 */
 type ReviewQueueReadDatabaseV1 = PostgresDatabase & {
   "business.review_tasks": ReviewTaskQueueDbRow;
+  "business.knowledge_revisions": {
+    project_id: string;
+    revision_id: string;
+    version_id: string;
+    definition_type: string;
+  };
 };
 
 /** 复核域窄读的共同受权入参：队列、搜索与待办共用同一分支复验。 */
@@ -636,8 +643,16 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
     const pageSize = query.payload.pageSize ?? DEFAULT_PAGE_SIZE_V1;
     let selected = this.#db
       .selectFrom("business.review_tasks as task")
+      .leftJoin("business.knowledge_revisions as revision", (join) =>
+        join
+          .on("task.target_kind", "=", "knowledge-revision")
+          .onRef("revision.project_id", "=", "task.project_id")
+          .onRef("revision.revision_id", "=", "task.target_entity_id")
+          .onRef("revision.version_id", "=", "task.target_version_id"),
+      )
       .selectAll("task")
       .select([
+        "revision.definition_type as knowledge_definition_type",
         stalePredicate.as("stale"),
         sql<string>`to_char(task.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
           "submitted_at",
@@ -668,9 +683,13 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
         kind: "queue-read",
         items: page.map((row) => {
           const reviewTaskRef = ReviewTaskRefV1Schema.parse(row.review_task_ref);
+          const definitionType = KnowledgeDefinitionTypeV1Schema.safeParse(
+            row.knowledge_definition_type,
+          );
           return {
             reviewTaskRef,
             reviewType: reviewTaskRef.reviewType,
+            ...(definitionType.success && { knowledgeDefinitionType: definitionType.data }),
             submittedAt: asIso(row.requested_at),
             status: row.status,
             stale: row.stale,

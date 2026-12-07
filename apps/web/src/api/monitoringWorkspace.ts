@@ -1,3 +1,4 @@
+import { randomId } from "../shared/randomId.js";
 import {
   MonitoringDeliveryCommandV1Schema,
   MonitoringDeliveryReceiptV1Schema,
@@ -111,6 +112,22 @@ export type MonitoringSamplePositionV1 = Readonly<{
   sampleVersionId: string;
 }>;
 export type MonitoringSampleView = ResultOf<"samples">["items"][number];
+export type MonitoringSeriesObservationView = ResultOf<"series-observations">["items"][number];
+
+export const listMonitoringSeriesObservations = async (
+  projectId: string,
+  monitoringSeriesRef: MonitoringSeriesRefV1,
+  before?: string,
+  signal?: AbortSignal,
+): Promise<ResultOf<"series-observations">> =>
+  expectKind(
+    await read(
+      projectId,
+      { kind: "series-observations", monitoringSeriesRef, ...(before ? { before } : {}) },
+      signal,
+    ),
+    "series-observations",
+  );
 
 export const listMonitoringSamples = async (
   projectId: string,
@@ -150,11 +167,7 @@ export const prepareMonitoringWorkspaceCommand = (
 const IMPORT_JOB_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
-export const newMonitoringImportJobId = (): string => {
-  const value = globalThis.crypto?.randomUUID?.();
-  if (value === undefined) throw drift();
-  return value;
-};
+export const newMonitoringImportJobId = randomId;
 
 export const prepareCommitMonitoringImportCommand = (
   projectId: string,

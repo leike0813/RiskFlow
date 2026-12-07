@@ -1,3 +1,4 @@
+import { randomId } from "../../shared/randomId.js";
 import { useState } from "react";
 
 /**
@@ -30,13 +31,7 @@ export interface ProjectOpeningFormPropsV1 {
 }
 
 /** 新身份生成一次即可：工程标识由服务端按同一标识建档，不接受手输既有工程。 */
-export const newProjectId = (): string => {
-  const random =
-    typeof globalThis.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12)
-      : Math.random().toString(36).slice(2, 14);
-  return `project-${random}`;
-};
+export const newProjectId = (): string => `project-${randomId().replaceAll("-", "").slice(0, 12)}`;
 
 export function ProjectOpeningForm({
   accounts,

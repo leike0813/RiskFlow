@@ -13,7 +13,7 @@ import {
   BoundedHybridResupplementActionV1Schema,
   ReadFrozenResultActionV1Schema,
   RetrievalReviewActionV1Schema,
-  RetrievalReviewCandidateSetV1Schema,
+  RetrievalReviewCandidateSetV2Schema,
   RetrievalReviewIncrementV1Schema,
   SubmitRetrievalReviewActionV1Schema,
   type RetrievalReviewPolicyV1,
@@ -90,7 +90,10 @@ export const renderRetrievalReviewModelStep = async (
   const binding = z
     .object({
       candidateSetRef: ContentArtifactRefV1Schema,
-      candidateSet: RetrievalReviewCandidateSetV1Schema.pick({ candidateVersion: true }).strip(),
+      candidateSet: RetrievalReviewCandidateSetV2Schema.pick({
+        candidateVersion: true,
+        poolLimits: true,
+      }).strip(),
     })
     .parse(modelInput);
   const candidateSetRef = ContentArtifactRefV1Schema.extend({
@@ -99,10 +102,15 @@ export const renderRetrievalReviewModelStep = async (
       versionId: z.literal(binding.candidateSetRef.reference.versionId),
     }),
   });
+  const resupplement = binding.candidateSet.poolLimits
+    ? BoundedHybridResupplementActionV1Schema.extend({
+        pool: BoundedHybridResupplementActionV1Schema.shape.pool.unwrap(),
+      })
+    : BoundedHybridResupplementActionV1Schema.omit({ pool: true });
   return {
     outputSchema: z.discriminatedUnion("kind", [
       ReadFrozenResultActionV1Schema.extend({ candidateSetRef }),
-      BoundedHybridResupplementActionV1Schema.extend({ candidateSetRef }),
+      resupplement.extend({ candidateSetRef }),
       SubmitRetrievalReviewActionV1Schema.extend({
         increment: RetrievalReviewIncrementV1Schema.extend({
           candidateSetRef,

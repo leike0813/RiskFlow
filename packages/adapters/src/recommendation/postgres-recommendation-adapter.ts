@@ -1333,6 +1333,7 @@ export interface PostgresRecommendationAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1 &
+    Pick<PostgresLocalIdentityAccess, "workspaceSpatialScopeRefs"> &
     Partial<Pick<PostgresLocalIdentityAccess, "registeredResourceVisibility">>;
   readonly artifactStore: ArtifactStoreV1;
   readonly reader: RecommendationContextReaderV1;
@@ -2911,6 +2912,14 @@ export class PostgresRecommendationAdapter
       if (row === undefined) {
         return { kind: "failed", error: { code: "RECOMMENDATION_NOT_FOUND" } };
       }
+      const scopeId = row.spatial_scope_entity_id;
+      const scopes = await this.#access.workspaceSpatialScopeRefs(
+        verified,
+        "warning-response.read",
+      );
+      if (!scopes.some((scope) => scope.reference.entityId === scopeId)) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
       validation = await this.#db
         .selectFrom("business.recommendation_validations")
         .selectAll()
@@ -2921,14 +2930,6 @@ export class PostgresRecommendationAdapter
     } catch (error) {
       const mapped = mapPostgresError(error, "recommendation.read");
       return { kind: "failed", error: { code: mapped.code } };
-    }
-    // 建议的空间范围必须落在已验证授权内；越权与不存在对调用方同形。
-    if (
-      !verified.spatialScopeRefs.some(
-        (scope) => scope.reference.entityId === row.spatial_scope_entity_id,
-      )
-    ) {
-      return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
     const record = ResponseRecommendationSchema.safeParse(row.record_payload);
     if (

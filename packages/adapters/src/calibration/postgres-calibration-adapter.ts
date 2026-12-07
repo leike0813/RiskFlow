@@ -116,6 +116,7 @@ import type {
 } from "../warning/postgres-warning-lifecycle-adapter.js";
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 
 type JsonColumn = ColumnType<JsonValue, JsonValue, JsonValue>;
@@ -348,7 +349,8 @@ export type CalibrationDownstreamAuthorizerV1 = (
 export interface PostgresCalibrationAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: Pick<LocalIdentityAccessV1, "verify"> &
+    Pick<PostgresLocalIdentityAccess, "workspaceSpatialScopeRefs">;
   readonly deviationFacts: ResponseDeviationFactReaderV1;
   readonly inputSnapshots: AssessmentInputSnapshotReaderV1;
   readonly basis: AssessmentBasisReleaseSetReaderV1;
@@ -369,7 +371,7 @@ export class PostgresCalibrationAdapter
 {
   readonly #db: Kysely<CalibrationDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresCalibrationAdapterOptionsV1["access"];
   readonly #deviationFacts: ResponseDeviationFactReaderV1;
   readonly #inputSnapshots: AssessmentInputSnapshotReaderV1;
   readonly #basis: AssessmentBasisReleaseSetReaderV1;
@@ -2356,11 +2358,8 @@ export class PostgresCalibrationAdapter
     if (
       suggestion === undefined ||
       suggestion.schema_version !== "1" ||
-      !verified.spatialScopeRefs.some((scope) =>
-        refEquals(scope.reference, {
-          entityId: suggestion.spatial_scope_entity_id,
-          versionId: suggestion.spatial_scope_version_id,
-        }),
+      !verified.spatialScopeRefs.some(
+        (scope) => scope.reference.entityId === suggestion.spatial_scope_entity_id,
       )
     )
       return false;
@@ -2424,6 +2423,10 @@ export class PostgresCalibrationAdapter
     const verified = await this.#verifyRead(input);
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     const suggestionRef = input.calibrationSuggestionRef.reference;
+    const scopes = await this.#access.workspaceSpatialScopeRefs(
+      verified,
+      CALIBRATION_READ_BRANCH_V1,
+    );
     const row = await this.#db
       .selectFrom("business.calibration_suggestions")
       .selectAll()
@@ -2433,7 +2436,7 @@ export class PostgresCalibrationAdapter
       .where(
         "spatial_scope_entity_id",
         "in",
-        verified.spatialScopeRefs.map((scope) => scope.reference.entityId) as string[],
+        scopes.map((scope) => scope.reference.entityId),
       )
       .executeTakeFirst();
     if (row === undefined) {
@@ -2623,7 +2626,11 @@ export class PostgresCalibrationAdapter
   }): Promise<C29DeviationRecordResultV1> {
     const verified = await this.#verifyRead(input);
     if (verified === undefined) return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
-    const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const scopes = await this.#access.workspaceSpatialScopeRefs(
+      verified,
+      CALIBRATION_READ_BRANCH_V1,
+    );
+    const scopeIds = scopes.map((scope) => scope.reference.entityId);
     if (scopeIds.length === 0) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
@@ -2767,7 +2774,11 @@ export class PostgresCalibrationAdapter
         lastRecordedAt: undefined,
       };
     }
-    const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+    const scopes = await this.#access.workspaceSpatialScopeRefs(
+      verified,
+      CALIBRATION_READ_BRANCH_V1,
+    );
+    const scopeIds = scopes.map((scope) => scope.reference.entityId);
     if (scopeIds.length === 0) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }

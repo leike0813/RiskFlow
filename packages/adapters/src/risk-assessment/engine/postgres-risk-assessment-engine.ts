@@ -57,9 +57,11 @@ import {
   type AssessmentConfigurationDocumentV1,
 } from "@riskflow/core/assessment-config";
 import type { PostgresAssessmentConfigurationAdapter } from "../../assessment-config/index.js";
+import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 import type { ApplicabilityMetadataSnapshotV1 } from "@riskflow/core/engineering-data/context-source";
 import {
   AssessmentDecisionArtifactV1Schema,
+  PartialAssessmentDecisionArtifactV1Schema,
   ForecastRiskStateRequestV1Schema,
   ForecastRiskStateResultV1Schema,
   IndicatorActualValueSetV1Schema,
@@ -87,16 +89,18 @@ import {
   RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1,
   RISK_ASSESSMENT_ENGINE_SCHEMA_VERSION_V1,
   RiskInputFactsV1Schema,
-  missingObjectiveAssessmentInputs,
-  evaluateDeterministicAssessment,
+  missingIndicatorEvidence,
+  evaluateAssessmentEvidence,
   mapAssessmentRiskLevel,
   scoreAssessmentAxes,
+  scoreAvailableAssessmentAxes,
   readApplicableRuleSetDocument,
   readStructuredScoringRuleDocument,
   riskAssessmentFailureFrom,
   toModuleError,
   type AssessmentScoringContextV1,
   type DeterministicAssessmentV1,
+  type PartialDeterministicAssessmentV1,
   type RiskInputFactsV1,
   type AssessmentGovernedInputProviderV1,
   type AssessmentRuleExecutionV1,
@@ -211,6 +215,11 @@ import type { PostgresDatabase } from "../../postgres/types.js";
 
 /** C34 读命令按 `operation` 判别：公共查询信封把 payload 包在 discriminator 内，直接对顶层
  *  `Extract` 不会收窄，因此在此显式取出 payload 判别联合。 */
+type AssessmentPreparationBindingV1 = {
+  readonly spatialScopeRefs: SpatialScopeRefV1[];
+  readonly sourceVersionRefs: SourceVersionRefV1[];
+};
+
 type C34ReadCommandV1<T extends RiskAssessmentReadQueryV1["payload"]["operation"]> = Omit<
   RiskAssessmentReadQueryV1,
   "payload"
@@ -591,6 +600,10 @@ interface EvaluationResultRefsV1 {
   readonly assessmentRecordRef: Extract<ContractReferenceV1, { kind: "risk-assessment-record" }>;
 }
 
+type PartialEvaluationResultV1 = Omit<EvaluationResultRefsV1, "assessmentRecordRef"> & {
+  readonly partialAssessment: PartialDeterministicAssessmentV1["summary"];
+};
+
 interface LoadedBasisV1 {
   /** C19 集合成员摘要：提交前复验用它证明读取到提交之间成员未变。 */
   readonly memberDigest: string;
@@ -638,7 +651,8 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   };
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 &
+    Partial<Pick<PostgresLocalIdentityAccess, "workspaceSpatialScopeRefs">>;
   readonly artifactStore: ArtifactStoreV1;
   /** C11 实现的评估准备上下文窄读。 */
   readonly preparationContext: AssessmentPreparationContextReaderV1;
@@ -704,7 +718,7 @@ export class PostgresRiskAssessmentEngine
   readonly #governedInput: AssessmentGovernedInputProviderV1 | undefined;
   readonly #db: Kysely<RiskAssessmentDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresRiskAssessmentEngineOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #preparationContext: AssessmentPreparationContextReaderV1;
   readonly #riskInputFacts: RiskInputFactsReaderV1;
@@ -1365,12 +1379,10 @@ export class PostgresRiskAssessmentEngine
     causalRunId: string,
     verified: AuthorizationContextV1,
     preparation: AssessmentPreparationSnapshotV1,
-  ): {
-    readonly spatialScopeRefs: SpatialScopeRefV1[];
-    readonly sourceVersionRefs: SourceVersionRefV1[];
-  } {
+    coveredScopes: readonly SpatialScopeRefV1[] = verified.spatialScopeRefs,
+  ): AssessmentPreparationBindingV1 {
     const preparationScopeId = preparation.spatialScopeRef.reference.entityId;
-    const spatialScopeRefs = verified.spatialScopeRefs.filter(
+    const spatialScopeRefs = coveredScopes.filter(
       (scope) => scope.reference.entityId === preparationScopeId,
     );
     if (spatialScopeRefs.length === 0) {
@@ -1983,7 +1995,13 @@ export class PostgresRiskAssessmentEngine
     ) {
       throw moduleError("AUTHORIZATION_DENIED", input.commandId);
     }
-    return { snapshot, seriesRevision: seriesRead.result };
+    const { latestObservation, historicalObservation } = resolved.result.query;
+    return {
+      snapshot,
+      seriesRevision: seriesRead.result,
+      ...(latestObservation === undefined ? {} : { latestObservation }),
+      ...(historicalObservation === undefined ? {} : { historicalObservation }),
+    };
   }
 
   // ------------------------------------------------------- commit preconditions
@@ -2294,6 +2312,7 @@ export class PostgresRiskAssessmentEngine
         schemaVersion: "2",
         preparationSnapshotRef,
         ...scoringReferences,
+        incompleteEvidencePolicy: "exclude-unsubstantiated" as const,
         authorizationContextRef: valid.authorization.authorizationContextRef,
         auditTrailRef: {
           kind: "audit-trail",
@@ -2332,7 +2351,7 @@ export class PostgresRiskAssessmentEngine
           monitoringSnapshotRefs: preparation.monitoringSnapshotRefs ?? [],
           binding,
         });
-        const missingInputs = missingObjectiveAssessmentInputs(
+        missingIndicatorEvidence(
           this.#engineContext({
             projectId: valid.projectId,
             preparation,
@@ -2346,19 +2365,6 @@ export class PostgresRiskAssessmentEngine
             monitoring,
           }),
         );
-        if (missingInputs.length) {
-          await this.#verifyCommand(valid, branch, binding);
-          return {
-            kind: "waiting",
-            waiting: {
-              kind: "business-preparation",
-              stage: "A2",
-              preparationRef: valid.payload.preparationSnapshotRef,
-              missingKinds: ["materials"],
-              missingInputs,
-            },
-          };
-        }
       }
 
       // 重评变更判定需要读取前次记录与其准备快照；提交前复验必须紧邻持久化放在其后。
@@ -2842,7 +2848,7 @@ export class PostgresRiskAssessmentEngine
     },
     value: unknown,
     parents: ContentArtifactRefV1[],
-    evidence: import("@riskflow/contracts/common").EvidenceReference[] = [],
+    evidence: import("@riskflow/contracts/common").PersistedEvidenceReference[] = [],
     purposeCode = "risk-assessment.scoring",
   ): Promise<ContentArtifactRefV1> {
     const digest = sha256CanonicalJson(value);
@@ -2907,6 +2913,7 @@ export class PostgresRiskAssessmentEngine
     );
     await this.#verifyCommand(command, "risk-assessment.prepare-scoring", binding);
     await this.#assertRuleInputs(command, ref, snapshot, read.preparation, execution);
+    const basisRef = this.#parseBasisRef(row.basis_release_set_ref, command.commandId);
     const basis = await this.#loadBasis({
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
@@ -2914,42 +2921,14 @@ export class PostgresRiskAssessmentEngine
       actorId: command.actorId,
       businessAt: row.effective_at === null ? command.issuedAt : asIso(row.effective_at),
       requiredCapability: "risk-assessment.evaluate",
-      basisRef: this.#parseBasisRef(row.basis_release_set_ref, command.commandId),
+      basisRef,
     });
     this.#assertInputSnapshotReferences(
       command.commandId,
       snapshot,
       this.#inputSnapshotReferences(basis),
     );
-    const rules = basis.judgmentRules;
-    if (rules.length === 0) return undefined;
-    const policy = this.#scoringOptions.scoringPolicy?.(command.projectId);
-    if (policy === undefined || this.#preparationContext.readAssessmentEvidenceSlice === undefined)
-      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
-        blockerKind: "assessment-scoring-not-configured",
-        blockerRef: ref,
-      });
-    const authorization = await this.#authorizeFor(
-      {
-        projectId: command.projectId,
-        actorId: command.actorId,
-        branch: "engineering-data.evidence-access",
-        invocationId: `${command.commandId}:scoring-evidence`,
-        requestedAt: command.issuedAt,
-        requestedSpatialScopeRefs: binding.spatialScopeRefs,
-        requestedSourceVersionRefs: binding.sourceVersionRefs,
-      },
-      "engineering-data.read",
-    );
-    const evidence = await this.#preparationContext.readAssessmentEvidenceSlice({
-      requestId: `${command.commandId}:scoring-evidence`,
-      idempotencyKey: `${command.commandId}:scoring-evidence`,
-      requestedAt: command.issuedAt,
-      authorization,
-      preparationSnapshotRef: snapshot.preparationSnapshotRef,
-      evidenceReferences: read.preparation.sourceEvidenceReferences,
-    });
-    if (evidence.kind !== "succeeded") throw evidence.error;
+    if (!("incompleteEvidencePolicy" in snapshot) && !basis.judgmentRules.length) return undefined;
     const facts = await this.#loadRiskFacts({
       ...command,
       riskInput: read.preparation.riskInput,
@@ -2957,13 +2936,83 @@ export class PostgresRiskAssessmentEngine
       binding,
     });
     const monitoring = await this.#loadMonitoring({
-      commandId: command.commandId,
-      projectId: command.projectId,
-      actorId: command.actorId,
-      issuedAt: command.issuedAt,
+      ...command,
       monitoringSnapshotRefs: read.preparation.monitoringSnapshotRefs ?? [],
       binding,
     });
+    const rules = this.#scoringRules(
+      this.#engineContext({
+        projectId: command.projectId,
+        preparation: read.preparation,
+        preparationSnapshotRef: snapshot.preparationSnapshotRef,
+        inputSnapshot: snapshot,
+        inputSnapshotRef: ref,
+        basisRef,
+        applicability: read.applicability,
+        basis,
+        facts,
+        monitoring,
+      }),
+      basis,
+    );
+    if (rules.length === 0) return undefined;
+    const required = rules.some((item) => item.historicalObservation === undefined);
+    const policy = this.#scoringOptions.scoringPolicy?.(command.projectId);
+    if (policy === undefined && !required) return undefined;
+    if (policy === undefined)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-configured",
+        blockerRef: ref,
+      });
+    const readEvidence = this.#preparationContext.readAssessmentEvidenceSlice;
+    if (required && readEvidence === undefined)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-configured",
+        blockerRef: ref,
+      });
+    const evidence = new Map<
+      string,
+      {
+        evidenceReference: import("@riskflow/contracts/common").PersistedEvidenceReference;
+        text: string;
+      }
+    >();
+    if (required && readEvidence !== undefined) {
+      const authorization = await this.#authorizeFor(
+        {
+          projectId: command.projectId,
+          actorId: command.actorId,
+          branch: "engineering-data.evidence-access",
+          invocationId: `${command.commandId}:scoring-evidence`,
+          requestedAt: command.issuedAt,
+          requestedSpatialScopeRefs: binding.spatialScopeRefs,
+          requestedSourceVersionRefs: binding.sourceVersionRefs,
+        },
+        "engineering-data.read",
+      );
+      const documents = await readEvidence.call(this.#preparationContext, {
+        requestId: `${command.commandId}:scoring-evidence`,
+        idempotencyKey: `${command.commandId}:scoring-evidence`,
+        requestedAt: command.issuedAt,
+        authorization,
+        preparationSnapshotRef: snapshot.preparationSnapshotRef,
+        evidenceReferences: read.preparation.sourceEvidenceReferences,
+      });
+      if (documents.kind !== "succeeded") throw documents.error;
+      for (const item of documents.items) evidence.set(canonicalJson(item.evidenceReference), item);
+    }
+    for (const { historicalObservation } of rules) {
+      if (historicalObservation === undefined) continue;
+      const { evidenceReferences, ...observation } = historicalObservation;
+      for (const evidenceReference of evidenceReferences) {
+        const key = canonicalJson(evidenceReference);
+        if (!evidence.has(key))
+          evidence.set(key, {
+            evidenceReference,
+            text: canonicalJson(observation),
+          });
+      }
+    }
     const fieldEvidence = [
       ...new Map(
         facts.fields.flatMap((field) =>
@@ -2986,7 +3035,7 @@ export class PostgresRiskAssessmentEngine
             fieldEvidence.findIndex((item) => canonicalJson(item) === canonicalJson(reference)),
           ),
         })),
-        monitoring: monitoring.map(({ snapshot, seriesRevision }) => {
+        monitoring: monitoring.map(({ snapshot, seriesRevision, latestObservation }) => {
           const cutoffPoint = snapshot.alignedPoints.find(
             (point) => point.sampledAt === snapshot.cutoff,
           );
@@ -3001,11 +3050,17 @@ export class PostgresRiskAssessmentEngine
             features: snapshot.features,
             evidenceReferences: snapshot.evidenceReferences,
             ...(cutoffPoint === undefined ? {} : { cutoffPoint }),
+            ...(latestObservation === undefined ? {} : { latestObservation }),
           };
         }),
+        missingIndicators: rules.flatMap(({ rule, historicalObservation }) =>
+          historicalObservation === undefined
+            ? []
+            : [{ indicatorId: rule.indicatorItem, historicalObservation }],
+        ),
         applicability: read.applicability,
       }),
-      indicators: rules.map((rule) => {
+      indicators: rules.map(({ rule, historicalObservation }) => {
         const indicator = basis.configuration.indicatorSystem.indicators.find(
           (item) => item.indicatorId === rule.indicatorItem,
         );
@@ -3016,9 +3071,14 @@ export class PostgresRiskAssessmentEngine
           valueKind: indicator.valueKind,
           ...(indicator.valueKind === "numeric" ? { canonicalUnit: indicator.canonicalUnit } : {}),
           rule,
+          ...(historicalObservation === undefined
+            ? {}
+            : {
+                conservativeEvidence: historicalObservation.evidenceReferences,
+              }),
         };
       }),
-      evidence: evidence.items.map((item, index) => ({
+      evidence: [...evidence.values()].map((item, index) => ({
         evidenceId: `E${index + 1}`,
         evidenceReference: item.evidenceReference,
         text: item.text,
@@ -3028,6 +3088,32 @@ export class PostgresRiskAssessmentEngine
       toolPolicyRef: policy.budgetPolicy.toolPolicyRef,
       budgetPolicyRef: policy.budgetPolicy.policyRef,
     });
+  }
+
+  #scoringRules(
+    context: AssessmentEngineContextV1,
+    basis: LoadedBasisV1,
+  ): {
+    rule: StructuredScoringRule;
+    historicalObservation?: AssessmentMonitoringInputV1["historicalObservation"];
+  }[] {
+    const required = basis.judgmentRules.map((rule) => ({ rule }));
+    if (
+      !("incompleteEvidencePolicy" in context.inputSnapshot) ||
+      context.inputSnapshot.incompleteEvidencePolicy === undefined
+    )
+      return required;
+    const applicable = applicableRulesByIndicator(context);
+    const missing = missingIndicatorEvidence(context);
+    return [
+      ...required.filter(
+        ({ rule }) => !missing.some((item) => item.indicatorId === rule.indicatorItem),
+      ),
+      ...missing.flatMap(({ indicatorId, historicalObservation }) => {
+        if (historicalObservation === undefined) return [];
+        return [{ rule: applicable.get(indicatorId)!.rule, historicalObservation }];
+      }),
+    ];
   }
 
   async scoring(
@@ -3057,6 +3143,9 @@ export class PostgresRiskAssessmentEngine
               kind: "succeeded",
               result: {
                 kind: "prepared",
+                ...(context.indicators.every((item) => item.conservativeEvidence !== undefined)
+                  ? { optional: true as const }
+                  : {}),
                 contextRef: await this.#putScoring(
                   valid,
                   context,
@@ -3211,13 +3300,21 @@ export class PostgresRiskAssessmentEngine
           blockerKind: "assessment-scoring-evidence-coverage-required",
         });
       if (
-        candidate.items.some((item) => item.status !== "scored") ||
+        candidate.items.some(
+          (item) =>
+            item.status !== "scored" &&
+            context.indicators.find((indicator) => indicator.indicatorId === item.indicatorId)
+              ?.conservativeEvidence === undefined,
+        ) ||
         (validation.disposition === "review-required" && reviewDecisionRef === undefined)
       )
         return {
           kind: "succeeded",
           result: { kind: "review-required", candidateRef, reasonCodes: validation.reasonCodes },
         };
+      const unscoredConservativeIndicatorIds = candidate.items
+        .filter((item) => item.status !== "scored")
+        .map((item) => item.indicatorId);
       const accepted = AcceptedAssessmentScoringSetV1Schema.parse({
         schemaVersion: "1",
         projectId: valid.projectId,
@@ -3228,7 +3325,8 @@ export class PostgresRiskAssessmentEngine
         ...(reviewDecisionRef === undefined
           ? {}
           : { reviewDecisionRef, reviewTaskRef: valid.payload.reviewTaskRef }),
-        items: candidate.items,
+        items: candidate.items.filter((item) => item.status === "scored"),
+        ...(unscoredConservativeIndicatorIds.length ? { unscoredConservativeIndicatorIds } : {}),
       });
       if (expected !== undefined) {
         if (!isDeepStrictEqual(expected.value, accepted))
@@ -3281,13 +3379,19 @@ export class PostgresRiskAssessmentEngine
           : {
               requestedSourceVersionRefs: [
                 ...new Map(
-                  context.evidence.map((item) => [
-                    versionKey(item.evidenceReference.sourceVersion),
-                    {
-                      kind: "source-version" as const,
-                      reference: item.evidenceReference.sourceVersion,
-                    },
-                  ]),
+                  context.evidence.flatMap(({ evidenceReference }) =>
+                    "sourceVersion" in evidenceReference
+                      ? [
+                          [
+                            versionKey(evidenceReference.sourceVersion),
+                            {
+                              kind: "source-version" as const,
+                              reference: evidenceReference.sourceVersion,
+                            },
+                          ] as const,
+                        ]
+                      : [],
+                  ),
                 ).values(),
               ],
             }),
@@ -3380,7 +3484,7 @@ export class PostgresRiskAssessmentEngine
           reasonCode: rejected
             ? (validation.reasonCodes[0] ?? "assessment-scoring-invalid")
             : "assessment-scoring-candidate-recorded",
-          evidenceReferences,
+          evidenceReferences: evidenceReferences.filter((reference) => "sourceVersion" in reference),
         },
       ],
       disposition: rejected ? ("rejected" as const) : ("accepted" as const),
@@ -3391,7 +3495,11 @@ export class PostgresRiskAssessmentEngine
       ...view,
       validationArtifactRef: await this.#putScoring(
         command,
-        { ...view, validation },
+        {
+          ...view,
+          items: view.items.map((item) => ({ ...item, evidenceReferences })),
+          validation,
+        },
         [ContentArtifactRefV1Schema.parse(input.task.envelope.frozenInputRef)],
         evidenceReferences,
         "agent-validation",
@@ -3516,13 +3624,27 @@ export class PostgresRiskAssessmentEngine
       });
 
       const recordedAt = this.#now().toISOString();
+      const engineContext = this.#engineContext({
+        projectId: valid.projectId,
+        preparation,
+        preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
+        inputSnapshot,
+        inputSnapshotRef,
+        basisRef,
+        applicability: preparationRead.applicability,
+        basis,
+        facts,
+        monitoring,
+      });
+      const scoringRules = this.#scoringRules(engineContext, basis);
       let acceptedScoring: AcceptedAssessmentScoringSetV1 | undefined;
-      if (basis.judgmentRules.length > 0) {
-        if (valid.payload.acceptedScoringRef === undefined)
+      if (valid.payload.acceptedScoringRef === undefined) {
+        if (scoringRules.some((item) => item.historicalObservation === undefined))
           throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
             blockerKind: "assessment-scoring-required",
             blockerRef: inputSnapshotRef,
           });
+      } else {
         acceptedScoring = AcceptedAssessmentScoringSetV1Schema.parse(
           await this.#scoringArtifact(valid, valid.payload.acceptedScoringRef),
         );
@@ -3534,17 +3656,20 @@ export class PostgresRiskAssessmentEngine
         const scoringContext = AgentAssessmentScoringContextV1Schema.parse(
           await this.#scoringArtifact(valid, acceptedScoring.contextRef),
         );
-        const judgmentRules = basis.judgmentRules;
         if (
-          scoringContext.indicators.length !== judgmentRules.length ||
-          judgmentRules.some(
-            (rule) =>
+          scoringContext.indicators.length !== scoringRules.length ||
+          scoringRules.some(({ rule, historicalObservation }) => {
+            const indicator = scoringContext.indicators.find(
+              (item) => item.indicatorId === rule.indicatorItem,
+            );
+            return (
+              !isDeepStrictEqual(rule, indicator?.rule) ||
               !isDeepStrictEqual(
-                rule,
-                scoringContext.indicators.find((item) => item.indicatorId === rule.indicatorItem)
-                  ?.rule,
-              ),
-          )
+                historicalObservation?.evidenceReferences,
+                indicator?.conservativeEvidence,
+              )
+            );
+          })
         )
           throw moduleError("STALE_VERSION", valid.commandId);
         const scoringAuthorization = await this.#authorizeFor(
@@ -3585,20 +3710,15 @@ export class PostgresRiskAssessmentEngine
             blockerKind: "assessment-scoring-not-accepted",
           });
       }
-      const assessment = evaluateDeterministicAssessment(
+      const fallbackReason =
+        execution?.scoringFallbackReason ??
+        (this.#scoringOptions.scoringPolicy?.(valid.projectId) === undefined
+          ? "assessment-scoring-not-configured"
+          : undefined);
+      const assessment = evaluateAssessmentEvidence(
         {
-          ...this.#engineContext({
-            projectId: valid.projectId,
-            preparation,
-            preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
-            inputSnapshot,
-            inputSnapshotRef,
-            basisRef,
-            applicability: preparationRead.applicability,
-            basis,
-            facts,
-            monitoring,
-          }),
+          ...engineContext,
+          ...(fallbackReason === undefined ? {} : { scoringFallbackReason: fallbackReason }),
           ...(acceptedScoring === undefined || valid.payload.acceptedScoringRef === undefined
             ? {}
             : { acceptedScoring, acceptedScoringRef: valid.payload.acceptedScoringRef }),
@@ -3606,7 +3726,10 @@ export class PostgresRiskAssessmentEngine
         { actorId: verified.actorId, recordedAt },
       );
       // 同一冻结输入只对应一份正式事实：已存在则直接返回原引用，不重复提交事件与审计。
-      const existing = await this.#readRecordRow(valid.projectId, assessment.recordRef);
+      const existing =
+        "recordRef" in assessment
+          ? await this.#readRecordRow(valid.projectId, assessment.recordRef)
+          : undefined;
       if (existing !== undefined) {
         return AssessmentEvaluationResultV1Schema.parse({
           kind: "succeeded",
@@ -3624,7 +3747,7 @@ export class PostgresRiskAssessmentEngine
         preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
         basis,
       });
-      let result: EvaluationResultRefsV1;
+      let result: EvaluationResultRefsV1 | PartialEvaluationResultV1;
       try {
         result = await this.#commitEvaluation({
           command: valid,
@@ -3639,6 +3762,7 @@ export class PostgresRiskAssessmentEngine
         });
       } catch (error) {
         // 并发重复：另一事务已写入同一内容寻址记录，两者必须观察同一逻辑结果。
+        if (!("recordRef" in assessment)) throw error;
         const concurrent = await this.#readRecordRow(valid.projectId, assessment.recordRef);
         if (concurrent === undefined) throw error;
         result = this.#resultRefsFromRow(concurrent);
@@ -3751,7 +3875,11 @@ export class PostgresRiskAssessmentEngine
       const target = valueSet.values.values.find(
         (value) => value.indicatorId === valid.targetIndicatorId,
       );
-      if (target === undefined || target.source.kind === "agent-judgment") {
+      if (
+        target === undefined ||
+        target.source.kind === "agent-judgment" ||
+        target.source.kind === "rule-upper-bound"
+      ) {
         return denied("risk-state-unavailable");
       }
       const indicator = basis.configuration.indicatorSystem.indicators.find(
@@ -3825,7 +3953,15 @@ export class PostgresRiskAssessmentEngine
         applicableRuleSet: basis.applicableRuleSet,
         rules: basis.rules,
       };
-      const score = scoreAssessmentAxes(scoring, predicted);
+      const frozenSnapshot = AssessmentInputSnapshotSchema.parse(inputRow.snapshot_payload);
+      const score =
+        "incompleteEvidencePolicy" in frozenSnapshot &&
+        frozenSnapshot.incompleteEvidencePolicy !== undefined
+          ? scoreAvailableAssessmentAxes(scoring, predicted)
+          : scoreAssessmentAxes(scoring, predicted);
+      if (score.possibility === undefined || score.consequence === undefined) {
+        return denied("risk-state-unavailable");
+      }
       const mapping = mapAssessmentRiskLevel(
         scoring,
         score.possibility.scoreValue,
@@ -3992,7 +4128,7 @@ export class PostgresRiskAssessmentEngine
     command: Extract<AssessmentEvaluationCommandV1, { kind: "evaluate" }>,
     verified: AuthorizationContextV1,
     basis: LoadedBasisV1,
-    assessment: DeterministicAssessmentV1,
+    assessment: DeterministicAssessmentV1 | PartialDeterministicAssessmentV1,
   ): Promise<{ readonly ref: ContentArtifactRefV1; readonly digest: string }> {
     // 决定同时继承规则来源；准备快照的风险资料范围不足以授权全部父工件。
     const authorization = await this.#authorizeFor(
@@ -4034,7 +4170,13 @@ export class PostgresRiskAssessmentEngine
           purposeCode: RISK_ASSESSMENT_DECISION_ARTIFACT_PURPOSE_CODE_V1,
           mediaType: RISK_ASSESSMENT_DECISION_MEDIA_TYPE_V1,
           parentArtifactRefs,
-          evidenceReferences: [],
+          evidenceReferences:
+            "summary" in assessment
+              ? normalizeEvidenceReferences([
+                  ...assessment.valueSet.values.flatMap((item) => item.evidenceReferences),
+                  ...assessment.decision.triggers.flatMap((item) => item.evidenceReferences),
+                ])
+              : [],
           additionalSpatialScopeRefs: [],
           additionalSourceAccessGrantRefs: [],
         }),
@@ -4100,9 +4242,9 @@ export class PostgresRiskAssessmentEngine
     readonly inputSnapshotRef: InputSnapshotRefV1;
     readonly preparation: AssessmentPreparationSnapshotV1;
     readonly basis: LoadedBasisV1;
-    readonly assessment: DeterministicAssessmentV1;
+    readonly assessment: DeterministicAssessmentV1 | PartialDeterministicAssessmentV1;
     readonly runRef: { readonly kind: "workflow-run"; readonly reference: VersionReference };
-  }): Promise<EvaluationResultRefsV1> {
+  }): Promise<EvaluationResultRefsV1 | PartialEvaluationResultV1> {
     const command = input.command;
     const assessment = input.assessment;
     const recordedAt = input.recordedAt;
@@ -4115,23 +4257,15 @@ export class PostgresRiskAssessmentEngine
         INPUT_SNAPSHOT_REFERENCE_FIELDS_V1.map((field) => [field, input.inputSnapshot[field]]),
       ),
     );
-    // 记录判别字段由公共契约决定，风险输入标识据此二选一。
-    const riskRecordId =
-      assessment.record.kind === "standardized-risk-record"
-        ? assessment.record.riskRecordId
-        : undefined;
-    const externalRiskEventId =
-      assessment.record.kind === "external-risk-event"
-        ? assessment.record.externalRiskEventId
-        : undefined;
+    const resultRef = "summary" in assessment ? assessment.decisionRef : assessment.recordRef;
     const receipt = await this.#transactionUnit.execute(
       this.#atomicCommand(
         command,
-        "risk-assessment.record.v1",
+        "summary" in assessment ? "risk-assessment.partial.v1" : "risk-assessment.record.v1",
         {
           valueSetRef: assessment.valueSet.indicatorActualValueSetRef,
           decisionRef: assessment.decisionRef,
-          recordRef: assessment.recordRef,
+          ...("summary" in assessment ? {} : { recordRef: resultRef }),
           inputSnapshotRef: input.inputSnapshotRef,
         },
         input.runRef,
@@ -4184,6 +4318,27 @@ export class PostgresRiskAssessmentEngine
           } as never)
           .onConflict((conflict) => conflict.columns(["decision_id", "version_id"]).doNothing())
           .execute();
+        if ("summary" in assessment) {
+          return {
+            resultRef,
+            audit: {
+              auditEntryId,
+              projectId: command.projectId,
+              action: "risk-assessment.partial",
+              targetRef: resultRef,
+              actorRef: input.verified.actorId,
+              authorizationContextRef: command.authorization.authorizationContextRef,
+              occurredAt: command.issuedAt,
+              recordedAt,
+              version: resultRef.reference,
+              commandId: command.commandId,
+              idempotencyKey: command.idempotencyKey,
+              runId: input.runRef.reference.entityId,
+            },
+            events: [],
+          };
+        }
+        const risk = assessment.record;
         await transaction
           .insertInto("business.risk_assessment_records")
           .values({
@@ -4193,10 +4348,10 @@ export class PostgresRiskAssessmentEngine
             project_id: command.projectId,
             command_id: command.commandId,
             idempotency_key: command.idempotencyKey,
-            risk_input_kind:
-              riskRecordId === undefined ? "external-risk-event" : "standardized-risk-record",
-            risk_record_id: riskRecordId ?? null,
-            external_risk_event_id: externalRiskEventId ?? null,
+            risk_input_kind: risk.kind,
+            risk_record_id: risk.kind === "standardized-risk-record" ? risk.riskRecordId : null,
+            external_risk_event_id:
+              risk.kind === "external-risk-event" ? risk.externalRiskEventId : null,
             input_snapshot_id: input.inputSnapshotRef.reference.entityId,
             input_snapshot_version_id: input.inputSnapshotRef.reference.versionId,
             input_snapshot_ref: jsonValue(input.inputSnapshotRef),
@@ -4268,6 +4423,18 @@ export class PostgresRiskAssessmentEngine
       { isolationLevel: "repeatable read" },
     );
 
+    if ("summary" in assessment) {
+      if (
+        receipt.resultRef.kind !== "assessment-decision-artifact" ||
+        refKey(receipt.resultRef) !== refKey(assessment.decisionRef)
+      )
+        throw moduleError("TERMINAL_FAILURE", command.commandId);
+      return {
+        indicatorActualValueSetRef: assessment.valueSet.indicatorActualValueSetRef,
+        assessmentDecisionArtifactRef: assessment.decisionRef,
+        partialAssessment: assessment.summary,
+      };
+    }
     const recordRef = receipt.resultRef;
     if (recordRef.kind !== "risk-assessment-record") {
       throw moduleError("TERMINAL_FAILURE", command.commandId);
@@ -5510,11 +5677,15 @@ export class PostgresRiskAssessmentEngine
     payload: {
       readonly operation?: string;
       readonly spatialScopeRef?: SpatialScopeRefV1 | undefined;
+      readonly assessmentRecordRef?: RiskAssessmentRecordRefV1 | undefined;
+      readonly entityId?: string;
+      readonly versionId?: string | undefined;
     },
     verified: AuthorizationContextV1,
     queryId: string,
+    coveredScopes: readonly SpatialScopeRefV1[] = verified.spatialScopeRefs,
   ) {
-    const scopeIds = verified.spatialScopeRefs.map((ref) => ref.reference.entityId);
+    const scopeIds = coveredScopes.map((ref) => ref.reference.entityId);
     const requestedScope = payload.spatialScopeRef;
     if (
       scopeIds.length === 0 ||
@@ -5545,6 +5716,15 @@ export class PostgresRiskAssessmentEngine
       query = query.where(
         sql<SqlBool>`p.spatial_scope_ref = ${JSON.stringify(requestedScope)}::jsonb`,
       );
+    if (payload.operation === "record-read" && payload.assessmentRecordRef !== undefined) {
+      const { entityId, versionId } = payload.assessmentRecordRef.reference;
+      query = query.where("r.record_id", "=", entityId).where("r.version_id", "=", versionId);
+    }
+    if (payload.operation === "resolve" && payload.entityId !== undefined) {
+      query = query.where("r.record_id", "=", payload.entityId);
+      if (payload.versionId !== undefined)
+        query = query.where("r.version_id", "=", payload.versionId);
+    }
     // 仅定位本次记录的来源元数据；权限过滤先于记录分页和SQL聚合。
     const declared = await query
       .select(
@@ -5583,12 +5763,14 @@ export class PostgresRiskAssessmentEngine
   async #authorizedRecordQuery(
     command: RiskAssessmentReadQueryV1,
     verified: AuthorizationContextV1,
+    coveredScopes?: readonly SpatialScopeRefV1[],
   ) {
     let query = await this.#authorizedRecordBase(
       command.projectId,
       command.payload,
       verified,
       command.queryId,
+      coveredScopes,
     );
     if (command.payload.operation === "record-catalog") {
       if (command.payload.recordRefs !== undefined)
@@ -5607,15 +5789,6 @@ export class PostgresRiskAssessmentEngine
         query = query.where(
           sql<SqlBool>`i.snapshot_payload -> 'riskMatrixRef' = ${JSON.stringify(command.payload.riskMatrixVersion)}::jsonb`,
         );
-    }
-    if (command.payload.operation === "record-read") {
-      query = query
-        .where("r.record_id", "=", command.payload.assessmentRecordRef.reference.entityId)
-        .where("r.version_id", "=", command.payload.assessmentRecordRef.reference.versionId);
-    } else if (command.payload.operation === "resolve") {
-      query = query.where("r.record_id", "=", command.payload.entityId);
-      if (command.payload.versionId !== undefined)
-        query = query.where("r.version_id", "=", command.payload.versionId);
     }
     if ("riskInput" in command.payload && command.payload.riskInput !== undefined) {
       const risk = command.payload.riskInput;
@@ -5771,6 +5944,13 @@ export class PostgresRiskAssessmentEngine
 
   // ---------------------------------------------------------------- 记录解释
 
+  async #recordReadScopes(verified: AuthorizationContextV1): Promise<readonly SpatialScopeRefV1[]> {
+    return (
+      (await this.#access.workspaceSpatialScopeRefs?.(verified, "risk-assessment.read")) ??
+      verified.spatialScopeRefs
+    );
+  }
+
   /**
    * 精确记录解释：实际值来自保存的实际值集，矩阵与分带来自保存的决策工件，重评前驱与
    * 原因来自 C30 已登记的入口事实。四者任一读不到即失败闭合，不返回半份解释。
@@ -5780,12 +5960,11 @@ export class PostgresRiskAssessmentEngine
     verified: AuthorizationContextV1,
   ): Promise<RiskAssessmentReadResultV1> {
     const ref = command.payload.assessmentRecordRef;
+    const coveredScopes = await this.#recordReadScopes(verified);
     const row = await (
-      await this.#authorizedRecordQuery(command, verified)
+      await this.#authorizedRecordQuery(command, verified, coveredScopes)
     )
       .selectAll("r")
-      .where("r.record_id", "=", ref.reference.entityId)
-      .where("r.version_id", "=", ref.reference.versionId)
       .limit(1)
       .executeTakeFirst()
       .catch((error: unknown) => {
@@ -5806,6 +5985,12 @@ export class PostgresRiskAssessmentEngine
     if (preparation === undefined) {
       throw this.#readBlocked(command.queryId, "assessment-preparation-snapshot-unreadable");
     }
+    const binding = this.#preparationBinding(
+      command.queryId,
+      verified,
+      AssessmentPreparationSnapshotV1Schema.parse(preparation.snapshot_payload),
+      coveredScopes,
+    );
     const values = await this.#readValueSet(command, row);
     if (values === undefined) {
       throw this.#readBlocked(command.queryId, "indicator-actual-value-set-unreadable");
@@ -5815,6 +6000,7 @@ export class PostgresRiskAssessmentEngine
       verified,
       row.decision_id,
       row.decision_version_id,
+      binding,
     );
     if (decision === undefined) {
       throw this.#readBlocked(command.queryId, "assessment-decision-artifact-unreadable");
@@ -5832,6 +6018,7 @@ export class PostgresRiskAssessmentEngine
         }),
         verified,
         "projection.query",
+        binding,
       ),
       assessmentRecordRefs: [ref],
     });
@@ -6040,7 +6227,10 @@ export class PostgresRiskAssessmentEngine
           source.candidateRef,
           source.acceptedScoringRef,
           ...(source.reviewDecisionRef === undefined ? [] : [source.reviewDecisionRef]),
+          ...(source.monitoringSnapshotRef === undefined ? [] : [source.monitoringSnapshotRef]),
         ];
+      case "rule-upper-bound":
+        return [source.monitoringSnapshotRef];
       case "risk-input":
         return [source.riskInput];
       case "monitoring-value":
@@ -6204,27 +6394,38 @@ export class PostgresRiskAssessmentEngine
     command: C34ReadCommandV1<"resolve">,
     verified: AuthorizationContextV1,
   ): Promise<RiskAssessmentReadResultV1> {
-    let record: Selectable<RiskAssessmentRecordRow> | undefined;
     if (command.payload.targetKind === "record") {
-      let query = (await this.#authorizedRecordQuery(command, verified))
+      const coveredScopes = await this.#recordReadScopes(verified);
+      const record = await (
+        await this.#authorizedRecordQuery(command, verified, coveredScopes)
+      )
         .selectAll("r")
-        .where("r.record_id", "=", command.payload.entityId);
-      if (command.payload.versionId !== undefined)
-        query = query.where("r.version_id", "=", command.payload.versionId);
-      record = await query.orderBy("r.recorded_at", "desc").limit(1).executeTakeFirst();
+        .select("p.snapshot_payload as preparation_payload")
+        .orderBy("r.recorded_at", "desc")
+        .limit(1)
+        .executeTakeFirst();
+      if (record === undefined) throw new RiskAssessmentReadFailure(this.#readDenied(command));
+      const preparation = AssessmentPreparationSnapshotV1Schema.safeParse(
+        record.preparation_payload,
+      );
+      if (!preparation.success) throw new RiskAssessmentReadFailure(this.#readDenied(command));
+      const binding = this.#preparationBinding(
+        command.queryId,
+        verified,
+        preparation.data,
+        coveredScopes,
+      );
       if (
-        record === undefined ||
         (await this.#loadDecisionContext(
           command,
           verified,
           record.decision_id,
           record.decision_version_id,
+          binding,
         )) === undefined
       ) {
         throw new RiskAssessmentReadFailure(this.#readDenied(command));
       }
-    }
-    if (record !== undefined) {
       return RiskAssessmentReadResultV1Schema.parse({
         kind: "succeeded",
         result: {
@@ -6314,10 +6515,25 @@ export class PostgresRiskAssessmentEngine
             projection.nextReviewTaskCursor,
             c34RecordCursorAnchor(command, verified),
           );
+    const partial =
+      projection.partialAssessmentRef === undefined
+        ? undefined
+        : PartialAssessmentDecisionArtifactV1Schema.safeParse(
+            await this.#readDecisionBody(
+              command,
+              verified,
+              projection.partialAssessmentRef.reference.entityId,
+              projection.partialAssessmentRef.reference.versionId,
+            ),
+          );
+    if (partial?.success === false) {
+      throw this.#readBlocked(command.queryId, "assessment-decision-artifact-unreadable");
+    }
     return RiskAssessmentReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
         kind: "run-read",
+        ...(partial?.success ? { partialAssessment: partial.data.summary } : {}),
         actorId: command.actorId,
         runRef: projection.runRef,
         entryMode: projection.entryMode,
@@ -6403,7 +6619,26 @@ export class PostgresRiskAssessmentEngine
     verified: AuthorizationContextV1,
     decisionId: string,
     decisionVersionId: string,
+    binding?: AssessmentPreparationBindingV1,
   ): Promise<LoadedDecisionV1 | undefined> {
+    const body = await this.#readDecisionBody(
+      command,
+      verified,
+      decisionId,
+      decisionVersionId,
+      binding,
+    );
+    const decision = AssessmentDecisionArtifactV1Schema.safeParse(body);
+    return decision.success ? { decision: decision.data } : undefined;
+  }
+
+  async #readDecisionBody(
+    command: RiskAssessmentReadQueryV1,
+    verified: AuthorizationContextV1,
+    decisionId: string,
+    decisionVersionId: string,
+    binding?: AssessmentPreparationBindingV1,
+  ): Promise<unknown> {
     let row:
       | { content_artifact_ref: unknown; value_set_id: string; value_set_version_id: string }
       | undefined;
@@ -6421,11 +6656,7 @@ export class PostgresRiskAssessmentEngine
     if (row === undefined) return undefined;
     const artifactRef = ContentArtifactRefV1Schema.safeParse(row.content_artifact_ref);
     if (!artifactRef.success) return undefined;
-    const body = await this.#openReadArtifact(command, verified, artifactRef.data);
-    if (body === undefined) return undefined;
-    const decision = AssessmentDecisionArtifactV1Schema.safeParse(body);
-    if (!decision.success) return undefined;
-    return { decision: decision.data };
+    return this.#openReadArtifact(command, verified, artifactRef.data, binding);
   }
 
   /**
@@ -6517,6 +6748,7 @@ export class PostgresRiskAssessmentEngine
     command: RiskAssessmentReadQueryV1,
     verified: AuthorizationContextV1,
     artifactRef: ContentArtifactRefV1,
+    binding?: AssessmentPreparationBindingV1,
   ): Promise<unknown | undefined> {
     // 一次查询可能读多份正文，幂等键必须逐份唯一，否则第二份会被判同键异载荷。
     const identity = `${command.queryId}:read:${artifactRef.reference.entityId}:${artifactRef.reference.versionId}`;
@@ -6543,7 +6775,9 @@ export class PostgresRiskAssessmentEngine
         });
       return handle === undefined ? undefined : await readArtifactJson(handle);
     };
-    return readWith(await this.#artifactReadAuthorization(command, identity, verified));
+    return readWith(
+      await this.#artifactReadAuthorization(command, identity, verified, undefined, binding),
+    );
   }
 
   /** 内部读取沿当前主体和空间，工件来源由C04登记限制核验。 */
@@ -6552,6 +6786,7 @@ export class PostgresRiskAssessmentEngine
     invocationId: string,
     verified: AuthorizationContextV1,
     branch: "risk-assessment.read" | "projection.query" = "risk-assessment.read",
+    binding?: AssessmentPreparationBindingV1,
   ): Promise<AuthorizationContextV1> {
     const scope = verified.spatialScopeRefs[0];
     if (scope === undefined) throw new RiskAssessmentReadFailure(this.#readDenied(command));
@@ -6562,7 +6797,8 @@ export class PostgresRiskAssessmentEngine
         projectId: command.projectId,
         actorId: command.actorId,
         requestedAt: command.requestedAt,
-        requestedSpatialScopeRefs: verified.spatialScopeRefs,
+        requestedSpatialScopeRefs: binding?.spatialScopeRefs ?? verified.spatialScopeRefs,
+        ...(binding ? { requestedSourceVersionRefs: binding.sourceVersionRefs } : {}),
       },
       branch,
     ).catch(() => {

@@ -185,7 +185,7 @@ test("完成态运行详情呈现阶段、覆盖、合并组与结果汇总，�
     withProject(`/identification/runs/${encodeURIComponent(ids().completedRunId)}`),
   );
   await expect(page.getByRole("heading", { name: "阶段推进", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "工序覆盖", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "失败环节" })).toBeVisible();
   await expect(page.getByText("变径空间扩挖", { exact: true }).first()).toBeVisible();
   // 合并组与验收路由：自动验收 + 人工复核验收 + 拒收。
   await expect(page.getByRole("heading", { name: "验收结果", exact: true })).toBeVisible();
@@ -1115,6 +1115,7 @@ test("识别监控自动刷新有界，耗尽后暂停并可手动刷新", async
     .filter({ has: page.getByRole("heading", { name: "阶段推进", exact: true }) });
   await expect(monitorCard).toBeVisible();
   await expect.poll(() => runReads).toBeGreaterThan(0);
+  const runFacts = await openTechnicalDetails(monitorCard, "启动者");
 
   for (let refresh = 0; refresh < 6; refresh += 1) {
     const before = runReads;
@@ -1122,7 +1123,7 @@ test("识别监控自动刷新有界，耗尽后暂停并可手动刷新", async
     await expect.poll(() => runReads).toBeGreaterThan(before);
   }
 
-  await expect(page.getByText("自动刷新已暂停", { exact: true })).toBeVisible();
+  await expect(runFacts).toHaveAttribute("open", "");
   const refreshButton = monitorCard.getByRole("button", { name: "刷新", exact: true });
   await expect(refreshButton).toBeVisible();
   const pausedReads = runReads;

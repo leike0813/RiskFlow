@@ -20,6 +20,7 @@ export const IDENTIFICATION_HUMAN_REVIEW_STAGE_PREFIX_V1 = "identification-human
 
 export const IdentificationReviewRevisionFieldsV1Schema = ModelOutputResultSchema.omit({
   modelConfidence: true,
+  siteEvidenceLocator: true,
 })
   .partial()
   .superRefine((fields, context) => {

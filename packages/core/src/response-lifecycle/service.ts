@@ -8,6 +8,7 @@ import type {
   EffectForecastRefV1,
   ExecutionRecordRefV1,
   FeedbackRefV1,
+  ModuleBranchV1,
   MonitoringSnapshotRefV1,
   RiskAssessmentRecordRefV1,
   RiskInputVersionRefV1,
@@ -395,6 +396,7 @@ export interface ResponseLifecycleFrozenContextV1 {
   };
   readonly record: ResponseRecommendation;
   readonly spatialScopeRef: SpatialScopeRefV1;
+  readonly accessSpatialScopeRef: SpatialScopeRefV1;
   readonly warningRecordRef: WarningRecordRefV1;
   readonly warningResponseTaskRef: WarningResponseTaskRefV1;
   readonly measureLibraryReleaseRef: VersionReference;
@@ -479,6 +481,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readRecommendationContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;
+    readonly branch: ModuleBranchV1;
     readonly authorization: AuthorizationContextV1;
     readonly responseRecommendationRef: {
       readonly kind: "response-recommendation";

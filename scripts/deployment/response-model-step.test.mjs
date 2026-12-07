@@ -558,12 +558,13 @@ const expectNoDomainWork = (calls) => {
 
 describe("deployment response model step", () => {
   it("C27 把真实冻结候选集与授权来源版本传入模型输入", async () => {
-    const fixture = setup();
+    const candidateSet = candidateSetOf({ spatialScopeRef: OTHER_SCOPE_VERSION });
+    const fixture = setup({ candidateSet });
     const rendered = await fixture.step.renderModelStep(fixture.task, fixture.definition);
     expect(rendered.messages[0].role).toBe("system");
     expect(userPayload(rendered)).toEqual({
       frozenInputRef: FROZEN_QUERY_REF,
-      candidateSet: candidateSetOf(),
+      candidateSet,
     });
     expect(rendered.outputSchemaRef).toEqual(ref("increment"));
     expect(rendered.maxOutputTokens).toBe(fixture.task.budgetPolicy.maxOutputTokens);
@@ -612,7 +613,8 @@ describe("deployment response model step", () => {
   );
 
   it("C29 把真实快照、基准与超限偏差传入模型输入", async () => {
-    const fixture = setup({ taskType: CALIBRATION_AGENT_TASK_TYPE_V1 });
+    const fact = deviationFactOf({ spatialScopeRef: OTHER_SCOPE_VERSION });
+    const fixture = setup({ taskType: CALIBRATION_AGENT_TASK_TYPE_V1, fact });
     const rendered = await fixture.step.renderModelStep(fixture.task, fixture.definition, {
       previousObservationArtifactRef: { kind: "content-artifact", reference: ref("previous") },
     });
@@ -627,7 +629,7 @@ describe("deployment response model step", () => {
       }),
       snapshot: inputSnapshotOf(),
       document: baseDocument(),
-      fact: deviationFactOf(),
+      fact,
       previousObservationArtifactRef: {
         kind: "content-artifact",
         reference: ref("previous"),
@@ -671,8 +673,12 @@ describe("deployment response model step", () => {
       "deployment.response-model.candidates-binding",
     ],
     [
-      "候选集空间版本不符",
-      { candidateSet: candidateSetOf({ spatialScopeRef: OTHER_SCOPE_VERSION }) },
+      "候选集区段不在当前授权内",
+      {
+        candidateSet: candidateSetOf({
+          spatialScopeRef: { kind: "spatial-scope", reference: ref("other-scope", "s7") },
+        }),
+      },
       "deployment.response-model.candidates-binding",
     ],
     [
@@ -744,8 +750,12 @@ describe("deployment response model step", () => {
       "deployment.response-model.deviation-binding",
     ],
     [
-      "偏差事实空间版本不符",
-      { fact: deviationFactOf({ spatialScopeRef: OTHER_SCOPE_VERSION }) },
+      "偏差事实区段身份不符",
+      {
+        fact: deviationFactOf({
+          spatialScopeRef: { kind: "spatial-scope", reference: ref("other-scope") },
+        }),
+      },
       "deployment.response-model.deviation-binding",
     ],
     [

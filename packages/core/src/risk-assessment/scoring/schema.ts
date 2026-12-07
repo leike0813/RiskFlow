@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  EvidenceReferenceSchema,
+  PersistedEvidenceReferenceSchema,
   IdentifierSchema,
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
@@ -45,8 +45,10 @@ const uniqueBy = <T>(
       }
     });
 
-const evidenceKey = (value: z.infer<typeof EvidenceReferenceSchema>): string =>
-  `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`;
+const evidenceKey = (value: z.infer<typeof PersistedEvidenceReferenceSchema>): string =>
+  "sourceVersion" in value
+    ? `${value.locator.sourceSegmentId}/${value.sourceVersion.entityId}/${value.sourceVersion.versionId}`
+    : JSON.stringify(value);
 
 const AssessmentScoringContextIndicatorV1Schema = z
   .strictObject({
@@ -55,9 +57,13 @@ const AssessmentScoringContextIndicatorV1Schema = z
     valueKind: AssessmentIndicatorValueKindV1Schema,
     canonicalUnit: AssessmentScoringUnitSchema.optional(),
     rule: StructuredScoringRuleSchema,
+    conservativeEvidence: z.array(PersistedEvidenceReferenceSchema).min(1).max(128).optional(),
   })
   .superRefine((indicator, context) => {
-    if (indicator.rule.judgmentRubric === undefined) {
+    if (
+      indicator.rule.judgmentRubric === undefined &&
+      indicator.conservativeEvidence === undefined
+    ) {
       context.addIssue({
         code: "custom",
         path: ["rule", "judgmentRubric"],
@@ -82,7 +88,7 @@ const AssessmentScoringContextIndicatorV1Schema = z
 
 const AssessmentScoringContextEvidenceV1Schema = z.strictObject({
   evidenceId: IdentifierSchema,
-  evidenceReference: EvidenceReferenceSchema,
+  evidenceReference: PersistedEvidenceReferenceSchema,
   text: z.string().min(1),
 });
 
@@ -177,7 +183,7 @@ const AssessmentScoringItemV1Schema = z.strictObject({
   judgedValue: ScalarValueSchema.optional(),
   unit: AssessmentScoringUnitSchema.optional(),
   evidenceReferences: z
-    .array(EvidenceReferenceSchema)
+    .array(PersistedEvidenceReferenceSchema)
     .max(ASSESSMENT_SCORING_MAX_EVIDENCE_V1)
     .superRefine((values, context) => {
       const keys = values.map(evidenceKey);
@@ -211,26 +217,35 @@ export const AssessmentScoringCandidateV1Schema = z.strictObject({
 });
 export type AssessmentScoringCandidateV1 = z.infer<typeof AssessmentScoringCandidateV1Schema>;
 
-export const AcceptedAssessmentScoringSetV1Schema = z.strictObject({
-  schemaVersion: z.literal(ASSESSMENT_SCORING_SCHEMA_VERSION_V1),
-  projectId: IdentifierSchema,
-  assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
-  contextRef: ContentArtifactRefV1Schema,
-  candidateRef: ContentArtifactRefV1Schema,
-  agentTaskRef: AgentTaskRefV1Schema,
-  reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
-  reviewTaskRef: ReviewTaskRefV1Schema.optional(),
-  items: z
-    .array(AssessmentScoringItemV1Schema.extend({ status: z.literal("scored") }))
-    .min(1)
-    .max(ASSESSMENT_SCORING_MAX_INDICATORS_V1)
-    .superRefine((items, context) => {
-      const ids = items.map((item) => item.indicatorId);
-      if (new Set(ids).size !== ids.length) {
-        context.addIssue({ code: "custom", message: "accepted indicators must be unique" });
-      }
-    }),
-});
+export const AcceptedAssessmentScoringSetV1Schema = z
+  .strictObject({
+    schemaVersion: z.literal(ASSESSMENT_SCORING_SCHEMA_VERSION_V1),
+    projectId: IdentifierSchema,
+    assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
+    contextRef: ContentArtifactRefV1Schema,
+    candidateRef: ContentArtifactRefV1Schema,
+    agentTaskRef: AgentTaskRefV1Schema,
+    reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
+    reviewTaskRef: ReviewTaskRefV1Schema.optional(),
+    unscoredConservativeIndicatorIds: uniqueBy(
+      IdentifierSchema,
+      (id) => id,
+      1,
+      ASSESSMENT_SCORING_MAX_INDICATORS_V1,
+    ).optional(),
+    items: z
+      .array(AssessmentScoringItemV1Schema.extend({ status: z.literal("scored") }))
+      .max(ASSESSMENT_SCORING_MAX_INDICATORS_V1)
+      .superRefine((items, context) => {
+        const ids = items.map((item) => item.indicatorId);
+        if (new Set(ids).size !== ids.length) {
+          context.addIssue({ code: "custom", message: "accepted indicators must be unique" });
+        }
+      }),
+  })
+  .refine(
+    (value) => value.items.length > 0 || value.unscoredConservativeIndicatorIds !== undefined,
+  );
 export type AcceptedAssessmentScoringSetV1 = z.infer<typeof AcceptedAssessmentScoringSetV1Schema>;
 
 export const AssessmentScoringAgentPolicyV1Schema = z

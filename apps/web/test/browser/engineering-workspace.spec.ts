@@ -1937,8 +1937,15 @@ test("运行事实批量修订后按真实复核决定续办原任务，批准�
   await page.goto(`${server.origin}${route}`);
   await expect(page.getByLabel("现场条件的值")).toBeVisible();
   await expect(page.getByLabel("记录内容的值")).toBeVisible();
-  await page.getByRole("button", { name: "查看依据", exact: true }).first().click();
+  const firstEvidence = page.getByRole("button", { name: "查看依据", exact: true }).first();
+  await firstEvidence.click();
   const evidence = page.getByRole("region", { name: "选中事实的依据" });
+  await expect(evidence.locator("blockquote")).toContainText("地表沉降");
+  const sources = evidence.getByRole("list", { name: "来源列表" });
+  await expect(sources.getByRole("button", { pressed: true })).toContainText("候选采用");
+  await page.getByRole("button", { name: "收起依据", exact: true }).click();
+  await expect(evidence).toHaveCount(0);
+  await firstEvidence.click();
   await expect(evidence.locator("blockquote")).toContainText("地表沉降");
   await page.getByLabel("现场条件的值").fill("人工核对现场条件，合成样本待甲方复核");
   await page.getByLabel("记录内容的值").fill("人工核对记录内容，合成样本待甲方复核");

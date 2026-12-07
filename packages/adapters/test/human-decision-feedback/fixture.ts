@@ -780,13 +780,29 @@ export const startHumanDecisionFeedbackFixture =
       return AuthorizationContextV1Schema.parse(decision.context);
     };
 
-    const authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1 = (request) =>
-      authorizeFor({
+    const authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1 = async (request) => {
+      // 部署组合根按区段身份签发当前修订，C05 夹具入口需要当前引用才能签发。
+      const spatialScopeRefs = await Promise.all(
+        request.requestedSpatialScopeRefs.map(async (scope) => {
+          const current = await db
+            .selectFrom("business.access_spatial_scopes")
+            .select("current_revision_id")
+            .where("project_id", "=", request.projectId)
+            .where("scope_id", "=", scope.reference.entityId)
+            .executeTakeFirstOrThrow();
+          return {
+            ...scope,
+            reference: { ...scope.reference, versionId: current.current_revision_id },
+          };
+        }),
+      );
+      return authorizeFor({
         branch: request.branch,
         invocationId: request.invocationId,
-        spatialScopeRefs: request.requestedSpatialScopeRefs,
+        spatialScopeRefs,
         requestedAt: request.requestedAt,
       });
+    };
 
     const workflowAdapter = createPostgresWorkflowAdapter({
       db,
@@ -832,6 +848,7 @@ export const startHumanDecisionFeedbackFixture =
     const responseContext: ResponseLifecycleContextReaderV1 =
       createPostgresResponseLifecycleContextReader({
         db,
+        access,
         artifactStore,
         basis: {
           readAssessmentBasisReleaseSet: unreachableSeam("basis"),

@@ -8,6 +8,11 @@
  * 页面只拿到这里定义的轻量视图：core 的评分 Schema 不进入 web，形状漂移
  * 一律收敛为 TERMINAL_FAILURE，页面据此进入失败态而不是渲染半个结果。
  */
+import { randomId } from "../shared/randomId.js";
+import {
+  PersistedEvidenceReferenceSchema,
+  type PersistedEvidenceReference,
+} from "@riskflow/contracts/common";
 import {
   clientError,
   prepareCommand,
@@ -51,10 +56,7 @@ export interface ScoringArtifactRef {
   readonly versionId: string;
 }
 
-export interface ScoringEvidenceReferenceView {
-  readonly locator: { readonly sourceSegmentId: string };
-  readonly sourceVersion: { readonly entityId: string; readonly versionId: string };
-}
+export type ScoringEvidenceReferenceView = PersistedEvidenceReference;
 
 export interface ScoringRubricLevelView {
   readonly levelId: string;
@@ -78,6 +80,7 @@ export interface ScoringIndicatorView {
   readonly valueKind: string;
   readonly canonicalUnit?: string;
   readonly rubric: ScoringRubricView;
+  readonly conservativeEvidence?: readonly ScoringEvidenceReferenceView[];
 }
 
 export interface ScoringEvidenceView {
@@ -133,15 +136,9 @@ const artifactRefOf = (ref: ScoringArtifactRef) => ({
 });
 
 const decodeEvidenceReference = (value: unknown): ScoringEvidenceReferenceView => {
-  const record = asRecord(value);
-  const sourceVersion = asRecord(record.sourceVersion);
-  return {
-    locator: { sourceSegmentId: asString(asRecord(record.locator).sourceSegmentId) },
-    sourceVersion: {
-      entityId: asString(sourceVersion.entityId),
-      versionId: asString(sourceVersion.versionId),
-    },
-  };
+  const parsed = PersistedEvidenceReferenceSchema.safeParse(value);
+  if (!parsed.success) throw drift();
+  return parsed.data;
 };
 
 const decodeRubric = (value: unknown): ScoringRubricView => {
@@ -169,8 +166,10 @@ const decodeContext = (value: unknown): ScoringContextView => {
     indicators: asArray(record.indicators).map((item) => {
       const indicator = asRecord(item);
       const rule = asRecord(indicator.rule);
-      // 判断准则是评分复核的前提：缺准则的指标无法逐项复核，按形状漂移收口。
-      if (rule.judgmentRubric === undefined) throw drift();
+      const conservativeEvidence =
+        indicator.conservativeEvidence === undefined
+          ? undefined
+          : asArray(indicator.conservativeEvidence).map(decodeEvidenceReference);
       return {
         indicatorId: asString(indicator.indicatorId),
         name: asString(indicator.name),
@@ -178,7 +177,22 @@ const decodeContext = (value: unknown): ScoringContextView => {
         ...(indicator.canonicalUnit === undefined
           ? {}
           : { canonicalUnit: asString(indicator.canonicalUnit) }),
-        rubric: decodeRubric(rule.judgmentRubric),
+        ...(conservativeEvidence === undefined ? {} : { conservativeEvidence }),
+        rubric:
+          conservativeEvidence === undefined
+            ? decodeRubric(rule.judgmentRubric)
+            : {
+                instruction: "根据该指标的历史观测复核暂评档位。",
+                allowNumericEstimation: false,
+                requireReview: false,
+                evidenceRequirements: [],
+                levels: asArray(rule.scoringThresholds).map((item) => {
+                  const tier = asRecord(item);
+                  const score = asNumber(tier.score);
+                  const levelId = asString(tier.thresholdId);
+                  return { levelId, description: levelId, minScore: score, maxScore: score };
+                }),
+              },
       };
     }),
     evidence: asArray(record.evidence).map((item) => {
@@ -260,12 +274,7 @@ export const readAssessmentScoringReview = async (
 };
 
 /** 修订命令身份：每次编辑取新身份，避免同键异载荷被幂等冲突挡回。 */
-const newRevisionCommandId = (): string => {
-  const uuid = globalThis.crypto?.randomUUID?.();
-  return (
-    uuid ?? `revise-scoring-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  );
-};
+const newRevisionCommandId = randomId;
 
 /** 准备评分修订命令：载荷在打开确认这一刻定型，确认后按原字节重发。 */
 export const prepareScoringRevision = (input: {
@@ -287,13 +296,7 @@ export const prepareScoringRevision = (input: {
         ...(item.judgedValue === undefined ? {} : { judgedValue: item.judgedValue }),
         ...(item.unit === undefined ? {} : { unit: item.unit }),
         reason: item.reason,
-        evidenceReferences: item.evidenceReferences.map((reference) => ({
-          locator: { sourceSegmentId: reference.locator.sourceSegmentId },
-          sourceVersion: {
-            entityId: reference.sourceVersion.entityId,
-            versionId: reference.sourceVersion.versionId,
-          },
-        })),
+        evidenceReferences: [...item.evidenceReferences],
         evidenceRequirementsCovered: [...item.evidenceRequirementsCovered],
       })),
     },
@@ -345,7 +348,9 @@ export interface ScoringRevisionPlan {
 }
 
 const evidenceKey = (reference: ScoringEvidenceReferenceView): string =>
-  `${reference.locator.sourceSegmentId}/${reference.sourceVersion.entityId}/${reference.sourceVersion.versionId}`;
+  "sourceVersion" in reference
+    ? `${reference.locator.sourceSegmentId}/${reference.sourceVersion.entityId}/${reference.sourceVersion.versionId}`
+    : JSON.stringify(reference);
 
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((item) => right.includes(item));

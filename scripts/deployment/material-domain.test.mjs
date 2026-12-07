@@ -2130,7 +2130,7 @@ describe("工程规则正式部署组合", () => {
     await handle.completed;
     const inventory = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const confirmId = `${id}:confirm`;
-    await host.composition.store.confirmAndPublish({
+    const publication = await host.composition.store.confirmAndPublish({
       projectId: f.world.projectId,
       authorization: await host.authorize({
         invocationId: confirmId,
@@ -2158,6 +2158,28 @@ describe("工程规则正式部署组合", () => {
         })
       ).items,
     ).toHaveLength(1);
+    const sourceRefresh = await executeSelection({
+      ...reviseSelection,
+      commandId: "selection-refresh-after-publication",
+      idempotencyKey: "selection-refresh-after-publication",
+      action: { ...reviseSelection.action, sessionId: id, expectedRevision: session.revision },
+    });
+    expect(sourceRefresh).toMatchObject({
+      kind: "commit",
+      receipt: {
+        resultRef: { reference: { entityId: id, versionId: String(session.revision + 1) } },
+      },
+    });
+    const refreshed = await host.composition.store.readPreparation({
+      projectId: f.world.projectId,
+      sessionId: id,
+      expectedRevision: session.revision + 1,
+      requestId: readId,
+      authorization,
+    });
+    expect(refreshed.manifest.publicationBase?.projectRuleReleaseRef).toEqual(
+      publication.resultRef,
+    );
     const acceptance = {
       ...loadRetrievalAcceptancePolicy(),
       acceptancePolicyRef: ref("synthetic-project-host-acceptance"),
@@ -3137,6 +3159,77 @@ describe("工程规则正式部署组合", () => {
           resumeCause: { kind: "project-rule-checks-ready", selections: actualSelections },
         },
       };
+      const staleId = "governed-parent-resume-stale-checks";
+      await expect(
+        parent.runtime.workflowPort.resumeRun({
+          ...resume,
+          commandId: staleId,
+          idempotencyKey: staleId,
+          authorization: await knowledge.authorizationFor(staleId, "workflow.resume-run"),
+          payload: {
+            ...resume.payload,
+            resumeCause: {
+              kind: "project-rule-checks-ready",
+              selections: actualSelections.map((selection) => ({
+                ...selection,
+                requiredManifestRef: {
+                  ...selection.requiredManifestRef,
+                  reference: {
+                    ...selection.requiredManifestRef.reference,
+                    versionId: `sha256:${"f".repeat(64)}`,
+                  },
+                },
+              })),
+            },
+          },
+        }),
+      ).resolves.toMatchObject({
+        kind: "failed",
+        error: { code: "STALE_VERSION", retryable: false },
+      });
+      expect(await readChild()).toEqual(before);
+      const readParent = async () =>
+        parent.registrationStore.readLatestRunState({
+          projectId: f.world.projectId,
+          runId: bound.runRef.reference.entityId,
+          actorId: authorization.actorId,
+          invocationId: parentReadId,
+          requestedAt: tick(),
+          authorization: await knowledge.authorizationFor(parentReadId, "workflow.resume-run"),
+        });
+      const faultId = "governed-parent-resume-interrupted";
+      const faultAuthorization = await knowledge.authorizationFor(faultId, "workflow.resume-run");
+      vi.spyOn(graph.runtime, "resume").mockRejectedValueOnce(
+        new Error("synthetic transport fault"),
+      );
+      await expect(
+        parent.runtime.workflowPort.resumeRun({
+          ...resume,
+          commandId: faultId,
+          idempotencyKey: faultId,
+          authorization: faultAuthorization,
+        }),
+      ).resolves.toMatchObject({ kind: "failed", error: { code: "TRANSIENT_FAILURE" } });
+      const interrupted = await readParent();
+      expect(interrupted.state.status).toBe("retryable-failure");
+      const recoverId = "governed-parent-recover";
+      const recovered = await parent.runtime.resume({
+        projectId: f.world.projectId,
+        actorId: authorization.actorId,
+        commandId: recoverId,
+        idempotencyKey: recoverId,
+        issuedAt: tick(),
+        validAt: tick(),
+        authorization: await knowledge.authorizationFor(recoverId, "workflow.resume-run"),
+        runRef: bound.runRef,
+        expectedRunVersionId: interrupted.state.runVersionId,
+        resumeCause: { kind: "transient-recovered" },
+      });
+      expect(recovered).toMatchObject({
+        status: "waiting",
+        lastWaitingRef: bound.lastWaitingRef,
+      });
+      resume.payload.expectedStateVersion = recovered.runVersionId;
       const resumed = await parent.runtime.workflowPort.resumeRun(resume);
       const after = await readChild();
       expect(

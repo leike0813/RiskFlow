@@ -1237,6 +1237,7 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
     readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
     readonly workItemRef: IdentificationContextInputRefsV1["workItemRef"];
     readonly authorization: AuthorizationContextV1;
+    readonly includeRunFacts?: boolean;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationContextExactInputV1 }
     | {
@@ -1324,10 +1325,12 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
       }
       const workItem = plan.workItems.find((item) => sameJson(item.workItemRef, input.workItemRef));
       if (workItem === undefined) return drift("work-item-not-in-work-plan");
-      const currentRow = await this.#persistence.readLatestRunStateRow({
-        projectId: input.projectId,
-        runId: snapshotRow.runId,
-      });
+      const currentRow = input.includeRunFacts !== false
+        ? await this.#persistence.readLatestRunStateRow({
+            projectId: input.projectId,
+            runId: snapshotRow.runId,
+          })
+        : undefined;
       const currentBody = currentRow
         ? await this.#persistence.readBody({
             row: currentRow,
@@ -1355,6 +1358,7 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
             nodeId: workItem.nodeId,
             spatialScopeRefs: [...workItem.spatialScopeRefs],
             sourceVersionRefs: [...workItem.sourceVersionRefs],
+            sourceSegmentSetRefs: [...workItem.sourceSegmentSetRefs],
             frozenQueryText: workItem.frozenQueryText,
           },
         },

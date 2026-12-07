@@ -312,6 +312,21 @@ export function mapMonitoringTableV1(
   };
 }
 
+const monitoringSampleView = (
+  sample: Awaited<ReturnType<PostgresMonitoringStoreV1["listSamplesByBatch"]>>[number],
+) => ({
+  sampleVersionRef: sample.sampleVersionRef,
+  sourceSampleKey: sample.sourceSampleKey,
+  sampledAt: sample.sampledAt,
+  value: sample.value,
+  unit: sample.unit,
+  canonicalValue: sample.canonicalValue,
+  canonicalUnit: sample.canonicalUnit,
+  ...(sample.sourceMetadata ? { sourceMetadata: sample.sourceMetadata } : {}),
+  ...("sourceProvenance" in sample ? { sourceProvenance: sample.sourceProvenance } : {}),
+  evidenceReferences: sample.evidenceReferences,
+});
+
 export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
   #running = false;
   constructor(private readonly options: Options) {}
@@ -832,6 +847,40 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
       }
       return this.#result({ kind: "jobs", jobs });
     }
+    if (p.kind === "series-observations") {
+      const branch = "engineering-data.monitoring-snapshot-query";
+      const seriesAuthorization = await this.#seriesAuthorization(r, p.monitoringSeriesRef, branch);
+      const rows = await this.options.monitoring.listSeriesObservations({
+        projectId: r.projectId,
+        monitoringSeriesRef: p.monitoringSeriesRef,
+        ...(p.before ? { before: p.before } : {}),
+        visibility: await this.options.access.workspaceVisibility(seriesAuthorization, branch),
+      });
+      const page = rows.slice(0, 50);
+      const nextBefore = rows.length > 50 ? page.at(-1)?.sample.sampledAt : undefined;
+      const conflictingTimes = page
+        .filter(({ conflicting }) => conflicting)
+        .map(({ sample }) => sample.sampledAt)
+        .reverse();
+      return this.#result({
+        kind: "series-observations",
+        monitoringSeriesRef: p.monitoringSeriesRef,
+        items: page
+          .filter(({ conflicting }) => !conflicting)
+          .map(({ sample }) => ({
+            ...monitoringSampleView(sample),
+            monitoringBatchRef: sample.monitoringBatchRef,
+            ...(sample.previousSampleVersionRef
+              ? {
+                  previousSampleVersionRef: sample.previousSampleVersionRef,
+                }
+              : {}),
+          }))
+          .reverse(),
+        ...(conflictingTimes.length > 0 && { conflictingTimes }),
+        ...(nextBefore === undefined ? {} : { nextBefore }),
+      });
+    }
     if (p.kind === "samples") {
       const batch = await this.options.monitoring.readBatchDefinition(
         r.projectId,
@@ -862,18 +911,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
       return this.#result({
         kind: "samples",
         monitoringBatchRef: p.monitoringBatchRef,
-        items: page.map((s) => ({
-          sampleVersionRef: s.sampleVersionRef,
-          sourceSampleKey: s.sourceSampleKey,
-          sampledAt: s.sampledAt,
-          value: s.value,
-          unit: s.unit,
-          canonicalValue: s.canonicalValue,
-          canonicalUnit: s.canonicalUnit,
-          ...(s.sourceMetadata ? { sourceMetadata: s.sourceMetadata } : {}),
-          ...("sourceProvenance" in s ? { sourceProvenance: s.sourceProvenance } : {}),
-          evidenceReferences: s.evidenceReferences,
-        })),
+        items: page.map(monitoringSampleView),
         ...(last
           ? {
               next: {

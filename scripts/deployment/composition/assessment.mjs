@@ -1281,6 +1281,51 @@ export const createDeploymentCalibrationAgentV1 = ({
   requiredMethod({ readArtifactManifest }, "readArtifactManifest", "readArtifactManifest");
 
   return Object.freeze({
+    async canRecoverAuthorizationFailure({
+      run,
+      actionId,
+      frozenInputRef,
+      failedTaskRef,
+      scopeRevisionFailure,
+    }) {
+      const task = await tasks.getTask(failedTaskRef);
+      if (
+        task?.state.status !== "terminal-failure" ||
+        (scopeRevisionFailure
+          ? task.state.error?.code !== "AGENT_INPUT_INVALID" ||
+            task.state.error.stage !== "deployment.response-model.deviation-binding"
+          : task.state.error?.code !== "AGENT_AUTHORIZATION_DENIED" ||
+            task.state.error.stage !== "deployment-context") ||
+        !isDeepStrictEqual(task.state.agentTaskRef, failedTaskRef) ||
+        !isDeepStrictEqual(task.envelope.agentTaskRef, failedTaskRef) ||
+        !isDeepStrictEqual(task.envelope.parentRunRef, run.runRef) ||
+        !isDeepStrictEqual(task.envelope.frozenInputRef, frozenInputRef) ||
+        task.envelope.commandId !== actionId ||
+        task.envelope.projectId !== run.projectId ||
+        task.envelope.actorId !== run.actorId
+      ) {
+        return false;
+      }
+      const manifest = await readArtifactManifest(run.projectId, frozenInputRef);
+      if (
+        manifest?.access.projectId !== run.projectId ||
+        !isDeepStrictEqual(manifest.artifactRef, frozenInputRef) ||
+        manifest.purposeCode !== "warning-response.calibration-input-snapshot"
+      ) {
+        return false;
+      }
+      const granted = new Set(
+        run.authorization.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      );
+      const original = new Set(
+        task.envelope.frozenAuthorization.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      );
+      const required = manifest.access.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      return (
+        (scopeRevisionFailure || required.some((scopeId) => !original.has(scopeId))) &&
+        [...original, ...required].every((scopeId) => granted.has(scopeId))
+      );
+    },
     async ensureTask(input) {
       if (
         !ContentArtifactRefV1Schema.safeParse(input.frozenInputRef).success ||
@@ -1701,6 +1746,7 @@ export const createDeploymentAssessmentV1 = (options) => {
 
   const responseContext = createPostgresResponseLifecycleContextReader({
     db,
+    access,
     artifactStore,
     basis,
     monitoring: monitoringStore,

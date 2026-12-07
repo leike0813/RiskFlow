@@ -25,6 +25,7 @@ import {
   GradeIntervalSchema,
   IndicatorResultSchema,
   ModelOutputResultSchema,
+  PartialAssessmentSummaryV1Schema,
   ResponseRecommendationSchema,
   RiskAssessmentRecordSchema,
   RiskStateSchema,
@@ -1928,7 +1929,7 @@ export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
             judgedValue: ScalarValueSchema.optional(),
             unit: z.string().min(1).max(32).optional(),
             reason: z.string().min(1).max(4000),
-            evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
+            evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
             evidenceRequirementsCovered: z.array(z.number().int().nonnegative()).max(16),
           }),
         )
@@ -1941,7 +1942,11 @@ export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
 export type AssessmentScoringCommandV1 = z.infer<typeof AssessmentScoringCommandV1Schema>;
 export const AssessmentScoringSuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("not-required") }),
-  z.strictObject({ kind: z.literal("prepared"), contextRef: ContentArtifactRefV1Schema }),
+  z.strictObject({
+    kind: z.literal("prepared"),
+    contextRef: ContentArtifactRefV1Schema,
+    optional: z.literal(true).optional(),
+  }),
   z.strictObject({ kind: z.literal("accepted"), acceptedScoringRef: ContentArtifactRefV1Schema }),
   z.strictObject({ kind: z.literal("revised"), candidateRef: ContentArtifactRefV1Schema }),
   z.strictObject({
@@ -2138,6 +2143,7 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
         "assessment-scoring",
         "project-rule-compilation",
         "rule-fact-extraction",
+        "calibration-suggestion",
       ]),
       triggerMode: z.literal("embedded"),
     }),
@@ -3112,11 +3118,20 @@ export const AssessmentPreparationSuccessV1Schema = z.strictObject({
 });
 export type AssessmentPreparationSuccessV1 = z.infer<typeof AssessmentPreparationSuccessV1Schema>;
 
-export const AssessmentEvaluationSuccessV1Schema = z.strictObject({
+const assessmentEvaluationRefs = {
   indicatorActualValueSetRef: IndicatorActualValueSetRefV1Schema,
   assessmentDecisionArtifactRef: AssessmentDecisionArtifactRefV1Schema,
-  assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
-});
+};
+export const AssessmentEvaluationSuccessV1Schema = z.union([
+  z.strictObject({
+    ...assessmentEvaluationRefs,
+    assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
+  }),
+  z.strictObject({
+    ...assessmentEvaluationRefs,
+    partialAssessment: PartialAssessmentSummaryV1Schema,
+  }),
+]);
 export type AssessmentEvaluationSuccessV1 = z.infer<typeof AssessmentEvaluationSuccessV1Schema>;
 
 export const OpenWarningSuccessV1Schema = z.strictObject({
@@ -4655,6 +4670,55 @@ export const KnowledgeGovernanceReadBodyV1Schema = z.discriminatedUnion("definit
     ...governanceConfigurationHeader,
     rules: z.array(GovernanceJointTriggerRuleV1Schema).min(1).max(64),
   }),
+  z.strictObject({
+    definitionType: z.literal("forecast-policy"),
+    ...governanceConfigurationHeader,
+    policies: z
+      .array(
+        z.strictObject({
+          policyId: IdentifierSchema,
+          method: z.enum(["historical-statistics", "monitoring-trend", "mechanism-model"]),
+          inputIndicatorIds: z.array(IdentifierSchema).min(1).max(32),
+          targetIndicatorId: IdentifierSchema,
+          horizonSteps: z.number().int().positive().max(720),
+          unit: IdentifierSchema,
+          requiredRef: VersionReferenceSchema,
+        }),
+      )
+      .min(1)
+      .max(64),
+  }),
+  z.strictObject({
+    definitionType: z.literal("deviation-policy"),
+    ...governanceConfigurationHeader,
+    policies: z
+      .array(
+        z.discriminatedUnion("basis", [
+          z.strictObject({
+            policyId: IdentifierSchema,
+            evidenceRequirements: z.array(IdentifierSchema).min(1).max(32),
+            basis: z.literal("absolute"),
+            threshold: governanceDecimal,
+          }),
+          z.strictObject({
+            policyId: IdentifierSchema,
+            evidenceRequirements: z.array(IdentifierSchema).min(1).max(32),
+            basis: z.literal("relative"),
+            threshold: governanceDecimal,
+            minimumBaseline: governanceDecimal,
+          }),
+          z.strictObject({
+            policyId: IdentifierSchema,
+            evidenceRequirements: z.array(IdentifierSchema).min(1).max(32),
+            basis: z.literal("risk-level-step"),
+            levelStep: z.number().int().positive().max(32),
+            riskMatrixRef: VersionReferenceSchema,
+          }),
+        ]),
+      )
+      .min(1)
+      .max(64),
+  }),
 ]);
 export type KnowledgeGovernanceReadBodyV1 = z.infer<typeof KnowledgeGovernanceReadBodyV1Schema>;
 
@@ -5056,6 +5120,8 @@ export const RiskIdentificationWorkItemCoverageV1Schema = z.strictObject({
   workItemRef: IdentificationWorkItemRefV1Schema,
   processNodeId: IdentifierSchema,
   status: WorkflowRunStatusV1Schema,
+  failureStage: IdentificationRunStageV1Schema.optional(),
+  failureCode: IdentifierSchema.optional(),
 });
 export type RiskIdentificationWorkItemCoverageV1 = z.infer<
   typeof RiskIdentificationWorkItemCoverageV1Schema
@@ -5264,6 +5330,7 @@ export interface RiskIdentificationReadPortV1 {
 export const ReviewQueueItemV1Schema = z.strictObject({
   reviewTaskRef: ReviewTaskRefV1Schema,
   reviewType: ReviewTypeV1Schema,
+  knowledgeDefinitionType: KnowledgeDefinitionTypeV1Schema.optional(),
   /** 触发原因仅在有登记事实时输出；review_tasks 登记行当前不存该字段，不得伪造。 */
   triggerReason: IdentifierSchema.optional(),
   submittedAt: IsoDateTimeSchema,
@@ -5719,6 +5786,7 @@ export const AssessmentRunViewV1Schema = z.strictObject({
   reviewTaskRefs: z.array(ReviewTaskRefV1Schema).max(50),
   assessmentRunRefs: z.array(WorkflowRunRefV1Schema).max(50),
   selectedAssessmentRunRef: WorkflowRunRefV1Schema.optional(),
+  partialAssessment: PartialAssessmentSummaryV1Schema.optional(),
   outcomes: AssessmentRunOutcomesV1Schema.optional(),
   error: ContractReferenceV1Schema.optional(),
   nextCursor: c34ReadCursor.optional(),

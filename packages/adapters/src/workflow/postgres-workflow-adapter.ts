@@ -966,7 +966,9 @@ class WorkflowGraphPersistence {
       entry.entryMode !== state.entryMode ||
       scopes.length === 0 ||
       !scopes.every((scope) =>
-        verified.spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, scope)),
+        verified.spatialScopeRefs.some(
+          (ref) => ref.reference.entityId === scope.reference.entityId,
+        ),
       )
     )
       throw new TypeError("WORKFLOW_EVENT_SCOPE_UNPROVEN");
@@ -2047,6 +2049,7 @@ class WorkflowGraphPersistence {
         projectId: input.projectId,
         runId: target.runId,
         rootState: state,
+        outcomeState: state.stage === "identification" ? (target.state ?? state) : state,
         resultCursor: input.resultCursor,
         reviewTaskCursor: input.reviewTaskCursor,
       });
@@ -2069,6 +2072,9 @@ class WorkflowGraphPersistence {
           resultRefs: references.resultRefs,
           reviewTaskRefs: references.reviewTaskRefs,
           assessmentRunRefs: references.assessmentRunRefs,
+          ...((target.state ?? state).partialAssessmentRef === undefined
+            ? {}
+            : { partialAssessmentRef: (target.state ?? state).partialAssessmentRef }),
           outcomes: {
             ...references.outcomes,
             ...(target.state === undefined
@@ -2281,11 +2287,12 @@ class WorkflowGraphPersistence {
     });
   }
 
-  /** 正式评分和预警取请求的运行；阶段结果和复核任务取当前选中的运行。 */
+  /** 识别待审时，已选评估子运行可以先展示自己的正式结果。 */
   async #runReferences(input: {
     readonly projectId: string;
     readonly runId: string;
     readonly rootState: WorkflowGraphRunStateV1;
+    readonly outcomeState: WorkflowGraphRunStateV1;
     readonly resultCursor: string | undefined;
     readonly reviewTaskCursor: string | undefined;
   }): Promise<
@@ -2346,7 +2353,8 @@ class WorkflowGraphPersistence {
       if (parsed.success) reviewTaskRefs.push(parsed.data);
     }
     const end = resultOffset + ASSESSMENT_RUN_RESULT_SCAN_V1;
-    const { assessmentRecordRefs, warningRecordRefs, assessmentRunRefs } = input.rootState;
+    const { assessmentRecordRefs, warningRecordRefs } = input.outcomeState;
+    const { assessmentRunRefs } = input.rootState;
     const more =
       resultRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||
       taskRows.length > ASSESSMENT_RUN_RESULT_SCAN_V1 ||

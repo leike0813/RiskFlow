@@ -4167,6 +4167,10 @@ export class PostgresEngineeringContextSourceRegistry
         !sameVersion(
           applicability.projectRevisionRef.reference,
           command.payload.projectRevisionRef.reference,
+        ) ||
+        !sameVersion(
+          applicability.spatialScopeRef.reference,
+          command.payload.spatialScopeRef.reference,
         )
       ) {
         return {
@@ -4602,6 +4606,18 @@ export class PostgresEngineeringContextSourceRegistry
         return denied();
       await current(target.spatialScopeRefs, sourceVersionRefs);
     }
+    if (
+      !sameVersion(
+        applicability.projectRevisionRef.reference,
+        preparation.projectRevisionRef.reference,
+      ) ||
+      !sameVersion(applicability.spatialScopeRef.reference, preparation.spatialScopeRef.reference)
+    )
+      throw preserveDomainError(
+        moduleError("STALE_VERSION", input.requestId, {
+          targetRef: preparation.applicabilityMetadataSnapshotRef,
+        }),
+      );
     return { kind: "succeeded", preparation, applicability };
   }
 

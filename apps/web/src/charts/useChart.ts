@@ -4,8 +4,16 @@ import type { EChartsCoreOption } from "echarts/core";
 import type { SeriesOption } from "echarts";
 
 /** 挂载/更新 echarts 实例的通用 Hook；容器可见且尺寸变化时自适应 */
-export function useChart(option: EChartsCoreOption, deps: DependencyList) {
+export function useChart(
+  option: EChartsCoreOption,
+  deps: DependencyList,
+  onPointClick?: (index: number) => void,
+) {
   const ref = useRef<HTMLDivElement>(null);
+  const clickHandler = useRef(onPointClick);
+  useEffect(() => {
+    clickHandler.current = onPointClick;
+  }, [onPointClick]);
 
   useEffect(() => {
     const container = ref.current;
@@ -16,6 +24,11 @@ export function useChart(option: EChartsCoreOption, deps: DependencyList) {
     const createChart = () => {
       if (!isVisible()) return undefined;
       const next = echarts.init(container);
+      next.on("click", "series", (event) => {
+        if ("dataIndex" in event && typeof event.dataIndex === "number") {
+          clickHandler.current?.(event.dataIndex);
+        }
+      });
       if (motion.matches) {
         const reduceSeries = (series: SeriesOption): SeriesOption =>
           series.type === "graph"

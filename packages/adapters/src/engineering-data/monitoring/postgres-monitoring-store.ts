@@ -1804,11 +1804,13 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         // 调用方真实 branch（C06 上下文按 branch+invocation 绑定）；默认保持既有语义。
         options?.verifyBranch,
       );
+      const observation = await this.#readLatestSnapshotObservation(snapshot);
       const result = MonitoringSnapshotQueryV1Schema.parse({
         queryResultRef: parsed.data.queryResultRef,
         monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
         projectId: row.project_id,
         snapshot,
+        ...observation,
         requestedBy: row.requested_by,
         authorizationContextRef: row.authorization_context_ref,
         recordedAt: asIso(row.recorded_at),
@@ -1985,6 +1987,54 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       .limit(input.limit)
       .execute();
     return rows.map(storedSample);
+  }
+
+  async listSeriesObservations(input: {
+    readonly projectId: string;
+    readonly monitoringSeriesRef: MonitoringSeriesRefV1;
+    readonly before?: string;
+    readonly visibility: WorkspaceVisibilityV1;
+  }) {
+    const ref = input.monitoringSeriesRef.reference;
+    let query = this.#db
+      .selectFrom("business.monitoring_sample_versions as s")
+      .innerJoin("business.monitoring_batches as b", (join) =>
+        join.onRef("b.project_id", "=", "s.project_id").onRef("b.batch_id", "=", "s.batch_id"),
+      )
+      .selectAll("s")
+      .select(
+        sql<boolean>`min(s.canonical_value) OVER (PARTITION BY s.sampled_at)
+          <> max(s.canonical_value) OVER (PARTITION BY s.sampled_at)`.as("conflicting"),
+      )
+      .distinctOn("s.sampled_at")
+      .where("s.project_id", "=", input.projectId)
+      .where("s.series_revision_id", "=", `${ref.entityId}:${ref.versionId}`)
+      .where(
+        sql<boolean>`NOT EXISTS (
+        SELECT 1 FROM business.monitoring_sample_versions AS replacement
+        WHERE replacement.project_id = s.project_id
+          AND replacement.series_revision_id = s.series_revision_id
+          AND replacement.sampled_at = s.sampled_at
+          AND replacement.relation_kind = 'correction'
+          AND replacement.previous_sample_version_id = s.sample_version_id
+      )`,
+      )
+      .where(
+        input.visibility(
+          sql`CASE WHEN b.delivery_source IS NULL THEN jsonb_build_array(b.source_version_ref)
+          ELSE COALESCE((SELECT jsonb_agg(source->'sourceVersionRef') FROM jsonb_array_elements(b.delivery_source->'sources') source), '[]'::jsonb) END`,
+          sql`jsonb_build_array(b.spatial_scope_ref)`,
+        ),
+      );
+    if (input.before !== undefined)
+      query = query.where("s.sampled_at", "<", new Date(input.before));
+    const rows = await query
+      .orderBy("s.sampled_at", "desc")
+      .orderBy("s.recorded_at", "desc")
+      .orderBy("s.sample_version_id", "desc")
+      .limit(51)
+      .execute();
+    return rows.map((row) => ({ sample: storedSample(row), conflicting: row.conflicting }));
   }
 
   /**
@@ -3186,7 +3236,11 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
             .selectAll()
             .where("project_id", "=", projectId)
             .where("series_revision_id", "=", seriesRevisionId)
-            .where("sampled_at", ">", new Date(fromMillis))
+            .where(
+              "sampled_at",
+              policy.maxObservationAgeMs === policy.windowDurationMs ? ">=" : ">",
+              new Date(fromMillis),
+            )
             .where("sampled_at", "<=", new Date(cutoffMillis))
             .where(
               "batch_id",
@@ -3593,6 +3647,63 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
             recordedAt: asIso(row.recorded_at),
           },
         });
+  }
+
+  async #readLatestSnapshotObservation(snapshot: MonitoringSnapshotV1) {
+    // 冻结成员按采样时刻入库，末项即最新实测。查询精确成员，避免切到后续更正。
+    const member = snapshot.members.at(-1);
+    if (member === undefined) return {};
+    const { entityId, versionId } = member.sampleVersionRef.reference;
+    const [sample, policy] = await Promise.all([
+      this.#db
+        .selectFrom("business.monitoring_sample_versions")
+        .select([
+          "sampled_at",
+          "canonical_value",
+          "canonical_unit",
+          "evidence_references",
+          "recorded_at",
+          "source_metadata",
+          sql<string | null>`source_metadata->>'availableAt'`.as("source_available_at"),
+        ])
+        .where("project_id", "=", snapshot.projectId)
+        .where("sample_version_id", "=", entityId)
+        .where("version_id", "=", versionId)
+        .executeTakeFirst(),
+      this.#readPolicy(snapshot.projectId, snapshot.availabilityPolicyRef),
+    ]);
+    const invalidSnapshot = () =>
+      domainFailure(
+        moduleError("TERMINAL_FAILURE", snapshot.monitoringSnapshotRef.reference.entityId),
+      );
+    if (sample === undefined || policy === undefined) throw invalidSnapshot();
+    const sampledAt = asIso(sample.sampled_at);
+    const age = Date.parse(snapshot.cutoff) - Date.parse(sampledAt);
+    const recordedAt = asIso(sample.recorded_at);
+    const sourceAvailableAt = sample.source_available_at;
+    if (
+      age < 0 ||
+      Date.parse(recordedAt) > Date.parse(snapshot.recordedAt) ||
+      (sample.source_metadata !== null &&
+        (sourceAvailableAt === null || Date.parse(sourceAvailableAt) > Date.parse(snapshot.cutoff)))
+    )
+      throw invalidSnapshot();
+    const observation = {
+      sampledAt,
+      value: sample.canonical_value,
+      unit: sample.canonical_unit,
+      sampleVersionRef: member.sampleVersionRef,
+      evidenceReferences: jsonData(sample.evidence_references),
+    };
+    return age <= (policy.maxObservationAgeMs ?? policy.windowDurationMs)
+      ? { latestObservation: observation }
+      : {
+          historicalObservation: {
+            ...observation,
+            recordedAt,
+            ...(sourceAvailableAt === null ? {} : { sourceAvailableAt }),
+          },
+        };
   }
 
   async #readSnapshotByRef(

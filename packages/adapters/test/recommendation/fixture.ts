@@ -4,7 +4,6 @@
  */
 import type { Kysely } from "kysely";
 
-import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import { ArtifactPutCommandV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   AgentCandidateVersionV1Schema,
@@ -342,7 +341,7 @@ export const startRecommendationFixture = async (
   const c26 = await startWarningLifecycleFixture({ configurationDocuments });
   const postgres = c26.c25.postgres;
   const db = postgres.runtime.db as unknown as Kysely<PostgresDatabase>;
-  const access: LocalIdentityAccessV1 = postgres.access;
+  const access = postgres.access;
   const adminPool = postgres.postgres.adminPool;
   const projectId = c26.projectId;
   const managerId = c26.managerId;

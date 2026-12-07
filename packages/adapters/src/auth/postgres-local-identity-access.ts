@@ -270,6 +270,10 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     projectId: string,
     scopeId: string,
   ): Promise<SpatialScopeRefV1 | undefined>;
+  workspaceSpatialScopeRefs(
+    authorization: AuthorizationContextV1,
+    branch: ModuleBranchV1,
+  ): Promise<readonly SpatialScopeRefV1[]>;
   workspaceVisibility(
     authorization: AuthorizationContextV1,
     branch: ModuleBranchV1,
@@ -3800,9 +3804,9 @@ export const createPostgresLocalIdentityAccess = (
     });
   };
 
-  const workspaceVisibility: PostgresLocalIdentityAccess["workspaceVisibility"] = async (
-    authorization,
-    branch,
+  const workspaceCoverage = async (
+    authorization: AuthorizationContextV1,
+    branch: ModuleBranchV1,
   ) => {
     const verified = await verify({
       authorizationContextRef: authorization.authorizationContextRef,
@@ -3826,6 +3830,17 @@ export const createPostgresLocalIdentityAccess = (
       (ref) =>
         allSpatialScopesCovered(verified.context.spatialScopeRefs, [ref], current.scopeNodes),
     );
+    return { covered, rootScopeId: current.project.root_scope_id };
+  };
+
+  const workspaceSpatialScopeRefs: PostgresLocalIdentityAccess["workspaceSpatialScopeRefs"] =
+    async (authorization, branch) => (await workspaceCoverage(authorization, branch)).covered;
+
+  const workspaceVisibility: PostgresLocalIdentityAccess["workspaceVisibility"] = async (
+    authorization,
+    branch,
+  ) => {
+    const { covered, rootScopeId } = await workspaceCoverage(authorization, branch);
     const scopeIds = covered.map((ref) => ref.reference.entityId);
     return (sources, spatial) => sql<boolean>`
       NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${spatial}) AS target
@@ -3843,7 +3858,7 @@ export const createPostgresLocalIdentityAccess = (
             AND NOT EXISTS (SELECT 1 FROM business.source_access_policy_revision_scopes AS scope
               WHERE scope.revision_id = revision.revision_id AND NOT (scope.scope_id = ANY(${scopeIds}::text[])))
             AND (EXISTS (SELECT 1 FROM business.source_access_policy_revision_scopes AS scope WHERE scope.revision_id = revision.revision_id)
-              OR ${scopeIds.includes(current.project.root_scope_id)})
+              OR ${scopeIds.includes(rootScopeId)})
         ))`;
   };
 
@@ -5374,6 +5389,7 @@ export const createPostgresLocalIdentityAccess = (
     },
     filterVisibleSources,
     verify,
+    workspaceSpatialScopeRefs,
     workspaceVisibility,
     registeredResourceVisibility,
     readCurrentSpatialScopeRef: async (projectId, scopeId) => {

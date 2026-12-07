@@ -7,7 +7,7 @@
  * 唯一替身是 C30 **写**入口（见 `fixture.ts` 文件头「替身面」）。用例共享一个容器，断言一律按
  * 本用例自己的精确引用/幂等键收口，不依赖全局行数。
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { decisionRefFor } from "@riskflow/core/human-decision-feedback";
 import {
@@ -286,6 +286,60 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
       runRef.reference.versionId,
     );
     expect(state.workflow.segmentStartCalls).toHaveLength(segmentStartsBefore);
+  });
+
+  pgIt("授权修订变化后仍以原建议区段采纳，并以当前修订恢复预测", async () => {
+    const state = fixture!;
+    const { prepared, scope } = await prepareRecommendation("c41-adopt-revised-scope");
+    const currentScope = {
+      ...scope,
+      reference: { ...scope.reference, versionId: "c41-adopt-current-scope" },
+    };
+    const scopeId = scope.reference.entityId;
+    await adminRows(
+      `INSERT INTO business.access_spatial_scope_revisions
+         (revision_id, scope_id, project_id, revision_no, parent_scope_id, status,
+          previous_revision_id, recorded_by)
+       SELECT $1, scope_id, project_id, revision_no + 1, parent_scope_id, status,
+              revision_id, recorded_by
+       FROM business.access_spatial_scope_revisions WHERE scope_id = $2 AND revision_id = $3`,
+      [currentScope.reference.versionId, scopeId, scope.reference.versionId],
+    );
+    const setCurrent = (version: string) =>
+      adminRows(
+        "UPDATE business.access_spatial_scopes SET current_revision_id = $1 WHERE scope_id = $2",
+        [version, scopeId],
+      );
+    await setCurrent(currentScope.reference.versionId);
+    try {
+      const command = await state.adoptCommand({
+        commandId: "c41-adopt-revised-scope-decision",
+        decision: "adopted",
+        recommendationRef: prepared.recommendationRef,
+        preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
+        spatialScopeRef: currentScope,
+      });
+      const adoption = settled(await state.record(command)).result;
+      if (adoption.kind !== "adoption") throw new Error("expected adoption");
+      expect(await decisionRowOf(prepared.recommendationRef)).toMatchObject({
+        state: "adopted",
+        spatial_scope_version_id: scope.reference.versionId,
+        forecast_run_id: adoption.forecastRunRef.reference.entityId,
+      });
+      const proof = settled(
+        await state.verifyHumanDecisionCommitted({
+          queryId: "c41-adopt-revised-scope-proof",
+          responseRecommendationRef: prepared.recommendationRef,
+          routeDecisionRef: adoption.routeDecisionRef,
+          workflowRunRef: adoption.forecastRunRef,
+          spatialScopeRef: currentScope,
+        }),
+      );
+      expect(proof.result.spatialScopeRef).toEqual(currentScope);
+      expect(settled(await state.record(command)).result).toEqual(adoption);
+    } finally {
+      await setCurrent(scope.reference.versionId);
+    }
   });
 
   pgIt("拒绝命令保存终局拒绝且不创建预测运行或采纳事实", async () => {
@@ -735,6 +789,34 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
       suffix: "c41-feedback",
       riskInputKey: prepared.riskInputKey,
     });
+    const engine = state.state.recommendation.c26.c25.engine;
+    const verifyActualAssessment = engine.verifyActualAssessment.bind(engine);
+    const proof = vi.spyOn(engine, "verifyActualAssessment").mockImplementation(async (query) => {
+      const result = await verifyActualAssessment(query);
+      if (
+        result.kind !== "succeeded" ||
+        result.result.riskAssessmentRecordRef.reference.entityId !==
+          post.assessmentRecordRef.reference.entityId
+      ) {
+        return result;
+      }
+      return {
+        ...result,
+        result: {
+          ...result.result,
+          spatialScopeRef: {
+            ...result.result.spatialScopeRef,
+            reference: {
+              entityId: result.result.spatialScopeRef.reference.entityId,
+              versionId: "feedback-business-scope-version",
+            },
+          },
+        },
+      };
+    });
+    onTestFinished(() => {
+      proof.mockRestore();
+    });
     const artifact = await state.state.publishFeedbackArtifact({ suffix: "c41-feedback" });
     const segmentStartsBefore = state.workflow.segmentStartCalls.length;
     const feedbackRowsBefore = await adminRows(
@@ -886,6 +968,12 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
     expect(actualProof.result.assessmentInputSnapshotRef).not.toEqual(
       prepared.baselineAssessmentInputSnapshotRef,
     );
+    expect(actualProof.result.spatialScopeRef.reference.versionId).not.toBe(
+      scope.reference.versionId,
+    );
+    expect(state.workflow.segmentStartCalls.at(-1)?.authorization.spatialScopeRefs).toEqual([
+      scope,
+    ]);
     expect(settled(await state.record(command)).result).toEqual(retried.result);
     expect(state.workflow.segmentStartCalls).toHaveLength(segmentStartsBefore + 1);
 

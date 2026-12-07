@@ -101,6 +101,7 @@ import {
   ArtifactReadRequestV1Schema,
   makeArtifactError,
 } from "../../packages/core/dist/artifacts/index.js";
+import { RECOMMENDATION_TASK_TYPE_V1 } from "../../packages/core/dist/recommendation/index.js";
 import {
   StructuredCompletionRequestV1Schema,
   EmbeddingRequestV1Schema,
@@ -1727,6 +1728,67 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
   });
 };
 
+export const createDeploymentAgentArtifactWriterV1 =
+  ({ authorizationScope, artifactStore, readCandidateSet }) =>
+  ({ task, actionId, purposeCode, value, signal }) =>
+    authorizationScope.runTask(task, async () => {
+      signal?.throwIfAborted();
+      const { projectId, actorId, createdAt, authorization, frozenInputRef, taskType } =
+        task.envelope;
+      let parent = frozenInputRef;
+      if (
+        taskType === RECOMMENDATION_TASK_TYPE_V1 &&
+        frozenInputRef.kind === "knowledge-query-result"
+      ) {
+        const invocationId = `${actionId}:artifact-parent`;
+        const readAuthorization = await authorizationScope.authorizeDownstream({
+          branch: "warning-response.read",
+          invocationId,
+          projectId,
+          actorId,
+          requestedSpatialScopeRefs: authorization.spatialScopeRefs,
+        });
+        const result = await readCandidateSet({
+          projectId,
+          actorId,
+          invocationId,
+          requestedAt: readAuthorization.decidedAt,
+          authorization: readAuthorization,
+          knowledgeQueryResultRef: frozenInputRef,
+        });
+        if (result.kind !== "succeeded")
+          throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-recommendation-parent");
+        parent = result.candidateSetArtifactRef;
+      }
+      signal?.throwIfAborted();
+      const identity = `${actionId}:${purposeCode}`;
+      const result = await artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: identity,
+          idempotencyKey: identity,
+          projectId,
+          actorId,
+          issuedAt: createdAt,
+          authorization,
+          requiredCapability: "agent-task.start",
+          artifactId: identity,
+          artifactKind: "content",
+          purposeCode,
+          mediaType: "application/json",
+          parentArtifactRefs: [parent],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield new TextEncoder().encode(JSON.stringify(value));
+        })(),
+      );
+      signal?.throwIfAborted();
+      return result.artifactRef;
+    });
+
 export const createDeploymentAuthorizedModelGatewayV1 = ({
   gateway,
   access,
@@ -2491,35 +2553,13 @@ export const createDeploymentGraphsV1 = async (input) => {
         authorizeDownstream,
       }),
     );
-    const persistArtifact = ({ task, actionId, purposeCode, value, signal }) =>
-      authorizationScope.runTask(task, async () => {
-        signal?.throwIfAborted();
-        const result = await artifactStore.put(
-          ArtifactPutCommandV1Schema.parse({
-            schemaVersion: "1",
-            commandId: `${actionId}:${purposeCode}`,
-            idempotencyKey: `${actionId}:${purposeCode}`,
-            projectId: task.envelope.projectId,
-            actorId: task.envelope.actorId,
-            issuedAt: task.envelope.createdAt,
-            authorization: task.envelope.authorization,
-            requiredCapability: "agent-task.start",
-            artifactId: `${actionId}:${purposeCode}`,
-            artifactKind: "content",
-            purposeCode,
-            mediaType: "application/json",
-            parentArtifactRefs: [task.envelope.frozenInputRef],
-            evidenceReferences: [],
-            additionalSpatialScopeRefs: [],
-            additionalSourceAccessGrantRefs: [],
-          }),
-          (async function* () {
-            yield new TextEncoder().encode(JSON.stringify(value));
-          })(),
-        );
-        signal?.throwIfAborted();
-        return result.artifactRef;
-      });
+    const siteReader = new SingleBindingV1("recommendation.site-context");
+    const readCandidateSet = (input) => siteReader.useMethod("readCandidateSet", input);
+    const persistArtifact = createDeploymentAgentArtifactWriterV1({
+      authorizationScope,
+      artifactStore,
+      readCandidateSet,
+    });
     const projects = new Map(
       config.projectBindings.map(({ projectId }) => [
         projectId,
@@ -2529,7 +2569,6 @@ export const createDeploymentGraphsV1 = async (input) => {
     const siteBindings = config.projectBindings.flatMap(({ projectId, siteContextBindings }) =>
       siteContextBindings.map((binding) => ({ projectId, ...binding })),
     );
-    const siteReader = new SingleBindingV1("recommendation.site-context");
     const commonAgent = { tasks, resolveProject: policies.resolveProject, authorizeDownstream };
     const cleaningModelStep = withDataCleaningModelStep({
       policy: projects.values().next().value.policies.cleaning,
@@ -2584,7 +2623,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       recommendationAgent: createDeploymentRecommendationAgentV1({
         ...commonAgent,
         policyCatalog: policies.reader,
-        readCandidateSet: (input) => siteReader.useMethod("readCandidateSet", input),
+        readCandidateSet,
         siteBindings,
         siteContextReader: { read: (...args) => siteReader.useMethod("read", ...args) },
       }),

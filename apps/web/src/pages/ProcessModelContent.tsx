@@ -30,7 +30,7 @@ export function ProcessModelContent({
   readonly deactivatedAt?: string;
   readonly explicit: boolean;
   readonly nodeId: string | null;
-  readonly linkPath: (nodeId: string) => string;
+  readonly linkPath?: (nodeId: string) => string;
 }) {
   const projectPath = useProjectPath();
   const versionLabel = subjectRef.kind === "knowledge-revision" ? "修订" : "发布";
@@ -112,9 +112,11 @@ export function ProcessModelContent({
                       <span className="pm-node-order">{index + 1}</span>
                       {node.processKind}
                     </div>
-                    <Link className="pm-node-jump" to={projectPath(linkPath(node.nodeId))}>
-                      定位该节点
-                    </Link>
+                    {linkPath && (
+                      <Link className="pm-node-jump" to={projectPath(linkPath(node.nodeId))}>
+                        定位该节点
+                      </Link>
+                    )}
                   </td>
                   <td>{node.inputs.join("、") || "无登记"}</td>
                   <td>{node.outputs.join("、") || "无登记"}</td>

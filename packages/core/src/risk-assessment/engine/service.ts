@@ -150,6 +150,7 @@ export interface AssessmentRuleRuntimeInputV1 {
 /** 由图从已提交游标传入的内部调用上下文，不属于HTTP命令载荷。 */
 export interface AssessmentRuleExecutionV1 {
   readonly runRef: WorkflowRunRefV1;
+  readonly scoringFallbackReason?: string;
   readonly projectRuleSupplementRef?: ContentArtifactRefV1;
   readonly ruleFactSetRef?: ContentArtifactRefV1;
   readonly ruleFactTaskRef?: import("@riskflow/contracts/ports").AgentTaskRefV1;

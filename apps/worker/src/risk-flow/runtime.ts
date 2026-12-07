@@ -1277,6 +1277,45 @@ export const createRiskFlowGraphRuntime = (
       cause: command.resumeCause,
       occurredAt: options.now().toISOString(),
     });
+    if (
+      resumeStage === "identification" &&
+      command.resumeCause.kind === "project-rule-checks-ready" &&
+      "selections" in command.resumeCause &&
+      cursorBefore.identificationRunRef &&
+      ports.identificationRuntime.checkRuleResumeSelection
+    ) {
+      const selection = await ports.identificationRuntime
+        .checkRuleResumeSelection({
+          projectId: run.projectId,
+          actorId: run.actorId,
+          commandId: `${run.commandId}:identification-resume`,
+          issuedAt: run.entryRecordedAt,
+          requestedAt: run.issuedAt,
+          authorization: authorized,
+          issuedInvocationId: run.commandId,
+          authorizationBranch: run.authorizationBranch,
+          runRef: cursorBefore.identificationRunRef,
+          selections: command.resumeCause.selections,
+        })
+        .catch((error: unknown) => {
+          throw new RiskFlowGraphRunErrorV1(
+            toRiskFlowGraphError({
+              stage: resumeStage,
+              error,
+              occurredAt: options.now().toISOString(),
+            }),
+          );
+        });
+      if (selection !== "matches")
+        throw runFailure({
+          stage: resumeStage,
+          code: selection === "stale" ? "VERSION_CONFLICT" : "UPSTREAM_WAITING",
+          retryable: false,
+          detailCode:
+            selection === "stale" ? "rule-check-manifest-stale" : "rule-check-input-unavailable",
+          occurredAt: options.now().toISOString(),
+        });
+    }
     if (command.bindIdentificationPreparation) {
       const deny = (code: WorkflowGraphErrorCodeV1, detailCode: string): never => {
         throw runFailure({

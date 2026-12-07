@@ -279,7 +279,11 @@ export const AssessmentInputSnapshotV2Schema = AssessmentInputSnapshotV1Schema.p
   auditTrailRef: true,
   createdBy: true,
   createdAt: true,
-}).extend({ schemaVersion: z.literal("2"), ...AssessmentScoringReferencesSchema.shape });
+}).extend({
+  schemaVersion: z.literal("2"),
+  ...AssessmentScoringReferencesSchema.shape,
+  incompleteEvidencePolicy: z.literal("exclude-unsubstantiated").optional(),
+});
 export type AssessmentInputSnapshotV2 = z.infer<typeof AssessmentInputSnapshotV2Schema>;
 export const AssessmentInputSnapshotV3Schema = AssessmentInputSnapshotV2Schema.extend({
   schemaVersion: z.literal("3"),
@@ -534,11 +538,17 @@ export const AssessmentStageResultV1Schema = z.discriminatedUnion("stage", [
     stage: z.literal("A4"),
     assessmentDecisionArtifactRef: AssessmentDecisionArtifactRefV1Schema,
   }),
-  z.strictObject({
-    ...assessmentStageBase,
-    stage: z.literal("A5"),
-    assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
-  }),
+  z
+    .strictObject({
+      ...assessmentStageBase,
+      stage: z.literal("A5"),
+      assessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
+      partialAssessmentRef: AssessmentDecisionArtifactRefV1Schema.optional(),
+    })
+    .refine(
+      (value) =>
+        (value.assessmentRecordRef === undefined) !== (value.partialAssessmentRef === undefined),
+    ),
   z.strictObject({
     ...assessmentStageBase,
     stage: z.literal("A6"),

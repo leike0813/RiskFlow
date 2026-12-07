@@ -1954,6 +1954,36 @@ describe("C27/C29 生产 Agent provider", () => {
     });
     expect(calibrationStarts).toBe(1);
     const validManifest = calibrationManifest;
+    const rootScope = { kind: "spatial-scope", reference: reference("project-root") };
+    calibrationManifest = {
+      ...validManifest,
+      access: { ...validManifest.access, spatialScopeRefs: [rootScope] },
+    };
+    const originalScopes = calibrationInput.run.authorization.spatialScopeRefs;
+    calibrationState.envelope.frozenAuthorization = { spatialScopeRefs: originalScopes };
+    const recovery = { ...calibrationInput, failedTaskRef: calibrationTaskRef };
+    const authorizedRecovery = {
+      ...recovery,
+      run: {
+        ...recovery.run,
+        authorization: {
+          ...recovery.run.authorization,
+          spatialScopeRefs: [...originalScopes, rootScope],
+        },
+      },
+    };
+    await expect(calibration.canRecoverAuthorizationFailure(authorizedRecovery)).resolves.toBe(
+      false,
+    );
+    calibrationState.state.error = {
+      code: "AGENT_AUTHORIZATION_DENIED",
+      stage: "deployment-context",
+    };
+    await expect(calibration.canRecoverAuthorizationFailure(recovery)).resolves.toBe(false);
+    await expect(calibration.canRecoverAuthorizationFailure(authorizedRecovery)).resolves.toBe(
+      true,
+    );
+    expect(calibrationStarts).toBe(1);
     for (const invalidManifest of [
       undefined,
       { ...validManifest, evidenceReferences: [] },

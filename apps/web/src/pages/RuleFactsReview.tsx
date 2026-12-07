@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ContentArtifactRefV1Schema, type ContentArtifactRefV1 } from "@riskflow/contracts/ports";
 import type {
@@ -19,15 +19,17 @@ import {
   type PreparedRuleFactRevisionV1,
 } from "../api/operations";
 import { availabilityFromBusiness } from "../shared/actions";
+import "./RuleFactsReview.css";
 
-const SOURCE_LABEL: Readonly<Record<string, string>> = {
-  "monitoring-sample": "监测实测",
-  "monitoring-feature": "监测特征",
-  "registered-observation": "登记观测",
-  "document-statement": "原文陈述",
-  "model-estimate": "模型估计",
-  "human-statement": "人工陈述",
-};
+const SOURCE_LABEL: Readonly<Record<RuleRuntimeFactSourceV1["kind"] | "human-statement", string>> =
+  {
+    "monitoring-sample": "监测实测",
+    "monitoring-feature": "监测特征",
+    "registered-observation": "登记观测",
+    "document-statement": "原文陈述",
+    "model-estimate": "模型估计",
+    "human-statement": "人工陈述",
+  };
 const STATUS_LABEL: Readonly<Record<string, string>> = {
   ready: "已校验",
   "needs-review": "待人工复核",
@@ -35,8 +37,262 @@ const STATUS_LABEL: Readonly<Record<string, string>> = {
   rejected: "校验未通过",
 };
 type FactPage = Extract<RuleFactReviewResultV1, { kind: "facts" }>;
-type FactRow = FactPage["rows"][number];
 type SourcePage = Extract<RuleFactReviewResultV1, { kind: "sources" }>;
+type SourceBody = Extract<RuleFactReviewResultV1, { kind: "source" }>["source"];
+const sourcePageSize = 25;
+
+const sourceKey = (source: RuleRuntimeFactSourceV1) => JSON.stringify(source);
+
+function sourceLocation(source: RuleRuntimeFactSourceV1): string | undefined {
+  if (source.kind === "model-estimate") return `${source.evidence.length} 条依据`;
+  if (source.kind !== "document-statement") return undefined;
+  const { location } = source.evidence.locator;
+  switch (location.kind) {
+    case "document":
+      return (
+        [location.pageNumber && `第 ${location.pageNumber} 页`, location.headingPath.at(-1)]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      );
+    case "table":
+      return `${location.sheet} · 第 ${location.rowRange.start}–${location.rowRange.end} 行`;
+    case "record": {
+      const lines = /^lines:(\d+)-(\d+)$/u.exec(location.stableRecordKey);
+      if (!lines) return location.stableRecordKey;
+      const [, first, last] = lines;
+      return `第 ${first === last ? first : `${first}–${last}`} 行`;
+    }
+    case "text":
+      return `字符 ${location.offsetRange.start}–${location.offsetRange.end}`;
+  }
+}
+
+function EvidenceExcerpt({ text, fact }: { text: string; fact: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const limit = 420;
+  const match = fact.length >= 4 && fact.length <= 200 ? text.indexOf(fact) : -1;
+  const start = expanded || text.length <= limit ? 0 : Math.max(0, match - 100);
+  const end = expanded ? text.length : Math.min(text.length, start + limit);
+  return (
+    <>
+      <blockquote>
+        {start > 0 && "…"}
+        {match >= start && match + fact.length <= end ? (
+          <>
+            {text.slice(start, match)}
+            <mark>{fact}</mark>
+            {text.slice(match + fact.length, end)}
+          </>
+        ) : (
+          text.slice(start, end)
+        )}
+        {end < text.length && "…"}
+      </blockquote>
+      {text.length > limit && (
+        <button
+          type="button"
+          className="ag-btn"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "收起全文" : "展开全文"}
+        </button>
+      )}
+    </>
+  );
+}
+
+function FactEvidence({
+  id,
+  projectId,
+  target,
+  requirementId,
+  fact,
+  usedSource,
+}: {
+  id: string;
+  projectId: string;
+  target: RuleFactReviewTargetV1;
+  requirementId: string;
+  fact: string;
+  usedSource: RuleRuntimeFactSourceV1 | undefined;
+}) {
+  const targetKey = JSON.stringify(target);
+  const [offset, setOffset] = useState(0);
+  const [catalog, setCatalog] = useState<{ offset: number; page: SourcePage }>();
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [active, setActive] = useState(usedSource);
+  const [body, setBody] = useState<SourceBody>();
+  const [bodyFailed, setBodyFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCatalogFailed(false);
+    void readRuleFactReview(
+      projectId,
+      {
+        kind: "sources",
+        target,
+        requirementId,
+        offset,
+        limit: sourcePageSize,
+      },
+      controller.signal,
+    )
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.kind !== "sources") throw clientError("CONTRACT_INVALID");
+        setCatalog({ offset, page: result });
+        setActive((current) => current ?? result.sources[0]);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCatalogFailed(true);
+      });
+    return () => controller.abort();
+  }, [projectId, targetKey, requirementId, offset]);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    void readRuleFactReview(
+      projectId,
+      {
+        kind: "source",
+        target,
+        requirementId,
+        source: active,
+      },
+      controller.signal,
+    )
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.kind !== "source") throw clientError("CONTRACT_INVALID");
+        setBody(result.source);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setBodyFailed(true);
+      });
+    return () => controller.abort();
+  }, [projectId, targetKey, requirementId, active]);
+
+  const usedKey = usedSource && sourceKey(usedSource);
+  const activeKey = active && sourceKey(active);
+  const catalogLoading = catalog?.offset !== offset && !catalogFailed;
+  const nextOffset = catalog?.page.nextOffset;
+  const listedOffset = catalog?.offset ?? 0;
+  const fileName = (source: RuleRuntimeFactSourceV1) =>
+    source.kind === "document-statement"
+      ? catalog?.page.documents?.find(
+          ({ originalRef }) =>
+            JSON.stringify(originalRef) === JSON.stringify(source.evidence.originalRef),
+        )?.fileName
+      : undefined;
+  const choices = [
+    ...(usedSource ? [{ source: usedSource, used: true, ordinal: 0 }] : []),
+    ...(catalog?.page.sources.flatMap((source, index) =>
+      sourceKey(source) === usedKey
+        ? []
+        : [{ source, used: false, ordinal: listedOffset + index + 1 }],
+    ) ?? []),
+  ];
+  const groups = new Map<string, { title: string; choices: typeof choices }>();
+  for (const choice of choices) {
+    const { source } = choice;
+    const key =
+      source.kind === "document-statement"
+        ? JSON.stringify(source.evidence.originalRef)
+        : source.kind;
+    let group = groups.get(key);
+    if (!group) {
+      group = { title: fileName(source) ?? SOURCE_LABEL[source.kind], choices: [] };
+      groups.set(key, group);
+    }
+    group.choices.push(choice);
+  }
+  return (
+    <section id={id} aria-label="选中事实的依据" className="rf-evidence">
+      <div className="rf-evidence__directory">
+        <h4>依据来源</h4>
+        {catalogFailed && <p role="alert">来源列表暂不可用。</p>}
+        {catalogLoading && <p role="status">正在读取来源…</p>}
+        {choices.length > 0 ? (
+          <ul aria-label="来源列表" className="rf-source-groups">
+            {[...groups].map(([groupKey, group]) => (
+              <li key={groupKey}>
+                <h5>{group.title}</h5>
+                <ul>
+                  {group.choices.map(({ source, used, ordinal }) => {
+                    const key = sourceKey(source);
+                    const label =
+                      sourceLocation(source) ?? (used ? "采用的来源" : `来源 ${ordinal}`);
+                    return (
+                      <li key={key}>
+                        <button
+                          type="button"
+                          aria-label={`${group.title}，${label}${used ? "，候选采用" : ""}`}
+                          aria-pressed={key === activeKey}
+                          onClick={() => {
+                            if (key === activeKey && body?.kind !== "unavailable" && !bodyFailed)
+                              return;
+                            setBody(undefined);
+                            setBodyFailed(false);
+                            setActive({ ...source });
+                          }}
+                        >
+                          <span>{label}</span>
+                          {used && <small>候选采用</small>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          catalog && <p>该事实暂无可查看的来源。</p>
+        )}
+        {(offset > 0 || nextOffset !== undefined) && (
+          <div className="ag-btn-row">
+            <button
+              type="button"
+              disabled={catalogLoading || offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - sourcePageSize))}
+            >
+              上一页来源
+            </button>
+            <button
+              type="button"
+              disabled={catalogLoading || nextOffset === undefined}
+              onClick={() => {
+                if (nextOffset !== undefined) setOffset(nextOffset);
+              }}
+            >
+              下一页来源
+            </button>
+          </div>
+        )}
+      </div>
+      {active && (
+        <div className="rf-evidence__body">
+          <h4>{fileName(active) ?? SOURCE_LABEL[active.kind]}</h4>
+          {sourceLocation(active) && (
+            <p className="rf-evidence__location">{sourceLocation(active)}</p>
+          )}
+          {bodyFailed || body?.kind === "unavailable" ? (
+            <p role="alert">这条依据暂不可读，可切换其他来源。</p>
+          ) : !body ? (
+            <p role="status">正在读取这条依据…</p>
+          ) : body.kind === "semantic" ? (
+            <EvidenceExcerpt key={activeKey} text={body.text} fact={fact} />
+          ) : (
+            <p>
+              {String(body.value.value)} {body.value.unit}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function RuleFactsReview({
   target,
@@ -60,11 +316,8 @@ export function RuleFactsReview({
   const [edits, setEdits] = useState<Record<string, RuleRuntimeFactOperationV1>>({});
   const [reason, setReason] = useState("");
   const afterConfirmation = useRef<(() => void) | undefined>(undefined);
-  const [selected, setSelected] = useState<FactRow>();
-  const [sources, setSources] = useState<SourcePage>();
-  const [sourceBody, setSourceBody] =
-    useState<Extract<RuleFactReviewResultV1, { kind: "source" }>>();
-  const sourceRequest = useRef(0);
+  const [selectedRequirement, setSelectedRequirement] = useState<string>();
+  const evidenceId = useId();
   const revisedCallback = useRef(onRevised);
   revisedCallback.current = onRevised;
   const revisionId = target.kind === "review" ? params.get("factRevision") : null;
@@ -79,16 +332,10 @@ export function RuleFactsReview({
   const key = JSON.stringify(target);
   const revisionKey = revisionRef ? JSON.stringify(revisionRef) : "";
   useEffect(() => {
-    sourceRequest.current++;
     setOffset(0);
     setPage(undefined);
     setEdits({});
-    setSelected(undefined);
-    setSources(undefined);
-    setSourceBody(undefined);
-    return () => {
-      sourceRequest.current++;
-    };
+    setSelectedRequirement(undefined);
   }, [key]);
   useEffect(() => {
     if (!selector.projectId) return;
@@ -123,33 +370,6 @@ export function RuleFactsReview({
       });
     return () => controller.abort();
   }, [selector.projectId, key, offset, revisionKey]);
-  const inspect = async (row: FactRow, source?: RuleRuntimeFactSourceV1, sourceOffset = 0) => {
-    if (!selector.projectId) return;
-    setSelected(row);
-    setSources(undefined);
-    setSourceBody(undefined);
-    setError(undefined);
-    const request = ++sourceRequest.current;
-    try {
-      const result = await readRuleFactReview(
-        selector.projectId,
-        source
-          ? { kind: "source", target, requirementId: row.requirement.requirementId, source }
-          : {
-              kind: "sources",
-              target,
-              requirementId: row.requirement.requirementId,
-              offset: sourceOffset,
-              limit: 25,
-            },
-      );
-      if (request !== sourceRequest.current) return;
-      if (result.kind === "source") setSourceBody(result);
-      else if (result.kind === "sources") setSources(result);
-    } catch {
-      if (request === sourceRequest.current) setError("SOURCE_UNAVAILABLE");
-    }
-  };
   const change = (operation: RuleRuntimeFactOperationV1) => {
     if (!edits[operation.requirementId] && Object.keys(edits).length >= 50) {
       setError("REVISION_LIMIT_REACHED");
@@ -171,7 +391,7 @@ export function RuleFactsReview({
       {page ? (
         <>
           <div className="ag-table-wrap">
-            <table className="ag-table">
+            <table className="ag-table rf-facts-table">
               <thead>
                 <tr>
                   <th>输入与对象</th>
@@ -194,94 +414,120 @@ export function RuleFactsReview({
                     ["document-statement", "model-estimate"].includes(operation.source.kind);
                   const source =
                     operation?.operation === "propose-fact" ? operation.source : fact?.source;
+                  const value =
+                    operation?.operation === "propose-fact" ? operation.value : fact?.value;
+                  const opened = selectedRequirement === id;
                   return (
-                    <tr key={id}>
-                      <td>
-                        {row.requirement.inputId}
-                        <br />
-                        <small>
-                          {row.requirement.targetRef.kind} ·{" "}
-                          {row.requirement.context.spatialScopeRef.reference.entityId}
-                        </small>
-                        <br />
-                        <small>
-                          {row.requirement.timeScope.kind === "instant"
-                            ? row.requirement.timeScope.at
-                            : `${row.requirement.timeScope.from} ～ ${row.requirement.timeScope.to}`}
-                        </small>
-                      </td>
-                      <td>
-                        {operation?.operation === "propose-fact" ? (
-                          editable ? (
-                            <>
-                              {typeof operation.value === "boolean" ? (
-                                <select
-                                  aria-label={`${row.requirement.inputId}的值`}
-                                  value={String(operation.value)}
-                                  onChange={(event) =>
-                                    change({ ...operation, value: event.target.value === "true" })
-                                  }
-                                >
-                                  <option value="true">是</option>
-                                  <option value="false">否</option>
-                                </select>
-                              ) : (
-                                <input
-                                  aria-label={`${row.requirement.inputId}的值`}
-                                  type={typeof operation.value === "number" ? "number" : "text"}
-                                  value={String(operation.value)}
-                                  onChange={(event) => {
-                                    const value =
-                                      typeof operation.value === "number"
-                                        ? event.target.valueAsNumber
-                                        : event.target.value;
-                                    if (typeof value !== "number" || Number.isFinite(value))
-                                      change({ ...operation, value });
-                                  }}
-                                />
-                              )}
-                              <input
-                                aria-label={`${row.requirement.inputId}的修订依据`}
-                                value={operation.rationale}
-                                maxLength={4000}
-                                onChange={(event) =>
-                                  change({ ...operation, rationale: event.target.value })
-                                }
-                              />
-                              {operation.unit ?? ""}
-                            </>
-                          ) : (
-                            `${String(operation.value)} ${operation.unit ?? ""}`
-                          )
-                        ) : fact ? (
-                          `${String(fact.value)} ${fact.unit ?? ""}`
-                        ) : (
-                          (row.issue?.explanation ??
-                          (operation?.operation === "report-input-issue"
-                            ? operation.explanation
-                            : "缺少事实"))
-                        )}
-                      </td>
-                      <td>{source ? (SOURCE_LABEL[source.kind] ?? source.kind) : "未取得"}</td>
-                      <td>
-                        {STATUS_LABEL[row.validation.status]}
-                        {row.validation.code ? <small> · {row.validation.code}</small> : null}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="ag-btn"
-                          onClick={() =>
-                            void inspect(
-                              row,
-                              source && source.kind !== "human-statement" ? source : undefined,
+                    <Fragment key={id}>
+                      <tr>
+                        <td>
+                          {row.requirement.inputId}
+                          <br />
+                          <small>
+                            {row.requirement.targetRef.kind} ·{" "}
+                            {row.requirement.context.spatialScopeRef.reference.entityId}
+                          </small>
+                          <br />
+                          <small>
+                            {row.requirement.timeScope.kind === "instant"
+                              ? row.requirement.timeScope.at
+                              : `${row.requirement.timeScope.from} ～ ${row.requirement.timeScope.to}`}
+                          </small>
+                        </td>
+                        <td>
+                          {operation?.operation === "propose-fact" ? (
+                            editable ? (
+                              <>
+                                {typeof operation.value === "boolean" ? (
+                                  <select
+                                    aria-label={`${row.requirement.inputId}的值`}
+                                    value={String(operation.value)}
+                                    onChange={(event) =>
+                                      change({ ...operation, value: event.target.value === "true" })
+                                    }
+                                  >
+                                    <option value="true">是</option>
+                                    <option value="false">否</option>
+                                  </select>
+                                ) : typeof operation.value === "number" ? (
+                                  <input
+                                    aria-label={`${row.requirement.inputId}的值`}
+                                    type="number"
+                                    value={String(operation.value)}
+                                    onChange={(event) => {
+                                      const value = event.target.valueAsNumber;
+                                      if (Number.isFinite(value)) change({ ...operation, value });
+                                    }}
+                                  />
+                                ) : (
+                                  <textarea
+                                    aria-label={`${row.requirement.inputId}的值`}
+                                    rows={2}
+                                    value={String(operation.value)}
+                                    onChange={(event) =>
+                                      change({ ...operation, value: event.target.value })
+                                    }
+                                  />
+                                )}
+                                {operation.unit ?? ""}
+                                <details className="rf-rationale">
+                                  <summary>修订依据</summary>
+                                  <textarea
+                                    aria-label={`${row.requirement.inputId}的修订依据`}
+                                    rows={2}
+                                    value={operation.rationale}
+                                    maxLength={4000}
+                                    onChange={(event) =>
+                                      change({ ...operation, rationale: event.target.value })
+                                    }
+                                  />
+                                </details>
+                              </>
+                            ) : (
+                              `${String(operation.value)} ${operation.unit ?? ""}`
                             )
-                          }
-                        >
-                          查看依据
-                        </button>
-                      </td>
-                    </tr>
+                          ) : fact ? (
+                            `${String(fact.value)} ${fact.unit ?? ""}`
+                          ) : (
+                            (row.issue?.explanation ??
+                            (operation?.operation === "report-input-issue"
+                              ? operation.explanation
+                              : "缺少事实"))
+                          )}
+                        </td>
+                        <td>{source ? (SOURCE_LABEL[source.kind] ?? source.kind) : "未取得"}</td>
+                        <td>
+                          {STATUS_LABEL[row.validation.status]}
+                          {row.validation.code ? <small> · {row.validation.code}</small> : null}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="ag-btn"
+                            aria-expanded={opened}
+                            aria-controls={opened ? evidenceId : undefined}
+                            onClick={() => setSelectedRequirement(opened ? undefined : id)}
+                          >
+                            {opened ? "收起依据" : "查看依据"}
+                          </button>
+                        </td>
+                      </tr>
+                      {opened && selector.projectId && (
+                        <tr className="rf-evidence-row">
+                          <td colSpan={5}>
+                            <FactEvidence
+                              key={`${selector.projectId}:${key}:${revisionKey}:${id}`}
+                              id={evidenceId}
+                              projectId={selector.projectId}
+                              target={target}
+                              requirementId={id}
+                              fact={value === undefined ? "" : String(value)}
+                              usedSource={source?.kind === "human-statement" ? undefined : source}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -306,34 +552,6 @@ export function RuleFactsReview({
               下一页
             </button>
           </div>
-          {selected ? (
-            <section aria-label="选中事实的依据">
-              <h4>{selected.requirement.inputId}的依据</h4>
-              {sources?.sources.map((source, index) => (
-                <button key={index} type="button" onClick={() => void inspect(selected, source)}>
-                  {SOURCE_LABEL[source.kind]} {index + 1}
-                </button>
-              ))}
-              {sources?.nextOffset !== undefined ? (
-                <button
-                  type="button"
-                  onClick={() => void inspect(selected, undefined, sources.nextOffset)}
-                >
-                  下一页依据
-                </button>
-              ) : null}
-              {sourceBody?.source.kind === "semantic" ? (
-                <blockquote>{sourceBody.source.text}</blockquote>
-              ) : sourceBody?.source.kind === "registered" ? (
-                <p>
-                  {String(sourceBody.source.value.value)} {sourceBody.source.value.unit} ·{" "}
-                  {SOURCE_LABEL[sourceBody.source.source.kind]}
-                </p>
-              ) : sourceBody?.source.kind === "unavailable" ? (
-                <p role="alert">依据不可用（{sourceBody.source.code}）</p>
-              ) : null}
-            </section>
-          ) : null}
           {target.kind === "review" && onRevised ? (
             <>
               {revisionRef ? (

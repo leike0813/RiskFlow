@@ -12,6 +12,7 @@ import type { AssessmentConfigurationContentV1 } from "../../src/assessment-conf
 import { parseCanonicalDecimal } from "../../src/assessment-config/index.js";
 import {
   AcceptedAssessmentScoringSetV1Schema,
+  evaluateAssessmentEvidence,
   evaluateDeterministicAssessment,
   mapAssessmentRiskLevel,
   materializeIndicatorActualValues,
@@ -346,6 +347,153 @@ describe("C25 指标取值、评分与触发总链", () => {
       C25_FIXTURE_RISK_RECORD_REF.reference.entityId,
     );
     expect("externalRiskEventId" in result.record).toBe(false);
+  });
+
+  it("评分和数值预警消费同一条截止前的冻结观测", () => {
+    const [settlement, ...otherMonitoring] = c25Monitoring();
+    const latestObservation = {
+      sampledAt: new Date(Date.parse(settlement!.snapshot.cutoff) - 30_123).toISOString(),
+      value: 8,
+      unit: "mm",
+      sampleVersionRef: {
+        kind: "monitoring-sample-version",
+        reference: c25Version("received-sample"),
+      } as const,
+      evidenceReferences: [c25Evidence("received-late")],
+    };
+    const mappings = c25Configuration().fieldMapping.mappings.map((mapping) =>
+      mapping.targetIndicatorId === "indicator-consequence-1"
+        ? {
+            ...mapping,
+            origin: {
+              kind: "monitoring-value" as const,
+              monitoringIndicator: "地表沉降" as const,
+              parameterCode: "ground-settlement",
+              metric: "value" as const,
+            },
+            sourceUnit: "mm",
+            conversion: { kind: "identity" as const },
+          }
+        : mapping,
+    );
+    const result = evaluateWithFixtureAudit(
+      contextWith({
+        configuration: configurationWith({ mappings }),
+        monitoring: [
+          {
+            ...settlement!,
+            latestObservation,
+            snapshot: { ...settlement!.snapshot, alignedPoints: [] },
+          },
+          ...otherMonitoring,
+        ],
+      }),
+    );
+    expect(
+      result.valueSet.values.find((item) => item.indicatorId === "indicator-consequence-1"),
+    ).toMatchObject({
+      actualValue: 8,
+      source: {
+        sampledAt: latestObservation.sampledAt,
+        sampleVersionRef: latestObservation.sampleVersionRef,
+      },
+      evidenceReferences: latestObservation.evidenceReferences,
+    });
+    expect(
+      result.decision.triggers.find((item) => item.identity === "threshold-settlement-value"),
+    ).toMatchObject({
+      actualValue: 8,
+      evidenceReferences: latestObservation.evidenceReferences,
+    });
+  });
+
+  it("缺项按证据排除或暂评，独立监测告警只消费当前事实", () => {
+    const [settlement, ...otherMonitoring] = c25Monitoring();
+    const historicalObservation = {
+      sampledAt: new Date(Date.parse(settlement!.snapshot.cutoff) - 1_201_000).toISOString(),
+      recordedAt: settlement!.snapshot.recordedAt,
+      value: 8,
+      unit: "mm",
+      sampleVersionRef: {
+        kind: "monitoring-sample-version",
+        reference: c25Version("earlier"),
+      } as const,
+      evidenceReferences: [c25Evidence("earlier")],
+    };
+    const mappings = c25Configuration().fieldMapping.mappings.map((mapping) =>
+      mapping.targetIndicatorId === "indicator-consequence-1"
+        ? {
+            ...mapping,
+            origin: {
+              kind: "monitoring-value" as const,
+              monitoringIndicator: "地表沉降" as const,
+              parameterCode: "ground-settlement",
+              metric: "value" as const,
+            },
+            sourceUnit: "mm",
+            conversion: { kind: "identity" as const },
+          }
+        : mapping,
+    );
+    const base = contextWith({
+      configuration: configurationWith({ mappings }),
+      facts: c25Facts({ fields: c25Facts().fields.slice(0, 1) }),
+    });
+    const upgraded = {
+      ...base,
+      inputSnapshot: {
+        ...base.inputSnapshot,
+        schemaVersion: "2",
+        incompleteEvidencePolicy: "exclude-unsubstantiated",
+      } as const,
+    };
+    const withoutHistory = {
+      ...settlement!,
+      snapshot: { ...settlement!.snapshot, alignedPoints: [] },
+    };
+    const partial = evaluateAssessmentEvidence(
+      {
+        ...upgraded,
+        monitoring: [withoutHistory, ...otherMonitoring],
+      },
+      C25_FIXTURE_RECORD_AUDIT,
+    );
+    expect(partial).toMatchObject({
+      summary: {
+        likelihoodScore: 2,
+        coverage: {
+          excludedIndicators: [
+            { indicatorId: "indicator-consequence-1", reason: "current-observation-missing" },
+            { indicatorId: "indicator-possibility-2", reason: "source-field-missing" },
+          ],
+          undeterminedThresholdIds: expect.arrayContaining(["threshold-settlement-value"]),
+        },
+      },
+    });
+    expect(partial).not.toHaveProperty("summary.consequenceScore");
+    expect(partial).not.toHaveProperty("record");
+    const fallback = evaluateWithFixtureAudit({
+      ...upgraded,
+      monitoring: [{ ...withoutHistory, historicalObservation }, ...otherMonitoring],
+      scoringFallbackReason: "generation-budget-exhausted",
+    });
+    expect(fallback.record).toMatchObject({
+      likelihoodScore: 2,
+      consequenceScore: 5,
+      evidenceCoverage: {
+        provisionalIndicators: [
+          {
+            indicatorId: "indicator-consequence-1",
+            method: "rule-upper-bound",
+            sampledAt: historicalObservation.sampledAt,
+            reason: "generation-budget-exhausted",
+          },
+        ],
+      },
+    });
+    expect(fallback.decision.triggers.map((item) => item.identity)).not.toContain(
+      "threshold-settlement-value",
+    );
   });
 
   it("XOR：外部风险事件分支以 kind 判别并只写 externalRiskEventId", () => {

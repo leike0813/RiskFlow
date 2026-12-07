@@ -5,7 +5,6 @@
  */
 import type { Kysely } from "kysely";
 
-import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import { ArtifactPutCommandV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -338,7 +337,7 @@ export const startResponseLifecycleFixture = async (
   const db = recommendation.db;
   const projectId = recommendation.projectId;
   const managerId = recommendation.managerId;
-  const access: LocalIdentityAccessV1 = recommendation.c26.c25.postgres.access;
+  const access = recommendation.c26.c25.postgres.access;
   const transactionUnit: TransactionUnitV1 = recommendation.c26.c25.postgres.transactionUnit;
   const artifactStore: ArtifactStoreV1 = recommendation.c26.c25.postgres.artifactStore;
   const adminPool = recommendation.c26.c25.postgres.postgres.adminPool;
@@ -757,6 +756,7 @@ export const startResponseLifecycleFixture = async (
 
   const contextReader = createPostgresResponseLifecycleContextReader({
     db,
+    access,
     artifactStore,
     basis: basisReader,
     monitoring: recommendation.c26.c25.postgres.monitoringStore,

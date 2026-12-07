@@ -19,6 +19,8 @@ import {
 
 import {
   ContentArtifactRefV1Schema,
+  KnowledgeGovernanceReadBodyV1Schema,
+  type KnowledgeGovernanceReadBodyV1,
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
@@ -40,9 +42,11 @@ import {
 } from "@riskflow/contracts/ports";
 import {
   ModelOutputResultSchema,
+  PartialAssessmentSummaryV1Schema,
   RiskAssessmentRecordSchema,
   type ModelOutputResult,
   type RiskAssessmentRecord,
+  type PartialAssessmentSummaryV1,
 } from "@riskflow/contracts/records";
 import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
 import {
@@ -1155,7 +1159,11 @@ export type GovernanceBodyView =
       readonly definitionType: "joint-trigger-policy";
       readonly header: ConfigurationHeaderView;
       readonly rules: JointTriggerRuleView[];
-    };
+    }
+  | Extract<
+      KnowledgeGovernanceReadBodyV1,
+      { definitionType: "forecast-policy" | "deviation-policy" }
+    >;
 
 const asNodeView = (value: unknown): ProcessModelNodeView => {
   const record = asRecord(value);
@@ -1606,6 +1614,17 @@ const asGovernanceBody = (value: unknown): GovernanceBodyView => {
           };
         }),
       };
+    case "forecast-policy":
+    case "deviation-policy": {
+      const parsed = KnowledgeGovernanceReadBodyV1Schema.safeParse(record);
+      if (
+        !parsed.success ||
+        (parsed.data.definitionType !== "forecast-policy" &&
+          parsed.data.definitionType !== "deviation-policy")
+      )
+        throw drift();
+      return parsed.data;
+    }
     default:
       throw drift();
   }
@@ -2036,6 +2055,8 @@ export interface IdentificationWorkItemCoverageView {
   readonly workItemRef: KindRef;
   readonly processNodeId: string;
   readonly status: string;
+  readonly failureStage?: string;
+  readonly failureCode?: string;
 }
 
 export interface IdentificationMergeGroupView {
@@ -2091,12 +2112,23 @@ export interface WaitingRefView {
   readonly ref?: KindRef;
   readonly missingKinds?: readonly string[];
   readonly missingInputs?: readonly string[];
+  readonly workItemRefs?: readonly KindRef[];
 }
 
 /** 等待引用提取精确身份；业务准备续办使用服务端返回的准备引用。 */
 const asWaitingRef = (value: unknown): WaitingRefView => {
   const record = asRecord(value);
   const kind = asString(record.kind);
+  if (kind === "project-rule-check")
+    return {
+      kind,
+      ref: asKindRef(record.inputSnapshotRef),
+      ...(record.workItemRefs === undefined
+        ? {}
+        : {
+            workItemRefs: asArray(record.workItemRefs).map(asKindRef),
+          }),
+    };
   if (kind === "business-preparation")
     return {
       kind,
@@ -2227,6 +2259,10 @@ export const readIdentificationRun = async (
           ? {}
           : { processNodeName: asString(record.processNodeName) }),
         status: asString(record.status),
+        ...(record.failureStage === undefined
+          ? {}
+          : { failureStage: asString(record.failureStage) }),
+        ...(record.failureCode === undefined ? {} : { failureCode: asString(record.failureCode) }),
       };
     }),
     mergeGroups: asArray(result.mergeGroups).map((group) => {
@@ -2454,6 +2490,7 @@ export const readRiskRecord = async (
 export interface ReviewQueueItemView {
   readonly reviewTaskRef: ReviewTaskRefView;
   readonly reviewType: string;
+  readonly knowledgeDefinitionType?: string;
   /** 仅在服务端返回登记事实时存在；缺省页面呈现「—」。 */
   readonly triggerReason?: string;
   readonly submittedAt: string;
@@ -2495,6 +2532,9 @@ export const readReviewQueue = async (
       return {
         reviewTaskRef: asReviewTaskRef(record.reviewTaskRef),
         reviewType: asString(record.reviewType),
+        ...(record.knowledgeDefinitionType === undefined
+          ? {}
+          : { knowledgeDefinitionType: asString(record.knowledgeDefinitionType) }),
         ...(record.triggerReason === undefined
           ? {}
           : { triggerReason: asString(record.triggerReason) }),
@@ -3494,6 +3534,7 @@ export interface AssessmentRunView {
   readonly assessmentRunRefs: readonly KindRef[];
   readonly selectedAssessmentRunRef?: KindRef;
   readonly outcomes?: AssessmentRunOutcomesV1;
+  readonly partialAssessment?: PartialAssessmentSummaryV1;
   readonly error?: KindRef;
   readonly nextCursor?: string;
   readonly actions: readonly ReadActionView[];
@@ -3607,6 +3648,9 @@ export const readAssessmentRun = async (
     ...(result.outcomes === undefined
       ? {}
       : { outcomes: AssessmentRunOutcomesV1Schema.parse(result.outcomes) }),
+    ...(result.partialAssessment === undefined
+      ? {}
+      : { partialAssessment: PartialAssessmentSummaryV1Schema.parse(result.partialAssessment) }),
     ...(result.error === undefined ? {} : { error: asKindRef(result.error) }),
     ...asCursor(result.nextCursor),
     actions: asActions(result.actions),

@@ -1,0 +1,864 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RiskFlow · 目标操作路径图</title><style>
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;background:#f3f5f4;color:#172e37;font:16px/1.65 "Noto Sans CJK SC",system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:40px 30px 70px}header,.panel,section{background:white;border:1px solid #d5dfdf;border-radius:14px;padding:24px 28px;margin-bottom:20px}header{border-top:5px solid #21665e}a{color:#145c63;text-underline-offset:3px}h1,h2,h3,p{margin:0 0 8px}h1{font-size:clamp(25px,4vw,36px)}h2{font-size:23px}h3{font-size:17px}p{color:#425860}nav,.routes{display:flex;flex-wrap:wrap;gap:6px 12px}nav a,.routes a,.routes span{display:inline-block;background:#eff5f4;border-radius:5px;padding:3px 8px;font-size:14px}.visual{overflow:auto}.visual svg{display:block;width:auto;height:auto;max-width:100%;margin:auto}.overview svg{width:100%;min-width:720px}.node a:hover path,.node a:focus path{fill:#e2eeed}.rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:12px}.card{background:#f8faf9;border:1px solid #dbe3e3;border-left:3px solid var(--tone);border-radius:8px;padding:14px}.card:target,section:target{outline:3px solid #cc9744;outline-offset:2px}.card p{font-size:14px}.key{font-size:.85em;color:var(--tone);margin-right:6px}.actor{font-size:13px;font-weight:600;color:var(--tone)}summary{cursor:pointer;color:#28575d;margin:8px 0}.routes{gap:5px}.routes a,.routes span{font-size:13px}.scenario{border-top:1px solid #dbe3e3;padding:10px 0}.top{float:right;font-size:13px}a:focus-visible,summary:focus-visible{outline:3px solid #a36924}@media(max-width:600px){main{padding:10px}header,.panel,section{padding:15px}.visual:not(.overview) svg{min-width:440px}}
+</style><main><header id="top"><h1>工程风险工作 · 目标操作路径图</h1><p>从项目准备到现场反馈，沿箭头查看谁来操作、系统给出什么，以及下一步由什么条件决定。</p><a href="design-paths.md">设计 Agent 交接稿（Markdown）</a></header>
+<div class="panel"><h2>四步主路径</h2><div class="visual overview"><svg width="1140pt" height="82pt"
+ viewBox="0.00 0.00 1140.00 82.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 69.24)">
+<title>G</title>
+<!-- P -->
+<g  class="node">
+<title>P</title>
+<g ><a xlink:href="#group-P" xlink:title="工程准备\n项目管理员划分单元、匹配工序">
+<path fill="#f5f8fa" stroke="#286d67" d="M189.54,-56.28C189.54,-56.28 12,-56.28 12,-56.28 6,-56.28 0,-50.28 0,-44.28 0,-44.28 0,-12 0,-12 0,-6 6,0 12,0 12,0 189.54,0 189.54,0 195.54,0 201.54,-6 201.54,-12 201.54,-12 201.54,-44.28 201.54,-44.28 201.54,-50.28 195.54,-56.28 189.54,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="100.77" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">工程准备</text>
+<text xml:space="preserve" text-anchor="middle" x="100.77" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">项目管理员划分单元、匹配工序</text>
+</a>
+</g>
+</g>
+<!-- S -->
+<g  class="node">
+<title>S</title>
+<g ><a xlink:href="#group-S" xlink:title="启动识别\n项目成员选择范围、查看风险">
+<path fill="#f5f8fa" stroke="#286d67" d="M481.83,-56.28C481.83,-56.28 317.04,-56.28 317.04,-56.28 311.04,-56.28 305.04,-50.28 305.04,-44.28 305.04,-44.28 305.04,-12 305.04,-12 305.04,-6 311.04,0 317.04,0 317.04,0 481.83,0 481.83,0 487.83,0 493.83,-6 493.83,-12 493.83,-12 493.83,-44.28 493.83,-44.28 493.83,-50.28 487.83,-56.28 481.83,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="399.43" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">启动识别</text>
+<text xml:space="preserve" text-anchor="middle" x="399.43" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">项目成员选择范围、查看风险</text>
+</a>
+</g>
+</g>
+<!-- P&#45;&gt;S -->
+<g  class="edge">
+<title>P&#45;&gt;S</title>
+<path fill="none" stroke="#76908f" d="M201.79,-28.14C232.5,-28.14 266.3,-28.14 297.09,-28.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="296.74,-30.45 303.34,-28.14 296.74,-25.83 296.74,-30.45"/>
+<text xml:space="preserve" text-anchor="middle" x="253.29" y="-34.94" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">该范围已就绪</text>
+</g>
+<!-- E -->
+<g  class="node">
+<title>E</title>
+<g ><a xlink:href="#group-E" xlink:title="启动评估\n项目成员另行启动、查等级与依据">
+<path fill="#f5f8fa" stroke="#286d67" d="M799.62,-56.28C799.62,-56.28 609.33,-56.28 609.33,-56.28 603.33,-56.28 597.33,-50.28 597.33,-44.28 597.33,-44.28 597.33,-12 597.33,-12 597.33,-6 603.33,0 609.33,0 609.33,0 799.62,0 799.62,0 805.62,0 811.62,-6 811.62,-12 811.62,-12 811.62,-44.28 811.62,-44.28 811.62,-50.28 805.62,-56.28 799.62,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="704.47" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">启动评估</text>
+<text xml:space="preserve" text-anchor="middle" x="704.47" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">项目成员另行启动、查等级与依据</text>
+</a>
+</g>
+</g>
+<!-- S&#45;&gt;E -->
+<g  class="edge">
+<title>S&#45;&gt;E</title>
+<path fill="none" stroke="#76908f" d="M494.24,-28.14C524.21,-28.14 557.72,-28.14 588.98,-28.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="588.77,-30.45 595.37,-28.14 588.77,-25.83 588.77,-30.45"/>
+<text xml:space="preserve" text-anchor="middle" x="545.58" y="-34.94" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">用户选择评估</text>
+</g>
+<!-- T -->
+<g  class="node">
+<title>T</title>
+<g ><a xlink:href="#group-T" xlink:title="评估后处理\n决定方案、记录执行与反馈">
+<path fill="#f5f8fa" stroke="#286d67" d="M1101.66,-56.28C1101.66,-56.28 949.62,-56.28 949.62,-56.28 943.62,-56.28 937.62,-50.28 937.62,-44.28 937.62,-44.28 937.62,-12 937.62,-12 937.62,-6 943.62,0 949.62,0 949.62,0 1101.66,0 1101.66,0 1107.66,0 1113.66,-6 1113.66,-12 1113.66,-12 1113.66,-44.28 1113.66,-44.28 1113.66,-50.28 1107.66,-56.28 1101.66,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="1025.64" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">评估后处理</text>
+<text xml:space="preserve" text-anchor="middle" x="1025.64" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">决定方案、记录执行与反馈</text>
+</a>
+</g>
+</g>
+<!-- E&#45;&gt;T -->
+<g  class="edge">
+<title>E&#45;&gt;T</title>
+<path fill="none" stroke="#76908f" d="M811.75,-28.14C849.76,-28.14 892.32,-28.14 929.35,-28.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="929.04,-30.45 935.64,-28.14 929.04,-25.83 929.04,-30.45"/>
+<text xml:space="preserve" text-anchor="middle" x="874.62" y="-34.94" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">需要处置</text>
+</g>
+<!-- T&#45;&gt;E -->
+<g  class="edge">
+<title>T&#45;&gt;E</title>
+<path fill="none" stroke="#76908f" stroke-dasharray="5,2" d="M937.2,-7.29C931.28,-6.34 925.37,-5.52 919.62,-4.89 879.86,-0.54 869.45,-1.19 829.62,-4.89 826.37,-5.19 823.07,-5.54 819.75,-5.92"/>
+<polygon fill="#76908f" stroke="#76908f" points="819.72,-3.6 813.46,-6.7 820.29,-8.18 819.72,-3.6"/>
+<text xml:space="preserve" text-anchor="middle" x="874.62" y="-11.69" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">新事实：主动重评</text>
+</g>
+</g>
+</svg>
+</div><nav aria-label="操作路径目录"><a href="#group-A">进入项目与分工</a><a href="#group-P">准备工程与适用依据</a><a href="#group-S">选范围与启动识别</a><a href="#group-E">独立评估、补证与动态重评</a><a href="#group-T">处置、执行和决定交接</a><a href="#group-K">公共库与规则维护</a><a href="#group-H">自由对话与共用任务进度</a><a href="#walk">广白案例走查</a></nav></div>
+<section id="group-A" style="--tone:#243f70"><a class="top" href="#top">返回总图</a><h2>进入项目与分工</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="289pt" height="430pt"
+ viewBox="0.00 0.00 289.00 430.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 417.33)">
+<title>G</title>
+<!-- A1 -->
+<g  class="node">
+<title>A1</title>
+<g ><a xlink:href="#A1" xlink:title="A1 · 最高管理员\n开通账号并按需授予建项目资\n格">
+<path fill="#f5f8fa" stroke="#243f70" d="M230.04,-404.37C230.04,-404.37 65.25,-404.37 65.25,-404.37 59.25,-404.37 53.25,-398.37 53.25,-392.37 53.25,-392.37 53.25,-340.59 53.25,-340.59 53.25,-334.59 59.25,-328.59 65.25,-328.59 65.25,-328.59 230.04,-328.59 230.04,-328.59 236.04,-328.59 242.04,-334.59 242.04,-340.59 242.04,-340.59 242.04,-392.37 242.04,-392.37 242.04,-398.37 236.04,-404.37 230.04,-404.37"/>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-383.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">A1 · 最高管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-363.88" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">开通账号并按需授予建项目资</text>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-344.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">格</text>
+</a>
+</g>
+</g>
+<!-- A2 -->
+<g  class="node">
+<title>A2</title>
+<g ><a xlink:href="#A2" xlink:title="A2 · 项目管理员\n创建项目并登记工程概况">
+<path fill="#f5f8fa" stroke="#243f70" d="M151.29,-275.34C151.29,-275.34 12,-275.34 12,-275.34 6,-275.34 0,-269.34 0,-263.34 0,-263.34 0,-231.06 0,-231.06 0,-225.06 6,-219.06 12,-219.06 12,-219.06 151.29,-219.06 151.29,-219.06 157.29,-219.06 163.29,-225.06 163.29,-231.06 163.29,-231.06 163.29,-263.34 163.29,-263.34 163.29,-269.34 157.29,-275.34 151.29,-275.34"/>
+<text xml:space="preserve" text-anchor="middle" x="81.64" y="-254.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">A2 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="81.64" y="-234.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">创建项目并登记工程概况</text>
+</a>
+</g>
+</g>
+<!-- A1&#45;&gt;A2 -->
+<g  class="edge">
+<title>A1&#45;&gt;A2</title>
+<path fill="none" stroke="#76908f" d="M126.76,-328.37C118.52,-313.72 109.1,-296.99 101.01,-282.62"/>
+<polygon fill="#76908f" stroke="#76908f" points="103.15,-281.71 97.9,-277.09 99.13,-283.97 103.15,-281.71"/>
+<text xml:space="preserve" text-anchor="middle" x="150.37" y="-300.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">有建项目资格</text>
+</g>
+<!-- A3 -->
+<g  class="node">
+<title>A3</title>
+<g ><a xlink:href="#A3" xlink:title="A3 · 项目管理员\n给已有账号授予本项目角色">
+<path fill="#f5f8fa" stroke="#243f70" d="M223.66,-165.81C223.66,-165.81 71.62,-165.81 71.62,-165.81 65.62,-165.81 59.62,-159.81 59.62,-153.81 59.62,-153.81 59.62,-121.53 59.62,-121.53 59.62,-115.53 65.62,-109.53 71.62,-109.53 71.62,-109.53 223.66,-109.53 223.66,-109.53 229.66,-109.53 235.66,-115.53 235.66,-121.53 235.66,-121.53 235.66,-153.81 235.66,-153.81 235.66,-159.81 229.66,-165.81 223.66,-165.81"/>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">A3 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-125.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">给已有账号授予本项目角色</text>
+</a>
+</g>
+</g>
+<!-- A1&#45;&gt;A3 -->
+<g  class="edge">
+<title>A1&#45;&gt;A3</title>
+<path fill="none" stroke="#76908f" d="M180.94,-328.35C184.5,-322.72 187.57,-316.73 189.64,-310.59 205.43,-264 185.04,-208.44 167.55,-173.35"/>
+<polygon fill="#76908f" stroke="#76908f" points="169.63,-172.35 164.57,-167.53 165.52,-174.46 169.63,-172.35"/>
+<text xml:space="preserve" text-anchor="middle" x="229.06" y="-245.38" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">加入已有项目</text>
+</g>
+<!-- A2&#45;&gt;A3 -->
+<g  class="edge">
+<title>A2&#45;&gt;A3</title>
+<path fill="none" stroke="#76908f" d="M98.47,-218.79C107.08,-204.76 117.64,-187.55 126.77,-172.68"/>
+<polygon fill="#76908f" stroke="#76908f" points="128.57,-174.16 130.06,-167.32 124.64,-171.74 128.57,-174.16"/>
+<text xml:space="preserve" text-anchor="middle" x="141.1" y="-190.61" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">邀请协作</text>
+</g>
+<!-- A4 -->
+<g  class="node">
+<title>A4</title>
+<g ><a xlink:href="#A4" xlink:title="A4 · 项目成员\n进入获授权的项目">
+<path fill="#f5f8fa" stroke="#243f70" d="M198.16,-56.28C198.16,-56.28 97.12,-56.28 97.12,-56.28 91.12,-56.28 85.12,-50.28 85.12,-44.28 85.12,-44.28 85.12,-12 85.12,-12 85.12,-6 91.12,0 97.12,0 97.12,0 198.16,0 198.16,0 204.16,0 210.16,-6 210.16,-12 210.16,-12 210.16,-44.28 210.16,-44.28 210.16,-50.28 204.16,-56.28 198.16,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">A4 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="147.64" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">进入获授权的项目</text>
+</a>
+</g>
+</g>
+<!-- A3&#45;&gt;A4 -->
+<g  class="edge">
+<title>A3&#45;&gt;A4</title>
+<path fill="none" stroke="#76908f" d="M147.64,-109.26C147.64,-95.61 147.64,-78.95 147.64,-64.36"/>
+<polygon fill="#76908f" stroke="#76908f" points="149.96,-64.62 147.65,-58.02 145.34,-64.62 149.96,-64.62"/>
+<text xml:space="preserve" text-anchor="middle" x="170.14" y="-81.08" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">成员进入</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="A1"><div class="actor">最高管理员</div><h3><span class="key">A1</span>开通账号并按需授予建项目资格</h3><p><strong>何时可用</strong>　有人员加入</p><p><strong>可见结果</strong>　可建项目者即使尚无项目也有明确入口</p><div class="routes"><a href="#A2">有建项目资格 → A2</a><a href="#A3">加入已有项目 → A3</a></div></article><article class="card" id="A2"><div class="actor">项目管理员</div><h3><span class="key">A2</span>创建项目并登记工程概况</h3><p><strong>何时可用</strong>　已获建项目资格</p><p><strong>可见结果</strong>　创建者直接取得本项目管理权</p><div class="routes"><a href="#P1">准备工程 → P1</a><a href="#A3">邀请协作 → A3</a></div></article><article class="card" id="A3"><div class="actor">项目管理员</div><h3><span class="key">A3</span>给已有账号授予本项目角色</h3><p><strong>何时可用</strong>　自己已获该项目管理权</p><p><strong>可见结果</strong>　成员可按获授角色进入本项目</p><div class="routes"><a href="#A4">成员进入 → A4</a></div></article><article class="card" id="A4"><div class="actor">项目成员</div><h3><span class="key">A4</span>进入获授权的项目</h3><p><strong>何时可用</strong>　已有项目权限</p><p><strong>可见结果</strong>　能定位要处理的工程范围、待办或既有结果；Dashboard 的组织方式另做专项设计</p><div class="routes"><a href="#P1">首次准备 → P1</a><a href="#S1">日常工作 → S1</a><a href="#T3">处理已提交方案 → T3</a><a href="#H1">打开助手 → H1</a><a href="#K5">操作员草拟规则 → K5</a><a href="#K6">管理员发布规则 → K6</a><a href="#K1">管理员上传公共资料 → K1</a></div></article></div></section><section id="group-P" style="--tone:#14615d"><a class="top" href="#top">返回总图</a><h2>准备工程与适用依据</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="531pt" height="579pt"
+ viewBox="0.00 0.00 531.00 579.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 565.86)">
+<title>G</title>
+<!-- P1 -->
+<g  class="node">
+<title>P1</title>
+<g ><a xlink:href="#P1" xlink:title="P1 · 项目成员\n查看已有准备或提交工程资料\n、现场数据">
+<path fill="#f5f8fa" stroke="#14615d" d="M279.29,-552.9C279.29,-552.9 114.5,-552.9 114.5,-552.9 108.5,-552.9 102.5,-546.9 102.5,-540.9 102.5,-540.9 102.5,-489.12 102.5,-489.12 102.5,-483.12 108.5,-477.12 114.5,-477.12 114.5,-477.12 279.29,-477.12 279.29,-477.12 285.29,-477.12 291.29,-483.12 291.29,-489.12 291.29,-489.12 291.29,-540.9 291.29,-540.9 291.29,-546.9 285.29,-552.9 279.29,-552.9"/>
+<text xml:space="preserve" text-anchor="middle" x="196.89" y="-531.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P1 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="196.89" y="-512.41" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">查看已有准备或提交工程资料</text>
+<text xml:space="preserve" text-anchor="middle" x="196.89" y="-492.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">、现场数据</text>
+</a>
+</g>
+</g>
+<!-- P2 -->
+<g  class="node">
+<title>P2</title>
+<g ><a xlink:href="#P2" xlink:title="P2 · 项目管理员\n用文字划分评估单元">
+<path fill="#f5f8fa" stroke="#14615d" d="M125.79,-423.87C125.79,-423.87 12,-423.87 12,-423.87 6,-423.87 0,-417.87 0,-411.87 0,-411.87 0,-379.59 0,-379.59 0,-373.59 6,-367.59 12,-367.59 12,-367.59 125.79,-367.59 125.79,-367.59 131.79,-367.59 137.79,-373.59 137.79,-379.59 137.79,-379.59 137.79,-411.87 137.79,-411.87 137.79,-417.87 131.79,-423.87 125.79,-423.87"/>
+<text xml:space="preserve" text-anchor="middle" x="68.89" y="-402.88" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P2 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="68.89" y="-383.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">用文字划分评估单元</text>
+</a>
+</g>
+</g>
+<!-- P1&#45;&gt;P2 -->
+<g  class="edge">
+<title>P1&#45;&gt;P2</title>
+<path fill="none" stroke="#76908f" d="M119.87,-476.96C112.37,-471.59 105.28,-465.64 99.14,-459.12 91.71,-451.23 85.77,-441.17 81.18,-431.44"/>
+<polygon fill="#76908f" stroke="#76908f" points="83.33,-430.6 78.55,-425.5 79.11,-432.47 83.33,-430.6"/>
+<text xml:space="preserve" text-anchor="middle" x="138.52" y="-448.67" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">管理员划分单元</text>
+</g>
+<!-- P3 -->
+<g  class="node">
+<title>P3</title>
+<g ><a xlink:href="#P3" xlink:title="P3 · 项目管理员\n设置项目工序">
+<path fill="#f5f8fa" stroke="#14615d" d="M195.54,-314.34C195.54,-314.34 98.25,-314.34 98.25,-314.34 92.25,-314.34 86.25,-308.34 86.25,-302.34 86.25,-302.34 86.25,-270.06 86.25,-270.06 86.25,-264.06 92.25,-258.06 98.25,-258.06 98.25,-258.06 195.54,-258.06 195.54,-258.06 201.54,-258.06 207.54,-264.06 207.54,-270.06 207.54,-270.06 207.54,-302.34 207.54,-302.34 207.54,-308.34 201.54,-314.34 195.54,-314.34"/>
+<text xml:space="preserve" text-anchor="middle" x="146.89" y="-293.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P3 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="146.89" y="-273.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">设置项目工序</text>
+</a>
+</g>
+</g>
+<!-- P1&#45;&gt;P3 -->
+<g  class="edge">
+<title>P1&#45;&gt;P3</title>
+<path fill="none" stroke="#76908f" d="M193.99,-476.8C190.39,-439.59 182.8,-381.05 167.89,-332.34 166.81,-328.81 165.51,-325.19 164.08,-321.63"/>
+<polygon fill="#76908f" stroke="#76908f" points="166.32,-320.98 161.62,-315.81 162.07,-322.79 166.32,-320.98"/>
+<text xml:space="preserve" text-anchor="middle" x="221.04" y="-393.9" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">管理员设工序</text>
+</g>
+<!-- P5 -->
+<g  class="node">
+<title>P5</title>
+<g ><a xlink:href="#P5" xlink:title="P5 · 项目管理员\n采用公共机理或由 Agen\nt 辅助编制项目机理">
+<path fill="#f5f8fa" stroke="#14615d" d="M292.66,-75.78C292.66,-75.78 157.12,-75.78 157.12,-75.78 151.12,-75.78 145.12,-69.78 145.12,-63.78 145.12,-63.78 145.12,-12 145.12,-12 145.12,-6 151.12,0 157.12,0 157.12,0 292.66,0 292.66,0 298.66,0 304.66,-6 304.66,-12 304.66,-12 304.66,-63.78 304.66,-63.78 304.66,-69.78 298.66,-75.78 292.66,-75.78"/>
+<text xml:space="preserve" text-anchor="middle" x="224.89" y="-54.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P5 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="224.89" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">采用公共机理或由 Agen</text>
+<text xml:space="preserve" text-anchor="middle" x="224.89" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">t 辅助编制项目机理</text>
+</a>
+</g>
+</g>
+<!-- P1&#45;&gt;P5 -->
+<g  class="edge">
+<title>P1&#45;&gt;P5</title>
+<path fill="none" stroke="#76908f" d="M256.09,-476.74C280.37,-456.56 302.89,-429.12 302.89,-396.73 302.89,-396.73 302.89,-396.73 302.89,-165.92 302.89,-135.05 285.96,-105.37 267.87,-82.47"/>
+<polygon fill="#76908f" stroke="#76908f" points="269.67,-81.02 263.71,-77.37 266.09,-83.94 269.67,-81.02"/>
+<text xml:space="preserve" text-anchor="middle" x="319.77" y="-284.38" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">补机理</text>
+</g>
+<!-- P2&#45;&gt;P3 -->
+<g  class="edge">
+<title>P2&#45;&gt;P3</title>
+<path fill="none" stroke="#76908f" d="M56.16,-367.37C52.73,-355.85 51.51,-342.74 57.89,-332.34 63.24,-323.63 70.85,-316.54 79.39,-310.79"/>
+<polygon fill="#76908f" stroke="#76908f" points="80.4,-312.88 84.79,-307.44 77.96,-308.95 80.4,-312.88"/>
+<text xml:space="preserve" text-anchor="middle" x="80.39" y="-339.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">工序待设</text>
+</g>
+<!-- P4 -->
+<g  class="node">
+<title>P4</title>
+<g ><a xlink:href="#P4" xlink:title="P4 · 项目管理员\n在专门的图形界面匹配单元与\n工序">
+<path fill="#f5f8fa" stroke="#14615d" d="M229.29,-204.81C229.29,-204.81 64.5,-204.81 64.5,-204.81 58.5,-204.81 52.5,-198.81 52.5,-192.81 52.5,-192.81 52.5,-141.03 52.5,-141.03 52.5,-135.03 58.5,-129.03 64.5,-129.03 64.5,-129.03 229.29,-129.03 229.29,-129.03 235.29,-129.03 241.29,-135.03 241.29,-141.03 241.29,-141.03 241.29,-192.81 241.29,-192.81 241.29,-198.81 235.29,-204.81 229.29,-204.81"/>
+<text xml:space="preserve" text-anchor="middle" x="146.89" y="-183.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P4 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="146.89" y="-164.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">在专门的图形界面匹配单元与</text>
+<text xml:space="preserve" text-anchor="middle" x="146.89" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">工序</text>
+</a>
+</g>
+</g>
+<!-- P2&#45;&gt;P4 -->
+<g  class="edge">
+<title>P2&#45;&gt;P4</title>
+<path fill="none" stroke="#76908f" d="M49.33,-367.24C31.75,-338.88 11.2,-293.85 28.89,-258.06 38.31,-239.02 53.88,-222.9 70.68,-209.79"/>
+<polygon fill="#76908f" stroke="#76908f" points="71.82,-211.83 75.7,-206.01 69.04,-208.14 71.82,-211.83"/>
+<text xml:space="preserve" text-anchor="middle" x="51.39" y="-284.38" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">工序已有</text>
+</g>
+<!-- P3&#45;&gt;P2 -->
+<g  class="edge">
+<title>P3&#45;&gt;P2</title>
+<path fill="none" stroke="#76908f" d="M129.17,-314.55C121.85,-325.58 113.16,-338.32 104.89,-349.59 102.16,-353.32 99.24,-357.17 96.3,-360.98"/>
+<polygon fill="#76908f" stroke="#76908f" points="94.52,-359.5 92.27,-366.12 98.16,-362.35 94.52,-359.5"/>
+<text xml:space="preserve" text-anchor="middle" x="139.35" y="-339.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">单元待划</text>
+</g>
+<!-- P3&#45;&gt;P4 -->
+<g  class="edge">
+<title>P3&#45;&gt;P4</title>
+<path fill="none" stroke="#76908f" d="M146.89,-257.7C146.89,-244.33 146.89,-227.91 146.89,-212.78"/>
+<polygon fill="#76908f" stroke="#76908f" points="149.21,-213.13 146.9,-206.53 144.59,-213.13 149.21,-213.13"/>
+<text xml:space="preserve" text-anchor="middle" x="169.39" y="-229.61" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">单元已有</text>
+</g>
+<!-- P4&#45;&gt;P5 -->
+<g  class="edge">
+<title>P4&#45;&gt;P5</title>
+<path fill="none" stroke="#76908f" d="M169.67,-128.84C178.48,-114.48 188.64,-97.94 197.82,-82.99"/>
+<polygon fill="#76908f" stroke="#76908f" points="199.68,-84.36 201.17,-77.53 195.75,-81.95 199.68,-84.36"/>
+<text xml:space="preserve" text-anchor="middle" x="218.69" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">缺适用机理</text>
+</g>
+<!-- P6 -->
+<g  class="node">
+<title>P6</title>
+<g ><a xlink:href="#P6" xlink:title="P6 · 项目管理员\n采用适用规范、应用统一指标\n体系与方法">
+<path fill="#f5f8fa" stroke="#14615d" d="M493.29,-552.9C493.29,-552.9 328.5,-552.9 328.5,-552.9 322.5,-552.9 316.5,-546.9 316.5,-540.9 316.5,-540.9 316.5,-489.12 316.5,-489.12 316.5,-483.12 322.5,-477.12 328.5,-477.12 328.5,-477.12 493.29,-477.12 493.29,-477.12 499.29,-477.12 505.29,-483.12 505.29,-489.12 505.29,-489.12 505.29,-540.9 505.29,-540.9 505.29,-546.9 499.29,-552.9 493.29,-552.9"/>
+<text xml:space="preserve" text-anchor="middle" x="410.89" y="-531.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">P6 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="410.89" y="-512.41" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">采用适用规范、应用统一指标</text>
+<text xml:space="preserve" text-anchor="middle" x="410.89" y="-492.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">体系与方法</text>
+</a>
+</g>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="P1"><div class="actor">项目成员</div><h3><span class="key">P1</span>查看已有准备或提交工程资料、现场数据</h3><p><strong>何时可用</strong>　已进入本项目</p><p><strong>可见结果</strong>　看见已有资料、接入结果和影响使用的缺项</p><div class="routes"><a href="#P2">管理员划分单元 → P2</a><a href="#P3">管理员设工序 → P3</a><a href="#P5">补机理 → P5</a><a href="#S1">按现有范围开展 → S1</a></div></article><article class="card" id="P2"><div class="actor">项目管理员</div><h3><span class="key">P2</span>用文字划分评估单元</h3><p><strong>何时可用</strong>　已掌握工程空间范围</p><p><strong>可见结果</strong>　自行描述或修正助手建议，得到有工程意义的单元名称和边界</p><div class="routes"><a href="#P4">工序已有 → P4</a><a href="#P3">工序待设 → P3</a></div></article><article class="card" id="P3"><div class="actor">项目管理员</div><h3><span class="key">P3</span>设置项目工序</h3><p><strong>何时可用</strong>　建项后，可已有施工方案</p><p><strong>可见结果</strong>　自行设置或采用助手从资料提取的工序</p><div class="routes"><a href="#P4">单元已有 → P4</a><a href="#P2">单元待划 → P2</a></div></article><article class="card" id="P4"><div class="actor">项目管理员</div><h3><span class="key">P4</span>在专门的图形界面匹配单元与工序</h3><p><strong>何时可用</strong>　两者均已定义</p><p><strong>可见结果</strong>　看清每个单元适用的工序，日常选择可复用</p><div class="routes"><a href="#P5">缺适用机理 → P5</a><a href="#S1">查看可开展范围 → S1</a></div></article><article class="card" id="P5"><div class="actor">项目管理员</div><h3><span class="key">P5</span>采用公共机理或由 Agent 辅助编制项目机理</h3><p><strong>何时可用</strong>　本项目需解释某类风险</p><p><strong>可见结果</strong>　可读出适用条件、风险及成因；项目补充可直接用于本项目</p><div class="routes"><a href="#S1">开展识别 → S1</a><a href="#K2">拟共享 → K2</a></div></article><article class="card" id="P6"><div class="actor">项目管理员</div><h3><span class="key">P6</span>采用适用规范、应用统一指标体系与方法</h3><p><strong>何时可用</strong>　项目评估需要相应依据</p><p><strong>可见结果</strong>　当前工程采用的尺度明确；识别可先开展</p><div class="routes"><a href="#E1">开始或继续评估 → E1</a><a href="#E3">待补项恢复 → E3</a><a href="#K3">统一方法需维护 → K3</a></div></article></div></section><section id="group-S" style="--tone:#235b72"><a class="top" href="#top">返回总图</a><h2>选范围与启动识别</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="510pt" height="669pt"
+ viewBox="0.00 0.00 510.00 669.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 655.89)">
+<title>G</title>
+<!-- S1 -->
+<g  class="node">
+<title>S1</title>
+<g ><a xlink:href="#S1" xlink:title="S1 · 项目成员\n选择一个评估单元及本次工序">
+<path fill="#f5f8fa" stroke="#235b72" d="M360.79,-642.93C360.79,-642.93 196,-642.93 196,-642.93 190,-642.93 184,-636.93 184,-630.93 184,-630.93 184,-598.65 184,-598.65 184,-592.65 190,-586.65 196,-586.65 196,-586.65 360.79,-586.65 360.79,-586.65 366.79,-586.65 372.79,-592.65 372.79,-598.65 372.79,-598.65 372.79,-630.93 372.79,-630.93 372.79,-636.93 366.79,-642.93 360.79,-642.93"/>
+<text xml:space="preserve" text-anchor="middle" x="278.39" y="-621.94" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">S1 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="278.39" y="-602.44" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">选择一个评估单元及本次工序</text>
+</a>
+</g>
+</g>
+<!-- S2 -->
+<g  class="node">
+<title>S2</title>
+<g ><a xlink:href="#S2" xlink:title="S2 · 系统\n判断本次识别范围是否就绪">
+<path fill="#f5f8fa" stroke="#235b72" d="M239.41,-533.4C239.41,-533.4 87.38,-533.4 87.38,-533.4 81.38,-533.4 75.37,-527.4 75.37,-521.4 75.37,-521.4 75.37,-489.12 75.37,-489.12 75.37,-483.12 81.37,-477.12 87.37,-477.12 87.37,-477.12 239.41,-477.12 239.41,-477.12 245.41,-477.12 251.41,-483.12 251.41,-489.12 251.41,-489.12 251.41,-521.4 251.41,-521.4 251.41,-527.4 245.41,-533.4 239.41,-533.4"/>
+<text xml:space="preserve" text-anchor="middle" x="163.39" y="-512.41" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">S2 · 系统</text>
+<text xml:space="preserve" text-anchor="middle" x="163.39" y="-492.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">判断本次识别范围是否就绪</text>
+</a>
+</g>
+</g>
+<!-- S1&#45;&gt;S2 -->
+<g  class="edge">
+<title>S1&#45;&gt;S2</title>
+<path fill="none" stroke="#76908f" d="M183.69,-601.56C165.4,-594.74 148.38,-584.37 136.89,-568.65 130.81,-560.32 132,-550.38 136.19,-540.91"/>
+<polygon fill="#76908f" stroke="#76908f" points="138.2,-542.05 139.22,-535.13 134.11,-539.91 138.2,-542.05"/>
+<text xml:space="preserve" text-anchor="middle" x="170.64" y="-558.2" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">首次或再识别</text>
+</g>
+<!-- I2 -->
+<g  class="node">
+<title>I2</title>
+<g ><a xlink:href="#I2" xlink:title="I2 · 项目成员\n阅读识别清单与实际覆盖范围">
+<path fill="#f5f8fa" stroke="#235b72" d="M361.79,-185.31C361.79,-185.31 197,-185.31 197,-185.31 191,-185.31 185,-179.31 185,-173.31 185,-173.31 185,-141.03 185,-141.03 185,-135.03 191,-129.03 197,-129.03 197,-129.03 361.79,-129.03 361.79,-129.03 367.79,-129.03 373.79,-135.03 373.79,-141.03 373.79,-141.03 373.79,-173.31 373.79,-173.31 373.79,-179.31 367.79,-185.31 361.79,-185.31"/>
+<text xml:space="preserve" text-anchor="middle" x="279.39" y="-164.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">I2 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="279.39" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">阅读识别清单与实际覆盖范围</text>
+</a>
+</g>
+</g>
+<!-- S1&#45;&gt;I2 -->
+<g  class="edge">
+<title>S1&#45;&gt;I2</title>
+<path fill="none" stroke="#76908f" d="M296.13,-586.24C307.98,-565.19 321.39,-535.01 321.39,-506.26 321.39,-506.26 321.39,-506.26 321.39,-275.45 321.39,-246.37 309.81,-215.49 298.81,-192.72"/>
+<polygon fill="#76908f" stroke="#76908f" points="300.96,-191.85 295.95,-186.97 296.82,-193.91 300.96,-191.85"/>
+<text xml:space="preserve" text-anchor="middle" x="360.77" y="-393.9" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">查看已识别风险</text>
+</g>
+<!-- S2&#45;&gt;S1 -->
+<g  class="edge">
+<title>S2&#45;&gt;S1</title>
+<path fill="none" stroke="#76908f" d="M192.66,-533.62C208.06,-548.02 227.06,-565.79 243.25,-580.93"/>
+<polygon fill="#76908f" stroke="#76908f" points="241.57,-582.52 247.97,-585.34 244.73,-579.15 241.57,-582.52"/>
+<text xml:space="preserve" text-anchor="middle" x="261.53" y="-558.2" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">只做已齐部分</text>
+</g>
+<!-- S3 -->
+<g  class="node">
+<title>S3</title>
+<g ><a xlink:href="#S3" xlink:title="S3 · 项目成员\n启动所选范围的风险识别">
+<path fill="#f5f8fa" stroke="#235b72" d="M233.04,-423.87C233.04,-423.87 93.75,-423.87 93.75,-423.87 87.75,-423.87 81.75,-417.87 81.75,-411.87 81.75,-411.87 81.75,-379.59 81.75,-379.59 81.75,-373.59 87.75,-367.59 93.75,-367.59 93.75,-367.59 233.04,-367.59 233.04,-367.59 239.04,-367.59 245.04,-373.59 245.04,-379.59 245.04,-379.59 245.04,-411.87 245.04,-411.87 245.04,-417.87 239.04,-423.87 233.04,-423.87"/>
+<text xml:space="preserve" text-anchor="middle" x="163.39" y="-402.88" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">S3 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="163.39" y="-383.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">启动所选范围的风险识别</text>
+</a>
+</g>
+</g>
+<!-- S2&#45;&gt;S3 -->
+<g  class="edge">
+<title>S2&#45;&gt;S3</title>
+<path fill="none" stroke="#76908f" d="M163.39,-476.85C163.39,-463.2 163.39,-446.54 163.39,-431.95"/>
+<polygon fill="#76908f" stroke="#76908f" points="165.71,-432.21 163.4,-425.61 161.09,-432.21 165.71,-432.21"/>
+<text xml:space="preserve" text-anchor="middle" x="174.64" y="-448.67" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">已齐</text>
+</g>
+<!-- I1 -->
+<g  class="node">
+<title>I1</title>
+<g ><a xlink:href="#I1" xlink:title="I1 · 项目成员\n回答现场问题、附资料或选择\n暂不清楚">
+<path fill="#f5f8fa" stroke="#235b72" d="M176.79,-314.34C176.79,-314.34 12,-314.34 12,-314.34 6,-314.34 0,-308.34 0,-302.34 0,-302.34 0,-250.56 0,-250.56 0,-244.56 6,-238.56 12,-238.56 12,-238.56 176.79,-238.56 176.79,-238.56 182.79,-238.56 188.79,-244.56 188.79,-250.56 188.79,-250.56 188.79,-302.34 188.79,-302.34 188.79,-308.34 182.79,-314.34 176.79,-314.34"/>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-293.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">I1 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-273.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">回答现场问题、附资料或选择</text>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-254.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">暂不清楚</text>
+</a>
+</g>
+</g>
+<!-- S3&#45;&gt;I1 -->
+<g  class="edge">
+<title>S3&#45;&gt;I1</title>
+<path fill="none" stroke="#76908f" d="M131.97,-367.35C126.86,-361.84 121.99,-355.82 118.14,-349.59 112.96,-341.18 108.77,-331.5 105.45,-322.03"/>
+<polygon fill="#76908f" stroke="#76908f" points="107.7,-321.49 103.44,-315.94 103.31,-322.94 107.7,-321.49"/>
+<text xml:space="preserve" text-anchor="middle" x="168.77" y="-339.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">出现影响判断的疑问</text>
+</g>
+<!-- S3&#45;&gt;I2 -->
+<g  class="edge">
+<title>S3&#45;&gt;I2</title>
+<path fill="none" stroke="#76908f" d="M205.41,-367.23C211.39,-361.93 216.99,-356.01 221.39,-349.59 225.93,-342.99 254.03,-246.55 269.39,-193.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="271.54,-194.03 271.14,-187.04 267.1,-192.75 271.54,-194.03"/>
+<text xml:space="preserve" text-anchor="middle" x="277.98" y="-274.62" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">识别结束</text>
+</g>
+<!-- I1&#45;&gt;I2 -->
+<g  class="edge">
+<title>I1&#45;&gt;I2</title>
+<path fill="none" stroke="#76908f" d="M124.19,-238.08C135.41,-225.79 148.91,-212.84 163.14,-203.31 170.88,-198.13 179.29,-193.43 187.93,-189.17"/>
+<polygon fill="#76908f" stroke="#76908f" points="188.9,-191.27 193.87,-186.35 186.92,-187.1 188.9,-191.27"/>
+<text xml:space="preserve" text-anchor="middle" x="191.27" y="-210.11" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">看可用结果</text>
+</g>
+<!-- I2&#45;&gt;S1 -->
+<g  class="edge">
+<title>I2&#45;&gt;S1</title>
+<path fill="none" stroke="#76908f" d="M372.9,-185.72C412.82,-203.78 450.39,-232.25 450.39,-275.45 450.39,-506.26 450.39,-506.26 450.39,-506.26 450.39,-545.63 417.59,-571.12 380.64,-587.35"/>
+<polygon fill="#76908f" stroke="#76908f" points="379.79,-585.2 374.6,-589.88 381.57,-589.46 379.79,-585.2"/>
+<text xml:space="preserve" text-anchor="middle" x="467.27" y="-393.9" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">换范围</text>
+</g>
+<!-- I3 -->
+<g  class="node">
+<title>I3</title>
+<g ><a xlink:href="#I3" xlink:title="I3 · 项目成员\n查看风险机理、资料原文，或\n指出误识别">
+<path fill="#f5f8fa" stroke="#235b72" d="M361.79,-75.78C361.79,-75.78 197,-75.78 197,-75.78 191,-75.78 185,-69.78 185,-63.78 185,-63.78 185,-12 185,-12 185,-6 191,0 197,0 197,0 361.79,0 361.79,0 367.79,0 373.79,-6 373.79,-12 373.79,-12 373.79,-63.78 373.79,-63.78 373.79,-69.78 367.79,-75.78 361.79,-75.78"/>
+<text xml:space="preserve" text-anchor="middle" x="279.39" y="-54.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">I3 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="279.39" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">查看风险机理、资料原文，或</text>
+<text xml:space="preserve" text-anchor="middle" x="279.39" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">指出误识别</text>
+</a>
+</g>
+</g>
+<!-- I2&#45;&gt;I3 -->
+<g  class="edge">
+<title>I2&#45;&gt;I3</title>
+<path fill="none" stroke="#76908f" d="M222.57,-128.6C216.72,-123.55 211.58,-117.72 207.89,-111.03 202.28,-100.84 204.31,-91.11 210.41,-82.28"/>
+<polygon fill="#76908f" stroke="#76908f" points="212.19,-83.76 214.57,-77.19 208.61,-80.84 212.19,-83.76"/>
+<text xml:space="preserve" text-anchor="middle" x="264.14" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">查看来源或指出误识别</text>
+</g>
+<!-- I3&#45;&gt;I2 -->
+<g  class="edge">
+<title>I3&#45;&gt;I2</title>
+<path fill="none" stroke="#76908f" d="M313.68,-76.26C317.23,-81.81 320.3,-87.72 322.39,-93.78 325.81,-103.69 322.94,-113.48 317.36,-122.25"/>
+<polygon fill="#76908f" stroke="#76908f" points="315.53,-120.84 313.51,-127.53 319.26,-123.56 315.53,-120.84"/>
+<text xml:space="preserve" text-anchor="middle" x="346.36" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">返回清单</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="S1"><div class="actor">项目成员</div><h3><span class="key">S1</span>选择一个评估单元及本次工序</h3><p><strong>何时可用</strong>　有权访问该范围</p><p><strong>可见结果</strong>　看清本次覆盖的工序、已有结果和可开展的工作</p><div class="routes"><a href="#S2">首次或再识别 → S2</a><a href="#I2">查看已识别风险 → I2</a><a href="#E5">新数据涉及已有风险 → E5</a></div></article><article class="card" id="S2"><div class="actor">系统</div><h3><span class="key">S2</span>判断本次识别范围是否就绪</h3><p><strong>何时可用</strong>　范围已选</p><p><strong>可见结果</strong>　检查单元、匹配工序、适用机理、工程资料或现场数据；指出具体缺项</p><div class="routes"><a href="#S3">已齐 → S3</a><a href="#S1">只做已齐部分 → S1</a><a href="#P1">补资料 → P1</a><a href="#P4">补匹配 → P4</a><a href="#P5">补机理 → P5</a></div></article><article class="card" id="S3"><div class="actor">项目成员</div><h3><span class="key">S3</span>启动所选范围的风险识别</h3><p><strong>何时可用</strong>　该范围就绪</p><p><strong>可见结果</strong>　显示识别进展；其他单元或工序的缺项不阻塞</p><div class="routes"><a href="#I1">出现影响判断的疑问 → I1</a><a href="#I2">识别结束 → I2</a><a href="#H3">查看任务 → H3</a></div></article><article class="card" id="I1"><div class="actor">项目成员</div><h3><span class="key">I1</span>回答现场问题、附资料或选择暂不清楚</h3><p><strong>何时可用</strong>　系统先查已有依据，仍缺影响识别的事实</p><p><strong>可见结果</strong>　标明所涉风险、范围和待核实项；同范围共享回答，其他风险继续</p><div class="routes"><a href="#I2">看可用结果 → I2</a><a href="#I1">稍后补充 → I1</a></div></article><article class="card" id="I2"><div class="actor">项目成员</div><h3><span class="key">I2</span>阅读识别清单与实际覆盖范围</h3><p><strong>何时可用</strong>　本次已有结果或已结束</p><p><strong>可见结果</strong>　看见有哪些风险、为何出现；无候选时看清本次覆盖，可到此结束</p><div class="routes"><a href="#I3">查看来源或指出误识别 → I3</a><a href="#E1">有风险且决定评估 → E1</a><a href="#S1">换范围 → S1</a></div></article><article class="card" id="I3"><div class="actor">项目成员</div><h3><span class="key">I3</span>查看风险机理、资料原文，或指出误识别</h3><p><strong>何时可用</strong>　打开一项风险</p><p><strong>可见结果</strong>　能回到该风险；可说明纠正依据。纠正如何形成正式结果待设计</p><div class="routes"><a href="#I2">返回清单 → I2</a></div></article></div></section><section id="group-E" style="--tone:#234f86"><a class="top" href="#top">返回总图</a><h2>独立评估、补证与动态重评</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="472pt" height="579pt"
+ viewBox="0.00 0.00 472.00 579.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 565.86)">
+<title>G</title>
+<!-- E1 -->
+<g  class="node">
+<title>E1</title>
+<g ><a xlink:href="#E1" xlink:title="E1 · 项目成员\n从清单或风险直接启动评估">
+<path fill="#f5f8fa" stroke="#234f86" d="M369.41,-552.9C369.41,-552.9 217.38,-552.9 217.38,-552.9 211.38,-552.9 205.38,-546.9 205.38,-540.9 205.38,-540.9 205.38,-508.62 205.38,-508.62 205.38,-502.62 211.38,-496.62 217.38,-496.62 217.38,-496.62 369.41,-496.62 369.41,-496.62 375.41,-496.62 381.41,-502.62 381.41,-508.62 381.41,-508.62 381.41,-540.9 381.41,-540.9 381.41,-546.9 375.41,-552.9 369.41,-552.9"/>
+<text xml:space="preserve" text-anchor="middle" x="293.39" y="-531.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">E1 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="293.39" y="-512.41" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">从清单或风险直接启动评估</text>
+</a>
+</g>
+</g>
+<!-- E2 -->
+<g  class="node">
+<title>E2</title>
+<g ><a xlink:href="#E2" xlink:title="E2 · 系统\n按本次事实和适用方法评估">
+<path fill="#f5f8fa" stroke="#234f86" d="M251.41,-443.37C251.41,-443.37 99.38,-443.37 99.38,-443.37 93.38,-443.37 87.37,-437.37 87.37,-431.37 87.37,-431.37 87.37,-399.09 87.37,-399.09 87.37,-393.09 93.37,-387.09 99.37,-387.09 99.37,-387.09 251.41,-387.09 251.41,-387.09 257.41,-387.09 263.41,-393.09 263.41,-399.09 263.41,-399.09 263.41,-431.37 263.41,-431.37 263.41,-437.37 257.41,-443.37 251.41,-443.37"/>
+<text xml:space="preserve" text-anchor="middle" x="175.39" y="-422.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">E2 · 系统</text>
+<text xml:space="preserve" text-anchor="middle" x="175.39" y="-402.88" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">按本次事实和适用方法评估</text>
+</a>
+</g>
+</g>
+<!-- E1&#45;&gt;E2 -->
+<g  class="edge">
+<title>E1&#45;&gt;E2</title>
+<path fill="none" stroke="#76908f" d="M257.07,-496.29C249.99,-490.61 242.73,-484.55 236.14,-478.62 226,-469.49 215.46,-459.03 206.06,-449.33"/>
+<polygon fill="#76908f" stroke="#76908f" points="207.95,-447.97 201.72,-444.81 204.62,-451.17 207.95,-447.97"/>
+<text xml:space="preserve" text-anchor="middle" x="286.77" y="-468.17" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">已有适用依据，开始</text>
+</g>
+<!-- E3 -->
+<g  class="node">
+<title>E3</title>
+<g ><a xlink:href="#E3" xlink:title="E3 · 项目成员\n在受影响的风险旁补证或稍后\n处理">
+<path fill="#f5f8fa" stroke="#234f86" d="M176.79,-333.84C176.79,-333.84 12,-333.84 12,-333.84 6,-333.84 0,-327.84 0,-321.84 0,-321.84 0,-270.06 0,-270.06 0,-264.06 6,-258.06 12,-258.06 12,-258.06 176.79,-258.06 176.79,-258.06 182.79,-258.06 188.79,-264.06 188.79,-270.06 188.79,-270.06 188.79,-321.84 188.79,-321.84 188.79,-327.84 182.79,-333.84 176.79,-333.84"/>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-312.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">E3 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-293.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">在受影响的风险旁补证或稍后</text>
+<text xml:space="preserve" text-anchor="middle" x="94.39" y="-273.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">处理</text>
+</a>
+</g>
+</g>
+<!-- E2&#45;&gt;E3 -->
+<g  class="edge">
+<title>E2&#45;&gt;E3</title>
+<path fill="none" stroke="#76908f" d="M86.95,-404.76C65.69,-398.07 45.33,-387.07 32.14,-369.09 25.15,-359.55 26.92,-349.71 33.1,-340.49"/>
+<polygon fill="#76908f" stroke="#76908f" points="34.84,-342.02 37.1,-335.4 31.2,-339.16 34.84,-342.02"/>
+<text xml:space="preserve" text-anchor="middle" x="60.27" y="-358.64" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">缺关键事实</text>
+</g>
+<!-- E4 -->
+<g  class="node">
+<title>E4</title>
+<g ><a xlink:href="#E4" xlink:title="E4 · 项目成员\n查看本次等级、时间、依据及\n限制">
+<path fill="#f5f8fa" stroke="#234f86" d="M306.79,-204.81C306.79,-204.81 142,-204.81 142,-204.81 136,-204.81 130,-198.81 130,-192.81 130,-192.81 130,-141.03 130,-141.03 130,-135.03 136,-129.03 142,-129.03 142,-129.03 306.79,-129.03 306.79,-129.03 312.79,-129.03 318.79,-135.03 318.79,-141.03 318.79,-141.03 318.79,-192.81 318.79,-192.81 318.79,-198.81 312.79,-204.81 306.79,-204.81"/>
+<text xml:space="preserve" text-anchor="middle" x="224.39" y="-183.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">E4 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="224.39" y="-164.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">查看本次等级、时间、依据及</text>
+<text xml:space="preserve" text-anchor="middle" x="224.39" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">限制</text>
+</a>
+</g>
+</g>
+<!-- E2&#45;&gt;E4 -->
+<g  class="edge">
+<title>E2&#45;&gt;E4</title>
+<path fill="none" stroke="#76908f" d="M209.9,-386.74C214.56,-381.4 218.66,-375.47 221.39,-369.09 242.85,-319.02 239.28,-255.3 233.21,-213.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="235.52,-212.94 232.24,-206.76 230.95,-213.64 235.52,-212.94"/>
+<text xml:space="preserve" text-anchor="middle" x="271.62" y="-294.12" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">查看已出结果</text>
+</g>
+<!-- E3&#45;&gt;E2 -->
+<g  class="edge">
+<title>E3&#45;&gt;E2</title>
+<path fill="none" stroke="#76908f" d="M102.13,-334.11C105.73,-345.98 110.89,-358.72 118.14,-369.09 121.17,-373.41 124.72,-377.52 128.56,-381.37"/>
+<polygon fill="#76908f" stroke="#76908f" points="126.86,-382.94 133.24,-385.79 130.02,-379.58 126.86,-382.94"/>
+<text xml:space="preserve" text-anchor="middle" x="168.77" y="-358.64" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">补齐后续办受影响项</text>
+</g>
+<!-- E3&#45;&gt;E4 -->
+<g  class="edge">
+<title>E3&#45;&gt;E4</title>
+<path fill="none" stroke="#76908f" d="M121.09,-257.85C130.28,-246.11 141,-233.43 151.89,-222.81 156.27,-218.55 160.97,-214.32 165.81,-210.21"/>
+<polygon fill="#76908f" stroke="#76908f" points="167.22,-212.04 170.83,-206.05 164.27,-208.49 167.22,-212.04"/>
+<text xml:space="preserve" text-anchor="middle" x="185.64" y="-229.61" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">其他风险先看</text>
+</g>
+<!-- E5 -->
+<g  class="node">
+<title>E5</title>
+<g ><a xlink:href="#E5" xlink:title="E5 · 项目成员\n查看新观测，决定是否另启评\n估">
+<path fill="#f5f8fa" stroke="#234f86" d="M372.79,-75.78C372.79,-75.78 208,-75.78 208,-75.78 202,-75.78 196,-69.78 196,-63.78 196,-63.78 196,-12 196,-12 196,-6 202,0 208,0 208,0 372.79,0 372.79,0 378.79,0 384.79,-6 384.79,-12 384.79,-12 384.79,-63.78 384.79,-63.78 384.79,-69.78 378.79,-75.78 372.79,-75.78"/>
+<text xml:space="preserve" text-anchor="middle" x="290.39" y="-54.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">E5 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="290.39" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">查看新观测，决定是否另启评</text>
+<text xml:space="preserve" text-anchor="middle" x="290.39" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">估</text>
+</a>
+</g>
+</g>
+<!-- E4&#45;&gt;E5 -->
+<g  class="edge">
+<title>E4&#45;&gt;E5</title>
+<path fill="none" stroke="#76908f" d="M243.66,-128.84C251.05,-114.61 259.56,-98.24 267.27,-83.39"/>
+<polygon fill="#76908f" stroke="#76908f" points="269.3,-84.5 270.29,-77.58 265.2,-82.37 269.3,-84.5"/>
+<text xml:space="preserve" text-anchor="middle" x="289.47" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">新事实到达</text>
+</g>
+<!-- E5&#45;&gt;E1 -->
+<g  class="edge">
+<title>E5&#45;&gt;E1</title>
+<path fill="none" stroke="#76908f" d="M321.66,-76.07C338.71,-100.12 356.39,-132.99 356.39,-165.92 356.39,-416.23 356.39,-416.23 356.39,-416.23 356.39,-444.97 353.93,-453.83 339.39,-478.62 337.04,-482.64 334.23,-486.54 331.18,-490.27"/>
+<polygon fill="#76908f" stroke="#76908f" points="329.46,-488.72 326.86,-495.21 332.94,-491.76 329.46,-488.72"/>
+<text xml:space="preserve" text-anchor="middle" x="401.39" y="-294.12" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">主动发起独立评估</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="E1"><div class="actor">项目成员</div><h3><span class="key">E1</span>从清单或风险直接启动评估</h3><p><strong>何时可用</strong>　有已识别风险</p><p><strong>可见结果</strong>　沿用范围、风险和方法，默认纳入可评风险，也可缩小范围；一次主动启动，无逐项审批</p><div class="routes"><a href="#E2">已有适用依据，开始 → E2</a><a href="#P6">发现适用依据缺失 → P6</a></div></article><article class="card" id="E2"><div class="actor">系统</div><h3><span class="key">E2</span>按本次事实和适用方法评估</h3><p><strong>何时可用</strong>　用户已发起本次评估</p><p><strong>可见结果</strong>　足够的项先出结果；按方法给出暂评及限制，或保留可评部分并指明缺项</p><div class="routes"><a href="#E4">查看已出结果 → E4</a><a href="#E3">缺关键事实 → E3</a><a href="#H3">查任务状态 → H3</a></div></article><article class="card" id="E3"><div class="actor">项目成员</div><h3><span class="key">E3</span>在受影响的风险旁补证或稍后处理</h3><p><strong>何时可用</strong>　实测、记录或现场事实影响具体指标</p><p><strong>可见结果</strong>　可答本人核实情况、附记录或说暂不清楚；记录提供者、时间和范围。指标要求实测或验收记录时明确提示</p><div class="routes"><a href="#E2">补齐后续办受影响项 → E2</a><a href="#E4">其他风险先看 → E4</a><a href="#P6">缺工程适用标准 → P6</a></div></article><article class="card" id="E4"><div class="actor">项目成员</div><h3><span class="key">E4</span>查看本次等级、时间、依据及限制</h3><p><strong>何时可用</strong>　有完整、暂评或部分结果</p><p><strong>可见结果</strong>　可逐层查指标、取值、规则和来源原文；有旧结果时可对照</p><div class="routes"><a href="#T1">需行动 → T1</a><a href="#E5">新事实到达 → E5</a><a href="#S1">返回范围 → S1</a></div></article><article class="card" id="E5"><div class="actor">项目成员</div><h3><span class="key">E5</span>查看新观测，决定是否另启评估</h3><p><strong>何时可用</strong>　已识别风险有新资料或现场变化</p><p><strong>可见结果</strong>　可同时辨认最近评估时间与更新的监测或预警时间；已有评估供对照</p><div class="routes"><a href="#E1">主动发起独立评估 → E1</a><a href="#S1">仅查看或暂缓 → S1</a></div></article></div></section><section id="group-T" style="--tone:#87502c"><a class="top" href="#top">返回总图</a><h2>处置、执行和决定交接</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="504pt" height="837pt"
+ viewBox="0.00 0.00 504.00 837.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 823.92)">
+<title>G</title>
+<!-- T1 -->
+<g  class="node">
+<title>T1</title>
+<g ><a xlink:href="#T1" xlink:title="T1 · 项目成员\n查看需处理的风险、预警依据\n和建议">
+<path fill="#f5f8fa" stroke="#87502c" d="M370.57,-810.96C370.57,-810.96 205.78,-810.96 205.78,-810.96 199.78,-810.96 193.78,-804.96 193.78,-798.96 193.78,-798.96 193.78,-747.18 193.78,-747.18 193.78,-741.18 199.78,-735.18 205.78,-735.18 205.78,-735.18 370.57,-735.18 370.57,-735.18 376.57,-735.18 382.57,-741.18 382.57,-747.18 382.57,-747.18 382.57,-798.96 382.57,-798.96 382.57,-804.96 376.57,-810.96 370.57,-810.96"/>
+<text xml:space="preserve" text-anchor="middle" x="288.17" y="-789.97" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T1 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="288.17" y="-770.47" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">查看需处理的风险、预警依据</text>
+<text xml:space="preserve" text-anchor="middle" x="288.17" y="-750.97" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">和建议</text>
+</a>
+</g>
+</g>
+<!-- T2 -->
+<g  class="node">
+<title>T2</title>
+<g ><a xlink:href="#T2" xlink:title="T2 · 评估操作员\n提交处置方案或修订被退回的\n方案">
+<path fill="#f5f8fa" stroke="#87502c" d="M300.57,-681.93C300.57,-681.93 135.78,-681.93 135.78,-681.93 129.78,-681.93 123.78,-675.93 123.78,-669.93 123.78,-669.93 123.78,-618.15 123.78,-618.15 123.78,-612.15 129.78,-606.15 135.78,-606.15 135.78,-606.15 300.57,-606.15 300.57,-606.15 306.57,-606.15 312.57,-612.15 312.57,-618.15 312.57,-618.15 312.57,-669.93 312.57,-669.93 312.57,-675.93 306.57,-681.93 300.57,-681.93"/>
+<text xml:space="preserve" text-anchor="middle" x="218.17" y="-660.94" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T2 · 评估操作员</text>
+<text xml:space="preserve" text-anchor="middle" x="218.17" y="-641.44" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">提交处置方案或修订被退回的</text>
+<text xml:space="preserve" text-anchor="middle" x="218.17" y="-621.94" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">方案</text>
+</a>
+</g>
+</g>
+<!-- T1&#45;&gt;T2 -->
+<g  class="edge">
+<title>T1&#45;&gt;T2</title>
+<path fill="none" stroke="#76908f" d="M267.74,-734.99C259.83,-720.63 250.71,-704.09 242.47,-689.14"/>
+<polygon fill="#76908f" stroke="#76908f" points="244.69,-688.38 239.48,-683.72 240.65,-690.61 244.69,-688.38"/>
+<text xml:space="preserve" text-anchor="middle" x="285.49" y="-706.73" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">操作员提出</text>
+</g>
+<!-- T4 -->
+<g  class="node">
+<title>T4</title>
+<g ><a xlink:href="#T4" xlink:title="T4 · 项目管理员\n直接采用或调整自己负责的处\n置措施">
+<path fill="#f5f8fa" stroke="#87502c" d="M466.57,-314.34C466.57,-314.34 301.78,-314.34 301.78,-314.34 295.78,-314.34 289.78,-308.34 289.78,-302.34 289.78,-302.34 289.78,-250.56 289.78,-250.56 289.78,-244.56 295.78,-238.56 301.78,-238.56 301.78,-238.56 466.57,-238.56 466.57,-238.56 472.57,-238.56 478.57,-244.56 478.57,-250.56 478.57,-250.56 478.57,-302.34 478.57,-302.34 478.57,-308.34 472.57,-314.34 466.57,-314.34"/>
+<text xml:space="preserve" text-anchor="middle" x="384.17" y="-293.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T4 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="384.17" y="-273.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">直接采用或调整自己负责的处</text>
+<text xml:space="preserve" text-anchor="middle" x="384.17" y="-254.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">置措施</text>
+</a>
+</g>
+</g>
+<!-- T1&#45;&gt;T4 -->
+<g  class="edge">
+<title>T1&#45;&gt;T4</title>
+<path fill="none" stroke="#76908f" d="M327.72,-734.75C348.28,-711.27 369.17,-679.04 369.17,-645.04 369.17,-645.04 369.17,-645.04 369.17,-404.48 369.17,-377.25 372.61,-346.95 376.2,-322.78"/>
+<polygon fill="#76908f" stroke="#76908f" points="378.47,-323.2 377.19,-316.33 373.91,-322.5 378.47,-323.2"/>
+<text xml:space="preserve" text-anchor="middle" x="408.55" y="-522.93" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">管理员直接决定</text>
+</g>
+<!-- T3 -->
+<g  class="node">
+<title>T3</title>
+<g ><a xlink:href="#T3" xlink:title="T3 · 项目管理员\n决定他人提交的方案或变更">
+<path fill="#f5f8fa" stroke="#87502c" d="M241.19,-552.9C241.19,-552.9 89.15,-552.9 89.15,-552.9 83.15,-552.9 77.15,-546.9 77.15,-540.9 77.15,-540.9 77.15,-508.62 77.15,-508.62 77.15,-502.62 83.15,-496.62 89.15,-496.62 89.15,-496.62 241.19,-496.62 241.19,-496.62 247.19,-496.62 253.19,-502.62 253.19,-508.62 253.19,-508.62 253.19,-540.9 253.19,-540.9 253.19,-546.9 247.19,-552.9 241.19,-552.9"/>
+<text xml:space="preserve" text-anchor="middle" x="165.17" y="-531.91" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T3 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="165.17" y="-512.41" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">决定他人提交的方案或变更</text>
+</a>
+</g>
+</g>
+<!-- T2&#45;&gt;T3 -->
+<g  class="edge">
+<title>T2&#45;&gt;T3</title>
+<path fill="none" stroke="#76908f" d="M175.11,-605.91C170.89,-600.4 167.23,-594.44 164.67,-588.15 161.3,-579.85 160.15,-570.41 160.15,-561.42"/>
+<polygon fill="#76908f" stroke="#76908f" points="162.46,-561.53 160.39,-554.85 157.84,-561.37 162.46,-561.53"/>
+<text xml:space="preserve" text-anchor="middle" x="175.92" y="-577.7" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">交接</text>
+</g>
+<!-- T3&#45;&gt;T2 -->
+<g  class="edge">
+<title>T3&#45;&gt;T2</title>
+<path fill="none" stroke="#76908f" d="M180.37,-553.22C183.4,-559 186.48,-565.11 189.17,-570.9 193.3,-579.78 197.43,-589.43 201.21,-598.69"/>
+<polygon fill="#76908f" stroke="#76908f" points="198.99,-599.36 203.6,-604.61 203.27,-597.63 198.99,-599.36"/>
+<text xml:space="preserve" text-anchor="middle" x="218.6" y="-577.7" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">退回初案</text>
+</g>
+<!-- T5 -->
+<g  class="node">
+<title>T5</title>
+<g ><a xlink:href="#T5" xlink:title="T5 · 项目成员\n登记实际执行、漏测、偏差或\n现场反馈">
+<path fill="#f5f8fa" stroke="#87502c" d="M215.57,-185.31C215.57,-185.31 50.78,-185.31 50.78,-185.31 44.78,-185.31 38.78,-179.31 38.78,-173.31 38.78,-173.31 38.78,-121.53 38.78,-121.53 38.78,-115.53 44.78,-109.53 50.78,-109.53 50.78,-109.53 215.57,-109.53 215.57,-109.53 221.57,-109.53 227.57,-115.53 227.57,-121.53 227.57,-121.53 227.57,-173.31 227.57,-173.31 227.57,-179.31 221.57,-185.31 215.57,-185.31"/>
+<text xml:space="preserve" text-anchor="middle" x="133.17" y="-164.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T5 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="133.17" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">登记实际执行、漏测、偏差或</text>
+<text xml:space="preserve" text-anchor="middle" x="133.17" y="-125.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">现场反馈</text>
+</a>
+</g>
+</g>
+<!-- T3&#45;&gt;T5 -->
+<g  class="edge">
+<title>T3&#45;&gt;T5</title>
+<path fill="none" stroke="#76908f" d="M125.49,-496.26C85.62,-465.81 27.05,-412.62 5.17,-349.59 -15.57,-289.83 34.06,-229.73 77.44,-191"/>
+<polygon fill="#76908f" stroke="#76908f" points="78.93,-192.76 82.37,-186.67 75.89,-189.28 78.93,-192.76"/>
+<text xml:space="preserve" text-anchor="middle" x="50.17" y="-339.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">采用或调整后采用</text>
+</g>
+<!-- T6 -->
+<g  class="node">
+<title>T6</title>
+<g ><a xlink:href="#T6" xlink:title="T6 · 项目成员\n提议改变今后的频次、措施、\n停止或完成条件">
+<path fill="#f5f8fa" stroke="#87502c" d="M268.57,-443.37C268.57,-443.37 103.78,-443.37 103.78,-443.37 97.78,-443.37 91.78,-437.37 91.78,-431.37 91.78,-431.37 91.78,-379.59 91.78,-379.59 91.78,-373.59 97.78,-367.59 103.78,-367.59 103.78,-367.59 268.57,-367.59 268.57,-367.59 274.57,-367.59 280.57,-373.59 280.57,-379.59 280.57,-379.59 280.57,-431.37 280.57,-431.37 280.57,-437.37 274.57,-443.37 268.57,-443.37"/>
+<text xml:space="preserve" text-anchor="middle" x="186.17" y="-422.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T6 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="186.17" y="-402.88" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">提议改变今后的频次、措施、</text>
+<text xml:space="preserve" text-anchor="middle" x="186.17" y="-383.38" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">停止或完成条件</text>
+</a>
+</g>
+</g>
+<!-- T3&#45;&gt;T6 -->
+<g  class="edge">
+<title>T3&#45;&gt;T6</title>
+<path fill="none" stroke="#76908f" d="M135.82,-496.31C128.03,-485.71 123.04,-473.28 128.17,-461.37 129.85,-457.47 131.96,-453.72 134.37,-450.13"/>
+<polygon fill="#76908f" stroke="#76908f" points="136.03,-451.76 138.1,-445.08 132.32,-449.02 136.03,-451.76"/>
+<text xml:space="preserve" text-anchor="middle" x="150.67" y="-468.17" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">退回变更</text>
+</g>
+<!-- T4&#45;&gt;T5 -->
+<g  class="edge">
+<title>T4&#45;&gt;T5</title>
+<path fill="none" stroke="#76908f" d="M310.56,-238.2C280.17,-222.81 244.84,-204.94 213.76,-189.2"/>
+<polygon fill="#76908f" stroke="#76908f" points="215.06,-187.28 208.13,-186.36 212.98,-191.4 215.06,-187.28"/>
+<text xml:space="preserve" text-anchor="middle" x="284.95" y="-210.11" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">执行</text>
+</g>
+<!-- T5&#45;&gt;T6 -->
+<g  class="edge">
+<title>T5&#45;&gt;T6</title>
+<path fill="none" stroke="#76908f" d="M140.89,-185.7C150.43,-231.8 166.66,-310.22 176.88,-359.58"/>
+<polygon fill="#76908f" stroke="#76908f" points="174.56,-359.77 178.16,-365.76 179.08,-358.83 174.56,-359.77"/>
+<text xml:space="preserve" text-anchor="middle" x="206.04" y="-274.62" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">要改变后续要求</text>
+</g>
+<!-- T7 -->
+<g  class="node">
+<title>T7</title>
+<g ><a xlink:href="#T7" xlink:title="T7 · 项目成员\n登记本轮措施完成">
+<path fill="#f5f8fa" stroke="#87502c" d="M183.69,-56.28C183.69,-56.28 82.65,-56.28 82.65,-56.28 76.65,-56.28 70.65,-50.28 70.65,-44.28 70.65,-44.28 70.65,-12 70.65,-12 70.65,-6 76.65,0 82.65,0 82.65,0 183.69,0 183.69,0 189.69,0 195.69,-6 195.69,-12 195.69,-12 195.69,-44.28 195.69,-44.28 195.69,-50.28 189.69,-56.28 183.69,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="133.17" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">T7 · 项目成员</text>
+<text xml:space="preserve" text-anchor="middle" x="133.17" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">登记本轮措施完成</text>
+</a>
+</g>
+</g>
+<!-- T5&#45;&gt;T7 -->
+<g  class="edge">
+<title>T5&#45;&gt;T7</title>
+<path fill="none" stroke="#76908f" d="M133.17,-109.31C133.17,-95.06 133.17,-78.84 133.17,-64.74"/>
+<polygon fill="#76908f" stroke="#76908f" points="135.48,-64.82 133.17,-58.22 130.86,-64.82 135.48,-64.82"/>
+<text xml:space="preserve" text-anchor="middle" x="166.92" y="-81.08" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">满足完成条件</text>
+</g>
+<!-- T6&#45;&gt;T3 -->
+<g  class="edge">
+<title>T6&#45;&gt;T3</title>
+<path fill="none" stroke="#76908f" d="M180.99,-443.63C179.29,-454.9 177.29,-467.29 175.17,-478.62 174.57,-481.82 173.92,-485.13 173.23,-488.45"/>
+<polygon fill="#76908f" stroke="#76908f" points="171.03,-487.71 171.91,-494.65 175.54,-488.67 171.03,-487.71"/>
+<text xml:space="preserve" text-anchor="middle" x="206.07" y="-468.17" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">操作员提交</text>
+</g>
+<!-- T6&#45;&gt;T4 -->
+<g  class="edge">
+<title>T6&#45;&gt;T4</title>
+<path fill="none" stroke="#76908f" d="M225.75,-367.45C239.61,-355.45 255.67,-342.61 271.42,-332.34 278.83,-327.51 286.73,-322.83 294.77,-318.38"/>
+<polygon fill="#76908f" stroke="#76908f" points="295.53,-320.59 300.22,-315.41 293.32,-316.53 295.53,-320.59"/>
+<text xml:space="preserve" text-anchor="middle" x="310.8" y="-339.14" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">管理员直接决定</text>
+</g>
+<!-- T6&#45;&gt;T5 -->
+<g  class="edge">
+<title>T6&#45;&gt;T5</title>
+<path fill="none" stroke="#76908f" d="M132.19,-367.28C115.77,-352.85 99.74,-334.83 90.92,-314.34 73.91,-274.83 89.63,-226.97 106.52,-192.83"/>
+<polygon fill="#76908f" stroke="#76908f" points="108.49,-194.04 109.44,-187.11 104.38,-191.93 108.49,-194.04"/>
+<text xml:space="preserve" text-anchor="middle" x="119.05" y="-274.62" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">继续原方案</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="T1"><div class="actor">项目成员</div><h3><span class="key">T1</span>查看需处理的风险、预警依据和建议</h3><p><strong>何时可用</strong>　发现需采取措施的风险</p><p><strong>可见结果</strong>　看见建议措施及其依据，可决定是否提出方案</p><div class="routes"><a href="#T2">操作员提出 → T2</a><a href="#T4">管理员直接决定 → T4</a><a href="#E4">仅查看 → E4</a></div></article><article class="card" id="T2"><div class="actor">评估操作员</div><h3><span class="key">T2</span>提交处置方案或修订被退回的方案</h3><p><strong>何时可用</strong>　有具体措施和完成条件</p><p><strong>可见结果</strong>　显示已提交、由本项目管理员决定</p><div class="routes"><a href="#T3">交接 → T3</a></div></article><article class="card" id="T3"><div class="actor">项目管理员</div><h3><span class="key">T3</span>决定他人提交的方案或变更</h3><p><strong>何时可用</strong>　在本项目有决定权，且本人并非该申请的提交者</p><p><strong>可见结果</strong>　可采用、调整或退回并说明需修改处；等待期间原有方案继续有效</p><div class="routes"><a href="#T5">采用或调整后采用 → T5</a><a href="#T2">退回初案 → T2</a><a href="#T6">退回变更 → T6</a></div></article><article class="card" id="T4"><div class="actor">项目管理员</div><h3><span class="key">T4</span>直接采用或调整自己负责的处置措施</h3><p><strong>何时可用</strong>　有本项目决定权</p><p><strong>可见结果</strong>　一次决定生效，明确措施与完成条件</p><div class="routes"><a href="#T5">执行 → T5</a></div></article><article class="card" id="T5"><div class="actor">项目成员</div><h3><span class="key">T5</span>登记实际执行、漏测、偏差或现场反馈</h3><p><strong>何时可用</strong>　有正在执行的方案</p><p><strong>可见结果</strong>　最新执行进度与风险等级分别可见；记录偏差后既定要求继续有效</p><div class="routes"><a href="#E5">有新事实 → E5</a><a href="#T6">要改变后续要求 → T6</a><a href="#T7">满足完成条件 → T7</a><a href="#T5">继续执行 → T5</a></div></article><article class="card" id="T6"><div class="actor">项目成员</div><h3><span class="key">T6</span>提议改变今后的频次、措施、停止或完成条件</h3><p><strong>何时可用</strong>　现行方案需要调整</p><p><strong>可见结果</strong>　操作员可提交具体改动及依据；等待期间仍可执行原方案</p><div class="routes"><a href="#T3">操作员提交 → T3</a><a href="#T4">管理员直接决定 → T4</a><a href="#T5">继续原方案 → T5</a></div></article><article class="card" id="T7"><div class="actor">项目成员</div><h3><span class="key">T7</span>登记本轮措施完成</h3><p><strong>何时可用</strong>　已满足既定完成条件</p><p><strong>可见结果</strong>　本轮措施已完成，最近风险等级仍单独展示</p><div class="routes"><a href="#E4">查看风险 → E4</a><a href="#E5">新观测 → E5</a></div></article></div></section><section id="group-K" style="--tone:#635081"><a class="top" href="#top">返回总图</a><h2>公共库与规则维护</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="751pt" height="231pt"
+ viewBox="0.00 0.00 751.00 231.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 217.77)">
+<title>G</title>
+<!-- K1 -->
+<g  class="node">
+<title>K1</title>
+<g ><a xlink:href="#K1" xlink:title="K1 · 项目管理员\n上传公共资料">
+<path fill="#f5f8fa" stroke="#635081" d="M109.29,-195.06C109.29,-195.06 12,-195.06 12,-195.06 6,-195.06 0,-189.06 0,-183.06 0,-183.06 0,-150.78 0,-150.78 0,-144.78 6,-138.78 12,-138.78 12,-138.78 109.29,-138.78 109.29,-138.78 115.29,-138.78 121.29,-144.78 121.29,-150.78 121.29,-150.78 121.29,-183.06 121.29,-183.06 121.29,-189.06 115.29,-195.06 109.29,-195.06"/>
+<text xml:space="preserve" text-anchor="middle" x="60.64" y="-174.07" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K1 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="60.64" y="-154.57" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">上传公共资料</text>
+</a>
+</g>
+</g>
+<!-- K2 -->
+<g  class="node">
+<title>K2</title>
+<g ><a xlink:href="#K2" xlink:title="K2 · 项目管理员\n将项目机理提请收入公共库">
+<path fill="#f5f8fa" stroke="#635081" d="M310.66,-195.06C310.66,-195.06 158.62,-195.06 158.62,-195.06 152.62,-195.06 146.62,-189.06 146.62,-183.06 146.62,-183.06 146.62,-150.78 146.62,-150.78 146.62,-144.78 152.62,-138.78 158.62,-138.78 158.62,-138.78 310.66,-138.78 310.66,-138.78 316.66,-138.78 322.66,-144.78 322.66,-150.78 322.66,-150.78 322.66,-183.06 322.66,-183.06 322.66,-189.06 316.66,-195.06 310.66,-195.06"/>
+<text xml:space="preserve" text-anchor="middle" x="234.64" y="-174.07" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K2 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="234.64" y="-154.57" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">将项目机理提请收入公共库</text>
+</a>
+</g>
+</g>
+<!-- K4 -->
+<g  class="node">
+<title>K4</title>
+<g ><a xlink:href="#K4" xlink:title="K4 · 最高管理员\n发布公共机理，或审阅他人提\n交的入库申请">
+<path fill="#f5f8fa" stroke="#635081" d="M317.04,-75.78C317.04,-75.78 152.25,-75.78 152.25,-75.78 146.25,-75.78 140.25,-69.78 140.25,-63.78 140.25,-63.78 140.25,-12 140.25,-12 140.25,-6 146.25,0 152.25,0 152.25,0 317.04,0 317.04,0 323.04,0 329.04,-6 329.04,-12 329.04,-12 329.04,-63.78 329.04,-63.78 329.04,-69.78 323.04,-75.78 317.04,-75.78"/>
+<text xml:space="preserve" text-anchor="middle" x="234.64" y="-54.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K4 · 最高管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="234.64" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">发布公共机理，或审阅他人提</text>
+<text xml:space="preserve" text-anchor="middle" x="234.64" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">交的入库申请</text>
+</a>
+</g>
+</g>
+<!-- K2&#45;&gt;K4 -->
+<g  class="edge">
+<title>K2&#45;&gt;K4</title>
+<path fill="none" stroke="#76908f" d="M234.64,-138.36C234.64,-122.39 234.64,-101.92 234.64,-83.69"/>
+<polygon fill="#76908f" stroke="#76908f" points="236.96,-84.15 234.65,-77.55 232.34,-84.15 236.96,-84.15"/>
+<text xml:space="preserve" text-anchor="middle" x="268.39" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">公共发布决定</text>
+</g>
+<!-- K3 -->
+<g  class="node">
+<title>K3</title>
+<g ><a xlink:href="#K3" xlink:title="K3 · 最高管理员\n编制统一指标体系及方法">
+<path fill="#f5f8fa" stroke="#635081" d="M499.29,-195.06C499.29,-195.06 360,-195.06 360,-195.06 354,-195.06 348,-189.06 348,-183.06 348,-183.06 348,-150.78 348,-150.78 348,-144.78 354,-138.78 360,-138.78 360,-138.78 499.29,-138.78 499.29,-138.78 505.29,-138.78 511.29,-144.78 511.29,-150.78 511.29,-150.78 511.29,-183.06 511.29,-183.06 511.29,-189.06 505.29,-195.06 499.29,-195.06"/>
+<text xml:space="preserve" text-anchor="middle" x="429.64" y="-174.07" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K3 · 最高管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="429.64" y="-154.57" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">编制统一指标体系及方法</text>
+</a>
+</g>
+</g>
+<!-- K5 -->
+<g  class="node">
+<title>K5</title>
+<g ><a xlink:href="#K5" xlink:title="K5 · 评估操作员\n起草允许在项目内维护的规则\n修订">
+<path fill="#f5f8fa" stroke="#635081" d="M713.04,-204.81C713.04,-204.81 548.25,-204.81 548.25,-204.81 542.25,-204.81 536.25,-198.81 536.25,-192.81 536.25,-192.81 536.25,-141.03 536.25,-141.03 536.25,-135.03 542.25,-129.03 548.25,-129.03 548.25,-129.03 713.04,-129.03 713.04,-129.03 719.04,-129.03 725.04,-135.03 725.04,-141.03 725.04,-141.03 725.04,-192.81 725.04,-192.81 725.04,-198.81 719.04,-204.81 713.04,-204.81"/>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-183.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K5 · 评估操作员</text>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-164.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">起草允许在项目内维护的规则</text>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">修订</text>
+</a>
+</g>
+</g>
+<!-- K6 -->
+<g  class="node">
+<title>K6</title>
+<g ><a xlink:href="#K6" xlink:title="K6 · 项目管理员\n发布本项目规则或决定他人提\n交的修订">
+<path fill="#f5f8fa" stroke="#635081" d="M713.04,-75.78C713.04,-75.78 548.25,-75.78 548.25,-75.78 542.25,-75.78 536.25,-69.78 536.25,-63.78 536.25,-63.78 536.25,-12 536.25,-12 536.25,-6 542.25,0 548.25,0 548.25,0 713.04,0 713.04,0 719.04,0 725.04,-6 725.04,-12 725.04,-12 725.04,-63.78 725.04,-63.78 725.04,-69.78 719.04,-75.78 713.04,-75.78"/>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-54.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">K6 · 项目管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">发布本项目规则或决定他人提</text>
+<text xml:space="preserve" text-anchor="middle" x="630.64" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">交的修订</text>
+</a>
+</g>
+</g>
+<!-- K5&#45;&gt;K6 -->
+<g  class="edge">
+<title>K5&#45;&gt;K6</title>
+<path fill="none" stroke="#76908f" d="M599.7,-128.56C596.41,-122.96 593.56,-117.04 591.64,-111.03 588.7,-101.81 590.07,-92.4 593.67,-83.55"/>
+<polygon fill="#76908f" stroke="#76908f" points="595.74,-84.58 596.52,-77.63 591.58,-82.58 595.74,-84.58"/>
+<text xml:space="preserve" text-anchor="middle" x="614.14" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">他人决定</text>
+</g>
+<!-- K6&#45;&gt;K5 -->
+<g  class="edge">
+<title>K6&#45;&gt;K5</title>
+<path fill="none" stroke="#76908f" d="M636.8,-76.01C637.57,-81.94 638.23,-88.02 638.64,-93.78 639.29,-102.63 638.97,-112.06 638.17,-121.09"/>
+<polygon fill="#76908f" stroke="#76908f" points="635.9,-120.59 637.52,-127.39 640.5,-121.07 635.9,-120.59"/>
+<text xml:space="preserve" text-anchor="middle" x="667.11" y="-100.58" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">修订需完善</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="K1"><div class="actor">项目管理员</div><h3><span class="key">K1</span>上传公共资料</h3><p><strong>何时可用</strong>　拥有公共资料上传资格</p><p><strong>可见结果</strong>　各项目可查阅，项目选用影响评分的规范时由本项目管理员决定</p><div class="routes"><a href="#P6">应用到本项目 → P6</a></div></article><article class="card" id="K2"><div class="actor">项目管理员</div><h3><span class="key">K2</span>将项目机理提请收入公共库</h3><p><strong>何时可用</strong>　已有可在项目内使用的机理</p><p><strong>可见结果</strong>　申请待最高管理员决定；本项目可继续使用</p><div class="routes"><a href="#K4">公共发布决定 → K4</a><a href="#S1">继续本项目 → S1</a></div></article><article class="card" id="K3"><div class="actor">最高管理员</div><h3><span class="key">K3</span>编制统一指标体系及方法</h3><p><strong>何时可用</strong>　需要维护系统评估尺度</p><p><strong>可见结果</strong>　可让 Agent 从规范辅助编制；形成项目可应用的方法</p><div class="routes"><a href="#P6">项目应用 → P6</a></div></article><article class="card" id="K4"><div class="actor">最高管理员</div><h3><span class="key">K4</span>发布公共机理，或审阅他人提交的入库申请</h3><p><strong>何时可用</strong>　维护公共库；审理申请时须为另一人</p><p><strong>可见结果</strong>　发布后各项目可选用；未发布的项目机理仍留本项目可用</p><div class="routes"><a href="#P5">项目采用 → P5</a></div></article><article class="card" id="K5"><div class="actor">评估操作员</div><h3><span class="key">K5</span>起草允许在项目内维护的规则修订</h3><p><strong>何时可用</strong>　规则属于允许修订的类别</p><p><strong>可见结果</strong>　可提交给本项目管理员；可起草的具体类别仍待明确</p><div class="routes"><a href="#K6">他人决定 → K6</a></div></article><article class="card" id="K6"><div class="actor">项目管理员</div><h3><span class="key">K6</span>发布本项目规则或决定他人提交的修订</h3><p><strong>何时可用</strong>　对该项目规则有决定权</p><p><strong>可见结果</strong>　管理员自拟规则可直接发布；已提交申请按提交者本人排除自审批</p><div class="routes"><a href="#S1">工程内使用 → S1</a><a href="#K5">修订需完善 → K5</a></div></article></div></section><section id="group-H" style="--tone:#465561"><a class="top" href="#top">返回总图</a><h2>自由对话与共用任务进度</h2><details open><summary>本组路径图 · 点击节点查看动作</summary><div class="visual"><svg width="503pt" height="321pt"
+ viewBox="0.00 0.00 503.00 321.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g  class="graph" transform="scale(1 1) rotate(0) translate(12.96 307.8)">
+<title>G</title>
+<!-- H1 -->
+<g  class="node">
+<title>H1</title>
+<g ><a xlink:href="#H1" xlink:title="H1 · 项目成员或最高管理员\n在有权访问的上下文中提问或\n交代工作">
+<path fill="#f5f8fa" stroke="#465561" d="M371.41,-294.84C371.41,-294.84 206.62,-294.84 206.62,-294.84 200.62,-294.84 194.62,-288.84 194.62,-282.84 194.62,-282.84 194.62,-231.06 194.62,-231.06 194.62,-225.06 200.62,-219.06 206.62,-219.06 206.62,-219.06 371.41,-219.06 371.41,-219.06 377.41,-219.06 383.41,-225.06 383.41,-231.06 383.41,-231.06 383.41,-282.84 383.41,-282.84 383.41,-288.84 377.41,-294.84 371.41,-294.84"/>
+<text xml:space="preserve" text-anchor="middle" x="289.02" y="-273.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">H1 · 项目成员或最高管理员</text>
+<text xml:space="preserve" text-anchor="middle" x="289.02" y="-254.35" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">在有权访问的上下文中提问或</text>
+<text xml:space="preserve" text-anchor="middle" x="289.02" y="-234.85" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">交代工作</text>
+</a>
+</g>
+</g>
+<!-- H2 -->
+<g  class="node">
+<title>H2</title>
+<g ><a xlink:href="#H2" xlink:title="H2 · 当前用户\n确认助手将执行的业务动作">
+<path fill="#f5f8fa" stroke="#465561" d="M164.04,-165.81C164.04,-165.81 12,-165.81 12,-165.81 6,-165.81 0,-159.81 0,-153.81 0,-153.81 0,-121.53 0,-121.53 0,-115.53 6,-109.53 12,-109.53 12,-109.53 164.04,-109.53 164.04,-109.53 170.04,-109.53 176.04,-115.53 176.04,-121.53 176.04,-121.53 176.04,-153.81 176.04,-153.81 176.04,-159.81 170.04,-165.81 164.04,-165.81"/>
+<text xml:space="preserve" text-anchor="middle" x="88.02" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">H2 · 当前用户</text>
+<text xml:space="preserve" text-anchor="middle" x="88.02" y="-125.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">确认助手将执行的业务动作</text>
+</a>
+</g>
+</g>
+<!-- H1&#45;&gt;H2 -->
+<g  class="edge">
+<title>H1&#45;&gt;H2</title>
+<path fill="none" stroke="#76908f" d="M225.15,-218.68C198.34,-203.04 167.51,-185.05 141.88,-170.1"/>
+<polygon fill="#76908f" stroke="#76908f" points="143.32,-168.26 136.45,-166.93 140.99,-172.25 143.32,-168.26"/>
+<text xml:space="preserve" text-anchor="middle" x="217.05" y="-190.61" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">要求操作</text>
+</g>
+<!-- H3 -->
+<g  class="node">
+<title>H3</title>
+<g ><a xlink:href="#H3" xlink:title="H3 · 系统\n展示同一次任务的实时进度">
+<path fill="#f5f8fa" stroke="#465561" d="M365.04,-165.81C365.04,-165.81 213,-165.81 213,-165.81 207,-165.81 201,-159.81 201,-153.81 201,-153.81 201,-121.53 201,-121.53 201,-115.53 207,-109.53 213,-109.53 213,-109.53 365.04,-109.53 365.04,-109.53 371.04,-109.53 377.04,-115.53 377.04,-121.53 377.04,-121.53 377.04,-153.81 377.04,-153.81 377.04,-159.81 371.04,-165.81 365.04,-165.81"/>
+<text xml:space="preserve" text-anchor="middle" x="289.02" y="-144.82" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">H3 · 系统</text>
+<text xml:space="preserve" text-anchor="middle" x="289.02" y="-125.32" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">展示同一次任务的实时进度</text>
+</a>
+</g>
+</g>
+<!-- H1&#45;&gt;H3 -->
+<g  class="edge">
+<title>H1&#45;&gt;H3</title>
+<path fill="none" stroke="#76908f" d="M289.02,-218.84C289.02,-204.59 289.02,-188.37 289.02,-174.27"/>
+<polygon fill="#76908f" stroke="#76908f" points="291.33,-174.35 289.02,-167.75 286.71,-174.35 291.33,-174.35"/>
+<text xml:space="preserve" text-anchor="middle" x="322.77" y="-190.61" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">查看既有任务</text>
+</g>
+<!-- H4 -->
+<g  class="node">
+<title>H4</title>
+<g ><a xlink:href="#H4" xlink:title="H4 · 当前用户\n回到结果、待补项或发起位置">
+<path fill="#f5f8fa" stroke="#465561" d="M424.41,-56.28C424.41,-56.28 259.62,-56.28 259.62,-56.28 253.62,-56.28 247.62,-50.28 247.62,-44.28 247.62,-44.28 247.62,-12 247.62,-12 247.62,-6 253.62,0 259.62,0 259.62,0 424.41,0 424.41,0 430.41,0 436.41,-6 436.41,-12 436.41,-12 436.41,-44.28 436.41,-44.28 436.41,-50.28 430.41,-56.28 424.41,-56.28"/>
+<text xml:space="preserve" text-anchor="middle" x="342.02" y="-35.29" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">H4 · 当前用户</text>
+<text xml:space="preserve" text-anchor="middle" x="342.02" y="-15.79" font-family="Noto Sans CJK SC" font-size="13.00" fill="#192e3a">回到结果、待补项或发起位置</text>
+</a>
+</g>
+</g>
+<!-- H1&#45;&gt;H4 -->
+<g  class="edge">
+<title>H1&#45;&gt;H4</title>
+<path fill="none" stroke="#76908f" d="M350.38,-218.7C367.26,-204.63 382.89,-186.84 390.02,-165.81 403.12,-127.17 401.38,-110.72 383.02,-74.28 381.06,-70.38 378.66,-66.56 376.02,-62.91"/>
+<polygon fill="#76908f" stroke="#76908f" points="377.86,-61.5 371.98,-57.71 374.21,-64.34 377.86,-61.5"/>
+<text xml:space="preserve" text-anchor="middle" x="437.92" y="-135.85" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">查阅后回原位置</text>
+</g>
+<!-- H3&#45;&gt;H4 -->
+<g  class="edge">
+<title>H3&#45;&gt;H4</title>
+<path fill="none" stroke="#76908f" d="M283.79,-109.17C282.9,-97.89 283.54,-84.99 288.52,-74.28 290.46,-70.11 292.99,-66.19 295.89,-62.54"/>
+<polygon fill="#76908f" stroke="#76908f" points="297.46,-64.25 300.1,-57.77 294,-61.19 297.46,-64.25"/>
+<text xml:space="preserve" text-anchor="middle" x="299.77" y="-81.08" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">待答</text>
+</g>
+<!-- H3&#45;&gt;H4 -->
+<g  class="edge">
+<title>H3&#45;&gt;H4</title>
+<path fill="none" stroke="#76908f" d="M303.98,-109.1C307.03,-103.32 310.17,-97.25 313.02,-91.53 317.47,-82.59 322.11,-72.83 326.34,-63.74"/>
+<polygon fill="#76908f" stroke="#76908f" points="328.32,-64.96 328.99,-58 324.13,-63.02 328.32,-64.96"/>
+<text xml:space="preserve" text-anchor="middle" x="349.39" y="-81.08" font-family="Noto Sans CJK SC" font-size="11.00" fill="#43575e">完成或失败</text>
+</g>
+</g>
+</svg>
+</div></details><div class="rows"><article class="card" id="H1"><div class="actor">项目成员或最高管理员</div><h3><span class="key">H1</span>在有权访问的上下文中提问或交代工作</h3><p><strong>何时可用</strong>　当前项目、范围或所指对象可辨认</p><p><strong>可见结果</strong>　查询给出必要回答和可读依据；含糊且影响行动时询问范围或意图</p><div class="routes"><a href="#H4">查阅后回原位置 → H4</a><a href="#H2">要求操作 → H2</a><a href="#H3">查看既有任务 → H3</a></div></article><article class="card" id="H2"><div class="actor">当前用户</div><h3><span class="key">H2</span>确认助手将执行的业务动作</h3><p><strong>何时可用</strong>　已明确范围和当前用户权限</p><p><strong>可见结果</strong>　沿用与页面相同的操作、决定权和结果；确认指令不会代替他人审批</p><div class="routes"><a href="#S3">转相应业务节点，如启动识别 → S3</a><a href="#E1">启动评估 → E1</a><a href="#T2">提交方案 → T2</a><a href="#T3">管理员决定 → T3</a></div></article><article class="card" id="H3"><div class="actor">系统</div><h3><span class="key">H3</span>展示同一次任务的实时进度</h3><p><strong>何时可用</strong>　从页面或对话发起了工作</p><p><strong>可见结果</strong>　能区分排队、运行、待回答、完成及失败；显示当前步骤、问题、结果。查看进度不占推理名额</p><div class="routes"><a href="#H4">待答 → H4</a><a href="#H4">完成或失败 → H4</a></div></article><article class="card" id="H4"><div class="actor">当前用户</div><h3><span class="key">H4</span>回到结果、待补项或发起位置</h3><p><strong>何时可用</strong>　已有任务或对话上下文</p><p><strong>可见结果</strong>　离开后可再打开同一任务。可见权限内的依据和折叠的工具活动；失败时说明已完成部分与可用下一步</p><div class="routes"><a href="#I2">识别结果 → I2</a><a href="#E4">评估结果 → E4</a><a href="#E3">待补证 → E3</a><span>其他任务 → 原业务位置</span></div></article></div></section>
+<section id="walk"><h2>广白区间 · 合成情形走查</h2><div class="scenario"><h3>首次开展</h3><p><a href="#A2">A2</a> → <a href="#A3">A3</a> → <a href="#P1">P1</a> → <a href="#P2">P2</a>、<a href="#P3">P3</a> → <a href="#P4">P4</a> → <a href="#P5">P5</a> → <a href="#S1">S1</a> → <a href="#S2">S2</a> → <a href="#S3">S3</a> → <a href="#I2">I2</a></p>管理员完成匹配。操作员只选“下穿铁路段 · 盾构掘进”，同步注浆缺专项方案仍可留待以后。</div><div class="scenario"><h3>评估缺证</h3><p><a href="#I2">I2</a> → <a href="#E1">E1</a> → <a href="#E2">E2</a> → <a href="#E3">E3</a> → <a href="#E4">E4</a></p>同批中一项可定级，一项只缺本班实测值。用户可以先看前者，再回后者补测；已有范围和方法随操作带入。</div><div class="scenario"><h3>监测恶化</h3><p><a href="#S1">S1</a> → <a href="#E5">E5</a> → <a href="#E1">E1</a> → <a href="#E2">E2</a> → <a href="#E4">E4</a></p>用户能指出哪一个是昨日等级，哪一个是今日观测；主动发起新评估，无需指定旧评估。</div><div class="scenario"><h3>处置交接</h3><p><a href="#T1">T1</a> → <a href="#T2">T2</a> → <a href="#T3">T3</a> → <a href="#T5">T5</a> → <a href="#T6">T6</a> → <a href="#T3">T3</a> → <a href="#T5">T5</a> → <a href="#T7">T7</a></p>操作员可直接登记漏测；若要降低后续观测频次，须另一位项目管理员决定。获决定前仍执行旧方案，满足条件后可直接登记完成。</div><div class="scenario"><h3>管理员亲自决定</h3><p><a href="#T1">T1</a> → <a href="#T4">T4</a> → <a href="#T5">T5</a></p>管理员直接采用方案，待办中不会出现要求本人批准的申请。</div><div class="scenario"><h3>页面与助手接续</h3><p><a href="#S3">S3</a> → <a href="#H3">H3</a> → <a href="#H4">H4</a> → <a href="#I2">I2</a>；<a href="#H1">H1</a> → <a href="#H2">H2</a> → <a href="#E1">E1</a></p>另一任务占用模型时能查看已有风险；从助手返回同次识别结果，明确发起评估后才开始评估。</div></section><section><h2>交给设计 Agent</h2><p>先按目标路径做跨页面任务走查，再深化 Dashboard、单元与工序匹配、风险及评估详情、处置交接和工程助手。提交方案时标出每条走查路径由哪些界面状态承载，说明业务范围如何传递、哪些分支需要人、用户离开后从哪里继续。若要增加手工绑定、二次确认或审批，请指出哪条具体业务路径需要该操作。</p><p>Dashboard 的首屏构成、匹配手势、误识别纠正如何生效、操作员可起草的规则类别、预警自动触发评估、助手排队与故障恢复均待专项设计。资料更正与历史、成员撤权或交接、范围调整后的在途任务、高级运维和既有项目迁入，另见旧图册第 36 页。旧图册的入口与控件索引用于核对功能覆盖。</p><a href="design-paths.md">阅读业务约定、待定项和依据</a></section></main></html>

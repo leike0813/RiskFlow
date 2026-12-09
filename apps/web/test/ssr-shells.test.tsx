@@ -188,6 +188,28 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toContain('data-navigation="scope"');
   });
 
+  it("范围条在上下文已有范围时如实呈现该项，不显示成未选择", () => {
+    const html = renderToStaticMarkup(
+      <App
+        pathname="/overview"
+        session={{ kind: "authenticated", metadata }}
+        context={{
+          ...context,
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { entityId: "scope-1", versionId: "2" },
+          },
+          processNodeId: "node-1",
+        }}
+        capabilities={availableCapabilities}
+      />,
+    );
+    // 选项来源未提供当前范围时，它自身必须作为选项出现：
+    // 否则下拉显示「未选择」而上下文其实已切换，界面在说假话。
+    expect(html).toContain('value="scope-1:2"');
+    expect(html).toContain('value="node-1"');
+  });
+
   it("路由内容由统一页面级上下文动作入口包裹", () => {
     const ScopeProbe = (): ReactElement => {
       const dispatch = useScopeAction();

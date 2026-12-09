@@ -37,17 +37,7 @@ export const ScopeRibbon = ({
   onContextAction,
   status,
 }: ScopeRibbonPropsV1): ReactNode => {
-  const onProjectChange = (event: ChangeEvent<HTMLSelectElement>): void =>
-    onContextAction({ type: "project-selected", projectId: event.currentTarget.value || null });
-  const onSpatialChange = (event: ChangeEvent<HTMLSelectElement>): void => {
-    const option = spatialScopes.find((item) => scopeValue(item.ref) === event.currentTarget.value);
-    onContextAction({ type: "spatial-scope-selected", spatialScopeRef: option?.ref ?? null });
-  };
-  const onProcessChange = (event: ChangeEvent<HTMLSelectElement>): void =>
-    onContextAction({
-      type: "process-node-selected",
-      processNodeId: event.currentTarget.value || null,
-    });
+  const spatialValue = context.spatialScopeRef === null ? "" : scopeValue(context.spatialScopeRef);
   // 当前工程必须始终出现在选项里：它可能来自「工程标识」入口而不是 URL，
   // 此时不在工程目录里。缺了这一条，下拉会显示「未选择工程」而上下文其实已切换，
   // 界面就在说假话。
@@ -55,7 +45,33 @@ export const ScopeRibbon = ({
     context.projectId === null || projects.some((option) => option.projectId === context.projectId)
       ? projects
       : [{ projectId: context.projectId, label: "当前工程" }, ...projects];
-  const spatialValue = context.spatialScopeRef === null ? "" : scopeValue(context.spatialScopeRef);
+  // 评估单元与本次工序同理：它们可能来自页面动作（设为当前范围）或范围深链，
+  // 此时不在传入的选项里。缺了这一条，下拉会显示「未选择」而上下文其实已切换。
+  const visibleSpatialScopes =
+    context.spatialScopeRef === null ||
+    spatialScopes.some((option) => scopeValue(option.ref) === spatialValue)
+      ? spatialScopes
+      : [{ ref: context.spatialScopeRef, label: "当前评估单元" }, ...spatialScopes];
+  const visibleProcessNodes =
+    context.processNodeId === null ||
+    processNodes.some((option) => option.processNodeId === context.processNodeId)
+      ? processNodes
+      : [{ processNodeId: context.processNodeId, label: "当前工序节点" }, ...processNodes];
+
+  const onProjectChange = (event: ChangeEvent<HTMLSelectElement>): void =>
+    onContextAction({ type: "project-selected", projectId: event.currentTarget.value || null });
+  const onSpatialChange = (event: ChangeEvent<HTMLSelectElement>): void => {
+    // 查可见选项而不是传入选项：当前范围自身也在可见选项里，选中它不能被读成清空范围。
+    const option = visibleSpatialScopes.find(
+      (item) => scopeValue(item.ref) === event.currentTarget.value,
+    );
+    onContextAction({ type: "spatial-scope-selected", spatialScopeRef: option?.ref ?? null });
+  };
+  const onProcessChange = (event: ChangeEvent<HTMLSelectElement>): void =>
+    onContextAction({
+      type: "process-node-selected",
+      processNodeId: event.currentTarget.value || null,
+    });
   return (
     <div className="scope-ribbon" role="region" aria-label="当前业务范围" data-scope-ribbon="true">
       <span className="scope-ribbon-title">当前范围</span>
@@ -78,7 +94,7 @@ export const ScopeRibbon = ({
           disabled={context.projectId === null}
         >
           <option value="">未选择评估单元</option>
-          {spatialScopes.map((option) => (
+          {visibleSpatialScopes.map((option) => (
             <option key={scopeValue(option.ref)} value={scopeValue(option.ref)}>
               {option.label}
             </option>
@@ -93,7 +109,7 @@ export const ScopeRibbon = ({
           disabled={context.projectId === null}
         >
           <option value="">未选择工序节点</option>
-          {processNodes.map((option) => (
+          {visibleProcessNodes.map((option) => (
             <option key={option.processNodeId} value={option.processNodeId}>
               {option.label}
             </option>

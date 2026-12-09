@@ -588,7 +588,11 @@ export const AppShell = ({
               <kbd>Ctrl K</kbd>
             </button>
             {searchOpen ? (
-              <SearchPanel projectId={context.projectId} onClose={closeSearch} />
+              <SearchPanel
+                projectId={context.projectId}
+                onClose={closeSearch}
+                permissions={permissions}
+              />
             ) : null}
           </div>
           <details className="app-engineering-menu">

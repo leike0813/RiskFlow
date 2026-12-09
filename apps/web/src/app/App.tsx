@@ -583,8 +583,11 @@ const AppShellBody = ({
   const navigate = (routeId: string): void => {
     const target = registry.byId(routeId);
     if (target === undefined || target.path.includes(":")) return;
+    // 系统级承载（contextRequirement 为 none 且不属于任何业务分区）不带工程选择器；
+    // 助手工作台虽不占业务分区（section 为 null）却要求工程上下文，必须带同一份
+    // 选择器与范围，否则刷新后工程与范围三元组一起丢失。
     const targetPath =
-      target.section === null
+      target.section === null && target.contextRequirement === "none"
         ? target.path
         : projectPathWithSelector(target.path, {
             ...selectorForProject(

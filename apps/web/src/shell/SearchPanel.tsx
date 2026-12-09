@@ -15,7 +15,12 @@ import { useEngineeringOptional } from "../api/engineering.js";
 import { C09HttpError } from "../api/http.js";
 import { C09RouteUnavailableError } from "../api/openapi.js";
 import { readSearch, searchItemPath, type SearchRequestV1 } from "../api/searchDock.js";
-import { navEntriesForMode, WEB_NAV_ENTRIES_V1 } from "./navigation.js";
+import {
+  navEntriesForMode,
+  WEB_NAV_ENTRIES_V1,
+  type NavigationPermissionStateV1,
+  type WebNavEntryIdV1,
+} from "./navigation.js";
 import { useViewMode } from "../app/viewMode.js";
 import "./SearchPanel.css";
 
@@ -121,6 +126,11 @@ export interface SearchPanelPropsV1 {
   /** 当前工程；为空时只提供导航快捷入口，不发业务搜索。 */
   readonly projectId: string | null;
   readonly onClose: () => void;
+  /**
+   * 入口资格三态；缺省表示资格未知。跳转动作只给当前用户获准的承载：
+   * 被判定无权的条目不作为动作出现，与导航条目的禁用呈现保持同一套资格规则。
+   */
+  readonly permissions?: Readonly<Record<WebNavEntryIdV1, NavigationPermissionStateV1>> | undefined;
 }
 
 /**
@@ -130,7 +140,7 @@ export interface SearchPanelPropsV1 {
  * 输入法组合期间不提交，空输入不搜索；结果只由精确引用构造同源详情路径，
  * 面板不执行任何命令。
  */
-export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNode => {
+export const SearchPanel = ({ projectId, onClose, permissions }: SearchPanelPropsV1): ReactNode => {
   const engineering = useEngineeringOptional();
   const { mode } = useViewMode();
   const navigate = useNavigate();
@@ -238,7 +248,13 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
     [engineering],
   );
   // 跳转分组与导航条目集合一致：同一承载已交付与资格规则，只读跳转。
-  const jumpEntries = useMemo(() => navEntriesForMode(WEB_NAV_ENTRIES_V1, mode), [mode]);
+  const jumpEntries = useMemo(
+    () =>
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, mode).filter(
+        (entry) => permissions?.[entry.id] !== "denied",
+      ),
+    [mode, permissions],
+  );
 
   const hrefOf = (item: SearchItemV1): string => {
     const path = searchItemPath(item);

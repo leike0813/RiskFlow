@@ -99,6 +99,10 @@ const NavEntry = ({
           tabIndex={0}
           data-navigation={entry.id}
           data-navigation-state={permission}
+          // 折叠态把标签隐藏（display: none），图标又是 aria-hidden：没有 aria-label
+          // 时该条目在窄宽下没有任何可读名称。名称与当前路由标识都不能依赖可见文字。
+          aria-label={entry.label}
+          aria-current={active ? "page" : undefined}
           aria-describedby={`${entry.id}-navigation-reason`}
         >
           <Icon name={entry.icon} size={16} />

@@ -20,7 +20,12 @@ import {
 } from "../src/shared/page-shells/index.js";
 import type { ConfirmationStateV1 } from "../src/shared/confirmation.js";
 import type { WebActionV1 } from "../src/shared/actions.js";
-import { navEntriesForMode, WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
+import {
+  navEntriesForMode,
+  WEB_NAV_ENTRIES_V1,
+  type NavigationPermissionStateV1,
+  type WebNavEntryIdV1,
+} from "../src/shell/navigation.js";
 import { dockContributionsV1, RightDock } from "../src/shell/dock/RightDock.js";
 import { AppShell, type AppShellPropsV1 } from "../src/shell/AppShell.js";
 import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js";
@@ -122,11 +127,14 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).not.toContain('aria-label="开始使用"');
     expect(html).toContain('href="/materials"');
     expect(html).toContain('data-navigation="library"');
-    expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(
-      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").filter(
-        (item) => item.access.kind === "project-capability",
-      ).length,
+    const deniedEntries = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").filter(
+      (item) => item.access.kind === "project-capability",
     );
+    expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(deniedEntries.length);
+    // 禁用条目也必须有可读名称：折叠态会隐藏可见标签，名称不能只依赖它。
+    for (const entry of deniedEntries) {
+      expect(html).toContain(`aria-label="${entry.label}"`);
+    }
   });
   it("renders grouped navigation entries and semantic landmarks only for authenticated users", () => {
     const authenticated = renderToStaticMarkup(
@@ -1493,6 +1501,28 @@ describe("CH-9 搜索面板与待办承载", () => {
     // 跳转分组常驻且与导航条目集合一致：只读跳转，不发搜索。
     expect((panel.match(/data-search-shortcut=/g) ?? []).length).toBe(
       navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length,
+    );
+
+    // 资格未知时不过滤；被判定无权的条目不作为跳转动作出现。
+    const deniedIds = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full")
+      .filter((item) => item.access.kind === "project-capability")
+      .map((item) => item.id);
+    const permissions = Object.fromEntries(
+      WEB_NAV_ENTRIES_V1.map((entry) => [
+        entry.id,
+        entry.access.kind === "project-capability" ? "denied" : "allowed",
+      ]),
+    ) as Record<WebNavEntryIdV1, NavigationPermissionStateV1>;
+    const restricted = renderToStaticMarkup(
+      <MemoryRouter>
+        <SearchPanel projectId="project-1" onClose={() => undefined} permissions={permissions} />
+      </MemoryRouter>,
+    );
+    for (const id of deniedIds) {
+      expect(restricted).not.toContain(`data-search-shortcut="${id}"`);
+    }
+    expect((restricted.match(/data-search-shortcut=/g) ?? []).length).toBe(
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length - deniedIds.length,
     );
   });
 

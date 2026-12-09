@@ -17,6 +17,7 @@ import {
 } from "../api/operations";
 import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { assessmentPreparationMissingLabel } from "./assessmentShared.js";
 
 /**
  * 表格边界取行：DataTable 的行类型是弱记录，解码后的条目已由 operations 校验过形状，
@@ -233,15 +234,6 @@ export const stateTone = (
   return "neutral";
 };
 
-const MISSING_LABEL: Readonly<Record<string, string>> = {
-  materials: "工程资料",
-  knowledge: "知识库",
-  "scoring-configuration": "评分配置",
-  "response-configuration": "处置配置",
-  "forecast-configuration": "预测配置",
-  "calibration-configuration": "校准配置",
-  "human-review": "人工审核",
-};
 const WAITING_LABEL: Readonly<Record<string, string>> = {
   review: "等待人工复核",
   "knowledge-preparation": "等待知识准备",
@@ -262,7 +254,7 @@ export function AssessmentWaitingFields({
     <>
       {waiting.missingKinds ? (
         <FieldRow label="待准备">
-          {waiting.missingKinds.map((kind) => MISSING_LABEL[kind] ?? kind).join("、")}
+          {waiting.missingKinds.map(assessmentPreparationMissingLabel).join("、")}
         </FieldRow>
       ) : (
         <FieldRow label="等待事项">{WAITING_LABEL[waiting.kind] ?? "等待处理"}</FieldRow>

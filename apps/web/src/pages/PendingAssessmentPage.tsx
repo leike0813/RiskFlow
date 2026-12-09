@@ -1,35 +1,91 @@
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
+import {
+  HistoryBatchList,
+  type HistoryBatchItemV1,
+  type HistoryBatchRefV1,
+} from "../components/HistoryBatchList";
+import { MissingItemsNotice } from "../components/MissingItemsNotice";
+import { ObservationCompare } from "../components/ObservationCompare";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
+  readAssessmentEntryContext,
+  readAssessmentRecord,
+  readAssessmentRecordCatalog,
   readPendingRiskCatalog,
+  readWarningCatalog,
+  type AssessmentRecordCatalogItemView,
+  type EntryContextView,
   type PendingCatalogView,
   type PendingRiskItemView,
+  type RecordCatalogView,
+  type WarningCatalogView,
 } from "../api/operations";
-import { NextPageButton, tableRow } from "./assessmentResponseShared";
+import { FieldRow, NextPageButton, stateTone, tableRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
+  assessmentConclusionSideV1,
   assessmentTabs,
+  latestUnacknowledgedWarningV1,
+  mapPageStateV1,
   parseAssessmentStartSelection,
+  pendingCatalogQueryV1,
 } from "./assessmentShared";
 import AssessmentStartSection from "./AssessmentStartSection";
 import "./assessment-response.css";
+
+/** 评估批次条目：逐条对应评估记录目录当前页的记录版本，不跨读面拼接。 */
+export const assessmentBatchItemsV1 = (
+  items: readonly AssessmentRecordCatalogItemView[],
+): HistoryBatchItemV1[] =>
+  items.map((item) => ({
+    batchRef: {
+      kind: item.assessmentRecordRef.kind,
+      entityId: item.assessmentRecordRef.reference.entityId,
+      versionId: item.assessmentRecordRef.reference.versionId,
+    },
+    kind: item.assessmentRecordRef.kind,
+    startedAt: item.occurredAt,
+    state: item.riskState,
+    label:
+      (item.riskEventSummary ?? "风险名称未登记") +
+      " · " +
+      (item.entryMode === "reassess"
+        ? "重评"
+        : item.entryMode === "assess"
+          ? "初评"
+          : item.entryMode),
+    riskInput: {
+      kind: item.riskInput.kind,
+      entityId: item.riskInput.reference.entityId,
+      versionId: item.riskInput.reference.versionId,
+    },
+    riskLevelOrdinal: item.matrixPlot.riskLevelOrdinal,
+    matrixVersion: {
+      entityId: item.matrixPlot.riskMatrixRef.entityId,
+      versionId: item.matrixPlot.riskMatrixRef.versionId,
+    },
+  }));
 
 /**
  * P-RA-01 待评估风险（design D-02、D-04）。
  *
  * 目录条目只来自所属登记事实：评估状态与最近一次评估记录引用都由 C25 判定，
  * 页面不按列表长度猜状态，也不推断风险是否"已评估"。
+ *
+ * 候选目录的两类风险输入都携带同一空间范围引用，范围外的候选不进入当前页；
+ * 服务端按范围过滤发生在候选页之后，因此当前页条数不是范围内总量。
  */
 export default function PendingAssessmentPage() {
   const { context, state: engineering } = useEngineering();
   const projectPath = useProjectPath();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [riskInputKind, setRiskInputKind] = useState<"risk-record" | "external-risk-event">(
     "risk-record",
@@ -48,22 +104,68 @@ export default function PendingAssessmentPage() {
   const cursor = pageCursor?.key === queryKey ? pageCursor.cursor : undefined;
   const setCursor = (next: string | undefined) => setPageCursor({ key: queryKey, cursor: next });
 
-  const { state, retry } = usePageQuery<PendingCatalogView | null>(
+  // 候选目录：两类风险输入都带同一范围引用；外部事件没有精确空间时不发查询。
+  const pending = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
       riskInputKind === "external-risk-event" && spatialScope === null
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
-            {
-              riskInputKind,
-              ...(riskInputKind === "external-risk-event" && spatialScope !== null
-                ? { spatialScopeRef: spatialScope }
-                : {}),
-              ...(cursor === undefined ? {} : { cursor }),
-            },
+            pendingCatalogQueryV1({ riskInputKind, spatialScopeRef: spatialScope, cursor }),
             signal,
           ),
     [riskInputKind, cursor, spatialScope?.reference.entityId, spatialScope?.reference.versionId],
+  );
+
+  // 准备缺项：入口上下文只在工程修订与范围都精确可用时才读。
+  const revisionRef =
+    engineering.kind === "ready" ? (engineering.value.currentProjectRevisionRef ?? null) : null;
+  const entry = usePageQuery<EntryContextView | null>(
+    (projectId, signal) =>
+      revisionRef === null || spatialScope === null
+        ? Promise.resolve(null)
+        : readAssessmentEntryContext(
+            projectId,
+            { projectRevisionRef: revisionRef, spatialScopeRef: spatialScope },
+            signal,
+          ),
+    [
+      revisionRef?.reference.entityId,
+      revisionRef?.reference.versionId,
+      spatialScope?.reference.entityId,
+      spatialScope?.reference.versionId,
+    ],
+  );
+
+  // 评估记录目录：批次区与并列区的评估侧共用这一读面的同一页。
+  const records = usePageQuery<RecordCatalogView | null>(
+    (projectId, signal) =>
+      spatialScope === null
+        ? Promise.resolve(null)
+        : readAssessmentRecordCatalog(projectId, { spatialScopeRef: spatialScope }, signal),
+    [spatialScope?.reference.entityId, spatialScope?.reference.versionId],
+  );
+
+  // 冻结版本：规则与权重版本只来自该记录自身的读取结果，不取当前发布版本。
+  const latestRecordRef =
+    records.state.kind === "ready" && records.state.value !== null
+      ? (records.state.value.items[0]?.assessmentRecordRef ?? null)
+      : null;
+  const latestRecord = usePageQuery(
+    (projectId, signal) =>
+      latestRecordRef === null
+        ? Promise.resolve(null)
+        : readAssessmentRecord(projectId, latestRecordRef, signal),
+    [latestRecordRef?.reference.entityId, latestRecordRef?.reference.versionId],
+  );
+
+  // 预警目录：最新未确认预警只取该读面返回的条目。
+  const warnings = usePageQuery<WarningCatalogView | null>(
+    (projectId, signal) =>
+      spatialScope === null
+        ? Promise.resolve(null)
+        : readWarningCatalog(projectId, { spatialScopeRef: spatialScope }, signal),
+    [spatialScope?.reference.entityId, spatialScope?.reference.versionId],
   );
 
   const columns: DataTableColumn[] = [
@@ -108,7 +210,11 @@ export default function PendingAssessmentPage() {
                   )
                 : undefined;
             return (
-              <li key={ref.reference.entityId}>
+              <li
+                key={ref.reference.entityId}
+                data-scope-item="true"
+                data-scope-ref={ref.reference.entityId + "@" + ref.reference.versionId}
+              >
                 {node?.name ?? "空间名称未登记"}
                 <TechnicalDetails
                   items={[
@@ -187,6 +293,51 @@ export default function PendingAssessmentPage() {
     },
   ];
 
+  const preparationMissingKinds =
+    entry.state.kind === "ready" ? (entry.state.value?.preparationMissingKinds ?? []) : [];
+  const batchItems = useMemo(
+    () =>
+      records.state.kind === "ready" && records.state.value !== null
+        ? assessmentBatchItemsV1(records.state.value.items)
+        : [],
+    [records.state],
+  );
+  const previousSide = useMemo(() => {
+    if (records.state.kind !== "ready") return mapPageStateV1(records.state, () => null);
+    if (latestRecord.state.kind !== "ready") return mapPageStateV1(latestRecord.state, () => null);
+    const item = records.state.value?.items[0];
+    return {
+      kind: "ready" as const,
+      value:
+        item === undefined
+          ? null
+          : assessmentConclusionSideV1(
+              item,
+              latestRecord.state.kind === "ready" ? latestRecord.state.value : null,
+            ),
+    };
+  }, [records.state, latestRecord.state]);
+  const latestSide = useMemo(
+    () =>
+      mapPageStateV1(warnings.state, (value) =>
+        value === null ? null : latestUnacknowledgedWarningV1(value.items),
+      ),
+    [warnings.state],
+  );
+  // 区域是否适用由范围绑定决定：没有范围时整区不渲染，也不留占位。
+  const compareState =
+    spatialScope === null ? { kind: "idle" as const } : { kind: "ready" as const, value: null };
+
+  const onSelectBatch = (batchRef: HistoryBatchRefV1): void => {
+    navigate(
+      projectPath(
+        `assessment/records/${encodeURIComponent(batchRef.entityId)}?version=${encodeURIComponent(
+          batchRef.versionId,
+        )}`,
+      ),
+    );
+  };
+
   return (
     <>
       <div className="page">
@@ -199,10 +350,10 @@ export default function PendingAssessmentPage() {
         <SectionTabs items={assessmentTabs} />
 
         <PageStateView
-          state={state}
+          state={pending.state}
           title="待评估队列"
           emptyMessage="当前来源下暂无待评估的风险输入"
-          onRetry={retry}
+          onRetry={pending.retry}
         >
           {(page) => (
             <Card
@@ -238,6 +389,13 @@ export default function PendingAssessmentPage() {
                 </p>
               ) : (
                 <>
+                  {page.items.length === 0 && (
+                    <p className="ar-note" data-scope-page-empty="true">
+                      {page.nextCursor === undefined
+                        ? "当前页没有范围内的风险输入。"
+                        : "当前页没有范围内的风险输入，仍有后续页可继续读取。"}
+                    </p>
+                  )}
                   <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
                   <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
                 </>
@@ -252,10 +410,54 @@ export default function PendingAssessmentPage() {
           </div>
         )}
 
-        {state.kind === "ready" && state.value !== null && (
+        {pending.state.kind === "ready" && pending.state.value !== null && (
           <Card title="候选口径" style={{ marginTop: 16 }}>
-            <p className="ar-note">当前页仅列出当前来源与空间范围内的风险输入。</p>
+            <dl>
+              <FieldRow label="当前页条目">
+                <span data-scope-page-count="true">{pending.state.value.items.length} 条</span>
+              </FieldRow>
+              <FieldRow label="范围内总量">
+                <span className="ar-note" data-scope-total="unavailable">
+                  候选读面不返回范围内总量，页面不作推算
+                </span>
+              </FieldRow>
+            </dl>
           </Card>
+        )}
+
+        <div style={{ marginTop: 16 }}>
+          <MissingItemsNotice
+            kinds={preparationMissingKinds}
+            state={entry.state}
+            onRetry={entry.retry}
+          />
+        </div>
+
+        <div style={{ marginTop: 16 }}>
+          <ObservationCompare
+            previous={previousSide}
+            latest={latestSide}
+            state={compareState}
+            onRetryPrevious={records.retry}
+            onRetryLatest={warnings.retry}
+          />
+        </div>
+
+        {spatialScope !== null && (
+          <section className="ar-compare" data-assessment-batches="true" style={{ marginTop: 16 }}>
+            <h3 className="ar-card-title">评估批次</h3>
+            <HistoryBatchList
+              items={batchItems}
+              activeRef={null}
+              currentRef={batchItems[0]?.batchRef ?? null}
+              onSelect={onSelectBatch}
+              state={records.state}
+              renderState={(value) => <StatusTag tone={stateTone(value)}>{value}</StatusTag>}
+              onRetry={records.retry}
+              title="评估批次"
+              groupLabels={{ current: "最近批次", history: "历史批次" }}
+            />
+          </section>
         )}
       </div>
     </>

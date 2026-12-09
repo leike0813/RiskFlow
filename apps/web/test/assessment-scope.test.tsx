@@ -1,0 +1,381 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import { EngineeringProvider, engineeringContextValueFrom } from "../src/api/engineering.js";
+import { makeSafeHttpError } from "../src/api/http.js";
+import type { WebContextV1 } from "../src/app/state.js";
+import { HistoryBatchList } from "../src/components/HistoryBatchList.js";
+import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
+import { ObservationCompare } from "../src/components/ObservationCompare.js";
+import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
+import {
+  ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
+  assessmentConclusionSideV1,
+  assessmentPreparationMissingLabel,
+  assessmentReassessmentReasonCandidateV1,
+  isMonitoringChangeReferenceV1,
+  latestUnacknowledgedWarningV1,
+  mapPageStateV1,
+  pendingCatalogQueryV1,
+  reassessmentEntryFactsV1,
+} from "../src/pages/assessmentShared.js";
+import type {
+  AssessmentRecordCatalogItemView,
+  AssessmentRecordView,
+  WarningCatalogItemView,
+} from "../src/api/operations.js";
+
+const scopeRef = {
+  kind: "spatial-scope",
+  reference: { entityId: "scope-1", versionId: "2" },
+};
+
+const scopedContext: WebContextV1 = {
+  revision: 3,
+  projectId: "project-1",
+  spatialScopeRef: scopeRef,
+  processNodeId: null,
+};
+
+const renderScoped = (node: Parameters<typeof renderToStaticMarkup>[0]): string =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <EngineeringProvider value={engineeringContextValueFrom(scopedContext, () => undefined)}>
+        {node}
+      </EngineeringProvider>
+    </MemoryRouter>,
+  );
+
+/** 语义钩子的取值：只按钩子取值，不依赖文案与标签结构。 */
+const hookValues = (html: string, hook: string): string[] =>
+  (html.match(new RegExp(hook + '="([^"]*)"', "g")) ?? []).map((match) =>
+    match.slice(hook.length + 2, -1),
+  );
+
+const recordItem = (
+  entityId: string,
+  versionId: string,
+  ordinal: number,
+): AssessmentRecordCatalogItemView => ({
+  assessmentRecordRef: {
+    kind: "risk-assessment-record",
+    reference: { entityId, versionId },
+  },
+  riskEventSummary: "开挖面失稳",
+  riskInput: {
+    kind: "standardized-risk-record",
+    reference: { entityId: "record-" + entityId, versionId: "v1" },
+  },
+  entryMode: "assess",
+  occurredAt: "2026-03-03T08:00:00.000Z",
+  likelihoodScore: 3,
+  consequenceScore: 4,
+  riskState: "assessed",
+  matrixPlot: {
+    riskMatrixRef: { entityId: "matrix-1", versionId: "7" },
+    possibilityBandId: "P3",
+    consequenceBandId: "C4",
+    riskLevelId: "risk-level-" + ordinal,
+    riskLevelOrdinal: ordinal,
+  },
+});
+
+const warningItem = (entityId: string, acknowledged: boolean): WarningCatalogItemView => ({
+  warningRecordRef: {
+    kind: "warning-record",
+    reference: { entityId, versionId: "1" },
+  },
+  assessmentRecordRef: {
+    kind: "risk-assessment-record",
+    reference: { entityId: "record-1", versionId: "1" },
+  },
+  taskRef: { kind: "warning-task", reference: { entityId: "task-1", versionId: "1" } },
+  triggerType: "monitoring-threshold",
+  warningLevel: "warning-level-3",
+  occurredAt: "2026-03-04T08:00:00.000Z",
+  acknowledged,
+});
+
+describe("候选目录的范围绑定", () => {
+  it("两类风险输入都携带同一范围引用", () => {
+    const forRecords = pendingCatalogQueryV1({
+      riskInputKind: "risk-record",
+      spatialScopeRef: scopeRef,
+      cursor: undefined,
+    });
+    const forEvents = pendingCatalogQueryV1({
+      riskInputKind: "external-risk-event",
+      spatialScopeRef: scopeRef,
+      cursor: undefined,
+    });
+    expect(forRecords.spatialScopeRef).toEqual(scopeRef);
+    expect(forEvents.spatialScopeRef).toEqual(scopeRef);
+    expect(Object.keys(forRecords).sort()).toEqual(["riskInputKind", "spatialScopeRef"]);
+    expect(Object.keys(forEvents).sort()).toEqual(["riskInputKind", "spatialScopeRef"]);
+  });
+
+  it("没有范围时两类都不带范围引用，游标原样透传", () => {
+    expect(
+      pendingCatalogQueryV1({
+        riskInputKind: "risk-record",
+        spatialScopeRef: null,
+        cursor: undefined,
+      }),
+    ).toEqual({ riskInputKind: "risk-record" });
+    expect(
+      pendingCatalogQueryV1({
+        riskInputKind: "external-risk-event",
+        spatialScopeRef: null,
+        cursor: "cursor-1",
+      }),
+    ).toEqual({ riskInputKind: "external-risk-event", cursor: "cursor-1" });
+  });
+});
+
+describe("准备缺项提示区", () => {
+  it("没有缺项时不渲染该区", () => {
+    const html = renderScoped(
+      <MissingItemsNotice kinds={[]} state={{ kind: "ready", value: null }} />,
+    );
+    expect(html).toBe("");
+  });
+
+  it("只呈现读面返回的种类", () => {
+    const html = renderScoped(
+      <MissingItemsNotice
+        kinds={["scoring-configuration", "materials"]}
+        state={{ kind: "ready", value: null }}
+      />,
+    );
+    expect(hookValues(html, "data-missing-item")).toEqual(["scoring-configuration", "materials"]);
+    expect(html).toContain('data-missing-items-state="ready"');
+  });
+
+  it("读取失败只在该区闭合，不补造缺项种类", () => {
+    const html = renderScoped(
+      <MissingItemsNotice
+        kinds={[]}
+        state={{
+          kind: "error",
+          error: makeSafeHttpError({ code: "TERMINAL_FAILURE" }),
+        }}
+      />,
+    );
+    expect(html).toContain('data-missing-items-state="error"');
+    expect(hookValues(html, "data-missing-item")).toEqual([]);
+  });
+
+  it("缺项标签覆盖契约枚举的七类，未知种类不被折叠", () => {
+    expect(Object.keys(ASSESSMENT_PREPARATION_MISSING_LABELS_V1).sort()).toEqual([
+      "calibration-configuration",
+      "forecast-configuration",
+      "human-review",
+      "knowledge",
+      "materials",
+      "response-configuration",
+      "scoring-configuration",
+    ]);
+    expect(assessmentPreparationMissingLabel("scoring-configuration")).toBe(
+      ASSESSMENT_PREPARATION_MISSING_LABELS_V1["scoring-configuration"],
+    );
+    expect(assessmentPreparationMissingLabel("unknown-kind")).toBe("unknown-kind");
+  });
+});
+
+describe("最近结论与最新预警的并列", () => {
+  const conclusion = assessmentConclusionSideV1(recordItem("r-1", "1", 3), null);
+  const warning = latestUnacknowledgedWarningV1([warningItem("w-2", false)]);
+
+  it("两侧各自标注自己的版本与刻度", () => {
+    const html = renderScoped(
+      <ObservationCompare
+        previous={{ kind: "ready", value: conclusion }}
+        latest={{ kind: "ready", value: warning }}
+        state={{ kind: "ready", value: null }}
+      />,
+    );
+    expect(hookValues(html, "data-compare-side")).toEqual(["assessment", "warning"]);
+    const scales = hookValues(html, "data-compare-scale");
+    expect(scales.length).toBe(2);
+    // 两侧不落在同一严重度刻度上
+    expect(scales[0]).not.toBe(scales[1]);
+    expect(hookValues(html, "data-compare-fact")).toEqual([
+      "likelihood",
+      "consequence",
+      "risk-level",
+      "trigger-type",
+      "warning-level",
+      "occurred-at",
+    ]);
+  });
+
+  it("一侧失败不抹掉另一侧正文", () => {
+    const html = renderScoped(
+      <ObservationCompare
+        previous={{
+          kind: "error",
+          error: makeSafeHttpError({ code: "TERMINAL_FAILURE" }),
+        }}
+        latest={{ kind: "ready", value: warning }}
+        state={{ kind: "ready", value: null }}
+      />,
+    );
+    expect(html).toContain('data-compare-body="warning"');
+    expect(html).not.toContain('data-compare-body="assessment"');
+    expect(html).toContain('data-compare-side="warning"');
+  });
+
+  it("评估结论侧的 P/C 与冻结版本只取该记录自己的读面", () => {
+    const detail = {
+      configurationRefs: {
+        indicatorSystemRef: { entityId: "indicator-1", versionId: "2" },
+        indicatorFieldMappingRef: { entityId: "mapping-1", versionId: "2" },
+        weightSetRef: { entityId: "weight-1", versionId: "3" },
+        scoringStrategyRef: { entityId: "strategy-1", versionId: "4" },
+        riskAcceptanceThresholdRef: { entityId: "threshold-1", versionId: "5" },
+        monitoringWarningThresholdRef: { entityId: "monitoring-1", versionId: "6" },
+        jointTriggerPolicyRef: { entityId: "joint-1", versionId: "7" },
+      },
+    } as unknown as AssessmentRecordView;
+    const withDetail = assessmentConclusionSideV1(recordItem("r-1", "1", 3), detail);
+    expect(withDetail.likelihoodScore).toBe(3);
+    expect(withDetail.consequenceScore).toBe(4);
+    expect(withDetail.riskMatrixRef).toEqual({ entityId: "matrix-1", versionId: "7" });
+    expect(withDetail.configurationRefs.map((entry) => entry.reference)).toContainEqual(
+      detail.configurationRefs.weightSetRef,
+    );
+    // 没有读到记录正文时不编造规则与权重版本
+    expect(conclusion.configurationRefs).toEqual([]);
+  });
+
+  it("最新未确认预警取目录顺序中的第一条未确认项", () => {
+    expect(
+      latestUnacknowledgedWarningV1([warningItem("w-1", true), warningItem("w-2", false)])
+        ?.warningRecordRef.reference.entityId,
+    ).toBe("w-2");
+    expect(latestUnacknowledgedWarningV1([warningItem("w-1", true)])).toBeNull();
+  });
+
+  it("读区状态映射保留失败态，不把一侧失败写成另一侧的空集合", () => {
+    const failed = mapPageStateV1(
+      { kind: "error", error: makeSafeHttpError({ code: "TERMINAL_FAILURE" }) },
+      () => null,
+    );
+    expect(failed.kind).toBe("error");
+    const ready = mapPageStateV1({ kind: "ready", value: 2 }, (value) => value * 3);
+    expect(ready).toEqual({ kind: "ready", value: 6 });
+  });
+});
+
+describe("评估批次回看", () => {
+  it("批次条目与评估记录目录当前页一一对应", () => {
+    const items = [recordItem("r-1", "1", 3), recordItem("r-2", "2", 2)];
+    const batches = assessmentBatchItemsV1(items);
+    expect(batches.length).toBe(items.length);
+    expect(batches.map((item) => item.batchRef.entityId)).toEqual(["r-1", "r-2"]);
+    expect(batches.map((item) => item.batchRef.versionId)).toEqual(["1", "2"]);
+    // 批次状态取服务端登记的风险状态，不在客户端改写
+    expect(batches.map((item) => item.state)).toEqual(["assessed", "assessed"]);
+    // 矩阵版本取该条目自己的冻结落点
+    expect(batches.map((item) => item.matrixVersion)).toEqual([
+      { entityId: "matrix-1", versionId: "7" },
+      { entityId: "matrix-1", versionId: "7" },
+    ]);
+  });
+
+  it("批次列表呈现评估批次并保留选择钩子", () => {
+    const batches = assessmentBatchItemsV1([recordItem("r-1", "1", 3), recordItem("r-2", "2", 2)]);
+    const html = renderScoped(
+      <HistoryBatchList
+        items={batches}
+        activeRef={null}
+        currentRef={batches[0]!.batchRef}
+        onSelect={() => undefined}
+        state={{ kind: "ready", value: null }}
+        title="评估批次"
+        groupLabels={{ current: "最近批次", history: "历史批次" }}
+      />,
+    );
+    expect(html).toContain('data-batch-list="true"');
+    expect(hookValues(html, "data-batch-ref")).toEqual([
+      "risk-assessment-record:r-1@1",
+      "risk-assessment-record:r-2@2",
+    ]);
+    expect(hookValues(html, "data-batch-group")).toEqual(["current", "history"]);
+    // 评估批次不沿用识别批次的措辞
+    expect(html).not.toContain("识别批次");
+  });
+
+  it("识别批次仍按既有分组呈现", () => {
+    const html = renderScoped(
+      <HistoryBatchList
+        items={[
+          {
+            batchRef: { kind: "identification-run", entityId: "run-1", versionId: "1" },
+            kind: "identification-run",
+            startedAt: "2026-03-03T08:00:00.000Z",
+            state: "completed",
+          },
+        ]}
+        activeRef={null}
+        onSelect={() => undefined}
+        state={{ kind: "ready", value: null }}
+      />,
+    );
+    expect(hookValues(html, "data-batch-ref")).toEqual(["identification-run:run-1@1"]);
+    expect(hookValues(html, "data-batch-group")).toEqual(["current"]);
+  });
+});
+
+describe("重评预填候选", () => {
+  const monitoringRef = {
+    kind: "monitoring-snapshot" as const,
+    reference: { entityId: "snapshot-1", versionId: "1" },
+  };
+  const applicabilityRef = {
+    kind: "applicability-metadata-snapshot" as const,
+    reference: { entityId: "applicability-1", versionId: "1" },
+  };
+
+  it("变化引用候选只取监测类已登记引用", () => {
+    expect(isMonitoringChangeReferenceV1(monitoringRef)).toBe(true);
+    expect(isMonitoringChangeReferenceV1(applicabilityRef)).toBe(false);
+  });
+
+  it("原因候选取已登记原因，否则取既有枚举缺省值", () => {
+    expect(assessmentReassessmentReasonCandidateV1("risk-matrix")).toBe("risk-matrix");
+    expect(assessmentReassessmentReasonCandidateV1("not-a-reason")).toBe("monitoring-snapshot");
+    expect(assessmentReassessmentReasonCandidateV1(undefined)).toBe("monitoring-snapshot");
+  });
+
+  it("改写前驱、原因或变化引用即换命令身份", () => {
+    const previousRecord = {
+      kind: "risk-assessment-record",
+      reference: { entityId: "r-1", versionId: "1" },
+    };
+    const facts = reassessmentEntryFactsV1({
+      entryMode: "reassess",
+      previousRecord,
+      reason: "monitoring-snapshot",
+      changedInputRefs: [monitoringRef],
+    });
+    const rewritten = reassessmentEntryFactsV1({
+      entryMode: "reassess",
+      previousRecord,
+      reason: "risk-matrix",
+      changedInputRefs: [monitoringRef],
+    });
+    expect(JSON.stringify(facts)).not.toBe(JSON.stringify(rewritten));
+    expect(facts.previousAssessmentRecordRef).toEqual(previousRecord);
+    // 初评入口不携带重评事实
+    expect(
+      reassessmentEntryFactsV1({
+        entryMode: "assess",
+        previousRecord,
+        reason: "risk-matrix",
+        changedInputRefs: [monitoringRef],
+      }),
+    ).toEqual({ previousAssessmentRecordRef: null, reason: null, changedInputRefs: [] });
+  });
+});

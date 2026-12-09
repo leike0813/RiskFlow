@@ -432,8 +432,11 @@ export default function AssessmentRunPage() {
                       }}
                     >
                       {canSupplement && resumeAvailability === "allowed" && (
-                        <fieldset className="ar-form-field">
+                        <fieldset className="ar-form-field" data-supplement-auxiliary="true">
                           <legend>已登记的补充准备（可选）</legend>
+                          <p className="ar-note">
+                            准备快照引用是已登记辅助输入：只填写该引用的标识与版本，由系统核验它是否存在并已获授权。
+                          </p>
                           <label>
                             准备快照标识
                             <input

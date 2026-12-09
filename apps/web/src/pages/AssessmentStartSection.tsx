@@ -12,6 +12,7 @@ import {
   type WorkflowReassessmentReasonV1,
 } from "@riskflow/contracts/vocabulary";
 import { Card } from "../components/Card";
+import { MissingItemsNotice } from "../components/MissingItemsNotice";
 import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
@@ -25,6 +26,7 @@ import {
   listMonitoringSeries,
   prepareStartAssessment,
   readAssessmentEntryContext,
+  readAssessmentRecord,
   readAssessmentRecordCatalog,
   readCurrentReleaseSet,
   readEngineeringContext,
@@ -45,9 +47,14 @@ import {
 } from "../api/operations";
 import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
 import {
+  ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1,
   assessmentRefUpdate,
+  assessmentReassessmentReasonCandidateV1,
   assessmentRiskInputUpdate,
+  isMonitoringChangeReferenceV1,
   parseAssessmentStartSelection,
+  pendingCatalogQueryV1,
+  reassessmentEntryFactsV1,
   withAssessmentSelection,
   type AssessmentSelectionUpdateV1,
 } from "./assessmentShared";
@@ -600,7 +607,9 @@ export default function AssessmentStartSection() {
   >({});
   const [changedRefs, setChangedRefs] = useState<readonly ContractReferenceV1[]>([]);
   const [pasteError, setPasteError] = useState<string | null>(null);
-  const [reason, setReason] = useState<WorkflowReassessmentReasonV1>("monitoring-snapshot");
+  const [reason, setReason] = useState<WorkflowReassessmentReasonV1>(
+    ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1,
+  );
 
   const entryMode: "assess" | "reassess" =
     selection.entryMode.kind === "selected" ? selection.entryMode.value : "assess";
@@ -716,21 +725,18 @@ export default function AssessmentStartSection() {
     ],
   );
 
-  // 候选目录：风险记录分支空间可选，外部事件分支必须先有精确空间。
+  // 候选目录：两类风险输入都带同一范围引用；外部事件分支必须先有精确空间。
   const pending = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
       invalidSelection || (riskKindFilter === "external-risk-event" && scope === null)
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
-            {
+            pendingCatalogQueryV1({
               riskInputKind: riskKindFilter,
-              // 外部事件候选按精确空间过滤；标准化风险记录的空间可选，不因选了空间就少列。
-              ...(riskKindFilter === "external-risk-event" && scope !== null
-                ? { spatialScopeRef: scope }
-                : {}),
-              ...(riskCursor === undefined ? {} : { cursor: riskCursor }),
-            },
+              spatialScopeRef: scope,
+              cursor: riskCursor,
+            }),
             signal,
           ),
     [
@@ -766,6 +772,50 @@ export default function AssessmentStartSection() {
       predecessorCursor,
     ],
   );
+
+  // 前驱记录正文：预填要用的原因与变化引用都取自该记录自己的读取结果，不从目录推断。
+  const predecessorRef =
+    predecessors.state.kind === "ready" && predecessors.state.value !== null
+      ? (predecessors.state.value.items[0]?.assessmentRecordRef ?? null)
+      : null;
+  const predecessorRecord = usePageQuery(
+    (projectId, signal) =>
+      predecessorRef === null
+        ? Promise.resolve(null)
+        : readAssessmentRecord(projectId, predecessorRef, signal),
+    [predecessorRef?.reference.entityId, predecessorRef?.reference.versionId],
+  );
+
+  // 重评预填只认精确风险输入：换了输入或换了入口就重新预填。
+  const reassessPrefillKey =
+    entryMode === "reassess" && riskInput !== null
+      ? JSON.stringify([
+          riskInput.kind,
+          riskInput.reference.entityId,
+          riskInput.reference.versionId,
+        ])
+      : "";
+
+  /**
+   * 重评预填：前驱、原因与监测类变化引用都取自已登记事实，只作表单初值。
+   * 预填不自动选择最新监测、不代替用户确认，用户改写后旧确认照既有规则失效。
+   */
+  const prefilled = useRef("");
+  useEffect(() => {
+    if (reassessPrefillKey === "") {
+      prefilled.current = "";
+      return;
+    }
+    if (predecessorRecord.state.kind !== "ready") return;
+    const record = predecessorRecord.state.value;
+    if (record === null) return;
+    if (prefilled.current === reassessPrefillKey) return;
+    prefilled.current = reassessPrefillKey;
+    updateSelection({ ...assessmentRefUpdate("previous", record.assessmentRecordRef) });
+    setReason(assessmentReassessmentReasonCandidateV1(record.reassessmentReason));
+    setChangedRefs(record.changedInputRefs.filter(isMonitoringChangeReferenceV1));
+    setPasteError(null);
+  }, [reassessPrefillKey, predecessorRecord.state, updateSelection]);
 
   // 补充字段或评分依据冻结还需要风险原证据的精确来源；不从全工程目录补齐。
   const riskSources = usePageQuery<readonly KindRef[] | null>(
@@ -845,6 +895,14 @@ export default function AssessmentStartSection() {
     runPolicy !== null &&
     preparationMissingKinds.length === 0;
 
+  // 重评入口事实：前驱、原因与变化引用进身份，改写即换新身份。
+  const reassessmentFacts = reassessmentEntryFactsV1({
+    entryMode,
+    previousRecord,
+    reason,
+    changedInputRefs: changedRefs,
+  });
+
   // 同一输入组合重试复用同一身份；任一引用／版本／策略变化即换新身份，不刷新时间蒙混。
   const identity = JSON.stringify({
     assessmentSources: selector.assessmentSources,
@@ -861,9 +919,9 @@ export default function AssessmentStartSection() {
     sourceFieldDraft,
     supplementaryEvidenceReferences,
     riskSourceVersionRefs,
-    previousAssessmentRecordRef: entryMode === "reassess" ? previousRecord : null,
-    reason: entryMode === "reassess" ? reason : null,
-    changedInputRefs: entryMode === "reassess" ? changedRefs : [],
+    previousAssessmentRecordRef: reassessmentFacts.previousAssessmentRecordRef,
+    reason: reassessmentFacts.reason,
+    changedInputRefs: reassessmentFacts.changedInputRefs,
   });
   const identityRef = useRef({ identity: "", commandId: "" });
   if (identityRef.current.identity !== identity) {
@@ -1338,15 +1396,13 @@ export default function AssessmentStartSection() {
               )}
             </Card>
           </ViewDisclosure>
+          <MissingItemsNotice
+            kinds={preparationMissingKinds}
+            state={entry.state}
+            onRetry={entry.retry}
+          />
+
           <Card title="提交" style={{ marginTop: 16 }}>
-            {preparationMissingKinds.includes("scoring-configuration") && (
-              <p className="ar-note">评分配置待准备。发布本工程的评分配置后可重新检查。</p>
-            )}
-            {preparationMissingKinds.length > 0 && (
-              <button type="button" className="ar-chip" onClick={entry.retry}>
-                重新检查准备情况
-              </button>
-            )}
             {availability !== null && availability !== "allowed" && (
               <p className="ar-note">当前不可启动运行（{availability}）。</p>
             )}

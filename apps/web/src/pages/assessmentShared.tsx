@@ -5,7 +5,19 @@
  * 页面与运行页共用同一份名称，URL 只表达选择而不缓存领域正文。
  * 不建全站页面配置、路由转换框架或泛型状态层。
  */
-import type { AssessmentRecordView, KindRef } from "../api/operations";
+import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+import {
+  WORKFLOW_REASSESSMENT_REASONS_V1,
+  type WorkflowReassessmentReasonV1,
+} from "@riskflow/contracts/vocabulary";
+import type { PageState } from "../api/engineering";
+import type {
+  AssessmentRecordCatalogItemView,
+  AssessmentRecordView,
+  KindRef,
+  VersionRef,
+  WarningCatalogItemView,
+} from "../api/operations";
 
 /** 只解释记录保存的触发事实；等级顺序来自同一条冻结结果。 */
 export const triggerFactText = (
@@ -73,6 +85,186 @@ export const ASSESSMENT_ROUTE_TITLES = {
 
 /** 评估域主标题：列表页与详情页同源，不另造技术名称。 */
 export const ASSESSMENT_TITLE = ASSESSMENT_ROUTE_TITLES["/assessment"];
+
+/**
+ * 准备缺项种类的可读标签：缺项种类由既有读面给出，标签只在这里维护一份。
+ * 处置与运行页的等待缺项也读同一份映射，不另立一套。
+ */
+export const ASSESSMENT_PREPARATION_MISSING_LABELS_V1: Readonly<Record<string, string>> = {
+  materials: "工程资料",
+  knowledge: "知识库",
+  "scoring-configuration": "评分配置",
+  "response-configuration": "处置配置",
+  "forecast-configuration": "预测配置",
+  "calibration-configuration": "校准配置",
+  "human-review": "人工审核",
+};
+
+/** 缺项标签：未知种类按读面给出的原值呈现，不折叠成别的种类。 */
+export const assessmentPreparationMissingLabel = (kind: string): string =>
+  ASSESSMENT_PREPARATION_MISSING_LABELS_V1[kind] ?? kind;
+
+/**
+ * 候选目录请求：两类风险输入都携带同一空间范围引用。
+ * 没有范围时两类都不带引用；外部事件没有精确范围时页面不发查询。
+ */
+export const pendingCatalogQueryV1 = (input: {
+  readonly riskInputKind: "risk-record" | "external-risk-event";
+  readonly spatialScopeRef: KindRef | null;
+  readonly cursor: string | undefined;
+}): {
+  readonly riskInputKind: "risk-record" | "external-risk-event";
+  readonly spatialScopeRef?: KindRef;
+  readonly cursor?: string;
+} => ({
+  riskInputKind: input.riskInputKind,
+  ...(input.spatialScopeRef === null ? {} : { spatialScopeRef: input.spatialScopeRef }),
+  ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+});
+
+/**
+ * 并列区两侧的冻结事实：各自只带自己的版本，不共用严重度刻度。
+ * 评估结论侧的 P/C、等级与落点全部来自该记录冻结的结果，页面不重算。
+ */
+export interface AssessmentConclusionSideV1 {
+  readonly assessmentRecordRef: KindRef;
+  readonly likelihoodScore: number;
+  readonly consequenceScore: number;
+  readonly riskLevelId: string;
+  readonly riskLevelOrdinal: number;
+  readonly riskMatrixRef: VersionRef;
+  /** 该记录冻结的规则与权重版本；缺项表示该版本尚未读到。 */
+  readonly configurationRefs: readonly {
+    readonly label: string;
+    readonly reference: VersionRef;
+  }[];
+}
+
+/** 最新未确认预警侧的事实：触发类型、等级、发生时刻与来源评估记录引用。 */
+export interface LatestWarningSideV1 {
+  readonly warningRecordRef: KindRef;
+  readonly assessmentRecordRef: KindRef;
+  readonly triggerType: string;
+  readonly warningLevel: string;
+  readonly occurredAt: string;
+}
+
+/**
+ * 评估结论侧装配：P/C 与落点取自记录目录条目，规则与权重版本取自该记录自身的读取结果。
+ * 两侧版本各自独立，页面不用当前发布版本替代冻结版本。
+ */
+export const assessmentConclusionSideV1 = (
+  item: AssessmentRecordCatalogItemView,
+  detail: AssessmentRecordView | null,
+): AssessmentConclusionSideV1 => ({
+  assessmentRecordRef: item.assessmentRecordRef,
+  likelihoodScore: item.likelihoodScore,
+  consequenceScore: item.consequenceScore,
+  riskLevelId: item.matrixPlot.riskLevelId,
+  riskLevelOrdinal: item.matrixPlot.riskLevelOrdinal,
+  riskMatrixRef: item.matrixPlot.riskMatrixRef,
+  configurationRefs:
+    detail === null
+      ? []
+      : [
+          { label: "指标体系", reference: detail.configurationRefs.indicatorSystemRef },
+          { label: "权重集", reference: detail.configurationRefs.weightSetRef },
+          { label: "评分策略", reference: detail.configurationRefs.scoringStrategyRef },
+          {
+            label: "风险可接受阈值",
+            reference: detail.configurationRefs.riskAcceptanceThresholdRef,
+          },
+          {
+            label: "监测预警阈值",
+            reference: detail.configurationRefs.monitoringWarningThresholdRef,
+          },
+        ],
+});
+
+/**
+ * 最新未确认预警装配：目录已按发生时刻倒序返回，取第一条未确认即最新未确认预警。
+ * 只按读面顺序取用，不在客户端重排，也不跨读面拼接。
+ */
+export const latestUnacknowledgedWarningV1 = (
+  items: readonly WarningCatalogItemView[],
+): LatestWarningSideV1 | null => {
+  const item = items.find((entry) => entry.acknowledged === false);
+  if (item === undefined) return null;
+  return {
+    warningRecordRef: item.warningRecordRef,
+    assessmentRecordRef: item.assessmentRecordRef,
+    triggerType: item.triggerType,
+    warningLevel: item.warningLevel,
+    occurredAt: item.occurredAt,
+  };
+};
+
+/**
+ * 监测类变化引用的种类：重评预填只取该类已登记引用，
+ * 不把适用性快照、发布集等其它冻结引用当成监测变化。
+ */
+export const ASSESSMENT_MONITORING_CHANGE_KINDS_V1 = [
+  "monitoring-snapshot",
+  "monitoring-batch",
+  "monitoring-series",
+  "monitoring-delivery",
+] as const;
+
+/** 是否监测类变化引用。 */
+export const isMonitoringChangeReferenceV1 = (reference: ContractReferenceV1): boolean =>
+  (ASSESSMENT_MONITORING_CHANGE_KINDS_V1 as readonly string[]).includes(reference.kind);
+
+/** 重评原因的缺省取值：既有原因枚举的第一项。 */
+export const ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1 = "monitoring-snapshot" as const;
+
+/**
+ * 重评原因候选：已登记原因仍属既有原因枚举时取该登记值，否则取枚举缺省值。
+ * 候选只作表单初值，用户可改写；未确认不进入提交载荷。
+ */
+export const assessmentReassessmentReasonCandidateV1 = (
+  registered: string | undefined,
+): WorkflowReassessmentReasonV1 =>
+  registered !== undefined &&
+  (WORKFLOW_REASSESSMENT_REASONS_V1 as readonly string[]).includes(registered)
+    ? (registered as WorkflowReassessmentReasonV1)
+    : ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1;
+
+/**
+ * 重评入口事实：前驱、原因与变化引用都进入命令身份。
+ * 任何一项被改写都换新身份，旧确认随之失效；初评入口不带这些事实。
+ */
+export const reassessmentEntryFactsV1 = (input: {
+  readonly entryMode: "assess" | "reassess";
+  readonly previousRecord: KindRef | null;
+  readonly reason: WorkflowReassessmentReasonV1;
+  readonly changedInputRefs: readonly ContractReferenceV1[];
+}): {
+  readonly previousAssessmentRecordRef: KindRef | null;
+  readonly reason: WorkflowReassessmentReasonV1 | null;
+  readonly changedInputRefs: readonly ContractReferenceV1[];
+} => ({
+  previousAssessmentRecordRef: input.entryMode === "reassess" ? input.previousRecord : null,
+  reason: input.entryMode === "reassess" ? input.reason : null,
+  changedInputRefs: input.entryMode === "reassess" ? input.changedInputRefs : [],
+});
+
+/**
+ * 读区状态映射：成功值按装配函数转换，失败态原样保留。
+ * 两侧各自持有自己的状态，一侧失败不改变另一侧的状态。
+ */
+export const mapPageStateV1 = <A, B>(state: PageState<A>, ready: (value: A) => B): PageState<B> => {
+  if (state.kind === "ready") return { kind: "ready", value: ready(state.value) };
+  if (state.kind === "loading") {
+    return { kind: "loading", previous: state.previous === null ? null : ready(state.previous) };
+  }
+  if (state.kind === "error") return { kind: "error", error: state.error };
+  if (state.kind === "forbidden") {
+    return { kind: "forbidden", requiredCapability: state.requiredCapability };
+  }
+  if (state.kind === "unavailable") return { kind: "unavailable", reasons: state.reasons };
+  if (state.kind === "empty") return { kind: "empty" };
+  return { kind: "idle" };
+};
 
 export const ASSESSMENT_STAGE_LABELS: Readonly<Record<string, string>> = {
   preparing: "准备运行",

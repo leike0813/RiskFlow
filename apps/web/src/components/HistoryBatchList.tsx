@@ -3,9 +3,16 @@ import { PageStateView } from "./PageStateView";
 import { StatusTag } from "./StatusTag";
 import { TechnicalDetails } from "./TechnicalDetails";
 import type { PageState } from "../api/engineering";
+import "./HistoryBatchList.css";
 
 export interface HistoryBatchRefV1 {
   readonly kind: string;
+  readonly entityId: string;
+  readonly versionId: string;
+}
+
+/** 版本引用：批次条目附属的冻结版本，只作登记事实呈现。 */
+export interface HistoryBatchVersionV1 {
   readonly entityId: string;
   readonly versionId: string;
 }
@@ -19,6 +26,14 @@ export interface HistoryBatchItemV1 {
   /** 已登记的阶段与触发原因；缺省时不呈现。 */
   readonly stage?: string | undefined;
   readonly triggerReason?: string | undefined;
+  /** 条目的业务标题：缺省时按触发原因呈现，再缺省才是通用批次名。 */
+  readonly label?: string | undefined;
+  /** 条目所属风险输入：只作登记事实呈现，组件不据此聚合或过滤。 */
+  readonly riskInput?: HistoryBatchRefV1 | undefined;
+  /** 条目的等级序：取该条目自己的冻结落点，组件不重算等级。 */
+  readonly riskLevelOrdinal?: number | undefined;
+  /** 条目的矩阵版本：与该条目自身的冻结落点同源，不跨条目借用。 */
+  readonly matrixVersion?: HistoryBatchVersionV1 | undefined;
 }
 
 /** 批次精确引用的比较键：同一批次在不同承载下必须得到同一键。 */
@@ -38,6 +53,10 @@ export interface HistoryBatchListPropsV1 {
    */
   readonly renderState?: ((state: string) => ReactNode) | undefined;
   readonly onRetry?: (() => void) | undefined;
+  /** 区域标题：缺省为「识别批次」；评估批次复用同一组件时另给标题。 */
+  readonly title?: string | undefined;
+  /** 分组标题：缺省为「本次批次／历史批次」。 */
+  readonly groupLabels?: { readonly current: string; readonly history: string } | undefined;
 }
 
 /**
@@ -94,7 +113,9 @@ function BatchGroup({
                 aria-pressed={active}
                 onClick={() => onSelect(item.batchRef)}
               >
-                <span className="batch-item-title">{item.triggerReason ?? "已登记识别批次"}</span>
+                <span className="batch-item-title">
+                  {item.label ?? item.triggerReason ?? "已登记识别批次"}
+                </span>
                 <span className="batch-item-dim">
                   {item.startedAt.slice(0, 16).replace("T", " ")}
                 </span>
@@ -125,20 +146,24 @@ export function HistoryBatchList({
   currentRef,
   renderState,
   onRetry,
+  title,
+  groupLabels,
 }: HistoryBatchListPropsV1) {
   const groups = batchGroupsV1(items, currentRef);
+  const regionTitle = title ?? "识别批次";
+  const labels = groupLabels ?? { current: "本次批次", history: "历史批次" };
   return (
     <PageStateView
       state={state}
-      title="识别批次"
-      emptyMessage="当前工程暂无识别批次"
+      title={regionTitle}
+      emptyMessage={"当前工程暂无" + regionTitle}
       {...(onRetry === undefined ? {} : { onRetry })}
     >
       {() => (
         <div className="batch-groups" data-batch-list="true">
           <BatchGroup
             group="current"
-            label="本次批次"
+            label={labels.current}
             items={groups.current === undefined ? [] : [groups.current]}
             activeRef={activeRef}
             onSelect={onSelect}
@@ -146,7 +171,7 @@ export function HistoryBatchList({
           />
           <BatchGroup
             group="history"
-            label="历史批次"
+            label={labels.history}
             items={groups.history}
             activeRef={activeRef}
             onSelect={onSelect}
@@ -154,10 +179,31 @@ export function HistoryBatchList({
           />
           <div className="batch-technical" data-batch-technical="true">
             <TechnicalDetails
-              items={items.map((item, index) => ({
-                label: "识别批次 " + (index + 1),
-                value: item.batchRef.entityId + "@" + item.batchRef.versionId,
-              }))}
+              items={items.flatMap((item, index) => [
+                {
+                  label: regionTitle + " " + (index + 1),
+                  value: item.batchRef.entityId + "@" + item.batchRef.versionId,
+                },
+                ...(item.riskInput === undefined
+                  ? []
+                  : [
+                      {
+                        label: "风险输入",
+                        value: item.riskInput.entityId + "@" + item.riskInput.versionId,
+                      },
+                    ]),
+                ...(item.riskLevelOrdinal === undefined
+                  ? []
+                  : [{ label: "等级序", value: String(item.riskLevelOrdinal) }]),
+                ...(item.matrixVersion === undefined
+                  ? []
+                  : [
+                      {
+                        label: "矩阵版本",
+                        value: item.matrixVersion.entityId + "@" + item.matrixVersion.versionId,
+                      },
+                    ]),
+              ])}
             />
           </div>
         </div>

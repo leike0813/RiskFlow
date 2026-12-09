@@ -185,7 +185,14 @@ export default function AssessmentSourceFields({
         ) : (
           <ul className="ar-ref-list">
             {evidenceReferences.map((reference, index) => (
-              <li key={JSON.stringify(reference)}>
+              <li
+                key={JSON.stringify(reference)}
+                data-supplementary-evidence="true"
+                data-source-version={
+                  reference.sourceVersion.entityId + "@" + reference.sourceVersion.versionId
+                }
+                data-segment-id={reference.locator.sourceSegmentId}
+              >
                 评分依据资料段 · {reference.locator.sourceSegmentId}
                 <a
                   className="ar-chip"

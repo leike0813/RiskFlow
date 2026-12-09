@@ -136,6 +136,20 @@
   align-items: start;
 }
 
+/* 并列区与批次区：两栏各自独立成区，标题与页面其它分区同级。 */
+.ar-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ar-compare > .ar-card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
 @media (max-width: 1100px) {
   .ar-two-col {
     grid-template-columns: 1fr;

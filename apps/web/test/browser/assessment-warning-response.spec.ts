@@ -2849,6 +2849,92 @@ test("外部事件先选精确空间，再以历史监测快照启动真实评�
   expect(records.body.result.items[0]).toMatchObject({ riskInput: server.externalRiskEventRef });
 });
 
+/**
+ * S04：待评估页按当前空间范围绑定候选与批次。
+ *
+ * 两类风险输入携带同一范围引用；缺项区只呈现入口上下文读面返回的种类；
+ * 并列区两侧各自标注自己的刻度；评估批次条目与记录目录当前页一一对应。
+ */
+test("待评估页按范围绑定候选、缺项、并列与批次", async ({ page }) => {
+  test.setTimeout(180_000);
+  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+
+  const pendingPayloads = [];
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/queries/risk-assessment.read")) return;
+    const payload = request.postDataJSON().payload;
+    if (payload.operation === "pending-catalog") pendingPayloads.push(payload);
+  });
+  const scope = server.assessStartInput.spatialScopeRef;
+
+  // 载入时尚未选择空间：那条请求不带范围引用。
+  await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(pendingPayloads[0].spatialScopeRef).toBeUndefined();
+  pendingPayloads.length = 0;
+
+  const entryResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/queries/risk-assessment.read") &&
+      response.request().postDataJSON().payload.operation === "entry-context",
+  );
+  const catalogResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/queries/risk-assessment.read") &&
+      response.request().postDataJSON().payload.operation === "record-catalog",
+  );
+
+  await page.getByLabel("空间范围", { exact: true }).selectOption(scope.reference.entityId);
+
+  // 两类风险输入都带同一范围引用。
+  await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(0);
+  for (const payload of pendingPayloads) {
+    expect(payload.spatialScopeRef, "候选必须带同一范围引用").toEqual(scope);
+  }
+  const queue = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "待评估队列", level: 3 }) })
+    .first();
+  await queue.getByRole("button", { name: "外部风险事件", exact: true }).click();
+  await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(1);
+  for (const payload of pendingPayloads) {
+    expect(payload.riskInputKind).toBeDefined();
+    expect(payload.spatialScopeRef, "两类候选必须带同一范围引用").toEqual(scope);
+  }
+
+  // 缺项区只呈现入口上下文读面返回的种类；没有缺项时不出现该区。
+  const entry = (await entryResponse).json().then((body) => body.result);
+  const expectedKinds = [...(entry.preparationMissingKinds ?? [])].sort();
+  const renderedKinds = await page
+    .locator("[data-missing-item]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-missing-item")).sort());
+  expect(renderedKinds).toEqual(expectedKinds);
+  await expect(page.locator("[data-missing-items]")).toHaveCount(
+    expectedKinds.length === 0 ? 0 : 1,
+  );
+
+  // 并列区两侧各自标注自己的刻度，不落在同一严重度刻度上。
+  const compare = page.locator("[data-observation-compare]");
+  await expect(compare).toHaveCount(1);
+  const scales = await compare
+    .locator("[data-compare-scale]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-compare-scale")));
+  expect(scales.length).toBe(2);
+  expect(scales[0]).not.toBe(scales[1]);
+
+  // 评估批次条目与记录目录当前页一一对应。
+  const catalog = (await catalogResponse).json().then((body) => body.result);
+  const batchRefs = await page
+    .locator("[data-assessment-batches] [data-batch-ref]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-batch-ref")));
+  expect(batchRefs).toEqual(
+    catalog.items.map(
+      (item) =>
+        `risk-assessment-record:${item.assessmentRecordRef.reference.entityId}@${item.assessmentRecordRef.reference.versionId}`,
+    ),
+  );
+});
+
 test("矩阵与记录目录按真实游标续页，切换精确输入不会沿用上一页", async ({ page }) => {
   test.setTimeout(600_000);
   await login(page, server.operatorLogin, withProject("/assessment"));

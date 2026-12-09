@@ -390,8 +390,7 @@ export const AppShell = ({
   // 停靠区只呈现已获权的页签：默认页签本身不可用时整体收起，而不是让停靠区
   // 在渲染后再把状态改写成收起——那会把用户的选择改写成一次未经选择的收起。
   const permittedDockPanel = useCallback(
-    (panel: DockPanelV1): boolean =>
-      panel === "closed" || dockContributions.includes(panel),
+    (panel: DockPanelV1): boolean => panel === "closed" || dockContributions.includes(panel),
     [dockContributions],
   );
   const [dockOverride, setDockOverride] = useState<DockPanelV1 | null>(initialDockPanel ?? null);

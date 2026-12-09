@@ -26,6 +26,7 @@ export function DocumentLibraryPane({
   canNext,
   onFirst,
   onNext,
+  selectable = true,
 }: {
   items: readonly DocumentLibraryItemViewV1[];
   currentKey?: string;
@@ -40,24 +41,31 @@ export function DocumentLibraryPane({
   canNext: boolean;
   onFirst: () => void;
   onNext: () => void;
+  /**
+   * 资料库分区没有批量写动作时关闭选择列：
+   * 只呈现目录与分页，不留点了没有后续的复选框。
+   */
+  selectable?: boolean;
 }) {
   const selectedOnPage = items.filter((entry) => selectedKeys.includes(entry.key)).length;
   return (
     <>
-      <div className="dw-list-tools">
-        <Checkbox
-          checked={items.length > 0 && selectedOnPage === items.length}
-          indeterminate={selectedOnPage > 0 && selectedOnPage < items.length}
-          disabled={items.length === 0}
-          onChange={(event) => onTogglePage(event.target.checked)}
-        >
-          本页
-        </Checkbox>
-        <span>{selectedCount} 项已选</span>
-        <Button size="small" disabled={selectedCount === 0} onClick={onShowSelection}>
-          查看已选
-        </Button>
-      </div>
+      {selectable ? (
+        <div className="dw-list-tools">
+          <Checkbox
+            checked={items.length > 0 && selectedOnPage === items.length}
+            indeterminate={selectedOnPage > 0 && selectedOnPage < items.length}
+            disabled={items.length === 0}
+            onChange={(event) => onTogglePage(event.target.checked)}
+          >
+            本页
+          </Checkbox>
+          <span>{selectedCount} 项已选</span>
+          <Button size="small" disabled={selectedCount === 0} onClick={onShowSelection}>
+            查看已选
+          </Button>
+        </div>
+      ) : null}
       {items.length === 0 ? (
         <Empty description={emptyDescription} />
       ) : (
@@ -66,11 +74,13 @@ export function DocumentLibraryPane({
             const current = currentKey === entry.key;
             return (
               <li key={entry.key} className={current ? "dw-file-row dw-current" : "dw-file-row"}>
-                <Checkbox
-                  aria-label={`选择 ${entry.name}`}
-                  checked={selectedKeys.includes(entry.key)}
-                  onChange={() => onToggle(entry.key)}
-                />
+                {selectable ? (
+                  <Checkbox
+                    aria-label={`选择 ${entry.name}`}
+                    checked={selectedKeys.includes(entry.key)}
+                    onChange={() => onToggle(entry.key)}
+                  />
+                ) : null}
                 <button
                   type="button"
                   className="dw-file"

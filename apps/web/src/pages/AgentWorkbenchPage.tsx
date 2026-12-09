@@ -5,13 +5,12 @@
  * 不缓存第二份任务列表，也不提供自由输入或客户端工具执行。
  */
 import { useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
-import { Icon } from "../components/icons";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
-import { AgentTaskContent } from "../agent/AgentTaskContent";
+import { AssistantSession, assistantSessionPropsV1 } from "../agent/AssistantSession";
 import type { AgentTaskRefView } from "../api/agentAuditOperations";
 import {
   AGENT_TASK_TYPE_LABELS,
@@ -46,8 +45,10 @@ export default function AgentWorkbenchPage() {
     refreshNow,
     continueList,
     error,
+    failure,
     loading,
     lastUpdatedAt,
+    sessionOrigin,
   } = useAgentTask();
   const projectId = selector.projectId;
   const tasks = list?.items ?? [];
@@ -152,65 +153,17 @@ export default function AgentWorkbenchPage() {
             </p>
           </AgentCard>
 
-          <AgentCard title="当前任务">
-            {taskRef === undefined || detail === undefined ? (
-              <AgentEmpty>
-                {taskRef === undefined
-                  ? "从上方选择一条任务记录。"
-                  : error !== undefined
-                    ? `暂时无法读取任务详情（${error}），请稍后重试。`
-                    : "正在读取任务详情…"}
-              </AgentEmpty>
-            ) : (
-              <>
-                <div className="awb-task-head">
-                  <span className="awb-task-title">
-                    {label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}
-                  </span>
-                  <TaskStatusChip status={detail.summary.status} />
-                </div>
-                <AgentFields>
-                  <AgentField label="发起方式">
-                    {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)}
-                  </AgentField>
-                  <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
-                  <AgentField label="最近更新">{timeLabel(detail.summary.updatedAt)}</AgentField>
-                </AgentFields>
-                <TechnicalDetails
-                  items={[
-                    {
-                      label: "任务",
-                      value: `${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
-                    },
-                    { label: "发起账号", value: detail.summary.initiatorActorId },
-                    {
-                      label: "上游任务",
-                      value: `${detail.summary.parentRunRef.reference.entityId} · ${detail.summary.parentRunRef.reference.versionId}`,
-                    },
-                    {
-                      label: "冻结输入",
-                      value: `${detail.summary.frozenInputRef.reference.entityId} · ${detail.summary.frozenInputRef.reference.versionId}`,
-                    },
-                  ]}
-                />
-                <div className="ag-btn-row">
-                  <Link
-                    className="ag-btn ag-btn--primary"
-                    to={projectPath(agentTaskDetailPath(taskRef))}
-                  >
-                    打开任务详情
-                    <Icon name="arrowRight" size={13} />
-                  </Link>
-                </div>
-              </>
-            )}
-          </AgentCard>
-
-          <AgentTaskContent
-            detail={detail}
-            detailHref={
-              taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef))
-            }
+          {/* 会话视图与停靠、任务详情是同一个组件：同一份任务事实，不各写一套。 */}
+          <AssistantSession
+            {...assistantSessionPropsV1({
+              detail,
+              failure,
+              origin: sessionOrigin,
+              detailHref:
+                taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef)),
+              onRetry: refreshNow,
+              onConfirmProposal: () => refreshNow(),
+            })}
           />
 
           <AgentCard title="可执行操作">

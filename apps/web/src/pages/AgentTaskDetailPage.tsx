@@ -8,22 +8,16 @@ import { useEffect, useMemo, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { Icon } from "../components/icons";
-import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, useProjectPath } from "../api/engineering";
-import { type AgentLaunchContextView, type AgentTaskDetailView } from "../api/agentAuditOperations";
+import { type AgentLaunchContextView } from "../api/agentAuditOperations";
 import { useAgentTask } from "../agent/AgentTaskProvider";
-import { AgentTaskContent } from "../agent/AgentTaskContent";
+import { AssistantSession, assistantSessionPropsV1 } from "../agent/AssistantSession";
 import {
   AGENT_TASK_TYPE_LABELS,
-  AGENT_TRIGGER_MODE_LABELS,
   AgentActionAvailabilityList,
-  AgentBudgetV2Summary,
   AgentCard,
   AgentEmpty,
-  AgentField,
-  AgentFields,
   AgentLaunchPanel,
-  TaskStatusChip,
 } from "../agent/agentShared";
 import "../agent/AgentDock.css";
 import "./AgentWorkbenchPage.css";
@@ -33,80 +27,6 @@ const label = (labels: Readonly<Record<string, string>>, value: string): string 
 
 const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
-const versionValue = (reference: {
-  readonly entityId: string;
-  readonly versionId: string;
-}): string => `${reference.entityId} · ${reference.versionId}`;
-
-const kindValue = (value: {
-  readonly kind: string;
-  readonly reference: { readonly entityId: string; readonly versionId: string };
-}): string => `${value.kind} ${versionValue(value.reference)}`;
-
-/** 任务概况与创建时固定的依据，业务信息直接呈现，编号和版本按需展开。 */
-function TaskEnvelope({ detail }: { readonly detail: AgentTaskDetailView }): ReactElement {
-  const { summary } = detail;
-  const ref = summary.agentTaskRef;
-  return (
-    <>
-      <AgentCard title="任务概况">
-        <AgentFields>
-          <AgentField label="任务类型">{label(AGENT_TASK_TYPE_LABELS, ref.taskType)}</AgentField>
-          <AgentField label="状态">
-            <TaskStatusChip status={summary.status} />
-          </AgentField>
-          <AgentField label="发起方式">
-            {label(AGENT_TRIGGER_MODE_LABELS, ref.triggerMode)}
-          </AgentField>
-          <AgentField label="创建时间">{timeLabel(summary.createdAt)}</AgentField>
-          <AgentField label="最近更新">{timeLabel(summary.updatedAt)}</AgentField>
-        </AgentFields>
-        <TechnicalDetails
-          items={[
-            { label: "任务", value: versionValue(ref.reference) },
-            { label: "发起账号", value: summary.initiatorActorId },
-            { label: "状态版本", value: String(summary.taskVersion) },
-          ]}
-        />
-      </AgentCard>
-
-      <AgentCard title="执行预算">
-        <AgentBudgetV2Summary budget={detail.budget} />
-        <TechnicalDetails
-          items={[
-            {
-              label: "模型循环次数",
-              value: String(detail.budget.ledger.used.modelInvocations),
-            },
-            {
-              label: "工具调用次数",
-              value: String(detail.budget.ledger.used.toolInvocations),
-            },
-          ]}
-        />
-      </AgentCard>
-
-      <AgentCard title="固定依据">
-        <p className="ag-note">
-          任务创建时已固定模型、提示模板、工具策略、预算与校验依据；展开编号与版本可核对原始引用。
-        </p>
-        <TechnicalDetails
-          items={[
-            { label: "上游任务", value: kindValue(summary.parentRunRef) },
-            { label: "冻结输入", value: kindValue(summary.frozenInputRef) },
-            { label: "模型部署", value: versionValue(ref.modelDeploymentRef) },
-            { label: "提示模板", value: versionValue(ref.promptTemplateRef) },
-            { label: "工具策略", value: versionValue(ref.toolPolicyRef) },
-            { label: "预算策略", value: versionValue(ref.budgetPolicyRef) },
-            { label: "结果类型", value: versionValue(ref.incrementSchemaRef) },
-            { label: "校验策略", value: versionValue(ref.validationPolicyRef) },
-          ]}
-        />
-      </AgentCard>
-    </>
-  );
-}
-
 export default function AgentTaskDetailPage(): ReactElement {
   const params = useParams<{ taskId: string }>();
   const [searchParams] = useSearchParams();
@@ -114,7 +34,8 @@ export default function AgentTaskDetailPage(): ReactElement {
   const projectPath = useProjectPath();
   const taskId = params.taskId ?? "";
   const taskVersion = searchParams.get("taskVersion") ?? "";
-  const { taskRef, detail, launchContext, openTask, refreshNow, loading, failure } = useAgentTask();
+  const { taskRef, detail, launchContext, openTask, refreshNow, loading, failure, sessionOrigin } =
+    useAgentTask();
 
   const located = useMemo(
     () =>
@@ -186,11 +107,15 @@ export default function AgentTaskDetailPage(): ReactElement {
           </AgentCard>
         ) : (
           <div className="agd-sections">
-            {currentDetail === undefined ? null : <TaskEnvelope detail={currentDetail} />}
-            <AgentTaskContent
-              detail={currentDetail}
-              failure={currentDetail === undefined ? failure : undefined}
-              onRetry={refreshNow}
+            {/* 会话视图与停靠、工作台是同一个组件：同一份任务事实，不各写一套。 */}
+            <AssistantSession
+              {...assistantSessionPropsV1({
+                detail: currentDetail,
+                failure: currentDetail === undefined ? failure : undefined,
+                origin: sessionOrigin,
+                onRetry: refreshNow,
+                onConfirmProposal: () => refreshNow(),
+              })}
             />
             {currentDetail === undefined ? null : (
               <AgentCard title="可执行操作">

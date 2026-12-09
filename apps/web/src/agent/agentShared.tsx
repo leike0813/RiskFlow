@@ -559,6 +559,8 @@ export function AgentProposalPanel({
         readonly expectedTargetVersion: VersionRef;
         readonly expectedEffect: string;
         readonly proposedAt: string;
+        /** 提案登记的外部副作用；确认卡据此明示写命令的实际影响。 */
+        readonly externalEffects?: readonly string[];
       }
     | undefined;
   readonly targetRefLabel?: string;
@@ -587,6 +589,11 @@ export function AgentProposalPanel({
       <AgentField label="预期效果">
         <span className="mono">{proposal.expectedEffect}</span>
       </AgentField>
+      {proposal.externalEffects === undefined || proposal.externalEffects.length === 0 ? null : (
+        <AgentField label="外部副作用">
+          <span className="mono">{proposal.externalEffects.join("；")}</span>
+        </AgentField>
+      )}
       <AgentField label="提出时间">
         <span className="mono">{proposal.proposedAt}</span>
       </AgentField>

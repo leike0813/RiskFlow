@@ -4,7 +4,7 @@
 }
 
 .view-disclosure[data-view-disclosure="full"],
-.view-disclosure[data-view-disclosure="full"] > div:not([hidden]) {
+.view-disclosure[data-view-disclosure="full"] > .view-disclosure-body:not([hidden]) {
   display: contents;
 }
 

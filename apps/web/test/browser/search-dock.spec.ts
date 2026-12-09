@@ -731,18 +731,16 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
       .click();
     const content = page.locator("[data-agent-task-content]");
     await expect(content).toBeVisible({ timeout: 60_000 });
-    const proposalDetails = content
-      .locator("details.technical-details")
-      .filter({ hasText: "提案编号" })
-      .first();
-    await expect(proposalDetails).toHaveCount(1, { timeout: 60_000 });
-    await openDetails(proposalDetails);
-    await expect(proposalDetails).toContainText(proposalEntityId);
-    const displayed = await proposalDetails.innerText();
+    // 待确认提案以独立确认卡呈现：目标对象、精确版本、预期效果与外部副作用。
+    const card = page.locator('[data-assistant-proposal-card="true"]');
+    await expect(card).toHaveCount(1, { timeout: 60_000 });
     // 页面给出的提案版本就是种子里登记的那个版本；后面确认后必须一字不差。
     const proposalVersion = fixture.waitingCommand.proposalRef.reference.versionId;
-    expect(displayed).toContain(proposalVersion);
-    await content.getByRole("button", { name: "确认执行", exact: true }).click();
+    await expect(card).toHaveAttribute("data-assistant-proposal-version", proposalVersion);
+    await expect(card).toContainText(proposalEntityId);
+    // 卡内只有该提案自身的确认与拒绝两个动作，没有第二个审批决定。
+    expect(await card.locator("[data-assistant-decision]").count()).toBe(2);
+    await card.getByRole("button", { name: "确认执行", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "确认执行助手提案", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "确认执行助手提案", exact: true })).toHaveCount(

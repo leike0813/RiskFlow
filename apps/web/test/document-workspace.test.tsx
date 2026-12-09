@@ -20,13 +20,18 @@ import {
 import { documentTypeOptions } from "../src/pages/SourceIngestionReview";
 import { DocumentLibraryPane } from "../src/pages/documents/DocumentLibraryPane";
 import { DocumentReaderPane } from "../src/pages/documents/DocumentReaderPane";
-import {
+import MaterialLibraryPage, {
   MaterialAdoptionListPane,
   MaterialAdoptionSummary,
+  LIBRARY_PARTITION_PARAM_V1,
+  libraryPartitionFromSearchV1,
   materialAdoptionRevision,
   materialSelectionAfterPage,
   prepareMaterialAdoptionWithdrawal,
 } from "../src/pages/MaterialLibraryPage";
+import { MemoryRouter } from "react-router-dom";
+import { EngineeringProvider, engineeringContextValueFrom } from "../src/api/engineering.js";
+import { SessionProvider, type SessionContextValue } from "../src/api/session.js";
 import type { ProjectMaterialAdoptionV1 } from "@riskflow/contracts/materials";
 
 const item = (
@@ -500,5 +505,79 @@ describe("工程采用读取、历史与撤回", () => {
     expect(markup).toContain("<details");
     expect(markup).toContain("release-1@v2");
     expect(markup).toContain("历史名称未记录");
+  });
+});
+
+describe("资料库分区", () => {
+  const metadata = {
+    schemaVersion: "1" as const,
+    sessionRef: { entityId: "session-1", versionId: "v1" },
+    accountRef: { entityId: "account-1", versionId: "v1" },
+    passwordChangeRequired: false,
+    restricted: false,
+    expiresAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  const librarySession: SessionContextValue = {
+    state: { kind: "authenticated", metadata },
+    login: async () => false,
+    changePassword: async () => false,
+    logout: async () => false,
+    retryRestore: () => undefined,
+    metadata,
+  };
+
+  /** 资料库承载的统一渲染：路由、工程上下文与会话按生产接线给出。 */
+  const renderLibrary = (search: string, projectId: string | null): string =>
+    renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/materials${search}`]}>
+        <SessionProvider value={librarySession}>
+          <EngineeringProvider
+            value={engineeringContextValueFrom(
+              { revision: 1, projectId, spatialScopeRef: null, processNodeId: null },
+              () => undefined,
+            )}
+          >
+            <MaterialLibraryPage />
+          </EngineeringProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+  const hookValues = (html: string, hook: string): string[] =>
+    (html.match(new RegExp(hook + '="([^"]*)"', "g")) ?? []).map((match) =>
+      match.slice(hook.length + 2, -1),
+    );
+
+  it("分区是页面内视图状态：默认落在公共资料库，不占用范围参数", () => {
+    expect(LIBRARY_PARTITION_PARAM_V1).toBe("partition");
+    expect(libraryPartitionFromSearchV1("")).toBe("public");
+    expect(libraryPartitionFromSearchV1("?category=standard")).toBe("public");
+    expect(libraryPartitionFromSearchV1("?partition=public")).toBe("public");
+    expect(libraryPartitionFromSearchV1("?partition=engineering")).toBe("engineering");
+    // 分区参数与范围三元组参数互不占用。
+    expect(libraryPartitionFromSearchV1("?partition=engineering&scopeRef=scope-1@2")).toBe(
+      "engineering",
+    );
+  });
+
+  it("公共资料库分区只读呈现：没有维护资格时不渲染任何写入口", () => {
+    const html = renderLibrary("", null);
+    expect(html).toContain('data-library-partition="public"');
+    expect(hookValues(html, "data-library-entry")).toEqual([]);
+  });
+
+  it("工程资料库分区按当前工程读取，未选择工程时停在真实空态", () => {
+    const html = renderLibrary("?partition=engineering", null);
+    expect(html).toContain('data-library-partition="engineering"');
+    expect(html).not.toContain('data-library-partition="public"');
+    // 未选工程是空态与引导，不回退到公共资料。
+    expect(html).toContain('data-page-state="idle"');
+  });
+
+  it("两个分区各自只读自己的作用域：工程分区不渲染公共资料目录", () => {
+    const html = renderLibrary("?partition=engineering", "project-1");
+    expect(html).toContain('data-library-partition="engineering"');
+    expect(html).not.toContain('aria-label="资料导航"');
   });
 });

@@ -19,7 +19,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { UNSAFE_LocationContext } from "react-router-dom";
 
+import { selectorFromSearch } from "../api/context.js";
 import {
   agentReadFailureOf,
   readAgentCandidateValidation,
@@ -38,6 +40,7 @@ import {
   type AgentTaskRefView,
   type KindRef,
 } from "../api/agentAuditOperations";
+import { sessionOriginNextV1, type SessionOriginV1 } from "./sessionOrigin";
 
 /** 单在途刷新的节拍；慢读期间不会堆积请求。 */
 export const AGENT_TASK_REFRESH_INTERVAL_MS_V1 = 5_000;
@@ -87,6 +90,11 @@ export interface AgentTaskContextValue extends AgentTaskSnapshot {
     panel: { readonly key: string; readonly content: ReactNode } | undefined,
   ) => void;
   readonly allowed: boolean;
+  /**
+   * 会话级原位置：进入助手会话前的业务位置。
+   * 随工程切换与注销清空；没有原位置时视图不渲染返回入口。
+   */
+  readonly sessionOrigin?: SessionOriginV1;
   /** 四段页事实：与目录/详情同一份刷新，不另发轮询。 */
   readonly actionPage: AgentSegmentState<AgentActionEntryView>;
   readonly candidatePage: AgentSegmentState<AgentCandidateEntryView>;
@@ -180,6 +188,23 @@ export function AgentTaskProvider(props: {
 }): ReactElement {
   const allowed = props.allowed !== false;
   const [snapshot, setSnapshot] = useState<AgentTaskSnapshot>(EMPTY_SNAPSHOT);
+  // 会话级原位置：与本 Provider 同生命周期。位置取自路由，不写 WebContextV1，
+  // 也不在服务端任务上伪造锚点字段。
+  const location = useContext(UNSAFE_LocationContext);
+  const locationPathname = location?.location.pathname ?? "";
+  const locationSearch = location?.location.search ?? "";
+  const locationHash = location?.location.hash ?? "";
+  const locationProjectId = selectorFromSearch(locationSearch).projectId;
+  const [sessionOrigin, setSessionOrigin] = useState<SessionOriginV1 | undefined>(undefined);
+  useEffect(() => {
+    setSessionOrigin((current) =>
+      sessionOriginNextV1(
+        current,
+        { pathname: locationPathname, search: locationSearch, hash: locationHash },
+        locationProjectId,
+      ),
+    );
+  }, [locationPathname, locationSearch, locationHash, locationProjectId]);
   const [compilationPanel, setCompilationPanel] = useState<{ key: string; content: ReactNode }>();
   useEffect(() => setCompilationPanel(undefined), [props.projectId, allowed]);
   const [filters, setFiltersState] = useState<AgentTaskFilters>({});
@@ -535,6 +560,7 @@ export function AgentTaskProvider(props: {
       ...(compilationPanel ? { compilationPanel } : {}),
       setCompilationPanel,
       allowed,
+      ...(sessionOrigin === undefined ? {} : { sessionOrigin }),
       actionPage,
       candidatePage,
       validationPage,
@@ -621,6 +647,7 @@ export function AgentTaskProvider(props: {
     [
       allowed,
       snapshot,
+      sessionOrigin,
       compilationPanel,
       actionPage,
       candidatePage,

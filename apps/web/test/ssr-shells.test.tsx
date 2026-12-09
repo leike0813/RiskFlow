@@ -670,7 +670,13 @@ describe("停靠区 Agent 内容槽", () => {
   const renderDock = (view: AgentDockViewV1): string =>
     renderToStaticMarkup(
       <MemoryRouter>
-        <AgentDockContent view={view} projectPath={(path) => path} onSelectTask={() => undefined} />
+        <AgentDockContent
+          view={view}
+          projectPath={(path) => path}
+          onSelectTask={() => undefined}
+          onConfirmProposal={() => undefined}
+          onRetry={() => undefined}
+        />
       </MemoryRouter>,
     );
 
@@ -865,6 +871,8 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         view={dockView}
         projectPath={(path) => path}
         onSelectTask={() => undefined}
+        onConfirmProposal={() => undefined}
+        onRetry={() => undefined}
       />,
     );
     const workbench = withProviders(<AgentWorkbenchPage />);
@@ -881,11 +889,13 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         view={dockView}
         projectPath={(path) => path}
         onSelectTask={() => undefined}
+        onConfirmProposal={() => undefined}
+        onRetry={() => undefined}
       />,
     );
-    // 四段事实各自一个分区标记：行动／候选／预算／结果。
+    // 四段事实各自一个分区标记：结果留在首屏，行动／候选／预算进入折叠区。
     const segments = [...dock.matchAll(/data-agent-segment="([^"]+)"/g)].map((match) => match[1]);
-    expect(segments).toEqual(["actions", "candidates", "budget", "result"]);
+    expect(segments).toEqual(["result", "actions", "candidates", "budget"]);
     // 分页段各有自己的续读控件；没有下一游标时是禁用态，而不是藏起来。
     expect(dock).toContain('data-agent-segment-continue="actions"');
     expect(dock).toContain('data-agent-segment-continue="candidates"');
@@ -919,6 +929,8 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         view={{ ...dockView, detail: factDetail }}
         projectPath={(path) => path}
         onSelectTask={() => undefined}
+        onConfirmProposal={() => undefined}
+        onRetry={() => undefined}
       />,
     );
     expect(partial.match(/<textarea/g)).toHaveLength(1);
@@ -940,6 +952,8 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         }}
         projectPath={(path) => path}
         onSelectTask={() => undefined}
+        onConfirmProposal={() => undefined}
+        onRetry={() => undefined}
       />,
     );
     expect(review).toContain("/review/fact-review?version=v2");

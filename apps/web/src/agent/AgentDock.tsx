@@ -5,23 +5,23 @@ import { Icon } from "../components/icons";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useProjectPath } from "../api/engineering";
 import type {
+  AgentReadFailureView,
   AgentTaskDetailView,
   AgentTaskListView,
   AgentTaskRefView,
 } from "../api/agentAuditOperations";
 import type { AgentContributionV1 } from "../shell/dock/RightDock";
 import { useAgentTask, useAgentTaskOptional } from "./AgentTaskProvider";
-import { AgentTaskContent } from "./AgentTaskContent";
+import { AssistantSession, assistantSessionPropsV1 } from "./AssistantSession";
 import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
   AgentActionAvailabilityList,
   AgentEmpty,
-  AgentField,
-  AgentFields,
   TaskStatusChip,
   agentTaskDetailPath,
 } from "./agentShared";
+import type { SessionOriginV1 } from "./sessionOrigin";
 import "./AgentDock.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
@@ -40,6 +40,8 @@ export type AgentDockViewV1 = Readonly<{
   detail: AgentTaskDetailView | undefined;
   loading: boolean;
   error: string | undefined;
+  /** 同一失败的真实技术映射：码、可重试性与诊断引用。 */
+  failure?: AgentReadFailureView | undefined;
 }>;
 
 /**
@@ -53,10 +55,19 @@ export function AgentDockContent({
   view,
   projectPath,
   onSelectTask,
+  origin,
+  onConfirmProposal,
+  onRetry,
 }: {
   readonly view: AgentDockViewV1;
   readonly projectPath: (path: string) => string;
   readonly onSelectTask: (taskRef: AgentTaskRefView) => void;
+  /** 会话级原位置：停靠与全屏共享同一份，不另存一份。 */
+  readonly origin?: SessionOriginV1 | undefined;
+  /** 提案决定提交后刷新同一份共享任务事实。 */
+  readonly onConfirmProposal: () => void;
+  /** 读取失败后的重试入口。 */
+  readonly onRetry: () => void;
 }): ReactNode {
   const { list, taskRef, detail, loading } = view;
   const failure = failureText(view.error);
@@ -127,50 +138,17 @@ export function AgentDockContent({
   return (
     <>
       <div className="agent-dock-body">
-        <section className="ag-card ag-task-summary" aria-label="当前任务摘要">
-          <div className="ag-task-summary-main">
-            <p className="ag-task-summary-id">
-              <span>{label(AGENT_TASK_TYPE_LABELS, taskRef.taskType)}</span>
-              <TaskStatusChip status={detail.summary.status} />
-            </p>
-            <p className="ag-task-summary-meta">
-              {label(AGENT_TRIGGER_MODE_LABELS, taskRef.triggerMode)} · 创建于{" "}
-              {timeLabel(detail.summary.createdAt)}
-            </p>
-            <TechnicalDetails
-              items={[
-                {
-                  label: "任务",
-                  value: `${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
-                },
-              ]}
-            />
-          </div>
-        </section>
-
-        <section className="ag-card" aria-label="任务上下文">
-          <h3 className="ag-card-title">任务时间</h3>
-          <AgentFields>
-            <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
-            <AgentField label="最近更新">{timeLabel(detail.summary.updatedAt)}</AgentField>
-          </AgentFields>
-          <TechnicalDetails
-            items={[
-              { label: "发起账号", value: detail.summary.initiatorActorId },
-              {
-                label: "上游任务",
-                value: `${detail.summary.parentRunRef.reference.entityId} · ${detail.summary.parentRunRef.reference.versionId}`,
-              },
-              {
-                label: "冻结输入",
-                value: `${detail.summary.frozenInputRef.reference.entityId} · ${detail.summary.frozenInputRef.reference.versionId}`,
-              },
-            ]}
-          />
-        </section>
-
-        {/* 四段事实与工作台、任务详情是同一份正文组件，不是停靠栏的复制品。 */}
-        <AgentTaskContent detail={detail} detailHref={projectPath(agentTaskDetailPath(taskRef))} />
+        {/* 会话视图与工作台、任务详情是同一个组件，不是停靠栏的复制品。 */}
+        <AssistantSession
+          {...assistantSessionPropsV1({
+            detail,
+            failure: view.failure,
+            origin,
+            detailHref: projectPath(agentTaskDetailPath(taskRef)),
+            onRetry,
+            onConfirmProposal: () => onConfirmProposal(),
+          })}
+        />
 
         <section className="ag-card" aria-label="可执行操作">
           <h3 className="ag-card-title">可执行操作</h3>
@@ -191,15 +169,29 @@ export function AgentDockContent({
 
 /** 把共享任务事实接进内容槽；切工程与注销由 Provider 负责清空。 */
 export function AgentDock(): ReactNode {
-  const { list, taskRef, detail, loading, error, openTask, compilationPanel } = useAgentTask();
+  const {
+    list,
+    taskRef,
+    detail,
+    loading,
+    error,
+    failure,
+    openTask,
+    compilationPanel,
+    sessionOrigin,
+    refreshNow,
+  } = useAgentTask();
   const projectPath = useProjectPath();
   return (
     <>
       {compilationPanel?.content}
       <AgentDockContent
-        view={{ list, taskRef, detail, loading, error }}
+        view={{ list, taskRef, detail, loading, error, failure }}
         projectPath={projectPath}
         onSelectTask={openTask}
+        origin={sessionOrigin}
+        onConfirmProposal={refreshNow}
+        onRetry={refreshNow}
       />
     </>
   );

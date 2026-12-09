@@ -1449,6 +1449,30 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   expect(new URL(page.url()).pathname).toBe("/projects/documents");
 });
 
+test("资料库按工程资料与公共资料分区呈现，分区切换只改视图状态", async ({ page }) => {
+  await login(page, server.operatorLogin, `/materials?project=${server.projectId}`);
+  const writes = [];
+  const capture = (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.includes("/commands"))
+      writes.push(request.url());
+  };
+  page.on("request", capture);
+  // 默认落在公共资料库分区。
+  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
+  const partitionSwitch = page.locator('[data-library-partition-switch="true"]');
+  await partitionSwitch.getByText("工程资料库", { exact: true }).click();
+  await expect(page.locator('[data-library-partition="engineering"]')).toHaveCount(1);
+  // 两个分区互不拼接：工程分区不呈现公共资料目录。
+  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("partition")).toBe("engineering");
+  // 分区切换只发生读面读取，没有任何写命令。
+  expect(writes).toHaveLength(0);
+  await partitionSwitch.getByText("公共资料库", { exact: true }).click();
+  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
+  expect(writes).toHaveLength(0);
+  page.off("request", capture);
+});
+
 test("公共资料稀疏搜索的空窗口仍可翻页，修改条件回到首窗", async ({ page }) => {
   await login(
     page,
@@ -1578,7 +1602,8 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
     "/materials?category=standard",
     server.administratorPassword,
   );
-  await expect(page.getByRole("heading", { name: "公共资料", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料库", exact: true })).toBeVisible();
+  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
   const fileName = `public-standard-${Date.now().toString(36)}.txt`;
   const content = `合成公共规范资料 ${fileName}，待甲方复核。`;
   const writes = [];

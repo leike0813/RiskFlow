@@ -590,7 +590,6 @@ export function AgentTaskContent({
     selectCandidateVersion,
     refreshNow,
   } = useAgentTask();
-  const scope = useProjectConfirmationScope();
 
   if (detail === undefined) {
     return (
@@ -621,11 +620,8 @@ export function AgentTaskContent({
     );
   }
 
-  const { summary, budget, currentProposal, resultRef, safeError } = detail;
+  const { summary, budget, resultRef, safeError } = detail;
   const ref = summary.agentTaskRef;
-  const confirmationAvailability = detail.actions.find(
-    (action) => action.branch === "agent-task.confirm-command",
-  )?.availability;
   const usageRows = [
     {
       label: "模型调用",
@@ -706,11 +702,59 @@ export function AgentTaskContent({
       {summary.agentTaskRef.taskType === "rule-fact-extraction" ? (
         <RuleFactTaskActions detail={detail} refresh={refreshNow} />
       ) : null}
-      <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined}>
+      <AgentCard title="处理结果">
+        <section
+          className="agent-segment"
+          data-agent-segment="result"
+          data-agent-result={safeError === undefined ? "result" : "failed"}
+          data-agent-failure={safeError?.code}
+          aria-label="处理结果"
+        >
+          {safeError !== undefined ? (
+            <AgentFields>
+              <AgentField label="失败原因">
+                {label(AGENT_ERROR_CODE_LABELS, safeError.code)}
+              </AgentField>
+              <AgentField label="是否可重试">
+                {safeError.retryable ? "可重试" : "不可重试"}
+              </AgentField>
+              <AgentField label="发生时间">{timeLabel(safeError.occurredAt)}</AgentField>
+            </AgentFields>
+          ) : resultRef !== undefined ? (
+            <p className="ag-note">已生成正式结果。</p>
+          ) : (
+            <AgentEmpty>本次任务尚未产生处理结果。</AgentEmpty>
+          )}
+          {safeError === undefined ? null : (
+            <TechnicalDetails
+              items={[
+                { label: "失败原因", value: safeError.code },
+                { label: "失败类别", value: safeError.category },
+                { label: "失败阶段", value: safeError.stage },
+              ]}
+            />
+          )}
+          {resultRef === undefined ? null : (
+            <TechnicalDetails items={[{ label: "正式结果", value: kindRefValue(resultRef) }]} />
+          )}
+          {detailHref === undefined ? null : (
+            <div className="ag-btn-row">
+              <Link className="ag-btn" to={detailHref}>
+                查看任务详情
+              </Link>
+            </div>
+          )}
+          <p className="ag-note">
+            失败详情与模型输出留在受保护工件里；此处只呈现结构化失败说明与可核对引用。
+          </p>
+        </section>
+      </AgentCard>
+      <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined} collapsible>
         <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
           <section
             className="agent-segment"
             data-agent-segment="actions"
+            data-assistant-region="actions"
             aria-label="已登记处理步骤"
             aria-busy={actionPage.loading}
           >
@@ -733,11 +777,13 @@ export function AgentTaskContent({
       <ViewDisclosure
         title="处理建议与规则校验"
         required={candidatePage.failure !== undefined || validationPage.failure !== undefined}
+        collapsible
       >
         <AgentCard title="处理建议与规则校验">
           <section
             className="agent-segment"
             data-agent-segment="candidates"
+            data-assistant-region="candidates"
             aria-label="处理建议"
             aria-busy={candidatePage.loading}
           >
@@ -762,6 +808,7 @@ export function AgentTaskContent({
           <section
             className="agent-segment ag-subsection"
             data-agent-validation-section="true"
+            data-assistant-region="validation"
             aria-label="逐项确定性校验"
             aria-busy={validationPage.loading}
           >
@@ -800,203 +847,63 @@ export function AgentTaskContent({
           </section>
         </AgentCard>
       </ViewDisclosure>
-      <AgentCard title="模型用量" extra={<span className="ag-muted">上限 / 已用 / 已预留</span>}>
-        <section className="agent-segment" data-agent-segment="budget" aria-label="模型用量">
-          <div className="ag-table-wrap">
-            <table className="ag-table">
-              <thead>
-                <tr>
-                  <th>用量项</th>
-                  <th>上限</th>
-                  <th>已用</th>
-                  <th>已预留</th>
-                </tr>
-              </thead>
-              <tbody>
-                {usageRows.map((row) => (
-                  <tr key={row.label}>
-                    <td>{row.label}</td>
-                    <td className="mono">{row.limit ?? "不限"}</td>
-                    <td className="mono">{row.used}</td>
-                    <td className="mono">{row.reserved}</td>
+      <ViewDisclosure title="模型用量" collapsible>
+        <AgentCard title="模型用量" extra={<span className="ag-muted">上限 / 已用 / 已预留</span>}>
+          <section
+            className="agent-segment"
+            data-agent-segment="budget"
+            data-assistant-region="budget"
+            aria-label="模型用量"
+          >
+            <div className="ag-table-wrap">
+              <table className="ag-table">
+                <thead>
+                  <tr>
+                    <th>用量项</th>
+                    <th>上限</th>
+                    <th>已用</th>
+                    <th>已预留</th>
                   </tr>
-                ))}
-                <tr>
-                  <td>当前并发</td>
-                  <td className="mono">{budget.policy.maxConcurrentActions}</td>
-                  <td className="mono">{budget.ledger.currentConcurrency}</td>
-                  <td className="mono">—</td>
-                </tr>
-                <tr>
-                  <td>已用时长</td>
-                  <td className="mono">{budget.policy.maxWallClockMs} 毫秒</td>
-                  <td className="mono">{budget.ledger.activeWallClockMs} 毫秒</td>
-                  <td className="mono">—</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="ag-note">
-            用量上限在任务创建时固定，由系统强制执行；任务用满上限即结束，页面不提供放宽入口。
-          </p>
-          <TechnicalDetails
-            items={[
-              { label: "用量策略", value: versionValue(ref.budgetPolicyRef) },
-              {
-                label: "用量台账",
-                value: `第 ${budget.ledger.ledgerVersion} 版 · ${timeLabel(budget.ledger.changedAt)}`,
-              },
-            ]}
-          />
-        </section>
-      </AgentCard>
-
-      <AgentCard title="处理结果">
-        <section className="agent-segment" data-agent-segment="result" aria-label="处理结果">
-          {safeError !== undefined ? (
-            <AgentFields>
-              <AgentField label="失败原因">
-                {label(AGENT_ERROR_CODE_LABELS, safeError.code)}
-              </AgentField>
-              <AgentField label="是否可重试">
-                {safeError.retryable ? "可重试" : "不可重试"}
-              </AgentField>
-              <AgentField label="发生时间">{timeLabel(safeError.occurredAt)}</AgentField>
-            </AgentFields>
-          ) : resultRef !== undefined ? (
-            <p className="ag-note">已生成正式结果。</p>
-          ) : (
-            <AgentEmpty>本次任务尚未产生处理结果。</AgentEmpty>
-          )}
-          {safeError === undefined ? null : (
+                </thead>
+                <tbody>
+                  {usageRows.map((row) => (
+                    <tr key={row.label}>
+                      <td>{row.label}</td>
+                      <td className="mono">{row.limit ?? "不限"}</td>
+                      <td className="mono">{row.used}</td>
+                      <td className="mono">{row.reserved}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td>当前并发</td>
+                    <td className="mono">{budget.policy.maxConcurrentActions}</td>
+                    <td className="mono">{budget.ledger.currentConcurrency}</td>
+                    <td className="mono">—</td>
+                  </tr>
+                  <tr>
+                    <td>已用时长</td>
+                    <td className="mono">{budget.policy.maxWallClockMs} 毫秒</td>
+                    <td className="mono">{budget.ledger.activeWallClockMs} 毫秒</td>
+                    <td className="mono">—</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="ag-note">
+              用量上限在任务创建时固定，由系统强制执行；任务用满上限即结束，页面不提供放宽入口。
+            </p>
             <TechnicalDetails
               items={[
-                { label: "失败原因", value: safeError.code },
-                { label: "失败类别", value: safeError.category },
-                { label: "失败阶段", value: safeError.stage },
-              ]}
-            />
-          )}
-          {resultRef === undefined ? null : (
-            <TechnicalDetails items={[{ label: "正式结果", value: kindRefValue(resultRef) }]} />
-          )}
-          {currentProposal === undefined ? null : (
-            <AgentFields>
-              <AgentField label="预期效果">{currentProposal.expectedEffect}</AgentField>
-              <AgentField label="提出时间">{timeLabel(currentProposal.proposedAt)}</AgentField>
-            </AgentFields>
-          )}
-          {currentProposal === undefined ? null : (
-            <TechnicalDetails
-              items={[
+                { label: "用量策略", value: versionValue(ref.budgetPolicyRef) },
                 {
-                  label: "提案编号",
-                  value: kindRefValue(currentProposal.commandProposalRef),
-                },
-                { label: "目标对象", value: kindRefValue(currentProposal.targetRef) },
-                {
-                  label: "目标版本",
-                  value: versionValue(currentProposal.expectedTargetVersion),
+                  label: "用量台账",
+                  value: `第 ${budget.ledger.ledgerVersion} 版 · ${timeLabel(budget.ledger.changedAt)}`,
                 },
               ]}
             />
-          )}
-          {currentProposal === undefined ? null : (
-            <div className="ag-btn-row" data-agent-proposal-decisions="true">
-              {(
-                [
-                  ["confirmed", "确认执行"],
-                  ["rejected", "拒绝提案"],
-                ] as const
-              ).map(([confirmation, label]) => (
-                <ConfirmButton<PreparedCommandV1>
-                  key={confirmation}
-                  label={label}
-                  availability={availabilityFromBusiness(
-                    confirmationAvailability === "allowed" ||
-                      confirmationAvailability === "hidden" ||
-                      confirmationAvailability === "business-unavailable"
-                      ? confirmationAvailability
-                      : "denied",
-                    { kind: "business", capability: "agent-task.confirm" },
-                  )}
-                  requiredPermission={{ kind: "business", capability: "agent-task.confirm" }}
-                  scope={scope}
-                  intentRevision={`${ref.reference.entityId}:${detail.summary.taskVersion}:${currentProposal.commandProposalRef.reference.versionId}`}
-                  createPlan={() => {
-                    if (scope === undefined || scope.kind !== "project")
-                      throw clientError("CONTRACT_INVALID");
-                    const request = prepareCommand({
-                      projectId: scope.projectId,
-                      branch: "agent-task.confirm-command",
-                      payload: {
-                        agentTaskRef: ref,
-                        commandProposalRef: currentProposal.commandProposalRef,
-                        confirmation,
-                      },
-                    });
-                    return {
-                      confirmationId: `confirm-${request.envelope.commandId}`,
-                      operationId: request.branch,
-                      scope,
-                      targets: [asContractReference(currentProposal.targetRef)],
-                      inputVersions: [
-                        ref.reference,
-                        currentProposal.commandProposalRef.reference,
-                        currentProposal.expectedTargetVersion,
-                      ],
-                      expectedFacts: [
-                        confirmation === "confirmed"
-                          ? currentProposal.expectedEffect
-                          : "command-proposal-rejected",
-                      ],
-                      externalEffects:
-                        confirmation === "confirmed" ? currentProposal.externalEffects : [],
-                      impact: confirmation === "confirmed" ? "high" : "standard",
-                      summary: {
-                        action: confirmation === "confirmed" ? "确认执行助手提案" : "拒绝助手提案",
-                        target: kindRefValue(currentProposal.targetRef),
-                        impact:
-                          confirmation === "confirmed"
-                            ? currentProposal.externalEffects.join("；") ||
-                              currentProposal.expectedEffect
-                            : "拒绝后不产生任何正式结果",
-                      },
-                      commandId: request.envelope.commandId,
-                      idempotencyKey: request.envelope.idempotencyKey,
-                      request,
-                    };
-                  }}
-                  submit={async (plan) => {
-                    const result = unwrapQueryResult(await sendPreparedCommand(plan.request));
-                    if (
-                      typeof result !== "object" ||
-                      result === null ||
-                      !("commandProposalRef" in result)
-                    )
-                      throw clientError("CONTRACT_INVALID");
-                    return {
-                      kind: "reference",
-                      resultRef: asContractReference(result.commandProposalRef),
-                    };
-                  }}
-                  onSucceeded={refreshNow}
-                />
-              ))}
-            </div>
-          )}
-          {detailHref === undefined ? null : (
-            <div className="ag-btn-row">
-              <Link className="ag-btn" to={detailHref}>
-                查看任务详情
-              </Link>
-            </div>
-          )}
-          <p className="ag-note">
-            失败详情与模型输出留在受保护工件里；此处只呈现结构化失败说明与可核对引用。
-          </p>
-        </section>
-      </AgentCard>
+          </section>
+        </AgentCard>
+      </ViewDisclosure>
     </div>
   );
 }

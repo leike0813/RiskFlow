@@ -1,12 +1,13 @@
 import { randomId } from "../shared/randomId.js";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Button, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Button, Drawer, Empty, Input, Modal, Segmented, Select, Space, Tabs, Tag } from "antd";
 import {
   SOURCE_IMPORT_LIMITS_V1,
   type MaterialImportCommandV1,
   type MaterialImportBatchV1,
   type SourceDocumentBlockV1,
+  type SourceDocumentLibraryItemV1,
 } from "@riskflow/contracts/engineering-workspace";
 import type {
   MaterialCatalogEntryV1,
@@ -43,7 +44,9 @@ import {
   sourceFileIssueV1,
   sourceFileMediaTypeV1,
 } from "../api/sourceUpload";
-import { useEngineering } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { readSourceDocument } from "../api/documentWorkspace";
+import { PageStateView } from "../components/PageStateView";
 import {
   listWorkspaceSpatialScopes,
   readEngineeringWorkspaceContext,
@@ -58,7 +61,10 @@ import {
 import type { CommandConfirmationPlanV1, CommandConfirmationScopeV1 } from "../shared/confirmation";
 import { SystemReadView, useSystemRead } from "./ops/opsShared";
 import { SourceDocumentContent } from "./SourceDocumentContent";
-import { DocumentLibraryPane } from "./documents/DocumentLibraryPane";
+import {
+  DocumentLibraryPane,
+  type DocumentLibraryItemViewV1,
+} from "./documents/DocumentLibraryPane";
 import { DocumentReaderPane } from "./documents/DocumentReaderPane";
 import { documentTypeOptions } from "./SourceIngestionReview";
 import "./DocumentWorkspace.css";
@@ -325,7 +331,53 @@ export function MaterialAdoptionListPane({
   );
 }
 
+// ------------------------------------------------------------------ 资料库分区
+
+/** 资料库分区参数：只表达页面内视图状态，不写范围上下文。 */
+export const LIBRARY_PARTITION_PARAM_V1 = "partition";
+
+export type LibraryPartitionV1 = "engineering" | "public";
+
+/**
+ * 分区选择：默认落在公共资料库分区，旧地址与既有深链继续由该分区承接。
+ * 分区不是业务范围，因此不写 `WebContextV1`，页面内也不新增范围选择器。
+ */
+export const libraryPartitionFromSearchV1 = (search: string): LibraryPartitionV1 =>
+  new URLSearchParams(search).get(LIBRARY_PARTITION_PARAM_V1) === "engineering"
+    ? "engineering"
+    : "public";
+
+/** 分区切换：只改视图状态，不产生写命令，也不改写工程上下文。 */
+function PartitionSwitch({ partition }: { readonly partition: LibraryPartitionV1 }) {
+  const [, setParams] = useSearchParams();
+  return (
+    <div data-library-partition-switch="true">
+      <Segmented
+        aria-label="资料库分区"
+        value={partition}
+        options={[
+          { value: "engineering", label: "工程资料库" },
+          { value: "public", label: "公共资料库" },
+        ]}
+        onChange={(value) =>
+          setParams((current) => {
+            const next = new URLSearchParams(current);
+            next.set(LIBRARY_PARTITION_PARAM_V1, String(value));
+            return next;
+          })
+        }
+      />
+    </div>
+  );
+}
+
 export default function MaterialLibraryPage() {
+  const [params] = useSearchParams();
+  const partition = libraryPartitionFromSearchV1(params.toString());
+  return partition === "engineering" ? <EngineeringLibraryPartition /> : <PublicLibraryPartition />;
+}
+
+function PublicLibraryPartition() {
   const [params, setParams] = useSearchParams();
   const sessionScope = useSystemConfirmationScope();
   const maintenance = useSystemRead(
@@ -740,66 +792,76 @@ export default function MaterialLibraryPage() {
       request,
     };
   };
-  const action = (label: string, makeCommand: () => MaterialIntent, disabled = false) => (
-    <ConfirmButton
-      label={label}
-      requiredPermission={{ kind: "business", capability: "material-library.maintain" }}
-      availability={
-        !scope
-          ? { kind: "hidden" }
-          : disabled
-            ? { kind: "blocked", reasons: [{ code: "input-required" }] }
-            : { kind: "allowed" }
-      }
-      scope={scope}
-      intentRevision={JSON.stringify([
-        metadata,
-        visibility,
-        reason,
-        material?.item.revision,
-        tick,
-        intent,
-      ])}
-      createPlan={() => {
-        const command = makeCommand();
-        const confirmation = plan(command, command.command, label);
-        if (command.kind === "material" && command.command.action.kind === "publish") {
-          const access = command.command.action.visibility;
-          const audience =
-            access.kind === "library-shared"
-              ? "库内共享"
-              : `指定账号：${access.accountIds.join("、")}`;
-          return {
-            ...confirmation,
-            expectedFacts: [...confirmation.expectedFacts, audience],
-            summary: {
-              action: label,
-              target: material?.metadata.name ?? "公共资料",
-              impact: audience,
-            },
-          };
-        }
-        return confirmation;
-      }}
-      submit={async ({ request }) => {
-        const result =
-          request.kind === "import"
-            ? await sendMaterialImport(request.command)
-            : await sendMaterialCommand(request.command);
-        return "resultRef" in result
-          ? { kind: "reference", resultRef: result.resultRef }
-          : { kind: "command-result", result: { kind: result.kind } };
-      }}
-      onSucceeded={() => {
-        afterConfirmation.current = () => {
-          setIntent(undefined);
-          setShowMetadata(false);
-          refresh();
-        };
-      }}
-      onClosed={closeConfirmation}
-    />
-  );
+  /**
+   * 公共资料写入口：统一走既有维护能力位与隐藏式可用性。
+   * 没有维护资格时入口整体不渲染，也不透露受限资料的数量、名称或存在性。
+   */
+  const action = (
+    entryId: string,
+    label: string,
+    makeCommand: () => MaterialIntent,
+    disabled = false,
+  ) =>
+    scope === undefined ? null : (
+      <span data-library-entry={entryId}>
+        <ConfirmButton
+          label={label}
+          requiredPermission={{ kind: "business", capability: "material-library.maintain" }}
+          availability={
+            disabled
+              ? { kind: "blocked", reasons: [{ code: "input-required" }] }
+              : { kind: "allowed" }
+          }
+          scope={scope}
+          intentRevision={JSON.stringify([
+            metadata,
+            visibility,
+            reason,
+            material?.item.revision,
+            tick,
+            intent,
+          ])}
+          createPlan={() => {
+            const command = makeCommand();
+            const confirmation = plan(command, command.command, label);
+            if (command.kind === "material" && command.command.action.kind === "publish") {
+              const access = command.command.action.visibility;
+              const audience =
+                access.kind === "library-shared"
+                  ? "库内共享"
+                  : `指定账号：${access.accountIds.join("、")}`;
+              return {
+                ...confirmation,
+                expectedFacts: [...confirmation.expectedFacts, audience],
+                summary: {
+                  action: label,
+                  target: material?.metadata.name ?? "公共资料",
+                  impact: audience,
+                },
+              };
+            }
+            return confirmation;
+          }}
+          submit={async ({ request }) => {
+            const result =
+              request.kind === "import"
+                ? await sendMaterialImport(request.command)
+                : await sendMaterialCommand(request.command);
+            return "resultRef" in result
+              ? { kind: "reference", resultRef: result.resultRef }
+              : { kind: "command-result", result: { kind: result.kind } };
+          }}
+          onSucceeded={() => {
+            afterConfirmation.current = () => {
+              setIntent(undefined);
+              setShowMetadata(false);
+              refresh();
+            };
+          }}
+          onClosed={closeConfirmation}
+        />
+      </span>
+    );
   const blocks =
     content.state.kind === "ready" && content.state.value?.kind === "content"
       ? content.state.value
@@ -807,6 +869,7 @@ export default function MaterialLibraryPage() {
   return (
     <section
       className="dw-workspace"
+      data-library-partition="public"
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
@@ -814,8 +877,9 @@ export default function MaterialLibraryPage() {
       }}
     >
       <header className="dw-toolbar">
-        <h1>公共资料</h1>
+        <h1>资料库</h1>
         <Space wrap>
+          <PartitionSwitch partition="public" />
           <Select
             aria-label="资料分类"
             value={category}
@@ -830,6 +894,8 @@ export default function MaterialLibraryPage() {
             value={search}
             onChange={(event) => update({ search: event.target.value, cursor: undefined })}
           />
+        </Space>
+        <Space wrap>
           <Button
             onClick={() => {
               maintenance.reload();
@@ -851,8 +917,13 @@ export default function MaterialLibraryPage() {
           >
             工程已采用
           </Button>
+          {/* 写入口按资格呈现：没有维护资格时入口整体不渲染。 */}
+          {scope ? (
+            <Button data-library-entry="import" onClick={() => input.current?.click()}>
+              导入文件
+            </Button>
+          ) : null}
         </Space>
-        {scope && <Button onClick={() => input.current?.click()}>导入文件</Button>}
         <input
           ref={input}
           type="file"
@@ -957,7 +1028,7 @@ export default function MaterialLibraryPage() {
                           </p>
                         ))}
                         {batch.items.some((item) => item.status === "failed") &&
-                          action("重试失败项", () => ({
+                          action("retry", "重试失败项", () => ({
                             kind: "import",
                             command: prepareMaterialImport({
                               kind: "retry-items",
@@ -968,16 +1039,18 @@ export default function MaterialLibraryPage() {
                                 .map((item) => item.itemId),
                             }),
                           }))}
-                        {batch.items.some((item) => item.status === "draft" && !item.uploaded) && (
-                          <Button
-                            onClick={() => {
-                              setRecoveryBatch(batch);
-                              recoveryInput.current?.click();
-                            }}
-                          >
-                            恢复未上传文件
-                          </Button>
-                        )}
+                        {scope &&
+                          batch.items.some((item) => item.status === "draft" && !item.uploaded) && (
+                            <Button
+                              data-library-entry="restore"
+                              onClick={() => {
+                                setRecoveryBatch(batch);
+                                recoveryInput.current?.click();
+                              }}
+                            >
+                              恢复未上传文件
+                            </Button>
+                          )}
                       </section>
                     ))}
                   {value?.kind === "batches" && value.items.length === 0 && (
@@ -1066,31 +1139,35 @@ export default function MaterialLibraryPage() {
               <Button disabled={!material} onClick={() => setShowHistory(true)}>
                 解析历史
               </Button>
-              <Button
-                disabled={!scope || !material}
-                onClick={() => {
-                  if (material)
+              {scope && material ? (
+                <Button
+                  data-library-entry="reparse"
+                  onClick={() =>
                     setIntent({
                       kind: "import",
                       command: prepareMaterialImport({
                         kind: "parse-original",
                         originalRef: material.original.originalRef,
                       }),
-                    });
-                }}
-              >
-                重新解析
-              </Button>
-              <Button
-                disabled={!material || material.item.category !== "standard" || !selector.projectId}
-                onClick={() => {
-                  setScopeIds([]);
-                  setAdoptionScopes([]);
-                  setShowAdoption(true);
-                }}
-              >
-                采用到当前工程
-              </Button>
+                    })
+                  }
+                >
+                  重新解析
+                </Button>
+              ) : null}
+              {projectScope && material ? (
+                <Button
+                  data-library-entry="adopt"
+                  disabled={material.item.category !== "standard"}
+                  onClick={() => {
+                    setScopeIds([]);
+                    setAdoptionScopes([]);
+                    setShowAdoption(true);
+                  }}
+                >
+                  采用到当前工程
+                </Button>
+              ) : null}
             </>
           }
           view={view}
@@ -1279,91 +1356,95 @@ export default function MaterialLibraryPage() {
                             onChange={(event) => setWithdrawReason(event.target.value)}
                           />
                         </label>
-                        <ConfirmButton
-                          label="撤回采用"
-                          tone="danger"
-                          scope={projectScope}
-                          requiredPermission={{
-                            kind: "business",
-                            capability: "knowledge-modeling.govern",
-                          }}
-                          availability={
-                            projectScope && withdrawReason.trim()
-                              ? { kind: "allowed" }
-                              : { kind: "blocked", reasons: [{ code: "reason-required" }] }
-                          }
-                          intentRevision={JSON.stringify([
-                            selector.projectId,
-                            currentAdoption.adoptionId,
-                            currentAdoption.revision,
-                            withdrawReason,
-                            tick,
-                          ])}
-                          createPlan={() => {
-                            const command = prepareMaterialAdoptionWithdrawal(
-                              selector.projectId!,
-                              currentAdoption,
+                        <span data-library-entry="withdraw-adopt">
+                          <ConfirmButton
+                            label="撤回采用"
+                            tone="danger"
+                            scope={projectScope}
+                            requiredPermission={{
+                              kind: "business",
+                              capability: "knowledge-modeling.govern",
+                            }}
+                            availability={
+                              projectScope === undefined
+                                ? { kind: "hidden" }
+                                : withdrawReason.trim()
+                                  ? { kind: "allowed" }
+                                  : { kind: "blocked", reasons: [{ code: "reason-required" }] }
+                            }
+                            intentRevision={JSON.stringify([
+                              selector.projectId,
+                              currentAdoption.adoptionId,
+                              currentAdoption.revision,
                               withdrawReason,
-                            );
-                            if (!projectScope) throw new Error("SESSION_REQUIRED");
-                            return {
-                              confirmationId: `confirm-${command.commandId}`,
-                              operationId: "materials.command",
-                              scope: projectScope,
-                              targets: [
-                                {
-                                  kind: "material-adoption" as const,
-                                  reference: {
+                              tick,
+                            ])}
+                            createPlan={() => {
+                              const command = prepareMaterialAdoptionWithdrawal(
+                                selector.projectId!,
+                                currentAdoption,
+                                withdrawReason,
+                              );
+                              if (!projectScope) throw new Error("SESSION_REQUIRED");
+                              return {
+                                confirmationId: `confirm-${command.commandId}`,
+                                operationId: "materials.command",
+                                scope: projectScope,
+                                targets: [
+                                  {
+                                    kind: "material-adoption" as const,
+                                    reference: {
+                                      entityId: currentAdoption.adoptionId,
+                                      versionId: String(currentAdoption.revision),
+                                    },
+                                  },
+                                  currentAdoption.publicationRef,
+                                ],
+                                inputVersions: [
+                                  {
                                     entityId: currentAdoption.adoptionId,
                                     versionId: String(currentAdoption.revision),
                                   },
+                                ],
+                                expectedFacts: ["登记撤回采用修订"],
+                                summary: {
+                                  action: "撤回采用",
+                                  target: currentAdoption.adoptionId,
+                                  project: selector.projectId!,
+                                  impact: withdrawReason,
                                 },
-                                currentAdoption.publicationRef,
-                              ],
-                              inputVersions: [
-                                {
-                                  entityId: currentAdoption.adoptionId,
-                                  versionId: String(currentAdoption.revision),
-                                },
-                              ],
-                              expectedFacts: ["登记撤回采用修订"],
-                              summary: {
-                                action: "撤回采用",
-                                target: currentAdoption.adoptionId,
-                                project: selector.projectId!,
-                                impact: withdrawReason,
-                              },
-                              externalEffects: ["该工程使用此规范的新依据需另行确认"],
-                              impact: "standard",
-                              commandId: command.commandId,
-                              idempotencyKey: command.idempotencyKey,
-                              request: command,
-                            };
-                          }}
-                          submit={async ({
-                            request,
-                          }: CommandConfirmationPlanV1<ProjectMaterialAdoptionCommandV1>) => {
-                            const result = await sendMaterialAdoptionCommand(
-                              selector.projectId!,
+                                externalEffects: ["该工程使用此规范的新依据需另行确认"],
+                                impact: "standard",
+                                commandId: command.commandId,
+                                idempotencyKey: command.idempotencyKey,
+                                request: command,
+                              };
+                            }}
+                            submit={async ({
                               request,
-                            );
-                            return { kind: "reference", resultRef: result.resultRef };
-                          }}
-                          onSucceeded={(result) => {
-                            afterConfirmation.current = () => {
-                              if (
-                                result.kind === "reference" &&
-                                result.resultRef.kind === "material-adoption"
-                              )
-                                update({
-                                  adoptionRevision: result.resultRef.reference.versionId,
-                                });
-                              setWithdrawReason("");
-                              refresh();
-                            };
-                          }}
-                          onClosed={closeConfirmation}
-                        />
+                            }: CommandConfirmationPlanV1<ProjectMaterialAdoptionCommandV1>) => {
+                              const result = await sendMaterialAdoptionCommand(
+                                selector.projectId!,
+                                request,
+                              );
+                              return { kind: "reference", resultRef: result.resultRef };
+                            }}
+                            onSucceeded={(result) => {
+                              afterConfirmation.current = () => {
+                                if (
+                                  result.kind === "reference" &&
+                                  result.resultRef.kind === "material-adoption"
+                                )
+                                  update({
+                                    adoptionRevision: result.resultRef.reference.versionId,
+                                  });
+                                setWithdrawReason("");
+                                refresh();
+                              };
+                            }}
+                            onClosed={closeConfirmation}
+                          />
+                        </span>
                       </>
                     ) : (
                       <Button
@@ -1519,6 +1600,7 @@ export default function MaterialLibraryPage() {
         </label>
         {material &&
           action(
+            "revise-metadata",
             "保存资料信息",
             () => ({
               kind: "material",
@@ -1567,6 +1649,7 @@ export default function MaterialLibraryPage() {
                 </label>
               )}
               {action(
+                "publish",
                 "确认发布",
                 () => ({
                   kind: "material",
@@ -1590,6 +1673,7 @@ export default function MaterialLibraryPage() {
               <Input.TextArea value={reason} onChange={(event) => setReason(event.target.value)} />
             </label>
             {action(
+              "withdraw-publish",
               "撤回发布",
               () => ({
                 kind: "material",
@@ -1698,58 +1782,68 @@ export default function MaterialLibraryPage() {
                 </Button>
               </Space>
               {selector.projectId && material?.publication?.status === "published" && (
-                <ConfirmButton
-                  label="确认采用"
-                  scope={projectScope}
-                  requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
-                  availability={
-                    projectScope && scopeIds.length && adoptionScopes.length === scopeIds.length
-                      ? { kind: "allowed" }
-                      : { kind: "blocked", reasons: [{ code: "scope-required" }] }
-                  }
-                  intentRevision={JSON.stringify([
-                    selector.projectId,
-                    material.publication.publicationRef,
-                    scopeIds,
-                    adoptionScopes,
-                  ])}
-                  createPlan={() => {
-                    const command = prepareMaterialAdoptionCommand(selector.projectId!, {
-                      kind: "adopt",
-                      adoptionId: `adoption-${randomId()}`,
-                      expectedRevision: 0,
-                      publicationRef: material.publication!.publicationRef,
-                      spatialScopeRefs: adoptionScopes.map((item) =>
-                        SpatialScopeRefV1Schema.parse({
-                          kind: "spatial-scope",
-                          reference: item.reference,
-                        }),
-                      ),
-                      validFrom: new Date().toISOString(),
-                    });
-                    return {
-                      ...plan(command, command, "采用公共资料", projectScope),
-                      summary: {
-                        action: "采用公共资料",
-                        target: material.metadata.name,
-                        impact: `${currentAdoptionContext?.context.project?.name ?? "当前工程"} · ${adoptionScopes.map((item) => item.label).join("、")}`,
-                      },
-                    };
-                  }}
-                  submit={async ({
-                    request,
-                  }: CommandConfirmationPlanV1<ProjectMaterialAdoptionCommandV1>) => {
-                    const result = await sendMaterialAdoptionCommand(selector.projectId!, request);
-                    return { kind: "reference", resultRef: result.resultRef };
-                  }}
-                  onSucceeded={() => {
-                    afterConfirmation.current = () => {
-                      setShowAdoption(false);
-                      refresh();
-                    };
-                  }}
-                  onClosed={closeConfirmation}
-                />
+                <span data-library-entry="confirm-adopt">
+                  <ConfirmButton
+                    label="确认采用"
+                    scope={projectScope}
+                    requiredPermission={{
+                      kind: "business",
+                      capability: "knowledge-modeling.govern",
+                    }}
+                    availability={
+                      projectScope === undefined
+                        ? { kind: "hidden" }
+                        : scopeIds.length && adoptionScopes.length === scopeIds.length
+                          ? { kind: "allowed" }
+                          : { kind: "blocked", reasons: [{ code: "scope-required" }] }
+                    }
+                    intentRevision={JSON.stringify([
+                      selector.projectId,
+                      material.publication.publicationRef,
+                      scopeIds,
+                      adoptionScopes,
+                    ])}
+                    createPlan={() => {
+                      const command = prepareMaterialAdoptionCommand(selector.projectId!, {
+                        kind: "adopt",
+                        adoptionId: `adoption-${randomId()}`,
+                        expectedRevision: 0,
+                        publicationRef: material.publication!.publicationRef,
+                        spatialScopeRefs: adoptionScopes.map((item) =>
+                          SpatialScopeRefV1Schema.parse({
+                            kind: "spatial-scope",
+                            reference: item.reference,
+                          }),
+                        ),
+                        validFrom: new Date().toISOString(),
+                      });
+                      return {
+                        ...plan(command, command, "采用公共资料", projectScope),
+                        summary: {
+                          action: "采用公共资料",
+                          target: material.metadata.name,
+                          impact: `${currentAdoptionContext?.context.project?.name ?? "当前工程"} · ${adoptionScopes.map((item) => item.label).join("、")}`,
+                        },
+                      };
+                    }}
+                    submit={async ({
+                      request,
+                    }: CommandConfirmationPlanV1<ProjectMaterialAdoptionCommandV1>) => {
+                      const result = await sendMaterialAdoptionCommand(
+                        selector.projectId!,
+                        request,
+                      );
+                      return { kind: "reference", resultRef: result.resultRef };
+                    }}
+                    onSucceeded={() => {
+                      afterConfirmation.current = () => {
+                        setShowAdoption(false);
+                        refresh();
+                      };
+                    }}
+                    onClosed={closeConfirmation}
+                  />
+                </span>
               )}
               {material?.publication?.status !== "published" && <p>请先确认发布资料。</p>}
             </>
@@ -1757,8 +1851,141 @@ export default function MaterialLibraryPage() {
         </SystemReadView>
       </Modal>
       <Modal title="重新解析" open={!!intent} footer={null} onCancel={() => setIntent(undefined)}>
-        {intent && action("确认重新解析", () => intent)}
+        {intent && action("reparse-confirm", "确认重新解析", () => intent)}
       </Modal>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ 工程资料库分区
+
+/** 工程资料目录项的稳定键：精确来源版本引用，不做「最新」查找。 */
+const engineeringSourceKeyV1 = (ref: {
+  readonly reference: { readonly entityId: string; readonly versionId: string };
+}): string => `${ref.reference.entityId}@${ref.reference.versionId}`;
+
+/** 工程资料目录项：名称、真实版本与解析状态原样呈现。 */
+const engineeringLibraryItemsV1 = (
+  items: readonly SourceDocumentLibraryItemV1[],
+): readonly DocumentLibraryItemViewV1[] =>
+  items.map((entry) => ({
+    key: engineeringSourceKeyV1(entry.sourceVersionRef),
+    name: entry.name,
+    ...(entry.fileName === undefined ? {} : { fileName: entry.fileName }),
+    detail: `${entry.fileName ?? entry.category} · 版本 ${entry.versionSequence}`,
+    status: (
+      <Tag>
+        {entry.parseStatus === "parsed"
+          ? "已解析"
+          : entry.parseStatus === "failed"
+            ? "解析失败"
+            : "未解析"}
+      </Tag>
+    ),
+  }));
+
+/**
+ * 工程资料库分区：只读当前工程已登记资料。
+ *
+ * 未选择工程时停在真实空态与引导，不发请求，也不读取其它工程或公共资料；
+ * 选中资料进入既有 `/projects/documents/:docId` 深链，工程资料工作区行为不变。
+ */
+function EngineeringLibraryPartition() {
+  const projectPath = useProjectPath();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("docSearch") ?? "";
+  const cursor = params.get("docCursor") ?? undefined;
+  const library = usePageQuery(
+    (projectId, signal) =>
+      readSourceDocument(
+        projectId,
+        {
+          kind: "library",
+          search: search || undefined,
+          status: "all",
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        signal,
+      ),
+    [search, cursor],
+  );
+  const value = library.state.kind === "ready" ? library.state.value : undefined;
+  const items = value !== undefined && value.kind === "library" ? value.items : [];
+  const nextCursor = value !== undefined && value.kind === "library" ? value.nextCursor : undefined;
+  const update = (changes: Record<string, string | undefined>) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      for (const [key, nextValue] of Object.entries(changes)) {
+        if (nextValue === undefined) next.delete(key);
+        else next.set(key, nextValue);
+      }
+      return next;
+    });
+  return (
+    <section className="dw-workspace" data-library-partition="engineering">
+      <header className="dw-toolbar">
+        <h1>资料库</h1>
+        <Space wrap>
+          <PartitionSwitch partition="engineering" />
+          <Input.Search
+            aria-label="搜索工程资料"
+            value={search}
+            onChange={(event) => update({ docSearch: event.target.value, docCursor: undefined })}
+          />
+        </Space>
+        <Space wrap>
+          <Button onClick={library.retry}>刷新</Button>
+        </Space>
+      </header>
+      <div className="dw-body">
+        <aside className="dw-library" aria-label="工程资料导航">
+          <PageStateView state={library.state} title="工程资料列表" onRetry={library.retry}>
+            {() => (
+              <DocumentLibraryPane
+                items={engineeringLibraryItemsV1(items)}
+                selectedKeys={[]}
+                selectedCount={0}
+                selectable={false}
+                onOpen={(key) => {
+                  const target = items.find(
+                    (entry) => engineeringSourceKeyV1(entry.sourceVersionRef) === key,
+                  );
+                  if (target === undefined) return;
+                  const reference = target.sourceVersionRef.reference;
+                  navigate(
+                    projectPath(
+                      `/projects/documents/${encodeURIComponent(reference.entityId)}?version=${encodeURIComponent(reference.versionId)}`,
+                    ),
+                  );
+                }}
+                onToggle={() => undefined}
+                onTogglePage={() => undefined}
+                onShowSelection={() => undefined}
+                emptyDescription={search ? "没有匹配的资料" : "暂无资料"}
+                canFirst={cursor !== undefined}
+                canNext={nextCursor !== undefined}
+                onFirst={() => update({ docCursor: undefined })}
+                onNext={() => update({ docCursor: nextCursor })}
+              />
+            )}
+          </PageStateView>
+        </aside>
+        <DocumentReaderPane
+          selected={false}
+          title="工程资料"
+          view="original"
+          onViewChange={() => undefined}
+          original={null}
+          parsed={null}
+          welcome={
+            <div className="dw-welcome">
+              <h2>选择工程资料</h2>
+              <p>选中后进入工程资料工作区查看原件与解析结果。</p>
+            </div>
+          }
+        />
+      </div>
     </section>
   );
 }

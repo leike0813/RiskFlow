@@ -431,6 +431,59 @@ test("Agent 任务窄读按精确引用返回真实任务事实", async ({ page 
   expect(pendingCandidates.body.result.kind).toBe("candidates");
 });
 
+test("助手会话默认呈现指令、消息与结果，确认卡确认前零写，可返回原业务位置", async ({ page }) => {
+  const confirmWrites = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().includes("/commands/agent-task.confirm-command")
+    )
+      confirmWrites.push(request.url());
+  });
+  // 从业务页面进入助手会话：会话记录进入前的原位置。
+  await loginOperator(page, withProject("/review-audit"));
+  await gotoSpa(page, withProject("/agent"));
+  // 三视图渲染同一个会话视图。
+  await expect(page.locator('[data-assistant-session="true"]')).toHaveCount(1);
+  // 首屏给出用户指令、助手消息与工作结果。
+  await expect(page.locator('[data-assistant-message="user"]')).toHaveCount(1);
+  await expect(page.locator('[data-assistant-message="agent"]')).toHaveCount(1);
+  await expect(page.locator('[data-agent-segment="result"]')).toHaveCount(1);
+  // 工具行动、逐项校验与用量明细各自一个折叠区。
+  for (const region of ["actions", "candidates", "budget"]) {
+    await expect(page.locator(`[data-assistant-region="${region}"]`)).toHaveCount(1);
+  }
+  // 完整视图下折叠区仍默认折叠，并可按需展开。
+  await page.getByRole("button", { name: "完整视图", exact: true }).click();
+  const collapsible = page.locator('main [data-view-disclosure-collapsible="true"]');
+  await expect(collapsible).toHaveCount(3);
+  await expect(collapsible.locator('button[aria-expanded="false"]')).toHaveCount(3);
+  await collapsible.locator("button").first().click();
+  await expect(collapsible.locator('button[aria-expanded="true"]')).toHaveCount(1);
+  // 确认卡只绑定已登记的当前提案；确认前没有任何领域写命令。
+  const card = page.locator('[data-assistant-proposal-card="true"]');
+  if ((await card.count()) > 0) {
+    expect(await page.locator("[data-assistant-decision]").count()).toBe(2);
+    expect(confirmWrites).toHaveLength(0);
+    await card.getByRole("button", { name: "拒绝提案", exact: true }).click();
+    await page
+      .locator('dialog[aria-labelledby="confirmation-title"]')
+      .getByRole("button", { name: "取消", exact: true })
+      .click();
+    expect(confirmWrites).toHaveLength(0);
+  }
+  // 返回原位置：回到进入会话前的业务位置。
+  const back = page.locator('[data-assistant-return="true"]');
+  await expect(back).toHaveCount(1);
+  await back.click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/review-audit");
+  // 切工程后原位置属于旧工程：会话不再提供返回旧位置的入口。
+  await gotoSpa(page, withProject("/agent"));
+  await expect(page.locator('[data-assistant-return="true"]')).toHaveCount(1);
+  await gotoSpa(page, "/agent?project=demo-c35-unknown-project");
+  await expect(page.locator('[data-assistant-return="true"]')).toHaveCount(0);
+});
+
 test("确认对话框：焦点移入取消、Tab 环绕、Escape 归还焦点，且取消零写", async ({ page }) => {
   const decideCalls = [];
   page.on("request", (request) => {

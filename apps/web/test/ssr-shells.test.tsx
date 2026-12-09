@@ -895,7 +895,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     error: "",
   };
 
-  it("停靠栏、工作台与任务详情渲染同一份正文标记", () => {
+  it("停靠栏与任务详情渲染同一份正文标记，工作台未选中任务时是真实空态", () => {
     const dock = withProviders(
       <AgentDockContent
         view={dockView}
@@ -908,9 +908,12 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     const workbench = withProviders(<AgentWorkbenchPage />);
     const detail = renderDetailPage();
 
-    for (const html of [dock, workbench, detail]) {
+    for (const html of [dock, detail]) {
       expect(html.match(/data-agent-task-content="true"/g) ?? []).toHaveLength(1);
     }
+    // 工作台没有选中任务时不渲染会话正文，也不冒充读取中。
+    expect(workbench.match(/data-agent-task-content="true"/g) ?? []).toHaveLength(0);
+    expect(workbench).toContain('data-assistant-session-state="empty"');
   });
 
   it("正文呈现四段事实，且有下一页的段各自保留显式续读控件", () => {

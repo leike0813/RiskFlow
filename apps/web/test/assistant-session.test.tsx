@@ -21,6 +21,7 @@ import {
 } from "../src/agent/AssistantSession.js";
 import {
   sessionOriginNextV1,
+  sessionOriginProjectV1,
   sessionOriginReturnVisibleV1,
   sessionOriginTargetV1,
   type SessionOriginV1,
@@ -463,6 +464,33 @@ describe("助手确认卡", () => {
   });
 });
 
+describe("未选中任务时的会话状态", () => {
+  it("未选中任务是真实空态，不冒充读取中", () => {
+    const html = renderSession(
+      assistantSessionPropsV1({
+        detail: undefined,
+        failure: undefined,
+        selected: false,
+        origin: undefined,
+        onConfirmProposal: () => undefined,
+      }),
+    );
+    expect(hookValues(html, "data-assistant-session-state")).toEqual(["empty"]);
+    expect(html).not.toContain("data-assistant-messages");
+    expect(html).not.toContain("data-agent-task-content");
+  });
+
+  it("已选中但尚未读到详情时才是读取中", () => {
+    const props = assistantSessionPropsV1({
+      detail: undefined,
+      failure: undefined,
+      origin: undefined,
+      onConfirmProposal: () => undefined,
+    });
+    expect(props.state.kind).toBe("loading");
+  });
+});
+
 describe("会话级返回原位置", () => {
   const origin: SessionOriginV1 = {
     pathname: "/projects/documents",
@@ -506,6 +534,26 @@ describe("会话级返回原位置", () => {
       "project-1",
     );
     expect(signedOut).toBeUndefined();
+  });
+
+  it("原位置按当前工程上下文判定，URL 不带工程参数时也能识别切工程", () => {
+    expect(sessionOriginProjectV1("project-2", "project-1")).toBe("project-2");
+    expect(sessionOriginProjectV1(undefined, "project-1")).toBe("project-1");
+    expect(sessionOriginProjectV1(undefined, null)).toBeNull();
+    // 按标识进入工程时 URL 不带工程参数：记录的是上下文工程，切工程后原位置失效。
+    const recorded = sessionOriginNextV1(
+      undefined,
+      { pathname: "/warnings", search: "", hash: "" },
+      sessionOriginProjectV1("project-1", null),
+    );
+    expect(recorded?.projectId).toBe("project-1");
+    expect(
+      sessionOriginNextV1(
+        recorded,
+        { pathname: "/agent", search: "", hash: "" },
+        sessionOriginProjectV1("project-2", null),
+      ),
+    ).toBeUndefined();
   });
 
   it("没有原位置时不渲染返回入口，有原位置时渲染", () => {

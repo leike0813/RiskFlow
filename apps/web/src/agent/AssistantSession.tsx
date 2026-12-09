@@ -70,6 +70,8 @@ const kindRefValue = (value: KindRef): string => `${value.kind} ${versionValue(v
 export type AssistantSessionStateV1 =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly failure: AgentReadFailureView }
+  /** 尚未选择任务：没有会话可读，不得呈现成读取中。 */
+  | { readonly kind: "empty" }
   | { readonly kind: "ready" };
 
 export interface AssistantSessionMessageV1 {
@@ -172,6 +174,8 @@ export const assistantBudgetStateV1 = (
 export const assistantSessionPropsV1 = (input: {
   readonly detail: AgentTaskDetailView | undefined;
   readonly failure: AgentReadFailureView | undefined;
+  /** 是否已选中任务；未选中时是真实空态，不是读取中。 */
+  readonly selected?: boolean | undefined;
   readonly origin: SessionOriginV1 | undefined;
   readonly detailHref?: string | undefined;
   readonly onRetry?: (() => void) | undefined;
@@ -188,11 +192,13 @@ export const assistantSessionPropsV1 = (input: {
     proposals: currentProposal === undefined ? [] : [currentProposal],
     onConfirmProposal: input.onConfirmProposal,
     state:
-      detail !== undefined
-        ? { kind: "ready" }
-        : input.failure !== undefined
-          ? { kind: "failed", failure: input.failure }
-          : { kind: "loading" },
+      input.selected === false
+        ? { kind: "empty" }
+        : detail !== undefined
+          ? { kind: "ready" }
+          : input.failure !== undefined
+            ? { kind: "failed", failure: input.failure }
+            : { kind: "loading" },
     detail,
     ...(input.detailHref === undefined ? {} : { detailHref: input.detailHref }),
     ...(input.onRetry === undefined ? {} : { onRetry: input.onRetry }),
@@ -370,8 +376,27 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
   const budget = assistantBudgetStateV1(detail?.budget);
   const canReturn = sessionOriginReturnVisibleV1(origin, location);
 
+  // 未选中任务时是真实空态：不渲染会话正文，也不冒充读取中或失败。
+  if (state.kind === "empty") {
+    return (
+      <div
+        className="agent-task-content"
+        data-assistant-session="true"
+        data-assistant-session-state="empty"
+      >
+        <AgentCard title="会话">
+          <AgentEmpty>尚未选择任务：选择一条任务记录后查看会话。</AgentEmpty>
+        </AgentCard>
+      </div>
+    );
+  }
+
   return (
-    <div className="agent-task-content" data-assistant-session="true">
+    <div
+      className="agent-task-content"
+      data-assistant-session="true"
+      data-assistant-session-state={state.kind}
+    >
       <AgentCard
         title="会话"
         extra={

@@ -40,7 +40,7 @@ import {
   type AgentTaskRefView,
   type KindRef,
 } from "../api/agentAuditOperations";
-import { sessionOriginNextV1, type SessionOriginV1 } from "./sessionOrigin";
+import { sessionOriginNextV1, sessionOriginProjectV1, type SessionOriginV1 } from "./sessionOrigin";
 
 /** 单在途刷新的节拍；慢读期间不会堆积请求。 */
 export const AGENT_TASK_REFRESH_INTERVAL_MS_V1 = 5_000;
@@ -194,17 +194,21 @@ export function AgentTaskProvider(props: {
   const locationPathname = location?.location.pathname ?? "";
   const locationSearch = location?.location.search ?? "";
   const locationHash = location?.location.hash ?? "";
-  const locationProjectId = selectorFromSearch(locationSearch).projectId;
+  // 原位置按当前工程上下文判定：URL 不带工程参数时也能识别切工程。
+  const originProjectId = sessionOriginProjectV1(
+    props.projectId,
+    selectorFromSearch(locationSearch).projectId,
+  );
   const [sessionOrigin, setSessionOrigin] = useState<SessionOriginV1 | undefined>(undefined);
   useEffect(() => {
     setSessionOrigin((current) =>
       sessionOriginNextV1(
         current,
         { pathname: locationPathname, search: locationSearch, hash: locationHash },
-        locationProjectId,
+        originProjectId,
       ),
     );
-  }, [locationPathname, locationSearch, locationHash, locationProjectId]);
+  }, [locationPathname, locationSearch, locationHash, originProjectId]);
   const [compilationPanel, setCompilationPanel] = useState<{ key: string; content: ReactNode }>();
   useEffect(() => setCompilationPanel(undefined), [props.projectId, allowed]);
   const [filters, setFiltersState] = useState<AgentTaskFilters>({});

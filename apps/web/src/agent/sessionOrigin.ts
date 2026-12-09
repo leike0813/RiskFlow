@@ -54,6 +54,17 @@ export const sessionOriginNextV1 = (
   };
 };
 
+/**
+ * 原位置判定用的工程标识：以当前工程上下文为准。
+ *
+ * 工程按标识进入时 URL 不带工程参数，只看 URL 会把切工程误判成同一工程，
+ * 旧位置因此在新工程里继续可返回。
+ */
+export const sessionOriginProjectV1 = (
+  contextProjectId: string | undefined,
+  locationProjectId: string | null,
+): string | null => contextProjectId ?? locationProjectId;
+
 /** 返回目标：复用原位置的精确引用与查询串，工程上下文随原 URL 一起恢复。 */
 export const sessionOriginTargetV1 = (origin: SessionOriginV1): string =>
   `${origin.pathname}${origin.search}${origin.hash}`;

@@ -158,6 +158,7 @@ export default function AgentWorkbenchPage() {
             {...assistantSessionPropsV1({
               detail,
               failure,
+              selected: taskRef !== undefined,
               origin: sessionOrigin,
               detailHref:
                 taskRef === undefined ? undefined : projectPath(agentTaskDetailPath(taskRef)),

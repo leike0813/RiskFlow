@@ -35,6 +35,23 @@ export const TODO_SOURCE_LABEL_V1: Record<ReviewTodoSourceV1, string> = {
 const displayTime = (value: string): string => value.slice(0, 19).replace("T", " ");
 
 /**
+ * 来源条数口径：本页条数取最近一次读取的当页条目；续页后已加载条数单列，
+ * 不把累计条数说成本页条数。
+ */
+export const todoSourceCountsV1 = (
+  pageItems: readonly unknown[],
+  loaded: readonly unknown[],
+): {
+  readonly pageSize: number;
+  readonly loadedSize: number;
+  readonly accumulated: boolean;
+} => ({
+  pageSize: pageItems.length,
+  loadedSize: loaded.length,
+  accumulated: loaded.length !== pageItems.length,
+});
+
+/**
  * 待办事项的详情承载路径：只由该来源自己的精确引用构造，不接受任意 href；
  * 路径段一律编码。
  */
@@ -226,10 +243,19 @@ const TodoSourceBlock = ({
         </p>
       );
     const nextPage = status.nextCursor;
+    const todoCounts = todoSourceCountsV1(status.items, loaded);
     return (
       <>
-        <p className="todo-count" data-todo-page-count="true" data-todo-page-size={loaded.length}>
-          本页 {loaded.length} 条
+        {/* 本页条数取最近一次读取的当页条目；续页后已加载条数单列，不把累计说成本页。 */}
+        <p
+          className="todo-count"
+          data-todo-page-count="true"
+          data-todo-page-size={todoCounts.pageSize}
+          data-todo-loaded-size={todoCounts.loadedSize}
+        >
+          {todoCounts.accumulated
+            ? `已加载 ${todoCounts.loadedSize} 条 · 本页 ${todoCounts.pageSize} 条`
+            : `本页 ${todoCounts.pageSize} 条`}
         </p>
         {loaded.length === 0 ? (
           <p className="todo-empty">本页暂无事项。</p>

@@ -9,7 +9,7 @@
  * 历史记录；措施状态只取任务自身的登记状态。两段计数各自沿用服务端口径，
  * 标为页内口径，不跨来源相加。
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { PageStateView } from "../components/PageStateView";
@@ -37,6 +37,43 @@ import "./assessment-response.css";
 const TASK_TAB = RESPONSE_RELATION_KINDS[0];
 
 /**
+ * 面板内的有界续页：只按服务端给出的游标换页，只替换当前页、不跨页拼接，
+ * 也不自动读尽目录。
+ */
+export function MainlinePaging({
+  block,
+  cursor,
+  nextCursor,
+  onFirst,
+  onNext,
+}: {
+  readonly block: "tasks" | "warnings";
+  readonly cursor: string | undefined;
+  readonly nextCursor: string | undefined;
+  readonly onFirst: () => void;
+  readonly onNext: (cursor: string) => void;
+}): ReactNode {
+  return (
+    <div className="ar-next-page" data-response-mainline-paging={block}>
+      <button type="button" className="ar-chip" disabled={cursor === undefined} onClick={onFirst}>
+        返回首屏
+      </button>
+      <button
+        type="button"
+        className="ar-chip"
+        disabled={nextCursor === undefined}
+        onClick={() => {
+          if (nextCursor === undefined) return;
+          onNext(nextCursor);
+        }}
+      >
+        下一页
+      </button>
+    </div>
+  );
+}
+
+/**
  * 风险主线面板。
  *
  * props 固定为风险输入精确引用、当前任务精确引用与可选的空间范围名称；
@@ -57,14 +94,31 @@ export default function ResponseRiskMainlineSection({
     riskInput.reference.entityId,
     riskInput.reference.versionId,
   ] as const;
+  const mainlineKey = JSON.stringify(riskScope);
+
+  // 换风险主线即回到首屏：游标只对当前风险输入有效。
+  const [taskPaging, setTaskPaging] = useState<{ key: string; cursor?: string }>();
+  const [warningPaging, setWarningPaging] = useState<{ key: string; cursor?: string }>();
+  const taskCursor = taskPaging?.key === mainlineKey ? taskPaging.cursor : undefined;
+  const warningCursor = warningPaging?.key === mainlineKey ? warningPaging.cursor : undefined;
 
   const tasks = usePageQuery<WarningTaskCatalogView>(
-    (projectId, signal) => readWarningTaskCatalog(projectId, { riskInput }, signal),
-    riskScope,
+    (projectId, signal) =>
+      readWarningTaskCatalog(
+        projectId,
+        { riskInput, ...(taskCursor === undefined ? {} : { cursor: taskCursor }) },
+        signal,
+      ),
+    [...riskScope, taskCursor],
   );
   const warnings = usePageQuery<WarningCatalogView>(
-    (projectId, signal) => readWarningCatalog(projectId, { riskInput }, signal),
-    riskScope,
+    (projectId, signal) =>
+      readWarningCatalog(
+        projectId,
+        { riskInput, ...(warningCursor === undefined ? {} : { cursor: warningCursor }) },
+        signal,
+      ),
+    [...riskScope, warningCursor],
   );
   const records = usePageQuery<RecordCatalogView>(
     (projectId, signal) => readAssessmentRecordCatalog(projectId, { riskInput }, signal),
@@ -128,6 +182,13 @@ export default function ResponseRiskMainlineSection({
                     ))}
                   </ul>
                 )}
+                <MainlinePaging
+                  block="tasks"
+                  cursor={taskCursor}
+                  nextCursor={page.nextCursor}
+                  onFirst={() => setTaskPaging({ key: mainlineKey })}
+                  onNext={(next) => setTaskPaging({ key: mainlineKey, cursor: next })}
+                />
               </>
             )}
           </PageStateView>
@@ -188,6 +249,13 @@ export default function ResponseRiskMainlineSection({
                     ))}
                   </ul>
                 )}
+                <MainlinePaging
+                  block="warnings"
+                  cursor={warningCursor}
+                  nextCursor={page.nextCursor}
+                  onFirst={() => setWarningPaging({ key: mainlineKey })}
+                  onNext={(next) => setWarningPaging({ key: mainlineKey, cursor: next })}
+                />
               </>
             )}
           </PageStateView>

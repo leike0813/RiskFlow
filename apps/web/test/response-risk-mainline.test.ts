@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WarningTaskCatalogItemView } from "../src/api/operations.js";
+import { todoSourceCountsV1 } from "../src/shell/dock/TodoPanel.js";
 import {
   RESPONSE_LATEST_RISK_LEVEL_LABEL,
   RESPONSE_MEASURE_STATUS_FIELD_LABEL,
@@ -144,6 +145,17 @@ describe("风险主线分组", () => {
     // 组内各任务的关联预警计数仍各归各任务，没有折算成主线计数。
     expect(groups[0]?.items.map((item) => item.warningCount)).toEqual([2, 3]);
     expect(groups[1]?.items.map((item) => item.warningCount)).toEqual([5]);
+  });
+});
+
+describe("待办来源的条数口径", () => {
+  it("本页条数取当页条目，续页后已加载条数单列", () => {
+    const first = todoSourceCountsV1(["a", "b"], ["a", "b"]);
+    expect(first).toEqual({ pageSize: 2, loadedSize: 2, accumulated: false });
+    const continued = todoSourceCountsV1(["c", "d"], ["a", "b", "c", "d"]);
+    expect(continued).toEqual({ pageSize: 2, loadedSize: 4, accumulated: true });
+    // 本页条数不随续页增长，累计条数单独给出
+    expect(continued.pageSize).toBe(first.pageSize);
   });
 });
 

@@ -1,14 +1,6 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { ModuleCapabilityV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
 import { decodeSafeHttpError, type SafeHttpErrorV1 } from "../api/errors.js";
 import { focusMainHeading } from "../shared/focus.js";
@@ -16,16 +8,26 @@ import { useEngineeringOptional } from "../api/engineering.js";
 import { readAssessmentSourceSelection } from "../api/client.js";
 import { selectorFromSearch } from "../api/context.js";
 import { listSourceCatalog, type SourceCatalogPageView } from "../api/operations.js";
-import { Icon, type IconName } from "../components/icons.js";
+import { Icon } from "../components/icons.js";
 import type { WebContextActionV1, WebContextV1 } from "../app/state.js";
 import { routePathFor, type WebRouteRegistryV1, type WebRouteResolutionV1 } from "../app/routes.js";
 import {
+  navEntriesForMode,
   navigationPermission,
-  WEB_NAVIGATION_V1,
+  WEB_NAV_ENTRIES_V1,
   type NavigationPermissionStateV1,
+  type WebNavEntryIdV1,
 } from "./navigation.js";
+import { NavGroups, navigateClick } from "./NavGroups.js";
+import {
+  ScopeRibbon,
+  type WebProcessNodeOptionV1,
+  type WebProjectOptionV1,
+  type WebSpatialScopeOptionV1,
+} from "./ScopeRibbon.js";
 import {
   RightDock,
+  dockContributionsV1,
   type AgentContributionV1,
   type DockPanelV1,
   type TodoContributionV1,
@@ -34,6 +36,7 @@ import { TodoPanel } from "./dock/TodoPanel.js";
 import { isSearchShortcutV1, SearchPanel } from "./SearchPanel.js";
 import "./AppShell.css";
 import { useViewMode } from "../app/viewMode.js";
+import { ModeSwitch } from "../components/ModeSwitch.js";
 import "../components/ViewDisclosure.css";
 
 /** 上下文证据：结构定位必有，正文只在真实未脱敏时存在。 */
@@ -57,9 +60,19 @@ export type ContextEvidenceV1 =
 /** 停靠区待办内容：外壳提供具体实现，停靠区只认识槽。 */
 const TODO_DOCK_CONTRIBUTION: TodoContributionV1 = { kind: "ready", slot: () => <TodoPanel /> };
 
-export type WebProjectOptionV1 = Readonly<{ projectId: string; label: string }>;
-export type WebSpatialScopeOptionV1 = Readonly<{ ref: SpatialScopeRefV1; label: string }>;
-export type WebProcessNodeOptionV1 = Readonly<{ processNodeId: string; label: string }>;
+export type {
+  WebProcessNodeOptionV1,
+  WebProjectOptionV1,
+  WebSpatialScopeOptionV1,
+} from "./ScopeRibbon.js";
+
+/**
+ * 窄宽自动折叠阈值。
+ *
+ * 与 theme/tokens.css 的 `--bp-nav-collapse` 同值：媒体查询必须写字面量，
+ * 令牌供样式层对齐同一数值。两处改动必须同时进行。
+ */
+const NAV_COLLAPSE_BREAKPOINT_PX = 1180;
 
 export type AppShellPropsV1 = Readonly<{
   pathname: string;
@@ -131,29 +144,6 @@ const ADMINISTRATOR_MENU_V1: readonly Readonly<{ routeId: string; label: string 
     Object.freeze({ routeId: "business.ops.workflows", label: "工作流管理" }),
   ]);
 
-const navigateClick = (
-  event: MouseEvent<HTMLAnchorElement>,
-  routeId: string,
-  onNavigate: ((routeId: string) => void) | undefined,
-): void => {
-  if (
-    onNavigate === undefined ||
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  )
-    return;
-  event.preventDefault();
-  onNavigate(routeId);
-};
-
-/**
- * 上下文证据的只读呈现：脱敏只给结构定位，正文只在真实未脱敏时呈现，
- * 安全错误只给码值，不泄露原始载荷。
- */
 const ContextEvidence = ({ content }: { readonly content: ContextEvidenceV1 }): ReactNode => {
   if (content.kind === "error") {
     const safe = decodeSafeHttpError(content.error);
@@ -338,181 +328,6 @@ const AssessmentSourcePicker = ({
   );
 };
 
-const ContextSelectors = ({
-  context,
-  projectOptions,
-  projectOptionsMore,
-  projectOptionsFailed,
-  spatialScopeOptions,
-  processNodeOptions,
-  onContextChange,
-}: Pick<
-  AppShellPropsV1,
-  | "context"
-  | "projectOptions"
-  | "projectOptionsMore"
-  | "projectOptionsFailed"
-  | "spatialScopeOptions"
-  | "processNodeOptions"
-  | "onContextChange"
->): ReactNode => {
-  const onProjectChange = (event: ChangeEvent<HTMLSelectElement>): void =>
-    onContextChange?.({ type: "project-selected", projectId: event.currentTarget.value || null });
-  const onSpatialChange = (event: ChangeEvent<HTMLSelectElement>): void => {
-    const option = spatialScopeOptions?.find(
-      (item) =>
-        `${item.ref.reference.entityId}:${item.ref.reference.versionId}` ===
-        event.currentTarget.value,
-    );
-    onContextChange?.({ type: "spatial-scope-selected", spatialScopeRef: option?.ref ?? null });
-  };
-  const onProcessChange = (event: ChangeEvent<HTMLSelectElement>): void =>
-    onContextChange?.({
-      type: "process-node-selected",
-      processNodeId: event.currentTarget.value || null,
-    });
-  // 工程 context-read 的真实结果由门禁注入；外壳据此说明当前工程可不可读，
-  // 不从每条业务读的失败反推，也不因无权而谎称工程存在或不存在。
-  const engineering = useEngineeringOptional();
-  const engineeringStatus =
-    engineering === null
-      ? null
-      : engineering.state.kind === "forbidden"
-        ? "当前无法访问工程上下文"
-        : engineering.state.kind === "error"
-          ? "工程上下文读取失败"
-          : engineering.state.kind === "loading"
-            ? "上下文加载中…"
-            : null;
-  const visibleProjects =
-    context.projectId === null ||
-    projectOptions?.some((option) => option.projectId === context.projectId) === true
-      ? projectOptions
-      : [{ projectId: context.projectId, label: "当前工程" }, ...(projectOptions ?? [])];
-  const spatialValue =
-    context.spatialScopeRef === null
-      ? ""
-      : `${context.spatialScopeRef.reference.entityId}:${context.spatialScopeRef.reference.versionId}`;
-
-  return (
-    <div className="context-bar" aria-label="工程上下文">
-      <label>
-        工程
-        <select value={context.projectId ?? ""} onChange={onProjectChange}>
-          <option value="">未选择工程</option>
-          {/*
-            当前工程必须始终出现在选项里：它可能来自「工程标识」入口而不是 URL，
-            此时不在 projectOptions 中。缺了这一条，下拉会显示「未选择工程」
-            而上下文其实已切换，界面就在说假话。
-          */}
-          {(visibleProjects ?? []).map((option) => (
-            <option key={option.projectId} value={option.projectId}>
-              {option.label === option.projectId ? "工程名称未登记" : option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {projectOptionsMore === undefined ? null : (
-        <button type="button" onClick={projectOptionsMore}>
-          {projectOptionsFailed ? "重试工程列表" : "更多工程"}
-        </button>
-      )}
-      {projectOptionsFailed ? <span role="status">工程列表暂时无法读取</span> : null}
-      <label>
-        空间区段
-        <select
-          value={spatialValue}
-          onChange={onSpatialChange}
-          disabled={context.projectId === null}
-        >
-          <option value="">未选择空间区段</option>
-          {spatialScopeOptions?.map((option) => (
-            <option
-              key={`${option.ref.reference.entityId}:${option.ref.reference.versionId}`}
-              value={`${option.ref.reference.entityId}:${option.ref.reference.versionId}`}
-            >
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        工序节点
-        <select
-          value={context.processNodeId ?? ""}
-          onChange={onProcessChange}
-          disabled={context.projectId === null}
-        >
-          <option value="">未选择工序节点</option>
-          {processNodeOptions?.map((option) => (
-            <option key={option.processNodeId} value={option.processNodeId}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <AssessmentSourcePicker projectId={context.projectId} />
-      {engineeringStatus !== null ? (
-        <span className="context-status" role="status">
-          {engineeringStatus}
-        </span>
-      ) : null}
-    </div>
-  );
-};
-
-const NavigationItem = ({
-  item,
-  permission,
-  active,
-  registry,
-  onNavigate,
-}: {
-  item: (typeof WEB_NAVIGATION_V1)[number];
-  permission: NavigationPermissionStateV1;
-  active: boolean;
-  registry: WebRouteRegistryV1;
-  onNavigate?: ((routeId: string) => void) | undefined;
-}): ReactNode => {
-  const path = routePathFor(item.routeId, registry) ?? item.path;
-  const icon: IconName =
-    item.id === "projects" ? "project" : item.id === "materials" ? "knowledge" : item.id;
-  // C37 D-17：会话自省不返回能力清单，客户端无从判断。`unknown` 不能渲染成
-  // 永久的「权限检查中」——那是界面在说一件永远不成立的话。能力未知时保持可点击，
-  // 真正的无权由每条业务读在服务端判定并以 forbidden 状态呈现。
-  if (permission === "denied")
-    return (
-      <>
-        <span
-          role="link"
-          aria-disabled="true"
-          tabIndex={0}
-          data-navigation={item.id}
-          data-navigation-state={permission}
-          aria-describedby={`${item.id}-navigation-reason`}
-        >
-          <Icon name={icon} size={16} />
-          <span className="app-nav-label">{item.label}</span>
-        </span>
-        <span id={`${item.id}-navigation-reason`} className="visually-hidden">
-          当前账号无法进入{item.label}
-        </span>
-      </>
-    );
-  return (
-    <a
-      href={path}
-      aria-current={active ? "page" : undefined}
-      data-navigation={item.id}
-      aria-label={item.label}
-      onClick={(event) => navigateClick(event, item.routeId, onNavigate)}
-    >
-      <Icon name={icon} size={16} />
-      <span className="app-nav-label">{item.label}</span>
-    </a>
-  );
-};
-
 export const AppShell = ({
   pathname,
   route,
@@ -544,28 +359,70 @@ export const AppShell = ({
   // 注销生命周期：进行中禁止重复提交；失败保持现有会话并提供重试。
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
-  // CH-2 D-02：左栏在 152px 与 48px 间由用户显式切换，只在组件短生命周期内保存开合，
-  // 不持久化也不影响导航条目本身——折叠不卸载导航、不丢焦点。
-  const [navCompact, setNavCompact] = useState(false);
-  const [dockPanel, setDockPanel] = useState<DockPanelV1>(
-    initialDockPanel ?? (mode === "simple" ? "closed" : "todo"),
+  // CH-2 D-02 / S01 D-11：左栏在 152px 与 48px 间由用户显式切换；视口不超过
+  // 1180px 时自动折叠为 48px，用户仍可手动展开。
+  // 渲染态是「用户手动选择 ?? 自动值」：手动选择优先，自动值不改写用户的长期偏好，
+  // 视口变宽后回到用户此前的手动选择。SSR 与无 window 时保持展开默认值。
+  const [navCompactManual, setNavCompactManual] = useState<boolean | undefined>(undefined);
+  const [navAutoCompact, setNavAutoCompact] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    // 阈值与 theme/tokens.css 的 --bp-nav-collapse 同值；媒体查询必须写字面量。
+    const query = window.matchMedia(`(max-width: ${NAV_COLLAPSE_BREAKPOINT_PX}px)`);
+    const apply = (matches: boolean): void => setNavAutoCompact(matches);
+    apply(query.matches);
+    const onChange = (event: MediaQueryListEvent): void => apply(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  const navCompact = navCompactManual ?? navAutoCompact;
+  const toggleNavCompact = (): void => setNavCompactManual(!(navCompactManual ?? navAutoCompact));
+  // S01 D-10：简洁视图默认展开停靠区并选中首个获权页签（优先助手，无助手权时待办，
+  // 两类入口权都被拒时整体收起）。完整视图沿用既有待办默认。
+  const dockContributions = useMemo(() => dockContributionsV1(capabilities), [capabilities]);
+  const defaultDockPanel = useMemo<DockPanelV1>(() => {
+    if (mode === "full") return "todo";
+    if (dockContributions.includes("agent")) return "agent";
+    if (dockContributions.includes("todo")) return "todo";
+    return "closed";
+  }, [mode, dockContributions]);
+  // 用户显式选择的停靠页签；还没有选择时按模式与入口权算默认值。
+  // 停靠区只呈现已获权的页签：默认页签本身不可用时整体收起，而不是让停靠区
+  // 在渲染后再把状态改写成收起——那会把用户的选择改写成一次未经选择的收起。
+  const permittedDockPanel = useCallback(
+    (panel: DockPanelV1): boolean =>
+      panel === "closed" || dockContributions.includes(panel),
+    [dockContributions],
   );
+  const [dockOverride, setDockOverride] = useState<DockPanelV1 | null>(initialDockPanel ?? null);
+  const requestedDockPanel = dockOverride ?? defaultDockPanel;
+  const dockPanel: DockPanelV1 = permittedDockPanel(requestedDockPanel)
+    ? requestedDockPanel
+    : permittedDockPanel(defaultDockPanel)
+      ? defaultDockPanel
+      : "closed";
   const agentFocusKey =
     agentContribution?.kind === "ready" ? agentContribution.focusKey : undefined;
   useEffect(() => {
-    if (agentFocusKey) setDockPanel("agent");
+    if (agentFocusKey) setDockOverride("agent");
   }, [agentFocusKey]);
-  useEffect(() => {
-    if (mode === "simple") setDockPanel("closed");
-  }, [mode]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const permissionFor = useMemo(
+  // 入口资格三态由条目表统一算出：NavGroups 只消费结果，不自行推断权限。
+  const permissions = useMemo(
     () =>
-      (item: (typeof WEB_NAVIGATION_V1)[number]): NavigationPermissionStateV1 =>
-        navigationPermission(item, capabilities, sessionAuthenticated === true),
+      Object.freeze(
+        Object.fromEntries(
+          WEB_NAV_ENTRIES_V1.map((entry) => [
+            entry.id,
+            navigationPermission(entry, capabilities, sessionAuthenticated === true),
+          ]),
+        ) as Record<WebNavEntryIdV1, NavigationPermissionStateV1>,
+      ),
     [capabilities, sessionAuthenticated],
   );
+  // 当前模式下实际渲染的条目位：键盘数字快捷键与帮助文案都按这一份集合计算。
+  const renderedEntries = useMemo(() => navEntriesForMode(WEB_NAV_ENTRIES_V1, mode), [mode]);
   const shortcutsRef = useRef<HTMLDialogElement | null>(null);
   const shortcutsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const navigationPrefix = useRef(0);
@@ -598,7 +455,7 @@ export const AppShell = ({
       if (document.querySelector("dialog:modal") !== null) return;
       if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
         event.preventDefault();
-        setNavCompact((value) => !value);
+        toggleNavCompact();
         return;
       }
       const typing =
@@ -614,14 +471,14 @@ export const AppShell = ({
           navigationPrefix.current = Date.now();
           return;
         }
-        const item =
+        const entry =
           Date.now() - navigationPrefix.current < 1000
-            ? WEB_NAVIGATION_V1[Number(event.key) - 1]
+            ? renderedEntries[Number(event.key) - 1]
             : undefined;
         navigationPrefix.current = 0;
-        if (item !== undefined && permissionFor(item) !== "denied") {
+        if (entry !== undefined && permissions[entry.id] !== "denied") {
           event.preventDefault();
-          onNavigate?.(item.routeId);
+          onNavigate?.(entry.routeId);
           return;
         }
       }
@@ -639,7 +496,7 @@ export const AppShell = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onNavigate, permissionFor]);
+  }, [onNavigate, permissions, renderedEntries]);
   // 工程切换后旧结果不属于当前工程：面板收起，结果随卸载清空。
   useEffect(() => {
     setSearchOpen(false);
@@ -648,13 +505,41 @@ export const AppShell = ({
     setSearchOpen(false);
     window.requestAnimationFrame(() => searchTriggerRef.current?.focus({ preventScroll: true }));
   };
+  // 既有上下文状态：工程上下文读取的真实结果与工程目录续读入口。
+  // 范围条只呈现既有读面给出的事实，不推断就绪或覆盖状态。
+  const engineering = useEngineeringOptional();
+  const engineeringStatus =
+    engineering === null
+      ? null
+      : engineering.state.kind === "forbidden"
+        ? "当前无法访问工程上下文"
+        : engineering.state.kind === "error"
+          ? "工程上下文读取失败"
+          : engineering.state.kind === "loading"
+            ? "上下文加载中…"
+            : null;
+  const scopeStatus = (
+    <>
+      {projectOptionsMore === undefined ? null : (
+        <button type="button" onClick={projectOptionsMore}>
+          {projectOptionsFailed ? "重试工程列表" : "更多工程"}
+        </button>
+      )}
+      {projectOptionsFailed ? <span role="status">工程列表暂时无法读取</span> : null}
+      {engineeringStatus !== null ? (
+        <span className="context-status" role="status">
+          {engineeringStatus}
+        </span>
+      ) : null}
+    </>
+  );
   const visibleEvidence = evidenceContextRevision === context.revision ? evidence : undefined;
   const hasContextDetails =
     contextSummary !== undefined ||
     versionAuditSummary !== undefined ||
     relatedObjects !== undefined ||
     visibleEvidence !== undefined;
-  const activeSection = route.kind === "matched" ? route.route.section : null;
+  const activeRouteId = route.kind === "matched" ? route.route.routeId : null;
   const title = routeTitle(route);
   /**
    * CH-9 D-10：系统管理入口是用户菜单里的五条既有管理地址。
@@ -712,28 +597,10 @@ export const AppShell = ({
               {projectOptions?.find((option) => option.projectId === context.projectId)?.label ??
                 "工程上下文"}
             </summary>
-            <ContextSelectors
-              context={context}
-              projectOptions={projectOptions}
-              projectOptionsMore={projectOptionsMore}
-              projectOptionsFailed={projectOptionsFailed}
-              spatialScopeOptions={spatialScopeOptions}
-              processNodeOptions={processNodeOptions}
-              onContextChange={onContextChange}
-            />
+            {/* 资料来源声明留在原工程菜单：它不是范围选择器，选择语义与评估页一致。 */}
+            <AssessmentSourcePicker projectId={context.projectId} />
           </details>
-          <div className="view-mode-switch" role="group" aria-label="视图模式">
-            <button
-              type="button"
-              aria-pressed={mode === "simple"}
-              onClick={() => setMode("simple")}
-            >
-              简洁视图
-            </button>
-            <button type="button" aria-pressed={mode === "full"} onClick={() => setMode("full")}>
-              完整视图
-            </button>
-          </div>
+          <ModeSwitch mode={mode} onChange={setMode} />
           <details className="app-user-menu">
             <summary>用户</summary>
             <div className="app-user-popover">
@@ -784,6 +651,14 @@ export const AppShell = ({
           </details>
         </div>
       </header>
+      <ScopeRibbon
+        context={context}
+        projects={projectOptions ?? []}
+        spatialScopes={spatialScopeOptions ?? []}
+        processNodes={processNodeOptions ?? []}
+        onContextAction={(action) => onContextChange?.(action)}
+        status={scopeStatus}
+      />
       <nav className="app-nav" aria-label="业务导航">
         <button
           type="button"
@@ -791,24 +666,19 @@ export const AppShell = ({
           aria-expanded={!navCompact}
           aria-controls="app-nav-list"
           aria-label={navCompact ? "展开导航" : "收起导航"}
-          onClick={() => setNavCompact((current) => !current)}
+          onClick={toggleNavCompact}
         >
           <Icon name="overview" size={16} />
           <span className="app-nav-label">{navCompact ? "展开导航" : "收起导航"}</span>
         </button>
-        <ul id="app-nav-list">
-          {WEB_NAVIGATION_V1.map((item) => (
-            <li key={item.id}>
-              <NavigationItem
-                item={item}
-                permission={permissionFor(item)}
-                active={activeSection === item.id}
-                registry={registry}
-                onNavigate={onNavigate}
-              />
-            </li>
-          ))}
-        </ul>
+        <NavGroups
+          entries={WEB_NAV_ENTRIES_V1}
+          mode={mode}
+          permissions={permissions}
+          activeRouteId={activeRouteId}
+          registry={registry}
+          onNavigate={onNavigate}
+        />
       </nav>
       <main id="main-content" className="app-main" aria-labelledby="main-heading">
         {/*
@@ -839,7 +709,7 @@ export const AppShell = ({
       </main>
       <RightDock
         panel={dockPanel}
-        onPanelChange={setDockPanel}
+        onPanelChange={setDockOverride}
         capabilities={capabilities}
         capabilityFailure={capabilityFailure}
         todoContribution={
@@ -861,7 +731,7 @@ export const AppShell = ({
           <dd>打开搜索</dd>
           <dt>Ctrl / ⌘ \\</dt>
           <dd>展开或收起导航</dd>
-          <dt>g，然后 1–{WEB_NAVIGATION_V1.length}</dt>
+          <dt>g，然后 1–{renderedEntries.length}</dt>
           <dd>切换业务导航</dd>
           <dt>?</dt>
           <dd>查看快捷键</dd>

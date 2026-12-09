@@ -7,6 +7,8 @@
 demo/**
 openspec/**
 references/**
+# 设计参考原型，不是生产源码或配置
+docs/design/**
 **/*.md
 # 汇报项目生成的清单/报告，不属于生产源码或配置
 **/*.identity.json

@@ -31,8 +31,9 @@ async function login(page: Page, administrator = false) {
 test("账号默认、持久化、输入和深链在切换后保持", async ({ page }) => {
   await login(page);
   await expect(modeButton(page, "simple")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".right-dock")).toHaveAttribute("data-panel", "closed");
-  await expect(page.locator("body")).toHaveCSS("font-size", "16px");
+  // 简洁视图默认展开停靠区并选中首个获权页签，不再强制关闭。
+  await expect(page.locator(".right-dock")).toHaveAttribute("data-panel", "agent");
+  await expect(page.locator("body")).toHaveCSS("font-size", "14px");
   await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
   const field = page.getByLabel("工程名称", { exact: true });
   await field.fill("仅本次编辑的工程名称");

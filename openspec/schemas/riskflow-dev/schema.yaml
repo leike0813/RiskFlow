@@ -1,0 +1,181 @@
+name: riskflow-dev
+version: 1
+description: RiskFlow 非编排开发流程：目标、调查、契约与设计、施工图、任务、实际交付及续做
+
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: 本次目标、交付边界、依赖与授权依据
+    template: proposal.md
+    instruction: |
+      先读取相关已归档规格、当前 change 与项目现状，定义本次可观察的交付结果。
+      保留 Why、What Changes 标题供官方 proposal 解析，正文使用中文；
+      Why 完整说明原因，满足官方解析器 50 至 1000 字符的约束。
+      明确范围、依赖、所有权、RI-S1–RI-S6 / RA-S1–RA-S7 追踪与依赖治理：
+      依赖只引用已归档或同批已规划 change 的直接依赖；新增依赖必须写明版本号、
+      引入原因与移除条件。
+      Capabilities 列出新增或修改的行为契约；先用 openspec list --specs 查询，
+      再完整读取相关规格，复用已有 capability 路径。
+      仅当没有规格级行为变化时，在变更 .openspec.yaml 声明 skip_specs: true，
+      并说明理由。已有契约内的小清理与文字调整可采用项目轻量流程。
+      记录已获得的方案及操作授权和出处，沿用跨会话仍有效的授权；
+      只为实际需要且尚未授权的操作请求确认。Git、依赖、服务、工作树、
+      模型调用和用户数据操作按各自真实授权范围处理。
+      未明确且会改变交付目标的事项在依赖它们的方案形成前解决。
+    requires: []
+
+  - id: investigation
+    generates: investigation.md
+    description: 当前事实、复用依据、缺口证据与有限实验结论
+    template: investigation.md
+    instruction: |
+      调查只服务 proposal 的交付结果。以代码为事实源，先读相关代码、测试、
+      配置、已归档规格与项目文档；文档与代码不一致时记录文档漂移。
+      核对现有模块能否复用，以及必要的宿主、许可或维护边界。
+      记录来源、具体版本与影响方案的事实，区分静态阅读、受控输入下的实跑
+      和实际目标环境中的验证；未运行的命令如实标注为未运行。
+      现有调用链、数据流或依赖关系影响方案选择时，用 Mermaid flowchart
+      或 sequenceDiagram 展示现状，附来源并区分已核实关系与未知环节。
+      服务端或上游能力缺口要逐项给出证据位置，并说明本变更是否依赖它；
+      依赖的缺口必须转入 proposal 的范围外清单，不得用占位实现掩盖。
+      无影响方案的未知项时，用简短结论和依据结束本工件。
+      有必要实验时，先明确要回答的问题、输入与执行边界、判据和停止条件；
+      每轮结果说明支持与不支持的结论，以及是否仍有改变方案的未知项。
+      子 Agent 只承担范围明确的事实调查或执行，主 Agent 核对其依据。
+      结束时解决会改变契约、设计或任务拆分的未知项，或将其作为明确阻塞
+      返回讨论；其余未验证项说明由后续哪项实际工作承接。
+    requires: [proposal]
+
+  - id: specs
+    generates: specs/**/*.md
+    description: 用户与调用方可依赖的行为契约
+    template: spec.md
+    instruction: |
+      为 proposal 中每项 capability 编写 delta spec，保持完整 capability 路径。
+      场景描述可观察行为及适用的失败、权限、版本和幂等边界；按变更影响覆盖
+      人类及 Agent 入口、数据权威、持久化、取消、恢复或兼容行为。
+      仅描述适用行为；模块名、组件选型与实现步骤写入 design 和 implementation-plan。
+      当 skip_specs: true 生效时，保留跳过状态，不生成规格文件。
+      使用 ## ADDED/MODIFIED/REMOVED/RENAMED Requirements 和
+      ### Requirement:、#### Scenario:，规范要求使用 SHALL/MUST，
+      每个 requirement 至少有一个 WHEN/THEN 场景。
+      新增或修改具有分支、取消、恢复等转换规则的可观察生命周期时，
+      在对应 Requirement 正文中、Scenario 之前加入 Mermaid stateDiagram-v2，
+      标明状态、触发条件及允许的转换，保留完整行为要求与场景。
+      纯实现内部状态放入 design；图随所属 requirement 一同维护。
+      新 capability 增加 ## Purpose，完整解释用途并满足官方验证器的
+      最少 50 字符要求；已有 capability 的 delta 保留原用途。
+      MODIFIED 必须读取并修改已有 requirement 的完整正文及全部场景，
+      REMOVED 包含 Reason 和 Migration；仅重命名时使用 FROM/TO。
+      同一主规格的修订归属唯一：跨阶段公共修订集中在最早的相关 change，
+      其余 change 只写自身增量并引用已归档或已规划的 Requirement。
+      依据真实行为需要定义场景，测试范围沿已确认验证政策选择。
+    requires: [investigation]
+
+  - id: design
+    generates: design.md
+    description: 基于调查的模块、接口、复用、决策与验证方案
+    template: design.md
+    instruction: |
+      从 investigation 的已核对事实形成实现方案，引用 proposal 的目标
+      和已有决策。简单变更用简短设计；篇幅随真实取舍增长。
+      先考虑删除、合并或复用已有实现，再决定新增模块。
+      明确涉及的领域职责、数据权威、DTO/Schema 和跨模块接口的唯一事实源；
+      四层架构之间只通过显式接口契约沟通，跨层不得直接读写对方内部结构。
+      使用稳定 D-ID 固定接口、Schema、状态、持久化、权限、错误、事务、
+      可观测性、迁移、文件所有权与 RI/RA 追踪；D-ID 一经分配不得复用，
+      后续 change 只能引用或按 drift 修订。
+      跨阶段公共契约（共享组件 props、路由与别名表、上下文写入规则、
+      模式语义与令牌）必须在本变更定死，后续 change 只引用不重定义。
+      每份 design 至少包含一张 Mermaid flowchart 变更总览图，展示本次涉及的
+      模块或对象、职责边界、关键依赖和数据流；简单文档变更画文件与消费关系。
+      跨模块或跨进程交互的顺序、异步返回或失败处理影响设计时，补充
+      Mermaid sequenceDiagram，展示入口、参与者、关键请求与结果及相关异常路径。
+      记录实际选用的复用模块、接入边界与维护成本，说明关键取舍。
+      列出需要新增、修改或删除的文件及目的，包括已发现的文档漂移。
+      给出按影响范围选择的验证入口、样本和可观察结果，优先复用已有检查。
+      跨模块与跨进程成果从实际入口经过实际内部接线核对持久化或产物；
+      外部依赖的受控响应、真实模型效果、目标平台运行分别说明证据边界。
+      迁移、兼容、并发、性能或数据损失风险按适用性说明保护与恢复。
+      影响规格、方案或任务拆分的问题先解决；可后置事项写明承接位置。
+    requires: [investigation]
+
+  - id: implementation-plan
+    generates: implementation-plan.md
+    description: 基于固定 base commit 的代码施工图
+    template: implementation-plan.md
+    instruction: |
+      在 design 之后编写，声明固定 base commit（完整 SHA）与工作树状态。
+      将每个 Requirement 与 Scenario、计划文件、现有符号、实现动作和可运行验证
+      映射到稳定 IP-ID；IP-ID 一经分配不得复用。
+      只引用真实存在的现有符号（文件路径加符号名）与计划新增文件；
+      由前序 change 引入的符号必须标注来源 change 与其 design 的 D-ID，
+      不得写成已存在符号。
+      公共接口、Schema、状态、权限、事务、审计、依赖、迁移与范围决定归 design，
+      不得只写在施工图；施工图不得留下需要实现 Agent 自行决定的公共语义。
+      每个 IP-ID 写明实现动作、影响文件、完成依据与验证命令；
+      验证命令必须是项目工具链下可实际运行的最小必要检查。
+      若某阶段无法在不依赖前序实现的前提下写清施工图，则只闭合
+      proposal、investigation、specs、design，并在 design 的待办边界写明
+      施工图的前置条件与承接位置；不得用占位 IP-ID 充数。
+      规划阶段不创建 delivery，也不预先编写验证结论。
+    requires: [specs, design]
+
+  - id: tasks
+    generates: tasks.md
+    description: 按 IP-ID 组织执行顺序与完成状态
+    template: tasks.md
+    instruction: |
+      读取 specs、design、implementation-plan 与调查结论，确认阻塞性决策已解决，
+      再拆分任务。使用 - [ ] X.Y 描述，按依赖顺序组织可独立验收的成果。
+      每项引用 implementation-plan 中的 IP-ID，并写明可运行验证命令；
+      tasks 只跟踪顺序与完成状态，不复制代码施工图。
+      优先按业务链路形成可运行增量；对应实现所需的测试与文档随该成果完成，
+      最终任务仅承接整体整合与交付记录，不把所有验证堆到最后。
+      可并行部分标明写入范围、共享接口负责人和整合关系。
+      存在并行分支、汇合或列表顺序无法表达的依赖时，用 Mermaid flowchart
+      展示任务组的前置关系与整合点；节点引用现有任务编号，进度仍以复选框为准。
+      检查完已有测试再选择新增测试，只覆盖有价值的稳定可观察行为缺口；
+      不断言完整文案、字段顺序或内部实现细节。
+      未运行或失败的必要验证保持未完成；静态判断不能替代实际接线结果。
+      记录交付时填写 delivery.md 的任务，规划阶段保留其复选框未完成。
+      tasks 是任务进度的唯一事实源；续做提示只写下一步和相关入口，
+      执行后的结果与交接背景放入 delivery。
+    requires: [implementation-plan]
+
+  - id: delivery
+    generates: delivery.md
+    description: 实际执行成果、验证依据、验收结论与续做交接
+    template: delivery.md
+    instruction: |
+      仅在本变更实际执行后，为交付或中途交接创建或更新本工件。
+      如果仍在规划阶段，保持本文件未创建，转入已获授权的 apply，
+      或说明等待哪项真实授权；delivery 的 ready 状态不是执行证据。
+      读取当前代码、tasks、适用规格和实际结果。记录已实现的行为与
+      成果入口，逐项对应 proposal 的完成判据，写明证据及结论边界。
+      验收结论按 PASS、FAIL、BLOCKED 记录，并给出 Requirement、Scenario
+      与 IP-ID 证据；范围内缺陷、必需证据缺口或待执行审计不得包装成 PASS。
+      核对并引用已有图；实施中发现的变化同步到所属规格、设计、施工图或任务工件，
+      在本记录说明相关路径的实际验证覆盖与模拟边界。
+      验证包含实际命令或操作、环境/版本/样本、结果和必要证据位置；
+      区分通过、失败、未运行和不适用，复用已有日志或产物。
+      规划漂移、公共契约、权限、事务、持久化、迁移、依赖或范围变化必须升级，
+      不得在实现任务内自行补设计。
+      数据损失、关键接口、并发或复杂整合记录必要独立审查与问题处理。
+      中途交接说明当前成果、未完成/失败项、阻塞及授权情况、具体下一步。
+      任务勾选以 tasks 为准；重要发现同步其真正事实源，其余采用引用。
+      最终交付只有在约定成果、必要验证、审查及本记录均完成后才标为完成，
+      并完成 tasks 中的交付记录任务；仍需处理的事项保持续做状态。
+    requires: [tasks]
+
+apply:
+  requires: [proposal, investigation, specs, design, implementation-plan, tasks]
+  tracks: tasks.md
+  instruction: |
+    读取规划工件和已有 delivery，以当前代码与结果核对续做状态。
+    沿已批准方案持续执行，按 IP-ID 实施，并在每项成果满足完成依据后
+    更新 tasks 复选框；实现导致的普通测试失败在当前任务内修复。
+    按 design 与 implementation-plan 运行相关检查，整合并核对实际接线；
+    只有公共契约、权限、事务、持久化、迁移、依赖、范围或规划漂移需要升级。
+    实际交接或执行结束时运行 openspec instructions delivery --change <当前变更> --json，
+    按返回指引和模板创建或更新 delivery.md，保留失败与未运行的必要检查。

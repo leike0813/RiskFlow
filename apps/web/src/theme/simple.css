@@ -1,10 +1,6 @@
-/* 简洁视图密度：仅覆盖既有紧凑排版，不隐藏业务内容或改变风险颜色。 */
+/* 简洁视图密度：字号行高由 theme/tokens.css 的令牌驱动，本文件只保留布局规则；
+   不整体放大字号，也不隐藏业务内容或改变风险颜色。 */
 :root[data-view-mode="simple"] body {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
-}
-
-:root[data-view-mode="simple"] :is(p, dd, li, label, summary, td, th, caption) {
   font-size: var(--text-md);
   line-height: var(--text-md-lh);
 }
@@ -58,190 +54,6 @@
 :root[data-view-mode="simple"] .kpi-value {
   font-size: var(--text-kpi);
   line-height: var(--text-kpi-lh);
-}
-
-:root[data-view-mode="simple"]
-  :is(
-    .ag-field dt,
-    .ag-version-ref,
-    .ag-note,
-    .ag-availability-reason,
-    .ag-paging,
-    .ag-task-summary-meta,
-    .ag-task-summary-text,
-    .agent-dock-task-ref,
-    .agent-dock-task-meta,
-    .ao-relation,
-    .card-extra,
-    .evidence-field-label,
-    .evidence-ref,
-    .evidence-link-id,
-    .graph-legend,
-    .kpi-label,
-    .kpi-unit,
-    .kpi-tag,
-    .stage-id,
-    .stage-hint,
-    .status-tag,
-    .timeline-time,
-    .timeline-actor,
-    .version-tag,
-    .awb-task-meta,
-    .assessment-risk-id,
-    .pjdd-segment-page,
-    .idrun-field dt,
-    .idrun-dim,
-    .idrun-ref-row,
-    .idrun-ref-more,
-    .login-subtitle,
-    .login-error,
-    .pjov-tree-order,
-    .pjov-tree-tag,
-    .au-caption,
-    .au-note,
-    .au-note-inline,
-    .rt-sub,
-    .rv-muted,
-    .rv-chip-note,
-    .rv-field dt,
-    .rv-candidates legend,
-    .rv-candidate-refs,
-    .rq-filter-label,
-    .rq-target-id,
-    .rq-toolbar-info,
-    .rdp-field dt,
-    .rdp-ref-chip,
-    .rdp-dim,
-    .kmx-note,
-    .kmx-band-range,
-    .records-dim,
-    .et-id,
-    .wc-filter-label,
-    .wd-note,
-    .wd-rel,
-    .ar-ref,
-    .ar-ref-kind,
-    .ar-gated,
-    .ar-ref-list li,
-    .ar-note,
-    .ar-stage-bar .ar-stage-id,
-    .ar-stage-bar .ar-stage-name,
-    .ar-stage-bar .ar-stage-state,
-    .op-note,
-    .op-muted,
-    .op-action-code,
-    .op-form-field label,
-    .op-field dt,
-    .op-vref,
-    .op-object-meta,
-    .pjwf-field-error,
-    .pjwf-note,
-    .pjwf-subtitle,
-    .pjwf-facts dt,
-    .pjwf-fact-ref,
-    .page-subtitle,
-    small,
-    time,
-    code,
-    kbd
-  ) {
-  font-size: var(--text-sm);
-  line-height: var(--text-sm-lh);
-}
-
-:root[data-view-mode="simple"]
-  :is(
-    .ag-task-summary-id,
-    .ag-empty,
-    .ag-availability-row,
-    .ao-empty,
-    .ao-item,
-    .evidence-field-value,
-    .evidence-link,
-    .psv,
-    .stage-marker,
-    .timeline-title,
-    .assessment-history-item,
-    .graph-hint,
-    .idrun-field dd,
-    .idrun-waiting,
-    .idrun-failure,
-    .runs-filter,
-    .au-table,
-    .au-list,
-    .rv-candidate,
-    .rv-outcomes,
-    .rv-calibration-items,
-    .rq-outcomes,
-    .rdp-field dd,
-    .rdp-confidence,
-    .rdp-chain-entry,
-    .kmx-caption,
-    .kmx-empty,
-    .kmx-grid,
-    .kmx-level,
-    .records-filter,
-    .et-intro,
-    .et-order,
-    .et-name,
-    .wd-trigger-desc,
-    .wd-check,
-    .ar-form-field,
-    .op-context,
-    .op-field dd,
-    .op-object-name,
-    .op-table,
-    .pjwf-error-summary
-  ) {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
-}
-
-:root[data-view-mode="simple"]
-  :is(
-    .ag-chip,
-    .ag-btn,
-    .ag-page-btn,
-    .ag-note-link,
-    .ov-action,
-    .agent-expand-link,
-    .psv-retry,
-    .runs-page-btn,
-    .graph-subject-select,
-    .graph-page-btn,
-    .login-submit,
-    .au-btn,
-    .rv-chip,
-    .rv-btn,
-    .rv-back,
-    .rv-jump,
-    .rq-chip,
-    .rq-link-btn,
-    .rq-btn-disabled,
-    .rq-link-action,
-    .records-page-btn,
-    .rdp-tab,
-    .et-go,
-    .wc-chip,
-    .wd-back,
-    .wd-btn-ghost,
-    .ar-chip,
-    .op-btn,
-    .op-chip
-  ) {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
-  min-height: var(--control-height);
-}
-
-:root[data-view-mode="simple"] :is(.data-table, .data-table-host .ant-table, .ant-table) {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
-}
-
-:root[data-view-mode="simple"] :is(.data-table, .data-table-host .ant-table) :is(th, td) {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
 }
 
 :root[data-view-mode="simple"]
@@ -314,7 +126,7 @@
   max-width: 100%;
 }
 
-/* 放大字号后，详情/工作区并列栏在简洁视图改为纵向，滚动仍留给表格与图表自身。 */
+/* 简洁视图下，详情/工作区并列栏改为纵向，滚动仍留给表格与图表自身。 */
 :root[data-view-mode="simple"]
   :is(
     .ard-verdict,

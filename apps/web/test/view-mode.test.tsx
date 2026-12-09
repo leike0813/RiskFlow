@@ -8,6 +8,8 @@ import {
 } from "../src/app/viewMode.js";
 import { ViewDisclosure } from "../src/components/ViewDisclosure.js";
 import { DataTable } from "../src/components/DataTable.js";
+import { App } from "../src/app/App.js";
+import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -108,5 +110,45 @@ describe("简洁信息层级", () => {
     expect(output).toContain('value="草稿"');
     expect(output).not.toContain("尚未加载的曲线");
     expect(output).toContain('aria-expanded="true"');
+  });
+});
+
+describe("简洁视图停靠默认", () => {
+  const metadata = {
+    schemaVersion: "1" as const,
+    sessionRef: { entityId: "session-1", versionId: "v1" },
+    accountRef: { entityId: "account-1", versionId: "v1" },
+    passwordChangeRequired: false,
+    restricted: false,
+    expiresAt: "2026-01-01T00:00:00.000Z",
+  };
+  const context = {
+    revision: 1,
+    projectId: "project-1",
+    spatialScopeRef: null,
+    processNodeId: null,
+  } as const;
+
+  const renderShell = (capabilities: readonly ModuleCapabilityV1[]): string =>
+    renderToStaticMarkup(
+      <ViewModeProvider accountId="member">
+        <App
+          pathname="/overview"
+          session={{ kind: "authenticated", metadata }}
+          context={context}
+          capabilities={capabilities}
+        />
+      </ViewModeProvider>,
+    );
+
+  it("默认展开并选中首个获权页签，两类入口权都被拒时整体收起", () => {
+    // 有助手读权：默认选中助手页签。
+    expect(renderShell(["agent-task.read", "review-todo.read"])).toContain('data-panel="agent"');
+    // 无助手读权：默认选中待办页签，不渲染助手页签。
+    const todoOnly = renderShell(["review-todo.read"]);
+    expect(todoOnly).toContain('data-panel="todo"');
+    expect(todoOnly).not.toContain('data-dock-tab="agent"');
+    // 两类入口权都被拒：停靠区整体收起。
+    expect(renderShell([])).toContain('data-panel="closed"');
   });
 });

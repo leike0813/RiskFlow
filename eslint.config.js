@@ -13,6 +13,8 @@ export default tseslint.config(
       "demo/**",
       "openspec/**",
       "references/**",
+      // 设计参考原型（docs/design/**）不是生产源码，也不是运行依赖，不参与 lint。
+      "docs/design/**",
     ],
   },
   eslint.configs.recommended,

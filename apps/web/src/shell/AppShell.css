@@ -49,9 +49,10 @@ button[disabled] {
 
 .app-shell {
   display: grid;
-  /* CH-2 D-02：直接消费生产尺寸令牌；右栏关闭时由组件移除该列占位。 */
+  /* CH-2 D-02：直接消费生产尺寸令牌；右栏关闭时由组件移除该列占位。
+     S01 D-06：第二行是常驻范围条，主区与停靠区顺延到第三行。 */
   grid-template-columns: var(--nav-width) minmax(0, 1fr) var(--dock-width);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   height: 100dvh;
 }
 
@@ -150,7 +151,7 @@ button[disabled] {
 .app-engineering-menu[open] {
   z-index: var(--z-overlay);
 }
-.app-engineering-menu > .context-bar {
+.app-engineering-menu > .context-source-form {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
@@ -160,18 +161,8 @@ button[disabled] {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: var(--space-4);
+  background: var(--card);
   box-shadow: var(--shadow-sm);
-}
-.app-engineering-menu:not([open]) > .context-bar {
-  display: none;
-}
-.app-engineering-menu .context-bar > label {
-  width: 100%;
-  justify-content: space-between;
-}
-.app-engineering-menu .context-bar select {
-  min-width: 0;
-  max-width: 75%;
 }
 
 .app-header a {
@@ -180,7 +171,7 @@ button[disabled] {
 
 .app-nav {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   min-width: 0;
   min-height: 0;
   padding: var(--space-2) var(--space-1);
@@ -212,6 +203,23 @@ button[disabled] {
 
 .app-nav-toggle {
   margin-bottom: 0.5rem;
+}
+
+/* S01 D-04：分组导航按分组呈现条目位，分组标题只是信息层级，不承载动作。 */
+.app-nav-group + .app-nav-group {
+  margin-top: var(--space-3);
+}
+
+.app-nav-group-label {
+  display: block;
+  padding: 0 var(--space-2);
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.app-nav-group ul {
+  margin-top: var(--space-1);
 }
 
 .app-nav ul {
@@ -250,7 +258,7 @@ button[disabled] {
 
 .app-main {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 3;
   min-height: 0;
   min-width: 0;
   padding: 0;
@@ -273,9 +281,13 @@ button[disabled] {
   margin: 0;
 }
 
-.context-bar {
+/* S01 D-06：范围条是顶栏下方的常驻区域，承载工程、评估单元与本次工序三项选择。 */
+.scope-ribbon {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-4);
   background: var(--card);
@@ -284,11 +296,28 @@ button[disabled] {
   line-height: var(--text-xs-lh);
 }
 
-.context-bar label {
+.scope-ribbon label {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+}
+
+.scope-ribbon select {
+  min-width: 0;
+  max-width: 16rem;
+}
+
+.scope-ribbon-title {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.scope-ribbon-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 
 .context-status {
@@ -310,7 +339,7 @@ button[disabled] {
 
 .right-dock {
   grid-column: 3;
-  grid-row: 2;
+  grid-row: 3;
   min-width: 0;
   min-height: 0;
   padding: var(--space-2);

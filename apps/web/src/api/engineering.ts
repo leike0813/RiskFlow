@@ -212,6 +212,10 @@ export const engineeringContextValueFrom = (
       : {
           projectId: context.projectId,
           revisionId: sameProject ? (fromSearch?.revisionId ?? null) : null,
+          // 范围条是唯一写入入口，上下文是范围的真实来源：页面内跳转必须带上它，
+          // 否则 URL→上下文同步会把本次工序与评估单元清空。
+          spatialScopeRef: context.spatialScopeRef ?? null,
+          processNodeId: context.processNodeId ?? null,
         };
   // 资料来源由用户在 URL 上声明。工程内跳转靠 `projectPathWithSelector` 带上它，
   // 少了这一份来源，深链读会被按「未声明来源」拒绝——这正是运行详情页读不回来的原因。

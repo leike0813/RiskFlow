@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes.js";
-import { projectPathWithSelector, selectorForProject } from "../src/api/context.js";
+import {
+  projectPathWithSelector,
+  searchWithSelector,
+  selectorForProject,
+  selectorFromSearch,
+} from "../src/api/context.js";
 import {
   applyWebPathAliasV1,
-  BASE_WEB_ROUTE_CONTRIBUTIONS_V1,
   createWebHistoryAdapter,
   createWebRouteRegistry,
   resolveWebRoute,
@@ -24,14 +28,14 @@ import {
   invokeWebAction,
   type WebActionV1,
 } from "../src/shared/actions.js";
-import { navigationPermission, WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
+import { navigationPermission, WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
 import {
   isSearchShortcutV1,
   searchRequestForV1,
   searchResultIndexForKeyV1,
   searchPanelStateFromErrorV1,
 } from "../src/shell/SearchPanel.js";
-import { pageStateForQueryErrorV1 } from "../src/api/engineering.js";
+import { engineeringContextValueFrom, pageStateForQueryErrorV1 } from "../src/api/engineering.js";
 import { C09HttpError, makeSafeHttpError } from "../src/api/http.js";
 import { C09RouteUnavailableError } from "../src/api/openapi.js";
 import {
@@ -156,11 +160,12 @@ const scope: SpatialScopeRefV1 = {
 
 describe("C10 路由、上下文与动作原语", () => {
   it("keeps navigation roots reachable and rejects unsafe paths", () => {
-    expect(WEB_NAVIGATION_V1.map((item) => item.path)).toEqual(
-      BASE_WEB_ROUTE_CONTRIBUTIONS_V1.filter((item) => item.section !== null).map(
-        (item) => item.path,
-      ),
-    );
+    for (const entry of WEB_NAV_ENTRIES_V1.filter((item) => item.available)) {
+      expect(resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
+        kind: "matched",
+        route: { routeId: entry.routeId },
+      });
+    }
     expect(resolveWebRoute("/")).toEqual({ kind: "redirect", from: "/", to: "/overview" });
     expect(resolveWebRoute("/?project=p1&revision=p1%40r1")).toMatchObject({
       kind: "redirect",
@@ -289,8 +294,118 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(guard.isCurrent(second)).toBe(false);
   });
 
+  it("范围三元组按 URL 解析与拼装，非法或不成套的值按未选择处理", () => {
+    const parsed = selectorFromSearch("?project=p1&scopeRef=s1%40v2&processNode=node-3");
+    expect(parsed.spatialScopeRef).toEqual({
+      kind: "spatial-scope",
+      reference: { entityId: "s1", versionId: "v2" },
+    });
+    expect(parsed.processNodeId).toBe("node-3");
+    // 不成套：没有工程就不认评估单元与本次工序。
+    const incomplete = selectorFromSearch("?scopeRef=s1%40v2&processNode=node-3");
+    expect(incomplete.spatialScopeRef).toBeNull();
+    expect(incomplete.processNodeId).toBeNull();
+    // 非法值：残缺、多段或空值一律按未选择处理。
+    expect(selectorFromSearch("?project=p1&scopeRef=s1").spatialScopeRef).toBeNull();
+    expect(selectorFromSearch("?project=p1&scopeRef=s1%40v2%40v3").spatialScopeRef).toBeNull();
+    expect(selectorFromSearch("?project=p1&scopeRef=").spatialScopeRef).toBeNull();
+    expect(selectorFromSearch("?project=p1&processNode=").processNodeId).toBeNull();
+    // 拼装：内部跳转携带范围三元组。
+    const target = new URL(projectPathWithSelector("/overview", parsed), "https://example.invalid");
+    expect(target.searchParams.get("scopeRef")).toBe("s1@v2");
+    expect(target.searchParams.get("processNode")).toBe("node-3");
+  });
+
+  it("范围参数不占用既有的 scope／scopeVersion 成套参数", () => {
+    // 既有的 `scope`／`scopeVersion` 是页面自己的精确修订深链参数，范围选择器不解释它们。
+    const legacy = selectorFromSearch("?project=p1&scope=s1&scopeVersion=v1");
+    expect(legacy.spatialScopeRef).toBeNull();
+    expect(legacy.processNodeId).toBeNull();
+    // 拼装只写自己的范围参数，既有成套参数原样保留，不删不改。
+    const target = new URL(
+      projectPathWithSelector("/projects/spatial-scopes?scope=s1&scopeVersion=v1", {
+        projectId: "p1",
+        revisionId: null,
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "s2", versionId: "v2" },
+        },
+        processNodeId: "node-1",
+      }),
+      "https://example.invalid",
+    );
+    expect(target.searchParams.get("scope")).toBe("s1");
+    expect(target.searchParams.get("scopeVersion")).toBe("v1");
+    expect(target.searchParams.get("scopeRef")).toBe("s2@v2");
+    expect(target.searchParams.get("processNode")).toBe("node-1");
+    // 没有范围时不删既有参数，也不留下自己的范围参数。
+    const bare = new URL(
+      projectPathWithSelector("/projects/spatial-scopes?scope=s1&scopeVersion=v1", {
+        projectId: "p1",
+        revisionId: null,
+      }),
+      "https://example.invalid",
+    );
+    expect(bare.searchParams.get("scope")).toBe("s1");
+    expect(bare.searchParams.get("scopeVersion")).toBe("v1");
+    expect(bare.searchParams.has("scopeRef")).toBe(false);
+    expect(bare.searchParams.has("processNode")).toBe(false);
+    // `searchWithSelector` 同样只动自己的范围参数。
+    const search = new URLSearchParams(
+      searchWithSelector("?scope=s1&scopeVersion=v1", {
+        project: "p1",
+        revision: null,
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "s2", versionId: "v2" },
+        },
+        processNodeId: "node-1",
+      }),
+    );
+    expect(search.get("scope")).toBe("s1");
+    expect(search.get("scopeVersion")).toBe("v1");
+    expect(search.get("scopeRef")).toBe("s2@v2");
+    expect(search.get("processNode")).toBe("node-1");
+  });
+
+  it("页面内跳转携带上下文范围，无工程时不带范围", () => {
+    const scoped = engineeringContextValueFrom(
+      {
+        revision: 3,
+        projectId: "project-1",
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "scope-1", versionId: "v1" },
+        },
+        processNodeId: "node-1",
+      },
+      () => undefined,
+    );
+    expect(scoped.selector.spatialScopeRef).toEqual({
+      kind: "spatial-scope",
+      reference: { entityId: "scope-1", versionId: "v1" },
+    });
+    expect(scoped.selector.processNodeId).toBe("node-1");
+    const target = new URL(
+      projectPathWithSelector("/overview", scoped.selector),
+      "https://example.invalid",
+    );
+    expect(target.searchParams.get("scopeRef")).toBe("scope-1@v1");
+    expect(target.searchParams.get("processNode")).toBe("node-1");
+    // 没有工程就没有可携带的范围。
+    const empty = engineeringContextValueFrom(INITIAL_WEB_CONTEXT_V1, () => undefined);
+    expect(empty.selector.spatialScopeRef ?? null).toBeNull();
+    expect(empty.selector.processNodeId ?? null).toBeNull();
+    expect(
+      new URL(
+        projectPathWithSelector("/overview", empty.selector),
+        "https://example.invalid",
+      ).searchParams.has("scopeRef"),
+    ).toBe(false);
+  });
+
   it("能力未知与确实无权必须可区分，切工程时旧能力不复活", () => {
-    const overview = WEB_NAVIGATION_V1[0]!;
+    const overview = WEB_NAV_ENTRIES_V1.find((entry) => entry.id === "workbench")!;
     if (overview.access.kind !== "project-capability") {
       throw new Error("overview navigation must use project capability");
     }
@@ -301,11 +416,11 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(navigationPermission(overview, [], true)).toBe("denied");
     // 工程能力位仍来自真实集合；公共资料入口只要求有效登录会话。
     expect(
-      WEB_NAVIGATION_V1.filter((item) => item.access.kind === "project-capability").every(
+      WEB_NAV_ENTRIES_V1.filter((item) => item.access.kind === "project-capability").every(
         (item) => navigationPermission(item, [], true) === "denied",
       ),
     ).toBe(true);
-    const materials = WEB_NAVIGATION_V1.find((item) => item.id === "materials")!;
+    const materials = WEB_NAV_ENTRIES_V1.find((entry) => entry.id === "library")!;
     expect(navigationPermission(materials, [], true)).toBe("allowed");
     expect(navigationPermission(materials, [], false)).toBe("unknown");
 

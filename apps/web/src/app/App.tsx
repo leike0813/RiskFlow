@@ -11,7 +11,7 @@ import {
 import { Route, Routes } from "react-router-dom";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ModuleCapabilityV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import {
   INITIAL_WEB_CONTEXT_V1,
@@ -33,7 +33,22 @@ import { safeErrorFields } from "../shared/page-shells/PageFrame.js";
 import { PageFrame, type PageRegionV1 } from "../shared/page-shells/PageFrame.js";
 import type { SessionChangePasswordInputV1, SessionLoginInputV1 } from "../api/http.js";
 import { useAgentDockContribution } from "../agent/AgentDock.js";
-import { projectPathWithSelector, selectorForProject } from "../api/context.js";
+import {
+  projectPathWithSelector,
+  searchExpressesRange,
+  selectorForProject,
+  selectorFromSearch,
+} from "../api/context.js";
+import { ScopeActionProvider } from "./ScopeActionProvider.js";
+
+/** 评估单元精确引用是否同一份：范围三元组比对只看身份与版本。 */
+const sameSpatialScope = (
+  left: SpatialScopeRefV1 | null,
+  right: SpatialScopeRefV1 | null,
+): boolean =>
+  left?.kind === right?.kind &&
+  left?.reference.entityId === right?.reference.entityId &&
+  left?.reference.versionId === right?.reference.versionId;
 
 export type AppPropsV1 = Readonly<{
   pathname?: string;
@@ -526,10 +541,43 @@ const AppShellBody = ({
   // 页面内 pushState）同样是真实的工程切换，漏掉它会让旧工程的在途读取与节拍继续跑。
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const projectFromUrl = new URLSearchParams(window.location.search).get("project");
+    const search = window.location.search;
+    const fromUrl = selectorFromSearch(search);
+    const projectFromUrl = fromUrl.projectId;
+    // 工程从 URL 恢复：范围三元组随同一工程一并恢复，深链才不会退回工程级范围。
     if (projectFromUrl !== null && projectFromUrl !== context.projectId) {
-      contextChange({ type: "project-selected", projectId: projectFromUrl });
+      contextChange({
+        type: "replace",
+        context: {
+          revision: context.revision,
+          projectId: projectFromUrl,
+          spatialScopeRef: fromUrl.spatialScopeRef ?? null,
+          processNodeId: fromUrl.processNodeId ?? null,
+        },
+      });
+      return;
     }
+    // URL 未明示同一工程时不认范围：不成套或非法的值按未选择处理。
+    if (projectFromUrl === null || projectFromUrl !== context.projectId) return;
+    // URL 未表达范围时保持上下文范围：既有的 `scope`／`scopeVersion` 是页面自己的
+    // 精确修订深链参数，不是范围三元组，不能据此清掉上下文里已有的范围。
+    if (!searchExpressesRange(search)) return;
+    const scopeRef = fromUrl.spatialScopeRef ?? null;
+    const processNodeId = fromUrl.processNodeId ?? null;
+    if (
+      sameSpatialScope(scopeRef, context.spatialScopeRef) &&
+      processNodeId === context.processNodeId
+    )
+      return;
+    contextChange({
+      type: "replace",
+      context: {
+        revision: context.revision,
+        projectId: context.projectId,
+        spatialScopeRef: scopeRef,
+        processNodeId,
+      },
+    });
   }, [routeTarget]);
 
   const navigate = (routeId: string): void => {
@@ -538,13 +586,16 @@ const AppShellBody = ({
     const targetPath =
       target.section === null
         ? target.path
-        : projectPathWithSelector(
-            target.path,
-            selectorForProject(
+        : projectPathWithSelector(target.path, {
+            ...selectorForProject(
               context.projectId,
               routerSearch ?? (typeof window === "undefined" ? "" : window.location.search),
             ),
-          );
+            // 范围条是唯一写入入口，上下文是范围的真实来源：壳层跳转与页面内跳转
+            // 必须带同一份范围。
+            spatialScopeRef: context.spatialScopeRef ?? null,
+            processNodeId: context.processNodeId ?? null,
+          });
     if (inRouter) routerNavigate?.(targetPath);
     else {
       if (typeof window !== "undefined") window.history.pushState({}, "", targetPath);
@@ -559,11 +610,49 @@ const AppShellBody = ({
   const writeProjectToUrl = (projectId: string | null): void => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("project") === projectId) return;
-    if (projectId === null) params.delete("project");
-    else params.set("project", projectId);
-    params.delete("assessmentSources");
-    params.delete("revision");
+    if (params.get("project") !== projectId) {
+      if (projectId === null) params.delete("project");
+      else params.set("project", projectId);
+      params.delete("assessmentSources");
+      params.delete("revision");
+    }
+    // 评估单元与本次工序随工程一起重置：留着就是一份不属于当前范围的选择。
+    // 上下文替换已经清掉它们，地址栏必须同步，否则刷新会把已清掉的范围读回来。
+    // 只清本变更自己的范围参数；页面自己的 `scope`／`scopeVersion` 原样保留。
+    params.delete("scopeRef");
+    params.delete("processNode");
+    const query = params.toString();
+    const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
+    if (inRouter) routerNavigate?.(target, { replace: true });
+    else window.history.replaceState({}, "", target);
+  };
+  /**
+   * 范围三元组写回地址栏（design D-18）。
+   *
+   * 范围条是唯一常驻范围入口，选择结果必须落在 URL 上：刷新与深链才能恢复同一范围。
+   * 当前 pathname 保持不变，只替换范围参数。
+   */
+  const writeScopeToUrl = (spatialScopeRef: SpatialScopeRefV1 | null): void => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (spatialScopeRef === null) params.delete("scopeRef");
+    else
+      params.set(
+        "scopeRef",
+        `${spatialScopeRef.reference.entityId}@${spatialScopeRef.reference.versionId}`,
+      );
+    // 换评估单元即换本次工序：留着旧工序就是一份不成套的范围。
+    params.delete("processNode");
+    const query = params.toString();
+    const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
+    if (inRouter) routerNavigate?.(target, { replace: true });
+    else window.history.replaceState({}, "", target);
+  };
+  const writeProcessToUrl = (processNodeId: string | null): void => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (processNodeId === null) params.delete("processNode");
+    else params.set("processNode", processNodeId);
     const query = params.toString();
     const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
     if (inRouter) routerNavigate?.(target, { replace: true });
@@ -578,6 +667,10 @@ const AppShellBody = ({
       return next;
     });
     if (action.type === "project-selected") writeProjectToUrl(action.projectId ?? null);
+    else if (action.type === "spatial-scope-selected")
+      writeScopeToUrl(action.spatialScopeRef ?? null);
+    else if (action.type === "process-node-selected")
+      writeProcessToUrl(action.processNodeId ?? null);
   };
   if (session.kind !== "authenticated")
     return sessionContent({
@@ -598,26 +691,28 @@ const AppShellBody = ({
       }
       routeContent={
         <Fragment key={`${pathname}:${context.revision}`}>
-          {isReviewRoute ? (
-            // 精确复核同一份正文：页内打开是全屏覆盖层，刷新直达是同一视图整页呈现。
-            <ReviewOverlay hasBackground={reviewBackground !== undefined} onClose={closeReview}>
-              {routeContentFor({
+          <ScopeActionProvider onContextAction={contextChange}>
+            {isReviewRoute ? (
+              // 精确复核同一份正文：页内打开是全屏覆盖层，刷新直达是同一视图整页呈现。
+              <ReviewOverlay hasBackground={reviewBackground !== undefined} onClose={closeReview}>
+                {routeContentFor({
+                  resolution: effectiveResolution,
+                  context,
+                  capabilities: props.capabilities,
+                  routeContent: props.routeContent,
+                  systemAdministrator: props.systemAdministrator,
+                })}
+              </ReviewOverlay>
+            ) : (
+              routeContentFor({
                 resolution: effectiveResolution,
                 context,
                 capabilities: props.capabilities,
                 routeContent: props.routeContent,
                 systemAdministrator: props.systemAdministrator,
-              })}
-            </ReviewOverlay>
-          ) : (
-            routeContentFor({
-              resolution: effectiveResolution,
-              context,
-              capabilities: props.capabilities,
-              routeContent: props.routeContent,
-              systemAdministrator: props.systemAdministrator,
-            })
-          )}
+              })
+            )}
+          </ScopeActionProvider>
         </Fragment>
       }
       capabilities={props.capabilities}

@@ -5,7 +5,7 @@ import {
   resolveWebRoute,
   WEB_LEGACY_PATH_ALIASES_V1,
 } from "../src/app/routes.js";
-import { WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
+import { WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
 import {
   readEntryParam,
   readExactSelection,
@@ -34,17 +34,35 @@ describe("C37 生产路由注册表", () => {
     }
   });
 
-  it("主导航指向已登记根路由，Agent 与系统管理不占导航", () => {
-    for (const item of WEB_NAVIGATION_V1) {
-      expect(resolveWebRoute(item.path, BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
+  it("已交付的导航条目指向已登记根路由，Agent 与系统管理不占导航", () => {
+    for (const entry of WEB_NAV_ENTRIES_V1) {
+      const resolution = resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1);
+      if (!entry.available) {
+        // 未交付承载不注册路径：直接打开该地址得到统一未找到。
+        expect(resolution.kind, `${entry.path} 未交付时不得注册路径`).toBe("not-found");
+        continue;
+      }
+      expect(resolution, `${entry.path} 应命中已登记路由`).toMatchObject({
         kind: "matched",
-        route: { routeId: item.routeId },
+        route: { routeId: entry.routeId },
       });
     }
-    for (const path of ["/agent", "/ops/access", "/ops/health"]) {
+    for (const path of ["/ops/access", "/ops/health"]) {
       const resolution = resolveWebRoute(path, BUSINESS_ROUTE_REGISTRY_V1);
       expect(resolution.kind).toBe("matched");
       if (resolution.kind === "matched") expect(resolution.route.section).toBeNull();
+    }
+  });
+
+  it("未交付条目位既不注册路径也不进入既有别名表", () => {
+    const unavailable = WEB_NAV_ENTRIES_V1.filter((entry) => !entry.available);
+    expect(unavailable.length).toBeGreaterThan(0);
+    for (const entry of unavailable) {
+      expect(resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1).kind).toBe("not-found");
+      expect(Object.keys(WEB_LEGACY_PATH_ALIASES_V1)).not.toContain(entry.path);
+      for (const [from, to] of Object.entries(WEB_LEGACY_PATH_ALIASES_V1)) {
+        expect(to, `${from} 不得指向未交付承载`).not.toBe(entry.path);
+      }
     }
   });
 

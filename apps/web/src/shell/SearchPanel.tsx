@@ -15,7 +15,8 @@ import { useEngineeringOptional } from "../api/engineering.js";
 import { C09HttpError } from "../api/http.js";
 import { C09RouteUnavailableError } from "../api/openapi.js";
 import { readSearch, searchItemPath, type SearchRequestV1 } from "../api/searchDock.js";
-import { WEB_NAVIGATION_V1 } from "./navigation.js";
+import { navEntriesForMode, WEB_NAV_ENTRIES_V1 } from "./navigation.js";
+import { useViewMode } from "../app/viewMode.js";
 import "./SearchPanel.css";
 
 /** 五个搜索对象种类的中文标签：取值与契约联合逐一对应，不另立近义名。 */
@@ -131,6 +132,7 @@ export interface SearchPanelPropsV1 {
  */
 export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNode => {
   const engineering = useEngineeringOptional();
+  const { mode } = useViewMode();
   const navigate = useNavigate();
   const [keyword, setKeyword] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -223,9 +225,24 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
     setActiveIndex(-1);
   };
 
+  // 跳转与结果定位都保留当前工程与合法上下文：范围三元组随目标路径一起带走。
+  const jumpSelector = useMemo(
+    () =>
+      engineering === null
+        ? undefined
+        : {
+            ...engineering.selector,
+            spatialScopeRef: engineering.context.spatialScopeRef,
+            processNodeId: engineering.context.processNodeId,
+          },
+    [engineering],
+  );
+  // 跳转分组与导航条目集合一致：同一承载已交付与资格规则，只读跳转。
+  const jumpEntries = useMemo(() => navEntriesForMode(WEB_NAV_ENTRIES_V1, mode), [mode]);
+
   const hrefOf = (item: SearchItemV1): string => {
     const path = searchItemPath(item);
-    return engineering === null ? path : projectPathWithSelector(path, engineering.selector);
+    return jumpSelector === undefined ? path : projectPathWithSelector(path, jumpSelector);
   };
 
   const openItem = (item: SearchItemV1): void => {
@@ -279,28 +296,9 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
           {projectId === null
             ? "先选择工程后再搜索；空输入不发起搜索。"
             : state.kind === "idle"
-              ? "输入关键词后开始搜索；空输入只列出导航快捷入口。"
+              ? "输入关键词后开始搜索；空输入只列出跳转入口。"
               : "当前关键词在本页没有命中项。"}
         </p>
-        <nav className="search-shortcuts" aria-label="导航快捷入口">
-          <ul>
-            {WEB_NAVIGATION_V1.map((item) => (
-              <li key={item.id}>
-                <Link
-                  to={
-                    engineering === null
-                      ? item.path
-                      : projectPathWithSelector(item.path, engineering.selector)
-                  }
-                  data-search-shortcut={item.id}
-                  onClick={onClose}
-                >
-                  {item.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
       </>
     );
   };
@@ -459,6 +457,26 @@ export const SearchPanel = ({ projectId, onClose }: SearchPanelPropsV1): ReactNo
       <div id="search-results" className="search-body">
         {showResults ? resultBody() : stateBody()}
       </div>
+      {/* 跳转分组常驻：动作列表与导航条目集合一致，只读跳转，不产生业务写入。 */}
+      <nav className="search-shortcuts" aria-label="跳转">
+        <ul>
+          {jumpEntries.map((entry) => (
+            <li key={entry.id}>
+              <Link
+                to={
+                  jumpSelector === undefined
+                    ? entry.path
+                    : projectPathWithSelector(entry.path, jumpSelector)
+                }
+                data-search-shortcut={entry.id}
+                onClick={onClose}
+              >
+                {entry.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
       <button type="button" className="search-close" onClick={onClose} aria-label="关闭搜索">
         关闭
       </button>

@@ -705,24 +705,31 @@ test("原命令确认：打开待确认命令零写命令，确认走原确认�
   }
 });
 
-test("六导航与辅助入口：复核与审计不是一级入口，旧根永久解析到待办，审计与追溯仍各自可达", async ({
+test("分组导航与辅助入口：复核根不是一级入口，旧根永久解析到待办，治理条目位各自可达", async ({
   page,
 }) => {
   await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
   const nav = page.locator('nav[aria-label="业务导航"] [data-navigation]');
   // 不钉导航数量与文案：那是实现细节。钉的是「复核根不是一级入口」这一行为事实。
   await expect(nav.first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('[data-navigation="review"]')).toHaveCount(0);
-  await expect(page.locator('[data-navigation="reviews"]')).toHaveCount(0);
-  expect(
-    await nav.evaluateAll((items) => items.map((item) => item.getAttribute("data-navigation"))),
-  ).not.toContain("reviews");
-  // 一级导航里没有任何指向旧复核根的入口。
+  // 一级导航里没有任何指向旧复核根的入口；复核与审计不是独立的一级入口。
   expect(
     await nav.evaluateAll((items) =>
       items.map((item) => item.getAttribute("href") ?? "").filter((href) => href !== ""),
     ),
   ).not.toContain("/review-audit");
+  // 分组导航：完整视图追加三个治理条目位，其中审计与追溯指向自己的承载。
+  await expect(page.locator('[data-navigation="governance-mechanism"]')).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.locator('[data-navigation="governance-members"]')).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.locator('[data-navigation="governance-audit"]')).toBeVisible({
+    timeout: 60_000,
+  });
+  // 未交付条目位不渲染入口，也不留占位。
+  await expect(page.locator('[data-navigation="scope"]')).toHaveCount(0);
 
   // 旧根：两条都永久解析到总览的待办页签。
   for (const legacy of ["/review-audit", "/review"]) {

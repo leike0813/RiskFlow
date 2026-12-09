@@ -200,10 +200,17 @@ const AppRoot = (): ReactNode => {
   const initialProjectId = selection.projectIds[0] ?? null;
   // 宿主持有的工程上下文镜像：初值来自 URL，之后由 App 的真实 reducer 驱动。
   // 它不是第二套状态——每次变更都由 App 算出后回传，二者始终一致。
-  const [webContext, setWebContext] = useState<WebContextV1>(() => ({
-    ...INITIAL_WEB_CONTEXT_V1,
-    projectId: initialProjectId,
-  }));
+  const [webContext, setWebContext] = useState<WebContextV1>(() => {
+    // 范围三元组按 URL 恢复：评估单元精确引用与本次工序只在 URL 明示同一工程时成立，
+    // 非法或不成套的值按未选择处理。
+    const initial = selectorForProject(initialProjectId, search);
+    return {
+      ...INITIAL_WEB_CONTEXT_V1,
+      projectId: initialProjectId,
+      spatialScopeRef: initial.spatialScopeRef ?? null,
+      processNodeId: initial.processNodeId ?? null,
+    };
+  });
   // C37：完整业务界面注册表 = 全部 C32–C36 页面路由 + 质量页二级入口。
   // 页面按需加载；会话、工程上下文与确认仍由既有 Web 宿主唯一拥有。
   const registry = useMemo(

@@ -333,13 +333,13 @@ describe("视图令牌读取", () => {
       "--page-bg": "#f7f7f8",
       "--card": "#ffffff",
       "--font": "Inter, sans-serif",
-      "--text-md": "16px",
-      "--text-md-lh": "24px",
+      "--text-md": "14px",
+      "--text-md-lh": "22px",
       "--radius-md": "6px",
-      "--control-height": "44px",
-      "--chart-label-size": "14px",
-      "--chart-node-size": "14px",
-      "--chart-edge-size": "14px",
+      "--control-height": "32px",
+      "--chart-label-size": "12px",
+      "--chart-node-size": "11px",
+      "--chart-edge-size": "10px",
     };
     vi.stubGlobal("document", { documentElement: {} });
     vi.stubGlobal("getComputedStyle", () => ({
@@ -348,11 +348,11 @@ describe("视图令牌读取", () => {
     try {
       const themes = readThemesFromDocument();
       expect(themes?.antd.token).toMatchObject({
-        fontSize: 16,
-        lineHeight: 1.5,
-        controlHeight: 44,
+        fontSize: 14,
+        lineHeight: 22 / 14,
+        controlHeight: 32,
       });
-      expect(themes?.chart.fontSizes).toEqual({ label: 14, node: 14, edge: 14 });
+      expect(themes?.chart.fontSizes).toEqual({ label: 12, node: 11, edge: 10 });
     } finally {
       vi.unstubAllGlobals();
     }

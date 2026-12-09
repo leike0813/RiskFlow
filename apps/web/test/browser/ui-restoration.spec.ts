@@ -202,6 +202,8 @@ test("27个批准入口的生产对照及业务身份可读性", async ({ page }
     await expect(page.locator("main h1")).toHaveCount(1);
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator(".app-header")).toBeVisible();
+    // 范围条在全部已交付业务页常驻可见。
+    await expect(page.locator('[data-scope-ribbon="true"]')).toBeVisible();
     await page.waitForLoadState("networkidle");
     await expect(page.locator('main [data-page-state="loading"]')).toHaveCount(0, {
       timeout: 30_000,
@@ -273,4 +275,34 @@ test("27个批准入口的生产对照及业务身份可读性", async ({ page }
     resolve(evidence, "production-pages.json"),
     JSON.stringify({ source: "合成样本，待甲方复核", results }, null, 2),
   );
+});
+
+test("分组导航与常驻范围条，窄宽自动折叠并保留手动选择", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${server.origin}/overview?project=${server.projectId}`);
+  await page.locator('input[name="loginName"]').fill(server.operatorLogin);
+  await page.getByLabel("密码", { exact: true }).fill(server.accountPassword);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.locator(".page-title")).toBeVisible();
+  await page.getByRole("button", { name: "完整视图", exact: true }).click();
+
+  // 范围条常驻在顶栏下方：它是唯一的范围选择器，只承载三项选择。
+  await expect(page.locator('[data-scope-ribbon="true"]')).toBeVisible();
+  await expect(page.locator('[data-scope-ribbon="true"] select')).toHaveCount(3);
+  // 分组导航：完整视图追加三个治理条目位。
+  await expect(
+    page.locator('nav[aria-label="业务导航"] [data-navigation="governance-audit"]'),
+  ).toBeVisible();
+  // 未交付条目位不渲染入口，也不留占位。
+  await expect(page.locator('[data-navigation="scope"]')).toHaveCount(0);
+
+  // 窄宽自动折叠为 48px 形态，路由与上下文不变。
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(page.locator(".app-shell")).toHaveAttribute("data-nav", "compact");
+  // 用户仍可手动展开。
+  await page.getByRole("button", { name: "展开导航", exact: true }).click();
+  await expect(page.locator(".app-shell")).toHaveAttribute("data-nav", "expanded");
+  // 视口变宽后回到用户此前的手动选择。
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".app-shell")).toHaveAttribute("data-nav", "expanded");
 });

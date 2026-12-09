@@ -16,7 +16,11 @@ export type PageRegionKindV1 =
   | "governance"
   | "review"
   | "agent"
-  | "action";
+  | "action"
+  /** 新旧并列对照区域（S04）。 */
+  | "comparison"
+  /** 同屏追溯检查器（S07）。 */
+  | "inspector";
 
 export type PageChartVariantV1 = "donut" | "hbars" | "trend" | "graph" | "matrix";
 

@@ -1064,7 +1064,10 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
 
 test("工程入口能力随路由与前台更新，同代在途合并且故障可重试", async ({ page }) => {
   await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
-  await expect(page.locator('[data-navigation="projects"]')).toHaveAttribute("href", "/projects");
+  await expect(page.locator('[data-navigation="preparation"]')).toHaveAttribute(
+    "href",
+    "/projects",
+  );
   let reads = 0;
   let release: (() => void) | undefined;
   let failNext = false;
@@ -1078,7 +1081,7 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
     if (reads === 1) await new Promise<void>((resolve) => (release = resolve));
     await route.continue();
   });
-  await page.locator('[data-navigation="knowledge"]').click();
+  await page.locator('[data-navigation="governance-mechanism"]').click();
   await expect.poll(() => reads).toBe(1);
   await page.evaluate(() => {
     window.dispatchEvent(new Event("focus"));
@@ -1097,7 +1100,10 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
   await failure.getByRole("button", { name: "重试", exact: true }).click();
   await expect(failure).toHaveCount(0);
   expect(reads).toBe(3);
-  await expect(page.locator('[data-navigation="projects"]')).toHaveAttribute("href", "/projects");
+  await expect(page.locator('[data-navigation="preparation"]')).toHaveAttribute(
+    "href",
+    "/projects",
+  );
 });
 
 /**

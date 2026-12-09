@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { App } from "../src/app/App.js";
+import { useScopeAction } from "../src/app/ScopeActionProvider.js";
 import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes";
 import { makeSafeHttpError } from "../src/api/http.js";
 import { CommandConfirmationDialog } from "../src/shared/CommandConfirmationDialog.js";
@@ -19,7 +20,7 @@ import {
 } from "../src/shared/page-shells/index.js";
 import type { ConfirmationStateV1 } from "../src/shared/confirmation.js";
 import type { WebActionV1 } from "../src/shared/actions.js";
-import { WEB_NAVIGATION_V1 } from "../src/shell/navigation.js";
+import { navEntriesForMode, WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
 import { dockContributionsV1, RightDock } from "../src/shell/dock/RightDock.js";
 import { AppShell, type AppShellPropsV1 } from "../src/shell/AppShell.js";
 import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js";
@@ -83,7 +84,7 @@ const context = {
   processNodeId: null,
 } as const;
 
-const availableCapabilities = WEB_NAVIGATION_V1.flatMap((item) =>
+const availableCapabilities = WEB_NAV_ENTRIES_V1.flatMap((item) =>
   item.access.kind === "project-capability" ? [item.access.capability] : [],
 );
 
@@ -120,12 +121,14 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toContain('data-public-material-page="true"');
     expect(html).not.toContain('aria-label="开始使用"');
     expect(html).toContain('href="/materials"');
-    expect(html).toContain('data-navigation="materials"');
+    expect(html).toContain('data-navigation="library"');
     expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(
-      WEB_NAVIGATION_V1.filter((item) => item.access.kind === "project-capability").length,
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").filter(
+        (item) => item.access.kind === "project-capability",
+      ).length,
     );
   });
-  it("renders seven navigation entries and semantic landmarks only for authenticated users", () => {
+  it("renders grouped navigation entries and semantic landmarks only for authenticated users", () => {
     const authenticated = renderToStaticMarkup(
       <App
         pathname="/overview"
@@ -134,8 +137,10 @@ describe("C10 Web shell SSR 结构", () => {
         capabilities={availableCapabilities}
       />,
     );
-    // 导航条目数由唯一导航表决定，不在测试里再钉一个数量。
-    expect((authenticated.match(/data-navigation=/g) ?? []).length).toBe(WEB_NAVIGATION_V1.length);
+    // 导航条目数由唯一导航表按模式与承载交付状态过滤后决定，不在测试里再钉一个数量。
+    expect((authenticated.match(/data-navigation=/g) ?? []).length).toBe(
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length,
+    );
     expect(authenticated).toContain('aria-label="业务导航"');
     expect(authenticated).toContain('aria-label="待办与助手工作停靠区"');
     expect((authenticated.match(/id="main-heading"/g) ?? []).length).toBe(1);
@@ -152,7 +157,57 @@ describe("C10 Web shell SSR 结构", () => {
       <App pathname="/overview" session={{ kind: "restricted", metadata }} />,
     );
     expect(restricted).not.toContain("data-navigation=");
-    expect(restricted).not.toContain("context-bar");
+    expect(restricted).not.toContain("scope-ribbon");
+  });
+
+  it("范围条常驻并承载唯一范围入口，窄宽自动折叠在 SSR 保持展开", () => {
+    const html = renderToStaticMarkup(
+      <App
+        pathname="/overview"
+        session={{ kind: "authenticated", metadata }}
+        context={context}
+        capabilities={availableCapabilities}
+      />,
+    );
+    // 范围条在全部已交付业务页常驻，承载工程、评估单元与本次工序三项选择。
+    expect(html).toContain('data-scope-ribbon="true"');
+    expect(html).toContain('aria-label="当前业务范围"');
+    // 范围条是唯一的范围选择器：页面内不再出现第二组范围选择器。
+    expect((html.match(/<select/g) ?? []).length).toBe(3);
+    // 窄宽自动折叠只在客户端 matchMedia 可用时生效；SSR 保持手动选择默认值。
+    expect(html).toContain('data-nav="expanded"');
+    // 未交付条目位不渲染入口，也不留占位。
+    expect(html).not.toContain('data-navigation="scope"');
+  });
+
+  it("路由内容由统一页面级上下文动作入口包裹", () => {
+    const ScopeProbe = (): ReactElement => {
+      const dispatch = useScopeAction();
+      return <span data-scope-probe={typeof dispatch === "function" ? "true" : "false"} />;
+    };
+    const probeRegistry = createWebRouteRegistry([
+      {
+        routeId: "overview.root",
+        path: "/overview",
+        title: "风险总览",
+        section: "overview",
+        regions: [],
+        contextRequirement: "project",
+        requiredViewCapability: null,
+        render: () => <ScopeProbe />,
+      },
+    ]);
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/overview"]}>
+        <App
+          registry={probeRegistry}
+          session={{ kind: "authenticated", metadata }}
+          context={context}
+          capabilities={availableCapabilities}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-scope-probe="true"');
   });
 
   it("renders the administrator menu only for a confirmed system administrator", () => {
@@ -1421,8 +1476,10 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(panel).toContain('data-search-state="empty"');
     expect(panel).not.toContain('data-search-results="true"');
     expect(panel).not.toContain('data-search-result="true"');
-    // 空输入只提供安全导航快捷入口，不发搜索。
-    expect((panel.match(/data-search-shortcut=/g) ?? []).length).toBe(WEB_NAVIGATION_V1.length);
+    // 跳转分组常驻且与导航条目集合一致：只读跳转，不发搜索。
+    expect((panel.match(/data-search-shortcut=/g) ?? []).length).toBe(
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length,
+    );
   });
 
   it("/overview?tab=todo 呈现四来源待办与原复核筛选区域", () => {

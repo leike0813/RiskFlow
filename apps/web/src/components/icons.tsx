@@ -16,6 +16,9 @@ export type IconName =
   | "bell"
   | "agent"
   | "doc"
+  | "scope"
+  | "members"
+  | "audit"
   | "close"
   | "check"
   | "arrowRight"
@@ -87,6 +90,26 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M7 3.5h7L19 8.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
       <path d="M13.5 3.5V9H19" />
       <path d="M9 13h6M9 16.5h6" />
+    </>
+  ),
+  scope: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="1.5" />
+      <path d="M4 10h16M10 4v16" />
+    </>
+  ),
+  members: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+      <path d="M16 5.6a3 3 0 0 1 0 5.3" />
+      <path d="M17 14.2a5 5 0 0 1 3.5 4.8" />
+    </>
+  ),
+  audit: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 1.8" />
     </>
   ),
   close: <path d="m6 6 12 12M18 6 6 18" />,

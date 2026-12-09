@@ -109,6 +109,8 @@
   --bp-compact: 48rem;
   --bp-shell: 64rem;
   --bp-wide: 90rem;
+  /* S01 D-11：窄宽自动折叠阈值；与 shell/AppShell.tsx 的 matchMedia 字面量同值。 */
+  --bp-nav-collapse: 1180px;
 
   /* 框架尺寸目标值：供后续壳层 change 消费，本 change 不据此切换现有导航结构 */
   --nav-width: 152px;
@@ -124,26 +126,19 @@
 
 /* 简洁视图只替换密度与留白，颜色、字体族和风险语义沿用完整视图。 */
 :root[data-view-mode="simple"] {
-  --text-xs: 14px;
-  --text-xs-lh: 22px;
-  --text-sm: 14px;
-  --text-sm-lh: 22px;
-  --text-md: 16px;
-  --text-md-lh: 24px;
-  --text-lg: 18px;
-  --text-lg-lh: 26px;
+  --text-xs: 12px;
+  --text-xs-lh: 18px;
+  --text-sm: 13px;
+  --text-sm-lh: 20px;
+  --text-md: 14px;
+  --text-md-lh: 22px;
+  --text-lg: 16px;
+  --text-lg-lh: 24px;
   --text-xl: 20px;
   --text-xl-lh: 28px;
-  --text-2xl: 26px;
-  --text-2xl-lh: 36px;
-  --text-kpi: 32px;
-  --text-kpi-lh: 40px;
-
-  --chart-label-size: 14px;
-  --chart-node-size: 14px;
-  --chart-edge-size: 14px;
-  --chart-tick-size: 14px;
-  --chart-plot-count-size: 14px;
+  --text-2xl: 24px;
+  --text-2xl-lh: 32px;
+  /* KPI 与图表字号沿用完整模式取值，简洁模式不另立一套。 */
 
   --space-1: 4px;
   --space-2: 6px;
@@ -153,9 +148,9 @@
   --space-6: 24px;
   --space-7: 32px;
 
-  --topbar-height: 56px;
-  --control-height: 44px;
-  --row-height: 52px;
+  --topbar-height: 44px;
+  --control-height: 32px;
+  --row-height: 36px;
   --page-padding: 24px;
 }
 

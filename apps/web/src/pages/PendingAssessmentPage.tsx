@@ -25,17 +25,20 @@ import {
   type PendingCatalogView,
   type PendingRiskItemView,
   type RecordCatalogView,
-  type WarningCatalogView,
 } from "../api/operations";
 import { FieldRow, NextPageButton, stateTone, tableRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
+  ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
   assessmentTabs,
   latestUnacknowledgedWarningV1,
   mapPageStateV1,
   parseAssessmentStartSelection,
   pendingCatalogQueryV1,
+  scanFirstPageV1,
+  type LatestWarningSideV1,
+  type ScannedFirstV1,
 } from "./assessmentShared";
 import AssessmentStartSection from "./AssessmentStartSection";
 import "./assessment-response.css";
@@ -137,19 +140,76 @@ export default function PendingAssessmentPage() {
     ],
   );
 
-  // 评估记录目录：批次区与并列区的评估侧共用这一读面的同一页。
+  const scopeKey = JSON.stringify([
+    spatialScope?.reference.entityId,
+    spatialScope?.reference.versionId,
+  ]);
+
+  // 评估记录目录：批次区按游标有界续页，只替换当前页、不跨页拼接。
+  const [batchPaging, setBatchPaging] = useState<{ key: string; cursor: string | undefined }>();
+  const batchCursor = batchPaging?.key === scopeKey ? batchPaging.cursor : undefined;
   const records = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
       spatialScope === null
         ? Promise.resolve(null)
-        : readAssessmentRecordCatalog(projectId, { spatialScopeRef: spatialScope }, signal),
-    [spatialScope?.reference.entityId, spatialScope?.reference.versionId],
+        : readAssessmentRecordCatalog(
+            projectId,
+            {
+              spatialScopeRef: spatialScope,
+              ...(batchCursor === undefined ? {} : { cursor: batchCursor }),
+            },
+            signal,
+          ),
+    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, batchCursor],
+  );
+
+  // 并列两侧的有界扫描：范围过滤与确认状态都发生在读面分页之后，命中项可能不在首页；
+  // 预算内未命中时按「已读页内未找到」呈现并给出继续查找，不冒充范围内没有。
+  const [scanState, setScanState] = useState<{ key: string; budget: number }>();
+  const scanBudget =
+    scanState?.key === scopeKey ? scanState.budget : ASSESSMENT_SCAN_PAGE_BUDGET_V1;
+  const continueScan = () =>
+    setScanState({ key: scopeKey, budget: scanBudget + ASSESSMENT_SCAN_PAGE_BUDGET_V1 });
+
+  const conclusionScan = usePageQuery<ScannedFirstV1<AssessmentRecordCatalogItemView> | null>(
+    (projectId, signal) =>
+      spatialScope === null
+        ? Promise.resolve(null)
+        : scanFirstPageV1(
+            (cursor) =>
+              readAssessmentRecordCatalog(
+                projectId,
+                { spatialScopeRef: spatialScope, ...(cursor === undefined ? {} : { cursor }) },
+                signal,
+              ),
+            (items) => items[0],
+            scanBudget,
+          ),
+    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, scanBudget],
+  );
+
+  // 预警目录：最新未确认预警按目录顺序有界扫描到第一条未确认项。
+  const warningScan = usePageQuery<ScannedFirstV1<LatestWarningSideV1> | null>(
+    (projectId, signal) =>
+      spatialScope === null
+        ? Promise.resolve(null)
+        : scanFirstPageV1(
+            (cursor) =>
+              readWarningCatalog(
+                projectId,
+                { spatialScopeRef: spatialScope, ...(cursor === undefined ? {} : { cursor }) },
+                signal,
+              ),
+            (items) => latestUnacknowledgedWarningV1(items) ?? undefined,
+            scanBudget,
+          ),
+    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, scanBudget],
   );
 
   // 冻结版本：规则与权重版本只来自该记录自身的读取结果，不取当前发布版本。
   const latestRecordRef =
-    records.state.kind === "ready" && records.state.value !== null
-      ? (records.state.value.items[0]?.assessmentRecordRef ?? null)
+    conclusionScan.state.kind === "ready"
+      ? (conclusionScan.state.value?.item?.assessmentRecordRef ?? null)
       : null;
   const latestRecord = usePageQuery(
     (projectId, signal) =>
@@ -157,15 +217,6 @@ export default function PendingAssessmentPage() {
         ? Promise.resolve(null)
         : readAssessmentRecord(projectId, latestRecordRef, signal),
     [latestRecordRef?.reference.entityId, latestRecordRef?.reference.versionId],
-  );
-
-  // 预警目录：最新未确认预警只取该读面返回的条目。
-  const warnings = usePageQuery<WarningCatalogView | null>(
-    (projectId, signal) =>
-      spatialScope === null
-        ? Promise.resolve(null)
-        : readWarningCatalog(projectId, { spatialScopeRef: spatialScope }, signal),
-    [spatialScope?.reference.entityId, spatialScope?.reference.versionId],
   );
 
   const columns: DataTableColumn[] = [
@@ -295,35 +346,51 @@ export default function PendingAssessmentPage() {
 
   const preparationMissingKinds =
     entry.state.kind === "ready" ? (entry.state.value?.preparationMissingKinds ?? []) : [];
+  const batchPage = records.state.kind === "ready" ? records.state.value : null;
   const batchItems = useMemo(
-    () =>
-      records.state.kind === "ready" && records.state.value !== null
-        ? assessmentBatchItemsV1(records.state.value.items)
-        : [],
-    [records.state],
+    () => (batchPage === null ? [] : assessmentBatchItemsV1(batchPage.items)),
+    [batchPage],
   );
   const previousSide = useMemo(() => {
-    if (records.state.kind !== "ready") return mapPageStateV1(records.state, () => null);
+    if (conclusionScan.state.kind !== "ready") {
+      return mapPageStateV1(conclusionScan.state, () => null);
+    }
+    const item = conclusionScan.state.value?.item ?? null;
+    if (item === null) return { kind: "ready" as const, value: null };
     if (latestRecord.state.kind !== "ready") return mapPageStateV1(latestRecord.state, () => null);
-    const item = records.state.value?.items[0];
     return {
       kind: "ready" as const,
-      value:
-        item === undefined
-          ? null
-          : assessmentConclusionSideV1(
-              item,
-              latestRecord.state.kind === "ready" ? latestRecord.state.value : null,
-            ),
+      value: assessmentConclusionSideV1(item, latestRecord.state.value),
     };
-  }, [records.state, latestRecord.state]);
+  }, [conclusionScan.state, latestRecord.state]);
   const latestSide = useMemo(
-    () =>
-      mapPageStateV1(warnings.state, (value) =>
-        value === null ? null : latestUnacknowledgedWarningV1(value.items),
-      ),
-    [warnings.state],
+    () => mapPageStateV1(warningScan.state, (value) => (value === null ? null : value.item)),
+    [warningScan.state],
   );
+  // 预算内未命中且读面仍有后续页：只给继续查找，不把未命中说成范围内没有。
+  const previousUnresolved =
+    conclusionScan.state.kind === "ready" &&
+    conclusionScan.state.value !== null &&
+    conclusionScan.state.value.item === null &&
+    !conclusionScan.state.value.exhausted;
+  const latestUnresolved =
+    warningScan.state.kind === "ready" &&
+    warningScan.state.value !== null &&
+    warningScan.state.value.item === null &&
+    !warningScan.state.value.exhausted;
+  // 最近批次取范围内最近一次评估结论：扫描未命中或未读尽时不按当前页首条兜底。
+  const currentBatchRef: HistoryBatchRefV1 | null =
+    conclusionScan.state.kind === "ready" && conclusionScan.state.value?.item != null
+      ? {
+          kind: conclusionScan.state.value.item.assessmentRecordRef.kind,
+          entityId: conclusionScan.state.value.item.assessmentRecordRef.reference.entityId,
+          versionId: conclusionScan.state.value.item.assessmentRecordRef.reference.versionId,
+        }
+      : null;
+  const currentBatchKnown =
+    conclusionScan.state.kind === "ready" &&
+    conclusionScan.state.value !== null &&
+    (conclusionScan.state.value.item !== null || conclusionScan.state.value.exhausted);
   // 区域是否适用由范围绑定决定：没有范围时整区不渲染，也不留占位。
   const compareState =
     spatialScope === null ? { kind: "idle" as const } : { kind: "ready" as const, value: null };
@@ -438,8 +505,15 @@ export default function PendingAssessmentPage() {
             previous={previousSide}
             latest={latestSide}
             state={compareState}
-            onRetryPrevious={records.retry}
-            onRetryLatest={warnings.retry}
+            onRetryPrevious={() => {
+              conclusionScan.retry();
+              latestRecord.retry();
+            }}
+            onRetryLatest={warningScan.retry}
+            previousUnresolved={previousUnresolved}
+            latestUnresolved={latestUnresolved}
+            onContinuePrevious={continueScan}
+            onContinueLatest={continueScan}
           />
         </div>
 
@@ -449,7 +523,8 @@ export default function PendingAssessmentPage() {
             <HistoryBatchList
               items={batchItems}
               activeRef={null}
-              currentRef={batchItems[0]?.batchRef ?? null}
+              currentRef={currentBatchRef}
+              currentKnown={currentBatchKnown}
               onSelect={onSelectBatch}
               state={records.state}
               renderState={(value) => <StatusTag tone={stateTone(value)}>{value}</StatusTag>}
@@ -457,6 +532,38 @@ export default function PendingAssessmentPage() {
               title="评估批次"
               groupLabels={{ current: "最近批次", history: "历史批次" }}
             />
+            {batchPage !== null && (
+              <>
+                {batchPage.items.length === 0 && (
+                  <p className="ar-note" data-batch-page-empty="true">
+                    {batchPage.nextCursor === undefined
+                      ? "当前页没有范围内的评估记录。"
+                      : "当前页没有范围内的评估记录，仍有后续页可继续读取。"}
+                  </p>
+                )}
+                <div className="ar-next-page" data-batch-paging="true">
+                  <button
+                    type="button"
+                    className="ar-chip"
+                    disabled={batchCursor === undefined}
+                    onClick={() => setBatchPaging({ key: scopeKey, cursor: undefined })}
+                  >
+                    返回首屏
+                  </button>
+                  <button
+                    type="button"
+                    className="ar-chip"
+                    disabled={batchPage.nextCursor === undefined}
+                    onClick={() => {
+                      if (batchPage.nextCursor === undefined) return;
+                      setBatchPaging({ key: scopeKey, cursor: batchPage.nextCursor });
+                    }}
+                  >
+                    下一页
+                  </button>
+                </div>
+              </>
+            )}
           </section>
         )}
       </div>

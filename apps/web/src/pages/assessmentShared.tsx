@@ -182,6 +182,46 @@ export const assessmentConclusionSideV1 = (
 });
 
 /**
+ * 有界扫描的页预算：读面的范围过滤发生在分页之后，命中项可能不在首页；
+ * 超出预算仍未命中时按「已读页内未找到」呈现，不冒充范围内没有。
+ */
+export const ASSESSMENT_SCAN_PAGE_BUDGET_V1 = 3;
+
+/** 有界扫描结果：命中项、读面是否已读尽、已读页数。 */
+export interface ScannedFirstV1<T> {
+  readonly item: T | null;
+  /** 读面已无后续页：item 为 null 时才可以断言范围内没有。 */
+  readonly exhausted: boolean;
+  readonly pagesRead: number;
+}
+
+/**
+ * 按读面顺序有界扫描第一个命中项：只在服务端给出 nextCursor 时续页，
+ * 预算内未命中且读面仍有后续页时返回未读尽，由调用方继续查找而不是断言没有。
+ */
+export const scanFirstPageV1 = async <TItem, THit>(
+  read: (cursor: string | undefined) => Promise<{
+    readonly items: readonly TItem[];
+    readonly nextCursor?: string | undefined;
+  }>,
+  pick: (items: readonly TItem[]) => THit | undefined,
+  budget: number,
+): Promise<ScannedFirstV1<THit>> => {
+  const limit = Math.max(1, budget);
+  let cursor: string | undefined;
+  for (let page = 1; page <= limit; page += 1) {
+    const view = await read(cursor);
+    const item = pick(view.items);
+    if (item !== undefined) {
+      return { item, exhausted: view.nextCursor === undefined, pagesRead: page };
+    }
+    if (view.nextCursor === undefined) return { item: null, exhausted: true, pagesRead: page };
+    cursor = view.nextCursor;
+  }
+  return { item: null, exhausted: false, pagesRead: limit };
+};
+
+/**
  * 最新未确认预警装配：目录已按发生时刻倒序返回，取第一条未确认即最新未确认预警。
  * 只按读面顺序取用，不在客户端重排，也不跨读面拼接。
  */

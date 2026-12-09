@@ -23,6 +23,14 @@ export interface ObservationComparePropsV1 {
   readonly state: PageState<unknown>;
   readonly onRetryPrevious?: (() => void) | undefined;
   readonly onRetryLatest?: (() => void) | undefined;
+  /**
+   * 侧仍未找到：已读页内没有命中且读面仍有后续页。
+   * 此时不得把未命中呈现为范围内没有，只给出继续查找入口。
+   */
+  readonly previousUnresolved?: boolean | undefined;
+  readonly latestUnresolved?: boolean | undefined;
+  readonly onContinuePrevious?: (() => void) | undefined;
+  readonly onContinueLatest?: (() => void) | undefined;
 }
 
 /** 评估结论侧正文：只搬运该记录冻结下来的事实。 */
@@ -109,12 +117,41 @@ function WarningSide({
   );
 }
 
+/** 侧没有命中项时的正文：读尽读面才断言范围内没有，否则只给出继续查找。 */
+function UnresolvedSide({
+  side,
+  unresolved,
+  onContinue,
+  emptyNote,
+}: {
+  readonly side: "assessment" | "warning";
+  readonly unresolved: boolean;
+  readonly onContinue?: (() => void) | undefined;
+  readonly emptyNote: string;
+}) {
+  if (!unresolved) return <p className="ar-note">{emptyNote}</p>;
+  return (
+    <div data-compare-unresolved={side}>
+      <p className="ar-note">已读页内没有找到对应记录，读面仍有后续页可继续查找。</p>
+      {onContinue === undefined ? null : (
+        <button type="button" className="ar-chip" data-compare-continue={side} onClick={onContinue}>
+          继续查找
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ObservationCompare({
   previous,
   latest,
   state,
   onRetryPrevious,
   onRetryLatest,
+  previousUnresolved = false,
+  latestUnresolved = false,
+  onContinuePrevious,
+  onContinueLatest,
 }: ObservationComparePropsV1) {
   const projectPath = useProjectPath();
   // 区域不适用（没有范围绑定）时不渲染任何入口，也不留下占位。
@@ -151,7 +188,14 @@ export function ObservationCompare({
               <section className="ar-card">
                 <div className="ar-card-body">
                   {value === null ? (
-                    <p className="ar-note">范围内暂无评估结论。</p>
+                    <UnresolvedSide
+                      side="assessment"
+                      unresolved={previousUnresolved}
+                      {...(onContinuePrevious === undefined
+                        ? {}
+                        : { onContinue: onContinuePrevious })}
+                      emptyNote="范围内暂无评估结论。"
+                    />
                   ) : (
                     <ConclusionSide
                       value={value}
@@ -180,7 +224,12 @@ export function ObservationCompare({
               <section className="ar-card">
                 <div className="ar-card-body">
                   {value === null ? (
-                    <p className="ar-note">范围内暂无未确认预警。</p>
+                    <UnresolvedSide
+                      side="warning"
+                      unresolved={latestUnresolved}
+                      {...(onContinueLatest === undefined ? {} : { onContinue: onContinueLatest })}
+                      emptyNote="范围内暂无未确认预警。"
+                    />
                   ) : (
                     <WarningSide
                       value={value}

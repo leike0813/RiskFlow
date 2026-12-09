@@ -774,10 +774,12 @@ export default function AssessmentStartSection() {
   );
 
   // 前驱记录正文：预填要用的原因与变化引用都取自该记录自己的读取结果，不从目录推断。
+  // URL 已恢复的显式前驱优先：预填只补用户尚未选择的项，不覆盖已恢复的选择。
   const predecessorRef =
-    predecessors.state.kind === "ready" && predecessors.state.value !== null
+    previousRecord ??
+    (predecessors.state.kind === "ready" && predecessors.state.value !== null
       ? (predecessors.state.value.items[0]?.assessmentRecordRef ?? null)
-      : null;
+      : null);
   const predecessorRecord = usePageQuery(
     (projectId, signal) =>
       predecessorRef === null
@@ -811,11 +813,13 @@ export default function AssessmentStartSection() {
     if (record === null) return;
     if (prefilled.current === reassessPrefillKey) return;
     prefilled.current = reassessPrefillKey;
-    updateSelection({ ...assessmentRefUpdate("previous", record.assessmentRecordRef) });
+    if (previousRecord === null) {
+      updateSelection({ ...assessmentRefUpdate("previous", record.assessmentRecordRef) });
+    }
     setReason(assessmentReassessmentReasonCandidateV1(record.reassessmentReason));
     setChangedRefs(record.changedInputRefs.filter(isMonitoringChangeReferenceV1));
     setPasteError(null);
-  }, [reassessPrefillKey, predecessorRecord.state, updateSelection]);
+  }, [reassessPrefillKey, predecessorRecord.state, previousRecord, updateSelection]);
 
   // 补充字段或评分依据冻结还需要风险原证据的精确来源；不从全工程目录补齐。
   const riskSources = usePageQuery<readonly KindRef[] | null>(

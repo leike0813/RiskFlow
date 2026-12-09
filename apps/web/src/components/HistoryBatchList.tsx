@@ -48,6 +48,11 @@ export interface HistoryBatchListPropsV1 {
   /** 本次批次的精确引用：缺省时以读面给出的第一条为准。 */
   readonly currentRef?: HistoryBatchRefV1 | null;
   /**
+   * 是否已知最近批次：false 时不按当前页首条兜底，全部条目归入历史组，
+   * 避免把后续页的首条标成最近批次。
+   */
+  readonly currentKnown?: boolean | undefined;
+  /**
    * 状态呈现：状态词表与配色属所属领域，组件不另造状态语义；
    * 缺省时按中性标签呈现原始状态值。
    */
@@ -68,11 +73,12 @@ export interface HistoryBatchListPropsV1 {
 export const batchGroupsV1 = (
   items: readonly HistoryBatchItemV1[],
   currentRef: HistoryBatchRefV1 | null | undefined,
+  currentKnown = true,
 ): {
   readonly current: HistoryBatchItemV1 | undefined;
   readonly history: readonly HistoryBatchItemV1[];
 } => {
-  const reference = currentRef ?? items[0]?.batchRef ?? null;
+  const reference = currentRef ?? (currentKnown ? (items[0]?.batchRef ?? null) : null);
   const key = reference === null ? null : batchRefKeyV1(reference);
   const current = items.find((item) => key !== null && batchRefKeyV1(item.batchRef) === key);
   const history = items.filter((item) => key === null || batchRefKeyV1(item.batchRef) !== key);
@@ -144,12 +150,13 @@ export function HistoryBatchList({
   onSelect,
   state,
   currentRef,
+  currentKnown,
   renderState,
   onRetry,
   title,
   groupLabels,
 }: HistoryBatchListPropsV1) {
-  const groups = batchGroupsV1(items, currentRef);
+  const groups = batchGroupsV1(items, currentRef, currentKnown);
   const regionTitle = title ?? "识别批次";
   const labels = groupLabels ?? { current: "本次批次", history: "历史批次" };
   return (

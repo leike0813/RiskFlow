@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest";
 import { EngineeringProvider, engineeringContextValueFrom } from "../src/api/engineering.js";
 import { makeSafeHttpError } from "../src/api/http.js";
 import type { WebContextV1 } from "../src/app/state.js";
-import { HistoryBatchList } from "../src/components/HistoryBatchList.js";
+import { HistoryBatchList, batchGroupsV1 } from "../src/components/HistoryBatchList.js";
 import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
 import { ObservationCompare } from "../src/components/ObservationCompare.js";
 import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
 import {
   ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
+  ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
   assessmentPreparationMissingLabel,
   assessmentReassessmentReasonCandidateV1,
@@ -19,6 +20,7 @@ import {
   mapPageStateV1,
   pendingCatalogQueryV1,
   reassessmentEntryFactsV1,
+  scanFirstPageV1,
 } from "../src/pages/assessmentShared.js";
 import type {
   AssessmentRecordCatalogItemView,
@@ -257,6 +259,34 @@ describe("最近结论与最新预警的并列", () => {
     expect(latestUnacknowledgedWarningV1([warningItem("w-1", true)])).toBeNull();
   });
 
+  it("已读页内未命中且仍有后续页时只给继续查找，不冒充范围内没有", () => {
+    const html = renderScoped(
+      <ObservationCompare
+        previous={{ kind: "ready", value: null }}
+        latest={{ kind: "ready", value: null }}
+        state={{ kind: "ready", value: null }}
+        previousUnresolved={true}
+        onContinuePrevious={() => undefined}
+      />,
+    );
+    expect(hookValues(html, "data-compare-unresolved")).toEqual(["assessment"]);
+    expect(hookValues(html, "data-compare-continue")).toEqual(["assessment"]);
+    expect(hookValues(html, "data-compare-body")).toEqual([]);
+  });
+
+  it("读尽读面仍无命中时才按范围内没有呈现", () => {
+    const html = renderScoped(
+      <ObservationCompare
+        previous={{ kind: "ready", value: null }}
+        latest={{ kind: "ready", value: null }}
+        state={{ kind: "ready", value: null }}
+        onContinuePrevious={() => undefined}
+      />,
+    );
+    expect(hookValues(html, "data-compare-unresolved")).toEqual([]);
+    expect(hookValues(html, "data-compare-continue")).toEqual([]);
+  });
+
   it("读区状态映射保留失败态，不把一侧失败写成另一侧的空集合", () => {
     const failed = mapPageStateV1(
       { kind: "error", error: makeSafeHttpError({ code: "TERMINAL_FAILURE" }) },
@@ -265,6 +295,67 @@ describe("最近结论与最新预警的并列", () => {
     expect(failed.kind).toBe("error");
     const ready = mapPageStateV1({ kind: "ready", value: 2 }, (value) => value * 3);
     expect(ready).toEqual({ kind: "ready", value: 6 });
+  });
+});
+
+describe("并列两侧的有界扫描", () => {
+  /** 读面按游标给出三页：命中项在第二页，第三页仍有后续游标。 */
+  const pages = [
+    { items: [] as readonly string[], nextCursor: "c2" },
+    { items: ["hit"], nextCursor: "c3" },
+    { items: [] as readonly string[], nextCursor: "c4" },
+  ];
+
+  it("命中项不在首页时按游标续页直到命中", async () => {
+    const seen: (string | undefined)[] = [];
+    const scan = await scanFirstPageV1(
+      async (cursor) => {
+        seen.push(cursor);
+        return pages[seen.length - 1]!;
+      },
+      (items) => items[0],
+      ASSESSMENT_SCAN_PAGE_BUDGET_V1,
+    );
+    expect(scan.item).toBe("hit");
+    expect(scan.pagesRead).toBe(2);
+    expect(seen).toEqual([undefined, "c2"]);
+  });
+
+  it("预算内未命中且仍有后续页时返回未读尽", async () => {
+    let reads = 0;
+    const scan = await scanFirstPageV1(
+      async () => {
+        reads += 1;
+        return { items: [] as readonly string[], nextCursor: "next-" + reads };
+      },
+      (items) => items[0],
+      2,
+    );
+    expect(scan.item).toBeNull();
+    expect(scan.exhausted).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  it("读面读尽仍无命中时才可断言范围内没有", async () => {
+    const scan = await scanFirstPageV1(
+      async () => ({ items: [] as readonly string[] }),
+      (items) => items[0],
+      ASSESSMENT_SCAN_PAGE_BUDGET_V1,
+    );
+    expect(scan).toEqual({ item: null, exhausted: true, pagesRead: 1 });
+  });
+
+  it("未确认预警的扫描只认目录顺序中的第一条未确认项", async () => {
+    const scan = await scanFirstPageV1(
+      async (cursor) =>
+        cursor === undefined
+          ? { items: [warningItem("w-1", true)], nextCursor: "c2" }
+          : { items: [warningItem("w-2", false)] },
+      (items) => latestUnacknowledgedWarningV1(items) ?? undefined,
+      ASSESSMENT_SCAN_PAGE_BUDGET_V1,
+    );
+    expect(scan.item?.warningRecordRef.reference.entityId).toBe("w-2");
+    expect(scan.exhausted).toBe(true);
   });
 });
 
@@ -305,6 +396,26 @@ describe("评估批次回看", () => {
     expect(hookValues(html, "data-batch-group")).toEqual(["current", "history"]);
     // 评估批次不沿用识别批次的措辞
     expect(html).not.toContain("识别批次");
+  });
+
+  it("最近批次未知时不按当前页首条兜底", () => {
+    const batches = assessmentBatchItemsV1([recordItem("r-1", "1", 3), recordItem("r-2", "2", 2)]);
+    const groups = batchGroupsV1(batches, null, false);
+    expect(groups.current).toBeUndefined();
+    expect(groups.history.map((item) => item.batchRef.entityId)).toEqual(["r-1", "r-2"]);
+    const html = renderScoped(
+      <HistoryBatchList
+        items={batches}
+        activeRef={null}
+        currentRef={null}
+        currentKnown={false}
+        onSelect={() => undefined}
+        state={{ kind: "ready", value: null }}
+        title="评估批次"
+        groupLabels={{ current: "最近批次", history: "历史批次" }}
+      />,
+    );
+    expect(hookValues(html, "data-batch-group")).toEqual(["history"]);
   });
 
   it("识别批次仍按既有分组呈现", () => {

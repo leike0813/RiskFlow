@@ -1,0 +1,167 @@
+import type { ReactNode } from "react";
+import { PageStateView } from "./PageStateView";
+import { StatusTag } from "./StatusTag";
+import { TechnicalDetails } from "./TechnicalDetails";
+import type { PageState } from "../api/engineering";
+
+export interface HistoryBatchRefV1 {
+  readonly kind: string;
+  readonly entityId: string;
+  readonly versionId: string;
+}
+
+export interface HistoryBatchItemV1 {
+  readonly batchRef: HistoryBatchRefV1;
+  readonly kind: string;
+  readonly startedAt: string;
+  /** 批次当前状态：取值来自所属读面，组件不自造状态语义。 */
+  readonly state: string;
+  /** 已登记的阶段与触发原因；缺省时不呈现。 */
+  readonly stage?: string | undefined;
+  readonly triggerReason?: string | undefined;
+}
+
+/** 批次精确引用的比较键：同一批次在不同承载下必须得到同一键。 */
+export const batchRefKeyV1 = (ref: HistoryBatchRefV1): string =>
+  ref.kind + ":" + ref.entityId + "@" + ref.versionId;
+
+export interface HistoryBatchListPropsV1 {
+  readonly items: readonly HistoryBatchItemV1[];
+  readonly activeRef: HistoryBatchRefV1 | null;
+  readonly onSelect: (batchRef: HistoryBatchRefV1) => void;
+  readonly state: PageState<unknown>;
+  /** 本次批次的精确引用：缺省时以读面给出的第一条为准。 */
+  readonly currentRef?: HistoryBatchRefV1 | null;
+  /**
+   * 状态呈现：状态词表与配色属所属领域，组件不另造状态语义；
+   * 缺省时按中性标签呈现原始状态值。
+   */
+  readonly renderState?: ((state: string) => ReactNode) | undefined;
+  readonly onRetry?: (() => void) | undefined;
+}
+
+/**
+ * 本次批次与历史批次分组。
+ *
+ * 分组只按读面给出的顺序切分：本次批次是读面给出的最近一次运行，其余为历史批次。
+ * 不在客户端重排、不跨页拼接、不重算任何批次事实。
+ */
+export const batchGroupsV1 = (
+  items: readonly HistoryBatchItemV1[],
+  currentRef: HistoryBatchRefV1 | null | undefined,
+): {
+  readonly current: HistoryBatchItemV1 | undefined;
+  readonly history: readonly HistoryBatchItemV1[];
+} => {
+  const reference = currentRef ?? items[0]?.batchRef ?? null;
+  const key = reference === null ? null : batchRefKeyV1(reference);
+  const current = items.find((item) => key !== null && batchRefKeyV1(item.batchRef) === key);
+  const history = items.filter((item) => key === null || batchRefKeyV1(item.batchRef) !== key);
+  return { current, history };
+};
+
+function BatchGroup({
+  group,
+  label,
+  items,
+  activeRef,
+  onSelect,
+  renderState,
+}: {
+  readonly group: string;
+  readonly label: string;
+  readonly items: readonly HistoryBatchItemV1[];
+  readonly activeRef: HistoryBatchRefV1 | null;
+  readonly onSelect: (batchRef: HistoryBatchRefV1) => void;
+  readonly renderState: ((state: string) => ReactNode) | undefined;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section className="batch-group" data-batch-group={group}>
+      <h4 className="batch-group-title">{label}</h4>
+      <ul className="batch-list">
+        {items.map((item) => {
+          const key = batchRefKeyV1(item.batchRef);
+          const active = activeRef !== null && batchRefKeyV1(activeRef) === key;
+          return (
+            <li key={key}>
+              <button
+                type="button"
+                className="batch-item"
+                data-batch-item="true"
+                data-batch-ref={key}
+                data-batch-active={active ? "true" : "false"}
+                aria-pressed={active}
+                onClick={() => onSelect(item.batchRef)}
+              >
+                <span className="batch-item-title">{item.triggerReason ?? "已登记识别批次"}</span>
+                <span className="batch-item-dim">
+                  {item.startedAt.slice(0, 16).replace("T", " ")}
+                </span>
+                {renderState === undefined ? (
+                  <StatusTag tone="neutral">{item.state}</StatusTag>
+                ) : (
+                  renderState(item.state)
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * 识别批次列表：区分本次批次与历史批次，允许选择任一批次回看。
+ *
+ * 批次条目只来自有界的运行目录读面；选择是页面局部状态，组件不写范围上下文、不触发重算。
+ */
+export function HistoryBatchList({
+  items,
+  activeRef,
+  onSelect,
+  state,
+  currentRef,
+  renderState,
+  onRetry,
+}: HistoryBatchListPropsV1) {
+  const groups = batchGroupsV1(items, currentRef);
+  return (
+    <PageStateView
+      state={state}
+      title="识别批次"
+      emptyMessage="当前工程暂无识别批次"
+      {...(onRetry === undefined ? {} : { onRetry })}
+    >
+      {() => (
+        <div className="batch-groups" data-batch-list="true">
+          <BatchGroup
+            group="current"
+            label="本次批次"
+            items={groups.current === undefined ? [] : [groups.current]}
+            activeRef={activeRef}
+            onSelect={onSelect}
+            renderState={renderState}
+          />
+          <BatchGroup
+            group="history"
+            label="历史批次"
+            items={groups.history}
+            activeRef={activeRef}
+            onSelect={onSelect}
+            renderState={renderState}
+          />
+          <div className="batch-technical" data-batch-technical="true">
+            <TechnicalDetails
+              items={items.map((item, index) => ({
+                label: "识别批次 " + (index + 1),
+                value: item.batchRef.entityId + "@" + item.batchRef.versionId,
+              }))}
+            />
+          </div>
+        </div>
+      )}
+    </PageStateView>
+  );
+}

@@ -312,49 +312,74 @@ test("知识准备等待呈现责任类型与准备任务，不冒充检索索�
   await expect(page.getByText("检索索引未就绪")).toHaveCount(0);
 });
 
-test("风险记录列表支持工序节点与验收方式筛选，行点击进入详情", async ({ page }) => {
+test("风险记录按当前范围呈现，行点击打开侧滑抽屉并给出精确地址链接", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification/records"));
-  const automaticRisk = page.getByRole("table").getByText("过挖导致地表沉降超限", { exact: true });
-  await expect(automaticRisk).toBeVisible();
-  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
-  await expect(page.getByText("0.80")).toBeVisible();
-  await expect(page.getByText("0.50")).toHaveCount(0);
-  await expect(page.getByText("现行", { exact: true }).first()).toBeVisible();
+  // 读面只呈现当前范围：页面内没有工程、评估单元或工序的选择器。
+  await expect(page.getByLabel("按工序节点筛选")).toHaveCount(0);
+  await expect(page.locator('[data-scope-reading="true"]')).toBeVisible();
+  // 评估单元只作阅读范围呈现，界面如实说明清单未按该单元收窄。
+  await expect(page.locator('[data-scope-narrowed="false"]')).toBeVisible();
 
-  // 工序节点筛选只提供已读到的目录结果里的节点选项，不要求手输技术标识。
-  const nodeFilter = page.getByLabel("按工序节点筛选");
-  await expect(nodeFilter.locator("option")).toHaveCount(2);
-  await expect(nodeFilter.locator('option[value="PN-EXPAND-02"]')).toHaveText("变径空间扩挖");
-  await nodeFilter.selectOption("PN-EXPAND-02");
-  await expect(automaticRisk).toBeVisible();
-  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
+  const card = page.locator('[data-risk-card="true"]').first();
+  await expect(card).toBeVisible();
+  // 首列是业务事实：内部编号不充当标题，只在可展开的辅助详情里。
+  const title = card.locator('[data-risk-card-field="title"]');
+  await expect(title).toContainText("过挖导致地表沉降超限");
+  await expect(title).not.toContainText(ids().recordAutoId);
 
-  await nodeFilter.selectOption("");
-  await page.getByLabel("按验收方式筛选").selectOption("automatic");
-  await expect(automaticRisk).toBeVisible();
-  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
-
-  await page.getByLabel("按验收方式筛选").selectOption("review");
-  await expect(automaticRisk).toHaveCount(0);
-  await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
-  await page.getByLabel("按验收方式筛选").selectOption("");
-  // 当前页之外没有更多可见记录：分页控件如实禁用，不显示虚构总页数。
-  // 真实续页往返由 native-zoom 取证在 56 条记录的服务上完成。
-  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "返回首屏" })).toBeDisabled();
-
-  await automaticRisk.click();
-  await page.waitForURL(
+  // 行点击打开侧滑抽屉：正文是识别侧正文，不混入评估域下游目录。
+  await title.click();
+  const drawer = page.locator('[data-risk-detail-drawer="open"]');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "打开完整详情" })).toHaveAttribute(
+    "href",
     new RegExp(`/identification/records/${encodeURIComponent(ids().recordAutoId)}`),
   );
-  // 详情地址写回唯一登记版本：刷新读回同一精确版本。
-  await expect(page).toHaveURL((url) => url.searchParams.get("version") !== null);
-  await expect(
-    page.locator("main .page").getByRole("heading", {
-      name: "过挖导致地表沉降超限",
-      level: 1,
-    }),
-  ).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "相关预警" })).toHaveCount(0);
+  await expect(drawer.getByRole("heading", { name: "相关处置任务" })).toHaveCount(0);
+
+  // 关闭抽屉后焦点回到打开它的卡片，范围不变。
+  await drawer.getByRole("button", { name: "关闭风险记录详情抽屉" }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(title).toBeFocused();
+  await expect(page).toHaveURL((url) => url.pathname === "/identification/records");
+});
+
+test("识别批次按本次与历史分组，依据抽屉只呈现定位摘要", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/identification/records"));
+  // 批次列表区分本次批次与历史批次。
+  const currentBatch = page.locator('[data-batch-group="current"] [data-batch-item="true"]');
+  const historyBatch = page.locator('[data-batch-group="history"] [data-batch-item="true"]');
+  await expect(currentBatch.first()).toBeVisible();
+  await expect(historyBatch.first()).toBeVisible();
+
+  // 批次选择是页面局部状态：不写 URL，范围条状态不变。
+  const before = page.url();
+  await historyBatch.first().click();
+  await expect(historyBatch.first()).toHaveAttribute("data-batch-active", "true");
+  await expect.poll(() => page.url()).toBe(before);
+  await expect(page.locator('[data-scope-reading="true"]')).toBeVisible();
+
+  // 依据入口只呈现定位摘要或固定脱敏，不呈现段正文原文。
+  const title = page.locator('[data-risk-card-field="title"]').first();
+  await title.click();
+  const drawer = page.locator('[data-risk-detail-drawer="open"]');
+  await expect(drawer).toBeVisible();
+  await drawer.locator('[data-evidence-link="true"]').first().click();
+  const excerpt = page.locator('[data-drawer="excerpt"]');
+  await expect(excerpt).toBeVisible();
+  const locatingFields = ["segment-id", "name", "heading-path", "source-version", "source-link"];
+  const fields = await excerpt
+    .locator("[data-evidence-field]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-evidence-field") ?? ""));
+  await expect(fields).toContain("segment-id");
+  for (const field of fields) expect(locatingFields).toContain(field);
+  await excerpt.getByRole("button", { name: "关闭依据抽屉" }).click();
+  await expect(excerpt).toHaveCount(0);
+
+  // 关闭抽屉后焦点回到打开它的卡片。
+  await drawer.getByRole("button", { name: "关闭风险记录详情抽屉" }).click();
+  await expect(title).toBeFocused();
 });
 
 test("风险记录详情呈现契约字段与真实定位，受限来源记录失败关闭", async ({ page }) => {

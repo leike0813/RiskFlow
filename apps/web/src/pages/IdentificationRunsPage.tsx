@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
@@ -22,6 +22,16 @@ const statusOptions = [
   ...Object.entries(RUN_STATUS_LABEL).map(([value, label]) => ({ value, label })),
 ];
 
+/** 批次条目到范围化识别读面的入口：既有识别任务地址保持不变。 */
+function ScopedReadingEntry() {
+  const projectPath = useProjectPath();
+  return (
+    <Link to={projectPath("/identification/records")} className="runs-scoped-entry">
+      在风险记录中查看
+    </Link>
+  );
+}
+
 const columns: DataTableColumn[] = [
   {
     key: "task",
@@ -35,6 +45,7 @@ const columns: DataTableColumn[] = [
           <span className="runs-dim">
             {(row.startedAt as string).slice(0, 16).replace("T", " ")}
           </span>
+          <ScopedReadingEntry />
         </span>
       );
     },

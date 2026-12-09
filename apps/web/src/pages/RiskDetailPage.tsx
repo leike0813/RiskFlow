@@ -2,12 +2,8 @@ import { clientError } from "../api/client";
 import { AgentContextNote } from "../agent/AgentContextNote";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-  StandardizedRiskRecordRefV1Schema,
-  type KnowledgeReleaseRefV1,
-} from "@riskflow/contracts/ports";
+import { StandardizedRiskRecordRefV1Schema } from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
-import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
@@ -32,6 +28,7 @@ import {
   identificationTabs,
   processNodeLabel,
 } from "./identificationShared";
+import { RiskIdentificationBody } from "../components/RiskDetailDrawer";
 import { RiskTraceSection } from "./RiskTraceSection";
 import { RiskRecordActivities } from "./RiskRecordActivities";
 import { GovernanceStats } from "./knowledgeShared";
@@ -144,10 +141,6 @@ interface RiskDetailPageData {
   /** 资料段标识 → 来源版本引用：可证明时证据入口走真实 evidence-access 查询。 */
   readonly evidenceSources: ReadonlyMap<string, VersionRef>;
 }
-
-/** 机理条目深链固定到记录冻结的发布与条目，不以无参数机理库地址冒充精确穿透。 */
-const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string): string =>
-  `/knowledge/mechanisms?release=${encodeURIComponent(releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(releaseRef.reference.versionId)}&entry=${encodeURIComponent(entryId)}`;
 
 /** 就地评估保留风险记录的精确身份版本。 */
 const assessmentHref = (detail: RiskRecordDetailView): string =>
@@ -380,7 +373,6 @@ function RiskDetailContent() {
           onRetry={retry}
         >
           {({ detail, evidenceSources }) => {
-            const mechanismContext = detail.riskMechanismContext;
             return tab === "trace" ? (
               <RiskTraceSection detail={detail} evidenceSources={evidenceSources} onRetry={retry} />
             ) : (
@@ -399,73 +391,12 @@ function RiskDetailContent() {
                   key={`${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
                   riskRef={detail.riskRecordRef}
                 />
-                <Card title="风险记录">
-                  <dl className="rdp-fields">
-                    <div className="rdp-field">
-                      <dt>风险事件</dt>
-                      <dd>{detail.record.riskEvent}</dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>风险源</dt>
-                      <dd>{detail.record.riskSource}</dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>风险因素</dt>
-                      <dd>{detail.record.riskFactor}</dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>工序节点</dt>
-                      <dd>{processNodeLabel(detail.processNodeName)}</dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>风险要素关系</dt>
-                      <dd>
-                        <ul className="rdp-relations">
-                          {detail.record.riskElementRelations.map((relation, index) => (
-                            <li key={index}>
-                              <span className="mono">{relation.sourceElement}</span>
-                              <span className="rdp-dim"> —{relation.relation}→ </span>
-                              <span className="mono">{relation.targetElement}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>证据定位信息</dt>
-                      <dd className="rdp-field-ev">
-                        {detail.sourceSegmentIds.map((segmentId) => {
-                          const sourceVersionRef = evidenceSources.get(segmentId);
-                          return sourceVersionRef === undefined ? (
-                            <span key={segmentId} className="rdp-dim">
-                              证据定位暂不可读
-                              <TechnicalDetails items={[{ label: "资料段", value: segmentId }]} />
-                            </span>
-                          ) : (
-                            <EvidenceLink
-                              key={segmentId}
-                              segmentId={segmentId}
-                              sourceVersionRef={sourceVersionRef}
-                              referencedBy={detail.riskRecordRef.reference.entityId}
-                            />
-                          );
-                        })}
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>模型置信度</dt>
-                      <dd>
-                        <span className="mono rdp-confidence">
-                          {detail.record.modelConfidence.toFixed(2)}
-                        </span>
-                        {detail.acceptanceDecisionRef.kind === "review-decision" && (
-                          <StatusTag tone="review">经人工复核验收</StatusTag>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-                </Card>
-
+                <RiskIdentificationBody
+                  detail={detail}
+                  evidenceSources={evidenceSources}
+                  traceHref={traceHref}
+                  assessmentEntryHref={assessmentHref(detail)}
+                />
                 <RiskDownstream
                   key={`warnings:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
                   riskRef={detail.riskRecordRef}
@@ -480,167 +411,6 @@ function RiskDetailContent() {
                   riskRef={detail.riskRecordRef}
                 />
                 <AssociatedObjects subjectRef={detail.riskRecordRef} />
-                <Card
-                  simpleDisclosure
-                  disclosureRequired={mechanismContext.kind !== "ready"}
-                  title="记录信息"
-                >
-                  <dl className="rdp-fields">
-                    <div className="rdp-field">
-                      <dt>风险机理条目</dt>
-                      <dd>
-                        {mechanismContext.kind === "ready" ? (
-                          detail.riskMechanismEntryIds.map((entryId, index) => (
-                            <Link
-                              key={entryId}
-                              className="rdp-ref-chip"
-                              to={projectPath(
-                                mechanismEntryPath(mechanismContext.releaseRef, entryId),
-                              )}
-                            >
-                              {`查看风险机理条目 ${index + 1}`}
-                            </Link>
-                          ))
-                        ) : (
-                          <>
-                            <span className="rdp-dim">
-                              {`风险机理条目暂不可用（${mechanismContext.error.code}）`}
-                            </span>
-                            {mechanismContext.error.retryable && (
-                              <button type="button" className="psv-retry" onClick={retry}>
-                                重试
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>识别任务</dt>
-                      <dd>
-                        <Link
-                          to={projectPath(
-                            `/identification/runs/${encodeURIComponent(
-                              detail.identificationRunRef.reference.entityId,
-                            )}?version=${encodeURIComponent(
-                              detail.identificationRunRef.reference.versionId,
-                            )}`,
-                          )}
-                        >
-                          查看本次识别任务
-                        </Link>
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>综合置信度</dt>
-                      <dd>
-                        <span className="mono rdp-confidence">
-                          {detail.compositeConfidence.value.toFixed(2)}
-                        </span>
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>形成依据</dt>
-                      <dd>
-                        <ul className="rdp-relations">
-                          {detail.compositeConfidence.basis.map((basis) => (
-                            <li key={basis} className="mono">
-                              {(
-                                {
-                                  "model-confidence": "模型置信度",
-                                  "evidence-consistency": "证据一致性",
-                                  "multi-source-corroboration": "多来源佐证",
-                                } as Record<string, string>
-                              )[basis] ?? "其它已登记依据"}
-                            </li>
-                          ))}
-                        </ul>
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>验收决定</dt>
-                      <dd>
-                        <StatusTag
-                          tone={
-                            detail.acceptanceDecisionRef.kind === "review-decision"
-                              ? "review"
-                              : "success"
-                          }
-                        >
-                          {detail.acceptanceDecisionRef.kind === "review-decision"
-                            ? "人工复核决定"
-                            : "自动路由决定"}
-                        </StatusTag>
-                      </dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>审计</dt>
-                      <dd>该风险记录的操作已登记审计</dd>
-                    </div>
-                    <div className="rdp-field">
-                      <dt>就地评估</dt>
-                      <dd>
-                        <Link to={projectPath(assessmentHref(detail))}>
-                          在评估工作区就地评估该风险
-                        </Link>
-                      </dd>
-                    </div>
-                    {detail.supersededBy !== undefined && (
-                      <div className="rdp-field">
-                        <dt>取代关系</dt>
-                        <dd>
-                          <Link
-                            to={projectPath(
-                              `/identification/records/${encodeURIComponent(
-                                detail.supersededBy.reference.entityId,
-                              )}?version=${encodeURIComponent(
-                                detail.supersededBy.reference.versionId,
-                              )}`,
-                            )}
-                          >
-                            查看取代后的风险记录
-                          </Link>
-                          <span className="rdp-dim">（当前记录已被新版本取代）</span>
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                  <TechnicalDetails
-                    items={[
-                      { label: "记录号", value: detail.riskRecordRef.reference.entityId },
-                      { label: "版本", value: detail.riskRecordRef.reference.versionId },
-                      { label: "工序节点", value: detail.record.processNodeId },
-                      {
-                        label: "识别任务",
-                        value: `${detail.identificationRunRef.reference.entityId}@${detail.identificationRunRef.reference.versionId}`,
-                      },
-                      {
-                        label: "验收决定",
-                        value: `${detail.acceptanceDecisionRef.reference.entityId}@${detail.acceptanceDecisionRef.reference.versionId}`,
-                      },
-                      { label: "审计引用", value: detail.auditTrailRef.reference.entityId },
-                      ...detail.compositeConfidence.basis.map((basis) => ({
-                        label: "置信度依据",
-                        value: basis,
-                      })),
-                      ...detail.riskMechanismEntryIds.map((entryId, index) => ({
-                        label: `风险机理条目 ${index + 1}`,
-                        value: entryId,
-                      })),
-                      ...(detail.supersededBy === undefined
-                        ? []
-                        : [
-                            {
-                              label: "取代记录",
-                              value: `${detail.supersededBy.reference.entityId}@${detail.supersededBy.reference.versionId}`,
-                            },
-                          ]),
-                    ]}
-                  />
-                  <div className="rdp-chain-entry">
-                    <Link to={traceHref}>查看端到端追溯链</Link>
-                  </div>
-                </Card>
               </div>
             );
           }}

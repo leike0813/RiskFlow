@@ -97,6 +97,34 @@ export const REVIEW_TYPE_LABEL: Record<string, string> = {
  */
 export const processNodeLabel = (name?: string): string => name?.trim() || "名称未登记";
 
+/**
+ * 综合置信度形成依据的中文呈现：取值来自既有读面，
+ * 未登记的依据如实说明，不自造依据语义。
+ */
+export const CONFIDENCE_BASIS_LABEL: Record<string, string> = {
+  "model-confidence": "模型置信度",
+  "evidence-consistency": "证据一致性",
+  "multi-source-corroboration": "多来源佐证",
+};
+
+/** 风险记录当前效力：现行与已被取代。 */
+export const RECORD_EFFECT_LABEL = {
+  current: "现行",
+  superseded: "已被取代",
+} as const;
+
+/** 识别读面的批次分组：本次批次与历史批次。 */
+export const IDENTIFICATION_BATCH_LABEL = {
+  current: "本次批次",
+  history: "历史批次",
+} as const;
+
+/**
+ * 识别记录目录读面没有按评估单元过滤的条件：
+ * 评估单元只作阅读范围呈现，界面必须如实说明清单未按该单元收窄。
+ */
+export const IDENTIFICATION_SCOPE_NARROWING_NOTE = "记录清单未按当前评估单元收窄";
+
 export const MERGE_GROUP_STATUS_LABEL: Record<string, string> = {
   accepted: "已验收",
   "pending-review": "待复核",

@@ -1,0 +1,348 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
+
+import { EvidenceLink } from "../components/EvidenceLink";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import {
+  readTraceChainLinks,
+  type KindRef,
+  type RiskRecordDetailView,
+  type TraceLinkItemView,
+  type VersionRef,
+} from "../api/operations";
+import "./RiskTraceSection.css";
+
+/**
+ * 全链路追溯链的单一构造点（S07 D-06）。
+ *
+ * 链边来自该记录精确引用登记的 `trace-chain` 投影结果，上游事实来自宿主已读到的
+ * 记录正文；页签内追溯与同屏检查器共用这里的环节节点，页面上不出现第二套链事实。
+ */
+
+/** 追溯链的环节节点：固定顺序、环节种类、缺席说明与环节内容。 */
+export interface TraceChainNodeV1 {
+  readonly order: number;
+  readonly kind: string;
+  readonly absent?: string;
+  readonly content?: ReactNode;
+}
+
+/** 链边解析出的下游引用：按既有关系与种类规则取另一端的指定种类引用。 */
+export interface TraceChainRefsV1 {
+  readonly assessment: KindRef | undefined;
+  readonly warning: KindRef | undefined;
+  readonly recommendation: KindRef | undefined;
+  readonly deviation: KindRef | undefined;
+  readonly calibration: KindRef | undefined;
+}
+
+/** 链读取的输入：宿主已读到的记录正文、证据来源与宿主重试入口。 */
+export interface RiskTraceChainInputV1 {
+  readonly detail: RiskRecordDetailView;
+  /** 资料段标识 → 来源版本引用；缺省时按记录正文自带的证据引用派生。 */
+  readonly evidenceSources?: ReadonlyMap<string, VersionRef> | undefined;
+  /** 机理上下文不可用时重试宿主记录读取；与链读取重试相互独立。 */
+  readonly onRecordRetry?: (() => void) | undefined;
+}
+
+/** 链读取的结果：七态、环节节点与解析出的下游引用。 */
+export interface RiskTraceChainV1 {
+  readonly state: PageState<readonly TraceLinkItemView[]>;
+  readonly chain: readonly TraceChainNodeV1[];
+  readonly refs: TraceChainRefsV1;
+  readonly retry: () => void;
+}
+
+/** 机理条目深链固定到记录冻结的发布与条目，不以无参数机理库地址冒充精确穿透。 */
+const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string): string =>
+  `/knowledge/mechanisms?release=${encodeURIComponent(releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(releaseRef.reference.versionId)}&entry=${encodeURIComponent(entryId)}`;
+
+/** 下游链对象：按链关系取另一端的指定种类引用；投影未返回时保持缺席。 */
+const downstreamRef = (
+  links: readonly TraceLinkItemView[],
+  relation: string,
+  kind: string,
+): KindRef | undefined => {
+  for (const link of links) {
+    if (link.relation !== relation) continue;
+    if (link.toRef.kind === kind) return link.toRef;
+    if (link.fromRef.kind === kind) return link.fromRef;
+  }
+  return undefined;
+};
+
+/** 资料段标识 → 来源版本引用：宿主给定优先，缺省按记录正文自带的证据引用派生。 */
+const evidenceSourcesOf = (input: RiskTraceChainInputV1): ReadonlyMap<string, VersionRef> =>
+  input.evidenceSources ??
+  new Map(
+    input.detail.evidenceReferences.map((ref) => [ref.sourceSegmentId, ref.sourceVersionRef]),
+  );
+
+/** 下游环节节点：已登记给出入口，未登记按既有结果说明缺席。 */
+const refNode = (
+  kind: string,
+  ref: KindRef | undefined,
+  detailPath?: string,
+): Pick<TraceChainNodeV1, "absent" | "content"> =>
+  ref === undefined
+    ? { absent: "暂无该环节事实" }
+    : {
+        content: (
+          <>
+            <div className="et-head">
+              <span className="et-kind">{kind}</span>
+              {detailPath === undefined ? (
+                <span className="et-name">该环节已登记</span>
+              ) : (
+                <Link className="et-name et-jump" to={detailPath}>
+                  查看该评估记录详情
+                </Link>
+              )}
+            </div>
+          </>
+        ),
+      };
+
+/** 链边 → 下游引用：按既有关系与种类规则取另一端的指定种类引用。 */
+export const traceChainRefs = (links: readonly TraceLinkItemView[]): TraceChainRefsV1 => ({
+  assessment: downstreamRef(links, "risk-assessment", "risk-assessment-record"),
+  warning: downstreamRef(links, "assessment-warning", "warning-record"),
+  recommendation: downstreamRef(links, "warning-recommendation", "response-recommendation"),
+  deviation: downstreamRef(links, "feedback-deviation", "deviation-record"),
+  calibration: downstreamRef(links, "deviation-calibration", "calibration-suggestion"),
+});
+
+/**
+ * 八个环节的拼装：顺序、链边判定规则与缺席语义都在这里定死。
+ *
+ * 上游四个环节取自入参记录正文，下游四个环节取自该主体登记的链边；未登记的环节按
+ * 既有结果说明缺席，不由客户端按名称或当前版本补造。
+ */
+export const buildTraceChainNodes = (
+  detail: RiskRecordDetailView,
+  evidenceSources: ReadonlyMap<string, VersionRef>,
+  refs: TraceChainRefsV1,
+  projectPath: (path: string) => string,
+  onRecordRetry: (() => void) | undefined,
+): readonly TraceChainNodeV1[] => {
+  const recordRef = detail.riskRecordRef;
+  const recordEntityId = recordRef.reference.entityId;
+  const mechanismContext = detail.riskMechanismContext;
+
+  return [
+    {
+      order: 1,
+      kind: "资料段标识",
+      content: (
+        <>
+          <div className="et-head">
+            <span className="et-kind">资料段标识</span>
+          </div>
+          <div className="et-name">
+            {detail.sourceSegmentIds.map((segmentId) => {
+              const sourceVersionRef = evidenceSources.get(segmentId);
+              return (
+                <span key={segmentId} className="et-evidence">
+                  {sourceVersionRef === undefined ? (
+                    <span className="mono">
+                      资料来源暂不可读
+                      <TechnicalDetails items={[{ label: "资料段", value: segmentId }]} />
+                    </span>
+                  ) : (
+                    <EvidenceLink
+                      segmentId={segmentId}
+                      sourceVersionRef={sourceVersionRef}
+                      referencedBy={recordEntityId}
+                    />
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </>
+      ),
+    },
+    {
+      order: 2,
+      kind: "工序节点",
+      content: (
+        <>
+          <div className="et-head">
+            <span className="et-kind">工序节点</span>
+            <span className="et-name">{detail.processNodeName ?? "工序名称未登记"}</span>
+          </div>
+          <Link
+            className="et-name et-jump"
+            to={projectPath(
+              `/identification/process-model?node=${encodeURIComponent(detail.record.processNodeId)}`,
+            )}
+          >
+            查看工序模型
+          </Link>
+        </>
+      ),
+    },
+    {
+      order: 3,
+      kind: "风险机理条目",
+      content: (
+        <>
+          <div className="et-head">
+            <span className="et-kind">风险机理条目</span>
+            {mechanismContext.kind === "ready" ? (
+              detail.riskMechanismEntryIds.map((entryId, index) => (
+                <Link
+                  key={entryId}
+                  className="et-name et-jump"
+                  to={projectPath(mechanismEntryPath(mechanismContext.releaseRef, entryId))}
+                >
+                  {`查看风险机理条目 ${index + 1}`}
+                </Link>
+              ))
+            ) : (
+              <span className="et-name">
+                {`风险机理条目暂不可用（${mechanismContext.error.code}）`}
+              </span>
+            )}
+          </div>
+          {mechanismContext.kind === "unavailable" &&
+            mechanismContext.error.retryable &&
+            onRecordRetry !== undefined && (
+              <button type="button" className="psv-retry" onClick={onRecordRetry}>
+                重试
+              </button>
+            )}
+        </>
+      ),
+    },
+    {
+      order: 4,
+      kind: "标准化风险记录",
+      content: (
+        <>
+          <div className="et-head">
+            <span className="et-kind">标准化风险记录</span>
+            <span className="et-name">{detail.record.riskEvent}</span>
+          </div>
+          <Link
+            className="et-name et-jump"
+            to={projectPath(
+              `/identification/records/${encodeURIComponent(recordEntityId)}?version=${encodeURIComponent(recordRef.reference.versionId)}`,
+            )}
+          >
+            查看风险记录正文
+          </Link>
+        </>
+      ),
+    },
+    {
+      order: 5,
+      kind: "风险评估记录",
+      ...refNode(
+        "风险评估记录",
+        refs.assessment,
+        refs.assessment === undefined
+          ? undefined
+          : projectPath(
+              `/assessment/records/${encodeURIComponent(
+                refs.assessment.reference.entityId,
+              )}?version=${encodeURIComponent(refs.assessment.reference.versionId)}`,
+            ),
+      ),
+    },
+    { order: 6, kind: "预警信息", ...refNode("预警信息", refs.warning) },
+    { order: 7, kind: "处置建议", ...refNode("处置建议", refs.recommendation) },
+    {
+      order: 8,
+      kind: "偏差/校准",
+      ...(refs.deviation === undefined && refs.calibration === undefined
+        ? { absent: "暂无该环节事实" }
+        : {
+            content: (
+              <>
+                <div className="et-head">
+                  <span className="et-kind">偏差/校准</span>
+                </div>
+                <div className="et-name">
+                  {refs.deviation !== undefined && (
+                    <span className="et-evidence">已产生偏差记录</span>
+                  )}
+                  {refs.calibration !== undefined && (
+                    <span className="et-evidence">已形成校准建议</span>
+                  )}
+                </div>
+              </>
+            ),
+          }),
+    },
+  ];
+};
+
+/**
+ * 环节列表：按固定顺序呈现八个环节。
+ *
+ * 页签内追溯与同屏检查器共用这一份渲染，链的顺序与缺席说明因此始终一致。
+ */
+export function TraceChainView({ chain }: { readonly chain: readonly TraceChainNodeV1[] }) {
+  const ordered = [...chain].sort((left, right) => left.order - right.order);
+  return (
+    <div className="et-chain" data-trace-chain="true">
+      {ordered.map((node, index) => (
+        <div key={node.order} data-trace-node={node.order}>
+          {index > 0 && <div className="et-connector" />}
+          <div
+            className={`et-node${node.absent !== undefined ? " et-node--absent" : ""}`}
+            data-trace-absent={node.absent === undefined ? undefined : "true"}
+          >
+            <div className="et-order">{node.order}</div>
+            <div className="et-main">
+              {node.absent !== undefined ? (
+                <>
+                  <div className="et-head">
+                    <span className="et-kind">{node.kind}</span>
+                  </div>
+                  <div className="et-name">{node.absent}</div>
+                </>
+              ) : (
+                node.content
+              )}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 追溯链读取：唯一一次 `trace-chain` 投影查询与八环节拼装。
+ *
+ * 链读取与宿主正文各有独立状态与重试：链失败或无权不清空宿主正文。
+ */
+export const useRiskTraceChain = (input: RiskTraceChainInputV1): RiskTraceChainV1 => {
+  const projectPath = useProjectPath();
+  const recordRef = input.detail.riskRecordRef;
+  const { state, retry } = usePageQuery<readonly TraceLinkItemView[]>(
+    (projectId, signal) => readTraceChainLinks(projectId, recordRef, signal),
+    [recordRef.reference.entityId, recordRef.reference.versionId],
+  );
+  const links = state.kind === "ready" ? state.value : [];
+  const refs = traceChainRefs(links);
+  return {
+    state,
+    chain:
+      state.kind === "ready"
+        ? buildTraceChainNodes(
+            input.detail,
+            evidenceSourcesOf(input),
+            refs,
+            projectPath,
+            input.onRecordRetry,
+          )
+        : [],
+    refs,
+    retry,
+  };
+};

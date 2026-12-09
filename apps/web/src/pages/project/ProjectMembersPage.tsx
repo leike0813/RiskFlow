@@ -36,6 +36,7 @@ import {
   type WorkspaceScopeOptionV1,
 } from "./ProjectMembershipForm";
 import { ProjectNavigationGroups } from "./ProjectNavigationGroups";
+import { GovernanceGroupNav } from "../GovernanceGroupNav";
 import "./ProjectWorkspace.css";
 
 /**
@@ -210,6 +211,8 @@ export default function ProjectMembersPage() {
         </header>
 
         <ProjectNavigationGroups />
+
+        <GovernanceGroupNav groupId="governance-members" />
 
         <div className="pjwf-regions">
           <Card title="工程成员">

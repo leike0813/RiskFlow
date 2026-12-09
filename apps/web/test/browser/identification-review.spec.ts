@@ -435,10 +435,12 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   await expect(page.getByRole("link", { name: "打开资料详情并定位该段" })).toBeVisible();
   await page.getByRole("button", { name: "关闭证据抽屉" }).click();
 
-  // 详情页签：追溯链切到该记录精确引用发起的共享追溯区域，正文状态独立。
-  await page.getByRole("tab", { name: "追溯链" }).click();
+  // 完整模式同屏呈现追溯检查器，页签内追溯页签随之隐藏；tab=trace 地址仍可达且仍同屏呈现检查器。
+  await expect(page.locator('[data-region-kind="inspector"]')).toBeVisible();
+  await expect(page.getByRole("tab", { name: "追溯链" })).toHaveCount(0);
+  await page.getByRole("link", { name: "查看端到端追溯链" }).click();
   await expect(page).toHaveURL((url) => url.searchParams.get("tab") === "trace");
-  await expect(page.getByRole("heading", { name: "端到端追溯链" })).toBeVisible();
+  await expect(page.locator('[data-region-kind="inspector"]')).toBeVisible();
   await expect(page.locator(".et-node", { hasText: "资料段标识" })).toBeVisible();
   await page.getByRole("tab", { name: "记录正文" }).click();
   await expect(page.getByRole("heading", { name: "过挖导致地表沉降超限", level: 1 })).toBeVisible();

@@ -8,6 +8,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { C09HttpError } from "../api/http";
 import { useEngineering, type PageState } from "../api/engineering";
 import { readRetrievalResult, type RetrievalResultView } from "../api/operations";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./RetrievalResultPage.css";
 
 const SOURCE_KIND_LABEL: Record<string, string> = {
@@ -79,6 +80,8 @@ export default function RetrievalResultPage() {
             <div className="page-subtitle">本次检索命中的资料、工序与风险机理</div>
           </div>
         </div>
+
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         {state.kind === "loading" && <Card title="检索结果">加载中…</Card>}
         {state.kind === "empty" && (

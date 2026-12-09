@@ -1,7 +1,6 @@
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
-import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import type { GovernanceBodyView, KindRef, MeasureView } from "../api/operations";
@@ -9,8 +8,8 @@ import {
   GovernanceCatalogSection,
   GovernanceStats,
   KNOWLEDGE_ROUTE_TITLES_V1,
-  knowledgeTabs,
 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./MeasureLibraryPage.css";
 import "./governance.css";
 
@@ -31,7 +30,7 @@ export default function MeasureLibraryPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <GovernanceCatalogSection
           definitionType="measure-library"

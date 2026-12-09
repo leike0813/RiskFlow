@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { ViewDisclosure } from "../components/ViewDisclosure.js";
@@ -22,7 +21,8 @@ import {
   type ReportPreviewView,
 } from "../api/agentAuditOperations";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
-import { knowledgeTabs, readReferenceTriple } from "./knowledgeShared";
+import { readReferenceTriple } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import { availabilityFromBusiness } from "../shared/actions";
 import { asContractReference } from "../api/operations";
 import "./ReportExportPage.css";
@@ -328,7 +328,7 @@ function ReportExportContent() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-audit" />
 
         <PageStateView
           state={state}

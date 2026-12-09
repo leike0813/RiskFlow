@@ -2,15 +2,14 @@ import { useSearchParams } from "react-router-dom";
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { SectionTabs } from "../components/SectionTabs";
 import { usePageQuery } from "../api/engineering";
 import { readKnowledgeRelease, type KindRef, type MechanismView } from "../api/operations";
 import {
   KNOWLEDGE_ROUTE_TITLES_V1,
   GovernanceCatalogSection,
   GovernanceStats,
-  knowledgeTabs,
 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./MechanismLibraryPage.css";
 
 export default function MechanismLibraryPage() {
@@ -27,7 +26,7 @@ export default function MechanismLibraryPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <GovernanceCatalogSection
           definitionType="risk-mechanism"

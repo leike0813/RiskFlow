@@ -55,6 +55,7 @@ import {
   OpsPage,
   useSystemRead,
 } from "./opsShared";
+import { GovernanceGroupNav } from "../GovernanceGroupNav";
 import "./ops.css";
 
 const PRESET_ROLES = [
@@ -351,6 +352,7 @@ export default function AccessPage() {
 
   return (
     <OpsPage title="账号与工程开通" subtitle="账号、成员与工程访问管理">
+      <GovernanceGroupNav groupId="governance-members" />
       <SystemReadView
         state={identity.state}
         title="系统管理身份"

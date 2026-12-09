@@ -1,13 +1,13 @@
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { Card } from "../components/Card";
-import { SectionTabs } from "../components/SectionTabs";
 import { VersionTag } from "../components/VersionTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { RiskBadge } from "../components/RiskBadge";
 import { useChartTheme } from "../theme/DesignSystemProvider";
 import { presentRiskLevel } from "../theme/riskPresentation";
 import type { GovernanceBodyView, KindRef, RiskMatrixView } from "../api/operations";
-import { GovernanceCatalogSection, knowledgeTabs } from "./knowledgeShared";
+import { GovernanceCatalogSection } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./RiskMatrixPage.css";
 
 export default function RiskMatrixPage() {
@@ -21,7 +21,7 @@ export default function RiskMatrixPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <GovernanceCatalogSection
           definitionType="risk-matrix"

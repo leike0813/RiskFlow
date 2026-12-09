@@ -6,6 +6,25 @@
 import { expect, request, test } from "@playwright/test";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
+import {
+  GOVERNANCE_GROUPS_V1,
+  GOVERNANCE_GROUP_IDS_V1,
+  governanceGroupEntriesV1,
+} from "../../src/pages/governanceGroups";
+
+/** 组内入口条实际指向的地址：按分组事实源核对，不写死条目数量。 */
+const governanceGroupPaths = async (page, groupId) =>
+  page
+    .locator(`[data-governance-group="${groupId}"] a`)
+    .evaluateAll((nodes) =>
+      nodes.map((node) => new URL(node.getAttribute("href") ?? "", server.origin).pathname).sort(),
+    );
+
+/** 分组事实源给出的组内入口地址。 */
+const governanceGroupExpectedPaths = (groupId) =>
+  governanceGroupEntriesV1(groupId)
+    .map((entry) => entry.path)
+    .sort();
 import { HTTP_COOKIE_NAME_V1 } from "../../../../apps/api/dist/http.js";
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
@@ -269,6 +288,12 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
 test("知识治理四页呈现真实发布事实且无写入口", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
+  // 治理组入口条按分组事实源归属：机理与规则治理组只呈现本组入口。
+  await expect(page.locator('[data-governance-group="governance-mechanism"]')).toBeVisible();
+  await expect(page.locator('[data-governance-group="governance-audit"]')).toHaveCount(0);
+  expect(await governanceGroupPaths(page, "governance-mechanism")).toEqual(
+    governanceGroupExpectedPaths("governance-mechanism"),
+  );
   await revealIdentifier(page, "MEC-VDS-017");
   await expect(page.getByRole("button", { name: "新建机理条目" })).toHaveCount(0);
 
@@ -295,8 +320,19 @@ test("知识治理四页呈现真实发布事实且无写入口", async ({ page 
 
 test("治理根与新增四个承载呈现真实目录、量化配置与只读事实", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge?project=${server.projectId}`);
-  // 治理根：九个知识二级入口与当前有权的发布概览都是真实承载。
+  // 治理根：三个治理组的组根与组内入口、当前有权的发布概览都是真实承载。
   await expect(page.getByRole("heading", { name: "治理", level: 1 })).toBeVisible();
+  for (const groupId of GOVERNANCE_GROUP_IDS_V1) {
+    const group = GOVERNANCE_GROUPS_V1[groupId];
+    await expect(
+      page.getByRole("link", { name: group.root.label, exact: true }).first(),
+    ).toBeVisible();
+    for (const entry of group.entries) {
+      await expect(
+        page.getByRole("link", { name: entry.label, exact: true }).first(),
+      ).toBeVisible();
+    }
+  }
   for (const label of [
     "风险源清单",
     "评分规则",

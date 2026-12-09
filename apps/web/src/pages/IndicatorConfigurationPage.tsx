@@ -1,5 +1,4 @@
 import { Card } from "../components/Card";
-import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { AxisScoringStrategyView, GovernanceBodyView } from "../api/operations";
 import {
@@ -8,8 +7,8 @@ import {
   INDICATOR_CONFIGURATION_LABELS_V1,
   INDICATOR_CONFIGURATION_TYPES_V1,
   KNOWLEDGE_ROUTE_TITLES_V1,
-  knowledgeTabs,
 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./governance.css";
 
 const ORIGIN_LABEL: Record<string, string> = {
@@ -61,7 +60,7 @@ export default function IndicatorConfigurationPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         {INDICATOR_CONFIGURATION_TYPES_V1.map((definitionType) => (
           <div key={definitionType} className="gov-section">

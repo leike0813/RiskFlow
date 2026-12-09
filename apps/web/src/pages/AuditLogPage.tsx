@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, type PageState } from "../api/engineering";
@@ -14,7 +13,8 @@ import {
   type KindRef,
   type ReviewActivityPageView,
 } from "../api/agentAuditOperations";
-import { knowledgeTabs, readReferenceTriple } from "./knowledgeShared";
+import { readReferenceTriple } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./ReviewDetailPage.css";
 
 /** 活动来源中文呈现（契约 ReviewActivitySourceTypeV1 四值）。 */
@@ -325,7 +325,7 @@ function AuditLogContent() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-audit" />
 
         <Card title="筛选与操作">
           <div className="rv-batch-bar">

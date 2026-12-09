@@ -9,6 +9,21 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
+import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
+
+/** 组内入口条实际指向的地址：按分组事实源核对，不写死条目数量。 */
+const governanceGroupPaths = async (page, groupId) =>
+  page
+    .locator(`[data-governance-group="${groupId}"] a`)
+    .evaluateAll((nodes) =>
+      nodes.map((node) => new URL(node.getAttribute("href") ?? "", server.origin).pathname).sort(),
+    );
+
+/** 分组事实源给出的组内入口地址。 */
+const governanceGroupExpectedPaths = (groupId) =>
+  governanceGroupEntriesV1(groupId)
+    .map((entry) => entry.path)
+    .sort();
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
 let server;
@@ -462,6 +477,16 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
   await login(page, server.operatorLogin, `/projects/members?project=${server.projectId}`);
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "成员与资料访问", level: 1 })).toBeVisible();
+  // 成员页呈现成员与授权组入口；系统级入口不携带工程选择器。
+  await expect(page.locator('[data-governance-group="governance-members"]')).toBeVisible();
+  expect(await governanceGroupPaths(page, "governance-members")).toEqual(
+    governanceGroupExpectedPaths("governance-members"),
+  );
+  expect(
+    await page
+      .locator('[data-governance-group="governance-members"] a[href="/ops/access"]')
+      .getAttribute("href"),
+  ).toBe("/ops/access");
 
   const row = page.locator(".data-table-host tbody tr", { hasText: "业务查看（验收）" }).first();
   await expect(row).toBeVisible({ timeout: 60_000 });

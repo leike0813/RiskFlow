@@ -2,23 +2,19 @@ import { Link } from "react-router-dom";
 
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readCurrentReleaseSet, type ReleaseSetMemberView } from "../api/operations";
-import {
-  definitionTypeLabel,
-  GovernanceStats,
-  KNOWLEDGE_ROUTE_TITLES_V1,
-  knowledgeTabs,
-} from "./knowledgeShared";
+import { definitionTypeLabel, KNOWLEDGE_ROUTE_TITLES_V1 } from "./knowledgeShared";
+import { GOVERNANCE_GROUPS_V1, GOVERNANCE_GROUP_IDS_V1 } from "./governanceGroups";
 import "./governance.css";
 
 /**
- * 治理根：九个知识二级入口与当前有权的知识版本概览。
+ * 治理根：三个治理组的工作区索引与当前有权的知识版本概览。
  *
- * 概览只读服务端已登记的当前发布集合；无权区域不披露数量或名称，根页不加载全工程正文。
+ * 索引只列各组根与组内入口的地址与标签，不含条目数量或正文；概览只读服务端已登记的
+ * 当前发布集合，无权区域不披露数量或名称，根页不加载全工程正文。
  */
 export default function GovernanceWorkspacePage() {
   const { selector } = useEngineering();
@@ -39,27 +35,25 @@ export default function GovernanceWorkspacePage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
-
-        <GovernanceStats
-          items={[
-            { label: "知识承载", value: knowledgeTabs.length },
-            {
-              label: "当前已发布",
-              value: state.kind === "ready" ? state.value.length : "—",
-            },
-          ]}
-        />
-
-        <Card title="知识承载">
-          <ul className="gov-entries">
-            {knowledgeTabs.map((tab) => (
-              <li key={tab.to} className="gov-entry">
-                <Link to={projectPath(tab.to)}>{tab.label}</Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        {GOVERNANCE_GROUP_IDS_V1.map((groupId) => {
+          const group = GOVERNANCE_GROUPS_V1[groupId];
+          return (
+            <Card key={groupId} title={group.label}>
+              <ul className="gov-entries">
+                <li className="gov-entry">
+                  <Link to={projectPath(group.root.path)}>{group.root.label}</Link>
+                </li>
+                {group.entries.map((entry) => (
+                  <li key={entry.path} className="gov-entry">
+                    <Link to={entry.context === "project" ? projectPath(entry.path) : entry.path}>
+                      {entry.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          );
+        })}
 
         <Card title="当前版本">
           <PageStateView

@@ -21,21 +21,11 @@ import {
   readKnowledgeRelease,
   readKnowledgeRevision,
 } from "../api/operations";
+import { GOVERNANCE_MECHANISM_ENTRIES_V1, governancePathTitlesV1 } from "./governanceGroups";
 import "./governance.css";
 
 /** 治理域的规范地址与标题：路由、页面与内部链接共用同一份来源。 */
-export const KNOWLEDGE_ROUTE_TITLES_V1 = {
-  "/knowledge": "治理",
-  "/knowledge/mechanisms": "风险源清单",
-  "/knowledge/rules": "评分规则",
-  "/knowledge/indicators": "指标体系与量化标准",
-  "/knowledge/measures": "措施库",
-  "/knowledge/matrix": "风险矩阵",
-  "/knowledge/process-model": "工序模型治理",
-  "/knowledge/standards": "规范标准库",
-  "/knowledge/cases": "类比工程案例库",
-  "/knowledge/retrieval-result": "检索结果",
-} as const;
+export const KNOWLEDGE_ROUTE_TITLES_V1 = governancePathTitlesV1(GOVERNANCE_MECHANISM_ENTRIES_V1);
 
 export type KnowledgeRoutePathV1 = keyof typeof KNOWLEDGE_ROUTE_TITLES_V1;
 
@@ -64,26 +54,10 @@ export const definitionTypeLabel = (definitionType: string): string =>
   (DEFINITION_TYPE_LABELS_V1 as Readonly<Record<string, string>>)[definitionType] ?? "知识对象";
 
 /** 治理二级入口：九个知识位置，审计与报告不属知识页签。 */
-export const knowledgeTabs = [
-  { to: "/knowledge/mechanisms", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/mechanisms"] },
-  { to: "/knowledge/rules", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/rules"] },
-  {
-    to: "/knowledge/indicators",
-    label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/indicators"],
-  },
-  { to: "/knowledge/measures", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/measures"] },
-  { to: "/knowledge/matrix", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/matrix"] },
-  {
-    to: "/knowledge/process-model",
-    label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/process-model"],
-  },
-  { to: "/knowledge/standards", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/standards"] },
-  { to: "/knowledge/cases", label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/cases"] },
-  {
-    to: "/knowledge/retrieval-result",
-    label: KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/retrieval-result"],
-  },
-];
+export const knowledgeTabs = GOVERNANCE_MECHANISM_ENTRIES_V1.slice(1).map((entry) => ({
+  to: entry.path,
+  label: entry.label,
+}));
 
 /** 指标体系与量化标准的配置区域。 */
 export const INDICATOR_CONFIGURATION_TYPES_V1 = [

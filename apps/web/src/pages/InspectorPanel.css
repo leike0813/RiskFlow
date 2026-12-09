@@ -1,0 +1,28 @@
+/* 同屏追溯检查器：沿用生产令牌与既有链节点样式，不新建主题。 */
+
+.inspector-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.inspector-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.inspector-panel-title {
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+  font-weight: 600;
+  margin: 0;
+}
+
+.inspector-panel-subject {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  color: var(--text-2);
+  margin: 0;
+}

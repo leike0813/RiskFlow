@@ -3,6 +3,7 @@ import { AgentContextNote } from "../agent/AgentContextNote";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { StandardizedRiskRecordRefV1Schema } from "@riskflow/contracts/ports";
+import { useViewMode } from "../app/viewMode.js";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
@@ -30,6 +31,7 @@ import {
 } from "./identificationShared";
 import { RiskIdentificationBody } from "../components/RiskDetailDrawer";
 import { RiskTraceSection } from "./RiskTraceSection";
+import { inspectorVisibleForMode, ViewModeInspector } from "./InspectorPanel";
 import { RiskRecordActivities } from "./RiskRecordActivities";
 import { GovernanceStats } from "./knowledgeShared";
 import "./RiskDetailPage.css";
@@ -258,6 +260,9 @@ export default function RiskDetailPage() {
 
 function RiskDetailContent() {
   const { recordId } = useParams<{ recordId: string }>();
+  // 完整模式同屏呈现追溯检查器，页签内追溯页签随之隐藏；简洁模式保持现状。
+  const { mode } = useViewMode();
+  const full = inspectorVisibleForMode(mode);
   const projectPath = useProjectPath();
   const location = useLocation();
   const navigate = useNavigate();
@@ -266,6 +271,9 @@ function RiskDetailContent() {
   const versionKey = JSON.stringify(versions);
   // 导航型未知页签回落到正文，不改动已读到的精确对象。
   const tab = searchParams.get("tab") === "trace" ? "trace" : "details";
+  // 页签内追溯只留在简洁模式：完整模式由同屏检查器承载这条链，tab=trace 的地址
+  // 保持不变，但完整模式不再渲染第二套页签内追溯，检查器因此在该地址下依然可见。
+  const showInTabTrace = !full && tab === "trace";
 
   const { state, retry } = usePageQuery<RiskDetailPageData>(
     async (projectId, signal) => {
@@ -348,21 +356,24 @@ function RiskDetailContent() {
 
         <nav className="rdp-tabs" role="tablist" aria-label="风险记录页签">
           <Link
-            className={`rdp-tab${tab === "details" ? " rdp-tab--active" : ""}`}
+            className={`rdp-tab${showInTabTrace ? "" : " rdp-tab--active"}`}
             role="tab"
-            aria-selected={tab === "details"}
+            aria-selected={!showInTabTrace}
             to={detailsHref}
           >
             记录正文
           </Link>
-          <Link
-            className={`rdp-tab${tab === "trace" ? " rdp-tab--active" : ""}`}
-            role="tab"
-            aria-selected={tab === "trace"}
-            to={traceHref}
-          >
-            追溯链
-          </Link>
+          {/* 完整模式同屏呈现追溯检查器，页签内追溯只留在简洁模式；地址本身不变。 */}
+          {!full && (
+            <Link
+              className={`rdp-tab${tab === "trace" ? " rdp-tab--active" : ""}`}
+              role="tab"
+              aria-selected={tab === "trace"}
+              to={traceHref}
+            >
+              追溯链
+            </Link>
+          )}
         </nav>
 
         <PageStateView
@@ -373,7 +384,7 @@ function RiskDetailContent() {
           onRetry={retry}
         >
           {({ detail, evidenceSources }) => {
-            return tab === "trace" ? (
+            return showInTabTrace ? (
               <RiskTraceSection detail={detail} evidenceSources={evidenceSources} onRetry={retry} />
             ) : (
               <div className="rdp-grid">
@@ -397,6 +408,7 @@ function RiskDetailContent() {
                   traceHref={traceHref}
                   assessmentEntryHref={assessmentHref(detail)}
                 />
+                <ViewModeInspector detail={detail} />
                 <RiskDownstream
                   key={`warnings:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
                   riskRef={detail.riskRecordRef}

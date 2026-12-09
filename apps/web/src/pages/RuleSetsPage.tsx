@@ -1,7 +1,6 @@
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
-import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useSearchParams } from "react-router-dom";
 import type {
@@ -16,8 +15,8 @@ import {
   GovernanceCatalogSection,
   GovernanceStats,
   RULE_DEFINITION_TYPES_V1,
-  knowledgeTabs,
 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./RuleSetsPage.css";
 
 const ruleTypeLabel = (type: string): string =>
@@ -226,7 +225,7 @@ export default function RuleSetsPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <div className="kme-filter-row">
           {RULE_DEFINITION_TYPES_V1.map((type) => (

@@ -1,4 +1,3 @@
-import { SectionTabs } from "../components/SectionTabs";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { GovernanceBodyView } from "../api/operations";
@@ -6,8 +5,8 @@ import {
   GovernanceCatalogSection,
   GovernanceStats,
   KNOWLEDGE_ROUTE_TITLES_V1,
-  knowledgeTabs,
 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./governance.css";
 
 const LEVEL_LABEL: Record<string, string> = {
@@ -32,7 +31,7 @@ export default function StandardLibraryPage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <GovernanceCatalogSection
           definitionType="standard-library"

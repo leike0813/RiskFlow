@@ -28,6 +28,7 @@ import {
 import { FieldRow, NextPageButton } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
 import { triggerFactText } from "./assessmentShared";
+import { ViewModeInspector } from "./InspectorPanel";
 import "./assessment-response.css";
 import "./WarningDetailPage.css";
 
@@ -172,6 +173,8 @@ export function WarningRecordSection({
   );
   const riskEvent =
     riskRecord.state.kind === "ready" ? riskRecord.state.value?.record.riskEvent : undefined;
+  // 检查器基于本页已读到的风险记录正文呈现；是否同屏呈现由视图模式决定。
+  const riskRecordDetail = riskRecord.state.kind === "ready" ? riskRecord.state.value : null;
 
   const acknowledgementRef =
     warning.state.kind === "ready" ? warning.state.value.warningRecordRef : null;
@@ -354,6 +357,12 @@ export function WarningRecordSection({
                   </FieldRow>
                 </dl>
               </Card>
+
+              {riskRecordDetail !== null && (
+                <div style={{ marginTop: 16 }}>
+                  <ViewModeInspector detail={riskRecordDetail} />
+                </div>
+              )}
 
               <Card title="触发指标" style={{ marginTop: 16 }}>
                 {body.success ? (

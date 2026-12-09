@@ -1,12 +1,8 @@
 import { useSearchParams } from "react-router-dom";
-import { SectionTabs } from "../components/SectionTabs";
 import { useProjectPath } from "../api/engineering";
 import type { GovernanceBodyView, KindRef } from "../api/operations";
-import {
-  GovernanceCatalogSection,
-  KNOWLEDGE_ROUTE_TITLES_V1,
-  knowledgeTabs,
-} from "./knowledgeShared";
+import { GovernanceCatalogSection, KNOWLEDGE_ROUTE_TITLES_V1 } from "./knowledgeShared";
+import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import { ProcessModelContent } from "./ProcessModelContent";
 import "./governance.css";
 import "./ProcessModelPage.css";
@@ -39,7 +35,7 @@ export default function ProcessModelGovernancePage() {
           </div>
         </header>
 
-        <SectionTabs items={knowledgeTabs} />
+        <GovernanceGroupNav groupId="governance-mechanism" />
 
         <GovernanceCatalogSection
           definitionType="process-model"

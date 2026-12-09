@@ -18,6 +18,21 @@
 import { expect, test } from "@playwright/test";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
+import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
+
+/** 组内入口条实际指向的地址：按分组事实源核对，不写死条目数量。 */
+const governanceGroupPaths = async (page, groupId) =>
+  page
+    .locator(`[data-governance-group="${groupId}"] a`)
+    .evaluateAll((nodes) =>
+      nodes.map((node) => new URL(node.getAttribute("href") ?? "", server.origin).pathname).sort(),
+    );
+
+/** 分组事实源给出的组内入口地址。 */
+const governanceGroupExpectedPaths = (groupId) =>
+  governanceGroupEntriesV1(groupId)
+    .map((entry) => entry.path)
+    .sort();
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
 let server;
@@ -613,6 +628,12 @@ test("识别分组复核：按类型呈现分支、不自造候选，决定经�
 test("授权撤销在同一个账号上关闭已成立的读取", async ({ page }) => {
   // CH-9：`/review/audit` 不再随旧复核前缀解析，审计的规范地址是 `/review-audit/audit`。
   await loginViewer(page, withProject("/review-audit/audit"));
+  // 审计页只呈现审计与追溯组入口，不再呈现知识组入口。
+  await expect(page.locator('[data-governance-group="governance-audit"]')).toBeVisible();
+  await expect(page.locator('[data-governance-group="governance-mechanism"]')).toHaveCount(0);
+  expect(await governanceGroupPaths(page, "governance-audit")).toEqual(
+    governanceGroupExpectedPaths("governance-audit"),
+  );
   const beforeRevoke = await submitQueryRequest(page, "review-audit.read", {
     kind: "activities",
     pageSize: 25,
@@ -809,6 +830,12 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
     }),
   );
   await expect(page.getByRole("heading", { name: "报告导出", level: 1 })).toBeVisible();
+  // 报告页只呈现审计与追溯组入口，不再呈现知识组入口。
+  await expect(page.locator('[data-governance-group="governance-audit"]')).toBeVisible();
+  await expect(page.locator('[data-governance-group="governance-mechanism"]')).toHaveCount(0);
+  expect(await governanceGroupPaths(page, "governance-audit")).toEqual(
+    governanceGroupExpectedPaths("governance-audit"),
+  );
   // 已登记的版本化导出策略真实呈现。
   await openTechnicalDetails(
     page.locator('section[aria-label="报告策略"]'),

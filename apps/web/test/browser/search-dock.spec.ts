@@ -607,6 +607,82 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
   await expect(page.locator('[data-dock-tab="agent"]')).toBeVisible();
 });
 
+/**
+ * S05：四个来源按两个语义组并列，逐来源独立计数且不给出跨来源合计；
+ * 处置类条目给出风险主线标识，详情链接指向风险聚合后的规范承载并保留精确版本。
+ */
+test("待办四来源并列且不合并计数，处置类条目指向规范承载", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
+
+  // 两个语义组并列：每组两个来源，各来源一个自己的计数位，不存在跨来源合计位。
+  for (const group of ["reviews", "execute"]) {
+    const groupNode = page.locator(`[data-todo-group="${group}"]`).first();
+    await expect(groupNode.locator("[data-todo-source]")).toHaveCount(2);
+    await expect(groupNode.locator("[data-todo-page-count]")).toHaveCount(2);
+  }
+
+  // 逐来源独立计数：每个来源的计数等于该来源自己的条目数。
+  for (const source of ["reviews", "warnings", "commands", "recommendations"]) {
+    const block = await waitTodoSettled(page, source);
+    await expect(block).toHaveAttribute("data-todo-state", "ready");
+    const size = await block.locator("[data-todo-page-count]").getAttribute("data-todo-page-size");
+    expect(size, "每个来源必须各自给出本页条数").toBeTruthy();
+    const items = await block.locator("[data-todo-item]").count();
+    expect(Number(size), "来源计数必须等于该来源自己的条目数").toBe(items);
+  }
+
+  // 处置类条目：风险主线标识与规范承载地址成套给出。
+  const warnings = await waitTodoSettled(page, "warnings");
+  const warningItem = warnings.locator("[data-todo-item]", {
+    hasText: fixture.listedWarning.warningRecordRef.reference.entityId,
+  });
+  await expect(warningItem).toHaveCount(1);
+  const mainline = warningItem.locator("[data-todo-mainline]");
+  await expect(mainline).toHaveCount(1);
+  expect(await mainline.getAttribute("data-todo-mainline-ref")).toBe(
+    fixture.listedWarning.taskRef.reference.entityId,
+  );
+  const warningHref = await warningItem.getByRole("link", { name: "详情" }).getAttribute("href");
+  const warningTarget = new URL(warningHref, "https://placeholder.invalid");
+  expect(warningTarget.pathname).toBe(
+    `/warnings/tasks/${encodeURIComponent(fixture.listedWarning.taskRef.reference.entityId)}`,
+  );
+  expect(warningTarget.searchParams.get("version")).toBe(
+    fixture.listedWarning.taskRef.reference.versionId,
+  );
+  expect(warningTarget.searchParams.get("tab")).toBe("warning");
+  expect(warningTarget.searchParams.get("recordKind")).toBe("warning-record");
+  expect(warningTarget.searchParams.get("recordId")).toBe(
+    fixture.listedWarning.warningRecordRef.reference.entityId,
+  );
+  expect(warningTarget.searchParams.get("recordVersion")).toBe(
+    fixture.listedWarning.warningRecordRef.reference.versionId,
+  );
+
+  const recommendations = await waitTodoSettled(page, "recommendations");
+  const recommendationItem = recommendations.locator("[data-todo-item]", {
+    hasText: fixture.listedRecommendation.reference.entityId,
+  });
+  await expect(recommendationItem).toHaveCount(1);
+  const recommendationMainline = recommendationItem.locator("[data-todo-mainline]");
+  await expect(recommendationMainline).toHaveCount(1);
+  expect(await recommendationMainline.getAttribute("data-todo-mainline-ref")).toBeTruthy();
+  const recommendationHref = await recommendationItem
+    .getByRole("link", { name: "详情" })
+    .getAttribute("href");
+  const recommendationTarget = new URL(recommendationHref, "https://placeholder.invalid");
+  expect(recommendationTarget.pathname.startsWith("/warnings/tasks/")).toBe(true);
+  expect(recommendationTarget.searchParams.get("version")).toBeTruthy();
+  expect(recommendationTarget.searchParams.get("tab")).toBe("recommendation");
+  expect(recommendationTarget.searchParams.get("recordKind")).toBe("response-recommendation");
+  expect(recommendationTarget.searchParams.get("recordId")).toBe(
+    fixture.listedRecommendation.reference.entityId,
+  );
+  expect(recommendationTarget.searchParams.get("recordVersion")).toBe(
+    fixture.listedRecommendation.reference.versionId,
+  );
+});
+
 test("历史复核直达：已决定的复核任务按精确 URL 打开详情且不提供决定", async ({ page }) => {
   const taskId = fixture.decidedReview.reference.entityId;
   const versionId = fixture.decidedReview.reference.versionId;

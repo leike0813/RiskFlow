@@ -13,6 +13,10 @@ import { C09HttpError } from "../../api/http.js";
 import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { REVIEW_TYPE_LABEL } from "../../pages/identificationShared";
+import {
+  RESPONSE_RELATION_RECORD_KINDS,
+  buildResponseWorkspacePath,
+} from "../../pages/responseShared.js";
 import { AGENT_TASK_TYPE_LABELS } from "../../agent/agentShared";
 
 /** 两个语义组：待你复核与待你执行互不相加，也互不冒充完整待办。 */
@@ -42,8 +46,19 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
       return `/review-audit/tasks/${encode(entityId)}?version=${encode(versionId)}`;
     }
     case "warnings": {
-      const { entityId, versionId } = item.item.taskRef.reference;
-      return `/warnings/tasks/${encode(entityId)}?version=${encode(versionId)}`;
+      // 处置类来源指向风险聚合后的规范承载：任务版本与子记录三键成套给出。
+      const task = item.item.taskRef.reference;
+      const record = item.item.warningRecordRef.reference;
+      return buildResponseWorkspacePath({
+        taskId: task.entityId,
+        version: task.versionId,
+        tab: "warning",
+        record: {
+          recordKind: RESPONSE_RELATION_RECORD_KINDS.warning,
+          recordId: record.entityId,
+          recordVersion: record.versionId,
+        },
+      });
     }
     case "commands":
       // 任务详情按任务身份版本读取：缺版本就取不到任务，因此版本随路径一起带上。
@@ -51,10 +66,48 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
         item.agentTaskRef.reference.versionId,
       )}`;
     case "recommendations": {
-      const { entityId, versionId } = item.recommendationRef.reference;
-      return `/response/recommendations/${encode(entityId)}?version=${encode(versionId)}`;
+      // 建议是处置任务的子记录：规范承载落在同一任务工作区，子记录三键成套给出。
+      const task = item.taskRef.reference;
+      const record = item.recommendationRef.reference;
+      return buildResponseWorkspacePath({
+        taskId: task.entityId,
+        version: task.versionId,
+        tab: "recommendation",
+        record: {
+          recordKind: RESPONSE_RELATION_RECORD_KINDS.recommendation,
+          recordId: record.entityId,
+          recordVersion: record.versionId,
+        },
+      });
     }
   }
+};
+
+/**
+ * 待办条目的风险主线标识（design D-09）。
+ *
+ * 处置类来源给出安全摘要与处置任务引用；复核与命令来源没有风险主线，不给占位。
+ * 等级标识只按原配置身份给出，调用方不得据此推断跨来源严重度。
+ */
+const todoRiskMainline = (
+  item: ReviewTodoItemV1,
+):
+  | {
+      readonly summary: string;
+      readonly showSummary: boolean;
+      readonly taskRef: { readonly entityId: string; readonly versionId: string };
+    }
+  | undefined => {
+  if (item.source === "warnings") {
+    const summary = item.item.riskEventSummary;
+    // 标题行已经给出风险摘要时不再重复；未登记风险摘要时用来源自己的安全摘要。
+    return summary === undefined
+      ? { summary: item.summary, showSummary: true, taskRef: item.item.taskRef.reference }
+      : { summary, showSummary: false, taskRef: item.item.taskRef.reference };
+  }
+  if (item.source === "recommendations")
+    return { summary: item.summary, showSummary: true, taskRef: item.taskRef.reference };
+  return undefined;
 };
 
 type TodoSourceStateV1 =
@@ -175,44 +228,62 @@ const TodoSourceBlock = ({
     const nextPage = status.nextCursor;
     return (
       <>
-        <p className="todo-count" data-todo-page-count="true">
+        <p className="todo-count" data-todo-page-count="true" data-todo-page-size={loaded.length}>
           本页 {loaded.length} 条
         </p>
         {loaded.length === 0 ? (
           <p className="todo-empty">本页暂无事项。</p>
         ) : (
           <ul className="todo-items">
-            {loaded.map((item) => (
-              <li
-                key={`${item.source}:${item.subjectRef.reference.entityId}`}
-                data-todo-item="true"
-                data-todo-item-source={item.source}
-                data-todo-item-ref={item.subjectRef.reference.entityId}
-                data-todo-item-version={item.subjectRef.reference.versionId}
-              >
-                <span className="todo-summary">
-                  {item.source === "reviews"
-                    ? (REVIEW_TYPE_LABEL[item.item.reviewTaskRef.reviewType] ?? "复核任务")
-                    : item.source === "warnings"
-                      ? (item.item.riskEventSummary ?? item.item.triggerType)
-                      : item.source === "commands"
-                        ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
-                        : "待决定处置建议"}
-                </span>
-                <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
-                <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
-                  详情
-                </Link>
-                <TechnicalDetails
-                  items={[
-                    {
-                      label: "待办引用",
-                      value: `${item.subjectRef.reference.entityId}@${item.subjectRef.reference.versionId}`,
-                    },
-                  ]}
-                />
-              </li>
-            ))}
+            {loaded.map((item) => {
+              const mainline = todoRiskMainline(item);
+              return (
+                <li
+                  key={`${item.source}:${item.subjectRef.reference.entityId}`}
+                  data-todo-item="true"
+                  data-todo-item-source={item.source}
+                  data-todo-item-ref={item.subjectRef.reference.entityId}
+                  data-todo-item-version={item.subjectRef.reference.versionId}
+                >
+                  <span className="todo-summary">
+                    {item.source === "reviews"
+                      ? (REVIEW_TYPE_LABEL[item.item.reviewTaskRef.reviewType] ?? "复核任务")
+                      : item.source === "warnings"
+                        ? (item.item.riskEventSummary ?? item.item.triggerType)
+                        : item.source === "commands"
+                          ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
+                          : "待决定处置建议"}
+                  </span>
+                  <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
+                  {mainline === undefined ? null : (
+                    <span
+                      className="todo-time mono"
+                      data-todo-mainline="true"
+                      data-todo-mainline-summary={mainline.summary}
+                      data-todo-mainline-ref={mainline.taskRef.entityId}
+                      data-todo-mainline-version={mainline.taskRef.versionId}
+                    >
+                      {mainline.showSummary ? `${mainline.summary} · ` : ""}
+                      {mainline.taskRef.entityId}
+                    </span>
+                  )}
+                  <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
+                    详情
+                  </Link>
+                  <TechnicalDetails
+                    items={[
+                      {
+                        label: "待办引用",
+                        value: `${item.subjectRef.reference.entityId}@${item.subjectRef.reference.versionId}`,
+                      },
+                      ...(item.risk === undefined
+                        ? []
+                        : [{ label: "风险等级", value: item.risk.levelId }]),
+                    ]}
+                  />
+                </li>
+              );
+            })}
           </ul>
         )}
         {nextPage === undefined ? null : (

@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
+import { RiskBadge } from "../components/RiskBadge";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -15,6 +16,7 @@ import {
   asContractReference,
   locateWarningResponseRecord,
   prepareWarningTaskClosure,
+  readAssessmentRecordCatalog,
   readWarningDecision,
   readRiskRecord,
   readWarningResponseResolve,
@@ -22,11 +24,13 @@ import {
   readWarningTaskRelations,
   sendWarningTaskClosure,
   type KindRef,
+  type RecordCatalogView,
   type RiskRecordDetailView,
   type WarningResponseResolveView,
   type WarningTaskView,
 } from "../api/operations";
 import { FieldRow } from "./assessmentResponseShared";
+import ResponseRiskMainlineSection from "./ResponseRiskMainlineSection";
 import ResponseRecommendationSection from "./ResponseRecommendationSection";
 import ResponseForecastSection from "./ResponseForecastSection";
 import ResponseExecutionSection from "./ResponseExecutionSection";
@@ -35,20 +39,19 @@ import ResponseCalibrationSection from "./ResponseCalibrationSection";
 import { WarningRecordSection } from "./WarningDetailPage";
 import {
   RESPONSE_EIGHT_RING_STEPS,
+  RESPONSE_LATEST_RISK_LEVEL_LABEL,
+  RESPONSE_MEASURE_STATUS_FIELD_LABEL,
   RESPONSE_RELATION_KINDS,
   RESPONSE_RELATION_LABELS,
   RESPONSE_RELATION_RECORD_KINDS,
   parseResponseWorkspaceSelection,
+  responseLatestRiskLevel,
+  responseMeasureStatusLabel,
   responseRecordRef,
   responseRecordSelection,
   type ResponseRelationKind,
 } from "./responseShared";
 import "./assessment-response.css";
-
-const TASK_STATUS_LABEL: Readonly<Record<string, string>> = {
-  open: "持续归集",
-  closed: "已停止归集",
-};
 
 const DECISION_LABEL: Readonly<Record<string, string>> = {
   adopted: "已采纳",
@@ -352,10 +355,15 @@ export default function WarningTaskPage() {
                       : "该任务已停止接收后续预警归集；此状态不表示风险解除，既有事实仍保留。"}
                   </p>
                   <dl style={{ marginTop: 12 }}>
-                    <FieldRow label="任务状态">
-                      <StatusTag tone={value.status === "open" ? "review" : "success"}>
-                        {TASK_STATUS_LABEL[value.status] ?? "状态已登记"}
-                      </StatusTag>
+                    <FieldRow label={RESPONSE_MEASURE_STATUS_FIELD_LABEL}>
+                      <span data-response-measure-status={value.status}>
+                        <StatusTag tone={value.status === "open" ? "review" : "success"}>
+                          {responseMeasureStatusLabel(value.status)}
+                        </StatusTag>
+                      </span>
+                    </FieldRow>
+                    <FieldRow label={RESPONSE_LATEST_RISK_LEVEL_LABEL}>
+                      <LatestRiskLevelField riskInput={value.riskInput} />
                     </FieldRow>
                     <FieldRow label="风险主体">
                       {value.riskInput.kind === "external-risk-event"
@@ -466,6 +474,13 @@ export default function WarningTaskPage() {
                 </Card>
               )}
             </PageStateView>
+
+            {loadedTask === undefined ? null : (
+              <ResponseRiskMainlineSection
+                riskInput={loadedTask.riskInput}
+                taskRef={loadedTask.taskRef}
+              />
+            )}
 
             {taskRef === null ? null : (
               <Card title="处置闭环" style={{ marginTop: 16 }}>
@@ -597,6 +612,50 @@ export default function WarningTaskPage() {
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * 最新风险等级行：只读该风险输入最新一条已登记评估记录的冻结矩阵落点。
+ *
+ * 等级取自评估记录自身冻结的矩阵落点，页面不重算 P/C、不按当前矩阵解释历史记录；
+ * 读不到或无权时这一行单独收口，措施状态与其余处置事实照常可用。
+ */
+function LatestRiskLevelField({ riskInput }: { readonly riskInput: KindRef }): ReactElement {
+  const catalog = usePageQuery<RecordCatalogView>(
+    (projectId, signal) => readAssessmentRecordCatalog(projectId, { riskInput }, signal),
+    [riskInput.kind, riskInput.reference.entityId, riskInput.reference.versionId],
+  );
+  if (catalog.state.kind !== "ready")
+    return (
+      <span className="ar-note" data-response-latest-level-state={catalog.state.kind}>
+        {catalog.state.kind === "loading"
+          ? "正在读取最新风险等级"
+          : catalog.state.kind === "idle"
+            ? "尚未选择工程"
+            : "最新风险等级暂不可读"}
+        {catalog.state.kind === "error" || catalog.state.kind === "unavailable" ? (
+          <button type="button" className="ar-chip" onClick={catalog.retry}>
+            重试
+          </button>
+        ) : null}
+      </span>
+    );
+  const level = responseLatestRiskLevel(catalog.state.value.items);
+  if (level === undefined)
+    return (
+      <span className="ar-note" data-response-latest-level-state="absent">
+        该风险输入暂无已登记评估结论
+      </span>
+    );
+  return (
+    <span
+      data-response-latest-level-state="present"
+      data-response-latest-level-id={level.levelId}
+      data-response-latest-level-ordinal={level.ordinal}
+    >
+      <RiskBadge levelId={level.levelId} ordinal={level.ordinal} />
+    </span>
   );
 }
 

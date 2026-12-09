@@ -3,6 +3,8 @@
  *
  * 本域的单一标题源、两个二级入口、七类关系与八环事实的映射，以及规范地址的
  * 严格选择语义都只在这里定义：route seeds、页面与旧地址入口共用同一份名称。
+ * 风险主线的分组契约与两个独立字段的标签也在这里定义：主线键只由任务自带的
+ * 精确风险输入引用给出，措施状态与最新风险等级各有自己的来源与标签。
  * URL 只表达选择，不缓存领域正文；不建全站页面配置或路由转换框架。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -57,6 +59,84 @@ export const RESPONSE_RELATION_LABELS: Readonly<Record<ResponseRelationKind, str
   execution: "执行",
   feedback: "反馈",
   calibration: "偏差校准",
+};
+
+/**
+ * 风险主线契约（design D-02、D-03、D-05）。
+ *
+ * 主线键 = 处置任务条目自带的精确风险输入引用（kind + entityId + versionId）：
+ * 三者同时相等才是同一条主线，版本不同即不同主线。分组只作用于调用方给出的
+ * 当前页条目，输出顺序沿输入顺序稳定，不重排、不合并、不跨页取数；
+ * 组本身不派生任何合计，组内每条任务仍保留自己的精确引用与登记状态。
+ */
+export const responseRiskMainlineKey = (ref: KindRef): string =>
+  JSON.stringify([ref.kind, ref.reference.entityId, ref.reference.versionId]);
+
+/** 风险主线分组：组内条目保持各自的精确引用与登记状态。 */
+export interface ResponseRiskMainlineGroup<T> {
+  readonly key: string;
+  readonly riskInput: KindRef;
+  readonly items: readonly T[];
+}
+
+/**
+ * 按精确风险输入分组当前页条目。
+ *
+ * 插入顺序即输出顺序：同一风险输入的条目归到首次出现的位置，组内保持输入顺序。
+ * 不同风险输入不会被并为一条，也不把组内计数折算成主线计数。
+ */
+export const groupResponseTasksByRisk = <T extends { readonly riskInput: KindRef }>(
+  items: readonly T[],
+): readonly ResponseRiskMainlineGroup<T>[] => {
+  const groups = new Map<string, ResponseRiskMainlineGroup<T>>();
+  for (const item of items) {
+    const key = responseRiskMainlineKey(item.riskInput);
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, { key, riskInput: item.riskInput, items: [item] });
+      continue;
+    }
+    groups.set(key, { ...group, items: [...group.items, item] });
+  }
+  return [...groups.values()];
+};
+
+/** 风险主线标题：按精确风险输入聚合的处置主线。 */
+export const RESPONSE_RISK_MAINLINE_LABEL = "风险主线";
+
+/** 措施状态字段标签：处置任务自身的登记状态，与最新风险等级分列。 */
+export const RESPONSE_MEASURE_STATUS_FIELD_LABEL = "措施状态";
+
+/**
+ * 措施状态取值：只表达该任务是否继续归集预警。
+ * closed 只表示停止该任务后续预警归集，不表示风险解除或八环全部完成。
+ */
+export const RESPONSE_MEASURE_STATUS_LABEL: Readonly<Record<string, string>> = {
+  open: "持续归集",
+  closed: "已停止归集",
+};
+
+/** 最新风险等级字段标签：取该风险输入最新已登记评估记录的冻结矩阵落点。 */
+export const RESPONSE_LATEST_RISK_LEVEL_LABEL = "最新风险等级";
+
+/** 措施状态投影：只按任务自身登记状态映射，未知取值如实显示已登记状态。 */
+export const responseMeasureStatusLabel = (status: string): string =>
+  RESPONSE_MEASURE_STATUS_LABEL[status] ?? "状态已登记";
+
+/**
+ * 最新风险等级投影：只取评估记录已冻结的矩阵落点。
+ *
+ * 目录按登记时间倒序返回，因此首页首条即该风险输入最新一条已登记评估记录；
+ * 页面只做投影，不重算 P/C、不按当前矩阵解释历史记录。
+ */
+export const responseLatestRiskLevel = (
+  items: readonly {
+    readonly matrixPlot: { readonly riskLevelId: string; readonly riskLevelOrdinal: number };
+  }[],
+): { readonly levelId: string; readonly ordinal: number } | undefined => {
+  const latest = items[0];
+  if (latest === undefined) return undefined;
+  return { levelId: latest.matrixPlot.riskLevelId, ordinal: latest.matrixPlot.riskLevelOrdinal };
 };
 
 /**

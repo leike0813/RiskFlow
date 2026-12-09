@@ -347,6 +347,94 @@ test("处置角色在处置域只呈现只读事实，不渲染可用写控件",
   ).toHaveCount(0);
 });
 
+/**
+ * S05 风险主线聚合呈现：处置任务目录按任务自带的精确风险输入分组，
+ * 同一风险输入下的每个任务各自保留引用与状态；任务工作区把措施状态与
+ * 最新风险等级分列为两个独立字段。
+ */
+test("处置任务目录按风险主线分组，措施状态与最新风险等级分列为独立字段", async ({ page }) => {
+  test.setTimeout(180_000);
+  // 先跑一次真实初评，让目录里出现真实开立的处置任务。
+  await login(page, server.operatorLogin, withProject("/warnings"));
+  await startRealAssessmentAndReadWarnings(page, "risk-mainline");
+  await login(page, server.operatorLogin, withProject("/warnings/tasks"));
+
+  // 主标题与二级入口保持不变。
+  await expect(page.locator("h1.page-title")).toHaveText("处置任务");
+  await expectResolvedState(page);
+
+  // 目录按精确风险输入分组：同一风险输入不会被拆成两条主线。
+  const mainlines = await page
+    .locator("[data-response-mainline]")
+    .evaluateAll((nodes) =>
+      nodes.map(
+        (node) =>
+          `${node.getAttribute("data-response-mainline-kind")}@${node.getAttribute("data-response-mainline-risk")}@${node.getAttribute("data-response-mainline-version")}`,
+      ),
+    );
+  expect(mainlines.length, "目录应按风险主线分组呈现").toBeGreaterThan(0);
+  expect(new Set(mainlines).size, "同一风险输入不得拆成多条主线").toBe(mainlines.length);
+
+  // 每条主线下的任务各自保留精确引用、措施状态与关联预警计数。
+  const firstMainline = page.locator("[data-response-mainline]").first();
+  const taskLink = firstMainline.locator("[data-response-task-ref]").first();
+  await expect(taskLink).toBeVisible();
+  await expect(firstMainline.locator("[data-response-task-status]").first()).toBeVisible();
+  await expect(firstMainline.locator("[data-response-task-warning-count]").first()).toBeVisible();
+
+  // 选中主线后挂载风险主线面板，三段各自读取、各自呈现。
+  await firstMainline.locator("[data-response-mainline-select]").click();
+  const panel = page.locator("[data-response-mainline-section]");
+  await expect(panel).toBeVisible();
+  for (const block of ["tasks", "warnings", "level"]) {
+    await expect(panel.locator(`[data-response-mainline-block="${block}"]`)).toBeVisible();
+  }
+
+  // 深链到该任务：措施状态与最新风险等级是两个独立字段，不合成单一状态。
+  await taskLink.click();
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
+  await expect(page.locator("[data-response-measure-status]")).toHaveCount(1);
+  await expect(
+    page.locator(
+      '[data-response-latest-level-state="present"], [data-response-latest-level-state="absent"]',
+    ),
+  ).toHaveCount(1);
+});
+
+/**
+ * 等级读不到时只收口最新风险等级这一字段：措施状态与八环事实照常可用，
+ * 界面不出现伪造等级或占位标签。
+ */
+test("最新风险等级读不到时该字段单独收口，措施状态与处置事实仍可用", async ({ page }) => {
+  test.setTimeout(180_000);
+  await login(page, server.operatorLogin, withProject("/warnings"));
+  await startRealAssessmentAndReadWarnings(page, "risk-mainline-level");
+  await login(page, server.operatorLogin, withProject("/warnings/tasks"));
+  await expectResolvedState(page);
+
+  const taskLink = page.locator("[data-response-task-ref]").first();
+  await expect(taskLink).toBeVisible();
+  await taskLink.click();
+  await expect(page.locator("[data-response-measure-status]")).toHaveCount(1);
+
+  // 评估记录目录读失败：只收口等级这一行。
+  await page.route("**/queries/risk-assessment.read", async (route) => {
+    if (route.request().postDataJSON().payload.operation !== "record-catalog")
+      return route.continue();
+    await route.abort("failed");
+  });
+  await page.reload();
+  await expect(page.locator("[data-response-measure-status]")).toHaveCount(1);
+  await expect(
+    page.locator(
+      '[data-response-latest-level-state="error"], [data-response-latest-level-state="unavailable"]',
+    ),
+  ).toHaveCount(1);
+  // 不出现伪造等级：没有冻结落点就没有等级标识。
+  await expect(page.locator("[data-response-latest-level-id]")).toHaveCount(0);
+  await expect(page.locator("[data-response-latest-level-ordinal]")).toHaveCount(0);
+});
+
 test("只读角色在评估与处置域看不到任何提交控件", async ({ page }) => {
   await login(page, server.viewerLogin, withProject("/assessment"));
   await expect(page.locator("h1.page-title")).toHaveText("待评估风险");

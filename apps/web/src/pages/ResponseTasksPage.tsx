@@ -11,10 +11,15 @@ import {
   type WarningTaskCatalogItemView,
   type WarningTaskCatalogView,
 } from "../api/operations";
-import { NextPageButton, tableRow } from "./assessmentResponseShared";
+import { FieldRow, NextPageButton, tableRow } from "./assessmentResponseShared";
+import ResponseRiskMainlineSection from "./ResponseRiskMainlineSection";
 import {
+  RESPONSE_MEASURE_STATUS_FIELD_LABEL,
   RESPONSE_RELATION_KINDS,
+  RESPONSE_RISK_MAINLINE_LABEL,
   buildResponseWorkspacePath,
+  groupResponseTasksByRisk,
+  responseMeasureStatusLabel,
   responseTabs,
 } from "./responseShared";
 import "./assessment-response.css";
@@ -25,15 +30,17 @@ const WARNING_TABS = responseTabs.map((tab) => ({
 }));
 
 /**
- * P-WR-03 处置任务目录（design D-02、D-05）。
+ * P-WR-03 处置任务目录（design D-02、D-03、D-05）。
  *
- * 条目只含所属登记事实：状态、风险输入、空间范围与预警计数由 C26 给出，
- * 页面不按预警数量推断任务是否闭环。
+ * 目录按任务自带的精确风险输入分组为风险主线：同一风险输入下的每个任务各自保留
+ * 自己的精确引用、登记状态与关联预警计数，不合并为一条，也不把计数折算成主线计数。
+ * 分组只作用于当前有界页；筛选、续页与页内口径沿用既有目录读面。
  */
 export default function ResponseTasksPage() {
   const projectPath = useProjectPath();
   const [status, setStatus] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [selectedMainline, setSelectedMainline] = useState<string | undefined>(undefined);
 
   const { state, retry } = usePageQuery<WarningTaskCatalogView>(
     (projectId, signal) =>
@@ -51,45 +58,37 @@ export default function ResponseTasksPage() {
       title: "处置任务",
       width: 220,
       render: (row) => {
-        const ref = tableRow<WarningTaskCatalogItemView>(row).taskRef;
+        const item = tableRow<WarningTaskCatalogItemView>(row);
+        const ref = item.taskRef;
         return (
           <Link
             className="mono"
+            data-response-task-ref={ref.reference.entityId}
+            data-response-task-version={ref.reference.versionId}
             to={projectPath(
               buildResponseWorkspacePath({
                 taskId: ref.reference.entityId,
                 version: ref.reference.versionId,
                 tab: RESPONSE_RELATION_KINDS[0],
-              }).replace(/^\//, ""),
+              }),
             )}
           >
-            {tableRow<WarningTaskCatalogItemView>(row).riskEventSummary ??
-              `预警处置 · ${tableRow<WarningTaskCatalogItemView>(row).occurredAt}`}
+            {item.riskEventSummary ?? `预警处置 · ${item.occurredAt}`}
           </Link>
         );
       },
     },
     {
       key: "status",
-      title: "状态",
+      title: RESPONSE_MEASURE_STATUS_FIELD_LABEL,
       width: 110,
       render: (row) => {
         const value = tableRow<WarningTaskCatalogItemView>(row).status;
         return (
-          <StatusTag tone={value === "open" ? "review" : "success"}>
-            {value === "open" ? "处置中" : "已关闭"}
-          </StatusTag>
-        );
-      },
-    },
-    {
-      key: "riskInput",
-      title: "风险输入",
-      width: 220,
-      render: (row) => {
-        return (
-          <span>
-            {tableRow<WarningTaskCatalogItemView>(row).riskEventSummary ?? "风险名称未登记"}
+          <span data-response-task-status={value}>
+            <StatusTag tone={value === "open" ? "review" : "success"}>
+              {responseMeasureStatusLabel(value)}
+            </StatusTag>
           </span>
         );
       },
@@ -98,20 +97,28 @@ export default function ResponseTasksPage() {
       key: "spatialScopeRef",
       title: "空间范围",
       width: 190,
-      render: (row) => (
-        <span>
-          {tableRow<WarningTaskCatalogItemView>(row).spatialScopeName ?? "区段名称未登记"}
-        </span>
-      ),
+      render: (row) => {
+        const item = tableRow<WarningTaskCatalogItemView>(row);
+        return (
+          <span data-response-task-scope={item.spatialScopeRef.reference.entityId}>
+            {item.spatialScopeName ?? "区段名称未登记"}
+          </span>
+        );
+      },
     },
     {
       key: "warningCount",
       title: "关联预警",
       width: 100,
       align: "center",
-      render: (row) => (
-        <span className="mono">{tableRow<WarningTaskCatalogItemView>(row).warningCount}</span>
-      ),
+      render: (row) => {
+        const value = tableRow<WarningTaskCatalogItemView>(row).warningCount;
+        return (
+          <span className="mono" data-response-task-warning-count={value}>
+            {value}
+          </span>
+        );
+      },
     },
     {
       key: "occurredAt",
@@ -140,32 +147,108 @@ export default function ResponseTasksPage() {
           emptyMessage="当前筛选下暂无已登记处置任务"
           onRetry={retry}
         >
-          {(page) => (
-            <Card
-              title="处置任务"
-              extra={
-                <div className="wc-filter">
-                  <span className="wc-filter-label">状态</span>
-                  {["", "open", "closed"].map((value) => (
-                    <button
-                      key={value === "" ? "all" : value}
-                      type="button"
-                      className={`wc-chip${status === value ? " wc-chip--active" : ""}`}
-                      onClick={() => {
-                        setStatus(value);
-                        setCursor(undefined);
-                      }}
+          {(page) => {
+            const groups = groupResponseTasksByRisk(page.items);
+            return (
+              <Card
+                title="处置任务"
+                extra={
+                  <div className="wc-filter">
+                    <span className="wc-filter-label">状态</span>
+                    {["", "open", "closed"].map((value) => (
+                      <button
+                        key={value === "" ? "all" : value}
+                        type="button"
+                        className={`wc-chip${status === value ? " wc-chip--active" : ""}`}
+                        onClick={() => {
+                          setStatus(value);
+                          setCursor(undefined);
+                          setSelectedMainline(undefined);
+                        }}
+                      >
+                        {value === "" ? "全部" : responseMeasureStatusLabel(value)}
+                      </button>
+                    ))}
+                  </div>
+                }
+              >
+                <p className="ar-note" data-response-task-page-count="true">
+                  本页 {page.items.length} 条处置任务
+                </p>
+                {groups.map((group) => {
+                  const selected = selectedMainline === group.key;
+                  const first = group.items[0];
+                  const scopeNames = [
+                    ...new Set(
+                      group.items
+                        .map((item) => item.spatialScopeName)
+                        .filter((name): name is string => name !== undefined),
+                    ),
+                  ];
+                  return (
+                    <section
+                      key={group.key}
+                      className="ar-card"
+                      data-response-mainline="true"
+                      data-response-mainline-key={group.key}
+                      data-response-mainline-kind={group.riskInput.kind}
+                      data-response-mainline-risk={group.riskInput.reference.entityId}
+                      data-response-mainline-version={group.riskInput.reference.versionId}
                     >
-                      {value === "" ? "全部" : value === "open" ? "处置中" : "已关闭"}
-                    </button>
-                  ))}
-                </div>
-              }
-            >
-              <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
-              <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
-            </Card>
-          )}
+                      <h3 className="ar-card-title">
+                        {RESPONSE_RISK_MAINLINE_LABEL} ·{" "}
+                        {first?.riskEventSummary ?? "风险名称未登记"}
+                      </h3>
+                      <div className="ar-card-body">
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button
+                            type="button"
+                            className="ar-chip"
+                            aria-pressed={selected}
+                            data-response-mainline-select="true"
+                            onClick={() => {
+                              setSelectedMainline(selected ? undefined : group.key);
+                            }}
+                          >
+                            {selected ? "收起风险主线" : "查看风险主线"}
+                          </button>
+                        </div>
+                        <dl>
+                          <FieldRow label="风险输入">
+                            {group.riskInput.reference.entityId} ·{" "}
+                            {group.riskInput.reference.versionId}
+                          </FieldRow>
+                          <FieldRow label="空间范围">
+                            {scopeNames.length === 0 ? "区段名称未登记" : scopeNames.join("、")}
+                          </FieldRow>
+                        </dl>
+                        <DataTable
+                          columns={columns}
+                          rows={group.items.map((item) => ({ ...item }))}
+                        />
+                        {selected && first !== undefined ? (
+                          <ResponseRiskMainlineSection
+                            riskInput={group.riskInput}
+                            taskRef={first.taskRef}
+                            {...(first.spatialScopeName === undefined
+                              ? {}
+                              : { spaceName: first.spatialScopeName })}
+                          />
+                        ) : null}
+                      </div>
+                    </section>
+                  );
+                })}
+                <NextPageButton
+                  nextCursor={page.nextCursor}
+                  onContinue={(next) => {
+                    setCursor(next);
+                    setSelectedMainline(undefined);
+                  }}
+                />
+              </Card>
+            );
+          }}
         </PageStateView>
       </div>
     </>

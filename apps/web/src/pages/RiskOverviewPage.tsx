@@ -258,6 +258,23 @@ export function CurrentScopeSection({
   );
 }
 
+/**
+ * 最近结论取哪一页时间线：翻到更早变化页后仍用首页（最新一页）。
+ * 否则更早事件会被当作「最近一次登记的结论」，该页没有评估或预警事件时还会谎报没有结论。
+ */
+export const conclusionTimelineV1 = ({
+  timeline,
+  onLaterPage,
+  pinned,
+  pageKey,
+}: {
+  readonly timeline: RiskDashboardTimelineV1;
+  readonly onLaterPage: boolean;
+  readonly pinned: { readonly key: string; readonly timeline: RiskDashboardTimelineV1 } | undefined;
+  readonly pageKey: string;
+}): RiskDashboardTimelineV1 =>
+  onLaterPage && pinned !== undefined && pinned.key === pageKey ? pinned.timeline : timeline;
+
 /** 最近一次登记的评估与预警事件；只引用已登记事件及其冻结版本。 */
 export const latestConclusionEventsV1 = (
   timeline: RiskDashboardTimelineV1,
@@ -410,8 +427,14 @@ export default function RiskOverviewPage() {
   const pageKey = `${selector.projectId ?? ""}|${scopeKey}`;
 
   // 分页位置绑定工程与空间：上下文一变即丢弃旧游标，迟到响应由 usePageQuery 代次拦住。
-  const [paging, setPaging] = useState<{ readonly key: string; readonly cursor?: string }>();
+  // later 记录当前页是否已翻到更早一页：最近结论固定取首页，翻页后不能把更早事件当作最近结论。
+  const [paging, setPaging] = useState<{
+    readonly key: string;
+    readonly cursor?: string;
+    readonly later?: boolean;
+  }>();
   const timelineCursor = paging?.key === pageKey ? paging.cursor : undefined;
+  const onLaterPage = paging?.key === pageKey && paging.later === true;
   const [matrixChoice, setMatrixChoice] = useState<string | null>(null);
 
   const dashboard = usePageQuery<RiskDashboardReadSuccessV1>(
@@ -426,6 +449,16 @@ export default function RiskOverviewPage() {
       ),
     [scopeKey, timelineCursor],
   );
+
+  // 首页时间线：翻到更早变化页后，最近结论仍以首页（最新一页）为准。
+  const [firstPage, setFirstPage] = useState<{
+    readonly key: string;
+    readonly timeline: RiskDashboardTimelineV1;
+  }>();
+  useEffect(() => {
+    if (onLaterPage || dashboard.state.kind !== "ready") return;
+    setFirstPage({ key: pageKey, timeline: dashboard.state.value.timeline });
+  }, [dashboard.state, onLaterPage, pageKey]);
 
   const tab = searchParams.get("tab");
   useEffect(() => {
@@ -476,20 +509,32 @@ export default function RiskOverviewPage() {
     const { summaries, timeline } = value;
     const retryPage = () => {
       if (timeline.retryCursor !== undefined && timeline.retryCursor !== timelineCursor) {
-        setPaging({ key: pageKey, cursor: timeline.retryCursor });
+        setPaging({
+          key: pageKey,
+          cursor: timeline.retryCursor,
+          ...(onLaterPage ? { later: true } : {}),
+        });
       } else {
         dashboard.retry();
       }
+    };
+    // 最近结论固定取首页：翻页后重试它必须先回到首页，重试更早一页不改变首页结论。
+    const retryConclusions = () => {
+      if (onLaterPage) {
+        setPaging({ key: pageKey });
+        return;
+      }
+      retryPage();
     };
 
     const currentScopeContent = <CurrentScopeSection summaries={summaries} context={webContext} />;
     const recentConclusionsContent = (
       <RecentConclusionsSection
-        timeline={timeline}
+        timeline={conclusionTimelineV1({ timeline, onLaterPage, pinned: firstPage, pageKey })}
         assessments={summaries.assessments}
         warnings={summaries.warnings}
         linkFor={eventLink}
-        onRetry={retryPage}
+        onRetry={retryConclusions}
       />
     );
 
@@ -612,7 +657,7 @@ export default function RiskOverviewPage() {
                   <button
                     type="button"
                     className="ar-chip"
-                    onClick={() => setPaging({ key: pageKey, cursor: nextCursor })}
+                    onClick={() => setPaging({ key: pageKey, cursor: nextCursor, later: true })}
                   >
                     继续读取更早变化
                   </button>

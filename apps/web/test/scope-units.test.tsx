@@ -25,6 +25,7 @@ import {
 } from "../src/pages/scope/SpatialScopeUnits.js";
 import { ProcessModelSectionBody } from "../src/pages/scope/ScopeUnitsPage.js";
 import {
+  conclusionTimelineV1,
   CurrentScopeSection,
   latestConclusionEventsV1,
   overviewSectionOrderV1,
@@ -469,6 +470,38 @@ describe("工作台首屏三段", () => {
     expect(html).toContain('data-conclusion-state="empty"');
     expect(html).not.toContain('data-conclusion="assessment"');
     expect(html).not.toContain('data-conclusion="warning"');
+  });
+
+  it("翻到更早变化页后最近结论仍取首页", () => {
+    const laterPage: RiskDashboardTimelineV1 = { ...dashboardTimeline, items: [] };
+    // 首页：结论直接取当前页。
+    expect(
+      conclusionTimelineV1({
+        timeline: dashboardTimeline,
+        onLaterPage: false,
+        pinned: { key: "project-1|all", timeline: dashboardTimeline },
+        pageKey: "project-1|all",
+      }),
+    ).toBe(dashboardTimeline);
+    // 更早一页：结论仍来自首页，既不把更早事件当作最近结论，也不谎报没有结论。
+    const chosen = conclusionTimelineV1({
+      timeline: laterPage,
+      onLaterPage: true,
+      pinned: { key: "project-1|all", timeline: dashboardTimeline },
+      pageKey: "project-1|all",
+    });
+    expect(latestConclusionEventsV1(chosen).assessment?.subjectRef.reference.entityId).toBe(
+      "assessment-2",
+    );
+    // 范围变化后旧首页不跨范围沿用。
+    expect(
+      conclusionTimelineV1({
+        timeline: laterPage,
+        onLaterPage: true,
+        pinned: { key: "project-1|all", timeline: dashboardTimeline },
+        pageKey: "project-2|all",
+      }),
+    ).toBe(laterPage);
   });
 
   it("单段失败只影响该结论，其余结论保持真实结果", () => {

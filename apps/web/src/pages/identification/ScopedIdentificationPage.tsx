@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Card } from "../../components/Card";
 import { PageStateView } from "../../components/PageStateView";
@@ -223,10 +223,43 @@ export default function ScopedIdentificationPage() {
     [context.processNodeId, context.revision, batchKey, acceptanceKind, cursor],
   );
 
+  // 批次列表同样有界续页：历史批次超过一页时必须能翻到，否则「允许选择任一批次」不成立。
+  // 续页只替换当前页，不在客户端跨页拼接；范围变化即回到首屏。
+  const [batchPaging, setBatchPaging] = useState<ScopedPagingV1>({ key: "" });
+  const batchFilterKey = String(context.revision);
+  const batchCursor = scopedCursorForV1(batchPaging, batchFilterKey);
+
   const { state: runState, retry: retryRuns } = usePageQuery<IdentificationRunListPageView>(
-    (projectId, signal) => listIdentificationRuns(projectId, {}, signal),
-    [context.revision],
+    (projectId, signal) =>
+      listIdentificationRuns(
+        projectId,
+        batchCursor === undefined ? {} : { cursor: batchCursor },
+        signal,
+      ),
+    [context.revision, batchCursor],
   );
+
+  // 本次批次固定取首屏第一条：翻到更早一页后不能把该页第一条当作本次批次。
+  const [currentBatch, setCurrentBatch] = useState<{
+    readonly revision: number;
+    readonly ref: HistoryBatchRefV1 | null;
+  }>({ revision: context.revision, ref: null });
+  useEffect(() => {
+    if (batchCursor !== undefined || runState.kind !== "ready") return;
+    const first = runState.value.items[0];
+    setCurrentBatch({
+      revision: context.revision,
+      ref:
+        first === undefined
+          ? null
+          : {
+              kind: first.runRef.kind,
+              entityId: first.runRef.reference.entityId,
+              versionId: first.runRef.reference.versionId,
+            },
+    });
+  }, [batchCursor, runState, context.revision]);
+  const nextBatchCursor = runState.kind === "ready" ? runState.value.nextCursor : undefined;
 
   const batchItems = useMemo(
     () => historyBatchItemsV1(runState.kind === "ready" ? runState.value.items : []),
@@ -267,7 +300,7 @@ export default function ScopedIdentificationPage() {
         <HistoryBatchList
           items={batchItems}
           activeRef={activeBatchRef}
-          currentRef={batchItems[0]?.batchRef ?? null}
+          currentRef={currentBatch.revision === context.revision ? currentBatch.ref : null}
           onSelect={(batchRef) =>
             setBatchSelection({
               revision: context.revision,
@@ -281,6 +314,29 @@ export default function ScopedIdentificationPage() {
           renderState={(status) => <RunStatusTag status={status} />}
           onRetry={retryRuns}
         />
+        {runState.kind === "ready" ? (
+          <div className="records-paging" data-batch-paging="true">
+            <button
+              type="button"
+              className="records-page-btn"
+              disabled={batchCursor === undefined}
+              onClick={() => setBatchPaging({ key: batchFilterKey })}
+            >
+              返回首屏
+            </button>
+            <button
+              type="button"
+              className="records-page-btn"
+              disabled={nextBatchCursor === undefined}
+              onClick={() => {
+                if (nextBatchCursor === undefined) return;
+                setBatchPaging({ key: batchFilterKey, cursor: nextBatchCursor });
+              }}
+            >
+              下一页
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <div className="scoped-filters" data-scoped-filters="true">

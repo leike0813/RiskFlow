@@ -40,6 +40,8 @@ export interface RiskIdentificationBodyPropsV1 {
   readonly onOpenEvidence?: ((target: EvidenceTarget) => void) | undefined;
   /** 就地评估入口：评估域入口只留在完整详情页，识别侧抽屉不呈现。 */
   readonly assessmentEntryHref?: string | undefined;
+  /** 重新读取该记录：机理条目读取失败且可重试时由宿主提供，缺省时不渲染重试控件。 */
+  readonly onRetry?: (() => void) | undefined;
 }
 
 /**
@@ -54,6 +56,7 @@ export function RiskIdentificationBody({
   traceHref,
   onOpenEvidence,
   assessmentEntryHref,
+  onRetry,
 }: RiskIdentificationBodyPropsV1) {
   const projectPath = useProjectPath();
   const mechanismContext = detail.riskMechanismContext;
@@ -151,8 +154,13 @@ export function RiskIdentificationBody({
                   <span className="rdp-dim">
                     {"风险机理条目暂不可用（" + mechanismContext.error.code + "）"}
                   </span>
-                  {mechanismContext.error.retryable && (
-                    <button type="button" className="psv-retry">
+                  {mechanismContext.error.retryable && onRetry !== undefined && (
+                    <button
+                      type="button"
+                      className="psv-retry"
+                      data-mechanism-retry="true"
+                      onClick={onRetry}
+                    >
                       重试
                     </button>
                   )}
@@ -359,6 +367,7 @@ function RiskDetailDrawerBody({
             }
             traceHref={traceHref}
             onOpenEvidence={onOpenEvidence}
+            onRetry={retry}
           />
         )}
       </PageStateView>

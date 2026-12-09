@@ -407,6 +407,7 @@ function RiskDetailContent() {
                   evidenceSources={evidenceSources}
                   traceHref={traceHref}
                   assessmentEntryHref={assessmentHref(detail)}
+                  onRetry={retry}
                 />
                 <ViewModeInspector detail={detail} />
                 <RiskDownstream

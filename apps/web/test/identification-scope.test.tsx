@@ -260,6 +260,14 @@ describe("识别批次的本次与历史回看", () => {
     expect(hookValues(html, "data-batch-active")).toEqual(["false", "true", "false"]);
   });
 
+  it("翻到更早一页后本次批次仍以首屏为准", () => {
+    const items = historyBatchItemsV1(runItems);
+    // 更早一页里没有首屏的本次批次：该页条目全部是历史批次，不把该页第一条当作本次批次。
+    const groups = batchGroupsV1(items.slice(1), items[0]!.batchRef);
+    expect(groups.current).toBeUndefined();
+    expect(groups.history.map((item) => item.batchRef.entityId)).toEqual(["run-2", "run-1"]);
+  });
+
   it("批次选择只改变清单的批次引用，不改变范围条件", () => {
     const withoutBatch = scopedRecordQueryV1({
       processNodeId: "node-1",
@@ -328,6 +336,38 @@ describe("风险卡片与识别侧正文", () => {
     const technical = contentOf(html, 'data-risk-body-technical="true"');
     expect(technical).toContain("record-1");
     expect(technical).toContain("v2");
+  });
+
+  it("机理条目读取失败时只有宿主提供重试才渲染重试控件", () => {
+    const unavailable: RiskRecordDetailView = {
+      ...riskRecordDetail,
+      riskMechanismContext: {
+        kind: "unavailable",
+        error: {
+          stageCode: "knowledge-read",
+          occurredAt: "2026-03-03T08:00:00.000Z",
+          causalRunId: "run-3",
+          code: "UNSUPPORTED_CONTRACT",
+          category: "technical",
+          retryable: true,
+          schemaVersion: "1",
+        },
+      },
+    };
+    const sources = new Map([["seg-1", { entityId: "doc-1", versionId: "2" }]]);
+    const withRetry = renderScoped(
+      <RiskIdentificationBody
+        detail={unavailable}
+        evidenceSources={sources}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(withRetry).toContain('data-mechanism-retry="true"');
+    // 宿主没有重试入口时不渲染控件：不允许出现点击无效的按钮。
+    const withoutRetry = renderScoped(
+      <RiskIdentificationBody detail={unavailable} evidenceSources={sources} />,
+    );
+    expect(withoutRetry).not.toContain('data-mechanism-retry="true"');
   });
 
   it("抽屉按精确引用打开并给出精确地址链接", () => {

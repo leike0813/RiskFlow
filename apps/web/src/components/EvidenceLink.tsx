@@ -20,6 +20,7 @@ export function EvidenceLink({
     <button
       type="button"
       className="evidence-link"
+      data-evidence-link="true"
       onClick={() =>
         openEvidence({
           segmentId,

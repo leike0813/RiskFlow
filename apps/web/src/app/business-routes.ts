@@ -145,14 +145,25 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
   },
   // CH-4 工程工作区新增承载：上下文维护、成员与资料访问、开通与接入任务。
   {
-    routeId: "projects.spatial-scopes",
-    path: "/projects/spatial-scopes",
+    routeId: "projects.context",
+    path: "/projects/context",
     title: "工程上下文",
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
     requiredViewCapability: null,
     load: () => import("../pages/project/ProjectContextPage.js"),
+  },
+  // S02：单元与工序的规范承载。旧空间区段地址按永久别名解析到此路径。
+  {
+    routeId: "scope.root",
+    path: "/scope",
+    title: "单元与工序",
+    section: "projects",
+    regions: [{ key: "main", kind: "detail" }],
+    contextRequirement: "project",
+    requiredViewCapability: null,
+    load: () => import("../pages/scope/ScopeUnitsPage.js"),
   },
   {
     routeId: "projects.members",

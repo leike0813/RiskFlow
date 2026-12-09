@@ -34,7 +34,7 @@ test("账号默认、持久化、输入和深链在切换后保持", async ({ pa
   // 简洁视图默认展开停靠区并选中首个获权页签，不再强制关闭。
   await expect(page.locator(".right-dock")).toHaveAttribute("data-panel", "agent");
   await expect(page.locator("body")).toHaveCSS("font-size", "14px");
-  await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
+  await page.goto(`${server.origin}/projects/context?project=${server.projectId}`);
   const field = page.getByLabel("工程名称", { exact: true });
   await field.fill("仅本次编辑的工程名称");
   const url = page.url();
@@ -212,7 +212,8 @@ test("生产页面双模式对照与桌面窗口可用性", async ({ page }, tes
     "/projects",
     "/projects/documents",
     "/projects/monitoring",
-    "/projects/spatial-scopes",
+    "/projects/context",
+    "/scope",
     "/projects/members",
     "/identification",
     "/identification/records",

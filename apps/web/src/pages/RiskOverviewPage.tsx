@@ -5,6 +5,7 @@ import { AgentContextNote } from "../agent/AgentContextNote";
 import type {
   ModuleErrorV1,
   RiskDashboardAssessmentsDataV1,
+  RiskDashboardAssessmentsSummaryV1,
   RiskDashboardDocumentsDataV1,
   RiskDashboardMatrixLevelCountV1,
   RiskDashboardMonitoringDataV1,
@@ -15,6 +16,7 @@ import type {
   RiskDashboardTimelineEventV1,
   RiskDashboardTimelineV1,
   RiskDashboardWarningsDataV1,
+  RiskDashboardWarningsSummaryV1,
 } from "@riskflow/contracts/ports";
 
 import { Card } from "../components/Card";
@@ -37,7 +39,8 @@ import { REVIEW_TYPE_LABEL } from "./identificationShared";
 import { SOURCE_PARSE_STATUS_LABEL, CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import "./RiskOverviewPage.css";
 import "./assessment-response.css";
-import { useViewMode } from "../app/viewMode.js";
+import { useViewMode, type ViewMode } from "../app/viewMode.js";
+import type { WebContextV1 } from "../app/state.js";
 import { ViewDisclosure } from "../components/ViewDisclosure.js";
 
 /** 六个来源各自成功或失败；失败不折算成零，也不借另一来源冒充完整态势。 */
@@ -63,14 +66,7 @@ function SourceCard<T>({
   retry: () => void;
   children: (data: T, asOf: string) => ReactNode;
 }) {
-  const scopeText =
-    summary.kind === "failed"
-      ? ""
-      : summary.scope.kind === "project"
-        ? "工程级口径"
-        : summary.scope.spatialScopeRef === undefined
-          ? "授权空间合计"
-          : "所选空间";
+  const scopeText = summary.kind === "failed" ? "" : dashboardScopeText(summary.scope);
   return (
     <Card title={title} extra={<span className="ov-source-scope">{note ?? scopeText}</span>}>
       {summary.kind === "ready" ? (
@@ -129,6 +125,44 @@ const matrixGroupsFor = (data: RiskDashboardAssessmentsDataV1): MatrixGroupV1[] 
   );
 };
 
+/** 六个来源各自给出统计口径与时点；口径只按读面事实呈现，不推断就绪或覆盖状态。 */
+const DASHBOARD_SOURCE_KEYS_V1 = [
+  "riskRecords",
+  "assessments",
+  "warnings",
+  "reviews",
+  "documents",
+  "monitoring",
+] as const;
+type DashboardSourceKeyV1 = (typeof DASHBOARD_SOURCE_KEYS_V1)[number];
+const DASHBOARD_SOURCE_LABELS_V1: Record<DashboardSourceKeyV1, string> = {
+  riskRecords: "风险记录",
+  assessments: "评估",
+  warnings: "预警",
+  reviews: "复核",
+  documents: "资料",
+  monitoring: "监测",
+};
+
+/** 统计口径说明：工程级、授权空间合计或所选空间。 */
+const dashboardScopeText = (scope: RiskDashboardScopeV1): string =>
+  scope.kind === "project"
+    ? "工程级口径"
+    : scope.spatialScopeRef === undefined
+      ? "授权空间合计"
+      : "所选空间";
+
+/** 最近一次登记的事件：按登记时间取最新，同一时间取时间线既有顺序的首条。 */
+const latestEventOf = <T extends RiskDashboardTimelineEventV1>(
+  events: readonly T[],
+): T | undefined => {
+  let latest: T | undefined;
+  for (const event of events) {
+    if (latest === undefined || event.recordedAt > latest.recordedAt) latest = event;
+  }
+  return latest;
+};
+
 const TIMELINE_SOURCES = ["riskRecords", "assessments", "warnings"] as const;
 const TIMELINE_SOURCE_LABEL: Record<(typeof TIMELINE_SOURCES)[number], string> = {
   riskRecords: "风险记录",
@@ -169,6 +203,198 @@ function MetricLine({
  * 单次仪表盘读面提供六个来源的有限摘要与一页变化：每个来源独立呈现成功或失败，
  * 失败不折算成零；历史运行是独立查询区，不以仪表盘成功为前提。
  */
+/**
+ * 当前范围状态：只读上下文给出的真实范围与各来源的真实统计口径、时点。
+ * 未选择工序时不呈现工序项，也不推断就绪或覆盖状态。
+ */
+export function CurrentScopeSection({
+  summaries,
+  context,
+}: {
+  readonly summaries: RiskDashboardReadSuccessV1["summaries"];
+  readonly context: WebContextV1;
+}) {
+  return (
+    <ul className="ov-status-list" aria-label="当前范围状态">
+      <li>
+        <span>工程</span>
+        <span className="mono" data-fact="当前工程">
+          {context.projectId ?? "未选择工程"}
+        </span>
+      </li>
+      {context.spatialScopeRef === null ? null : (
+        <li>
+          <span>评估单元</span>
+          <span className="mono" data-fact="当前评估单元">
+            {context.spatialScopeRef.reference.entityId}@
+            {context.spatialScopeRef.reference.versionId}
+          </span>
+        </li>
+      )}
+      {context.processNodeId === null ? null : (
+        <li>
+          <span>本次工序</span>
+          <span className="mono" data-fact="本次工序">
+            {context.processNodeId}
+          </span>
+        </li>
+      )}
+      {DASHBOARD_SOURCE_KEYS_V1.map((key) => {
+        const source = summaries[key];
+        return (
+          <li key={key}>
+            <span>{DASHBOARD_SOURCE_LABELS_V1[key]}</span>
+            <span data-source-scope-state={source.kind}>
+              {source.kind === "ready"
+                ? `${dashboardScopeText(source.scope)} · ${source.asOf
+                    .slice(0, 19)
+                    .replace("T", " ")}`
+                : `不可用（${source.error.code}）`}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** 最近一次登记的评估与预警事件；只引用已登记事件及其冻结版本。 */
+export const latestConclusionEventsV1 = (
+  timeline: RiskDashboardTimelineV1,
+): Readonly<{
+  readonly assessment: RiskDashboardTimelineEventV1 | undefined;
+  readonly warning: RiskDashboardTimelineEventV1 | undefined;
+}> => ({
+  assessment: latestEventOf(timeline.items.filter((event) => event.source === "assessments")),
+  warning: latestEventOf(timeline.items.filter((event) => event.source === "warnings")),
+});
+
+/**
+ * 最近结论：只引用已登记的评估与预警记录、登记时间及其冻结等级分组。
+ * 某一来源失败只影响该结论，其余结论保持各自真实结果。
+ */
+export function RecentConclusionsSection({
+  timeline,
+  assessments,
+  warnings,
+  linkFor,
+  onRetry,
+}: {
+  readonly timeline: RiskDashboardTimelineV1;
+  readonly assessments: RiskDashboardAssessmentsSummaryV1;
+  readonly warnings: RiskDashboardWarningsSummaryV1;
+  readonly linkFor: (event: RiskDashboardTimelineEventV1) => string;
+  readonly onRetry: () => void;
+}) {
+  const { assessment, warning } = latestConclusionEventsV1(timeline);
+  return (
+    <div className="ov-conclusions">
+      {timeline.sources.assessments.kind === "failed" ? (
+        <div className="ov-source-failed" data-conclusion-state="failed" role="alert">
+          <p>评估结论当前不可用（{timeline.sources.assessments.error.code}）。</p>
+          <button type="button" className="ar-chip" onClick={onRetry}>
+            重试
+          </button>
+        </div>
+      ) : assessment === undefined ? (
+        <p className="ov-note" data-conclusion-state="empty">
+          当前范围内尚无已登记的评估结论。
+        </p>
+      ) : (
+        <div data-conclusion="assessment">
+          <p className="ov-note">最近登记的评估结论</p>
+          <TechnicalDetails
+            items={[
+              {
+                label: "评估记录",
+                value: `${assessment.subjectRef.reference.entityId}@${assessment.subjectRef.reference.versionId}`,
+              },
+            ]}
+          />
+          <p className="ov-note">登记时间 {displayTime(assessment.recordedAt)}</p>
+          <Link to={linkFor(assessment)}>查看评估记录</Link>
+          {assessments.kind === "ready" ? (
+            <ul className="ov-status-list" aria-label="评估冻结矩阵等级分组">
+              {matrixGroupsFor(assessments.data).map((group) => (
+                <li key={group.key}>
+                  <span>矩阵版本 {group.versionId}</span>
+                  <span className="mono">
+                    {group.levels.length === 0
+                      ? "无等级分组记录"
+                      : group.levels
+                          .map((level) => `${level.riskLevelId} ${level.count}`)
+                          .join("、")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      )}
+      {timeline.sources.warnings.kind === "failed" ? (
+        <div className="ov-source-failed" data-conclusion-state="failed" role="alert">
+          <p>预警结论当前不可用（{timeline.sources.warnings.error.code}）。</p>
+          <button type="button" className="ar-chip" onClick={onRetry}>
+            重试
+          </button>
+        </div>
+      ) : warning === undefined ? (
+        <p className="ov-note" data-conclusion-state="empty">
+          当前范围内尚无已登记的预警结论。
+        </p>
+      ) : (
+        <div data-conclusion="warning">
+          <p className="ov-note">最新登记的预警</p>
+          <TechnicalDetails
+            items={[
+              {
+                label: "预警记录",
+                value: `${warning.subjectRef.reference.entityId}@${warning.subjectRef.reference.versionId}`,
+              },
+            ]}
+          />
+          <p className="ov-note">登记时间 {displayTime(warning.recordedAt)}</p>
+          <Link to={linkFor(warning)}>查看预警</Link>
+          {warnings.kind === "ready" ? (
+            <ul className="ov-status-list" aria-label="未确认预警等级分布">
+              {warnings.data.unacknowledgedLevelCounts.map((entry) => (
+                <li key={entry.warningLevel}>
+                  <span>{entry.warningLevel}</span>
+                  <span className="mono">{entry.count}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const OVERVIEW_SECTION_ORDER_FULL_V1 = [
+  "current-scope",
+  "situation",
+  "change-timeline",
+  "todo-summary",
+  "recent-conclusions",
+  "input-summary",
+] as const;
+const OVERVIEW_SECTION_ORDER_SIMPLE_V1 = [
+  "current-scope",
+  "todo-summary",
+  "recent-conclusions",
+  "situation",
+  "change-timeline",
+  "input-summary",
+] as const;
+
+/**
+ * 首屏三段与分区顺序：简洁视图以当前范围状态、待我处理、最近结论为首屏；
+ * 完整视图保留既有分区顺序，并同样呈现这三段。
+ */
+export const overviewSectionOrderV1 = (mode: ViewMode): readonly string[] =>
+  mode === "simple" ? OVERVIEW_SECTION_ORDER_SIMPLE_V1 : OVERVIEW_SECTION_ORDER_FULL_V1;
+
 export default function RiskOverviewPage() {
   const { mode } = useViewMode();
   const { selector, context: webContext } = useEngineering();
@@ -255,6 +481,17 @@ export default function RiskOverviewPage() {
         dashboard.retry();
       }
     };
+
+    const currentScopeContent = <CurrentScopeSection summaries={summaries} context={webContext} />;
+    const recentConclusionsContent = (
+      <RecentConclusionsSection
+        timeline={timeline}
+        assessments={summaries.assessments}
+        warnings={summaries.warnings}
+        linkFor={eventLink}
+        onRetry={retryPage}
+      />
+    );
 
     const regions: readonly PageRegionV1<null>[] = [
       {
@@ -544,8 +781,17 @@ export default function RiskOverviewPage() {
         ),
       },
     ];
-    const sections: readonly PageRegionV1<null>[] = [
-      {
+    const sectionByKey: Readonly<Record<string, PageRegionV1<null>>> = {
+      "current-scope": {
+        descriptor: { key: "current-scope", kind: "detail" },
+        content: (
+          <section aria-label="当前范围状态">
+            <h2 className="ov-section-title">当前范围状态</h2>
+            {currentScopeContent}
+          </section>
+        ),
+      },
+      situation: {
         descriptor: { key: "situation", kind: "detail" },
         content: (
           <section aria-label="态势分布">
@@ -558,22 +804,31 @@ export default function RiskOverviewPage() {
           </section>
         ),
       },
-      {
+      "change-timeline": {
         ...regions[2]!,
         content: (
           <ViewDisclosure title="变化时间线">{regions[2]!.content as ReactNode}</ViewDisclosure>
         ),
       },
-      {
+      "todo-summary": {
         descriptor: { key: "todo-summary", kind: "detail" },
         content: (
-          <section aria-label="待办摘要">
-            <h2 className="ov-section-title">待办摘要</h2>
+          <section aria-label="待我处理">
+            <h2 className="ov-section-title">待我处理</h2>
             {regions[3]!.content as ReactNode}
           </section>
         ),
       },
-      {
+      "recent-conclusions": {
+        descriptor: { key: "recent-conclusions", kind: "detail" },
+        content: (
+          <section aria-label="最近结论">
+            <h2 className="ov-section-title">最近结论</h2>
+            {recentConclusionsContent}
+          </section>
+        ),
+      },
+      "input-summary": {
         descriptor: { key: "input-summary", kind: "detail" },
         content: (
           <ViewDisclosure title="资料与监测接入">
@@ -584,8 +839,10 @@ export default function RiskOverviewPage() {
           </ViewDisclosure>
         ),
       },
-    ];
-    return mode === "simple" ? [sections[2]!, sections[0]!, sections[1]!, sections[3]!] : sections;
+    };
+    // 简洁视图以当前范围状态、待我处理、最近结论为默认首屏，其余分区随后展开；
+    // 完整视图保留既有分区顺序，并同样呈现这三段。
+    return overviewSectionOrderV1(mode).map((key) => sectionByKey[key]!);
   };
 
   return (

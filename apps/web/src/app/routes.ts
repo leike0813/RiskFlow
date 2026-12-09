@@ -480,6 +480,11 @@ export const applyWebPathAliasV1 = (
       ? reviewTaskTarget
       : undefined;
   }
+  // S02：旧空间区段地址永久解析到单元与工序承载，工程与查询串原样保留。
+  // 只按完整路径特判：未知后缀不解析成另一个合法对象，目标未注册时不重定向。
+  if (pathname === "/projects/spatial-scopes") {
+    return registeredTargetMatches("/scope", registry) ? `/scope${search}` : undefined;
+  }
   // CH-9 D-10：旧 `/review` 的其余子路径沿既有前缀转换（审计、追溯等），
   // 只把根换成待办页签。既有转换因此保持可用，根替换也不吞掉这些子路径。
   if (pathname.startsWith("/review/")) {

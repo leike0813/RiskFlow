@@ -176,8 +176,8 @@ describe("C10 Web shell SSR 结构", () => {
     expect((html.match(/<select/g) ?? []).length).toBe(3);
     // 窄宽自动折叠只在客户端 matchMedia 可用时生效；SSR 保持手动选择默认值。
     expect(html).toContain('data-nav="expanded"');
-    // 未交付条目位不渲染入口，也不留占位。
-    expect(html).not.toContain('data-navigation="scope"');
+    // 单元与工序承载已交付：条目位渲染入口且不占位。
+    expect(html).toContain('data-navigation="scope"');
   });
 
   it("路由内容由统一页面级上下文动作入口包裹", () => {

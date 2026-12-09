@@ -20,6 +20,7 @@ export function TechnicalDetails({
           <code>{value}</code>
           <button
             type="button"
+            data-copy-control="true"
             aria-label={`复制${label}`}
             onClick={() => {
               setFailed(false);

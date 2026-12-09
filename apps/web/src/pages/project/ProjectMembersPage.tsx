@@ -5,7 +5,6 @@ import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { PageStateView } from "../../components/PageStateView";
-import { SectionTabs } from "../../components/SectionTabs";
 import { StatusTag } from "../../components/StatusTag";
 import { useEngineering, usePageQuery } from "../../api/engineering";
 import {
@@ -36,7 +35,7 @@ import {
   type WorkspaceMembershipInputV1,
   type WorkspaceScopeOptionV1,
 } from "./ProjectMembershipForm";
-import { PROJECT_NAVIGATION_ITEMS_V1 } from "./projectNavigation";
+import { ProjectNavigationGroups } from "./ProjectNavigationGroups";
 import "./ProjectWorkspace.css";
 
 /**
@@ -210,7 +209,7 @@ export default function ProjectMembersPage() {
           </div>
         </header>
 
-        <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
+        <ProjectNavigationGroups />
 
         <div className="pjwf-regions">
           <Card title="工程成员">

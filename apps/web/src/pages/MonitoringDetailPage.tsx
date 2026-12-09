@@ -16,7 +16,6 @@ import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
@@ -54,7 +53,7 @@ import {
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import type { WebActionAvailabilityV1 } from "../shared/actions";
 import MonitoringImport, { localDateTimeToIso } from "./MonitoringImport";
-import { PROJECT_NAVIGATION_ITEMS_V1 } from "./project/projectNavigation";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups";
 import "./MonitoringDetailPage.css";
 
 const RELATION_LABEL: Record<string, string> = {
@@ -720,7 +719,7 @@ function MonitoringDetailView() {
           )}
         </header>
 
-        <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
+        <ProjectNavigationGroups />
 
         {seriesId === undefined ? (
           <PageStateView

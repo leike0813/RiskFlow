@@ -50,8 +50,8 @@ export type WebNavEntryV1 = Readonly<{
  * 业务导航条目位表（design D-01～D-04 的导航契约表）。
  *
  * 条目顺序即表顺序：简洁视图取前八个条目位中已交付者，完整视图在同一顺序之后
- * 追加三个治理条目位。`scope` 的规范承载尚未交付，本轮保持 `available: false`：
- * 未交付承载不渲染入口、不注册路径，界面上也不留占位。
+ * 追加三个治理条目位。`scope` 的规范承载已由 S02 交付（`/scope`），条目位随承载
+ * 一并置真；未交付承载不渲染入口、不注册路径，界面上也不留占位。
  */
 export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.freeze([
   Object.freeze({
@@ -82,7 +82,7 @@ export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.freeze([
     access: Object.freeze({ kind: "project-capability", capability: "engineering-data.read" }),
     icon: "scope" as const,
     modes: Object.freeze(["simple", "full"] as const),
-    available: false,
+    available: true,
   }),
   Object.freeze({
     id: "identification" as const,

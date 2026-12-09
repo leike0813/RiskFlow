@@ -44,7 +44,7 @@ import {
   parseAssessmentStartSelection,
   triggerFactText,
 } from "../src/pages/assessmentShared.js";
-import { chainageMeters } from "../src/pages/project/ProjectContextPage.js";
+import { chainageMeters } from "../src/pages/scope/SpatialScopeUnits.js";
 import { currentSpatialRevisionByScope } from "../src/api/engineeringWorkspace.js";
 
 it("当前业务区段按精确修订与生效时点选取，同名区段保留独立引用", () => {

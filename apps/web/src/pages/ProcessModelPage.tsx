@@ -77,25 +77,27 @@ export default function ProcessModelPage() {
           {({ release, explicit }) =>
             release === null ? (
               <Card title={IDENTIFICATION_ROUTE_TITLES["/identification/process-model"]}>
-                <div className="pm-empty">
+                <div className="pm-empty" data-process-model="empty">
                   当前工程无已发布工序模型版本（治理空态），模型发布后此处呈现节点与依赖关系。
                 </div>
               </Card>
             ) : (
               release.body.definitionType === "process-model" && (
-                <ProcessModelContent
-                  nodes={release.body.nodes}
-                  dependencyEdges={release.body.dependencyEdges}
-                  subjectRef={release.releaseRef}
-                  {...(release.deactivatedAt === undefined
-                    ? {}
-                    : { deactivatedAt: release.deactivatedAt })}
-                  explicit={explicit}
-                  nodeId={nodeId}
-                  linkPath={(target) =>
-                    `/identification/process-model?release=${encodeURIComponent(release.releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(release.releaseRef.reference.versionId)}&node=${encodeURIComponent(target)}`
-                  }
-                />
+                <div data-process-model="read-only">
+                  <ProcessModelContent
+                    nodes={release.body.nodes}
+                    dependencyEdges={release.body.dependencyEdges}
+                    subjectRef={release.releaseRef}
+                    {...(release.deactivatedAt === undefined
+                      ? {}
+                      : { deactivatedAt: release.deactivatedAt })}
+                    explicit={explicit}
+                    nodeId={nodeId}
+                    linkPath={(target) =>
+                      `/identification/process-model?release=${encodeURIComponent(release.releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(release.releaseRef.reference.versionId)}&node=${encodeURIComponent(target)}`
+                    }
+                  />
+                </div>
               )
             )
           }

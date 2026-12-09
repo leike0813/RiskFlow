@@ -55,8 +55,8 @@ describe("C37 生产路由注册表", () => {
   });
 
   it("未交付条目位既不注册路径也不进入既有别名表", () => {
+    // 条目集合随承载交付状态变化，断言按条目表过滤结果计算，不钉死数量。
     const unavailable = WEB_NAV_ENTRIES_V1.filter((entry) => !entry.available);
-    expect(unavailable.length).toBeGreaterThan(0);
     for (const entry of unavailable) {
       expect(resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1).kind).toBe("not-found");
       expect(Object.keys(WEB_LEGACY_PATH_ALIASES_V1)).not.toContain(entry.path);

@@ -5,7 +5,6 @@ import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
@@ -30,7 +29,7 @@ import {
   type SourceCatalogPageView,
 } from "../api/operations";
 import { WorkspacePageMore, useWorkspaceDirectory } from "./project/ProjectMembershipForm";
-import { PROJECT_NAVIGATION_ITEMS_V1 } from "./project/projectNavigation";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups";
 import "./ProjectOverviewPage.css";
 
 const APPLICABILITY_DIMENSIONS = [
@@ -290,7 +289,7 @@ export default function ProjectOverviewPage() {
           )}
         </header>
 
-        <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
+        <ProjectNavigationGroups />
 
         {engineering.kind === "idle" && (
           <Card title="工程概览">
@@ -450,7 +449,7 @@ export default function ProjectOverviewPage() {
                           name: revision.name,
                           worksite: revision.worksiteLocation,
                           revision: revision.spatialScopeRef.reference.versionId,
-                          href: `/projects/spatial-scopes?${new URLSearchParams({
+                          href: `/scope?${new URLSearchParams({
                             project: revision.projectRevisionRef.reference.entityId,
                             revision: `${revision.projectRevisionRef.reference.entityId}@${revision.projectRevisionRef.reference.versionId}`,
                             scope: revision.spatialScopeRef.reference.entityId,

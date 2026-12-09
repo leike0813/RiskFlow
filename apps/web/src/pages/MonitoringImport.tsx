@@ -71,14 +71,13 @@ import { listMonitoringSeries, type MonitoringSeriesItemView } from "../api/oper
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import type { WebActionAvailabilityV1 } from "../shared/actions";
 import type {
   CommandConfirmationPlanV1,
   CommandConfirmationScopeV1,
   CommandConfirmationResultV1,
 } from "../shared/confirmation";
-import { PROJECT_NAVIGATION_ITEMS_V1 } from "./project/projectNavigation";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups";
 import { SourceIngestionReview } from "./SourceIngestionReview";
 import "./MonitoringImport.css";
 
@@ -1577,7 +1576,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         </Space>
       </header>
 
-      <SectionTabs items={[...PROJECT_NAVIGATION_ITEMS_V1]} />
+      <ProjectNavigationGroups />
 
       <Card title="手工录入与标准接口交付">
         <div className="mjimp-toolbar">

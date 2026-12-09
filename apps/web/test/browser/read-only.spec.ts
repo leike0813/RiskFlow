@@ -438,6 +438,48 @@ test("工序模型从缺省选择切到空发布参数时拒绝旧成功态", as
   await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
 });
 
+test("单元与工序承载：导航入口、旧单元地址、单元字段与设为当前范围、工序区只读", async ({
+  page,
+}) => {
+  await login(page, server.operatorLogin, `/scope?project=${server.projectId}`);
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+
+  // 一级导航条目位渲染入口并指向规范承载。
+  await expect(page.locator('[data-navigation="scope"]')).toHaveAttribute("href", "/scope");
+
+  // 旧单元地址永久解析到单元与工序承载，并保留工程与查询串。
+  await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
+  await page.waitForURL((url) => url.pathname === "/scope", { timeout: 60_000 });
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+
+  // 单元按业务字段呈现；缺项字段不出现。
+  const unit = page
+    .locator("[data-unit-scope]")
+    .filter({ has: page.locator('[data-unit-field="name"]') })
+    .first();
+  await expect(unit).toBeVisible({ timeout: 30_000 });
+  await expect(unit.locator('[data-unit-field="name"]')).toBeVisible();
+  await expect(unit.locator('[data-unit-field="site"]')).toBeVisible();
+
+  // 设为当前范围：当前路径不变，范围三元组写回 URL。
+  const scopeId = (await unit.getAttribute("data-unit-scope")) ?? "";
+  expect(scopeId).not.toBe("");
+  await unit.locator('[data-unit-action="set-current-scope"]').click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/scope" &&
+      (url.searchParams.get("scopeRef") ?? "").startsWith(`${scopeId}@`),
+  );
+
+  // 工序区只读呈现所选发布版本，没有任何工序维护入口。
+  const processModel = page.locator('[data-process-model="read-only"]');
+  await expect(processModel).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-process-model-node]")).toHaveCount(5);
+  await expect(
+    processModel.locator('button:not([data-copy-control="true"]):not([data-evidence-link="true"])'),
+  ).toHaveCount(0);
+});
+
 test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();

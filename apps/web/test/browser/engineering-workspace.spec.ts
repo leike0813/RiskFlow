@@ -263,7 +263,7 @@ test("工程概览按上下文、资料、监测与知识版本分别取数", as
 });
 
 test("工程上下文可取消、按当前输入确认追加并保留真实版本", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/spatial-scopes?project=${server.projectId}`);
+  await login(page, server.operatorLogin, `/projects/context?project=${server.projectId}`);
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "工程业务修订", exact: true })).toBeVisible();
@@ -316,12 +316,12 @@ test("工程上下文可取消、按当前输入确认追加并保留真实版�
   expect(commands.length).toBeGreaterThan(0);
 });
 
-test("工程上下文按历史 URL 精确读取且只读，scope 无版本时读取当前", async ({ page }) => {
+test("工程上下文按历史 URL 精确读取且只读，单元精确修订落在当前版本时可维护", async ({ page }) => {
   const revisionParam = encodeURIComponent(`${server.projectId}@1`);
   await login(
     page,
     server.operatorLogin,
-    `/projects/spatial-scopes?project=${server.projectId}&revision=${revisionParam}`,
+    `/projects/context?project=${server.projectId}&revision=${revisionParam}`,
   );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
@@ -334,11 +334,9 @@ test("工程上下文按历史 URL 精确读取且只读，scope 无版本时读
     0,
   );
 
-  // 历史工程按其冻结范围只读。返回当前工程后核对当前区段，再打开区段的精确版本。
-  await expect(page.getByRole("button", { name: "确认追加空间区段修订", exact: true })).toHaveCount(
-    0,
-  );
-  await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
+  // 单元与工序承载：scope 无版本时读取当前，精确版本落在当前业务版本上时按既有语义可维护。
+  await page.goto(`${server.origin}/scope?project=${server.projectId}`);
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   const spatialFacts = page.locator(".pjwf-facts", { hasText: "当前区段业务版本" });
   await expect(spatialFacts).toBeVisible({ timeout: 30_000 });
   const spatialVersionText = await factValue(spatialFacts, "当前区段业务版本").innerText();
@@ -348,22 +346,47 @@ test("工程上下文按历史 URL 精确读取且只读，scope 无版本时读
   expect(scopeId).toBeTruthy();
   expect(scopeVersion).toBeTruthy();
 
-  const scopeUrl = `/projects/spatial-scopes?project=${server.projectId}&scope=${encodeURIComponent(
+  const scopeUrl = `/scope?project=${server.projectId}&scope=${encodeURIComponent(
     scopeId,
   )}&scopeVersion=${encodeURIComponent(scopeVersion)}`;
   await page.goto(`${server.origin}${scopeUrl}`);
-  await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   await expect(factValue(page, "当前区段业务版本")).toHaveText(spatialVersionText);
-  await expect(page.getByRole("button", { name: "确认追加空间区段修订", exact: true })).toHaveCount(
-    0,
+  // 精确修订落在该单元当前业务版本上：修订表单可写。
+  await expect(
+    page.locator('[data-form="spatial-revision"][data-form-state="editable"]'),
+  ).toHaveCount(1);
+  // 单元承载不提供页内范围选择器：页内唯一的选择器是父范围业务字段，
+  // 当前单元只由范围条、单元列表与 URL 精确参数表达。
+  const pickers = page.locator("[data-unit-picker]");
+  await expect(pickers).toHaveCount(1);
+  await expect(pickers).toHaveAttribute("data-unit-picker", "parent-scope");
+  await expect(page.locator('[data-form="spatial-revision"]')).toHaveAttribute(
+    "data-unit-scope",
+    scopeId,
   );
-  await expect(page.locator("#pjwf-scope-select")).toBeDisabled();
+
+  // 历史工程修订下的单元承载保持只读：没有可写的单元修订表单。
+  await page.goto(`${server.origin}/scope?project=${server.projectId}&revision=${revisionParam}`);
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+  await expect(
+    page.locator('[data-form="spatial-revision"][data-form-state="editable"]'),
+  ).toHaveCount(0);
 });
 
 test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版本互不混用", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/spatial-scopes?project=${server.projectId}`);
+  await login(page, server.operatorLogin, `/scope?project=${server.projectId}`);
   await selectProject(page);
-  await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
+  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+
+  // 单元列表给出业务字段；维护入口按精确 scope／scopeVersion 参数进入既有表单。
+  const unit = page
+    .locator("[data-unit-scope]")
+    .filter({ has: page.locator('[data-unit-action="maintain"]') })
+    .first();
+  await expect(unit).toBeVisible({ timeout: 30_000 });
+  await unit.locator('[data-unit-action="maintain"]').click();
+  await expect(page).toHaveURL((url) => url.pathname === "/scope");
 
   const spatialFacts = page.locator(".pjwf-facts", { hasText: "当前区段业务版本" });
   await expect(spatialFacts).toBeVisible({ timeout: 30_000 });

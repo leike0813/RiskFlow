@@ -105,6 +105,7 @@ export function ProcessModelContent({
               {nodes.map((node, index) => (
                 <tr
                   key={node.nodeId}
+                  data-process-model-node={node.nodeId}
                   className={located?.nodeId === node.nodeId ? "pm-row--current" : undefined}
                 >
                   <td>

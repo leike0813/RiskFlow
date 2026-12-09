@@ -728,8 +728,9 @@ test("分组导航与辅助入口：复核根不是一级入口，旧根永久�
   await expect(page.locator('[data-navigation="governance-audit"]')).toBeVisible({
     timeout: 60_000,
   });
-  // 未交付条目位不渲染入口，也不留占位。
-  await expect(page.locator('[data-navigation="scope"]')).toHaveCount(0);
+  // 单元与工序承载已交付：条目位渲染入口并指向规范承载。
+  await expect(page.locator('[data-navigation="scope"]')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-navigation="scope"]')).toHaveAttribute("href", "/scope");
 
   // 旧根：两条都永久解析到总览的待办页签。
   for (const legacy of ["/review-audit", "/review"]) {

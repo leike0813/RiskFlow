@@ -1044,6 +1044,26 @@ test("旧追溯入口的非法身份和错版保持同形拒绝", async ({ page 
   }
 });
 
+test("工程准备二级入口按业务分组呈现，识别域工序模型无维护入口", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/projects"));
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  // 工程准备二级入口按三组呈现，组内条目与既有规范地址一一对应。
+  const groups = page.locator("[data-nav-group]");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.locator('a[href^="/projects/context"]')).toHaveCount(1);
+  await expect(groups.locator('a[href^="/projects/ingestion-tasks"]')).toHaveCount(1);
+
+  // 识别域的工序模型只读呈现：页面没有任何工序维护入口。
+  await page.goto(`${server.origin}${withProject("/identification/process-model")}`);
+  const processModel = page.locator('[data-process-model="read-only"]');
+  await expect(processModel).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-process-model-node]")).toHaveCount(5);
+  await expect(
+    processModel.locator('button:not([data-copy-control="true"]):not([data-evidence-link="true"])'),
+  ).toHaveCount(0);
+});
+
 test("运行记录页：识别运行组与评估处置链运行组均呈现真实运行", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/review/runs"));
   await expect(page.getByText("识别运行", { exact: true }).first()).toBeVisible();

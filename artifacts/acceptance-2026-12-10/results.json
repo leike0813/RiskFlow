@@ -1,0 +1,254 @@
+{
+  "round": "A",
+  "date": "2026-12-10",
+  "qualification": "合成样本，待甲方复核",
+  "head": "d32bcdbc32f2b77ce6e441bc36d0ce5fdfe9d901",
+  "scope": "S08 simplify-08-accept-simplified-workflow-frontend 的 2.1 与 2.2；S10 迁移过的 5 份既有浏览器规格回归观察",
+  "policy": "只记录不改代码；不开 OpenSpec change；证据只写本目录",
+  "host": {
+    "os": "Ubuntu 26.04.1 LTS",
+    "node": "v24.12.0",
+    "pnpm": "11.10.0",
+    "docker": "29.9.2",
+    "playwright": "1.63.0",
+    "chromium": "153.0.8010.12 (rev 1243)",
+    "nativeZoomInput": "Xvfb + xdotool 3.20160805.1",
+    "productionBuild": "pnpm build 通过，apps/web/dist 更新于 2026-12-10 10:38"
+  },
+  "commands": [
+    "NODE_OPTIONS=--max-old-space-size=12288 pnpm build",
+    "pnpm test:browser apps/web/test/browser/simplified-workflow-acceptance.spec.ts",
+    "xvfb-run -a -s '-screen 0 2560x1440x24' node apps/web/test/browser/simplified-workflow-native-zoom.mjs"
+  ],
+  "firstRun": {
+    "command": "pnpm test:browser apps/web/test/browser/simplified-workflow-acceptance.spec.ts",
+    "duration": "11.1m",
+    "passed": 4,
+    "failed": 4,
+    "note": "四个失败用例在重试中结果一致，非偶发"
+  },
+  "results": [
+    {
+      "scenario": "准备与范围选择",
+      "requirement": "简化操作流前端验收必须逐项记录终态、证据与未覆盖项",
+      "specScenario": "前端可走通情形在真实宿主取得终态",
+      "ipId": "IP-01 / IP-03",
+      "test": "范围条提供既有读面的真实选项，选择写回地址栏、路径不变、深链可恢复",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:165",
+      "conclusion": "FAIL",
+      "verifiedParts": [
+        "范围条常驻且只有三个范围选择器",
+        "工程选择器已选中当前工程",
+        "评估单元选择器提供真实读面选项（站隧一体化试验区段）"
+      ],
+      "notReachedParts": [
+        "本次工序选项存在性（第 201 行断言失败）",
+        "经范围条选择写回地址栏且路径不变",
+        "单元页「设为当前范围」写入",
+        "范围深链恢复同一范围三元组",
+        "范围写入与深链恢复零写命令"
+      ],
+      "rootCause": "产品缺陷：范围条的 current-release-set 读取在会话建立前发出并返回 401 AUTHENTICATION_REQUIRED，失败后不随登录重试，且按设计收敛为空选项。影响面：登录后首次进入应用时本次工序选项为空，整页刷新（已有会话）后恢复正常。",
+      "evidence": "logs/s08-rerun-scope-and-compare.log; logs/diagnose-release-set-calls.json; logs/diagnose-session-and-compare-reads.json"
+    },
+    {
+      "scenario": "评估缺项呈现与既有续办",
+      "requirement": "简化操作流前端验收必须逐项记录终态、证据与未覆盖项",
+      "specScenario": "前端可走通情形在真实宿主取得终态",
+      "ipId": "IP-01 / IP-03",
+      "test": "评估缺项只呈现读面给出的准备缺项种类，并列与批次按读面有界续读",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:254",
+      "conclusion": "PASS",
+      "verifiedParts": [
+        "缺项种类与 entry-context 读面一致",
+        "并列区有界扫描与继续查找",
+        "批次区游标换页"
+      ],
+      "notReachedParts": [],
+      "rootCause": null,
+      "evidence": "logs/s08-acceptance-run1-tail.log"
+    },
+    {
+      "scenario": "监测恶化的新旧并列与重评预填",
+      "requirement": "简化操作流前端验收必须逐项记录终态、证据与未覆盖项",
+      "specScenario": "前端可走通情形在真实宿主取得终态",
+      "ipId": "IP-01 / IP-03",
+      "test": "新旧并列两侧各自冻结版本，重评预填只作候选且未确认零写命令",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:299",
+      "conclusion": "FAIL",
+      "verifiedParts": [
+        "并列区存在且状态为 ready",
+        "评估结论侧刻度为 matrix、预警侧刻度为 warning"
+      ],
+      "notReachedParts": [
+        "两侧正文渲染（第 318 行断言失败）",
+        "重评入口预填只作候选",
+        "改写入口模式清除前驱",
+        "未确认零写命令"
+      ],
+      "rootCause": "规格断言与数据前提不匹配：该范围内 record-catalog 与 warning-catalog 的 items 均为空，确实没有评估记录与未确认预警；产品按缺项如实缺席渲染空态，规格在 ready 分支无条件要求两侧正文存在。",
+      "evidence": "logs/s08-rerun-scope-and-compare.log; logs/diagnose-ribbon-and-compare.json; logs/diagnose-session-and-compare-reads.json"
+    },
+    {
+      "scenario": "处置按风险聚合与待办",
+      "requirement": "简化操作流前端验收必须逐项记录终态、证据与未覆盖项",
+      "specScenario": "前端可走通情形在真实宿主取得终态",
+      "ipId": "IP-01 / IP-03",
+      "test": "处置任务按精确风险输入聚合，待办四来源独立失败",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:344",
+      "conclusion": "PASS",
+      "verifiedParts": [
+        "按精确风险输入聚合为单一主线",
+        "待办四来源独立失败"
+      ],
+      "notReachedParts": [],
+      "rootCause": null,
+      "evidence": "logs/s08-acceptance-run1-tail.log"
+    },
+    {
+      "scenario": "现有权限下的可见性（只读角色与撤权）",
+      "requirement": "简化操作流前端验收必须覆盖视口、原生缩放与资源边界",
+      "specScenario": "只读角色、撤权、迟到响应与独立来源失败",
+      "ipId": "IP-01",
+      "test": "只读角色不产生写命令，撤权后失败闭合且不披露名称与数量",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:418",
+      "conclusion": "PASS",
+      "verifiedParts": [
+        "只读角色写控件不可用且零写命令",
+        "撤权后失败闭合且不披露名称、引用与数量"
+      ],
+      "notReachedParts": [],
+      "rootCause": null,
+      "evidence": "logs/s08-acceptance-run1-tail.log"
+    },
+    {
+      "scenario": "页面与助手接续",
+      "requirement": "简化操作流前端验收必须逐项记录终态、证据与未覆盖项",
+      "specScenario": "前端可走通情形在真实宿主取得终态",
+      "ipId": "IP-01 / IP-03",
+      "test": "识别抽屉关闭归还焦点，助手会话返回原位置，确认卡确认前零写命令",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:457",
+      "conclusion": "FAIL",
+      "verifiedParts": [
+        "抽屉可打开且带 return-focus 标记",
+        "关闭后抽屉消失且路径不变"
+      ],
+      "notReachedParts": [
+        "关闭后焦点归还打开它的卡片（第 473 行断言失败）",
+        "助手会话返回原位置",
+        "确认卡确认前零写命令"
+      ],
+      "rootCause": "产品缺陷：父组件在关闭抽屉的同一次更新里把 returnFocus 置为 null，归还 effect 依赖 [open, returnFocus]，执行 restoreFocus(null) 空转，焦点未归还。与 S03 D-09 契约不符。",
+      "evidence": "evidence/run1-test-results/; apps/web/src/components/RiskDetailDrawer.tsx:396-403; apps/web/src/pages/identification/ScopedIdentificationPage.tsx:445"
+    },
+    {
+      "scenario": "负向：上下文切换造成的迟到响应",
+      "requirement": "简化操作流前端验收必须覆盖视口、原生缩放与资源边界",
+      "specScenario": "只读角色、撤权、迟到响应与独立来源失败",
+      "ipId": "IP-01",
+      "test": "上下文切换后的迟到响应不污染当前范围",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:518",
+      "conclusion": "未执行（前置不成立）",
+      "verifiedParts": [],
+      "notReachedParts": [
+        "范围切换",
+        "迟到响应不污染当前范围"
+      ],
+      "rootCause": "夹具数据不满足规格前提：单元页只有 1 个评估单元且无区段业务修订，维护链接缺 scopeVersion 参数，readUnitRefs 得到 0 个引用，而用例要求至少两个不同评估单元。",
+      "evidence": "logs/diagnose-ribbon-and-compare.json"
+    },
+    {
+      "scenario": "负向：多来源独立失败",
+      "requirement": "简化操作流前端验收必须覆盖视口、原生缩放与资源边界",
+      "specScenario": "只读角色、撤权、迟到响应与独立来源失败",
+      "ipId": "IP-01",
+      "test": "处置任务按精确风险输入聚合，待办四来源独立失败（setTodoReviewFailure 段）",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:344",
+      "conclusion": "PASS",
+      "verifiedParts": [
+        "单一来源失败不掩盖其余来源的真实状态"
+      ],
+      "notReachedParts": [],
+      "rootCause": null,
+      "evidence": "logs/s08-acceptance-run1-tail.log"
+    },
+    {
+      "scenario": "负向：不请求原型目录或外部 CDN",
+      "requirement": "简化操作流前端验收必须覆盖视口、原生缩放与资源边界",
+      "specScenario": "不请求原型目录或外部 CDN 且数据标注合成样本",
+      "ipId": "IP-01 / IP-03",
+      "test": "简化操作流承载页面的全部请求都落在部署 origin 内",
+      "file": "apps/web/test/browser/simplified-workflow-acceptance.spec.ts:578",
+      "conclusion": "PASS",
+      "verifiedParts": [
+        "全部请求落在部署 origin 内"
+      ],
+      "notReachedParts": [],
+      "rootCause": null,
+      "evidence": "logs/s08-acceptance-run1-tail.log"
+    },
+    {
+      "scenario": "三种窗口尺寸与原生缩放组合取证",
+      "requirement": "简化操作流前端验收必须覆盖视口、原生缩放与资源边界",
+      "specScenario": "三种窗口尺寸与原生缩放组合取证",
+      "ipId": "IP-02 / IP-03",
+      "test": "runSimplifiedWorkflowNativeZoomEvidence（1280×720／1440×900／1920×1080 × 100%／200%）",
+      "file": "apps/web/test/browser/simplified-workflow-native-zoom.mjs",
+      "conclusion": "达成（条件式门禁，2026-12-10 复跑零状态退出）",
+      "verifiedParts": [
+        "六种组合全部完成并各产出五个取证面截图（30 张）",
+        "原生缩放确实生效（外窗口尺寸与 devicePixelRatio 与设定一致）",
+        "横向溢出宿主 0、被裁切且无滚动祖先的元素 0（30 个样本如实记为未滚动）",
+        "五个取证面的键盘焦点全部可达且不被固定层遮挡",
+        "pageErrors 为空"
+      ],
+      "notReachedParts": [],
+      "rootCause": "A 轮根因是取证时机过早：runner 在选择器可见后立即测量，带横向溢出的表格宿主尚未渲染。IP-10 改为内容就绪后测量后复跑，暴露出第二层事实：IP-17 让 ≤880px 自动收起停靠区，主区变宽后 200% 下宽表不再溢出，30 个样本全部无横向溢出、裁切为 0。据此按 S08 已批准口径（有溢出时实际改变 scrollLeft，不把无溢出记成发生滚动）把收尾门禁改为条件式并增加 0 裁切要求；焦点取证改为取第一个真正拿到焦点的候选（禁用控件与未展开 details 里的隐藏控件不作为可达证据），全部候选都拿不到焦点时仍判失败。",
+      "evidence": "evidence/native-zoom.json; evidence/native-zoom-recheck.json; evidence/native-zoom-run1/; evidence/native-zoom-run2/; evidence/native-zoom-overflow.json; logs/diagnose-zoom-timing.json"
+    }
+  ],
+  "regression": {
+    "status": "已完成（修复后复跑）",
+    "command": "pnpm exec playwright test -c playwright.config.ts --project=chromium apps/web/test/browser/simplified-workflow-acceptance.spec.ts apps/web/test/browser/assessment-warning-response.spec.ts apps/web/test/browser/engineering-workspace.spec.ts apps/web/test/browser/identification-review.spec.ts apps/web/test/browser/quality.spec.ts apps/web/test/browser/read-only.spec.ts",
+    "log": "logs/regression-6-specs-after-fix.log",
+    "before": {
+      "log": "logs/regression-5-specs.log",
+      "passed": 128,
+      "failed": 16,
+      "flaky": 2
+    },
+    "after": {
+      "passed": 150,
+      "failed": 1,
+      "flaky": 3,
+      "note": "三个偶发中 engineering-workspace:333 已定位并修复；该文件在整轮之后单文件复跑 22 通过、0 失败（--retries=0，logs/engineering-workspace-after-fix.log），最终状态以单文件复跑为准"
+    },
+    "observedFailures": [
+      { "test": "启动向导以完整精确引用提交重评，返回真实重评运行", "location": "apps/web/test/browser/assessment-warning-response.spec.ts:2331", "attempts": "两次均失败", "detail": "2408 行 previousLink 找不到；记录读与目录读授权覆盖口径不一致，按 D-07 升级，本 change 不实现" },
+      { "test": "仪表盘来源 assessments 失败时其它来源保留独立统计与时点", "location": "apps/web/test/browser/assessment-warning-response.spec.ts:543", "attempts": "首次失败、重试通过", "detail": "基线即偶发；链运行链接指向 assessment-run 而不是链运行" },
+      { "test": "启动向导按精确引用门控：缺输入不提交、取消与 Escape 无副作用、键盘焦点受约束", "location": "apps/web/test/browser/assessment-warning-response.spec.ts:1984", "attempts": "首次失败、重试通过；单独重复 10 次全绿", "detail": "期望 63 个「移除」实际 0；URL 绑定选择仍在而页面本地状态被重置，指向壳层按 pathname:context.revision 重挂路由内容" }
+    ]
+  },
+  "uncovered": [
+    {
+      "gap": "B3",
+      "item": "按范围启动识别"
+    },
+    {
+      "gap": "B5",
+      "item": "处置方案提交与管理员决定"
+    },
+    {
+      "gap": "B6",
+      "item": "按人员身份排除自批与评估操作员角色"
+    },
+    {
+      "gap": "B7",
+      "item": "助手并发与排队语义"
+    }
+  ],
+  "observations": [
+    "范围条可见的评估单元（scope-89eba32b…）与承载本轮评估数据的范围（scope-a3cfbb09…）不是同一个；后者不在单元页列表与范围条选项中，但深链进入评估页时 entry-context 读取正常。口径是否应一致需产品判断。",
+    "原生缩放 runner 的证据路径硬编码在已归档的 change 目录，本轮未改源码，产物已整体移入 evidence/，openspec/changes/ 仍只有 archive。"
+  ]
+}

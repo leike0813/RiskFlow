@@ -1,0 +1,1305 @@
+{
+  "change": "fix-simplified-workflow-acceptance-defects",
+  "task": "IP-10 / 3.4",
+  "date": "2026-12-10",
+  "qualification": "合成样本，待甲方复核",
+  "command": "xvfb-run -a -s '-screen 0 2560x1440x24' node apps/web/test/browser/simplified-workflow-native-zoom.mjs",
+  "projectId": "demo-c32-project",
+  "projectRevisionRef": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "demo-c32-project",
+      "versionId": "1"
+    }
+  },
+  "sourceVersionRefs": [
+    {
+      "entityId": "s_8c79d2bf12558fa45b039bb369a6eaf2",
+      "versionId": "1"
+    },
+    {
+      "entityId": "s_9a4f0e0c0545731e69422cc73319f96e",
+      "versionId": "1"
+    }
+  ],
+  "browser": "153.0.8010.12",
+  "method": {
+    "server": "startBusinessBrowserServer({dashboardAcceptance:true,searchDockAcceptance:true}) 加载正式生产构建、真实 API 与业务种子",
+    "window": "Chromium viewport:null；CDP Browser.setWindowBounds 设置外窗口并回读 bounds，未设置模拟 viewport",
+    "zoom": "xdotool 向 --class=riskflow-simplified-workflow-zoom 的 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom、deviceScaleFactor 或 pageScaleFactor",
+    "screenshot": "CDP Page.captureScreenshot 不传 CSS clip，保存原生缩放后的完整可视区域",
+    "surfaces": "范围条、评估缺项区、新旧并列区、处置聚合区与助手会话逐面取证键盘焦点、局部二维滚动、固定层遮挡与横向裁切",
+    "focus": "按候选顺序取第一个真正拿到焦点的控件；禁用控件与未展开披露里的隐藏控件不作为可达证据，逐个候选的尝试结果记录在 attempts",
+    "scroll": "有横向溢出时实际改变 scrollLeft 并记录前后值；无溢出如实记为未滚动，不把无溢出记成发生滚动",
+    "clipping": "横向越出视口且没有可滚动祖先的元素计为被裁切，逐面记录数量与样本"
+  },
+  "results": [
+    {
+      "combination": "1280x720@100",
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1280,
+          720
+        ],
+        "inner": [
+          1280,
+          632
+        ],
+        "dpr": 1
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1280x720-100-scope-ribbon.png",
+        "native-zoom/s08-1280x720-100-assessment-missing-items.png",
+        "native-zoom/s08-1280x720-100-observation-compare.png",
+        "native-zoom/s08-1280x720-100-response-mainline.png",
+        "native-zoom/s08-1280x720-100-assistant-session.png"
+      ]
+    },
+    {
+      "combination": "1280x720@200",
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1280,
+          720
+        ],
+        "inner": [
+          640,
+          316
+        ],
+        "dpr": 2
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1280x720-200-scope-ribbon.png",
+        "native-zoom/s08-1280x720-200-assessment-missing-items.png",
+        "native-zoom/s08-1280x720-200-observation-compare.png",
+        "native-zoom/s08-1280x720-200-response-mainline.png",
+        "native-zoom/s08-1280x720-200-assistant-session.png"
+      ]
+    },
+    {
+      "combination": "1440x900@100",
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1440,
+          900
+        ],
+        "inner": [
+          1440,
+          812
+        ],
+        "dpr": 1
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1440x900-100-scope-ribbon.png",
+        "native-zoom/s08-1440x900-100-assessment-missing-items.png",
+        "native-zoom/s08-1440x900-100-observation-compare.png",
+        "native-zoom/s08-1440x900-100-response-mainline.png",
+        "native-zoom/s08-1440x900-100-assistant-session.png"
+      ]
+    },
+    {
+      "combination": "1440x900@200",
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1440,
+          900
+        ],
+        "inner": [
+          720,
+          406
+        ],
+        "dpr": 2
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1440x900-200-scope-ribbon.png",
+        "native-zoom/s08-1440x900-200-assessment-missing-items.png",
+        "native-zoom/s08-1440x900-200-observation-compare.png",
+        "native-zoom/s08-1440x900-200-response-mainline.png",
+        "native-zoom/s08-1440x900-200-assistant-session.png"
+      ]
+    },
+    {
+      "combination": "1920x1080@100",
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1920,
+          1080
+        ],
+        "inner": [
+          1920,
+          992
+        ],
+        "dpr": 1
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1920x1080-100-scope-ribbon.png",
+        "native-zoom/s08-1920x1080-100-assessment-missing-items.png",
+        "native-zoom/s08-1920x1080-100-observation-compare.png",
+        "native-zoom/s08-1920x1080-100-response-mainline.png",
+        "native-zoom/s08-1920x1080-100-assistant-session.png"
+      ]
+    },
+    {
+      "combination": "1920x1080@200",
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "metrics": {
+        "outer": [
+          1920,
+          1080
+        ],
+        "inner": [
+          960,
+          496
+        ],
+        "dpr": 2
+      },
+      "surfaces": [
+        {
+          "key": "scope-ribbon",
+          "url": "https://127.0.0.1:38835/scope?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "[data-scope-ribbon=\"true\"] select",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-scope-ribbon=\"true\"] select",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assessment-missing-items",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "observation-compare",
+          "url": "https://127.0.0.1:38835/assessment?project=demo-c32-project&scopeRef=scope-60f7da54-a4bb-4406-b54e-dff3e39134c7%40scope-revision-94b5eb3b-d52e-48ab-8e4d-d2990ba3c81a",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-batch-paging=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "response-mainline",
+          "url": "https://127.0.0.1:38835/warnings/tasks?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        },
+        {
+          "key": "assistant-session",
+          "url": "https://127.0.0.1:38835/agent?project=demo-c32-project",
+          "focus": {
+            "found": true,
+            "selector": "main button",
+            "focused": true,
+            "visible": true,
+            "inViewport": true,
+            "occluded": false,
+            "attempts": [
+              {
+                "selector": "[data-assistant-session=\"true\"] button",
+                "focused": false,
+                "visible": true,
+                "inViewport": false,
+                "occluded": false
+              },
+              {
+                "selector": "main button",
+                "focused": true,
+                "visible": true,
+                "inViewport": true,
+                "occluded": false
+              }
+            ]
+          },
+          "scroll": {
+            "found": false,
+            "overflow": false,
+            "scrolled": false,
+            "pageOverflow": false
+          },
+          "clipping": {
+            "count": 0,
+            "samples": []
+          }
+        }
+      ],
+      "screenshots": [
+        "native-zoom/s08-1920x1080-200-scope-ribbon.png",
+        "native-zoom/s08-1920x1080-200-assessment-missing-items.png",
+        "native-zoom/s08-1920x1080-200-observation-compare.png",
+        "native-zoom/s08-1920x1080-200-response-mainline.png",
+        "native-zoom/s08-1920x1080-200-assistant-session.png"
+      ]
+    }
+  ],
+  "pageErrors": []
+}

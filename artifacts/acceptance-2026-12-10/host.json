@@ -1,0 +1,14 @@
+{"collectedAt": "2026-12-10T10:37:04+08:00",
+"os": "Ubuntu 26.04.1 LTS",
+"kernel": "7.0.0-43-generic",
+"node": "v24.12.0",
+"pnpm": "11.10.0",
+"docker": "29.9.2",
+"playwright": "1.63.0",
+"chromiumRevision": "1243",
+"chromiumVersion": "153.0.8010.12",
+"xdotool": "xdotool version 3.20160805.1",
+"xvfb": "Unrecognized option: -version",
+"gitHead": "d32bcdbc32f2b77ce6e441bc36d0ce5fdfe9d901",
+"gitHeadSubject": "修正浏览器验收规格的工程切换与同名文本定位器漂移"
+}

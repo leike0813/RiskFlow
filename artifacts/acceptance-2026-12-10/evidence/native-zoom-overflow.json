@@ -1,0 +1,477 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "command": "xvfb-run -a -s '-screen 0 2560x1440x24' node artifacts/acceptance-2026-12-10/scripts/native-zoom-overflow.mjs",
+  "date": "2026-12-10T03:12:25.943Z",
+  "results": [
+    {
+      "window": "1280x720",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 1280,
+        "innerHeight": 632,
+        "docScrollWidth": 1280,
+        "docClientWidth": 1280,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1280x720",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 1280,
+        "innerHeight": 632,
+        "docScrollWidth": 1280,
+        "docClientWidth": 1280,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1280x720",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 1280,
+        "innerHeight": 632,
+        "docScrollWidth": 1280,
+        "docClientWidth": 1280,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1280x720",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 640,
+        "innerHeight": 316,
+        "docScrollWidth": 640,
+        "docClientWidth": 640,
+        "docOverflowX": false,
+        "scrollerCount": 1,
+        "scrolled": true,
+        "scrollerInfo": {
+          "tag": "DIV",
+          "className": "pm-table-host",
+          "before": 0,
+          "after": 240
+        },
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1280x720",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 640,
+        "innerHeight": 316,
+        "docScrollWidth": 640,
+        "docClientWidth": 640,
+        "docOverflowX": false,
+        "scrollerCount": 1,
+        "scrolled": true,
+        "scrollerInfo": {
+          "tag": "DIV",
+          "className": "data-table-host",
+          "before": 0,
+          "after": 230
+        },
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1280x720",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 640,
+        "innerHeight": 316,
+        "docScrollWidth": 640,
+        "docClientWidth": 640,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 1440,
+        "innerHeight": 812,
+        "docScrollWidth": 1440,
+        "docClientWidth": 1440,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 1440,
+        "innerHeight": 812,
+        "docScrollWidth": 1440,
+        "docClientWidth": 1440,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 1440,
+        "innerHeight": 812,
+        "docScrollWidth": 1440,
+        "docClientWidth": 1440,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 720,
+        "innerHeight": 406,
+        "docScrollWidth": 720,
+        "docClientWidth": 720,
+        "docOverflowX": false,
+        "scrollerCount": 1,
+        "scrolled": true,
+        "scrollerInfo": {
+          "tag": "DIV",
+          "className": "pm-table-host",
+          "before": 0,
+          "after": 186
+        },
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 720,
+        "innerHeight": 406,
+        "docScrollWidth": 720,
+        "docClientWidth": 720,
+        "docOverflowX": false,
+        "scrollerCount": 1,
+        "scrolled": true,
+        "scrollerInfo": {
+          "tag": "DIV",
+          "className": "data-table-host",
+          "before": 0,
+          "after": 150
+        },
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1440x900",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 720,
+        "innerHeight": 406,
+        "docScrollWidth": 720,
+        "docClientWidth": 720,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 1920,
+        "innerHeight": 992,
+        "docScrollWidth": 1920,
+        "docClientWidth": 1920,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 1920,
+        "innerHeight": 992,
+        "docScrollWidth": 1920,
+        "docClientWidth": 1920,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 100,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 1920,
+        "innerHeight": 992,
+        "docScrollWidth": 1920,
+        "docClientWidth": 1920,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "scope",
+      "measurement": {
+        "innerWidth": 960,
+        "innerHeight": 496,
+        "docScrollWidth": 960,
+        "docClientWidth": 960,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "assessment",
+      "measurement": {
+        "innerWidth": 960,
+        "innerHeight": 496,
+        "docScrollWidth": 960,
+        "docClientWidth": 960,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    },
+    {
+      "window": "1920x1080",
+      "zoomPercent": 200,
+      "outerBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "surface": "warnings-tasks",
+      "measurement": {
+        "innerWidth": 960,
+        "innerHeight": 496,
+        "docScrollWidth": 960,
+        "docClientWidth": 960,
+        "docOverflowX": false,
+        "scrollerCount": 0,
+        "scrolled": false,
+        "scrollerInfo": null,
+        "clippedCount": 0,
+        "maxOverflowPx": 0,
+        "worst": null
+      }
+    }
+  ]
+}

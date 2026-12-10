@@ -1,0 +1,1586 @@
+[
+  {
+    "combination": "1280x720@100",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      1280,
+      632
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 761,
+        "scrollWidth": 761,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          776,
+          540
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 661,
+        "scrollWidth": 661,
+        "overflows": false,
+        "rect": [
+          202,
+          809,
+          661,
+          343
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@100",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1280,
+      632
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 761,
+        "scrollWidth": 761,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          776,
+          540
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 672,
+        "scrollWidth": 672,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          687,
+          4538
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@100",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1280,
+      632
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 761,
+        "scrollWidth": 761,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          776,
+          540
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 672,
+        "scrollWidth": 672,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          687,
+          4538
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@100",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      1280,
+      632
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 776,
+        "scrollWidth": 776,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          776,
+          540
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@100",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      1280,
+      632
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 4,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 761,
+        "scrollWidth": 761,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          776,
+          540
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@200",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      640,
+      316
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 585,
+        "scrollWidth": 585,
+        "overflows": false,
+        "rect": [
+          48,
+          130,
+          592,
+          186
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 501,
+        "scrollWidth": 501,
+        "overflows": false,
+        "rect": [
+          90,
+          839,
+          501,
+          437
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@200",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      640,
+      316
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 585,
+        "scrollWidth": 585,
+        "overflows": false,
+        "rect": [
+          48,
+          130,
+          592,
+          186
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 519,
+        "scrollWidth": 519,
+        "overflows": false,
+        "rect": [
+          77,
+          322,
+          527,
+          5420
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@200",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      640,
+      316
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 585,
+        "scrollWidth": 585,
+        "overflows": false,
+        "rect": [
+          48,
+          130,
+          592,
+          186
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 519,
+        "scrollWidth": 519,
+        "overflows": false,
+        "rect": [
+          77,
+          322,
+          527,
+          5420
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@200",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      640,
+      316
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 585,
+        "scrollWidth": 585,
+        "overflows": false,
+        "rect": [
+          48,
+          130,
+          592,
+          186
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1280x720@200",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      640,
+      316
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 2,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 585,
+        "scrollWidth": 585,
+        "overflows": false,
+        "rect": [
+          48,
+          130,
+          592,
+          186
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@100",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      1440,
+      812
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 921,
+        "scrollWidth": 921,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          936,
+          720
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 821,
+        "scrollWidth": 821,
+        "overflows": false,
+        "rect": [
+          202,
+          809,
+          821,
+          307
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@100",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1440,
+      812
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 921,
+        "scrollWidth": 921,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          936,
+          720
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 832,
+        "scrollWidth": 832,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          847,
+          3558
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@100",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1440,
+      812
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 921,
+        "scrollWidth": 921,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          936,
+          720
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 832,
+        "scrollWidth": 832,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          847,
+          3558
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@100",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      1440,
+      812
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 936,
+        "scrollWidth": 936,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          936,
+          720
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@100",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      1440,
+      812
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 4,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 921,
+        "scrollWidth": 921,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          936,
+          720
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@200",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      720,
+      406
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 665,
+        "scrollWidth": 665,
+        "overflows": false,
+        "rect": [
+          48,
+          120,
+          672,
+          286
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 581,
+        "scrollWidth": 581,
+        "overflows": false,
+        "rect": [
+          90,
+          829,
+          581,
+          343
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@200",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      720,
+      406
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 665,
+        "scrollWidth": 665,
+        "overflows": false,
+        "rect": [
+          48,
+          120,
+          672,
+          286
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 599,
+        "scrollWidth": 599,
+        "overflows": false,
+        "rect": [
+          77,
+          312,
+          607,
+          4538
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@200",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      720,
+      406
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 665,
+        "scrollWidth": 665,
+        "overflows": false,
+        "rect": [
+          48,
+          120,
+          672,
+          286
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 599,
+        "scrollWidth": 599,
+        "overflows": false,
+        "rect": [
+          77,
+          312,
+          607,
+          4538
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@200",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      720,
+      406
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 672,
+        "scrollWidth": 672,
+        "overflows": false,
+        "rect": [
+          48,
+          120,
+          672,
+          286
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1440x900@200",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      720,
+      406
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "closed",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 2,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 665,
+        "scrollWidth": 665,
+        "overflows": false,
+        "rect": [
+          48,
+          120,
+          672,
+          286
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@100",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      1920,
+      992
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 1401,
+        "scrollWidth": 1401,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          1416,
+          900
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 1301,
+        "scrollWidth": 1301,
+        "overflows": false,
+        "rect": [
+          202,
+          809,
+          1301,
+          307
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@100",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1920,
+      992
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 1401,
+        "scrollWidth": 1401,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          1416,
+          900
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 1312,
+        "scrollWidth": 1312,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          1327,
+          3558
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@100",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      1920,
+      992
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 1401,
+        "scrollWidth": 1401,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          1416,
+          900
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 1312,
+        "scrollWidth": 1312,
+        "overflows": false,
+        "rect": [
+          189,
+          292,
+          1327,
+          3558
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@100",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      1920,
+      992
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 1416,
+        "scrollWidth": 1416,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          1416,
+          900
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@100",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      1920,
+      992
+    ],
+    "dpr": 1,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 4,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 1401,
+        "scrollWidth": 1401,
+        "overflows": false,
+        "rect": [
+          152,
+          92,
+          1416,
+          900
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@200",
+    "surface": "scope-ribbon",
+    "url": "https://127.0.0.1:38879/scope?project=demo-c32-project",
+    "inner": [
+      960,
+      496
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 1,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 553,
+        "scrollWidth": 553,
+        "overflows": false,
+        "rect": [
+          48,
+          92,
+          560,
+          404
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "pm-table-host",
+        "clientWidth": 469,
+        "scrollWidth": 469,
+        "overflows": false,
+        "rect": [
+          90,
+          801,
+          469,
+          437
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@200",
+    "surface": "assessment-missing-items",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      960,
+      496
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 553,
+        "scrollWidth": 553,
+        "overflows": false,
+        "rect": [
+          48,
+          92,
+          560,
+          404
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 487,
+        "scrollWidth": 487,
+        "overflows": false,
+        "rect": [
+          77,
+          284,
+          495,
+          6400
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@200",
+    "surface": "observation-compare",
+    "url": "https://127.0.0.1:38879/assessment?project=demo-c32-project&scopeRef=scope-345e6a30-f150-4ab2-b027-25cec126af6d%40scope-revision-5e5f7b85-c8b6-4d44-ba62-dd3f8cb8bac9",
+    "inner": [
+      960,
+      496
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 1,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 553,
+        "scrollWidth": 553,
+        "overflows": false,
+        "rect": [
+          48,
+          92,
+          560,
+          404
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 487,
+        "scrollWidth": 487,
+        "overflows": false,
+        "rect": [
+          77,
+          284,
+          495,
+          6400
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@200",
+    "surface": "response-mainline",
+    "url": "https://127.0.0.1:38879/warnings/tasks?project=demo-c32-project",
+    "inner": [
+      960,
+      496
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 0,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 560,
+        "scrollWidth": 560,
+        "overflows": false,
+        "rect": [
+          48,
+          92,
+          560,
+          404
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  },
+  {
+    "combination": "1920x1080@200",
+    "surface": "assistant-session",
+    "url": "https://127.0.0.1:38879/agent?project=demo-c32-project",
+    "inner": [
+      960,
+      496
+    ],
+    "dpr": 2,
+    "docOverflowX": false,
+    "dock": "open",
+    "viewMode": "simple",
+    "pmTableHost": 0,
+    "dataTableHost": 4,
+    "hosts": [
+      {
+        "tag": "MAIN",
+        "className": "app-main",
+        "clientWidth": 553,
+        "scrollWidth": 553,
+        "overflows": false,
+        "rect": [
+          48,
+          92,
+          560,
+          404
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "data-table-host",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "tag": "DIV",
+        "className": "ag-table-wrap",
+        "clientWidth": 0,
+        "scrollWidth": 0,
+        "overflows": false,
+        "rect": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "clippedCount": 0,
+    "clipped": []
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "change": "simplify-08-accept-simplified-workflow-frontend",
+  "task": "IP-02 / 2.2",
+  "date": "2026-12-10T03:09:28.826Z",
+  "qualification": "合成样本，待甲方复核",
+  "command": "xvfb-run -a -s '-screen 0 2560x1440x24' node apps/web/test/browser/simplified-workflow-native-zoom.mjs",
+  "blocked": true,
+  "reason": "至少一个原生缩放组合必须实际改变二维区域 scrollLeft\n\nexpect(received).toBe(expected) // Object.is equality\n\nExpected: true\nReceived: false"
+}

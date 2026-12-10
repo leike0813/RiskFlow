@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>简洁视图 · 工程全局看板原型（一次性）</title>
+<!--
+  原型 · 一次性 · 不代表最终设计。
+  问题：简洁视图的工程全局看板应该长什么样？
+  三种形态：A 矩阵（单元×工序状态）、B 待办优先、C 风险态势；用 ?variant=A|B|C 切换。
+  情形：?case=normal|first|failed|denied 切换常态、首次使用、运行中断、权限不足。
+  落点说明：本项目当前不启动开发服务器，设计阶段也不改 apps/web，所以做成独立 HTML，
+  自带页头、范围条与广白合成数据。数据为合成样本，待甲方复核。
+-->
+<style>
+:root { --bg:#f6f7f9; --panel:#fff; --line:#dfe3e8; --text:#1f2933; --muted:#6b7785; --accent:#1d4ed8; --high:#c2410c; --mid:#b45309; --low:#a16207; --ok:#15803d; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; background:var(--bg); color:var(--text); font-size:15px; line-height:1.6; }
+.proto-note { background:#111827; color:#f9fafb; font-size:12px; padding:6px 16px; }
+.proto-note b { color:#fbbf24; }
+.app-header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+.app-header .who { color:var(--muted); font-size:13px; }
+.scope-ribbon { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:8px 16px; background:#eef2ff; border-bottom:1px solid var(--line); font-size:14px; }
+.scope-ribbon .pill { background:#fff; border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
+.scope-ribbon .all { color:var(--accent); font-weight:600; }
+main { padding:16px; max-width:1180px; margin:0 auto 72px; }
+h1 { font-size:20px; margin:0 0 4px; }
+h3 { font-size:15px; margin:4px 0; }
+.sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.card + .card { margin-top:12px; }
+.card h2 { font-size:15px; margin:0 0 8px; }
+.grid { display:grid; gap:12px; }
+.two { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
+.two-wide { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); }
+@media (max-width: 900px) { .two, .two-wide { grid-template-columns: minmax(0,1fr); } }
+table { border-collapse:collapse; width:100%; background:var(--panel); }
+th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; font-size:14px; }
+th { background:#f3f4f6; font-weight:600; }
+.cell { cursor:pointer; }
+.cell:hover { background:#f9fafb; }
+.badge { display:inline-block; border-radius:4px; padding:1px 6px; font-size:12px; border:1px solid; }
+.s-active { color:var(--ok); border-color:#bbf7d0; background:#f0fdf4; }
+.s-todo { color:var(--accent); border-color:#bfdbfe; background:#eff6ff; }
+.s-missing { color:var(--high); border-color:#fed7aa; background:#fff7ed; }
+.s-none { color:var(--muted); border-color:var(--line); background:#f9fafb; }
+.s-empty { color:var(--muted); border-color:var(--line); background:#fff; }
+.s-failed { color:var(--high); border-color:#fecaca; background:#fef2f2; }
+.prio { font-size:12px; color:var(--muted); }
+details { margin-top:6px; }
+summary { cursor:pointer; color:var(--accent); font-size:13px; }
+.evi { font-size:13px; color:var(--muted); background:#f9fafb; border-left:3px solid var(--line); padding:6px 10px; margin-top:6px; }
+.todo-item { border:1px solid var(--line); border-radius:8px; padding:12px 14px; background:var(--panel); }
+.todo-item + .todo-item { margin-top:10px; }
+.btn { display:inline-block; border:1px solid var(--accent); color:var(--accent); background:#fff; border-radius:6px; padding:4px 10px; font-size:13px; cursor:pointer; margin-top:6px; }
+.heat { border-radius:6px; padding:8px 10px; font-size:13px; }
+.heat-high { background:#fee2e2; border:1px solid #fecaca; color:#7f1d1d; }
+.heat-mid { background:#ffedd5; border:1px solid #fed7aa; color:#7c2d12; }
+.heat-low { background:#fef9c3; border:1px solid #fde68a; color:#713f12; }
+.heat-none { background:#f9fafb; border:1px solid var(--line); color:var(--muted); }
+.bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:#eee; margin:6px 0; }
+.bar span { display:block; }
+.seg-high { background:var(--high); } .seg-mid { background:var(--mid); } .seg-low { background:var(--low); }
+.warn { border:1px solid #fed7aa; background:#fff7ed; color:#7c2d12; border-radius:8px; padding:8px 12px; font-size:13px; margin-bottom:12px; }
+.legend { font-size:12px; color:var(--muted); margin:6px 0 0; }
+.switcher { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:8px; align-items:center; background:#111827; color:#fff; border-radius:999px; padding:8px 14px; box-shadow:0 6px 20px rgba(0,0,0,.25); font-size:13px; z-index:10; flex-wrap:wrap; justify-content:center; max-width:94vw; }
+.switcher button { background:#374151; color:#fff; border:0; border-radius:999px; min-width:28px; height:28px; cursor:pointer; font-size:14px; padding:0 8px; }
+.switcher .case { font-size:12px; }
+.switcher .case.on { background:#fbbf24; color:#111827; }
+.switcher .sep { width:1px; height:20px; background:#4b5563; }
+.toast { position:fixed; right:16px; top:72px; background:#111827; color:#fff; padding:8px 12px; border-radius:6px; font-size:13px; display:none; z-index:11; }
+.note { font-size:12px; color:var(--muted); margin-top:14px; }
+</style>
+</head>
+<body>
+<div class='proto-note'><b>原型 · 一次性 · 不代表最终设计</b>　问题：简洁视图的工程全局看板应该长什么样？　数据为合成样本，待甲方复核。</div>
+<header class='app-header'><div><strong>广白区间盾构段</strong>　<span class='who'>工程 · 合成样本</span></div><div class='who'>操作员 · 简洁视图（无模式开关）</div></header>
+<div class='scope-ribbon' id='ribbon'></div>
+<main id='board'></main>
+<div class='toast' id='toast'></div>
+<div class='switcher' id='switcher'></div>
+<script>
+var UNITS = ['下穿铁路段', '始发接收段', '联络通道段'];
+var PROCS = ['盾构掘进', '同步注浆', '二次衬砌'];
+var STATE = {
+  active: { label: '进行中', cls: 's-active' },
+  todo: { label: '待处理', cls: 's-todo' },
+  missing: { label: '缺条件', cls: 's-missing' },
+  none: { label: '未开展', cls: 's-none' },
+  empty: { label: '无结果', cls: 's-empty' },
+  failed: { label: '运行中断', cls: 's-failed' }
+};
+var BASE = {
+  units: UNITS,
+  procs: PROCS,
+  cells: {
+    '下穿铁路段|盾构掘进': { s: 'active', line: '已识别 5 项 · 已评估 3 项 · 1 条预警' },
+    '下穿铁路段|同步注浆': { s: 'missing', line: '缺专项方案，无法启动识别', need: '需要项目管理员补资料' },
+    '下穿铁路段|二次衬砌': { s: 'none', line: '尚未开展' },
+    '始发接收段|盾构掘进': { s: 'todo', line: '已识别 2 项，待评估' },
+    '始发接收段|同步注浆': { s: 'none', line: '尚未开展' },
+    '始发接收段|二次衬砌': { s: 'empty', line: '本次覆盖范围内没有识别出风险' },
+    '联络通道段|盾构掘进': { s: 'missing', line: '缺适用机理', need: '需要项目管理员采用或编制机理' },
+    '联络通道段|同步注浆': { s: 'none', line: '尚未开展' },
+    '联络通道段|二次衬砌': { s: 'none', line: '尚未开展' }
+  },
+  todos: [
+    { t: '补本班实测值', scope: '下穿铁路段 · 盾构掘进', why: '1 项评估只缺本班地表沉降实测值，补齐后可定级', who: '你可以补', next: '附记录或表示暂不清楚', ev: ['指标：地表沉降速率', '取值：本班缺测', '规则：需实测或验收记录', '来源原文：监测日报（资料段 M-12-3）'] },
+    { t: '处置方案待决定', scope: '下穿铁路段 · 盾构掘进', why: '操作员已提交方案，等待项目管理员决定', who: '需要项目管理员决定', next: '查看已提交方案', ev: ['提交时间：今天 09:20', '措施 3 项', '完成条件：连续 3 日沉降速率低于 2 mm/d'] },
+    { t: '新监测到达，可决定是否重评', scope: '下穿铁路段 · 盾构掘进', why: '今日观测与昨日等级不同', who: '你可以决定', next: '发起一次新评估', ev: ['昨日等级：中等', '今日观测：4.2 mm/d（阈值 3.0）', '重评不继承旧分值'] },
+    { t: '缺专项方案', scope: '下穿铁路段 · 同步注浆', why: '没有方案无法启动识别', who: '需要项目管理员补资料', next: '查看缺项', ev: ['缺项：同步注浆专项方案'] }
+  ],
+  recent: [
+    { k: '识别', scope: '下穿铁路段 · 盾构掘进', v: '5 项风险，2 小时前' },
+    { k: '评估', scope: '下穿铁路段 · 盾构掘进', v: '3 项已定级，1 项暂评' },
+    { k: '预警', scope: '下穿铁路段 · 盾构掘进', v: '1 条，地表沉降速率越限' }
+  ],
+  risks: [
+    { scope: '下穿铁路段 · 盾构掘进', high: 1, mid: 2, low: 2, trend: '昨日 3.1 → 今日 4.2 mm/d（阈值 3.0）' },
+    { scope: '始发接收段 · 盾构掘进', high: 0, mid: 1, low: 1, trend: '与上次评估一致' }
+  ],
+  warn: '预警：地表沉降速率越限（下穿铁路段 · 盾构掘进）',
+  empty: '',
+  emptyWho: '',
+  denied: ''
+};
+function model(name) {
+  var m = JSON.parse(JSON.stringify(BASE));
+  if (name === 'first') {
+    m.units = []; m.procs = []; m.cells = {}; m.todos = []; m.recent = []; m.risks = []; m.warn = '';
+    m.empty = '尚未开展：这个工程还没有划分评估单元与工序。';
+    m.emptyWho = '需要项目管理员先划分评估单元与工序。';
+  }
+  if (name === 'failed') {
+    m.cells['下穿铁路段|盾构掘进'] = { s: 'failed', line: '识别运行中断，已完成 3 项', need: '可以重新发起识别' };
+    m.todos.unshift({ t: '识别运行中断', scope: '下穿铁路段 · 盾构掘进', why: '已完成 3 项并已保存，剩余 2 项未完成', who: '你可以继续', next: '重新发起识别', ev: ['已完成部分：3 项风险已保存', '未完成：2 项待识别', '失败原因：模型服务超时，已重试 2 次'] });
+    m.recent[0] = { k: '识别', scope: '下穿铁路段 · 盾构掘进', v: '中断，已完成 3 项' };
+    m.warn = '';
+  }
+  if (name === 'denied') {
+    m.denied = '你没有这个工程的查看权限，需要项目管理员授权后才能看到看板。';
+  }
+  return m;
+}
+function head(title, sub) { return '<h1>' + title + '</h1><div class=sub>' + sub + '</div>'; }
+function deniedBlock(m) {
+  return '<div class=card><span class="badge s-missing">权限不足</span><h3>看不到这个工程的看板</h3><div>' + m.denied + '</div>' +
+    '<div class=prio>下一步：请联系项目管理员授权。这里不显示内部错误码。</div></div>';
+}
+function emptyBlock(m) {
+  return '<div class=card><span class="badge s-none">未开展</span><h3>还没有可看的范围</h3><div>' + m.empty + '</div>' +
+    '<div class=prio>' + m.emptyWho + '</div></div>';
+}
+function todoList(m, limit) {
+  if (!m.todos.length) return '<div class=card><h2>待我处理</h2><div class=prio>暂无需要你处理的事项。</div></div>';
+  var html = '<div class=card><h2>待我处理</h2>';
+  m.todos.slice(0, limit).forEach(function (it) {
+    html += '<div class=todo-item><div class=prio>' + it.scope + '</div><h3>' + it.t + '</h3><div>' + it.why + '</div>' +
+      '<div class=prio>' + it.who + '</div>' +
+      '<button class=btn data-scope="' + it.scope + '">' + it.next + '</button>' +
+      '<details><summary>查看依据</summary><div class=evi>' + it.ev.join('<br>') + '</div></details></div>';
+  });
+  return html + '</div>';
+}
+function recentList(m) {
+  if (!m.recent.length) return '<div class=card><h2>最近结论</h2><div class=prio>还没有识别或评估结论。</div></div>';
+  var html = '<div class=card><h2>最近结论</h2>';
+  m.recent.forEach(function (r) {
+    html += '<div class=prio>' + r.k + ' · ' + r.scope + '</div><div>' + r.v + '</div>';
+  });
+  return html + '</div>';
+}
+function statusSummary(m) {
+  var html = '<div class=card><h2>范围状态</h2><table><thead><tr><th>评估单元</th>';
+  m.procs.forEach(function (p) { html += '<th>' + p + '</th>'; });
+  html += '</tr></thead><tbody>';
+  m.units.forEach(function (u) {
+    html += '<tr><th>' + u + '</th>';
+    m.procs.forEach(function (p) {
+      var c = m.cells[u + '|' + p] || { s: 'none', line: '尚未开展' };
+      html += '<td class=cell data-scope="' + u + ' · ' + p + '"><span class="badge ' + STATE[c.s].cls + '">' + STATE[c.s].label + '</span></td>';
+    });
+    html += '</tr>';
+  });
+  return html + '</tbody></table></div>';
+}
+function variantA(m) {
+  if (m.denied) return deniedBlock(m);
+  var html = head('工程全局看板 · 矩阵', '单元 × 工序的全景。点任一格进入该范围，范围条随之切换。');
+  if (m.empty) {
+    html += emptyBlock(m);
+  } else {
+    html += '<table><thead><tr><th>评估单元</th>';
+    m.procs.forEach(function (p) { html += '<th>' + p + '</th>'; });
+    html += '</tr></thead><tbody>';
+    m.units.forEach(function (u) {
+      html += '<tr><th>' + u + '</th>';
+      m.procs.forEach(function (p) {
+        var c = m.cells[u + '|' + p] || { s: 'none', line: '尚未开展' };
+        html += '<td class=cell data-scope="' + u + ' · ' + p + '"><span class="badge ' + STATE[c.s].cls + '">' + STATE[c.s].label + '</span>' +
+          '<div>' + c.line + '</div>' + (c.need ? '<div class=prio>' + c.need + '</div>' : '') + '</td>';
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+  }
+  html += '<div class="grid two" style="margin-top:12px"><div>' + todoList(m, 3) + '</div><div>' + recentList(m) + '</div></div>';
+  return html;
+}
+function variantB(m) {
+  if (m.denied) return deniedBlock(m);
+  var html = head('工程全局看板 · 待办优先', '先看需要你处理的事，按优先级排；范围状态和最近结论收在下面。');
+  html += todoList(m, 99);
+  if (m.empty) { html += '<div style="margin-top:12px">' + emptyBlock(m) + '</div>'; }
+  else { html += '<div style="margin-top:12px">' + statusSummary(m) + '</div>'; }
+  html += '<div style="margin-top:12px">' + recentList(m) + '</div>';
+  return html;
+}
+function level(r) { if (!r) return 'none'; if (r.high) return 'high'; if (r.mid) return 'mid'; if (r.low) return 'low'; return 'none'; }
+function heatCell(m, u, p) {
+  var key = u + ' · ' + p;
+  var r = null;
+  m.risks.forEach(function (x) { if (x.scope === key) r = x; });
+  var lv = level(r);
+  var text = { high: '较大', mid: '中等', low: '较小', none: '无风险结果' }[lv];
+  var count = r ? (r.high + r.mid + r.low) + ' 项' : '';
+  return '<td class=cell data-scope="' + key + '"><div class="heat heat-' + lv + '"><strong>' + text + '</strong>' + (count ? ' · ' + count : '') + '</div></td>';
+}
+function posture(m) {
+  if (!m.risks.length) return '<div class=card><h2>风险态势</h2><div class=prio>还没有风险结果。</div></div>';
+  var html = '';
+  if (m.warn) html += '<div class=warn>' + m.warn + '</div>';
+  html += '<div class=card><h2>哪里风险最高</h2><table><thead><tr><th>评估单元</th>';
+  m.procs.forEach(function (p) { html += '<th>' + p + '</th>'; });
+  html += '</tr></thead><tbody>';
+  m.units.forEach(function (u) {
+    html += '<tr><th>' + u + '</th>';
+    m.procs.forEach(function (p) { html += heatCell(m, u, p); });
+    html += '</tr>';
+  });
+  html += '</tbody></table><div class=legend>颜色表示该范围内已定级的最高风险等级；未评估的范围不显示等级。</div></div>';
+  html += '<div class=card><h2>今天有没有变化</h2>';
+  m.risks.forEach(function (r) {
+    var total = r.high + r.mid + r.low || 1;
+    html += '<div class=prio>' + r.scope + '</div><div>' + r.trend + '</div>' +
+      '<div class=bar><span class=seg-high style="width:' + (r.high / total * 100) + '%"></span>' +
+      '<span class=seg-mid style="width:' + (r.mid / total * 100) + '%"></span>' +
+      '<span class=seg-low style="width:' + (r.low / total * 100) + '%"></span></div>' +
+      '<details><summary>查看依据</summary><div class=evi>较大 ' + r.high + ' 项 · 中等 ' + r.mid + ' 项 · 较小 ' + r.low + ' 项<br>等级来自已冻结的评估记录；未评估项不计入。</div></details>';
+  });
+  return html + '</div>';
+}
+function variantC(m) {
+  if (m.denied) return deniedBlock(m);
+  var html = head('工程全局看板 · 风险态势', '先看哪里风险最高、今天有没有变化；待办在右侧。');
+  if (m.empty) html += emptyBlock(m);
+  html += '<div class="grid two-wide"><div>' + posture(m) + '</div><div>' + todoList(m, 3) + '</div></div>';
+  return html;
+}
+var VARIANTS = [
+  { key: 'A', name: '矩阵', render: variantA },
+  { key: 'B', name: '待办优先', render: variantB },
+  { key: 'C', name: '风险态势', render: variantC }
+];
+var CASES = [
+  { key: 'normal', name: '常态' },
+  { key: 'first', name: '首次使用' },
+  { key: 'failed', name: '运行中断' },
+  { key: 'denied', name: '权限不足' }
+];
+function params() {
+  var q = new URLSearchParams(window.location.search);
+  return { variant: q.get('variant') || 'A', case: q.get('case') || 'normal' };
+}
+function setParam(name, value) {
+  var q = new URLSearchParams(window.location.search);
+  q.set(name, value);
+  window.history.replaceState(null, '', window.location.pathname + '?' + q.toString());
+  render();
+}
+function currentVariant(key) {
+  for (var i = 0; i < VARIANTS.length; i++) { if (VARIANTS[i].key === key) return i; }
+  return 0;
+}
+function renderRibbon(p, m) {
+  var el = document.getElementById('ribbon');
+  var scope = window.__scope;
+  var unit = scope ? scope.split(' · ')[0] : '未选择评估单元';
+  var proc = scope ? scope.split(' · ')[1] : '未选择工序';
+  el.innerHTML = '<span class=pill>工程：广白区间盾构段</span><span class=pill>' + unit + '</span><span class=pill>' + proc + '</span>' +
+    (scope ? '' : '<span class=all>全部范围（只读）</span>');
+}
+function renderSwitcher(p) {
+  var el = document.getElementById('switcher');
+  var v = VARIANTS[currentVariant(p.variant)];
+  var html = '<button id=prev aria-label=上一个形态>‹</button><span>' + v.key + '（' + v.name + '）</span><button id=next aria-label=下一个形态>›</button><span class=sep></span>';
+  CASES.forEach(function (c) {
+    html += '<button class="case' + (c.key === p.case ? ' on' : '') + '" data-case="' + c.key + '">' + c.name + '</button>';
+  });
+  el.innerHTML = html;
+  document.getElementById('prev').onclick = function () { step(-1); };
+  document.getElementById('next').onclick = function () { step(1); };
+  var btns = el.querySelectorAll('.case');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].onclick = function (e) { setParam('case', e.target.getAttribute('data-case')); };
+  }
+}
+function step(d) {
+  var p = params();
+  var i = currentVariant(p.variant);
+  var next = VARIANTS[(i + d + VARIANTS.length) % VARIANTS.length];
+  setParam('variant', next.key);
+}
+function toast(text) {
+  var el = document.getElementById('toast');
+  el.textContent = text;
+  el.style.display = 'block';
+  window.clearTimeout(window.__toastTimer);
+  window.__toastTimer = window.setTimeout(function () { el.style.display = 'none'; }, 2600);
+}
+function render() {
+  var p = params();
+  var m = model(p.case);
+  var v = VARIANTS[currentVariant(p.variant)];
+  renderRibbon(p, m);
+  document.getElementById('board').innerHTML = v.render(m) +
+    '<div class=note>原型只读：不发起任何写操作。点任意范围或按钮只演示范围条切换。</div>';
+  renderSwitcher(p);
+  var cells = document.querySelectorAll('[data-scope]');
+  for (var i = 0; i < cells.length; i++) {
+    cells[i].onclick = function (e) {
+      var s = e.currentTarget.getAttribute('data-scope');
+      window.__scope = s;
+      render();
+      toast('已进入范围：' + s + '（原型不实现业务页）');
+    };
+  }
+}
+document.addEventListener('keydown', function (e) {
+  var t = e.target;
+  var tag = t && t.tagName ? t.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || (t && t.isContentEditable)) return;
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+});
+window.addEventListener('popstate', render);
+render();
+</script>
+</body>
+</html>

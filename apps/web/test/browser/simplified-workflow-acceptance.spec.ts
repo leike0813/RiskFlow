@@ -9,6 +9,8 @@
  * 启动；任何一步失败都计为失败，不 skip、不以静态检查替代。断言只落在可观察行为与
  * 结构化字段（语义钩子、精确引用、请求计数），不断言完整文案、字段顺序或 CSS 类名。
  *
+ * S09 接线后，范围条用例按真实选项取证：两个范围选择器提供既有读面返回的评估单元与
+ * 本次工序选项，经范围条选择写回地址栏；单元页动作与范围深链仍然有效。
  * 合成数据标注：合成样本，待甲方复核。
  */
 import { expect, test } from "@playwright/test";
@@ -160,9 +162,7 @@ const readUnitRefs = async (page) => {
   return [...new Set(refs)];
 };
 
-test("范围条是业务范围的唯一常驻入口：单元页写入写回地址栏、路径不变、深链可恢复", async ({
-  page,
-}) => {
+test("范围条提供既有读面的真实选项，选择写回地址栏、路径不变、深链可恢复", async ({ page }) => {
   test.setTimeout(180_000);
   const commands = trackCommands(page);
   await login(page, server.operatorLogin, withProject("/scope"));
@@ -177,23 +177,59 @@ test("范围条是业务范围的唯一常驻入口：单元页写入写回地�
   expect(await selects.nth(1).inputValue()).toBe("");
   expect(await selects.nth(2).inputValue()).toBe("");
 
-  // 评估单元的界面写入口是单元页的「设为当前范围」：范围条在生产宿主没有单元选项。
+  // 选项值按范围条自己的表达给出（评估单元为「实体:版本」），地址栏按 context.ts 的
+  // 「实体@版本」表达：两者是同一份精确引用，只是分隔符不同。
+  const optionValues = async (index) =>
+    selects
+      .nth(index)
+      .locator("option")
+      .evaluateAll((options) =>
+        options.map((option) => option.getAttribute("value") ?? "").filter((value) => value !== ""),
+      );
+  const toUrlScopeRef = (optionValue) => {
+    const separator = optionValue.lastIndexOf(":");
+    return `${optionValue.slice(0, separator)}@${optionValue.slice(separator + 1)}`;
+  };
+  const toRibbonValue = (scopeRef) => {
+    const separator = scopeRef.lastIndexOf("@");
+    return `${scopeRef.slice(0, separator)}:${scopeRef.slice(separator + 1)}`;
+  };
+
+  // 接线后两个范围选择器提供既有读面返回的真实选项：评估单元取工程上下文读，
+  // 本次工序取当前发布集合的工序模型节点；未选择时仍为空值。
+  await expect.poll(async () => (await optionValues(1)).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await optionValues(2)).length).toBeGreaterThan(0);
+  const [unitOption] = await optionValues(1);
+  const [nodeOption] = await optionValues(2);
+
+  // 经范围条选择本次工序：写回地址栏、路径不变。
+  const before = new URL(page.url());
+  await selects.nth(2).selectOption(nodeOption);
+  await expect.poll(() => new URL(page.url()).searchParams.get("processNode")).toBe(nodeOption);
+  expect(new URL(page.url()).pathname).toBe(before.pathname);
+
+  // 经范围条选择评估单元：写回地址栏、路径不变，换单元即清掉本次工序。
+  await selects.nth(1).selectOption(unitOption);
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("scopeRef"))
+    .toBe(toUrlScopeRef(unitOption));
+  expect(new URL(page.url()).pathname).toBe(before.pathname);
+  expect(new URL(page.url()).searchParams.has("processNode")).toBe(false);
+  await expect.poll(() => selects.nth(1).inputValue()).toBe(unitOption);
+
+  // 单元页的「设为当前范围」仍是页面级写入口：经统一上下文动作写入，路径不变。
   const units = page.locator('[data-unit-list="true"] li[data-unit-scope]');
   await expect(units.first()).toBeVisible({ timeout: 60_000 });
   const unitId = await units.first().getAttribute("data-unit-scope");
-  const before = new URL(page.url());
   await units.first().locator('[data-unit-action="set-current-scope"]').click();
-
   await expect.poll(() => new URL(page.url()).searchParams.get("scopeRef")).not.toBeNull();
   const after = new URL(page.url());
   expect(after.pathname).toBe(before.pathname);
   const scopeRef = after.searchParams.get("scopeRef");
   expect(scopeRef?.split("@")[0]).toBe(unitId);
-  // 换评估单元即换本次工序：旧工序不得留在地址栏。
   expect(after.searchParams.has("processNode")).toBe(false);
-  await expect.poll(() => selects.nth(1).inputValue()).toBe(scopeRef);
 
-  // 本次工序只能经范围深链进入；深链必须恢复同一范围三元组。
+  // 范围深链必须恢复同一范围三元组：范围条按自己的选项值表达同一引用。
   const nodeId = await page
     .locator("[data-process-model-node]")
     .first()
@@ -206,7 +242,9 @@ test("范围条是业务范围的唯一常驻入口：单元页写入写回地�
   );
   const ribbonAfter = page.locator('[data-scope-ribbon="true"]');
   await expect(ribbonAfter).toBeVisible();
-  await expect.poll(() => ribbonAfter.locator("select").nth(1).inputValue()).toBe(scopeRef);
+  await expect
+    .poll(() => ribbonAfter.locator("select").nth(1).inputValue())
+    .toBe(toRibbonValue(scopeRef));
   await expect.poll(() => ribbonAfter.locator("select").nth(2).inputValue()).toBe(nodeId);
 
   // 范围写入与深链恢复都不产生任何领域写命令。

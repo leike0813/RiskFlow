@@ -31,7 +31,8 @@ import { SessionProvider } from "./api/session.js";
 import { SESSION_REQUIRED_EVENT } from "./api/sessionEvents.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
 import { EvidenceProvider } from "./components/EvidenceDrawer.js";
-import { App } from "./app/App.js";
+import { App, type AppPropsV1 } from "./app/App.js";
+import { useScopeRibbonOptions } from "./app/scopeOptions.js";
 import type { WebRouteResolutionV1 } from "./app/routes.js";
 import { createBusinessRouteRegistryV1 } from "./app/business-routes.js";
 import {
@@ -136,6 +137,24 @@ type ProjectCapabilitiesV1 =
   | { readonly kind: "failed"; readonly error: SafeHttpErrorV1 };
 
 const NO_PROJECT_CAPABILITIES_V1: ProjectCapabilitiesV1 = Object.freeze({ kind: "unavailable" });
+
+/**
+ * 范围条两个选择器的选项来源（S09 D-03）。
+ *
+ * 选项只来自既有读面：评估单元取工程上下文读，本次工序取当前发布集合的工序模型发布正文。
+ * 读取未就绪或失败时选项为空，范围条沿用上下文当前值兜底；这里不改 `App`、`AppShell`
+ * 与 `ScopeRibbon` 的 props 契约，也不新增界面状态。
+ */
+const AppWithScopeOptions = (props: AppPropsV1): ReactNode => {
+  const { spatialScopeOptions, processNodeOptions } = useScopeRibbonOptions();
+  return (
+    <App
+      {...props}
+      spatialScopeOptions={spatialScopeOptions}
+      processNodeOptions={processNodeOptions}
+    />
+  );
+};
 
 const AppRoot = (): ReactNode => {
   const { pathname, search } = useLocation();
@@ -485,7 +504,7 @@ const AppRoot = (): ReactNode => {
               capabilities.kind === "ready" && capabilities.capabilities.includes("agent-task.read")
             }
           >
-            <App
+            <AppWithScopeOptions
               session={session}
               context={webContext}
               registry={registry}

@@ -1,5 +1,5 @@
 /** C36 跨页面真实浏览器验收：生产构建 + 真实 HTTP/授权/投影接缝，不使用 Mock 或跳过断言。 */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { startQualityBrowserServer } from "./server.mjs";
 
@@ -48,21 +48,9 @@ const revisionFor = (projectId: string): string => {
   return `revision=${encodeURIComponent(`${revision.entityId}@${revision.versionId}`)}`;
 };
 
-const openDetails = async (details: Locator): Promise<void> => {
-  if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
-    await details.locator("summary").click();
-  }
-  await expect(details).toHaveAttribute("open", "");
-};
-
-const openProjectContext = async (page: Page) => {
-  const menu = page.locator(".app-engineering-menu");
-  await openDetails(menu);
-  return menu.locator('div[aria-label="工程上下文"] select').first();
-};
-
 const selectProject = async (page: Page): Promise<void> => {
-  const selector = await openProjectContext(page);
+  // 工程切换由常驻范围条承担；顶栏工程菜单现在只承载资料来源声明。
+  const selector = page.locator('[data-scope-ribbon="true"] select').first();
   await selector.selectOption(server.projectId);
   await expect(selector).toHaveValue(server.projectId);
 };
@@ -478,7 +466,7 @@ test("键盘可达与安全失败", async ({ page }) => {
     const focused = await page.evaluate(() => ({
       tag: globalThis.document.activeElement?.tagName ?? "",
       inNavigationOrContext:
-        globalThis.document.activeElement?.closest('nav, div[aria-label="工程上下文"]') !== null,
+        globalThis.document.activeElement?.closest('nav, [data-scope-ribbon="true"]') !== null,
     }));
     expect(focused.tag).not.toBe("BODY");
     expect(focused.inNavigationOrContext || focused.tag !== "").toBe(true);

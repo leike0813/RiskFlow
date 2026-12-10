@@ -63,11 +63,8 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
 };
 
 const selectProject = async (page) => {
-  const menu = page.locator(".app-engineering-menu");
-  if (!(await menu.evaluate((node) => node.hasAttribute("open")))) {
-    await menu.locator("summary").click();
-  }
-  const selector = menu.locator('div[aria-label="工程上下文"] select').first();
+  // 工程切换由常驻范围条承担；顶栏工程菜单现在只承载资料来源声明。
+  const selector = page.locator('[data-scope-ribbon="true"] select').first();
   await selector.selectOption(server.projectId);
   await expect(selector).toHaveValue(server.projectId);
 };

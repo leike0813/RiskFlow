@@ -186,7 +186,9 @@ test("完成态运行详情呈现阶段、覆盖、合并组与结果汇总，�
   );
   await expect(page.getByRole("heading", { name: "阶段推进", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "失败环节" })).toBeVisible();
-  await expect(page.getByText("变径空间扩挖", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.locator("main").getByText("变径空间扩挖", { exact: true }).first(),
+  ).toBeVisible();
   // 合并组与验收路由：自动验收 + 人工复核验收 + 拒收。
   await expect(page.getByRole("heading", { name: "验收结果", exact: true })).toBeVisible();
   await expect(page.getByText("自动验收", { exact: true })).toBeVisible();
@@ -397,7 +399,7 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   await expect(
     page.locator(".rdp-fields").getByText("工序节点", { exact: true }).first(),
   ).toBeVisible();
-  await expect(page.getByText("变径空间扩挖").first()).toBeVisible();
+  await expect(page.locator("main").getByText("变径空间扩挖").first()).toBeVisible();
   await expect(
     page.locator(".rdp-fields").getByText("过挖导致地表沉降超限", { exact: true }),
   ).toBeVisible();

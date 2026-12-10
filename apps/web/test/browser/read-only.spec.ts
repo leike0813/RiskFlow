@@ -125,16 +125,10 @@ const revealIdentifier = async (root, entityId, timeout = 60_000) => {
 };
 
 const selectProject = async (page) => {
-  // 工程上下文默认收在顶栏详情里；从当前成员目录选择已获授权的工程。
-  const menu = page.locator(".app-engineering-menu");
-  await openDetails(menu);
-  const selector = menu.locator('div[aria-label="工程上下文"] select').first();
+  // 工程切换由常驻范围条承担；从当前成员目录选择已获授权的工程。
+  const selector = page.locator('[data-scope-ribbon="true"] select').first();
   await selector.selectOption(server.projectId);
   await expect(selector).toHaveValue(server.projectId);
-  if (await menu.evaluate((node) => node.hasAttribute("open"))) {
-    await menu.locator("summary").click();
-  }
-  await expect(menu).not.toHaveAttribute("open", "");
 };
 
 const expectProjectOverview = async (page) => {
@@ -171,8 +165,8 @@ test("工程概览呈现真实上下文、适用性三维与发布集合", async
   await revealIdentifier(content, server.projectId);
   await expect(page.getByText("变径盾构法")).toBeVisible();
   await expect(page.getByText("富水软弱地层")).toBeVisible();
-  await expect(page.getByText("变径空间扩挖").first()).toBeVisible();
-  await expect(page.getByText("站隧一体化试验区段").first()).toBeVisible();
+  await expect(content.getByText("变径空间扩挖").first()).toBeVisible();
+  await expect(content.getByText("站隧一体化试验区段").first()).toBeVisible();
   await expect(content.getByRole("heading", { name: "知识版本", exact: true })).toBeVisible();
   await expect(page.getByText("风险矩阵").first()).toBeVisible();
 });
@@ -392,7 +386,9 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   // 工序模型治理：与识别业务只读视图共享同一份已解析模型内容。
   await page.goto(`${server.origin}/knowledge/process-model?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "工序模型治理", level: 1 })).toBeVisible();
-  await expect(page.getByText("变径空间扩挖", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.locator("main").getByText("变径空间扩挖", { exact: true }).first(),
+  ).toBeVisible();
   await revealIdentifier(page, "PN-EXPAND-02");
 });
 

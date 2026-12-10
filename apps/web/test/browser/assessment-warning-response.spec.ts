@@ -39,9 +39,9 @@ const C34_ROUTES = [
   { key: "P-WR-03", path: "/warnings/tasks" },
 ];
 
-/** 宿主上下文栏里的工程下拉取值：这是工程切换的真实可观察面。 */
+/** 范围条里的工程下拉取值：这是工程切换的真实可观察面。 */
 const selectedProjectValue = (page) =>
-  page.locator('div[aria-label="工程上下文"] select').first().inputValue();
+  page.locator('[data-scope-ribbon="true"] select').first().inputValue();
 // inputValue() 是异步的：不 await 会把 Promise 当成取值断言，等于什么都没验。
 const expectSelectedProject = (page, expected) =>
   expect.poll(() => selectedProjectValue(page), { timeout: 20_000 }).toBe(expected);
@@ -2853,8 +2853,7 @@ test("切工程清除旧修订并丢弃旧总览迟到响应", async ({ page }) 
   await page.reload();
   await capturedResponse;
   // 先经真实工程控件取消选择，验证切换时旧修订清理；其它工程仍由真实读权限判定。
-  const menu = await openEngineeringMenu(page);
-  await menu.locator("select").first().selectOption("");
+  await page.locator('[data-scope-ribbon="true"] select').first().selectOption("");
   await expect.poll(() => new URL(page.url()).searchParams.has("revision")).toBe(false);
   await switchProject(page, "demo-switched-project");
   // 工程选择和 URL 清理由 React 导航异步收口；等稳定结果，旧响应仍不得复活内容。

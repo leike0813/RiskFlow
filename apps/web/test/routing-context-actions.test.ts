@@ -47,7 +47,7 @@ import {
 import { chainageMeters } from "../src/pages/scope/SpatialScopeUnits.js";
 import { currentSpatialRevisionByScope } from "../src/api/engineeringWorkspace.js";
 
-it("当前业务区段按精确修订与生效时点选取，同名区段保留独立引用", () => {
+it("当前业务区段按修订链选取，已登记修订不因生效期落在未来而缺席", () => {
   const ref = (entityId: string, versionId: string) => ({
     kind: "spatial-scope" as const,
     reference: { entityId, versionId },
@@ -71,13 +71,11 @@ it("当前业务区段按精确修订与生效时点选取，同名区段保留�
       validTo: "2026-02-01T00:00:00Z",
     },
   };
-  const revisions = [revised, other, first];
-  const january = currentSpatialRevisionByScope(revisions, Date.parse("2026-01-15T00:00:00Z"));
-  expect(january.get("a")).toEqual(first);
-  expect(january.get("b")).toEqual(other);
-  const february = currentSpatialRevisionByScope(revisions, Date.parse("2026-02-01T00:00:00Z"));
-  expect(february.get("a")).toEqual(revised);
-  expect(february.has("b")).toBe(false);
+  const current = currentSpatialRevisionByScope([revised, other, first]);
+  // 修订链最新即当前：a 的后继取代前驱，b 保留独立引用；生效期不参与判定。
+  expect(current.get("a")).toEqual(revised);
+  expect(current.get("b")).toEqual(other);
+  expect(current.size).toBe(2);
 });
 
 describe("冻结触发事实的可读说明", () => {

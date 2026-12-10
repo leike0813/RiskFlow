@@ -111,6 +111,9 @@
   --bp-wide: 90rem;
   /* S01 D-11：窄宽自动折叠阈值；与 shell/AppShell.tsx 的 matchMedia 字面量同值。 */
   --bp-nav-collapse: 1180px;
+  /* 停靠区窄宽自动收起阈值：紧凑导航 48px + 停靠区 22rem 之外，主区至少留 480px；
+     与 shell/AppShell.tsx 的 matchMedia 字面量同值。 */
+  --bp-dock-collapse: 880px;
 
   /* 框架尺寸目标值：供后续壳层 change 消费，本 change 不据此切换现有导航结构 */
   --nav-width: 152px;

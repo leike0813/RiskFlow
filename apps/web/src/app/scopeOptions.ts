@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import { useEngineering, usePageQuery } from "../api/engineering.js";
+import { useSession } from "../api/session.js";
 import {
   readCurrentReleaseSet,
   readKnowledgeRelease,
@@ -93,7 +94,24 @@ export interface ScopeRibbonOptionsV1 {
  */
 export const useScopeRibbonOptions = (): ScopeRibbonOptionsV1 => {
   const engineering = useEngineering();
-  const processModel = usePageQuery(readProcessModelRelease, []);
+  const session = useSession();
+  // 只有正式会话才允许发起业务读：会话建立前发出的读取必然鉴权失败，失败后按既有
+  // 收敛规则变成空选项，且不会随登录重试。会话键并入依赖，登录、登出与换账号即重取。
+  const authenticated = session.state.kind === "authenticated";
+  const sessionKey =
+    session.state.kind === "authenticated"
+      ? [
+          session.state.metadata.sessionRef.entityId,
+          session.state.metadata.sessionRef.versionId,
+          session.state.metadata.accountRef.entityId,
+          session.state.metadata.accountRef.versionId,
+        ].join("@")
+      : null;
+  const processModel = usePageQuery<GovernanceReleaseView | null>(
+    (projectId, signal) =>
+      authenticated ? readProcessModelRelease(projectId, signal) : Promise.resolve(null),
+    [sessionKey],
+  );
   const spatialScopeOptions = useMemo(
     () =>
       spatialScopeOptionsFrom(engineering.state.kind === "ready" ? engineering.state.value : null),

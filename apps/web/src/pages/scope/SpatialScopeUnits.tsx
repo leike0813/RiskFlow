@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
@@ -7,7 +7,12 @@ import { PageStateView } from "../../components/PageStateView";
 import { StatusTag } from "../../components/StatusTag";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { clientError } from "../../api/client";
-import { useEngineering, usePageQuery, useProjectPath } from "../../api/engineering";
+import {
+  useEngineering,
+  usePageQuery,
+  useProjectPath,
+  type PageState,
+} from "../../api/engineering";
 import {
   currentSpatialRevisionByScope,
   listEngineeringWorkspaceSpatialRevisions,
@@ -287,6 +292,8 @@ export function SpatialScopeUnits({
   const dispatchScopeAction = useScopeAction();
   const confirmationScope = useProjectConfirmationScope();
   const historicalProject = projectRevisionId !== null;
+  const navigate = useNavigate();
+  const projectPath = useProjectPath();
 
   const projectRead = usePageQuery<EngineeringWorkspaceContextView>(
     (id, signal) =>
@@ -325,6 +332,17 @@ export function SpatialScopeUnits({
     [projectId, currentProject?.projectRevisionRef.reference.versionId],
   );
 
+  // 空间修订读的失败必须与「当前工程修订下没有区段业务修订」区分：工程上下文未就绪时
+  // 目录读还没有真实结果，按工程上下文读的状态呈现，不静默当成没有修订。
+  const spatialState: PageState<readonly SpatialBusinessRevisionView[]> =
+    projectRead.state.kind === "ready"
+      ? spatialRevisions.state
+      : projectRead.state.kind === "error" ||
+          projectRead.state.kind === "forbidden" ||
+          projectRead.state.kind === "unavailable"
+        ? projectRead.state
+        : { kind: "loading", previous: null };
+
   const revisions = spatialRevisions.state.kind === "ready" ? spatialRevisions.state.value : [];
   const authorized = scopes.state.kind === "ready" ? scopes.state.value : [];
   const businessScopes = currentSpatialRevisionByScope(revisions);
@@ -340,6 +358,13 @@ export function SpatialScopeUnits({
   const setCurrentScope = (entityId: string, versionId: string): void => {
     if (versionId === "") return;
     dispatchScopeAction(currentScopeActionV1(entityId, versionId));
+  };
+
+  // 追加成功后跟随服务端当前修订：地址钉住的版本此时已成历史，页面不得继续按它维护。
+  const followAppendedRevision = (): void => {
+    spatialRevisions.retry();
+    if (scopeId === null || scopeVersionId === null) return;
+    navigate(projectPath(`/scope?scope=${encodeURIComponent(scopeId)}`));
   };
 
   // 同名单元靠工点、里程与业务版本区分：父范围选项沿既有精确标签。
@@ -362,14 +387,27 @@ export function SpatialScopeUnits({
             {() => null}
           </PageStateView>
         ) : null}
-        {units.length === 0 ? (
-          <p className="pjwf-note">当前工程尚无评估单元。</p>
+        {spatialState.kind === "ready" || spatialState.kind === "empty" ? (
+          units.length === 0 ? (
+            <p className="pjwf-note">当前工程尚无评估单元。</p>
+          ) : (
+            <ul className="sou-unit-list" data-unit-list="true">
+              {units.map((unit) => (
+                <UnitCard key={unit.scopeId} unit={unit} onSetCurrentScope={setCurrentScope} />
+              ))}
+            </ul>
+          )
         ) : (
-          <ul className="sou-unit-list" data-unit-list="true">
-            {units.map((unit) => (
-              <UnitCard key={unit.scopeId} unit={unit} onSetCurrentScope={setCurrentScope} />
-            ))}
-          </ul>
+          <PageStateView
+            state={spatialState}
+            title="区段业务修订"
+            onRetry={() => {
+              projectRead.retry();
+              spatialRevisions.retry();
+            }}
+          >
+            {() => null}
+          </PageStateView>
         )}
         <WorkspacePageMore
           nextCursor={spatialRevisions.nextCursor}
@@ -403,6 +441,7 @@ export function SpatialScopeUnits({
             scopeLabel={scopeLabel}
             pinnedProject={historicalProject}
             confirmationScope={confirmationScope}
+            onAppended={followAppendedRevision}
           />
         </Card>
       )}
@@ -420,6 +459,7 @@ function SpatialRevision({
   scopeLabel,
   pinnedProject,
   confirmationScope,
+  onAppended,
 }: {
   readonly projectId: string;
   readonly scopeId: string;
@@ -430,6 +470,7 @@ function SpatialRevision({
   readonly scopeLabel: (scopeId: string) => string;
   readonly pinnedProject: boolean;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
+  readonly onAppended: () => void;
 }) {
   const spatialRead = usePageQuery<EngineeringWorkspaceContextView>(
     async (id, signal) => {
@@ -916,7 +957,10 @@ function SpatialRevision({
               await sendEngineeringWorkspaceRevision(frozen.request);
               return { kind: "command-result", result: { kind: "engineering-workspace" } };
             }}
-            onSucceeded={() => spatialRead.retry()}
+            onSucceeded={() => {
+              spatialRead.retry();
+              onAppended();
+            }}
           />
         </>
       )}

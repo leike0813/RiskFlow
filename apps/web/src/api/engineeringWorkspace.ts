@@ -54,7 +54,7 @@ export type SpatialBusinessRevisionView = SpatialBusinessRevisionV1 & {
 };
 type SpatialRevisionChainFacts = Pick<
   SpatialBusinessRevisionView,
-  "spatialScopeRef" | "previousRevisionRef" | "effectivePeriod"
+  "spatialScopeRef" | "previousRevisionRef"
 >;
 export interface EngineeringWorkspaceContextView {
   readonly projectId: string;
@@ -84,25 +84,24 @@ const workspaceRefKey = (ref: KindRefView): string =>
 export const spatialRevisionKey = (revision: SpatialRevisionChainFacts): string =>
   workspaceRefKey(revision.spatialScopeRef);
 
-/** 输入为同一工程修订的分页前缀；在生效区间内按修订链选择同一区段的业务版本。 */
+/**
+ * 输入为同一工程修订的分页前缀；按修订链选择同一区段的当前业务版本。
+ *
+ * 「当前」与 `readCurrentSpatialRevision` 同口径：取未被后继 `previousRevisionRef` 引用的
+ * 最新版本，不按客户端时钟的生效区间过滤——已登记的修订不会因为生效期落在未来而被判为不存在。
+ */
 export const currentSpatialRevisionByScope = <T extends SpatialRevisionChainFacts>(
   revisions: readonly T[],
-  at = Date.now(),
 ): ReadonlyMap<string, T> => {
-  const effective = revisions.filter(
-    ({ effectivePeriod }) =>
-      Date.parse(effectivePeriod.validFrom) <= at &&
-      (effectivePeriod.validTo === undefined || at < Date.parse(effectivePeriod.validTo)),
-  );
   const previousRevisions = new Set(
-    effective.flatMap((revision) =>
+    revisions.flatMap((revision) =>
       revision.previousRevisionRef === undefined
         ? []
         : [workspaceRefKey(revision.previousRevisionRef)],
     ),
   );
   const current = new Map<string, T>();
-  for (const revision of effective) {
+  for (const revision of revisions) {
     const scopeId = revision.spatialScopeRef.reference.entityId;
     if (!previousRevisions.has(spatialRevisionKey(revision)) && !current.has(scopeId))
       current.set(scopeId, revision);

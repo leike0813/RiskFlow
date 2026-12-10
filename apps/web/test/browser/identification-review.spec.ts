@@ -357,8 +357,25 @@ test("识别批次按本次与历史分组，依据抽屉只呈现定位摘要",
 
   // 批次选择是页面局部状态：不写 URL，范围条状态不变。
   const before = page.url();
-  await historyBatch.first().click();
-  await expect(historyBatch.first()).toHaveAttribute("data-batch-active", "true");
+  // 批次归属由读面给出：历史组首条不保证持有已验收记录，按精确批次引用选择。
+  const recordBatch = page.locator(
+    `[data-batch-group="history"] [data-batch-ref="workflow-run:${ids().completedRunId}@${ids().completedRunVersionId}"]`,
+  );
+  const emptyBatch = page.locator(
+    `[data-batch-group="history"] [data-batch-ref^="workflow-run:${ids().waitingRunId}@"]`,
+  );
+  await expect(recordBatch).toHaveCount(1);
+  await expect(emptyBatch).toHaveCount(1);
+
+  // 无已验收记录的批次如实呈现空态：不冒充有记录，也不落到失败态。
+  await emptyBatch.click();
+  await expect(emptyBatch).toHaveAttribute("data-batch-active", "true");
+  await expect(page.locator('.records-dim, [data-page-state="empty"]').first()).toBeVisible();
+  await expect(page.locator('[data-risk-card="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-page-state="error"]')).toHaveCount(0);
+
+  await recordBatch.click();
+  await expect(recordBatch).toHaveAttribute("data-batch-active", "true");
   await expect.poll(() => page.url()).toBe(before);
   await expect(page.locator('[data-scope-reading="true"]')).toBeVisible();
 
@@ -370,7 +387,17 @@ test("识别批次按本次与历史分组，依据抽屉只呈现定位摘要",
   await drawer.locator('[data-evidence-link="true"]').first().click();
   const excerpt = page.locator('[data-drawer="excerpt"]');
   await expect(excerpt).toBeVisible();
-  const locatingFields = ["segment-id", "name", "heading-path", "source-version", "source-link"];
+  // 证据定位读落定后再核对字段集：加载占位不是定位字段，不能在读途中采集。
+  await expect(excerpt.locator('[data-evidence-field="loading"]')).toHaveCount(0);
+  // 规格要求的定位摘要含「引用该证据的业务对象」；其余字段仍必须是定位字段，段正文原文不得出现。
+  const locatingFields = [
+    "segment-id",
+    "name",
+    "heading-path",
+    "source-version",
+    "source-link",
+    "referenced-by",
+  ];
   const fields = await excerpt
     .locator("[data-evidence-field]")
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-evidence-field") ?? ""));
@@ -1016,6 +1043,8 @@ test("旧复核根永久解析到总览待办页签，审计与追溯不被根�
 
 test("旧证据追溯地址：无主体到风险列表；带主体解析到精确风险详情追溯", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification/records"));
+  // 页签内追溯只在简洁视图呈现：完整视图由同屏检查器承载同一条链，地址本身不变。
+  await page.getByRole("button", { name: "简洁视图", exact: true }).click();
   // 无主体：只到同工程风险列表，不猜测任何记录。
   // CH-9：`/review/trace` 不再随旧复核前缀解析，追溯的规范地址是 `/review-audit/trace`。
   await gotoSpa(page, withProject("/review-audit/trace"));
@@ -1030,6 +1059,8 @@ test("旧证据追溯地址：无主体到风险列表；带主体解析到精�
   await page.waitForURL(/\/identification\/records\//);
   await expect(page).toHaveURL((url) => url.searchParams.get("tab") === "trace");
   await expect(page).toHaveURL((url) => url.searchParams.get("version") !== null);
+  // 简洁视图下页签内追溯入口在位：模式前提成立后再核对链事实。
+  await expect(page.locator(".rdp-tabs").getByRole("tab", { name: "追溯链" })).toBeVisible();
   // trace-chain 投影正向闭合（D7）：1–5 号节点（资料段→工序→机理→记录→评估记录）呈现
   // 真实引用；trace-chain 归档语义只返回主体相邻边，6–8 号节点按投影缺席事实如实呈现。
   const intro = page.locator(".et-intro", { hasText: "按资料证据、工序、风险、评估与处置" });
@@ -1232,6 +1263,8 @@ test("同主体超过50条真实链边完整分页，后页失败不展示残缺
     const recordId = fixture.identification.recordAutoId;
     const recordPath = `/identification/records/${encodeURIComponent(recordId)}?project=${fixture.projectId}&version=1`;
     await login(page, fixture.operatorLogin, recordPath, fixture);
+    // 页签内追溯只在简洁视图呈现：完整视图由同屏检查器承载同一条链，地址本身不变。
+    await page.getByRole("button", { name: "简洁视图", exact: true }).click();
     for (const surface of ["trace", "graph"]) {
       let failContinuation = true;
       const pages = [];

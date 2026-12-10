@@ -16,8 +16,10 @@ import {
 const governanceGroupPaths = async (page, groupId) =>
   page
     .locator(`[data-governance-group="${groupId}"] a`)
-    .evaluateAll((nodes) =>
-      nodes.map((node) => new URL(node.getAttribute("href") ?? "", server.origin).pathname).sort(),
+    .evaluateAll(
+      (nodes, origin) =>
+        nodes.map((node) => new URL(node.getAttribute("href") ?? "", origin).pathname).sort(),
+      server.origin,
     );
 
 /** 分组事实源给出的组内入口地址。 */

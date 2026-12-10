@@ -24,6 +24,8 @@ test.beforeAll(async () => {
   server = await startBusinessBrowserServer({
     dashboardAcceptance: true,
     searchDockAcceptance: true,
+    // 迟到响应用例需要两个不同的评估单元才能验证范围切换。
+    secondUnitAcceptance: true,
   });
 }, 600_000);
 
@@ -94,6 +96,82 @@ const pendingCatalogScopeId = (request) => {
   const payload = queryPayload(request);
   if (payload?.operation !== "pending-catalog") return null;
   return payload.spatialScopeRef?.reference?.entityId ?? null;
+};
+
+/**
+ * 并列两侧的目录读事实：监听必须先于触发该请求的导航挂载，命中与读尽都由真实响应决定。
+ */
+const trackCatalogReads = (page) => {
+  const reads = [];
+  page.on("response", (response) => {
+    const operation = queryPayload(response.request())?.operation;
+    if (operation === "record-catalog" || operation === "warning-catalog") reads.push(response);
+  });
+  return reads;
+};
+
+/**
+ * 按真实目录读响应给出该侧事实：是否命中、读面是否仍有后续页。
+ *
+ * 结论侧取任一页的条目即命中，预警侧只认未确认条目；读尽与否则看是否存在没有后续页的响应。
+ * 这里只判断读面事实，不复制页面自己的扫描状态机。
+ */
+const catalogFacts = async (reads, operation, isHit) => {
+  const pages = reads.filter(
+    (response) => queryPayload(response.request())?.operation === operation,
+  );
+  expect(pages.length, `${operation} 必须有真实读面响应`).toBeGreaterThan(0);
+  const results = [];
+  for (const response of pages) {
+    const body = await response.json().catch(() => null);
+    results.push(body?.result ?? null);
+  }
+  const items = results.flatMap((result) => result?.items ?? []);
+  return {
+    hit: items.some(isHit),
+    hasMore: results.every((result) => result?.nextCursor !== undefined),
+  };
+};
+
+/** 两侧正文各自冻结的事实字段：有正文时逐项要求，缺一即失败。 */
+const COMPARE_SIDE_FACTS = {
+  assessment: ["likelihood", "consequence", "risk-level"],
+  warning: ["trigger-type", "warning-level", "occurred-at"],
+};
+
+/**
+ * 按读面事实断言一侧：命中要求正文与冻结事实，未命中按读尽与否要求如实空态或继续查找。
+ * 读面失败必须让验收失败，不得呈现成空态或正文。
+ */
+const expectCompareSide = async (compare, side, facts) => {
+  const body = compare.locator(`[data-compare-body="${side}"]`);
+  const unresolved = compare.locator(`[data-compare-unresolved="${side}"]`);
+  const cont = compare.locator(`[data-compare-continue="${side}"]`);
+  await expect(
+    compare.locator(
+      `[data-compare-side="${side}"] [data-page-state="error"], ` +
+        `[data-compare-side="${side}"] [data-page-state="forbidden"], ` +
+        `[data-compare-side="${side}"] [data-page-state="unavailable"]`,
+    ),
+    `${side} 侧读面失败必须让验收失败`,
+  ).toHaveCount(0);
+  if (facts.hit) {
+    await expect(body).toHaveCount(1);
+    await expect(unresolved).toHaveCount(0);
+    for (const fact of COMPARE_SIDE_FACTS[side]) {
+      await expect(body.locator(`[data-compare-fact="${fact}"]`)).toHaveCount(1);
+    }
+    return;
+  }
+  await expect(body).toHaveCount(0);
+  if (facts.hasMore) {
+    // 预算内未命中且读面仍有后续页：只给继续查找，不把未命中说成范围内没有。
+    await expect(unresolved).toHaveCount(1);
+    await expect(cont).toHaveCount(1);
+    return;
+  }
+  await expect(unresolved).toHaveCount(0);
+  await expect(cont).toHaveCount(0);
 };
 
 /** 页面必须落在七态之一，不允许停在读取中。 */
@@ -300,6 +378,8 @@ test("新旧并列两侧各自冻结版本，重评预填只作候选且未确�
   test.setTimeout(180_000);
   const commands = trackCommands(page);
   const scopeRef = scopeRefValue(server.assessStartInput.spatialScopeRef);
+  // 两侧目录读的监听先于导航挂载：并列区按真实读面事实分支。
+  const catalogReads = trackCatalogReads(page);
   await login(page, server.operatorLogin, withRange("/assessment", { scopeRef }));
 
   const compare = page.locator('[data-observation-compare="true"]');
@@ -315,8 +395,18 @@ test("新旧并列两侧各自冻结版本，重评预填只作候选且未确�
       "data-compare-scale",
       "warning",
     );
-    await expect(compare.locator('[data-compare-body="assessment"]')).toHaveCount(1);
-    await expect(compare.locator('[data-compare-body="warning"]')).toHaveCount(1);
+    // 两侧读面落定后再按事实分支：有命中要求正文与冻结事实，无命中要求如实空态。
+    await expectSettled(page);
+    await expectCompareSide(
+      compare,
+      "assessment",
+      await catalogFacts(catalogReads, "record-catalog", () => true),
+    );
+    await expectCompareSide(
+      compare,
+      "warning",
+      await catalogFacts(catalogReads, "warning-catalog", (item) => item.acknowledged === false),
+    );
   } else {
     // 未命中时如实缺席或给出继续查找，不借用另一侧的版本。
     const unresolved = await compare.locator("[data-compare-unresolved]").count();
@@ -329,6 +419,11 @@ test("新旧并列两侧各自冻结版本，重评预填只作候选且未确�
     server.operatorLogin,
     withRange("/assessment", { scopeRef, mode: "start", entryMode: "reassess" }),
   );
+  // 就地表单自有的空间选择来自页面自己的 scope／scopeVersion：范围三元组不代替它，
+  // 按读面给出的选项选定空间后，入口模式与前驱评估记录才成立。
+  const scopeSelect = page.getByRole("combobox", { name: "空间范围" });
+  await expect(scopeSelect).toBeVisible();
+  await scopeSelect.selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
   const entryGroup = page.getByRole("group", { name: "入口模式" });
   await expect(entryGroup).toBeVisible();
   const predecessor = page.getByLabel("前驱评估记录");
@@ -494,11 +589,19 @@ test("识别抽屉关闭归还焦点，助手会话返回原位置，确认卡�
 
   // 确认卡：只绑定当前提案版本；打开确认与取消都不产生任何领域写命令。
   const waiting = server.searchDock.commandTasks[0];
-  const detailPath = `/agent/tasks/${encodeURIComponent(
-    waiting.taskRef.reference.entityId,
-  )}?taskVersion=${encodeURIComponent(waiting.taskRef.reference.versionId)}`;
-  await login(page, server.operatorLogin, withProject(detailPath));
-  const card = page.locator('[data-assistant-proposal-card="true"]');
+  // 任务版本作为参数交给 withProject：路径自带查询串时再拼一个 `?` 会得到坏地址，
+  // 工程参数读不到，任务详情页因此不加载任何提案卡。
+  await login(
+    page,
+    server.operatorLogin,
+    withProject(`/agent/tasks/${encodeURIComponent(waiting.taskRef.reference.entityId)}`, {
+      taskVersion: waiting.taskRef.reference.versionId,
+    }),
+  );
+  // 确认卡取任务详情页那一处：停靠区助手面板同时镜像同一提案，页面级定位会命中两处。
+  const card = page
+    .getByRole("main", { name: "Agent 任务详情" })
+    .locator('[data-assistant-proposal-card="true"]');
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card).toHaveAttribute(
     "data-assistant-proposal-version",

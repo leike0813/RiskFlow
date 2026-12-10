@@ -2944,15 +2944,15 @@ test("外部事件先选精确空间，再以历史监测快照启动真实评�
  */
 test("待评估页按范围绑定候选、缺项、并列与批次", async ({ page }) => {
   test.setTimeout(180_000);
-  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
-
+  // 监听必须早于触发该请求的导航：页面载入时的候选目录读发生在登录跳转之前。
   const pendingPayloads = [];
   page.on("request", (request) => {
     if (!request.url().endsWith("/queries/risk-assessment.read")) return;
     const payload = request.postDataJSON().payload;
     if (payload.operation === "pending-catalog") pendingPayloads.push(payload);
   });
+  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
   const scope = server.assessStartInput.spatialScopeRef;
 
   // 载入时尚未选择空间：那条请求不带范围引用。
@@ -2990,7 +2990,7 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
   }
 
   // 缺项区只呈现入口上下文读面返回的种类；没有缺项时不出现该区。
-  const entry = (await entryResponse).json().then((body) => body.result);
+  const entry = await (await entryResponse).json().then((body) => body.result);
   const expectedKinds = [...(entry.preparationMissingKinds ?? [])].sort();
   const renderedKinds = await page
     .locator("[data-missing-item]")
@@ -3010,7 +3010,7 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
   expect(scales[0]).not.toBe(scales[1]);
 
   // 评估批次条目与记录目录当前页一一对应。
-  const catalog = (await catalogResponse).json().then((body) => body.result);
+  const catalog = await (await catalogResponse).json().then((body) => body.result);
   const batchRefs = await page
     .locator("[data-assessment-batches] [data-batch-ref]")
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-batch-ref")));
@@ -3023,7 +3023,12 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
 });
 
 test("矩阵与记录目录按真实游标续页，切换精确输入不会沿用上一页", async ({ page }) => {
-  test.setTimeout(600_000);
+  // IP-16：适用性、待评估与记录三张目录都按 50 条分页，「续页有内容」的前提是超过一页的真实数据，
+  // 因此 51 轮播种是断言所需，不能削减轮数。
+  // 每轮含一次真实 `workflow.start-run` 评估运行：上轮回归在 600 秒超时点仍停在播种循环内，
+  // 即单轮已超过约 12 秒，51 轮播种需 10 分钟以上，之后的续页读取与失败重试还要再占数分钟。
+  // 预算按「51 轮 × 15 秒 + 300 秒余量」向上取整到 20 分钟；分页与游标断言强度不变。
+  test.setTimeout(1_200_000);
   await login(page, server.operatorLogin, withProject("/assessment"));
   const riskInputs = [];
   for (let index = 0; index < 51; index += 1) {
@@ -3047,15 +3052,24 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     expect(started.status, JSON.stringify(started.body)).toBe(200);
     await server.registerApplicabilitySnapshot(`assessment-page-applicability-${index}`);
   }
-  const nextRead = (operation) =>
+  // 三张目录各自独立游标，页首组件与启动向导会并发发出同类首屏读取：
+  // 续页断言只认带游标的响应，首屏断言只认不带游标的响应，避免互相冒充。
+  const cursorFieldOf = {
+    "entry-context": "applicabilityCursor",
+    "pending-catalog": "cursor",
+    "record-catalog": "cursor",
+  };
+  const nextRead = (operation, continuation = false) =>
     page
-      .waitForResponse(
-        (response) =>
-          response.url().endsWith("/queries/risk-assessment.read") &&
-          response.request().postDataJSON().payload.operation === operation &&
-          (operation !== "pending-catalog" ||
-            response.request().postDataJSON().payload.riskInputKind === "external-risk-event"),
-      )
+      .waitForResponse((response) => {
+        if (!response.url().endsWith("/queries/risk-assessment.read")) return false;
+        const payload = response.request().postDataJSON().payload;
+        if (payload.operation !== operation) return false;
+        if (operation === "pending-catalog" && payload.riskInputKind !== "external-risk-event") {
+          return false;
+        }
+        return (payload[cursorFieldOf[operation]] !== undefined) === continuation;
+      })
       .then((response) => response.json())
       .then((body) => body.result);
   await page.goto(`${server.origin}${withProject("/assessment?mode=start")}`);
@@ -3065,7 +3079,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     .selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
   const firstEntry = await firstEntryRead;
   expect(firstEntry.applicabilityItems).toHaveLength(50);
-  const nextEntryRead = nextRead("entry-context");
+  const nextEntryRead = nextRead("entry-context", true);
   await page.getByRole("button", { name: "续页（适用性）", exact: true }).click();
   const nextEntry = await nextEntryRead;
   expect(nextEntry.applicabilityItems.length).toBeGreaterThan(0);
@@ -3086,7 +3100,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
   await riskInputCard.getByRole("button", { name: "外部风险事件", exact: true }).click();
   const firstPending = await firstPendingRead;
   expect(firstPending.items).toHaveLength(50);
-  const nextPendingRead = nextRead("pending-catalog");
+  const nextPendingRead = nextRead("pending-catalog", true);
   await riskInputCard.getByRole("button", { name: "续页（风险输入）", exact: true }).click();
   const nextPending = await nextPendingRead;
   expect(nextPending.items.length).toBeGreaterThan(0);
@@ -3102,7 +3116,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     const first = await firstRead;
     expect(first.items).toHaveLength(50);
     expect(first.nextCursor).toBeDefined();
-    const secondRead = nextRead("record-catalog");
+    const secondRead = nextRead("record-catalog", true);
     await page.getByRole("button", { name: "续页", exact: true }).click();
     const second = await secondRead;
     const firstIds = new Set(

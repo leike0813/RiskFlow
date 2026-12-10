@@ -6,8 +6,8 @@
  *
  * 使用正式生产构建与真实业务服务：Chromium 外窗口不设置模拟 viewport，六种
  * 窗口／缩放组合均由 CDP 设置真实外窗口、由 xdotool 向 Chromium 发送原生
- * Ctrl+plus。截图与记录只写本 change 的 evidence，不复用已归档证据，也不改
- * 既有三份 *-native-zoom.mjs。
+ * Ctrl+plus。截图与记录只写证据目录（可用 RISKFLOW_NATIVE_ZOOM_EVIDENCE_DIR
+ * 指定，默认写本次验收记录目录），不复用已归档证据，也不改既有三份 *-native-zoom.mjs。
  *
  * 宿主缺少容器运行时、Chromium 或 xdotool 时以非零状态退出并保留失败证据，
  * 不用视口、deviceScaleFactor 或 CSS 缩放冒充原生缩放。
@@ -23,8 +23,11 @@ import { chromium, expect } from "@playwright/test";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
 
-const CHANGE_ROOT = resolve("openspec/changes/simplify-08-accept-simplified-workflow-frontend");
-const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence");
+const CHANGE_NAME = "fix-simplified-workflow-acceptance-defects";
+/** 证据目录可配置：不在已归档 change 下凭空建目录。 */
+const EVIDENCE_DIR = resolve(
+  process.env.RISKFLOW_NATIVE_ZOOM_EVIDENCE_DIR ?? "artifacts/acceptance-2026-12-10/evidence",
+);
 const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom");
 const WINDOW_CLASS = "riskflow-simplified-workflow-zoom";
 const SYNTHETIC_LABEL = "合成样本，待甲方复核";
@@ -99,12 +102,17 @@ const openPage = async (page, server, target) => {
 };
 
 /**
- * 键盘焦点取证：按候选顺序取第一个真实控件，滚动到可见位置后聚焦，核对
+ * 键盘焦点取证：按候选顺序取第一个真正拿到焦点的控件，滚动到可见位置后聚焦，核对
  * 焦点确实落在该控件、控件在视口内，且中心点没有被固定层遮挡。
+ *
+ * 只认真正获焦的候选：禁用控件与折叠披露（未展开 `<details>`）里的隐藏控件
+ * 拿不到焦点，不能证明该面键盘可达；全部候选都拿不到焦点时如实记为不可达，
+ * 由门禁判失败。逐个候选的尝试结果一并记录在 `attempts`。
  */
 const focusState = (page, selectors) =>
   page.evaluate((candidates) => {
     const document = globalThis.document;
+    const attempts = [];
     for (const selector of candidates) {
       const element = document.querySelector(selector);
       if (element === null) continue;
@@ -112,8 +120,7 @@ const focusState = (page, selectors) =>
       element.focus();
       const rect = element.getBoundingClientRect();
       const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      return {
-        found: true,
+      const attempt = {
         selector,
         focused: document.activeElement === element,
         visible: rect.width > 0 && rect.height > 0,
@@ -124,16 +131,22 @@ const focusState = (page, selectors) =>
           rect.right <= globalThis.innerWidth,
         occluded: top !== null && !element.contains(top) && !top.contains(element),
       };
+      attempts.push(attempt);
+      if (attempt.focused) return { found: true, ...attempt, attempts };
     }
-    return {
-      found: false,
-      selector: null,
-      focused: false,
-      visible: false,
-      inViewport: false,
-      occluded: false,
-    };
+    if (attempts.length === 0) return { found: false, selector: null, attempts };
+    return { found: true, ...attempts[0], attempts };
   }, selectors);
+
+/**
+ * 取证面内容就绪后再测量：页面读面仍在读取时，表格与并列区还没有真实内容，
+ * 局部二维滚动与键盘焦点都会被记成不可达。
+ */
+const waitSurfaceReady = async (page, surface) => {
+  await expect(page.locator(surface.wait).first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-page-state="loading"]')).toHaveCount(0, { timeout: 60_000 });
+  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+};
 
 /** 局部二维溢出：只有实际改变 scrollLeft 才记为可达。 */
 const measureScroller = (page) =>
@@ -165,6 +178,51 @@ const measureScroller = (page) =>
       scrolled: after !== before,
       pageOverflow,
     };
+  });
+
+/**
+ * 横向被裁切且没有可滚动祖先的元素：这类内容在原生缩放下不可达。
+ * 无溢出时用它证明「没有溢出」不等于「内容被裁掉」。
+ */
+const measureClipping = (page) =>
+  page.evaluate(() => {
+    const document = globalThis.document;
+    const scrollableAncestor = (element) => {
+      let node = element.parentElement;
+      while (node !== null) {
+        const style = globalThis.getComputedStyle(node);
+        if (
+          (style.overflowX === "auto" || style.overflowX === "scroll") &&
+          node.scrollWidth > node.clientWidth
+        ) {
+          return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+    const clipped = [...document.querySelectorAll("body *")]
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        if (rect.bottom <= 0 || rect.top >= globalThis.innerHeight) return false;
+        const outside = rect.right > globalThis.innerWidth + 1 || rect.left < -1;
+        return outside && !scrollableAncestor(element);
+      })
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          tag: element.tagName,
+          className: String(element.className).slice(0, 80),
+          rect: [
+            Math.round(rect.left),
+            Math.round(rect.top),
+            Math.round(rect.width),
+            Math.round(rect.height),
+          ],
+        };
+      });
+    return { count: clipped.length, samples: clipped.slice(0, 8) };
   });
 
 /** 简化操作流的五个取证面：范围条、评估缺项区、新旧并列区、处置聚合区、助手会话。 */
@@ -246,11 +304,12 @@ const runCombination = async ({
   const surfaces = [];
   for (const surface of surfacePlan(server, scopeRef)) {
     const url = await openPage(page, server, surface.target);
-    await expect(page.locator(surface.wait).first()).toBeVisible({ timeout: 60_000 });
+    await waitSurfaceReady(page, surface);
     const focus = await focusState(page, surface.focus);
     const scroll = await measureScroller(page);
+    const clipping = await measureClipping(page);
     await capture(surface.key);
-    surfaces.push({ key: surface.key, url, focus, scroll });
+    surfaces.push({ key: surface.key, url, focus, scroll, clipping });
   }
   expect(pageErrors, combination + " 捕获到浏览器 pageerror: " + pageErrors.join(" | ")).toEqual(
     [],
@@ -322,9 +381,17 @@ export const runSimplifiedWorkflowNativeZoomEvidence = async () => {
     }
 
     expect(results).toHaveLength(WINDOWS.length * ZOOMS.length);
+    // 条件式门禁：有横向溢出就必须实际改变 scrollLeft；没有溢出如实记为未滚动，
+    // 并且不得有被裁切且无滚动祖先的元素——无溢出不等于内容不可达。
     expect(
-      results.some((result) => result.surfaces.some((surface) => surface.scroll.scrolled)),
-      "至少一个原生缩放组合必须实际改变二维区域 scrollLeft",
+      results.every((result) =>
+        result.surfaces.every((surface) => !surface.scroll.found || surface.scroll.scrolled),
+      ),
+      "存在横向溢出的二维区域必须实际改变 scrollLeft",
+    ).toBe(true);
+    expect(
+      results.every((result) => result.surfaces.every((surface) => surface.clipping.count === 0)),
+      "原生缩放下不得有被裁切且无滚动祖先的元素",
     ).toBe(true);
     expect(
       results.every((result) =>
@@ -351,8 +418,8 @@ export const runSimplifiedWorkflowNativeZoomEvidence = async () => {
 
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   const record = {
-    change: "simplify-08-accept-simplified-workflow-frontend",
-    task: "IP-02 / 2.2",
+    change: CHANGE_NAME,
+    task: "IP-10 / 3.4",
     date: new Date().toISOString().slice(0, 10),
     qualification: SYNTHETIC_LABEL,
     command: COMMAND,
@@ -372,7 +439,12 @@ export const runSimplifiedWorkflowNativeZoomEvidence = async () => {
         " 的 Chromium 原生窗口发送 Ctrl+0 与五次 Ctrl+plus；未使用 CSS zoom、deviceScaleFactor 或 pageScaleFactor",
       screenshot: "CDP Page.captureScreenshot 不传 CSS clip，保存原生缩放后的完整可视区域",
       surfaces:
-        "范围条、评估缺项区、新旧并列区、处置聚合区与助手会话逐面取证键盘焦点、局部二维滚动与固定层遮挡",
+        "范围条、评估缺项区、新旧并列区、处置聚合区与助手会话逐面取证键盘焦点、局部二维滚动、固定层遮挡与横向裁切",
+      focus:
+        "按候选顺序取第一个真正拿到焦点的控件；禁用控件与未展开披露里的隐藏控件不作为可达证据，逐个候选的尝试结果记录在 attempts",
+      scroll:
+        "有横向溢出时实际改变 scrollLeft 并记录前后值；无溢出如实记为未滚动，不把无溢出记成发生滚动",
+      clipping: "横向越出视口且没有可滚动祖先的元素计为被裁切，逐面记录数量与样本",
     },
     results,
     pageErrors,
@@ -393,8 +465,8 @@ if (isDirectRun) {
       resolve(EVIDENCE_DIR, "native-zoom-failure.json"),
       JSON.stringify(
         {
-          change: "simplify-08-accept-simplified-workflow-frontend",
-          task: "IP-02 / 2.2",
+          change: CHANGE_NAME,
+          task: "IP-10 / 3.4",
           date: new Date().toISOString(),
           qualification: SYNTHETIC_LABEL,
           command: COMMAND,

@@ -15,8 +15,10 @@ import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
 const governanceGroupPaths = async (page, groupId) =>
   page
     .locator(`[data-governance-group="${groupId}"] a`)
-    .evaluateAll((nodes) =>
-      nodes.map((node) => new URL(node.getAttribute("href") ?? "", server.origin).pathname).sort(),
+    .evaluateAll(
+      (nodes, origin) =>
+        nodes.map((node) => new URL(node.getAttribute("href") ?? "", origin).pathname).sort(),
+      server.origin,
     );
 
 /** 分组事实源给出的组内入口地址。 */
@@ -346,15 +348,45 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
     0,
   );
 
-  // 单元与工序承载：scope 无版本时读取当前，精确版本落在当前业务版本上时按既有语义可维护。
+  // 单元与工序承载：单元列表的维护入口按精确 scope／scopeVersion 参数进入既有表单；
+  // 不带 scope 参数时不渲染任何单元修订表单，精确参数只能取自维护入口本身。
   await page.goto(`${server.origin}/scope?project=${server.projectId}`);
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
-  const spatialFacts = page.locator(".pjwf-facts", { hasText: "当前区段业务版本" });
-  await expect(spatialFacts).toBeVisible({ timeout: 30_000 });
-  const spatialVersionText = await factValue(spatialFacts, "当前区段业务版本").innerText();
-  const at = spatialVersionText.lastIndexOf("@");
-  const scopeId = at > 0 ? spatialVersionText.slice(0, at) : "";
-  const scopeVersion = at > 0 ? spatialVersionText.slice(at + 1) : "";
+  // 维护入口要等区段修订目录就绪才带精确版本：只认已登记业务修订的单元行。
+  const maintain = page
+    .locator('[data-unit-list="true"] [data-unit-action="maintain"]')
+    .filter({ hasText: "维护修订" })
+    .first();
+  // 前提自建：区段业务修订目录按精确工程修订过滤，前一个用例追加工程业务修订后，
+  // 当前工程修订下还没有已登记的区段业务修订，单元行只提供「建立业务修订」。
+  // 这里按产品流程先在当前工程修订下登记一条，维护入口才带精确版本；
+  // 不依赖本文件其它用例留下的工程修订状态。
+  if ((await maintain.count()) === 0) {
+    const establish = page.locator('[data-unit-list="true"] [data-unit-action="maintain"]').first();
+    await expect(establish).toBeVisible({ timeout: 30_000 });
+    await establish.click();
+    const confirm = page.getByRole("button", { name: "确认追加空间区段修订", exact: true });
+    await expect(confirm).toBeEnabled({ timeout: 30_000 });
+    await page
+      .getByLabel("区段名称", { exact: true })
+      .fill(`历史上下文前提修订-${Date.now().toString(36)}`);
+    const worksite = page.getByLabel("工点位置", { exact: true });
+    if ((await worksite.inputValue()).trim() === "") await worksite.fill("前提工点");
+    await confirm.click();
+    const appended = await submitCommand(page, "engineering-workspace/commands", () =>
+      dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
+    );
+    expect(appended.kind).toBe("spatial-revision");
+    if (await dialog(page).isVisible()) {
+      await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
+    }
+    await page.goto(`${server.origin}/scope?project=${server.projectId}`);
+    await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+  }
+  await expect(maintain).toBeVisible({ timeout: 30_000 });
+  const maintainUrl = new URL((await maintain.getAttribute("href")) ?? "", server.origin);
+  const scopeId = maintainUrl.searchParams.get("scope") ?? "";
+  const scopeVersion = maintainUrl.searchParams.get("scopeVersion") ?? "";
   expect(scopeId).toBeTruthy();
   expect(scopeVersion).toBeTruthy();
 
@@ -363,7 +395,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
   )}&scopeVersion=${encodeURIComponent(scopeVersion)}`;
   await page.goto(`${server.origin}${scopeUrl}`);
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
-  await expect(factValue(page, "当前区段业务版本")).toHaveText(spatialVersionText);
+  await expect(factValue(page, "当前区段业务版本")).toHaveText(`${scopeId}@${scopeVersion}`);
   // 精确修订落在该单元当前业务版本上：修订表单可写。
   await expect(
     page.locator('[data-form="spatial-revision"][data-form-state="editable"]'),

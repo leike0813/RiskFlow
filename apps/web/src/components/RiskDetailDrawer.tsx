@@ -390,17 +390,32 @@ export function RiskDetailDrawer({
 }: RiskDetailDrawerPropsV1) {
   const [excerptTarget, setExcerptTarget] = useState<EvidenceTarget | null>(null);
 
-  // 关闭抽屉后把焦点归还给打开它的卡片；随页面离开而卸载时不抢走导航焦点。
+  // 关闭动作会把 open 与 returnFocus 在同一次渲染里一起置空，关闭后必须用打开时
+  // 记下的触发元素归还焦点；随精确地址离开或随页面卸载时不抢走导航焦点。
   const wasOpenRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const leavingRef = useRef(false);
   useEffect(() => {
     if (open) {
       wasOpenRef.current = true;
+      leavingRef.current = false;
+      openerRef.current = returnFocus ?? null;
       return;
     }
     if (!wasOpenRef.current) return;
     wasOpenRef.current = false;
-    restoreFocus(returnFocus ?? null);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (leavingRef.current) return;
+    if (opener === null || !opener.isConnected) return;
+    restoreFocus(opener);
   }, [open, returnFocus]);
+
+  // 跟随精确地址离开：宿主据此关闭抽屉，这条路径不归还焦点。
+  const leave = (): void => {
+    leavingRef.current = true;
+    onOpenFullDetail?.();
+  };
 
   if (!open || subject === null) return null;
   return (
@@ -430,7 +445,7 @@ export function RiskDetailDrawer({
         <RiskDetailDrawerBody
           subject={subject}
           recordRef={recordRef ?? null}
-          onOpenFullDetail={onOpenFullDetail}
+          onOpenFullDetail={onOpenFullDetail === undefined ? undefined : leave}
           onOpenEvidence={setExcerptTarget}
         />
       </div>

@@ -62,7 +62,6 @@ const RESTRICTED_PASSWORD = "Riskflow-Restricted-2030!";
 const RESTRICTED_PASSWORD_CHANGED = "Riskflow-Restricted-2030-Changed!";
 const PROJECT_ID = "quality-ui-project";
 const FORBIDDEN_PROJECT_ID = "quality-ui-forbidden-project";
-const PROJECT_REVISION = { entityId: PROJECT_ID, versionId: "r1" };
 const DATASET_ARTIFACT_ID = "quality-dataset-c36-browser-dataset@2030-06-02.1";
 const NOW = "2030-06-02T00:00:00.000Z";
 
@@ -544,6 +543,9 @@ export const startQualityBrowserServer = async () => {
     ) {
       throw new Error("browser fixture C13 project revision failed");
     }
+    // IP-13：夹具统一使用 C13 真实登记的工程修订。合成修订（如 `r1`）不在登记事实里，
+    // 成员目录给出的当前修订与测试地址因此都对不上，质量读面按修订筛选后只会得到空列表。
+    const registeredProjectRevisionRef = projectRevision.result.revision.projectRevisionRef;
     const spatialRevision = await contextSource.reviseContext({
       commandId: "c36-browser-source-spatial",
       idempotencyKey: "c36-browser-source-spatial",
@@ -784,7 +786,7 @@ export const startQualityBrowserServer = async () => {
           sourceQualificationRef: null,
           sourceQualificationMissingReasonCode: "no-deidentified-party-samples-supplied",
           projectId: PROJECT_ID,
-          projectRevisionRef: { kind: "project-revision", reference: PROJECT_REVISION },
+          projectRevisionRef: registeredProjectRevisionRef,
           labelPolicyRef: versionRef("quality-label-policy"),
           createdAt: NOW,
           samples: [
@@ -937,7 +939,7 @@ export const startQualityBrowserServer = async () => {
       origin: publicOrigin,
       projectId: PROJECT_ID,
       forbiddenProjectId: FORBIDDEN_PROJECT_ID,
-      projectRevisionRef: PROJECT_REVISION,
+      projectRevisionRef: registeredProjectRevisionRef.reference,
       operatorLogin: OPERATOR_LOGIN,
       operatorPassword: OPERATOR_PASSWORD_CHANGED,
       /** 受限账号的初始密码；改密后的密码一并给出，便于重复验收。 */

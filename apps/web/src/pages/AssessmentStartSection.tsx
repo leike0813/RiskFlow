@@ -99,6 +99,14 @@ const referenceText = (reference: { readonly entityId: string; readonly versionI
 
 const newCommandId = randomId;
 
+/**
+ * 本页面会话里最近一次工程标识。
+ *
+ * 壳层按 `context.revision` 重挂路由内容，工程切换会让本组件重新挂载，
+ * 组件内 ref 无法跨重挂比较；模块级记忆在同一次页面会话内有效，硬刷新即重置。
+ */
+let lastSelectionProjectId: string | null = null;
+
 /** 引用去重键：同实体不同版本不合并；目录条目的种类引用与契约引用共用。 */
 const referenceKey = (reference: ContractReferenceV1 | KindRef): string =>
   JSON.stringify(reference);
@@ -670,22 +678,10 @@ export default function AssessmentStartSection() {
    * 上下文失效清空：选中的空间若不属于当前工程已登记的空间，这条 scope-bound 选择
    * 即失效并连同风险输入、适用性、前驱与变化集合一起清掉。
    *
-   * 判断不依赖组件内记忆——工程切换会让表单重新挂载——而是拿选择本身和当前工程的
-   * 真实空间目录核对：旧工程的空间在当前工程不存在，选择即失效；硬刷新时选择仍属于
-   * 当前工程，因此按 URL 重建后原样保留。
+   * 兜底判断拿选择本身和当前工程的真实空间目录核对：旧工程的空间在当前工程不存在，
+   * 选择即失效；硬刷新时选择仍属于当前工程，因此按 URL 重建后原样保留。
    */
-  useEffect(() => {
-    if (invalidSelection || scope === null) return;
-    if (context.state.kind === "loading" || context.state.kind === "idle") return;
-    if (context.state.kind === "ready") {
-      const known = context.state.value.spatialScopes.some(
-        (item) =>
-          item.spatialScopeRef.reference.entityId === scope.reference.entityId &&
-          item.spatialScopeRef.reference.versionId === scope.reference.versionId,
-      );
-      if (known) return;
-    }
-    // 当前工程读不到已登记空间，或选中的空间不属于当前工程：这条选择失效。
+  const clearScopeBoundSelection = useCallback((): void => {
     updateSelection({
       ...assessmentRiskInputUpdate(null),
       ...assessmentRefUpdate("scope", null),
@@ -699,7 +695,51 @@ export default function AssessmentStartSection() {
     setMonitoringSnapshotCursor(undefined);
     setMonitoringSelections({});
     setChangedRefs([]);
-  }, [invalidSelection, scope, context.state, updateSelection]);
+  }, [updateSelection]);
+
+  // 工程标识变化即失效：页面自有的范围选择属于旧工程，不等读面 settle 就清空，
+  // 避免旧工程的范围在新工程下仍呈现可提交入口。同一工程内按地址重建的选择保留。
+  // 只记住最近一次非空工程标识：首次解析出工程（null → 工程）不算切换，
+  // 按地址重建的选择必须保留；A → null → B 仍按切换处理。
+  // 工程切换会让路由内容按 context.revision 重新挂载，组件内 ref 随之重置，
+  // 因此上一次工程标识记在模块级：跨重挂仍能识别切换，硬刷新重置模块后不误判。
+  const projectIdRef = useRef<string | null>(lastSelectionProjectId ?? selector.projectId);
+  useEffect(() => {
+    const current = selector.projectId;
+    const previous = projectIdRef.current;
+    if (current !== null) {
+      projectIdRef.current = current;
+      lastSelectionProjectId = current;
+    }
+    if (previous === null || current === null || previous === current) return;
+    if (invalidSelection) return;
+    if (scope === null && riskInput === null && applicability === null && previousRecord === null)
+      return;
+    clearScopeBoundSelection();
+  }, [
+    selector.projectId,
+    invalidSelection,
+    scope,
+    riskInput,
+    applicability,
+    previousRecord,
+    clearScopeBoundSelection,
+  ]);
+
+  useEffect(() => {
+    if (invalidSelection || scope === null) return;
+    if (context.state.kind === "loading" || context.state.kind === "idle") return;
+    if (context.state.kind === "ready") {
+      const known = context.state.value.spatialScopes.some(
+        (item) =>
+          item.spatialScopeRef.reference.entityId === scope.reference.entityId &&
+          item.spatialScopeRef.reference.versionId === scope.reference.versionId,
+      );
+      if (known) return;
+    }
+    // 当前工程读不到已登记空间，或选中的空间不属于当前工程：这条选择失效。
+    clearScopeBoundSelection();
+  }, [invalidSelection, scope, context.state, clearScopeBoundSelection]);
 
   // 入口上下文只在工程修订与空间都精确可用时才发查询：缺空间时不发外部事件的非法查询。
   const entry = usePageQuery<EntryContextView | null>(

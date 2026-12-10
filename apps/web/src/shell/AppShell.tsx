@@ -74,6 +74,15 @@ export type {
  */
 const NAV_COLLAPSE_BREAKPOINT_PX = 1180;
 
+/**
+ * 停靠区窄宽自动收起阈值。
+ *
+ * 简洁视图默认展开 22rem 停靠区（S01 D-10）；视口放不下「导航 + 停靠区 + 可用主区」时，
+ * 主区列会被固定列挤到 0 宽，业务内容整体不可见。与 theme/tokens.css 的
+ * `--bp-dock-collapse` 同值：媒体查询必须写字面量，两处改动必须同时进行。
+ */
+const DOCK_COLLAPSE_BREAKPOINT_PX = 880;
+
 export type AppShellPropsV1 = Readonly<{
   pathname: string;
   route: WebRouteResolutionV1;
@@ -376,6 +385,18 @@ export const AppShell = ({
     return () => query.removeEventListener("change", onChange);
   }, []);
   const navCompact = navCompactManual ?? navAutoCompact;
+  // 停靠区在窄宽下自动收起：自动值只压制默认展开与助手聚焦带来的展开，
+  // 用户显式选择过的页签仍然优先；视口变宽后回到既有默认与用户选择。
+  const [dockAutoCollapsed, setDockAutoCollapsed] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    const query = window.matchMedia(`(max-width: ${DOCK_COLLAPSE_BREAKPOINT_PX}px)`);
+    const apply = (matches: boolean): void => setDockAutoCollapsed(matches);
+    apply(query.matches);
+    const onChange = (event: MediaQueryListEvent): void => apply(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
   const toggleNavCompact = (): void => setNavCompactManual(!(navCompactManual ?? navAutoCompact));
   // S01 D-10：简洁视图默认展开停靠区并选中首个获权页签（优先助手，无助手权时待办，
   // 两类入口权都被拒时整体收起）。完整视图沿用既有待办默认。
@@ -394,12 +415,21 @@ export const AppShell = ({
     [dockContributions],
   );
   const [dockOverride, setDockOverride] = useState<DockPanelV1 | null>(initialDockPanel ?? null);
+  // 用户是否显式选择过停靠页签（含路由传入的初始页签）：窄宽自动收起不改写用户的选择。
+  const [dockUserChosen, setDockUserChosen] = useState(initialDockPanel !== undefined);
+  const changeDockPanel = useCallback((panel: DockPanelV1): void => {
+    setDockOverride(panel);
+    setDockUserChosen(true);
+  }, []);
   const requestedDockPanel = dockOverride ?? defaultDockPanel;
-  const dockPanel: DockPanelV1 = permittedDockPanel(requestedDockPanel)
-    ? requestedDockPanel
-    : permittedDockPanel(defaultDockPanel)
-      ? defaultDockPanel
-      : "closed";
+  const dockPanel: DockPanelV1 =
+    dockAutoCollapsed && !dockUserChosen
+      ? "closed"
+      : permittedDockPanel(requestedDockPanel)
+        ? requestedDockPanel
+        : permittedDockPanel(defaultDockPanel)
+          ? defaultDockPanel
+          : "closed";
   const agentFocusKey =
     agentContribution?.kind === "ready" ? agentContribution.focusKey : undefined;
   useEffect(() => {
@@ -712,7 +742,7 @@ export const AppShell = ({
       </main>
       <RightDock
         panel={dockPanel}
-        onPanelChange={setDockOverride}
+        onPanelChange={changeDockPanel}
         capabilities={capabilities}
         capabilityFailure={capabilityFailure}
         todoContribution={

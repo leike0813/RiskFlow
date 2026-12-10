@@ -621,6 +621,8 @@ export const startBusinessBrowserServer = async ({
   tracePaginationAcceptance = false,
   // CH-9：搜索／待办的续页与「待确认命令」需要额外真实登记行，默认启动不承担这份成本。
   searchDockAcceptance = false,
+  // 范围切换验收需要两个不同的评估单元；默认启动只登记一个区段业务修订。
+  secondUnitAcceptance = false,
 } = {}) => {
   if (!existsSync(WEB_DIST)) throw new Error(`apps/web production build is missing: ${WEB_DIST}`);
   if (!existsSync(MIGRATION_ROOT)) {
@@ -1148,6 +1150,77 @@ export const startBusinessBrowserServer = async ({
       throw new Error("demo fixture spatial revision failed");
     }
     const businessSpatialScopeRef = spatialRevision.result.revision.spatialScopeRef;
+
+    /**
+     * 第二个评估单元（合成样本，待甲方复核）：经真实 C06 命令在根空间之下建立空间，
+     * 再按同一 C11 接缝登记该空间的区段业务修订。只在需要范围切换验收时播种；
+     * 单元列表与范围条按自己的读面呈现，本装配不额外告诉页面有哪些单元。
+     */
+    if (secondUnitAcceptance) {
+      const secondScopeId = "demo-browser-second-unit";
+      // 工程管理命令按项目风险经理的授权上下文执行（与既有来源授权修订同一条 C06 分支）；
+      // 系统管理员上下文只适用于 open-project 与成员修订。
+      const secondUnitAuth = await writeAuth("demo-browser-second-unit-scope-auth");
+      await access.administerProject({
+        kind: "create-spatial-scope",
+        projectId: PROJECT_ID,
+        commandId: "demo-browser-second-unit-scope",
+        idempotencyKey: "demo-browser-second-unit-scope",
+        authorizationContextRef: secondUnitAuth.authorizationContextRef,
+        expectedVersion: "none",
+        scopeId: secondScopeId,
+        parentScopeRef: { kind: "spatial-scope", reference: spatialScopeRef.reference },
+      });
+      const secondScopeRow = await adminRuntime.pool.query(
+        "SELECT current_revision_id FROM business.access_spatial_scopes WHERE scope_id = $1 AND project_id = $2",
+        [secondScopeId, PROJECT_ID],
+      );
+      const secondScopeRevisionId = secondScopeRow.rows[0]?.current_revision_id;
+      if (secondScopeRevisionId === undefined) {
+        throw new Error("demo fixture second unit spatial scope is missing");
+      }
+      const secondScopeRef = {
+        kind: "spatial-scope",
+        reference: { entityId: secondScopeId, versionId: secondScopeRevisionId },
+      };
+      // C11 修订按该空间自身的授权上下文执行：工程级上下文只覆盖根空间，
+      // 新建的子空间必须显式请求，否则 C13 以 AUTHORIZATION_DENIED 关闭。
+      const secondRevisionAuth = (
+        await access.authorize({
+          invocation: { kind: "human-session", sessionToken: operatorSession.sessionToken },
+          invocationId: "demo-browser-context-spatial-second",
+          projectId: PROJECT_ID,
+          branch: "engineering-data.register-source-delivery",
+          requestedSpatialScopeRefs: [secondScopeRef],
+          requestedSourceVersionRefs: [],
+        })
+      ).context;
+      const secondRevision = await registry.reviseContext({
+        commandId: "demo-browser-context-spatial-second",
+        idempotencyKey: "demo-browser-context-spatial-second",
+        projectId: PROJECT_ID,
+        actorId: baseAuth.actorId,
+        issuedAt: NOW,
+        authorization: secondRevisionAuth,
+        kind: "spatial",
+        spatialScopeRef: secondScopeRef,
+        projectRevisionRef,
+        expectedVersion: "none",
+        name: "站隧一体化试验区段二",
+        worksiteLocation: "合成工地二",
+        applicabilityOverrides: {},
+        status: "active",
+        effectivePeriod: { validFrom: NOW },
+      });
+      if (
+        secondRevision.kind !== "succeeded" ||
+        secondRevision.result.kind !== "spatial-revision"
+      ) {
+        throw new Error(
+          `demo fixture second unit spatial revision failed: ${JSON.stringify(secondRevision)}`,
+        );
+      }
+    }
     const registerApplicabilitySnapshot = async (commandId) => {
       const snapshot = await registry.createApplicabilitySnapshot({
         commandId,

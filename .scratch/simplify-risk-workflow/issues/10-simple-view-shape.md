@@ -22,6 +22,10 @@ Blocked by: 07
 
 ## 原型
 
+重做版：[简洁视图 · 工程全局看板原型（重做）](../simple-view-board-prototype-v2/index.html)，独立 HTML，双击即可打开，样式与脚本同目录（`styles.css`、`data.js`、`app.js`）。`?case=normal|first|failed|denied` 切换常态、首次使用、运行中断、权限不足。数据是广白合成样本，待甲方复核；原型只读，不发起任何写操作。界面语言取自现行实现（`apps/web` 的设计令牌、壳层与线性图标集）。重做版只做一种形态，不提供 `?variant=` 切换。
+
+重做版尚未在真实浏览器中渲染与走查，本票不因此关闭。
+
 [简洁视图 · 工程全局看板原型](../simple-view-board-prototype.html)，独立 HTML，双击即可打开。`?variant=A|B|C` 切换矩阵、待办优先、风险态势三种形态，`?case=normal|first|failed|denied` 切换常态、首次使用、运行中断、权限不足；底部浮动条和左右方向键切换形态。数据是广白合成样本，待甲方复核；原型只读，不发起任何写操作。
 
 截图见 [矩阵](../prototype-shots/variant-a.png)、[待办优先](../prototype-shots/variant-b.png)、[风险态势](../prototype-shots/variant-c.png)。
@@ -39,6 +43,7 @@ Blocked by: 07
 
 - 口径已确认，重做时可直接沿用，不必重新讨论。
 - 原型已产出，但用户评价为「差强人意」，不作为形态结论；用户将在 OpenDesign 中重做本票。
+- 重做版已放入 [simple-view-board-prototype-v2](../simple-view-board-prototype-v2/index.html)，待走查后确定形态。
 - 本票仍未关闭：重做后走查并确定形态，再把结论写入本票。
 - 现原型与截图保留作参考。重做时值得沿用的部分：范围条与「全部范围（只读）」的表达、三类空态的区分、失败与权限不足的说法、依据逐层展开、广白合成数据。
 - 现原型的已知不足：只验证了结构、无溢出与无控制台错误，视觉观感没有经过人工走查；三种形态的差异是结构性的，但密度、配色、图标和真实数据量下的表现都没有打磨。
